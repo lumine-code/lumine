@@ -970,6 +970,47 @@ describe("TextEditorComponent", () => {
       }
     });
 
+    it("refreshes shaping when a package changes the editor's root classes", async () => {
+      const { component, editor, element } = buildComponent({
+        text: "first\n#{",
+        updatedSynchronously: true,
+      });
+      const style = document.createElement("style");
+      style.textContent = `
+        lumine-text-editor.shaping-class-fixture .shaping-brace { color: red; }
+      `;
+      document.head.appendChild(style);
+      try {
+        editor.decorateMarker(
+          editor.markBufferRange([
+            [1, 1],
+            [1, 2],
+          ]),
+          {
+            type: "text",
+            class: "shaping-brace",
+          },
+        );
+        const boundary = () => element.querySelector('.shaping-brace > span[aria-hidden="true"]');
+        expect(boundary()).toBeNull();
+
+        const scheduleUpdate = spyOn(component, "scheduleUpdate").and.callThrough();
+        element.classList.add("shaping-class-fixture");
+        await Promise.resolve();
+        expect(boundary()).not.toBeNull();
+        expect(scheduleUpdate.calls.count()).toBe(1);
+
+        scheduleUpdate.calls.reset();
+        element.classList.remove("shaping-class-fixture");
+        component.updateSync();
+        expect(boundary()).toBeNull();
+        await Promise.resolve();
+        expect(scheduleUpdate).not.toHaveBeenCalled();
+      } finally {
+        style.remove();
+      }
+    });
+
     jasmine.itWithDocumentFocus(
       "blinks cursors when the editor is focused and the cursors are not moving",
       async () => {
@@ -10204,6 +10245,49 @@ describe("TextEditorComponent", () => {
       const previouslyMeasuredLineElement = element.querySelector('.line[data-screen-row="12"]');
       expect(previouslyMeasuredLineElement.style.display).toBe("");
       expect(previouslyMeasuredLineElement.style.visibility).toBe("");
+    });
+
+    it("uses the visible line and text styles when measuring a distant row", async () => {
+      const { component, editor, element } = buildComponent({
+        rowsPerTile: 2,
+        autoHeight: false,
+        text: Array(101).fill("ffi").join("\n"),
+      });
+      // Include a multi-row decoration to exercise clipping at both ends of
+      // the measurement row rather than querying the intervening document.
+      const surrounding = editor.markBufferRange([
+        [0, 0],
+        [100, 1],
+      ]);
+      editor.decorateMarker(surrounding, { type: "text", class: "measurement-surrounding" });
+      const middle = editor.markBufferRange([
+        [100, 1],
+        [100, 2],
+      ]);
+      editor.decorateMarker(middle, {
+        type: "text",
+        class: "measurement-middle",
+        style: { color: "red", letterSpacing: "4px" },
+      });
+      editor.decorateMarker(middle, { type: "line", class: "measurement-row" });
+
+      await setEditorHeightInLines(component, 3);
+      const queries = spyOn(
+        editor.decorationManager,
+        "decorationPropertiesByMarkerForScreenRowRange",
+      ).and.callThrough();
+      const position = { row: 100, column: 3 };
+      const offScreenLeft = component.pixelPositionForScreenPosition(position).left;
+      const measurement = element.querySelector('.line[data-screen-row="100"][data-off-screen]');
+      expect(measurement.classList.contains("measurement-row")).toBe(true);
+      expect(measurement.querySelector(".measurement-surrounding").textContent).toBe("f");
+      expect(measurement.querySelector(".measurement-middle").textContent).toBe("f");
+      expect(queries.calls.allArgs().filter(([start, end]) => start <= 100 && end > 100)).toEqual([
+        [100, 101],
+      ]);
+
+      await setEditorHeightInLines(component, 101);
+      expect(component.pixelPositionForScreenPosition(position).left).toBe(offScreenLeft);
     });
 
     it("does not throw when called with a row far beyond the rendered range", async () => {

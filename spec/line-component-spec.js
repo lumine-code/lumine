@@ -207,6 +207,108 @@ describe("LineComponent token markup", () => {
     expect(component.element.querySelector(".marked")).toBeNull();
     expect(component.element.textContent).toBe("const value = 123;");
   });
+
+  for (const pooled of [false, true]) {
+    it(`applies foreground shaping boundaries on ${pooled ? "pooled" : "HTML"} text`, () => {
+      const text = "left#{id}";
+      const tags = [-1, -3, 5, -4, -5, 4, -6, -2];
+      const component = build(text, tags);
+      if (pooled) {
+        component.element.replaceChildren();
+        component.unpooledContents = false;
+        component.appendPooledContents();
+      }
+      document.body.appendChild(component.element);
+
+      const nodes = component.textNodes;
+      const [left, right] = nodes;
+      left.parentElement.style.color = "green";
+      right.parentElement.style.color = "red";
+      component.props.horizontalPixelPositionsByScreenLineId.set(
+        component.props.screenLine.id,
+        new Map(),
+      );
+      component.applyShapingBoundaries(component.readShapingBoundaries(new Map()));
+
+      const marker = component.element.querySelector('[aria-hidden="true"]');
+      expect(marker.style.verticalAlign).toBe("0px");
+      expect(component.element.textContent).toBe(text);
+      expect(component.textNodes).toBe(nodes);
+      expect(nodes[0]).not.toBe(left);
+      expect(nodes[1]).not.toBe(right);
+      expect(
+        component.props.horizontalPixelPositionsByScreenLineId.has(component.props.screenLine.id),
+      ).toBeFalse();
+
+      if (pooled) {
+        const pool = component.props.nodePool;
+        component.destroy();
+        expect(pool.elementsByType.SPAN.flat()).not.toContain(marker);
+      } else {
+        nodes[1].parentElement.style.color = "green";
+        component.applyShapingBoundaries(component.readShapingBoundaries(new Map()));
+        expect(component.element.querySelector("[aria-hidden]")).toBeNull();
+        expect(component.element.textContent).toBe(text);
+      }
+    });
+  }
+
+  it("keeps unaffected shaping boundaries when a neighboring color changes", () => {
+    const line = build("#{[", [-1, -3, 1, -4, -5, 1, -6, -3, 1, -4, -2]);
+    document.body.appendChild(line.element);
+    const [left, middle, right] = line.textNodes;
+    left.parentElement.style.color = "green";
+    middle.parentElement.style.color = "red";
+    right.parentElement.style.color = "green";
+    const apply = () => line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+    apply();
+    const [removed, retained] = line.element.querySelectorAll("[aria-hidden]");
+    expect(retained).toBeDefined();
+    const [, originalMiddle, originalRight] = line.textNodes;
+
+    line.textNodes[0].parentElement.style.color = "red";
+    apply();
+    expect(removed.isConnected).toBeFalse();
+    expect(line.element.querySelector("[aria-hidden]")).toBe(retained);
+    expect(line.textNodes[1]).not.toBe(originalMiddle);
+    expect(line.textNodes[2]).toBe(originalRight);
+
+    const [, newMiddle] = line.textNodes;
+    apply();
+    expect(line.textNodes[1]).toBe(newMiddle);
+    expect(line.element.textContent).toBe("#{[");
+  });
+
+  it("retargets rows with shaping boundaries as the scope tree changes", () => {
+    const tags = [-1, -3, 5, -4, -5, 4, -6, 1, -3, 1, -4, -5, 3, -6, -2];
+    const line = build("left#{id} #{x}", tags);
+    const next = build("next#{id} #{x}", tags);
+    const changed = build("next#{id} #{x}", [-1, -3, 5, -4, -5, 4, -6, 1, -3, 4, -4, -2]);
+    const fixture = document.createElement("div");
+    const style = document.createElement("style");
+    fixture.className = "shaping-retarget-fixture";
+    style.textContent = `
+      .shaping-retarget-fixture .syntax--keyword { color: green; }
+      .shaping-retarget-fixture .syntax--string { color: red; }
+    `;
+    fixture.append(style, line.element);
+    document.body.appendChild(fixture);
+    try {
+      line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+      const [retained, obsolete] = line.element.querySelectorAll("[aria-hidden]");
+      expect(obsolete).toBeDefined();
+      expect(line.retarget({ ...line.props, screenLine: next.props.screenLine })).toBeTrue();
+      expect(line.element.querySelector("[aria-hidden]")).toBe(retained);
+      expect(line.retarget({ ...line.props, screenLine: changed.props.screenLine })).toBeTrue();
+      line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+      expect([...line.element.querySelectorAll("[aria-hidden]")]).toEqual([retained]);
+      expect(obsolete.isConnected).toBeFalse();
+      expect(line.textNodes.map((node) => node.data).join("")).toBe("next#{id} #{x}");
+    } finally {
+      fixture.remove();
+    }
+  });
+
   describe("class-only decoration markup", () => {
     const text = "const value = '😀<&\r';";
     const cases = [

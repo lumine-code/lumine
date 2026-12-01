@@ -168,6 +168,7 @@ module.exports = class TextEditorComponent {
     this.nextUpdateOnlyBlinksCursors = null;
     this.linesToMeasure = new Map();
     this.extraRenderedScreenLines = new Map();
+    this.extraLineDecorations = new Map();
     this.horizontalPositionsToMeasure = new Map(); // Keys are rows with positions we want to measure, values are arrays of columns to measure
     this.horizontalPixelPositionsByScreenLineId = new Map(); // Values are maps from column to horizontal pixel positions
     this.blockDecorationsToMeasure = new Set();
@@ -183,6 +184,8 @@ module.exports = class TextEditorComponent {
     this.blockDecorationStates = new Map();
     this.bindBlockDecorationLifetime();
     this.lineComponentsByScreenLineId = new Map();
+    this.shapingUpdates = new Set();
+    this.lineGeometryUpdates = new Set();
     this.overlayComponents = new Set();
     this.remeasureScrollbars = false;
     this.pendingAutoscroll = null;
@@ -263,8 +266,11 @@ module.exports = class TextEditorComponent {
       cursors: new Map(),
     };
     this.renderedBlockDecorationElements = new Set();
-    this.textDecorationsByMarker = new Map();
-    this.textDecorationBoundaries = [];
+    this.textDecorationState = {
+      byMarker: new Map(),
+      boundaries: [],
+      cursorAnchors: new Map(),
+    };
     this.pendingScrollTopRow = this.props.initialScrollTopRow;
     this.pendingScrollLeftColumn = this.props.initialScrollLeftColumn;
     // A buffer-based scroll anchor (from a copied editor) takes precedence over
@@ -811,6 +817,14 @@ module.exports = class TextEditorComponent {
   }
 
   measureContentDuringUpdateSync(autoscroll) {
+    this.updateShapingBoundaries();
+    for (const {
+      props: { screenLine },
+    } of this.lineGeometryUpdates) {
+      if (this.previousLongestLine === screenLine) this.longestLineToMeasure = screenLine;
+    }
+    this.lineGeometryUpdates.clear();
+
     let gutterDimensionsChanged = false;
     if (this.remeasureGutterDimensions) {
       gutterDimensionsChanged = this.measureGutterDimensions();
@@ -859,6 +873,34 @@ module.exports = class TextEditorComponent {
       originForOffset(this.getScrollLeft()) !== (this.renderOriginLeft || 0) ||
       this.horizontalWindowMissesViewport()
     );
+  }
+
+  queueMountedShapingUpdates() {
+    for (const line of this.lineComponentsByScreenLineId.values()) line.queueShapingUpdate();
+  }
+
+  queueShapingForRootClassChange() {
+    const className = this.element.className;
+    if (className === this.shapingClassName) return false;
+    this.shapingClassName = className;
+    this.queueMountedShapingUpdates();
+    return this.shapingUpdates.size > 0;
+  }
+
+  updateShapingBoundaries() {
+    if (this.shapingUpdates.size === 0) return;
+    const colors = new Map();
+    const updates = [];
+    // Resolve the CSS cascade on the mounted rows. Collect every read before
+    // writing so later rows don't trigger additional style recalculations.
+    for (const line of this.shapingUpdates) {
+      if (!line.destroyed && line.ownsElement() && line.element.isConnected) {
+        const boundaries = line.readShapingBoundaries(colors);
+        if (boundaries.length || line.shapingBoundaries) updates.push({ line, boundaries });
+      }
+    }
+    this.shapingUpdates.clear();
+    for (const { line, boundaries } of updates) line.applyShapingBoundaries(boundaries);
   }
 
   updateSyncAfterMeasuringContent(updateMode = UPDATE_MODE_NORMAL) {
@@ -1407,6 +1449,8 @@ module.exports = class TextEditorComponent {
           nodePool: this.lineNodesPool,
           lineComponentsByScreenLineId,
           horizontalPixelPositionsByScreenLineId: this.horizontalPixelPositionsByScreenLineId,
+          shapingUpdates: this.shapingUpdates,
+          geometryUpdates: this.lineGeometryUpdates,
         };
 
         let tileComponent = this.lineTileComponentsById.get(tileId);
@@ -1423,6 +1467,7 @@ module.exports = class TextEditorComponent {
         if (screenRow < startRow || screenRow >= endRow) {
           const key = "extra-" + screenLine.id;
           seenExtraLineKeys.add(key);
+          const decorations = this.extraLineDecorations.get(screenRow);
 
           const lineProps = {
             offScreen: true,
@@ -1430,10 +1475,14 @@ module.exports = class TextEditorComponent {
             baseCharacterWidth: this.getBaseCharacterWidth(),
             screenLine,
             screenRow,
+            lineDecoration: decorations?.lineDecoration,
+            textDecorations: decorations?.textDecorations,
             displayLayer: this.props.model.displayLayer,
             nodePool: this.lineNodesPool,
             lineComponentsByScreenLineId,
             horizontalPixelPositionsByScreenLineId: this.horizontalPixelPositionsByScreenLineId,
+            shapingUpdates: this.shapingUpdates,
+            geometryUpdates: this.lineGeometryUpdates,
           };
 
           let lineComponent = this.extraLineComponentsByKey.get(key);
@@ -1666,10 +1715,13 @@ module.exports = class TextEditorComponent {
       // waking document observers on every scroll, while repairing core classes
       // if a package replaced className since the last render.
       const className = newClassList[i];
-      if (!this.element.classList.contains(className)) this.element.classList.add(className);
+      if (!this.element.classList.contains(className)) {
+        this.element.classList.add(className);
+      }
     }
 
     this.classList = newClassList;
+    this.queueShapingForRootClassChange();
   }
 
   queryScreenLinesToRender() {
@@ -1894,11 +1946,58 @@ module.exports = class TextEditorComponent {
 
   queryExtraScreenLinesToRender() {
     this.extraRenderedScreenLines.clear();
+    this.extraLineDecorations.clear();
     this.linesToMeasure.forEach((screenLine, row) => {
       if (row < this.getRenderedStartRow() || row >= this.getRenderedEndRow()) {
         this.extraRenderedScreenLines.set(row, screenLine);
+        const decorations = this.queryExtraLineDecorations(row);
+        if (decorations) this.extraLineDecorations.set(row, decorations);
       }
     });
+  }
+
+  queryExtraLineDecorations(row) {
+    // Measure the requested row in the same font and inline styles it will
+    // have in a tile. The gap between it and the viewport is never rendered.
+    const decorationsByMarker =
+      this.props.model.decorationManager.decorationPropertiesByMarkerForScreenRowRange(
+        row,
+        row + 1,
+      );
+    let target;
+    for (const [marker, decorations] of decorationsByMarker) {
+      let screenRange;
+      for (const decoration of decorations) {
+        const { type } = decoration;
+        const line = type === "line" || (Array.isArray(type) && type.includes("line"));
+        const text = type === "text" || (Array.isArray(type) && type.includes("text"));
+        if (!line && !text) continue;
+        target ??= {
+          startRow: row,
+          endRow: row + 1,
+          lines: [],
+          text: [],
+          byMarker: new Map(),
+          boundaries: [],
+          cursorAnchors: new Map(),
+        };
+        screenRange ??= marker.getScreenRange();
+        if (line) {
+          this.addLineDecorationToRender(
+            "line",
+            decoration,
+            screenRange,
+            marker.isReversed(),
+            target,
+          );
+        }
+        if (text) this.addTextDecorationToRender(decoration, screenRange, marker, target);
+      }
+    }
+    if (target?.boundaries.length) this.populateTextDecorationsToRender(target);
+    if (target) {
+      return { lineDecoration: target.lines[0], textDecorations: target.text[0] };
+    }
   }
 
   queryLineNumbersToRender() {
@@ -2008,9 +2107,9 @@ module.exports = class TextEditorComponent {
     this.decorationsToRender.text = [];
     this.decorationsToMeasure.highlights.length = 0;
     this.decorationsToMeasure.cursors.clear();
-    this.textDecorationsByMarker.clear();
-    this.textDecorationBoundaries.length = 0;
-    this.textDecorationCursorAnchors?.clear();
+    this.textDecorationState.byMarker.clear();
+    this.textDecorationState.boundaries.length = 0;
+    this.textDecorationState.cursorAnchors.clear();
 
     const decorationsByMarker =
       this.props.model.decorationManager.decorationPropertiesByMarkerForScreenRowRange(
@@ -2142,10 +2241,10 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  addLineDecorationToRender(type, decoration, screenRange, reversed) {
+  addLineDecorationToRender(type, decoration, screenRange, reversed, target) {
     let decorationsToRender;
     if (type === "line") {
-      decorationsToRender = this.decorationsToRender.lines;
+      decorationsToRender = target?.lines ?? this.decorationsToRender.lines;
     } else {
       const gutterName = decoration.gutterName || "line-number";
       decorationsToRender = this.decorationsToRender.lineNumbers.get(gutterName);
@@ -2165,7 +2264,8 @@ module.exports = class TextEditorComponent {
       }
     }
 
-    const renderedStartRow = this.getRenderedStartRow();
+    const renderedStartRow = target?.startRow ?? this.getRenderedStartRow();
+    const renderedEndRow = target?.endRow ?? this.getRenderedEndRow();
     let rangeStartRow = screenRange.start.row;
     let rangeEndRow = screenRange.end.row;
 
@@ -2180,8 +2280,8 @@ module.exports = class TextEditorComponent {
       omitLastRow = false;
     }
 
-    rangeStartRow = Math.max(rangeStartRow, this.getRenderedStartRow());
-    rangeEndRow = Math.min(rangeEndRow, this.getRenderedEndRow() - 1);
+    rangeStartRow = Math.max(rangeStartRow, renderedStartRow);
+    rangeEndRow = Math.min(rangeEndRow, renderedEndRow - 1);
 
     for (let row = rangeStartRow; row <= rangeEndRow; row++) {
       if (omitLastRow && row === screenRange.end.row) break;
@@ -2399,13 +2499,13 @@ module.exports = class TextEditorComponent {
     return mergedRanges;
   }
 
-  addTextDecorationToRender(decoration, screenRange, marker) {
+  addTextDecorationToRender(decoration, screenRange, marker, state = this.textDecorationState) {
     if (screenRange.isEmpty()) return;
 
     const { cursorAnchor } = decoration;
     if (cursorAnchor === "start" || cursorAnchor === "end") {
       const { row, column } = screenRange[cursorAnchor];
-      const anchorsByRow = (this.textDecorationCursorAnchors ??= new Map());
+      const anchorsByRow = state.cursorAnchors;
       let anchors = anchorsByRow.get(row);
       if (!anchors) anchorsByRow.set(row, (anchors = new Map()));
       // An anchor inside the preceding span comes before generated content
@@ -2413,15 +2513,15 @@ module.exports = class TextEditorComponent {
       if (cursorAnchor === "end" || !anchors.has(column)) anchors.set(column, cursorAnchor);
     }
 
-    let decorationsForMarker = this.textDecorationsByMarker.get(marker);
+    let decorationsForMarker = state.byMarker.get(marker);
     if (!decorationsForMarker) {
       decorationsForMarker = [];
-      this.textDecorationsByMarker.set(marker, decorationsForMarker);
-      this.textDecorationBoundaries.push({
+      state.byMarker.set(marker, decorationsForMarker);
+      state.boundaries.push({
         position: screenRange.start,
         starting: [marker],
       });
-      this.textDecorationBoundaries.push({
+      state.boundaries.push({
         position: screenRange.end,
         ending: [marker],
       });
@@ -2429,14 +2529,15 @@ module.exports = class TextEditorComponent {
     decorationsForMarker.push(decoration);
   }
 
-  populateTextDecorationsToRender() {
+  populateTextDecorationsToRender(target) {
+    const { boundaries, byMarker } = target ?? this.textDecorationState;
     // Sort all boundaries in ascending order of position
-    this.textDecorationBoundaries.sort((a, b) => a.position.compare(b.position));
+    boundaries.sort((a, b) => a.position.compare(b.position));
 
     // Combine adjacent boundaries with the same position
-    for (let i = 0; i < this.textDecorationBoundaries.length;) {
-      const boundary = this.textDecorationBoundaries[i];
-      const nextBoundary = this.textDecorationBoundaries[i + 1];
+    for (let i = 0; i < boundaries.length;) {
+      const boundary = boundaries[i];
+      const nextBoundary = boundaries[i + 1];
       if (nextBoundary && nextBoundary.position.isEqual(boundary.position)) {
         if (nextBoundary.starting) {
           if (boundary.starting) {
@@ -2454,19 +2555,19 @@ module.exports = class TextEditorComponent {
           }
         }
 
-        this.textDecorationBoundaries.splice(i + 1, 1);
+        boundaries.splice(i + 1, 1);
       } else {
         i++;
       }
     }
 
-    const renderedStartRow = this.getRenderedStartRow();
-    const renderedEndRow = this.getRenderedEndRow();
+    const renderedStartRow = target?.startRow ?? this.getRenderedStartRow();
+    const renderedEndRow = target?.endRow ?? this.getRenderedEndRow();
     const containingMarkers = [];
 
     // Iterate over boundaries to build up text decorations.
-    for (let i = 0; i < this.textDecorationBoundaries.length; i++) {
-      const boundary = this.textDecorationBoundaries[i];
+    for (let i = 0; i < boundaries.length; i++) {
+      const boundary = boundaries[i];
 
       // If multiple markers start here, sort them by order of nesting (markers ending later come first)
       if (boundary.starting && boundary.starting.length > 1) {
@@ -2491,7 +2592,7 @@ module.exports = class TextEditorComponent {
       let className, style;
       for (let j = 0; j < containingMarkers.length; j++) {
         const marker = containingMarkers[j];
-        const decorations = this.textDecorationsByMarker.get(marker);
+        const decorations = byMarker.get(marker);
         for (let k = 0; k < decorations.length; k++) {
           const decoration = decorations[k];
           if (decoration.class) {
@@ -2513,37 +2614,44 @@ module.exports = class TextEditorComponent {
 
       // Add decoration start with className/style for current position's column,
       // and also for the start of every row up until the next decoration boundary
-      if (boundary.position.row >= renderedStartRow) {
+      if (boundary.position.row >= renderedStartRow && boundary.position.row < renderedEndRow) {
         this.addTextDecorationStart(
           boundary.position.row,
           boundary.position.column,
           className,
           style,
+          target,
         );
       }
-      const nextBoundary = this.textDecorationBoundaries[i + 1];
+      const nextBoundary = boundaries[i + 1];
       if (nextBoundary) {
         let row = Math.max(boundary.position.row + 1, renderedStartRow);
         const endRow = Math.min(nextBoundary.position.row, renderedEndRow);
         for (; row < endRow; row++) {
-          this.addTextDecorationStart(row, 0, className, style);
+          this.addTextDecorationStart(row, 0, className, style, target);
         }
 
-        if (row === nextBoundary.position.row && nextBoundary.position.column !== 0) {
-          this.addTextDecorationStart(row, 0, className, style);
+        if (
+          row < renderedEndRow &&
+          row === nextBoundary.position.row &&
+          nextBoundary.position.column !== 0
+        ) {
+          this.addTextDecorationStart(row, 0, className, style, target);
         }
       }
     }
   }
 
-  addTextDecorationStart(row, column, className, style) {
-    const renderedStartRow = this.getRenderedStartRow();
-    let decorationStarts = this.decorationsToRender.text[row - renderedStartRow];
+  addTextDecorationStart(row, column, className, style, target) {
+    const renderedStartRow = target?.startRow ?? this.getRenderedStartRow();
+    const text = target?.text ?? this.decorationsToRender.text;
+    let decorationStarts = text[row - renderedStartRow];
     if (!decorationStarts) {
       decorationStarts = [];
-      this.decorationsToRender.text[row - renderedStartRow] = decorationStarts;
+      text[row - renderedStartRow] = decorationStarts;
     }
-    let cursorAnchor = this.textDecorationCursorAnchors?.get(row)?.get(column);
+    const { cursorAnchors } = target ?? this.textDecorationState;
+    let cursorAnchor = cursorAnchors.get(row)?.get(column);
     const line = this.renderedScreenLineForRow(row);
     if (line?.startScreenColumn != null) {
       column -= line.startScreenColumn;
@@ -2670,7 +2778,11 @@ module.exports = class TextEditorComponent {
   }
 
   pixelLeftForCursorAnchor(screenLine, column) {
-    if (!this.textDecorationCursorAnchors?.size || !screenLine) return;
+    if (
+      !screenLine ||
+      (!this.textDecorationState.cursorAnchors.size && !this.extraLineDecorations.size)
+    )
+      return;
     const line = this.lineComponentsByScreenLineId.get(screenLine.id);
     const anchor = line?.cursorAnchors?.get(column - (screenLine.startScreenColumn || 0));
     if (!anchor) return;
@@ -2933,6 +3045,18 @@ module.exports = class TextEditorComponent {
       }
       this.observeVisibility();
 
+      // Packages can change the editor's classes without scheduling a render.
+      // The sync update records the same class name and consumes its mutations.
+      this.rootClassObserver = new this.window.MutationObserver((_records, observer) => {
+        if (observer === this.rootClassObserver && this.queueShapingForRootClassChange()) {
+          this.scheduleUpdate();
+        }
+      });
+      this.rootClassObserver.observe(this.element, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+
       this.resizeObserver = new this.window.ResizeObserver(this.didResize.bind(this));
       this.observeResizeTargets();
 
@@ -3030,6 +3154,8 @@ module.exports = class TextEditorComponent {
         this.softWrapDebounceTimer = null;
       }
       this.intersectionObserver.disconnect();
+      this.rootClassObserver.disconnect();
+      this.rootClassObserver = null;
       this.resizeObserver.disconnect();
       if (this.gutterContainerResizeObserver) this.gutterContainerResizeObserver.disconnect();
       if (this.layoutResizeSubscription) {
@@ -3058,6 +3184,7 @@ module.exports = class TextEditorComponent {
       }
       this.visible = true;
       this.props.model.setVisible(true);
+      this.queueMountedShapingUpdates();
       this.resizeBlockDecorationMeasurementsArea = true;
       // A newly opened editor or one returning from a background pane must
       // wrap at its real width on the reveal paint; the debounce only
@@ -3319,6 +3446,7 @@ module.exports = class TextEditorComponent {
   didUpdateStyles() {
     this.remeasureCharacterDimensions = true;
     this.horizontalPixelPositionsByScreenLineId.clear();
+    this.queueMountedShapingUpdates();
     this.scheduleUpdate();
   }
 
@@ -5072,6 +5200,7 @@ module.exports = class TextEditorComponent {
         this.renderedScreenLines[row - this.renderedScreenLinesStartRow] =
           screenLines[row - tileStartRow];
     }
+    this.updateShapingBoundaries();
   }
 
   didChangeFoldability(rows) {

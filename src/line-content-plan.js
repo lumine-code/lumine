@@ -55,7 +55,7 @@ function buildPlan({ displayLayer, screenLine, textDecorations }) {
 // Validate the previous owned tree before mutating anything. Package-added
 // attributes/children, focused content and unsupported styles retain the
 // ordinary replacement path; no invisible shadow DOM or CSS approximation.
-function visit(element, plan, update, textNodes) {
+function visit(element, plan, update, textNodes, shapingMarkers) {
   let parent = element,
     child = parent.firstChild;
   const stack = [];
@@ -69,6 +69,10 @@ function visit(element, plan, update, textNodes) {
     return true;
   };
   for (const part of plan) {
+    if (shapingMarkers?.has(child)) {
+      if (child.firstChild) return false;
+      child = child.nextSibling;
+    }
     if (part.kind === "close") {
       if (!finish() || !stack.length) return false;
       [parent, child] = stack.pop();

@@ -9,6 +9,25 @@ const CURSOR_ANCHOR_STYLE = { display: "inline-block", width: "0px", height: "0p
 const scopeMarkup = new Map();
 const elementOwners = new WeakMap();
 const { buildPlan, visit } = require("./line-content-plan");
+
+function isAsciiGraphic(code) {
+  return code > 32 && code < 127;
+}
+
+function foregroundColor(element, colors) {
+  let color = colors.get(element);
+  if (color === undefined) {
+    const style = element.ownerDocument.defaultView.getComputedStyle(element);
+    color = style.webkitTextFillColor || style.color;
+    colors.set(element, color);
+  }
+  return color;
+}
+
+function matchesShapingBoundary({ left, right, marker }, boundary) {
+  return left === boundary.left && right === boundary.right && right.previousSibling === marker;
+}
+
 function scopeOpeningTag(className) {
   let html = scopeMarkup.get(className);
   if (html === undefined) {
@@ -38,6 +57,7 @@ module.exports = class LineComponent {
     }
 
     this.appendContents();
+    this.queueShapingUpdate();
     lineComponentsByScreenLineId.set(screenLine.id, this);
   }
 
@@ -46,11 +66,15 @@ module.exports = class LineComponent {
     if (this.props.lineDecoration !== newProps.lineDecoration) {
       this.props.lineDecoration = newProps.lineDecoration;
       this.element.className = this.buildClassName();
+      // A theme can change the font or ligatures on the active row.
+      this.invalidateTextGeometry();
+      this.queueShapingUpdate();
     }
 
     if (this.props.screenRow !== newProps.screenRow) {
       this.props.screenRow = newProps.screenRow;
       this.element.dataset.screenRow = newProps.screenRow;
+      this.queueShapingUpdate();
     }
 
     if (!textDecorationsEqual(this.props.textDecorations, newProps.textDecorations)) {
@@ -60,14 +84,104 @@ module.exports = class LineComponent {
       // the element, and any survivor shifts all subsequent renders right.
       while (this.element.firstChild) this.element.firstChild.remove();
       this.appendContents();
+      this.queueShapingUpdate();
       // The rebuild can change rendered glyph widths (bold ranges, injected
       // ::before content), so this line's cached horizontal pixel positions
       // are stale; evict them so cursors and highlights re-measure.
-      const { horizontalPixelPositionsByScreenLineId, screenLine } = this.props;
-      if (horizontalPixelPositionsByScreenLineId) {
-        horizontalPixelPositionsByScreenLineId.delete(screenLine.id);
+      this.invalidateTextGeometry();
+    }
+  }
+
+  invalidateTextGeometry() {
+    const { horizontalPixelPositionsByScreenLineId, screenLine, geometryUpdates } = this.props;
+    horizontalPixelPositionsByScreenLineId?.delete(screenLine.id);
+    geometryUpdates?.add(this);
+  }
+
+  queueShapingUpdate() {
+    const { shapingUpdates, screenLine, textDecorations } = this.props;
+    if (shapingUpdates && (screenLine.tags.length > 1 || textDecorations?.length)) {
+      shapingUpdates.add(this);
+    }
+  }
+
+  readShapingBoundaries(colors) {
+    const boundaries = [];
+    const walker = this.element.ownerDocument.createTreeWalker(this.element, NodeFilter.SHOW_TEXT);
+    let left = null;
+    for (let right; (right = walker.nextNode());) {
+      if (!right.length) continue;
+      if (
+        left &&
+        left.parentElement !== right.parentElement &&
+        // Keep programming ligatures from spanning styles without splitting
+        // grapheme clusters or joining scripts such as Arabic.
+        isAsciiGraphic(left.data.charCodeAt(left.length - 1)) &&
+        isAsciiGraphic(right.data.charCodeAt(0)) &&
+        foregroundColor(left.parentElement, colors) !== foregroundColor(right.parentElement, colors)
+      ) {
+        boundaries.push({ left, right });
+      }
+      left = right;
+    }
+    return boundaries;
+  }
+
+  applyShapingBoundaries(boundaries) {
+    const previous = this.shapingBoundaries;
+    if (!previous && boundaries.length === 0) return;
+    if (
+      previous?.length === boundaries.length &&
+      previous.every((boundary, index) => matchesShapingBoundary(boundary, boundaries[index]))
+    )
+      return;
+
+    const remaining = previous && new Map(previous.map((boundary) => [boundary.right, boundary]));
+    const replacements = new Map();
+    for (const boundary of boundaries) {
+      const { left, right } = boundary;
+      const current = remaining?.get(right);
+      if (current && matchesShapingBoundary(current, boundary)) {
+        boundary.marker = current.marker;
+        remaining.delete(right);
+        continue;
+      }
+      const marker = this.element.ownerDocument.createElement("span");
+      marker.setAttribute("aria-hidden", "true");
+      // A numeric zero leaves the baseline unchanged and breaks shaping at
+      // this inline box's edges (CSS Text, Shaping Across Element Boundaries).
+      marker.style.verticalAlign = "0px";
+      right.before(marker);
+      boundary.marker = marker;
+      replacements.set(left, null);
+      replacements.set(right, null);
+    }
+    for (const { left, right, marker } of remaining?.values() ?? []) {
+      marker.remove();
+      // Reusing a row can remove either former neighbor with its old scope.
+      if (this.element.contains(left)) replacements.set(left, null);
+      if (this.element.contains(right)) replacements.set(right, null);
+    }
+
+    // Blink can reuse one half of a shaped glyph across a new inline boundary.
+    // Replacing both text nodes asks it to shape the join again before measuring.
+    for (const node of replacements.keys()) {
+      const replacement = node.cloneNode();
+      node.replaceWith(replacement);
+      replacements.set(node, replacement);
+    }
+    if (this.cachedTextNodes) {
+      for (let i = 0; i < this.cachedTextNodes.length; i++) {
+        const node = this.cachedTextNodes[i];
+        this.cachedTextNodes[i] = replacements.get(node) ?? node;
       }
     }
+    for (const boundary of boundaries) {
+      boundary.left = replacements.get(boundary.left) ?? boundary.left;
+      boundary.right = replacements.get(boundary.right) ?? boundary.right;
+    }
+    this.shapingBoundaries = boundaries.length ? boundaries : null;
+    this.invalidateTextGeometry();
   }
 
   updateHorizontalPosition(props) {
@@ -85,6 +199,8 @@ module.exports = class LineComponent {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.props.shapingUpdates?.delete(this);
+    this.props.geometryUpdates?.delete(this);
     const {
       nodePool,
       lineComponentsByScreenLineId,
@@ -112,6 +228,7 @@ module.exports = class LineComponent {
     // HTML-built descendants were never borrowed from the pool. Retain only
     // the line shell, rather than accumulating unused token nodes there.
     if (this.unpooledContents) this.element.replaceChildren();
+    else for (const { marker } of this.shapingBoundaries ?? []) marker.remove();
     nodePool.release(this.element);
   }
 
@@ -121,6 +238,7 @@ module.exports = class LineComponent {
 
   appendContents() {
     this.contentPlan = null;
+    this.shapingBoundaries = null;
     this.cursorAnchors?.clear();
     const { screenLine, textDecorations } = this.props;
     this.unpooledContents =
@@ -226,8 +344,11 @@ module.exports = class LineComponent {
           part.kind === this.contentPlan[index].kind &&
           part.className === this.contentPlan[index].className,
       );
+    const markers =
+      this.shapingBoundaries && new Set(this.shapingBoundaries.map(({ marker }) => marker));
     const nodes = sameShape || this.cachedTextNodes != null ? [] : null;
-    if (!visit(this.element, this.contentPlan, false, sameShape ? nodes : null)) return false;
+    if (!visit(this.element, this.contentPlan, false, sameShape ? nodes : null, markers))
+      return false;
     const previous = this.props.screenLine;
     if (sameShape) {
       let index = 0;
@@ -236,7 +357,11 @@ module.exports = class LineComponent {
           const node = nodes[index++];
           if (node.data !== part.value) node.data = part.value;
         }
-    } else visit(this.element, plan, true, nodes);
+    } else {
+      // Leave owned markers in retained scopes. The next shaping pass keeps
+      // valid joins and removes those that no longer have these neighbors.
+      visit(this.element, plan, true, nodes, markers);
+    }
     this.contentPlan = plan;
     if (this.props.lineComponentsByScreenLineId.get(previous.id) === this)
       this.props.lineComponentsByScreenLineId.delete(previous.id);
@@ -254,6 +379,7 @@ module.exports = class LineComponent {
       }
     }
     props.lineComponentsByScreenLineId.set(props.screenLine.id, this);
+    this.queueShapingUpdate();
     return true;
   }
 

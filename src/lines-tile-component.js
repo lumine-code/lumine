@@ -95,6 +95,8 @@ module.exports = class LinesTileComponent {
       displayLayer,
       lineComponentsByScreenLineId,
       horizontalPixelPositionsByScreenLineId,
+      shapingUpdates,
+      geometryUpdates,
     } = this.props;
 
     this.lineComponents = [];
@@ -110,6 +112,8 @@ module.exports = class LinesTileComponent {
         nodePool,
         lineComponentsByScreenLineId,
         horizontalPixelPositionsByScreenLineId,
+        shapingUpdates,
+        geometryUpdates,
       });
       target.appendChild(component.element);
       this.lineComponents.push(component);
@@ -192,6 +196,8 @@ module.exports = class LinesTileComponent {
       displayLayer,
       lineComponentsByScreenLineId,
       horizontalPixelPositionsByScreenLineId,
+      shapingUpdates,
+      geometryUpdates,
     } = newProps;
 
     const oldScreenLines = oldProps.screenLines;
@@ -221,6 +227,8 @@ module.exports = class LinesTileComponent {
           nodePool,
           lineComponentsByScreenLineId,
           horizontalPixelPositionsByScreenLineId,
+          shapingUpdates,
+          geometryUpdates,
         });
         this.element.appendChild(newScreenLineComponent.element);
         this.lineComponents.push(newScreenLineComponent);
@@ -266,6 +274,8 @@ module.exports = class LinesTileComponent {
               nodePool,
               lineComponentsByScreenLineId,
               horizontalPixelPositionsByScreenLineId,
+              shapingUpdates,
+              geometryUpdates,
             });
             this.element.insertBefore(
               newScreenLineComponent.element,
@@ -306,6 +316,8 @@ module.exports = class LinesTileComponent {
             nodePool,
             lineComponentsByScreenLineId,
             horizontalPixelPositionsByScreenLineId,
+            shapingUpdates,
+            geometryUpdates,
           });
           this.element.insertBefore(newScreenLineComponent.element, oldScreenLineComponent.element);
           oldScreenLineComponent.destroy();
