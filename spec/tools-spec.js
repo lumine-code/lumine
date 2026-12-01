@@ -171,6 +171,21 @@ describe("Renders Markdown", () => {
       expect(output).toContain('id="user-content-install"');
       expect(output).toContain('href="#install"');
     });
+    it("keeps Unicode and emoji aliases in unique anchors for each render", () => {
+      const heading = "## Étude :rocket: `A&B`";
+      const options = { useGitHubHeadings: true, useDefaultEmoji: true, sanitize: false };
+      const output = lumine.tools.markdown.render(`${heading}\n\n${heading}`, options);
+      expect(output).toContain(
+        '<a id="user-content-étude-rocket-ab" class="anchor" href="#étude-rocket-ab" aria-hidden="true"></a>',
+      );
+      expect(output).toContain(
+        '<a id="user-content-étude-rocket-ab-1" class="anchor" href="#étude-rocket-ab-1" aria-hidden="true"></a>',
+      );
+      expect(output).toContain("Étude 🚀 <code>A&amp;B</code>");
+      expect(lumine.tools.markdown.render(heading, options)).not.toContain(
+        'id="user-content-étude-rocket-ab-1"',
+      );
+    });
     it("does not inject heading link icons", () => {
       const output = lumine.tools.markdown.render("## Install", {
         useGitHubHeadings: true,

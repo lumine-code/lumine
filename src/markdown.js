@@ -9,7 +9,6 @@ const mdComponents = {
     domPurify: null,
     yaml: null,
     markdownItEmoji: null,
-    markdownItGitHubHeadings: null,
     markdownItTaskCheckbox: null,
   },
   // Regex Declarations
@@ -23,6 +22,43 @@ const mdComponents = {
     },
   },
 };
+
+function addGitHubHeadingLinks(markdown) {
+  const GithubSlugger = require("github-slugger");
+  const slugger = new GithubSlugger();
+  let Token;
+  markdown.core.ruler.push("github_heading_links", (state) => {
+    Token = state.Token;
+  });
+
+  markdown.renderer.rules.heading_open = (tokens, index, options, env, renderer) => {
+    const children = tokens[index + 1].children;
+    if (children?.length) {
+      // Slug emoji aliases and preserve the spacing between rendered text fragments.
+      const inline = children.map((token) =>
+        token.type === "emoji" ? { ...token, content: token.markup } : token,
+      );
+      const text = renderer
+        .renderInline(inline, options, env)
+        .split(/<[^>]+>/)
+        .map((fragment) => fragment.trim())
+        .filter(Boolean)
+        .join(" ")
+        .replace(/&[a-z#][a-z0-9]{1,31};/gi, (entity) => markdown.utils.unescapeAll(entity))
+        .replace(/[<>]/g, "");
+      const slug = slugger.slug(text);
+      const link = new Token("link_open", "a", 1);
+      // Prefix the id so it survives DOMPurify. GitHub links keep the bare fragment.
+      link.attrSet("id", `user-content-${slug}`);
+      link.attrSet("class", "anchor");
+      link.attrSet("href", `#${slug}`);
+      link.attrSet("aria-hidden", "true");
+      children.unshift(link, new Token("link_close", "a", -1));
+    }
+
+    return renderer.renderToken(tokens, index, options);
+  };
+}
 
 function parseFrontMatter(content) {
   const opening = /^\uFEFF?---(?:(yaml|yml|json))?[ \t]*\r?\n/.exec(content);
@@ -67,8 +103,7 @@ function parseFrontMatter(content) {
  * @param {Boolean} [givenOpts.handleFrontMatter=true] - Whether YAML or JSON frontmatter
  * data should be processed and displayed. Other language headers remain Markdown.
  * @param {Boolean} [givenOpts.useDefaultEmoji=false] - Whether `markdown-it-emoji` should be enabled.
- * @param {Boolean} [givenOpts.useGitHubHeadings=false] - Whether `markdown-it-github-headings`
- * should be enabled. False by default.
+ * @param {Boolean} [givenOpts.useGitHubHeadings=false] - Whether to add GitHub-style heading anchors.
  * @param {Boolean} [givenOpts.useTaskCheckbox=true] - Whether `markdown-it-task-checkbox`
  * should be enabled. True by default.
  * @param {Boolean} [givenOpts.taskCheckboxDisabled=true] - Controls `markdown-it-task-checkbox`
@@ -101,7 +136,7 @@ function renderMarkdown(content, givenOpts = {}) {
     breaks: false, // Convert `\n` in paragraphs into `<br>`
     handleFrontMatter: true, // Determines if Front Matter content should be parsed
     useDefaultEmoji: false, // Use `markdown-it-emoji`
-    useGitHubHeadings: false, // Use `markdown-it-github-headings`
+    useGitHubHeadings: false,
     useTaskCheckbox: true, // Use `markdown-it-task-checkbox`
     taskCheckboxDisabled: true, // `markdown-it-task-checkbox`: Disable checkbox interactivity
     taskCheckboxDivWrap: false, // `markdown-it-task-checkbox`: Wrap div around checkbox
@@ -160,11 +195,7 @@ function renderMarkdown(content, givenOpts = {}) {
     md.use(mdComponents.deps.markdownItEmoji, {});
   }
   if (opts.useGitHubHeadings) {
-    mdComponents.deps.markdownItGitHubHeadings ??= require("markdown-it-github-headings");
-    // Keep the default prefix so heading ids survive DOMPurify.
-    md.use(mdComponents.deps.markdownItGitHubHeadings, {
-      enableHeadingLinkIcons: false,
-    });
+    addGitHubHeadingLinks(md);
   }
   if (opts.useTaskCheckbox) {
     mdComponents.deps.markdownItTaskCheckbox ??= require("markdown-it-task-checkbox");
