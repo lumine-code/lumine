@@ -186,7 +186,7 @@ lumine-dock > .lumine-dock-inner:not(.lumine-dock-open) > .lumine-dock-toggle-bu
     border-radius: var(--lumine-dock-toggle-radius);
     background-color: var(--tool-panel-background-color);
     border: var(--lumine-dock-divider-size) solid var(--tool-panel-border-color);
-    transition: transform 0.2s ease-out 0s;
+    transition: transform var(--lumine-reveal-transition);
 
     position: absolute;
     display: flex;
@@ -237,7 +237,7 @@ lumine-dock > .lumine-dock-inner:not(.lumine-dock-open) > .lumine-dock-toggle-bu
 
   /* Animate the icon. */
   .icon {
-    transition: opacity 0.1s ease-in 0.1s; /* intro */
+    transition: opacity var(--lumine-reveal-transition);
     opacity: 1;
 
     &::before {
@@ -248,8 +248,6 @@ lumine-dock > .lumine-dock-inner:not(.lumine-dock-open) > .lumine-dock-toggle-bu
   }
   &:not(.lumine-dock-toggle-button-visible) {
     .lumine-dock-toggle-button-inner {
-      transition: transform 0.2s ease-out 0.1s;
-
       &.right {
         transform: translateX(calc(50% + var(--lumine-dock-toggle-overlap)));
       }
@@ -263,7 +261,6 @@ lumine-dock > .lumine-dock-inner:not(.lumine-dock-open) > .lumine-dock-toggle-bu
 
     .icon {
       opacity: 0;
-      transition: opacity 0.2s ease-out 0s;
     }
   }
 }

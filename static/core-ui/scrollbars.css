@@ -1,3 +1,16 @@
+/* Share the reveal timing with dock toggles. Isolated scrollbar documents
+   also load this stylesheet on its own. */
+:root {
+  --lumine-reveal-transition: 0s;
+
+  @media (prefers-reduced-motion: no-preference) {
+    --lumine-reveal-transition: 120ms ease-out;
+  }
+}
+.disable-animations {
+  --lumine-reveal-transition: 0s;
+}
+
 @property --scrollbar-size {
   syntax: "<length>";
   inherits: true;
@@ -81,7 +94,7 @@ lumine-text-editor ::-webkit-scrollbar-thumb {
   touch-action: none;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--lumine-reveal-transition);
   background: transparent;
   z-index: 1;
 }
@@ -169,14 +182,6 @@ lumine-text-editor .lumine-scrollbar.is-dragging > .scrollbar-thumb {
 }
 .lumine-scrollbar-overlay.is-left.is-document > .vertical {
   box-shadow: inset -1px 0 0 var(--scrollbar-border-color);
-}
-@media (prefers-reduced-motion: reduce) {
-  .lumine-scrollbar {
-    transition: none;
-  }
-}
-.disable-animations .lumine-scrollbar {
-  transition: none;
 }
 @media (forced-colors: active) {
   .lumine-scrollbar {
