@@ -5214,7 +5214,7 @@ module.exports = class TextEditorComponent {
     return this.restoreScrollAnchor(anchor);
   }
 
-  captureEditScrollAnchor(insertionPoint) {
+  captureEditScrollAnchor(insertionPoint, { anchorTextBoundary = true } = {}) {
     if (
       !this.hasInitialMeasurements ||
       this.pendingScrollAnchor ||
@@ -5230,7 +5230,7 @@ module.exports = class TextEditorComponent {
       { indexedOnly: true },
     );
     if (!bufferPosition || (insertionPoint && !insertionPoint.isEqual(bufferPosition))) return null;
-    const rowEdge = this.rowEdgeForPixelPosition(row, scrollTop, { anchorTextBoundary: true });
+    const rowEdge = this.rowEdgeForPixelPosition(row, scrollTop, { anchorTextBoundary });
     return {
       type: "row",
       bufferPosition,
@@ -5434,7 +5434,12 @@ module.exports = class TextEditorComponent {
         cursorTop + this.getLineHeight() > scrollTop
       ) {
         screenRow = cursorRow;
-        rowEdge = "text-start";
+        // A caret at the unadorned viewport edge shares the origin with a
+        // block that may be measured in this reflow. Keep that block visible.
+        rowEdge =
+          cursorTop === scrollTop
+            ? this.rowEdgeForPixelPosition(cursorRow, cursorTop)
+            : "text-start";
         // Anchor the cursor's actual buffer position, not column 0 of its
         // current wrapped screen row. After the width changes, that wrapped
         // segment may start at a different buffer column; anchoring its old
@@ -5615,7 +5620,9 @@ module.exports = class TextEditorComponent {
     if (this.props.model.isDestroyed()) return callback();
     if (this.shouldDeferBlockProjection()) {
       if (!this.blockProjectionPending) {
-        this.pendingReflowScrollAnchor ??= this.captureEditScrollAnchor();
+        this.pendingReflowScrollAnchor ??= this.captureEditScrollAnchor(null, {
+          anchorTextBoundary: false,
+        });
         this.blockProjectionPending = true;
       }
       return callback();

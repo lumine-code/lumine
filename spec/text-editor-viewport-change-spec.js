@@ -167,6 +167,41 @@ describe("Viewport position through buffer changes", () => {
     expect(item.isConnected).toBe(true);
   });
 
+  it("shows a block added at an unadorned viewport boundary while the editor is hidden", () => {
+    build(makeLines(150));
+    element.remove();
+    const item = makeBlockItem();
+    editor.decorateMarker(editor.markBufferPosition([0, 0]), {
+      type: "block",
+      position: "before",
+      item,
+    });
+
+    jasmine.attachToDOM(element);
+    component.updateSync();
+
+    expect(element.getScrollTop()).toBe(0);
+    expect(item.isConnected).toBe(true);
+    expect(component.heightForBlockDecorationsBeforeRow(0)).toBeCloseTo(80, 5);
+  });
+
+  it("keeps the viewport origin when a block before the caret is first measured during reflow", () => {
+    build(makeLines(150), { softWrapped: true });
+    element.setUpdatedSynchronously(false);
+    editor.setCursorBufferPosition([0, 0], { autoscroll: false });
+    editor.decorateMarker(editor.markBufferPosition([0, 0]), {
+      type: "block",
+      position: "before",
+      item: makeBlockItem(),
+    });
+
+    editor.update({ softWrapMaxColumn: 40 });
+    component.updateSync();
+
+    expect(element.getScrollTop()).toBe(0);
+    expect(component.heightForBlockDecorationsBeforeRow(0)).toBeCloseTo(80, 5);
+  });
+
   for (const action of ["adding", "moving", "removing"]) {
     it(`keeps a pending hidden reflow cold when ${action} a block near the start`, () => {
       const readingRow = 9000;
