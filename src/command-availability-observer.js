@@ -56,8 +56,9 @@ module.exports = class CommandAvailabilityObserver {
       "onDidChangeGrammar",
       "onDidChangeReadOnly",
       "onDidChangeFileState",
-      "onDidChangeCursorPosition",
-      "onDidChangeSelectionRange",
+      "onDidChangeCursorBufferPosition",
+      "onDidChangeSelectionBufferRange",
+      "onDidChangeSoftWrapColumn",
     ])
       subscriptions.add(editor[method](() => this.invalidate()));
     this.invalidate();

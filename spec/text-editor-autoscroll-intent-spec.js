@@ -101,6 +101,20 @@ describe("Editor autoscroll intent", () => {
     expectVisible(editor.getCursorBufferPosition());
   });
 
+  it("projects an unobserved cursor reveal only when the view applies it", () => {
+    scrollToRow(20);
+    editor.setCursorBufferPosition([170, 0], { autoscroll: false });
+    const cursor = editor.getLastCursor();
+    const project = spyOn(cursor, "getScreenRange").and.callThrough();
+
+    cursor.autoscroll({ mode: "center" });
+    expect(project).not.toHaveBeenCalled();
+
+    component.updateSync();
+    expect(project).toHaveBeenCalledTimes(1);
+    expectVisible([170, 0]);
+  });
+
   it("keeps a wheel scroll made after a queued reveal", () => {
     const scrollWheel = () => {
       const event = new WheelEvent("wheel", { deltaY: 80, bubbles: true, cancelable: true });

@@ -20,6 +20,32 @@ describe("TextEditorElement", () => {
     return element;
   }
 
+  it("reports hide and reveal even when the editor renders the same scroll geometry", () => {
+    const element = buildTextEditorElement({ attach: false });
+    element.style.cssText = "width:600px;height:300px";
+    const observed = jasmine.createSpy("visibility");
+    const subscription = element.onDidChangeVisibility(observed);
+    try {
+      expect(element.isVisible()).toBeFalse();
+      jasmine.attachToDOM(element);
+      expect(element.isVisible()).toBeTrue();
+
+      const component = element.getComponent();
+      element.style.display = "none";
+      component.didHide();
+      expect(element.isVisible()).toBeFalse();
+      element.style.removeProperty("display");
+      component.didShow();
+      expect(element.isVisible()).toBeTrue();
+
+      expect(observed.calls.allArgs()).toEqual([[true], [false], [true]]);
+    } finally {
+      subscription.dispose();
+      element.getModel().destroy();
+      element.remove();
+    }
+  });
+
   it("exposes viewport row geometry before blocks without scanning document layout", () => {
     const element = buildTextEditorElement({ attach: false });
     const component = element.getComponent();

@@ -48,7 +48,22 @@ module.exports = class Cursor extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChangePosition(callback) {
+    this.marker.refreshScreenChangeSnapshot();
     return this.emitter.on("did-change-position", callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Observe this cursor with the buffer-coordinate event delivered by
+   * {@link TextEditor#onDidChangeCursorBufferPosition}.
+   *
+   * @param {Function} callback
+   * @returns {Disposable}
+   */
+  onDidChangeBufferPosition(callback) {
+    return this.emitter.on("did-change-buffer-position", callback);
   }
 
   /**
@@ -1093,11 +1108,7 @@ module.exports = class Cursor extends Model {
   }
 
   autoscroll(options = {}) {
-    this.editor.requestAutoscroll(
-      this.getScreenRange(),
-      { ...options, clip: false },
-      { cursor: this },
-    );
+    this.editor.requestAutoscroll(undefined, { ...options, clip: false }, { cursor: this });
   }
 
   getBeginningOfNextParagraphBufferPosition() {

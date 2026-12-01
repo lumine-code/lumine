@@ -194,6 +194,29 @@ class TextEditorElement extends HTMLElement {
     return this.emitter.on("did-change-scroll-geometry", callback);
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Returns the renderer's current viewport visibility without measuring layout.
+   * @returns {Boolean}
+   */
+  isVisible() {
+    return this.component?.visible === true;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Observe when this editor is shown or hidden.
+   * @param {Function} callback - Receives the current visibility as a Boolean.
+   * @returns {Disposable}
+   */
+  onDidChangeVisibility(callback) {
+    return this.emitter.on("did-change-visibility", callback);
+  }
+
   onDidStartScrollAnimation(callback) {
     return this.emitter.on("did-start-scroll-animation", callback);
   }

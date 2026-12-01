@@ -197,7 +197,7 @@ async function prepare(editor, data, options, queue) {
     buffer.onDidChangePath(cancel),
     buffer.onDidDestroy(cancel),
     editor.onDidDestroy(cancel),
-    editor.onDidChangeSelectionRange(cancel),
+    editor.onDidChangeSelectionBufferRange(cancel),
     editor.onDidChangeReadOnly(cancel),
   );
   try {

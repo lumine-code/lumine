@@ -37,6 +37,7 @@ const { confirmSave, sameSavePath } = require("./save-confirmation");
 
 const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
 const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
+const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
 
 function textExtent(text) {
   if (text instanceof PieceTree) return Point.fromObject(text.positionAt(text.length));
@@ -1998,7 +1999,11 @@ class TextBuffer {
         ? (TextPatch.fromIndependentChanges(canonicalChanges) ?? patchFromChanges(changes))
         : null;
       edit.commit();
-      this.updateTransactionPositions(displayChange, changes);
+      const projectionEdits =
+        this.transactionPositions?.size >= MIN_TRACKERS_FOR_EDIT_INDEX
+          ? require("./buffer-position-after-change").indexIndependentEdits(canonicalChanges)
+          : changes;
+      this.updateTransactionPositions(displayChange, projectionEdits);
       this.cachedText = null;
       if (recordHistory) this.historyProvider.pushPatch(patch);
       const updateErrors = [];
@@ -2058,7 +2063,7 @@ class TextBuffer {
       // splices before surfacing an observer error so rollback can invert the
       // same complete batch rather than an unreported suffix.
       try {
-        this.updateDisplayLayersForChange(displayChange, changes);
+        this.updateDisplayLayersForChange(displayChange, projectionEdits);
       } catch (error) {
         updateErrors.push(error);
       }

@@ -56,6 +56,8 @@ class DisplayLayer {
     this.changeOriginsSinceLastEvent = new Set();
     this.emittingChanges = false;
     this.mappingGeneration = 0;
+    this.screenMarkerNotificationsDeferred = false;
+    this.pendingScreenMarkerNotificationOrigin = null;
     this.windowGeneration = 0;
     this.pendingGeometryStableChange = null;
     this.pendingWrappedReflow = null;
@@ -182,7 +184,9 @@ class DisplayLayer {
       this.clearSpatialIndex();
       this.emitter.emit("did-reset");
       this.notifyObserversIfMarkerScreenPositionsChanged();
+      return true;
     }
+    return false;
   }
 
   copy() {
@@ -1529,7 +1533,7 @@ class DisplayLayer {
     } else this.reset({ softWrapColumn });
   }
 
-  bufferPositionForPreviousScreenPosition(screenPosition) {
+  bufferPositionForPreviousScreenPosition(screenPosition, { indexedOnly = false } = {}) {
     // Earlier edits in this transaction may already have changed the screen
     // mapping even though the view has yet to receive their row changes.
     const hunk = this.changesSinceLastEvent.changeForOldPosition(screenPosition);
@@ -1539,6 +1543,14 @@ class DisplayLayer {
       sameExtent && compare(screenPosition, hunk.oldEnd) < 0
         ? traverse(hunk.newStart, traversal(screenPosition, hunk.oldStart))
         : bufferPositionThroughHunk(screenPosition, hunk, "backward");
+    // A speculative edit anchor must not populate a cold projection.
+    if (
+      indexedOnly &&
+      (currentScreenPosition.row >= this.screenLineLengths.length ||
+        (this.softWrapColumn === Infinity && !this.layoutState.unwrapped))
+    ) {
+      return null;
+    }
     return this.translateScreenPosition(currentScreenPosition);
   }
 
@@ -1852,9 +1864,34 @@ class DisplayLayer {
   }
 
   notifyObserversIfMarkerScreenPositionsChanged(origin = "edit") {
+    if (this.screenMarkerNotificationsDeferred) {
+      // Recomputing a distant marker can build the wrap index from scratch.
+      // A hidden editor can wait for its next show to publish screen changes.
+      const previous = this.pendingScreenMarkerNotificationOrigin;
+      this.pendingScreenMarkerNotificationOrigin =
+        previous == null || previous === origin ? origin : "mixed";
+      return;
+    }
     this.displayMarkerLayersById.forEach((layer) => {
       layer.notifyObserversIfMarkerScreenPositionsChanged(origin);
     });
+  }
+
+  setScreenMarkerNotificationsDeferred(deferred) {
+    this.screenMarkerNotificationsDeferred = deferred;
+    const origin = this.pendingScreenMarkerNotificationOrigin;
+    if (!deferred && origin != null) {
+      this.pendingScreenMarkerNotificationOrigin = null;
+      this.notifyObserversIfMarkerScreenPositionsChanged(origin);
+    }
+  }
+
+  shouldDeferMarkerScreenPositions(head, tail) {
+    return (
+      this.screenMarkerNotificationsDeferred &&
+      this.softWrapColumn !== Infinity &&
+      Math.max(head.row, tail.row) >= this.indexedBufferRowCount
+    );
   }
 
   markMarkerScreenPositionsDirty() {

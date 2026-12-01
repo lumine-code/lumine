@@ -52,7 +52,12 @@ module.exports = class Selection {
       type: "highlight",
       class: "selection",
     });
-    this.marker.onDidChange((e) => this.markerDidChange(e));
+    this.marker.onDidChange((event) => this.markerDidChange(event), {
+      needsScreenPositions: () =>
+        this.editor.hasSelectionScreenObservers() ||
+        this.emitter.listenerCountForEventName("did-change-range") > 0 ||
+        this.cursor.emitter.listenerCountForEventName("did-change-position") > 0,
+    });
     this.marker.onDidDestroy(() => this.markerDidDestroy());
   }
 
@@ -86,7 +91,22 @@ module.exports = class Selection {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChangeRange(callback) {
+    this.marker.refreshScreenChangeSnapshot();
     return this.emitter.on("did-change-range", callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Observe this selection with the buffer-coordinate event delivered by
+   * {@link TextEditor#onDidChangeSelectionBufferRange}.
+   *
+   * @param {Function} callback
+   * @returns {Disposable}
+   */
+  onDidChangeBufferRange(callback) {
+    return this.emitter.on("did-change-buffer-range", callback);
   }
 
   /**
@@ -1615,14 +1635,21 @@ module.exports = class Selection {
       newTailScreenPosition,
     } = e;
     const { textChanged, origin = "edit" } = e;
+    const headMoved = !oldHeadBufferPosition.isEqual(newHeadBufferPosition);
+    const tailMoved = !oldTailBufferPosition.isEqual(newTailBufferPosition);
+    const bufferChanged = headMoved || tailMoved || e.wasValid !== e.isValid;
+    const hasScreenPositions = newHeadScreenPosition != null;
+    const screenHeadMoved =
+      hasScreenPositions && !oldHeadScreenPosition.isEqual(newHeadScreenPosition);
+    const screenTailMoved =
+      hasScreenPositions && !oldTailScreenPosition.isEqual(newTailScreenPosition);
 
     // Own syntax growth/shrink sets its expected range before moving the
     // marker. Manual movement must discard the chain even if it later returns.
     if (
       this.syntaxSelectionHistory &&
       (textChanged ||
-        ((!oldHeadBufferPosition.isEqual(newHeadBufferPosition) ||
-          !oldTailBufferPosition.isEqual(newTailBufferPosition)) &&
+        ((headMoved || tailMoved) &&
           !this.syntaxSelectionHistory.range.isEqual(
             new Range(newHeadBufferPosition, newTailBufferPosition),
           )))
@@ -1632,40 +1659,53 @@ module.exports = class Selection {
 
     // Marker metadata and an empty marker's tail can change without moving
     // the selection. Keep validity changes observable as they were before.
-    if (
-      e.wasValid === e.isValid &&
-      oldHeadBufferPosition.isEqual(newHeadBufferPosition) &&
-      oldTailBufferPosition.isEqual(newTailBufferPosition) &&
-      oldHeadScreenPosition.isEqual(newHeadScreenPosition) &&
-      oldTailScreenPosition.isEqual(newTailScreenPosition)
-    ) {
-      return;
-    }
+    if (!bufferChanged && !screenHeadMoved && !screenTailMoved) return;
 
     // Do not let a search-result flash land on a range selected before the
     // renderer consumes it. A text edit may move the same logical selection.
-    if (
-      !textChanged &&
-      (!oldHeadBufferPosition.isEqual(newHeadBufferPosition) ||
-        !oldTailBufferPosition.isEqual(newTailBufferPosition))
-    ) {
+    if (!textChanged && (headMoved || tailMoved)) {
       this.decoration.cancelPendingFlash();
     }
 
-    if (!oldHeadScreenPosition.isEqual(newHeadScreenPosition)) {
-      this.cursor.goalColumn = null;
-      const cursorMovedEvent = {
+    if (headMoved || screenHeadMoved) {
+      if (screenHeadMoved || !hasScreenPositions) this.cursor.goalColumn = null;
+      const event = {
         oldBufferPosition: oldHeadBufferPosition,
-        oldScreenPosition: oldHeadScreenPosition,
         newBufferPosition: newHeadBufferPosition,
-        newScreenPosition: newHeadScreenPosition,
         textChanged,
         origin,
         cursor: this.cursor,
       };
-      this.cursor.emitter.emit("did-change-position", cursorMovedEvent);
-      this.editor.cursorMoved(cursorMovedEvent);
+      const screenEvent = screenHeadMoved
+        ? {
+            ...event,
+            oldScreenPosition: oldHeadScreenPosition,
+            newScreenPosition: newHeadScreenPosition,
+          }
+        : null;
+      if (headMoved) {
+        this.cursor.emitter.emit("did-change-buffer-position", event);
+        this.editor.cursorBufferPositionChanged(event);
+      }
+      if (screenEvent) {
+        this.cursor.emitter.emit("did-change-position", screenEvent);
+        this.editor.cursorMoved(screenEvent);
+      }
     }
+
+    if (bufferChanged) {
+      const event = {
+        oldBufferRange: new Range(oldHeadBufferPosition, oldTailBufferPosition),
+        newBufferRange: this.getBufferRange(),
+        textChanged,
+        origin,
+        selection: this,
+      };
+      this.emitter.emit("did-change-buffer-range", event);
+      this.editor.selectionBufferRangeChanged(event);
+    }
+
+    if (!hasScreenPositions) return;
 
     const rangeChangedEvent = {
       oldBufferRange: new Range(oldHeadBufferPosition, oldTailBufferPosition),
@@ -1715,7 +1755,7 @@ module.exports = class Selection {
   autoscroll(options) {
     if (this.marker.hasTail()) {
       this.editor.requestAutoscroll(
-        this.getScreenRange(),
+        undefined,
         Object.assign({ reversed: this.isReversed() }, options),
         { selection: this },
       );

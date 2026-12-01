@@ -36,6 +36,12 @@ describe("Viewport position through buffer changes", () => {
     ).join("\n");
   }
 
+  function makeBlockItem() {
+    const item = document.createElement("div");
+    item.style.height = "80px";
+    return item;
+  }
+
   afterEach(() => {
     editor?.destroy();
     element?.remove();
@@ -90,6 +96,177 @@ describe("Viewport position through buffer changes", () => {
       expectViewportAtRow(208);
     } finally {
       copy.destroy();
+    }
+  });
+
+  it("keeps a hidden wrapped view's index cold during a split's distant line insertion", () => {
+    const readingRow = 9000;
+    build(makeLines(12000), { softWrapped: true });
+    scrollToRow(readingRow);
+    const foreground = editor.copy();
+    const foregroundView = foreground.getElement();
+    try {
+      foregroundView.style.height = "300px";
+      foregroundView.style.width = "600px";
+      jasmine.attachToDOM(foregroundView);
+      foregroundView.getComponent().updateSync();
+      foreground.setScrollTopRow(0);
+      foreground.setCursorBufferPosition([5, 0], { autoscroll: false });
+
+      element.remove();
+      const previousWrapColumn = editor.getSoftWrapColumn();
+      editor.update({ softWrapMaxColumn: 40 });
+      expect(editor.getSoftWrapColumn()).toBeLessThan(previousWrapColumn);
+      expect(component.visible).toBe(false);
+      expect(editor.displayLayer.indexedBufferRowCount).toBeLessThan(64);
+      const { bufferPosition } = component.pendingReflowScrollAnchor;
+
+      foreground.insertText("inserted\n");
+      // Publication may index the edit's surrounding rows, but must not walk
+      // to the hidden viewport to check whether the insertion was at its top.
+      expect(editor.displayLayer.indexedBufferRowCount).toBeLessThan(64);
+
+      const state = editor.serializeViewState();
+      expect(state.scrollAnchor.bufferPosition).toEqual([
+        bufferPosition.row + 1,
+        bufferPosition.column,
+      ]);
+      expect(editor.displayLayer.indexedBufferRowCount).toBeLessThan(64);
+
+      jasmine.attachToDOM(element);
+      expectViewportAtRow(readingRow + 1);
+      expect(editor.lineTextForBufferRow(readingRow + 1)).toBe(`row-${readingRow}`);
+    } finally {
+      foreground.destroy();
+      foregroundView.remove();
+    }
+  });
+
+  it("defers remapping a distant block when a hidden editor rewraps", () => {
+    const readingRow = 9000;
+    const blockRow = readingRow + 5;
+    build(makeLines(12000), { softWrapped: true });
+    const item = makeBlockItem();
+    const marker = editor.markBufferPosition([blockRow, 0], { invalidate: "never" });
+    editor.decorateMarker(marker, { type: "block", position: "before", item });
+    scrollToRow(readingRow);
+    expect(item.isConnected).toBe(true);
+
+    element.remove();
+    const previousWrapColumn = editor.getSoftWrapColumn();
+    editor.update({ softWrapMaxColumn: 40 });
+    expect(editor.getSoftWrapColumn()).toBeLessThan(previousWrapColumn);
+    expect(component.visible).toBe(false);
+    expect(editor.displayLayer.indexedBufferRowCount).toBeLessThan(64);
+
+    jasmine.attachToDOM(element);
+    expectViewportAtRow(readingRow);
+    const screenRow = editor.screenPositionForBufferPosition([blockRow, 0]).row;
+    expect(component.heightForBlockDecorationsBeforeRow(screenRow)).toBeCloseTo(80, 5);
+    expect(component.heightForBlockDecorationsBeforeRow(screenRow - 1)).toBe(0);
+    expect(item.isConnected).toBe(true);
+  });
+
+  for (const action of ["adding", "moving", "removing"]) {
+    it(`keeps a pending hidden reflow cold when ${action} a block near the start`, () => {
+      const readingRow = 9000;
+      const originalBlockRow = 1;
+      const movedBlockRow = 5;
+      build(makeLines(12000), { softWrapped: true });
+      const item = makeBlockItem();
+      const marker = editor.markBufferPosition([originalBlockRow, 0], { invalidate: "never" });
+      const addBlock = () =>
+        editor.decorateMarker(marker, { type: "block", position: "before", item });
+      const decoration = action === "adding" ? null : addBlock();
+      scrollToRow(readingRow);
+
+      element.remove();
+      editor.update({ softWrapMaxColumn: 40 });
+      expect(component.pendingReflowScrollAnchor).toBeTruthy();
+      expect(editor.displayLayer.indexedBufferRowCount).toBeLessThan(64);
+      if (action === "adding") addBlock();
+      else if (action === "moving") marker.setHeadBufferPosition([movedBlockRow, 0]);
+      else decoration.destroy();
+      expect(editor.displayLayer.indexedBufferRowCount).toBeLessThan(64);
+
+      jasmine.attachToDOM(element);
+      expectViewportAtRow(readingRow);
+      const blockHeightAt = (bufferRow) =>
+        component.heightForBlockDecorationsBeforeRow(
+          editor.screenPositionForBufferPosition([bufferRow, 0]).row,
+        );
+      expect(blockHeightAt(originalBlockRow)).toBeCloseTo(action === "adding" ? 80 : 0, 5);
+      expect(blockHeightAt(movedBlockRow)).toBeCloseTo(action === "moving" ? 80 : 0, 5);
+    });
+  }
+
+  it("preserves a hidden split's exact top through a boundary insertion and a reverted edit", () => {
+    build(makeLines(500), { softWrapped: true });
+    scrollToRow(200);
+    element.remove();
+
+    buffer.insert([200, 0], "prefix\n");
+    buffer.transact(() => {
+      buffer.delete([
+        [180, 0],
+        [220, 0],
+      ]);
+      buffer.abortTransaction();
+    });
+    buffer.insert([20, 0], "earlier\n");
+
+    jasmine.attachToDOM(element);
+    expectViewportAtRow(202);
+    expect(editor.lineTextForBufferRow(202)).toMatch(/^row-200:/);
+  });
+
+  it("lets a hidden view's queued reveal take priority over a line insertion at its top", () => {
+    build(makeLines(500), { softWrapped: true });
+    scrollToRow(200);
+    element.remove();
+
+    editor.scrollToBufferPosition([280, 0], { mode: "center" });
+    buffer.insert([200, 0], "prefix\n");
+
+    jasmine.attachToDOM(element);
+    component.updateSync();
+    const target = editor.screenPositionForBufferPosition([281, 0]).row;
+    expect(target).toBeGreaterThanOrEqual(component.getFirstVisibleRow());
+    expect(target).toBeLessThanOrEqual(component.getLastVisibleRow());
+  });
+
+  it("preserves a hidden view's pending reflow when a deletion restores wrapping", () => {
+    build(makeLines(300010), { softWrapped: true });
+    expect(editor.isSoftWrapped()).toBe(false);
+    scrollToRow(1500);
+    element.remove();
+    editor.update({ tabLength: 8 });
+    expect(component.pendingReflowScrollAnchor).toBeTruthy();
+
+    buffer.delete([[2000, 0], buffer.getEndPosition()]);
+
+    expect(editor.isSoftWrapped()).toBe(true);
+    jasmine.attachToDOM(element);
+    expectViewportAtRow(1500);
+  });
+
+  it("releases reflow position trackers after a no-op reset and on editor destruction", () => {
+    build(makeLines(500), { softWrapped: true });
+    scrollToRow(200);
+    const peer = new TextEditor({ buffer });
+    const trackerCount = () => buffer.transactionPositions?.size ?? 0;
+    try {
+      element.remove();
+      editor.finishUpdate({ tabLength: editor.getTabLength() });
+      expect(component.pendingReflowScrollAnchor).toBeNull();
+      expect(trackerCount()).toBe(0);
+
+      editor.update({ softWrapMaxColumn: 40 });
+      expect(trackerCount()).toBe(1);
+      editor.destroy();
+      expect(trackerCount()).toBe(0);
+    } finally {
+      peer.destroy();
     }
   });
 

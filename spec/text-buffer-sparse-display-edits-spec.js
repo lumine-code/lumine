@@ -1,5 +1,6 @@
 const TextBuffer = require("../src/text-buffer");
 const Range = require("../src/range");
+const positionMapper = require("../src/buffer-position-after-change");
 
 describe("Sparse independent edits with display geometry", () => {
   const buffers = [];
@@ -132,6 +133,111 @@ describe("Sparse independent edits with display geometry", () => {
     buffer.setTextInIndependentRanges(sparseEdits(33000));
     expect(storage.calls.count()).toBe(1);
   });
+
+  it("shares one tracker map and agrees with scalar right affinity through touching edits", () => {
+    const text = "line content\n".repeat(300);
+    const actual = new TextBuffer(text);
+    const expected = new TextBuffer(text);
+    buffers.push(actual, expected);
+    const index = spyOn(positionMapper, "indexIndependentEdits").and.callThrough();
+    const fallback = spyOn(expected, "tryApplyIndependentEdits").and.returnValue(false);
+    const storage = spyOn(actual.buffer, "prepareEdits").and.callThrough();
+    const display = spyOn(actual, "updateDisplayLayersForChange").and.callThrough();
+    const edits = [
+      {
+        range: [
+          [0, 1],
+          [1, 1],
+        ],
+        text: "",
+      },
+      {
+        range: [
+          [1, 1],
+          [1, 3],
+        ],
+        text: "tail\n",
+      },
+      {
+        range: [
+          [1, 3],
+          [2, 1],
+        ],
+        text: "Z",
+      },
+      {
+        range: [
+          [2, 1],
+          [2, 1],
+        ],
+        text: "!",
+      },
+      ...Array.from({ length: 256 }, (_, index) => {
+        const row = index + 3;
+        return {
+          range: [
+            [row, 1],
+            [row, 3],
+          ],
+          text: index % 2 ? "XX" : "Y\nY",
+        };
+      }),
+    ];
+    const points = [
+      [0, 0],
+      [1, 2],
+      [0, 2],
+      [1, 1],
+      [1, 3],
+      [2, 0],
+      [2, 1],
+      [2, 2],
+      [3, 0],
+      [3, 1],
+      [3, 3],
+      [129, 2],
+      [258, 3],
+      [290, 0],
+    ];
+    const track = (buffer) =>
+      points.map((point) => buffer.trackTransactionPosition(buffer.clipPosition(point)));
+    const actualTrackers = track(actual);
+    const expectedTrackers = track(expected);
+    try {
+      expect(actual.setTextInIndependentRanges(edits)).toBe(true);
+      expect(expected.setTextInIndependentRanges(edits)).toBe(true);
+      expect(storage).toHaveBeenCalledTimes(1);
+      expect(fallback).toHaveBeenCalled();
+      expect(index).toHaveBeenCalledTimes(1);
+      expect(display.calls.mostRecent().args[1]).toBe(index.calls.mostRecent().returnValue);
+      expect(actualTrackers.map((tracker) => tracker.position)).toEqual(
+        expectedTrackers.map((tracker) => tracker.position),
+      );
+      // The point inside the deletion also moves through the later splices
+      // that touch its right edge, including the final empty-range insert.
+      expect(actualTrackers[2].position).toEqual([1, 2]);
+    } finally {
+      for (const tracker of [...actualTrackers, ...expectedTrackers]) tracker.dispose();
+    }
+  });
+
+  for (const trackerCount of [0, 1]) {
+    it(`does not build a map for ${trackerCount} transaction trackers`, () => {
+      const { buffer } = build(200, false);
+      const index = spyOn(positionMapper, "indexIndependentEdits").and.callThrough();
+      const display = spyOn(buffer, "updateDisplayLayersForChange").and.callThrough();
+      const trackers = Array.from({ length: trackerCount }, () =>
+        buffer.trackTransactionPosition(buffer.clipPosition([150, 0])),
+      );
+      try {
+        expect(buffer.setTextInIndependentRanges(sparseEdits(200))).toBe(true);
+        expect(index).not.toHaveBeenCalled();
+        expect(Array.isArray(display.calls.mostRecent().args[1])).toBe(true);
+      } finally {
+        for (const tracker of trackers) tracker.dispose();
+      }
+    });
+  }
 
   it("retains storage batching when old multiline ranges densely cover a large span", () => {
     const { buffer } = build();

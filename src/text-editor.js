@@ -653,11 +653,10 @@ module.exports = class TextEditor {
   }
 
   finishUpdate(displayLayerParams = {}) {
-    const pendingUpdatePromise = this.component?.nextUpdatePromise;
-    // Capture a visual scroll anchor before the display layer resets its
-    // screen-row geometry (e.g. soft-wrap toggle, tab width, or a width-driven
-    // rewrap during resize). The component restores it in didResetDisplayLayer
-    // once the new geometry is in place, so the viewport stays visually stable.
+    const componentBeforeReset = this.component;
+    const pendingUpdatePromise = componentBeforeReset?.nextUpdatePromise;
+    // Capture the anchor in the old screen-row geometry. Queue it before
+    // reset listeners run so it follows any edits until the new layout paints.
     const changedParams = Object.keys(displayLayerParams);
     const wrapColumn = displayLayerParams.softWrapColumn;
     const normalizedWrapColumn = wrapColumn != null ? Math.max(1, wrapColumn) : Infinity;
@@ -666,8 +665,14 @@ module.exports = class TextEditor {
       (changedParams.length !== 1 ||
         changedParams[0] !== "softWrapColumn" ||
         normalizedWrapColumn !== this.displayLayer.softWrapColumn);
-    if (this.component && canResetGeometry) this.component.willResetDisplayLayer();
-    this.displayLayer.reset(displayLayerParams);
+    const anchor = canResetGeometry && componentBeforeReset?.willResetDisplayLayer();
+    if (
+      !this.displayLayer.reset(displayLayerParams) &&
+      anchor &&
+      componentBeforeReset.pendingReflowScrollAnchor === anchor
+    ) {
+      componentBeforeReset.pendingReflowScrollAnchor = null;
+    }
 
     if (this.component) {
       const component = this.component;
@@ -1022,9 +1027,7 @@ module.exports = class TextEditor {
       scrollTopRow: this.getScrollTopRow(),
       scrollLeftColumn: this.getScrollLeftColumn(),
     };
-    const scrollAnchor = normalizeSerializedScrollAnchor(
-      this.component?.pendingScrollAnchor || this.component?.captureScrollAnchor(),
-    );
+    const scrollAnchor = normalizeSerializedScrollAnchor(this.component?.getScrollAnchorForState());
     if (scrollAnchor) state.scrollAnchor = scrollAnchor;
     return state;
   }
@@ -1286,7 +1289,28 @@ module.exports = class TextEditor {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChangeCursorPosition(callback) {
+    this.prepareSelectionScreenObservation();
     return this.emitter.on("did-change-cursor-position", callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Calls the callback synchronously when a cursor moves in buffer coordinates.
+   * This observer does not require the editor's screen geometry.
+   *
+   * @param {Function} callback
+   * @param {Object} callback.event
+   * @param {Point} callback.event.oldBufferPosition
+   * @param {Point} callback.event.newBufferPosition
+   * @param {Boolean} callback.event.textChanged - Whether a buffer edit moved the cursor.
+   * @param {String} callback.event.origin - The origin of the marker change.
+   * @param {Cursor} callback.event.cursor - The cursor that moved.
+   * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
+   */
+  onDidChangeCursorBufferPosition(callback) {
+    return this.emitter.on("did-change-cursor-buffer-position", callback);
   }
 
   /**
@@ -1307,7 +1331,40 @@ module.exports = class TextEditor {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChangeSelectionRange(callback) {
+    this.prepareSelectionScreenObservation();
     return this.emitter.on("did-change-selection-range", callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Calls the callback synchronously when a selection's buffer range or validity changes.
+   * Screen-only changes do not trigger this observer.
+   *
+   * @param {Function} callback
+   * @param {Object} callback.event
+   * @param {Range} callback.event.oldBufferRange
+   * @param {Range} callback.event.newBufferRange
+   * @param {Boolean} callback.event.textChanged - Whether a buffer edit moved the selection.
+   * @param {String} callback.event.origin - The origin of the marker change.
+   * @param {Selection} callback.event.selection - The selection that changed.
+   * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
+   */
+  onDidChangeSelectionBufferRange(callback) {
+    return this.emitter.on("did-change-selection-buffer-range", callback);
+  }
+
+  hasSelectionScreenObservers() {
+    return (
+      this.emitter.listenerCountForEventName("did-change-cursor-position") > 0 ||
+      this.emitter.listenerCountForEventName("did-change-selection-range") > 0
+    );
+  }
+
+  prepareSelectionScreenObservation() {
+    if (this.hasSelectionScreenObservers()) return;
+    for (const selection of this.selections) selection.marker.refreshScreenChangeSnapshot();
   }
 
   /**
@@ -1750,8 +1807,7 @@ module.exports = class TextEditor {
     const initialScrollTopRow = this.getScrollTopRow();
     // Capture a buffer-based anchor so the copy shows the same visual position
     // even when it lands in a pane with a different width (and thus soft wrap).
-    const initialScrollAnchor =
-      this.component?.pendingScrollAnchor ?? this.component?.captureScrollAnchor();
+    const initialScrollAnchor = this.component?.getScrollAnchorForState();
     return new TextEditor({
       buffer: this.buffer,
       selectionsMarkerLayer,
@@ -1786,6 +1842,9 @@ module.exports = class TextEditor {
 
   // Controls visibility based on the given `Boolean`.
   setVisible(visible) {
+    this.displayLayer.setScreenMarkerNotificationsDeferred(
+      !visible && !this.component?.canMeasureOffscreenAutoHeight(),
+    );
     if (visible) {
       const languageMode = this.buffer.getLanguageMode();
       if (languageMode.startTokenizing) languageMode.startTokenizing();
@@ -5107,6 +5166,10 @@ module.exports = class TextEditor {
     return this.emitter.emit("did-change-cursor-position", event);
   }
 
+  cursorBufferPositionChanged(event) {
+    return this.emitter.emit("did-change-cursor-buffer-position", event);
+  }
+
   // Merge cursors that have the same screen position
   mergeCursors() {
     const positions = {};
@@ -5729,7 +5792,7 @@ module.exports = class TextEditor {
     this.pendingSyntaxSelection = intent;
     const subscriptions = new CompositeDisposable(
       this.buffer.onDidApplyChanges(() => controller.abort()),
-      this.onDidChangeSelectionRange(() => {
+      this.onDidChangeSelectionBufferRange(() => {
         if (!intent.applying && !intent.isCurrent()) controller.abort();
       }),
     );
@@ -6151,8 +6214,12 @@ module.exports = class TextEditor {
 
   // Called by the selection
   selectionRangeChanged(event) {
-    if (this.component) this.component.didChangeSelectionRange(event);
     this.emitter.emit("did-change-selection-range", event);
+  }
+
+  selectionBufferRangeChanged(event) {
+    this.component?.didChangeSelectionRange(event);
+    this.emitter.emit("did-change-selection-buffer-range", event);
   }
 
   createLastSelectionIfNeeded() {
@@ -6903,7 +6970,7 @@ module.exports = class TextEditor {
     controller = new AbortController();
     const subscriptions = new CompositeDisposable(
       buffer.onDidApplyChanges(() => controller.abort()),
-      this.onDidChangeSelectionRange(() => {
+      this.onDidChangeSelectionBufferRange(() => {
         if (!isCurrent()) controller.abort();
       }),
     );
@@ -8417,8 +8484,7 @@ module.exports = class TextEditor {
    */
   scrollToBufferPosition(bufferPosition, options) {
     bufferPosition = this.clipBufferPosition(bufferPosition);
-    const position = this.screenPositionForBufferPosition(bufferPosition);
-    return this.requestAutoscroll(new Range(position, position), options, { bufferPosition });
+    return this.requestAutoscroll(undefined, options, { bufferPosition });
   }
 
   /**
@@ -8455,7 +8521,19 @@ module.exports = class TextEditor {
     if (Object.hasOwn(options, "center") || Object.hasOwn(options, "zone")) {
       throw new TypeError("Scroll requests use 'mode', not 'center' or 'zone'");
     }
-    if (options.clip !== false) screenRange = this.clipScreenRange(screenRange);
+    const observed = this.emitter.listenerCountForEventName("did-request-autoscroll") > 0;
+    // The renderer projects a live target when it uses the request. Only an
+    // observer of the request itself needs its current screen range now.
+    if (observed && screenRange === undefined && target) {
+      if (target.bufferPosition) {
+        const position = this.screenPositionForBufferPosition(target.bufferPosition);
+        screenRange = new Range(position, position);
+      } else {
+        screenRange = (target.cursor ?? target.selection).getScreenRange();
+      }
+    }
+    if (options.clip !== false && (screenRange !== undefined || !target))
+      screenRange = this.clipScreenRange(screenRange);
     let mode = options.mode ?? "nearest";
     switch (mode) {
       case "nearest":
@@ -8471,7 +8549,7 @@ module.exports = class TextEditor {
     options = { ...options, mode: normalizeScrollZone(mode) };
     const scrollEvent = { screenRange, options };
     if (this.component) this.component.didRequestAutoscroll(scrollEvent, target);
-    this.emitter.emit("did-request-autoscroll", scrollEvent);
+    if (observed) this.emitter.emit("did-request-autoscroll", scrollEvent);
   }
 
   pageUp() {
@@ -9072,7 +9150,7 @@ module.exports = class TextEditor {
       this.onDidRemoveCursor(() => {
         if (!belongsToPendingInput()) cancel();
       }),
-      this.onDidChangeSelectionRange((event) => {
+      this.onDidChangeSelectionBufferRange((event) => {
         if (!belongsToPendingInput() && !event.oldBufferRange.isEqual(event.newBufferRange))
           cancel();
       }),

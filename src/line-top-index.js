@@ -21,6 +21,20 @@ class LineTopIndex {
     return this.blockEndNodesById.size === 0;
   }
 
+  hasBlock(id) {
+    return this.blockEndNodesById.has(id);
+  }
+
+  clearBlocks() {
+    if (this.isEmpty()) return;
+    this.root = null;
+    this.iterator.reset();
+    this.blockEndNodesById.clear();
+    this.blockHeightsById.clear();
+    this.followingBlockIds.clear();
+    this.geometryVersion++;
+  }
+
   setDefaultLineHeight(lineHeight) {
     if (this.defaultLineHeight !== lineHeight) this.geometryVersion++;
     this.defaultLineHeight = lineHeight;

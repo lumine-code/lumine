@@ -414,7 +414,9 @@ class DisplayMarkerLayer {
 
   didEmitBufferMarkerChangeEvents() {
     this.bufferMarkerPositionsDirty = false;
-    this.screenPositionsDirty = false;
+    // A buffer notification does not publish an unseen geometry-only change.
+    if (this.displayLayer.pendingScreenMarkerNotificationOrigin == null)
+      this.screenPositionsDirty = false;
   }
 
   destroyMarker(id) {

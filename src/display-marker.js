@@ -3,6 +3,7 @@ const { isEqual } = require("@lumine-code/underscore-plus");
 const Range = require("./range");
 const completeCleanup = require("./complete-cleanup");
 const markerEvents = require("./text-buffer-marker-events");
+const allowHiddenScreenDeferral = () => false;
 
 /**
  * @public
@@ -58,6 +59,9 @@ class DisplayMarker {
     this.bufferMarker = bufferMarker;
     ({ id: this.id } = this.bufferMarker);
     this.hasChangeObservers = false;
+    this.exactChangeObserverCount = 0;
+    this.screenPositionPolicies = null;
+    this.screenChangeDeferred = false;
     this.emitter = new Emitter();
     this.bufferMarkerSubscription = null;
   }
@@ -150,14 +154,33 @@ class DisplayMarker {
    * @param {Object} callback.event.newProperties - containing the marker's custom properties after the change.
    * @param {Boolean} callback.event.textChanged - indicating whether this change was caused by a textual change to the buffer or whether the marker was manipulated directly via its public API.
    * @param {String} callback.event.origin - `edit`, `undo`, `redo`, `reload`, or `mixed`; identifies history replay and buffer reloads independently of `textChanged`.
+   * @param {Object} [options]
+   * @param {Boolean} [options.deferScreenPositionsWhenHidden=false] - Allow buffer-only notifications to omit screen positions while the owning editor is hidden and its screen index is cold. A later notification provides the settled screen positions.
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
-  onDidChange(callback) {
+  onDidChange(callback, { deferScreenPositionsWhenHidden, needsScreenPositions } = {}) {
+    const policy =
+      needsScreenPositions || (deferScreenPositionsWhenHidden ? allowHiddenScreenDeferral : null);
     if (!this.hasChangeObservers) {
       this.oldHeadBufferPosition = this.getHeadBufferPosition().freeze();
-      this.oldHeadScreenPosition = this.getHeadScreenPosition().freeze();
       this.oldTailBufferPosition = this.getTailBufferPosition().freeze();
-      this.oldTailScreenPosition = this.getTailScreenPosition().freeze();
+      const displayLayer = this.layer.displayLayer;
+      this.screenChangeDeferred = Boolean(
+        policy &&
+        displayLayer.shouldDeferMarkerScreenPositions(
+          this.oldHeadBufferPosition,
+          this.oldTailBufferPosition,
+        ) &&
+        !policy(),
+      );
+      if (this.screenChangeDeferred) {
+        this.oldHeadScreenPosition = null;
+        this.oldTailScreenPosition = null;
+        displayLayer.notifyObserversIfMarkerScreenPositionsChanged();
+      } else {
+        this.oldHeadScreenPosition = this.getHeadScreenPosition().freeze();
+        this.oldTailScreenPosition = this.getTailScreenPosition().freeze();
+      }
       this.wasValid = this.isValid();
       this.hadTail = this.hasTail();
       this.oldProperties = this.getProperties();
@@ -167,15 +190,66 @@ class DisplayMarker {
       );
       this.hasChangeObservers = true;
     }
+    if (this.screenChangeDeferred && (!policy || policy())) this.refreshScreenChangeSnapshot();
     const subscription = this.emitter.on("did-change", callback);
+    const replay = deferScreenPositionsWhenHidden
+      ? this.emitter.on("did-refresh-screen", callback)
+      : null;
+    // Keep distinct entries for subscriptions that share the same predicate.
+    const conditional = policy && { policy };
+    if (conditional) (this.screenPositionPolicies ??= new Set()).add(conditional);
+    else this.exactChangeObserverCount++;
     return new Disposable(() => {
+      replay?.dispose();
       subscription.dispose();
+      if (conditional) this.screenPositionPolicies.delete(conditional);
+      else this.exactChangeObserverCount--;
       if (!this.emitter.disposed && this.emitter.listenerCountForEventName("did-change") === 0) {
         this.bufferMarkerSubscription?.dispose();
         this.bufferMarkerSubscription = null;
         this.hasChangeObservers = false;
+        this.screenChangeDeferred = false;
+        this.screenChangeSnapshotCurrent = false;
       }
     });
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Observe changes to a marker's buffer state without resolving screen positions.
+   *
+   * @param {Function} callback - Receives old and new buffer ranges and endpoints, validity, tail state, properties, and the change origin.
+   * @returns {Disposable}
+   */
+  onDidChangeBufferRange(callback) {
+    const change = this.bufferMarker.onDidChange((event) => {
+      const {
+        oldHeadPosition: oldHeadBufferPosition,
+        newHeadPosition: newHeadBufferPosition,
+        oldTailPosition: oldTailBufferPosition,
+        newTailPosition: newTailBufferPosition,
+        ...state
+      } = event;
+      callback({
+        ...state,
+        oldHeadBufferPosition,
+        newHeadBufferPosition,
+        oldTailBufferPosition,
+        newTailBufferPosition,
+        oldBufferRange: new Range(oldHeadBufferPosition, oldTailBufferPosition),
+        newBufferRange: new Range(newHeadBufferPosition, newTailBufferPosition),
+      });
+    });
+    const disposable = new Disposable(() => {
+      change.dispose();
+      markerDestroyed.dispose();
+      layerDestroyed.dispose();
+    });
+    const markerDestroyed = this.onDidDestroy(() => disposable.dispose());
+    const layerDestroyed = this.layer.onDidDestroy(() => disposable.dispose());
+    return disposable;
   }
 
   /**
@@ -653,6 +727,7 @@ class DisplayMarker {
   hasCurrentScreenPositionCache() {
     return (
       this.hasCurrentBufferPositionCache() &&
+      !this.screenChangeDeferred &&
       !this.layer.screenPositionsDirty &&
       this.cachedScreenPositionGeneration === this.layer.screenPositionGeneration
     );
@@ -675,7 +750,12 @@ class DisplayMarker {
   }
 
   refreshScreenPositionCacheIfNeeded() {
-    if (!this.hasChangeObservers || this.hasCurrentScreenPositionCache()) return;
+    if (
+      !this.hasChangeObservers ||
+      this.screenChangeDeferred ||
+      this.hasCurrentScreenPositionCache()
+    )
+      return;
     this.refreshBufferPositionCacheIfNeeded();
     if (
       !this.hasCurrentBufferPositionCache() ||
@@ -698,6 +778,31 @@ class DisplayMarker {
     this.cachedBufferMarkerPositionGeneration = this.bufferMarker.positionGeneration;
     this.cachedBufferLayerPositionGeneration = this.layer.bufferMarkerPositionGeneration;
     this.cachedScreenPositionGeneration = this.layer.screenPositionGeneration;
+  }
+
+  refreshScreenChangeSnapshot() {
+    if (!this.screenChangeDeferred || this.screenChangeSnapshotCurrent) return;
+    this.oldHeadScreenPosition = this.layer
+      .translateBufferPosition(this.bufferMarker.getHeadPosition())
+      .freeze();
+    this.oldTailScreenPosition = this.layer
+      .translateBufferPosition(this.bufferMarker.getTailPosition())
+      .freeze();
+    this.screenChangeSnapshotCurrent = true;
+  }
+
+  canDeferScreenChange(head, tail) {
+    if (
+      this.exactChangeObserverCount > 0 ||
+      !this.layer.displayLayer.shouldDeferMarkerScreenPositions(head, tail)
+    )
+      return false;
+    if (this.screenPositionPolicies) {
+      for (const { policy } of this.screenPositionPolicies) {
+        if (policy()) return false;
+      }
+    }
+    return true;
   }
 
   notifyObservers(change, origin = "edit") {
@@ -736,42 +841,48 @@ class DisplayMarker {
     // reentrantly before this listener receives a direct event.
     const newHeadBufferPosition = this.bufferMarker.getHeadPosition();
     const newTailBufferPosition = this.bufferMarker.getTailPosition();
+    const deferScreenChange =
+      Boolean(markerChange || textChanged) &&
+      this.canDeferScreenChange(newHeadBufferPosition, newTailBufferPosition);
     const canReuseScreenPosition =
       directMarkerChange &&
+      !this.screenChangeDeferred &&
       !this.layer.bufferMarkerPositionsDirty &&
       !this.layer.screenPositionsDirty &&
       this.cachedBufferLayerPositionGeneration === this.layer.bufferMarkerPositionGeneration &&
       this.cachedScreenPositionGeneration === this.layer.screenPositionGeneration;
-    const newHeadScreenPosition =
-      canReuseScreenPosition && newHeadBufferPosition.isEqual(this.oldHeadBufferPosition)
-        ? this.oldHeadScreenPosition
-        : this.layer.translateBufferPosition(newHeadBufferPosition);
-    const newTailScreenPosition =
-      canReuseScreenPosition && newTailBufferPosition.isEqual(this.oldTailBufferPosition)
-        ? this.oldTailScreenPosition
-        : this.layer.translateBufferPosition(newTailBufferPosition);
+    let newHeadScreenPosition, newTailScreenPosition;
+    if (!deferScreenChange) {
+      newHeadScreenPosition =
+        canReuseScreenPosition && newHeadBufferPosition.isEqual(this.oldHeadBufferPosition)
+          ? this.oldHeadScreenPosition
+          : this.layer.translateBufferPosition(newHeadBufferPosition);
+      newTailScreenPosition =
+        canReuseScreenPosition && newTailBufferPosition.isEqual(this.oldTailBufferPosition)
+          ? this.oldTailScreenPosition
+          : this.layer.translateBufferPosition(newTailBufferPosition);
+    }
     const isValid = this.isValid();
     const hasTail = this.hasTail();
     const newProperties = this.getProperties();
 
-    if (
+    const unchanged =
       isValid === this.wasValid &&
       hasTail === this.hadTail &&
       isEqual(newProperties, this.oldProperties) &&
       newHeadBufferPosition.isEqual(this.oldHeadBufferPosition) &&
-      newHeadScreenPosition.isEqual(this.oldHeadScreenPosition) &&
       newTailBufferPosition.isEqual(this.oldTailBufferPosition) &&
-      newTailScreenPosition.isEqual(this.oldTailScreenPosition)
-    ) {
+      (deferScreenChange ||
+        this.oldHeadScreenPosition == null ||
+        (newHeadScreenPosition.isEqual(this.oldHeadScreenPosition) &&
+          newTailScreenPosition.isEqual(this.oldTailScreenPosition)));
+    const replayScreen = this.screenChangeDeferred && !deferScreenChange;
+    if (unchanged && !replayScreen) {
       this.stampPositionCacheGenerations();
       return;
     }
 
     const changeEvent = {
-      oldHeadScreenPosition: this.oldHeadScreenPosition,
-      newHeadScreenPosition,
-      oldTailScreenPosition: this.oldTailScreenPosition,
-      newTailScreenPosition,
       oldHeadBufferPosition: this.oldHeadBufferPosition,
       newHeadBufferPosition,
       oldTailBufferPosition: this.oldTailBufferPosition,
@@ -790,15 +901,27 @@ class DisplayMarker {
     // immutable so mutating a returned Point cannot corrupt future reads or
     // change-event comparisons.
     this.oldHeadBufferPosition = newHeadBufferPosition.freeze();
-    this.oldHeadScreenPosition = newHeadScreenPosition.freeze();
     this.oldTailBufferPosition = newTailBufferPosition.freeze();
-    this.oldTailScreenPosition = newTailScreenPosition.freeze();
     this.wasValid = isValid;
     this.hadTail = hasTail;
     this.oldProperties = newProperties;
+    this.screenChangeDeferred = deferScreenChange;
+    this.screenChangeSnapshotCurrent = false;
+    if (deferScreenChange) {
+      this.layer.displayLayer.notifyObserversIfMarkerScreenPositionsChanged(origin);
+    } else {
+      Object.assign(changeEvent, {
+        oldHeadScreenPosition: this.oldHeadScreenPosition ?? newHeadScreenPosition,
+        newHeadScreenPosition,
+        oldTailScreenPosition: this.oldTailScreenPosition ?? newTailScreenPosition,
+        newTailScreenPosition,
+      });
+      this.oldHeadScreenPosition = newHeadScreenPosition.freeze();
+      this.oldTailScreenPosition = newTailScreenPosition.freeze();
+    }
     this.stampPositionCacheGenerations();
 
-    return this.emitter.emit("did-change", changeEvent);
+    return this.emitter.emit(unchanged ? "did-refresh-screen" : "did-change", changeEvent);
   }
 }
 
