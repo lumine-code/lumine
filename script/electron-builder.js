@@ -1,10 +1,12 @@
 const Path = require("path");
 const FS = require("fs/promises");
 const { existsSync } = require("fs");
+const { tmpdir } = require("node:os");
 const yargs = require("yargs");
 const { hideBin } = require("yargs/helpers");
 const generateMetadata = require("./generate-metadata-for-builder");
 const macBundleDocumentTypes = require("./mac-bundle-document-types.js");
+const { prepareWindowsNsis } = require("./windows-nsis-toolset.js");
 
 const builder = require("electron-builder");
 
@@ -370,6 +372,7 @@ async function main() {
   let pack = await FS.readFile("package.json", "utf-8");
   let options = whatToBuild();
   let parsedPackageJson = JSON.parse(pack);
+  let nsisDirectory;
 
   try {
     const installedElectronVersion = require("electron/package.json").version;
@@ -379,6 +382,13 @@ async function main() {
       );
     }
     options.extraMetadata = generateMetadata(parsedPackageJson);
+    if (
+      process.platform === "win32" &&
+      options.win.target.some(({ target }) => ["nsis", "nsis-web", "portable"].includes(target))
+    ) {
+      nsisDirectory = await FS.mkdtemp(Path.join(tmpdir(), "lumine-nsis-"));
+      options.toolsets = { ...options.toolsets, nsis: await prepareWindowsNsis(nsisDirectory) };
+    }
     let result = await builder.build({ config: options });
     if (!existsSync("binaries")) {
       await FS.mkdir("binaries");
@@ -392,7 +402,9 @@ async function main() {
     console.error(`Error building Lumine:`);
     console.error(error);
 
-    process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    if (nsisDirectory) await FS.rm(nsisDirectory, { recursive: true, force: true });
   }
 }
 
