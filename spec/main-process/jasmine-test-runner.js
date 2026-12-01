@@ -1,8 +1,8 @@
-const Jasmine = require("jasmine");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const assert = require("./assert");
 const { spawn } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 const { parse } = require("@babel/parser");
 
 // Spawning windows and waiting for the application to settle takes seconds, so
@@ -51,6 +51,19 @@ function runNodeSpecs(files, { stdio = "inherit" } = {}) {
   });
 }
 
+async function loadJasmineSpec(file) {
+  if (path.extname(file) === ".json") {
+    require(path.resolve(file));
+    return;
+  }
+  try {
+    await import(pathToFileURL(file).href);
+  } catch (error) {
+    if (error.code !== "ERR_UNKNOWN_FILE_EXTENSION") throw error;
+    require(path.resolve(file));
+  }
+}
+
 // Runs the main-process specs.
 //
 // The renderer has its own runner under `spec/runners/`; this one is far
@@ -80,24 +93,30 @@ module.exports = async function (testPaths) {
     const nodeStatus = await runNodeSpecs(nodeFiles);
     if (nodeStatus !== 0) return process.exit(nodeStatus);
     if (jasmineFiles.length === 0) return process.exit(0);
-    const runner = new Jasmine();
-    // Resolve the exit code here rather than letting jasmine call `process.exit`,
-    // so the reporter's output is flushed first.
-    runner.exitOnCompletion = false;
-    // `loadConfig` is async from jasmine 7, and `execute` must not start before
-    // it has settled or the run uses the defaults instead of this config.
-    await runner.loadConfig({
-      // Jasmine matches `spec_files` as globs, and a Windows path full of
-      // backslashes matches nothing.
-      spec_files: jasmineFiles.map((specFile) => specFile.split(path.sep).join("/")),
-      env: {
-        random: false,
-        stopSpecOnExpectationFailure: false,
-      },
-    });
-    runner.jasmine.DEFAULT_TIMEOUT_INTERVAL = DEFAULT_TIMEOUT;
+    const { installGlobals, jasmine } = require("jasmine-core");
+    const { ConsoleReporter } = require("@jasminejs/reporters");
+    installGlobals();
+    const env = jasmine.getEnv({ suppressLoadErrors: true });
+    env.configure({ random: false, stopSpecOnExpectationFailure: false });
+    env.addReporter(new ConsoleReporter());
+    jasmine.DEFAULT_TIMEOUT_INTERVAL = DEFAULT_TIMEOUT;
 
-    const result = await runner.execute();
+    const prematureExit = () => process.exit(4);
+    process.once("exit", prematureExit);
+    let result;
+    try {
+      for (const specFile of new Set(jasmineFiles)) await loadJasmineSpec(specFile);
+      result = await env.execute();
+    } finally {
+      // Flush the console reporter before exiting, including when output is piped.
+      await Promise.all(
+        [process.stdout, process.stderr].map(
+          (stream) => new Promise((resolve) => stream.write("", resolve)),
+        ),
+      );
+      process.removeListener("exit", prematureExit);
+    }
+
     process.exit(result.overallStatus === "passed" ? 0 : 1);
   } catch (error) {
     console.error(error);

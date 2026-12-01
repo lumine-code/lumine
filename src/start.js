@@ -157,9 +157,8 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
       const testRunner = require(
         path.join(args.resourcePath, "spec/main-process/jasmine-test-runner"),
       );
-      // The runner is async now that jasmine's loadConfig is, and it exits the
-      // process itself once the suite reports. Anything that throws before it
-      // gets that far would otherwise be an unhandled rejection with no output.
+      // The runner loads specs and reports asynchronously, then exits the
+      // process. Report failures that occur before the suite can finish.
       testRunner(args.pathsToOpen).catch((error) => {
         console.error(error);
         process.exit(1);

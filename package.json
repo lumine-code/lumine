@@ -62,7 +62,7 @@
     "grammar-selector": "github:lumine-code/grammar-selector#bc3ba43102a2fcf6fbe1c8bc631cd26c3749318a",
     "iconv-lite": "^0.7.3",
     "incompatible-packages": "github:lumine-code/incompatible-packages#9d25f49810131c7f660615734e42b4c3b5f46ece",
-    "jasmine": "7.0.0",
+    "jasmine-core": "7.0.2",
     "keybinding-resolver": "github:lumine-code/keybinding-resolver#a106229b6d188403ede0fc1a83d20368be2c899b",
     "language-c": "github:lumine-code/language-c#e70726f52bd290b67985ce6badb7c987edf52e59",
     "language-css": "github:lumine-code/language-css#d265c60c83e89fb61eec2ce07b514b1ac8855585",
@@ -209,9 +209,6 @@
     "github:lumine-code/watcher#9f7fc23b7ee432c276ee1af92f106441f7b1d0f9": true
   },
   "overrides": {
-    "jasmine@7.0.0": {
-      "glob": "14.0.7"
-    },
     "app-builder-lib@27.0.0-alpha.15": {
       "minimatch@^10.2.5": "11.0.10"
     }

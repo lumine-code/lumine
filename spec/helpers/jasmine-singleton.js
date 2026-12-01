@@ -7,9 +7,6 @@
 // load does work in plain Node, but not here: in a renderer it is a
 // non-configurable accessor on Window.prototype and `defineProperty` throws. So
 // the notice stands, and it is one line rather than a failure.
-let Jasmine = require("jasmine");
-let jasmine = new Jasmine();
-
-window["jasmine"] = jasmine.jasmine;
-
-module.exports = jasmine;
+const { installGlobals, jasmine } = require("jasmine-core");
+installGlobals();
+window["jasmine"] = jasmine;

@@ -2,18 +2,18 @@ const assert = require("node:assert/strict");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const { test } = require("node:test");
 const timers = require("node:timers");
-const Jasmine = require("jasmine");
+const { jasmine } = require("jasmine-core");
+const { ConsoleReporter } = require("@jasminejs/reporters");
 const formatNodeTimer = require("../helpers/format-node-timer");
 
 test("formats native timers carrying a real async context without reading private fields", async () => {
-  const runner = new Jasmine();
-  runner.exitOnCompletion = false;
-  const { env, jasmine } = runner;
+  const env = jasmine.getEnv({ suppressLoadErrors: true });
   const failures = [];
   let completed = false;
   let inspectedInternals = 0;
   let result;
   env.configure({ random: false });
+  env.addReporter(new ConsoleReporter());
   env.addReporter({
     specDone(spec) {
       failures.push(...spec.failedExpectations);

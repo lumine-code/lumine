@@ -213,10 +213,7 @@ const loadSpecsAndRunThem = (logFile, headless, testPaths, cleanupSpecHome) => {
     }
     setSpecType("user");
 
-    // `new Jasmine()` attaches its own console reporter in the constructor, and
-    // it is the one that has been printing every run's dots and summary — the
-    // reporter built below wrote to a channel nothing listened on, so its output
-    // never left the renderer. Drop the default so there is exactly one.
+    // The reporters below own the editor's test output.
     jasmineEnv.clearReporters();
 
     // Add the reporter and register the promise resolve as a callback
