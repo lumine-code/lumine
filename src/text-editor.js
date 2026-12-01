@@ -405,6 +405,8 @@ module.exports = class TextEditor {
     // A copied/restored display layer belongs to this view's wrapping choice,
     // even when its persistent geometry is shared with another editor split.
     this.displayLayer.resolveSoftWrapColumn = (size) => this.softWrapColumnForDocumentSize(size);
+    this.displayLayer.captureProjectionScrollAnchor = () =>
+      this.component?.captureProjectionScrollAnchor();
 
     this.backgroundWorkHandle = requestBackgroundWork(this.doBackgroundWork);
     this.disposables.add(
@@ -3560,13 +3562,16 @@ module.exports = class TextEditor {
         options,
         false,
       );
-    this.transact(() => {
-      this.backwardsScanInBufferRange(/ {2,}/g, this.buffer.getRange(), ({ range, replace }) => {
-        const indentationLength = this.lineTextForBufferRow(range.start.row).match(/^[ \t]*/)[0]
-          .length;
-        if (range.start.column >= indentationLength) replace(" ");
+    const collapse = () =>
+      this.transact(() => {
+        this.backwardsScanInBufferRange(/ {2,}/g, this.buffer.getRange(), ({ range, replace }) => {
+          const indentationLength = this.lineTextForBufferRow(range.start.row).match(/^[ \t]*/)[0]
+            .length;
+          if (range.start.column >= indentationLength) replace(" ");
+        });
       });
-    });
+    if (this.component) this.component.preserveScrollPosition(collapse);
+    else collapse();
   }
 
   /**

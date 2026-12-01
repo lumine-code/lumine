@@ -53,10 +53,13 @@ class DisplayLayer {
     this.destroyed = false;
     this.changesSinceLastEvent = new Patch();
     this.changeOriginsSinceLastEvent = new Set();
+    this.emittingChanges = false;
     this.mappingGeneration = 0;
     this.windowGeneration = 0;
     this.pendingGeometryStableChange = null;
     this.pendingWrappedReflow = null;
+    this.projectionScrollCapture = null;
+    this.projectionScrollAnchor = undefined;
 
     this.invisibles = params.invisibles != null ? params.invisibles : {};
     this.tabLength = params.tabLength != null ? params.tabLength : 4;
@@ -1469,6 +1472,7 @@ class DisplayLayer {
   }
 
   prepareProjectionForChange(change, nextSnapshot) {
+    this.projectionScrollCapture = null;
     if (!this.resolveSoftWrapColumn) return;
     let delta = change.newEndIndex - change.oldEndIndex;
     if (!Number.isFinite(delta)) {
@@ -1494,12 +1498,61 @@ class DisplayLayer {
     });
     if (softWrapColumn === previousColumn) return;
     if (softWrapColumn === this.softWrapColumn) return;
+    if (this.projectionScrollAnchor === undefined) {
+      this.projectionScrollCapture = {
+        change,
+        anchor: this.captureProjectionScrollAnchor?.() ?? null,
+      };
+    }
     if (this.softWrapColumn === Infinity && softWrapColumn !== Infinity) {
       // A large deletion must not first wrap the old, still-large document.
       // Apply the cheaper projection while reading the old text, then rebuild
       // the small result after commit. Siblings adopt that same final reset.
       this.pendingProjection = { softWrapColumn, oldScreenLineCount: this.getScreenLineCount() };
     } else this.reset({ softWrapColumn });
+  }
+
+  bufferPositionForPreviousScreenPosition(screenPosition) {
+    // Earlier edits in this transaction may already have changed the screen
+    // mapping even though the view has yet to receive their row changes.
+    const hunk = this.changesSinceLastEvent.changeForOldPosition(screenPosition);
+    const sameExtent =
+      hunk && isEqual(traversal(hunk.oldEnd, hunk.oldStart), traversal(hunk.newEnd, hunk.newStart));
+    const currentScreenPosition =
+      sameExtent && compare(screenPosition, hunk.oldEnd) < 0
+        ? traverse(hunk.newStart, traversal(screenPosition, hunk.oldStart))
+        : bufferPositionThroughHunk(screenPosition, hunk, "backward");
+    return this.translateScreenPosition(currentScreenPosition);
+  }
+
+  updateProjectionScrollAnchor(change, projectionEdits) {
+    if (this.projectionScrollCapture && this.projectionScrollCapture.change === change) {
+      this.projectionScrollAnchor = this.projectionScrollCapture.anchor;
+      this.projectionScrollCapture = null;
+    }
+    const anchor = this.projectionScrollAnchor;
+    if (!anchor) return;
+
+    if (Array.isArray(projectionEdits)) {
+      for (const { oldStart, oldEnd, newEnd } of projectionEdits) {
+        if (compare(anchor.bufferPosition, oldStart) < 0) break;
+        anchor.bufferPosition = positionThroughEdit(
+          anchor.bufferPosition,
+          oldStart,
+          oldEnd,
+          newEnd,
+        );
+      }
+    } else if (projectionEdits) {
+      anchor.bufferPosition = projectionEdits.mapPoint(anchor.bufferPosition, true);
+    } else {
+      anchor.bufferPosition = positionThroughEdit(
+        anchor.bufferPosition,
+        change.oldRange.start,
+        change.oldRange.end,
+        change.newRange.end,
+      );
+    }
   }
 
   hasStandardCharacterWidth() {
@@ -1664,7 +1717,8 @@ class DisplayLayer {
     };
   }
 
-  bufferDidChange(change) {
+  bufferDidChange(change, projectionEdits) {
+    this.updateProjectionScrollAnchor(change, projectionEdits);
     const pendingWrappedReflow = this.pendingWrappedReflow;
     this.pendingWrappedReflow = null;
     if (this.pendingProjection) {
@@ -1725,12 +1779,14 @@ class DisplayLayer {
     return layoutChange;
   }
 
-  adoptSpatialStateFrom(source, layoutChange = null) {
+  adoptSpatialStateFrom(source, layoutChange = null, bufferChange, projectionEdits) {
     this.pendingGeometryStableChange = null;
     this.pendingWrappedReflow = null;
     this.layoutState = source.layoutState;
 
     if (layoutChange == null) return;
+
+    if (bufferChange) this.updateProjectionScrollAnchor(bufferChange, projectionEdits);
 
     if (Object.hasOwn(layoutChange, "softWrapColumn")) {
       this.pendingProjection = null;
@@ -1760,7 +1816,13 @@ class DisplayLayer {
     if (this.buffer.transactCallDepth === 0) this.emitDeferredChangeEvents();
   }
 
+  hasPendingChanges() {
+    return this.emittingChanges || this.changesSinceLastEvent.getChangeCount() > 0;
+  }
+
   emitDeferredChangeEvents() {
+    const projectionScrollAnchor = this.projectionScrollAnchor;
+    this.projectionScrollAnchor = undefined;
     if (this.changesSinceLastEvent.getChangeCount() === 0) {
       this.changeOriginsSinceLastEvent.clear();
       return;
@@ -1774,9 +1836,18 @@ class DisplayLayer {
       newRange: new Range(change.newStart, change.newEnd),
       origin,
     }));
+    if (projectionScrollAnchor !== undefined) {
+      Object.defineProperty(changes, "projectionScrollAnchor", { value: projectionScrollAnchor });
+    }
     this.changesSinceLastEvent = new Patch();
     this.changeOriginsSinceLastEvent.clear();
-    this.emitter.emit("did-change", changes);
+    const wasEmittingChanges = this.emittingChanges;
+    this.emittingChanges = true;
+    try {
+      this.emitter.emit("did-change", changes);
+    } finally {
+      this.emittingChanges = wasEmittingChanges;
+    }
   }
 
   notifyObserversIfMarkerScreenPositionsChanged(origin = "edit") {
@@ -2926,6 +2997,12 @@ function bufferPositionThroughHunk(bufferPosition, hunk, clipDirection) {
   const fromStart = traversal(bufferPosition, hunk.oldStart);
   const toEnd = traversal(hunk.oldEnd, bufferPosition);
   return compare(fromStart, toEnd) <= 0 ? hunk.newStart : hunk.newEnd;
+}
+
+function positionThroughEdit(position, start, oldEnd, newEnd) {
+  if (compare(position, start) < 0) return position;
+  if (compare(position, oldEnd) < 0) return newEnd;
+  return traverse(newEnd, traversal(position, oldEnd));
 }
 
 function invisiblesEqual(left, right) {

@@ -58,13 +58,15 @@ function collapseWhitespace(editor, options, blankLines) {
     const edit = finish();
     if (edit) yield edit;
   }
-  const apply = () =>
-    buffer.applyTextEdits(edits(), {
-      expectedRevision,
-      isCurrent,
-      signal: options.signal,
-    });
-  return blankLines && editor.component ? editor.component.preserveScrollPosition(apply) : apply();
+  return buffer.applyTextEdits(edits(), {
+    expectedRevision,
+    isCurrent,
+    signal: options.signal,
+    withCommit: (publish, coordinateMap) =>
+      editor.component
+        ? editor.component.preserveScrollPosition(publish, coordinateMap)
+        : publish(),
+  });
 }
 
 module.exports = { collapseWhitespace };

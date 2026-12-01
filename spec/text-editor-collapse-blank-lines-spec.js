@@ -1,7 +1,7 @@
 const TextEditor = require("../src/text-editor");
 const TextEditorComponent = require("../src/text-editor-component");
 
-describe("Collapsing blank lines preserves the reading position", () => {
+describe("Collapsing whitespace preserves the reading position", () => {
   let editor, component;
   afterEach(() => {
     editor?.destroy();
@@ -38,6 +38,135 @@ describe("Collapsing blank lines preserves the reading position", () => {
 
     expect(Math.abs(after - offset)).toBeLessThan(1);
   });
+
+  it("keeps the top of a wrapped viewport when dispatched as an undo-grouped command", async () => {
+    const lines = Array.from({ length: 160 }, (_, row) => `line-${row}`);
+    lines[70] += " wrapped text".repeat(20);
+    lines.fill("", 20, 40);
+    lines.fill("", 85, 95);
+    const text = lines.join("\n");
+    const undoGroupingInterval = 10_000;
+    build(text, { softWrapped: true, undoGroupingInterval });
+    const buffer = editor.getBuffer();
+    buffer.clearUndoStack();
+    editor.transact(undoGroupingInterval, () => buffer.insert([0, 0], "# "));
+    editor.setCursorBufferPosition([81, 3], { autoscroll: false });
+    component.updateSync();
+
+    const topScreenRow = editor.screenPositionForBufferPosition([80, 0]).row;
+    const offset = 0.25 * component.getLineHeight();
+    component.setScrollTop(component.pixelPositionAfterBlocksForRow(topScreenRow) + offset);
+    component.updateSync();
+
+    await lumine.commands.dispatch(component.element, "editor:collapse-blank-lines");
+    component.updateSync();
+
+    const firstVisible = editor.bufferPositionForScreenPosition([
+      component.getFirstVisibleRow(),
+      0,
+    ]);
+    expect(editor.lineTextForBufferRow(firstVisible.row)).toBe("line-80");
+    const newTopRow = editor.screenPositionForBufferPosition([61, 0]).row;
+    expect(
+      component.getScrollTop() - component.pixelPositionAfterBlocksForRow(newTopRow),
+    ).toBeCloseTo(offset, 5);
+    expect(editor.getCursorBufferPosition()).toEqual([62, 3]);
+    editor.undo();
+    expect(editor.getText()).toBe(text);
+  });
+
+  it("restores the original anchor after a caller's enclosing transaction publishes", () => {
+    const lines = Array.from({ length: 300 }, (_, row) => `row-${row}`);
+    lines.fill("", 30, 60);
+    lines.fill("", 165, 190);
+    build(lines.join("\n"));
+    const markerCount = editor.getMarkerCount();
+    const offset = 0.25 * component.getLineHeight();
+    component.setScrollTop(component.pixelPositionAfterBlocksForRow(150) + offset);
+    component.updateSync();
+
+    editor.transact(() => {
+      editor.collapseBlankLines();
+      editor.collapseBlankLines();
+    });
+
+    expect(editor.lineTextForBufferRow(component.getFirstVisibleRow())).toBe("row-150");
+    expect(component.getScrollTop() - component.pixelPositionAfterBlocksForRow(121)).toBeCloseTo(
+      offset,
+      5,
+    );
+    expect(editor.getMarkerCount()).toBe(markerCount);
+  });
+
+  it("keeps the original anchor when the caller edits above it before collapsing blank lines", () => {
+    const lines = Array.from({ length: 300 }, (_, row) => `row-${row}`);
+    lines.fill("", 30, 60);
+    lines.fill("", 165, 190);
+    build(lines.join("\n"));
+    const offset = 0.25 * component.getLineHeight();
+    component.setScrollTop(component.pixelPositionAfterBlocksForRow(150) + offset);
+    component.updateSync();
+
+    editor.transact(() => {
+      editor.getBuffer().insert([0, 0], "prefix\n".repeat(12));
+      editor.collapseBlankLines();
+    });
+
+    expect(editor.lineTextForBufferRow(component.getFirstVisibleRow())).toBe("row-150");
+    expect(component.getScrollTop() - component.pixelPositionAfterBlocksForRow(133)).toBeCloseTo(
+      offset,
+      5,
+    );
+  });
+
+  it("releases a pending anchor when a nested transaction rolls back inside a committed one", () => {
+    const text = Array.from({ length: 150 }, (_, row) => `row-${row}\n\n\n\n`).join("");
+    build(text);
+    const buffer = editor.getBuffer();
+    const markerCount = editor.getMarkerCount();
+    const top = component.pixelPositionAfterBlocksForRow(203) + 1;
+    component.setScrollTop(top);
+    component.updateSync();
+
+    editor.transact(() => {
+      editor.transact(() => {
+        editor.collapseBlankLines();
+        buffer.abortTransaction();
+      });
+    });
+
+    expect(buffer.getText()).toBe(text);
+    expect(editor.getMarkerCount()).toBe(markerCount);
+    expect(component.getScrollTop()).toBe(top);
+  });
+
+  for (const rowCount of [240, 4200]) {
+    it(`keeps the top of a wrapped viewport when collapsing content spaces in ${rowCount} rows`, async () => {
+      build(
+        Array.from(
+          { length: rowCount },
+          (_, row) =>
+            `row-${row}: ${"alpha          beta          gamma          ".repeat(3)}omega`,
+        ).join("\n"),
+        { softWrapped: true },
+      );
+      const topRow = editor.screenPositionForBufferPosition([90, 0]).row;
+      const offset = 0.25 * component.getLineHeight();
+      expect(topRow).toBeGreaterThan(90);
+      component.setScrollTop(component.pixelPositionAfterBlocksForRow(topRow) + offset);
+      component.updateSync();
+
+      await lumine.commands.dispatch(component.element, "editor:collapse-content-spaces");
+      component.updateSync();
+
+      const newTopRow = editor.screenPositionForBufferPosition([90, 0]).row;
+      expect(newTopRow).toBeLessThan(topRow);
+      expect(component.getFirstVisibleRow()).toBe(newTopRow);
+      expect(
+        component.getScrollTop() - component.pixelPositionAfterBlocksForRow(newTopRow),
+      ).toBeCloseTo(offset, 5);
+    });
+  }
 
   for (const scrollPastEnd of [false, true]) {
     for (const topOffset of [0, 0.25]) {
@@ -191,29 +320,73 @@ describe("Collapsing blank lines preserves the reading position", () => {
     });
   }
 
-  it("releases the viewport marker after a large collapse makes no changes or is cancelled", async () => {
+  it("preserves a viewport change made while a large collapse is preparing", async () => {
+    const text = Array.from({ length: 2400 }, (_, row) => `row-${row}\n\n\n\n`).join("");
+    build(text);
+    const offset = 0.25 * component.getLineHeight();
+    component.setScrollTop(component.pixelPositionAfterBlocksForRow(300) + offset);
+    component.updateSync();
+
+    const pending = editor.collapseBlankLines();
+    component.setScrollTop(component.pixelPositionAfterBlocksForRow(900) + offset);
+    component.updateSync();
+    await pending;
+    component.updateSync();
+
+    expect(editor.lineTextForBufferRow(component.getFirstVisibleRow())).toBe("row-225");
+    expect(component.getScrollTop() - component.pixelPositionAfterBlocksForRow(450)).toBeCloseTo(
+      offset,
+      5,
+    );
+  });
+
+  it("preserves newer scroll when a large collapse makes no changes or is cancelled", async () => {
     const text = "line\r\n\r\n".repeat(2400);
     build(text);
     const buffer = editor.getBuffer();
     const markers = editor.getMarkerCount();
     buffer.clearUndoStack();
 
-    await editor.collapseBlankLines();
+    const setTopRow = (row) => {
+      component.setScrollTop(component.pixelPositionAfterBlocksForRow(row) + 1);
+      component.updateSync();
+      return component.getScrollTop();
+    };
+    setTopRow(300);
+    const noEdits = editor.collapseBlankLines();
+    const scrollAfterNoEdits = setTopRow(900);
+    await noEdits;
 
     expect(buffer.getText()).toBe(text);
     expect(editor.getMarkerCount()).toBe(markers);
+    expect(component.getScrollTop()).toBe(scrollAfterNoEdits);
     expect(buffer.undo()).toBe(false);
 
     editor.setText("line\r\n\r\n\r\n".repeat(2400));
     const original = buffer.getText();
     buffer.clearUndoStack();
+    setTopRow(300);
     const pending = editor.collapseBlankLines();
-    editor.setCursorBufferPosition([3, 0]);
+    const scrollBeforeCancellation = setTopRow(900);
+    editor.setCursorBufferPosition([900, 0], { autoscroll: false });
     await expectAsync(pending).toBeRejectedWith(
       jasmine.objectContaining({ code: "ERR_STALE_EDIT" }),
     );
     expect(buffer.getText()).toBe(original);
     expect(editor.getMarkerCount()).toBe(markers);
+    expect(component.getScrollTop()).toBe(scrollBeforeCancellation);
+    expect(buffer.undo()).toBe(false);
+
+    setTopRow(300);
+    const controller = new AbortController();
+    const aborted = editor.collapseBlankLines({ signal: controller.signal });
+    const scrollBeforeAbort = setTopRow(900);
+    controller.abort();
+    await expectAsync(aborted).toBeRejectedWith(jasmine.objectContaining({ name: "AbortError" }));
+
+    expect(buffer.getText()).toBe(original);
+    expect(editor.getMarkerCount()).toBe(markers);
+    expect(component.getScrollTop()).toBe(scrollBeforeAbort);
     expect(buffer.undo()).toBe(false);
   });
 

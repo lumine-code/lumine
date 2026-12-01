@@ -278,6 +278,7 @@ class TextBuffer {
     this.loaded = false;
     this.destroyed = false;
     this.transactCallDepth = 0;
+    this.transactionCompletionCallbacks = null;
     this.markerUpdateBatchDepth = 0;
     this.digestWhenLastPersisted = false;
 
@@ -1694,7 +1695,7 @@ class TextBuffer {
    * @param {Boolean} [options.normalizeLineEndings=false] - Normalize inserted line endings.
    * @param {Function} [options.isCurrent] - Optional synchronous owner-validity predicate checked through publication.
    * @param {Function} [options.didCommit] - Optional synchronous selection finalizer inside the transaction. A throwing finalizer aborts the transaction; failures from later observers report `committed: true`.
-   * @param {Function} [options.withCommit] - Optional synchronous presentation wrapper that must invoke its commit callback exactly once.
+   * @param {Function} [options.withCommit] - Optional synchronous presentation wrapper receiving the commit callback and the prepared change map. It must invoke the callback exactly once.
    * @returns {Promise<Number>} Number of committed edits; a committed observer failure has `committed: true`.
    * @category Mutating Text
    */
@@ -1811,6 +1812,9 @@ class TextBuffer {
               recordHistory: true,
               markerPlan,
               coordinateMap: result.coordinateMap,
+              // This map describes the full storage splice. A history replay
+              // can also carry a map that includes other, earlier splices.
+              projectionEdits: result.coordinateMap,
               syntaxChanges: result.syntaxChanges,
             });
           }
@@ -1819,7 +1823,9 @@ class TextBuffer {
           committed = true;
         });
       };
-      const wrapped = options.withCommit ? options.withCommit(publish) : publish();
+      const wrapped = options.withCommit
+        ? options.withCommit(publish, result.coordinateMap)
+        : publish();
       if (!invoked || wrapped?.then)
         throw new Error("Text edit publication wrappers must commit synchronously");
     } catch (error) {
@@ -2051,7 +2057,7 @@ class TextBuffer {
       // splices before surfacing an observer error so rollback can invert the
       // same complete batch rather than an unreported suffix.
       try {
-        this.updateDisplayLayersForChange(displayChange);
+        this.updateDisplayLayersForChange(displayChange, changes);
       } catch (error) {
         updateErrors.push(error);
       }
@@ -2160,6 +2166,7 @@ class TextBuffer {
       skipDisplayPreparation = false,
       deferDidChange = false,
       coordinateMap,
+      projectionEdits,
       syntaxChanges,
       skipPresentation = false,
       collectErrors,
@@ -2217,7 +2224,7 @@ class TextBuffer {
         }
       }
 
-      if (!deferDidChange) this.emitDidChangeEvent(changeEvent);
+      if (!deferDidChange) this.emitDidChangeEvent(changeEvent, projectionEdits);
       return newRange;
     } finally {
       edit.dispose();
@@ -2255,10 +2262,10 @@ class TextBuffer {
     );
   }
 
-  emitDidChangeEvent(changeEvent) {
+  emitDidChangeEvent(changeEvent, projectionEdits) {
     if (!changeEvent.oldRange.isEmpty() || !changeEvent.newRange.isEmpty()) {
       this.languageMode.bufferDidChange(changeEvent);
-      this.updateDisplayLayersForChange(changeEvent);
+      this.updateDisplayLayersForChange(changeEvent, projectionEdits);
     }
   }
 
@@ -2306,12 +2313,14 @@ class TextBuffer {
     }
   }
 
-  updateDisplayLayersForChange(changeEvent) {
+  updateDisplayLayersForChange(changeEvent, projectionEdits) {
     for (const group of this.groupDisplayLayersByLayout()) {
       const source = this.mostCompletelyIndexedDisplayLayer(group);
-      const layoutChange = source.bufferDidChange(changeEvent);
+      const layoutChange = source.bufferDidChange(changeEvent, projectionEdits);
       for (const displayLayer of group) {
-        if (displayLayer !== source) displayLayer.adoptSpatialStateFrom(source, layoutChange);
+        if (displayLayer !== source) {
+          displayLayer.adoptSpatialStateFrom(source, layoutChange, changeEvent, projectionEdits);
+        }
       }
     }
   }
@@ -2724,6 +2733,7 @@ class TextBuffer {
       this.assertCanEdit();
     let groupingInterval, result, selectionsMarkerLayer;
     const revisionBefore = this.getTextRevision();
+    const completionStart = this.transactionCompletionCallbacks?.length ?? 0;
     let aborted = false;
     if (typeof options === "function") {
       fn = options;
@@ -2751,55 +2761,84 @@ class TextBuffer {
         ? { changes: [], mode: this.languageMode, transfers: options.textTransfers }
         : null;
     let coordinateMap = options?.coordinateMap;
+    let completionCallbacks, failures;
+    let committed = false;
     if (transfer) this.presentationTransfer = transfer;
 
     try {
-      this.transactCallDepth++;
-      result = fn();
-      if (
-        this.transactCallDepth === 1 &&
-        this.getTextRevision() !== revisionBefore &&
-        !this.atomicEditContext?.selectionFinalizersHandled
-      )
-        require("./text-buffer-marker-finalizers").run(this);
-      if (transfer?.changes.length) {
-        coordinateMap = TextChangeMap.transfer(
-          TextChangeMap.fromChanges(transfer.changes),
-          transfer.transfers,
-        );
+      try {
+        this.transactCallDepth++;
+        result = fn();
+        if (
+          this.transactCallDepth === 1 &&
+          this.getTextRevision() !== revisionBefore &&
+          !this.atomicEditContext?.selectionFinalizersHandled
+        )
+          require("./text-buffer-marker-finalizers").run(this);
+        if (transfer?.changes.length) {
+          coordinateMap = TextChangeMap.transfer(
+            TextChangeMap.fromChanges(transfer.changes),
+            transfer.transfers,
+          );
+        }
+      } catch (exception) {
+        aborted = true;
+        this.revertToCheckpoint(checkpointBefore, { deleteCheckpoint: true });
+        if (!(exception instanceof TransactionAbortedError)) throw exception;
+        return;
+      } finally {
+        if (transfer) this.presentationTransfer = previousTransfer;
+        this.transactCallDepth--;
+        if (this.transactCallDepth === 0) {
+          // A change listener may open its own transaction during publication.
+          // Keep this transaction's callbacks with the edits that queued them.
+          completionCallbacks = this.transactionCompletionCallbacks;
+          this.transactionCompletionCallbacks = null;
+          if (aborted && !this.isDestroyed()) this.emitDidChangeTextAndMarkerEvents(null);
+        } else if (aborted && this.transactionCompletionCallbacks?.length > completionStart) {
+          completionCallbacks = this.transactionCompletionCallbacks.splice(completionStart);
+        }
       }
-    } catch (exception) {
-      aborted = true;
-      this.revertToCheckpoint(checkpointBefore, { deleteCheckpoint: true });
-      if (!(exception instanceof TransactionAbortedError)) throw exception;
-      return;
-    } finally {
-      if (transfer) this.presentationTransfer = previousTransfer;
-      this.transactCallDepth--;
-      if (aborted && this.transactCallDepth === 0 && !this.isDestroyed()) {
-        this.emitDidChangeTextAndMarkerEvents(null);
-      }
-    }
 
-    if (this.isDestroyed()) return result;
-    const endMarkerSnapshot = this.createMarkerSnapshot(selectionsMarkerLayer);
-    this.historyProvider.groupChangesSinceCheckpoint(checkpointBefore, {
-      markers: endMarkerSnapshot,
-      deleteCheckpoint: true,
-      returnChanges: false,
-      coordinateMap,
-    });
-    if (this.getTextRevision() !== revisionBefore) {
-      this.historyProvider.applyGroupingInterval(groupingInterval);
-    }
-    this.historyProvider.enforceUndoStackSizeLimit();
-    try {
-      if (transfer && coordinateMap && transfer.mode === this.languageMode)
-        this.languageMode.applyPresentationMap?.(coordinateMap);
+      if (this.isDestroyed()) return result;
+      const endMarkerSnapshot = this.createMarkerSnapshot(selectionsMarkerLayer);
+      this.historyProvider.groupChangesSinceCheckpoint(checkpointBefore, {
+        markers: endMarkerSnapshot,
+        deleteCheckpoint: true,
+        returnChanges: false,
+        coordinateMap,
+      });
+      if (this.getTextRevision() !== revisionBefore) {
+        this.historyProvider.applyGroupingInterval(groupingInterval);
+      }
+      this.historyProvider.enforceUndoStackSizeLimit();
+      committed = true;
+      try {
+        if (transfer && coordinateMap && transfer.mode === this.languageMode)
+          this.languageMode.applyPresentationMap?.(coordinateMap);
+      } finally {
+        this.emitDidChangeTextAndMarkerEvents(endMarkerSnapshot);
+      }
+      return result;
+    } catch (error) {
+      if (completionCallbacks) failures = [error];
+      throw error;
     } finally {
-      this.emitDidChangeTextAndMarkerEvents(endMarkerSnapshot);
+      if (completionCallbacks)
+        require("./complete-cleanup")(
+          completionCallbacks.map((callback) => () => callback(committed)),
+          "Transaction completion failed",
+          failures,
+        );
     }
-    return result;
+  }
+
+  // Presentation work queued inside a transaction runs after the outer edit's
+  // display and marker events, including cleanup when that edit rolls back.
+  deferTransactionCompletion(callback) {
+    if (this.transactCallDepth === 0) return false;
+    (this.transactionCompletionCallbacks ??= []).push(callback);
+    return true;
   }
 
   // Coalesce layer-level marker notifications without opening an undo

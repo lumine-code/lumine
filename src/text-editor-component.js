@@ -4950,6 +4950,19 @@ module.exports = class TextEditorComponent {
     return this.restoreScrollAnchor(anchor);
   }
 
+  captureProjectionScrollAnchor() {
+    if (!this.hasInitialMeasurements || this.pendingScrollAnchor) return null;
+    const scrollTop = this.scrollTop;
+    const row = this.rowForPixelPosition(scrollTop);
+    return {
+      type: "row",
+      bufferPosition: this.props.model.displayLayer.bufferPositionForPreviousScreenPosition(
+        Point(row, 0),
+      ),
+      offset: this.pixelPositionBeforeBlocksForRow(row) - scrollTop,
+    };
+  }
+
   refreshMountedHighlighting(changes) {
     // Scrolling can expose rows before their colors arrive. Repaint their
     // scopes without changing the current viewport or its decorations.
@@ -5000,6 +5013,17 @@ module.exports = class TextEditorComponent {
     // position may no longer point at the same content); resume normal
     // capture-on-reflow behavior.
     if (changes.length > 0) this.settlingScrollAnchor = null;
+    if (changes.projectionScrollAnchor !== undefined) {
+      // Automatic wrap changes replace the coordinate space itself. Rebuild
+      // the block index and restore the translated buffer point instead of
+      // applying a screen-row difference across the two projections.
+      this.spliceLineTopIndex(0, Infinity, Infinity);
+      this.derivedDimensionsCache = {};
+      this.pendingReflowScrollAnchor = null;
+      this.restoreScrollAnchor(changes.projectionScrollAnchor);
+      this.scheduleUpdate();
+      return;
+    }
     // Screen-row changes entirely above the viewport shift every visible row by
     // the same amount. Compensate scrollTop by that delta so the visible
     // content stays put. This keeps unfocused split editors on the same buffer
@@ -5193,31 +5217,42 @@ module.exports = class TextEditorComponent {
     return changed;
   }
 
-  // Keep the first visible content through a buffer operation, including any
-  // asynchronous preparation. Create the marker before preparation so atomic
-  // edits include it in their marker plan and can validate that plan at commit.
-  // A marker follows edits above it; a plain buffer position cannot. Retain
-  // enough scroll extent at EOF to restore it even when rows below disappear.
-  preserveScrollPosition(callback) {
+  // Keep the first visible content through an edit. Prepared edits provide a
+  // change map at publication. Other edits track the position with a marker.
+  preserveScrollPosition(callback, coordinateMap) {
     const { model } = this.props;
     if (!this.hasInitialMeasurements || model.getAutoHeight() || model.isMini()) return callback();
 
-    const scrollTop = this.getScrollTop();
+    const buffer = model.getBuffer();
+    const source = buffer.getTextSnapshot();
+    const revision = buffer.getTextRevision();
+    const displayLayer = model.displayLayer;
+    const pendingChanges = displayLayer.hasPendingChanges();
+    const scrollTop = pendingChanges ? this.scrollTop : this.getScrollTop();
     const row = this.rowForPixelPosition(scrollTop);
     const textTop = this.pixelPositionAfterBlocksForRow(row);
     const anchorToText = scrollTop >= textTop;
     const offset = (anchorToText ? textTop : this.pixelPositionBeforeBlocksForRow(row)) - scrollTop;
-    const marker = model.markBufferPosition(model.bufferPositionForScreenPosition(Point(row, 0)), {
-      invalidate: "never",
-    });
+    const screenPosition = Point(row, 0);
+    const bufferPosition = pendingChanges
+      ? displayLayer.bufferPositionForPreviousScreenPosition(screenPosition)
+      : model.bufferPositionForScreenPosition(screenPosition);
+    const marker = coordinateMap
+      ? null
+      : model.markBufferPosition(bufferPosition, { invalidate: "never" });
     const restore = () => {
-      const bufferPosition = marker.isDestroyed() ? null : marker.getStartBufferPosition();
-      marker.destroy();
-      if (!model.isDestroyed() && this.props.model === model && bufferPosition) {
-        const position = model.screenPositionForBufferPosition(bufferPosition);
+      const currentPosition = coordinateMap
+        ? coordinateMap.mapPoint(bufferPosition, true)
+        : marker.isDestroyed()
+          ? null
+          : marker.getStartBufferPosition();
+      marker?.destroy();
+      if (!model.isDestroyed() && this.props.model === model && currentPosition) {
+        const position = model.screenPositionForBufferPosition(currentPosition);
         const rowTop = anchorToText
           ? this.pixelPositionAfterBlocksForRow(position.row)
           : this.pixelPositionBeforeBlocksForRow(position.row);
+        // Keep enough scroll extent at EOF even when rows below disappear.
         const target = Math.max(0, rowTop - offset);
         this.preservedScrollTop = target;
         this.derivedDimensionsCache = {};
@@ -5225,15 +5260,34 @@ module.exports = class TextEditorComponent {
         this.scheduleUpdate();
       }
     };
+    const finish = (changed) => {
+      if (!changed || this.pendingEditScrollRestoration === buffer) {
+        marker?.destroy();
+        return;
+      }
+      if (
+        buffer.deferTransactionCompletion((committed) => {
+          if (this.pendingEditScrollRestoration === buffer)
+            this.pendingEditScrollRestoration = null;
+          if (committed) restore();
+          else marker?.destroy();
+        })
+      ) {
+        // Keep the first anchor across multiple operations in the same edit.
+        // Each subsequent splice already moves that marker through the buffer.
+        this.pendingEditScrollRestoration = buffer;
+      } else {
+        restore();
+      }
+    };
     let result;
     try {
       result = callback();
     } catch (error) {
-      restore();
+      finish(buffer.getTextRevision() !== revision && !buffer.getTextSnapshot().equals(source));
       throw error;
     }
-    if (isPromise(result)) return Promise.resolve(result).finally(restore);
-    restore();
+    finish(buffer.getTextRevision() !== revision);
     return result;
   }
 
@@ -5790,8 +5844,13 @@ module.exports = class TextEditorComponent {
   }
 
   getScrollTop() {
-    this.scrollTop = Math.min(this.getMaxScrollTop(), this.scrollTop);
-    return this.scrollTop;
+    const scrollTop = Math.min(this.getMaxScrollTop(), this.scrollTop);
+    // Text observers may read the new bounds before the display layer has
+    // published its changes. Keep the old position for row compensation.
+    if (scrollTop !== this.scrollTop && !this.props.model.displayLayer.hasPendingChanges()) {
+      this.scrollTop = scrollTop;
+    }
+    return scrollTop;
   }
 
   setScrollTop(scrollTop) {
