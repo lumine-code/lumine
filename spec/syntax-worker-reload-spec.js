@@ -52,8 +52,12 @@ describe("Syntax after external file reloads", () => {
         );
       const settle = async () => {
         await editor.whenGrammarSettled();
-        mode.requestHighlighting(editor, [[0, editor.getLastBufferRow()]]);
-        await mode.refresh();
+        mode.requestHighlighting(editor, [[0, editor.getLastBufferRow()]], false);
+        // A refresh can return while the worker still owes exact paint for these rows.
+        await conditionPromise(async () => {
+          await mode.refresh();
+          return mode.getHighlightingStatus().state === "ready";
+        }, "exact LaTeX highlighting for the current text");
       };
       try {
         await settle();
@@ -77,6 +81,7 @@ describe("Syntax after external file reloads", () => {
                 grammar,
                 grammars: lumine.grammars,
                 config: lumine.config,
+                queryBudget: { now: () => 0 },
               }),
             );
             await fresh.whenGrammarSettled();
