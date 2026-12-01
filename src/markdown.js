@@ -9,7 +9,6 @@ const mdComponents = {
     domPurify: null,
     yaml: null,
     markdownItEmoji: null,
-    markdownItTaskCheckbox: null,
   },
   // Regex Declarations
   reg: {
@@ -78,6 +77,49 @@ function parseFrontMatter(content) {
   return { content: remainder.slice(closing.index + closing[0].length), data };
 }
 
+function addTaskListCheckboxes(markdown, { taskCheckboxDisabled, taskCheckboxDivWrap }) {
+  markdown.core.ruler.after("inline", "task_list_checkboxes", ({ tokens, Token }) => {
+    const makeToken = (type, tag, nesting, attrs = null) =>
+      Object.assign(new Token(type, tag, nesting), { attrs });
+    let nextId = 0;
+    for (let index = 2; index < tokens.length; index++) {
+      const inline = tokens[index];
+      const item = tokens[index - 2];
+      if (
+        inline.type !== "inline" ||
+        tokens[index - 1].type !== "paragraph_open" ||
+        item.type !== "list_item_open"
+      ) {
+        continue;
+      }
+      const marker = /^\[([xX \u00a0])\][ \u00a0]/.exec(inline.content);
+      if (!marker) continue;
+
+      const id = `cbx_${nextId++}`;
+      const checkbox = makeToken("checkbox_input", "input", 0, [
+        ["type", "checkbox"],
+        ["id", id],
+      ]);
+      if (marker[1].toLowerCase() === "x") checkbox.attrPush(["checked", "true"]);
+      if (taskCheckboxDisabled === true) checkbox.attrPush(["disabled", "true"]);
+      const children = inline.children;
+      children[0].content = children[0].content.slice(3);
+      children.unshift(checkbox, makeToken("label_open", "label", 1, [["for", id]]));
+      children.push(makeToken("label_close", "label", -1));
+      if (taskCheckboxDivWrap) {
+        children.unshift(makeToken("checkbox_open", "div", 0, [["class", "checkbox"]]));
+        children.push(makeToken("checkbox_close", "div", -1));
+      }
+      item.attrSet("class", "task-list-item");
+      for (let parent = index - 3; parent >= 0; parent--) {
+        if (tokens[parent].level !== item.level - 1) continue;
+        tokens[parent].attrSet("class", "task-list");
+        break;
+      }
+    }
+  });
+}
+
 /**
  * @public
  * @status public
@@ -104,12 +146,9 @@ function parseFrontMatter(content) {
  * data should be processed and displayed. Other language headers remain Markdown.
  * @param {Boolean} [givenOpts.useDefaultEmoji=false] - Whether `markdown-it-emoji` should be enabled.
  * @param {Boolean} [givenOpts.useGitHubHeadings=false] - Whether to add GitHub-style heading anchors.
- * @param {Boolean} [givenOpts.useTaskCheckbox=true] - Whether `markdown-it-task-checkbox`
- * should be enabled. True by default.
- * @param {Boolean} [givenOpts.taskCheckboxDisabled=true] - Controls `markdown-it-task-checkbox`
- * `disabled` option. True by default.
- * @param {Boolean} [givenOpts.taskCheckboxDivWrap=false] - Controls `markdown-it-task-checkbox`
- * `divWrap` option. False by default.
+ * @param {Boolean} [givenOpts.useTaskCheckbox=true] - Whether to render task list markers as checkboxes.
+ * @param {Boolean} [givenOpts.taskCheckboxDisabled=true] - Whether task checkboxes are disabled.
+ * @param {Boolean} [givenOpts.taskCheckboxDivWrap=false] - Whether to wrap each checkbox and its label in a div.
  * @param {Boolean} [givenOpts.transformImageLinks=true] - Attempt to resolve image URLs.
  * True by default.
  * @param {Boolean} [givenOpts.transformNonFqdnLinks=true] - Attempt to resolve links
@@ -137,9 +176,9 @@ function renderMarkdown(content, givenOpts = {}) {
     handleFrontMatter: true, // Determines if Front Matter content should be parsed
     useDefaultEmoji: false, // Use `markdown-it-emoji`
     useGitHubHeadings: false,
-    useTaskCheckbox: true, // Use `markdown-it-task-checkbox`
-    taskCheckboxDisabled: true, // `markdown-it-task-checkbox`: Disable checkbox interactivity
-    taskCheckboxDivWrap: false, // `markdown-it-task-checkbox`: Wrap div around checkbox
+    useTaskCheckbox: true,
+    taskCheckboxDisabled: true,
+    taskCheckboxDivWrap: false,
     transformImageLinks: true, // Attempt to resolve image urls
     transformNonFqdnLinks: true, // Attempt to resolve non-FQDN links
     rootDomain: "", // The root URL that should be used for the above 'transform' options
@@ -198,11 +237,7 @@ function renderMarkdown(content, givenOpts = {}) {
     addGitHubHeadingLinks(md);
   }
   if (opts.useTaskCheckbox) {
-    mdComponents.deps.markdownItTaskCheckbox ??= require("markdown-it-task-checkbox");
-    md.use(mdComponents.deps.markdownItTaskCheckbox, {
-      disabled: opts.taskCheckboxDisabled,
-      divWrap: opts.taskCheckboxDivWrap,
-    });
+    addTaskListCheckboxes(md, opts);
   }
   if (opts.transformImageLinks && (validateRootDomain() || validateFilePath())) {
     // Here we will take any links for images provided in the content, and do

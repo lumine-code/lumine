@@ -210,6 +210,40 @@ describe("Renders Markdown", () => {
     });
   });
 
+  describe("renders task lists", () => {
+    it("keeps label ids and task classes for nested lists and non-breaking spaces", () => {
+      const output = lumine.tools.markdown.render("- [X] Done\n- [ ] Open\n  - [x]\u00a0Nested", {
+        sanitize: false,
+      });
+      expect(output.match(/<ul class="task-list">/g)).toHaveSize(2);
+      expect(output).toContain(
+        'class="task-list-item"><input type="checkbox" id="cbx_0" checked="true" disabled="true"><label for="cbx_0"> Done</label>',
+      );
+      expect(output).toContain(
+        'class="task-list-item"><input type="checkbox" id="cbx_1" disabled="true"><label for="cbx_1"> Open</label>',
+      );
+      expect(output).toContain(
+        '<input type="checkbox" id="cbx_2" checked="true" disabled="true"><label for="cbx_2">\u00a0Nested</label>',
+      );
+    });
+
+    it("supports wrapping the checkbox, leaving it enabled, and disabling task list rendering", () => {
+      const source = "- [ ] Open";
+      expect(
+        lumine.tools.markdown.render(source, {
+          taskCheckboxDisabled: false,
+          taskCheckboxDivWrap: true,
+          sanitize: false,
+        }),
+      ).toContain(
+        '<div class="checkbox"><input type="checkbox" id="cbx_0"><label for="cbx_0"> Open</label></div>',
+      );
+      expect(
+        lumine.tools.markdown.render(source, { useTaskCheckbox: false, sanitize: false }),
+      ).toContain("<li>[ ] Open</li>");
+    });
+  });
+
   describe("transforms images correctly", () => {
     it("resolves images relative to a local Markdown file", () => {
       const readmePath = path.join(
