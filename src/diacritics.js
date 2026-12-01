@@ -1,4 +1,4 @@
-const Diacritics = require("diacritic");
+const { removeDiacritics: foldDiacritics } = require("@lumine-code/fuzzy-search");
 
 /**
  * @public
@@ -12,7 +12,7 @@ const Diacritics = require("diacritic");
  * @returns {String} The same string with its diacritics removed.
  */
 function removeDiacritics(text) {
-  return Diacritics.clean(text);
+  return foldDiacritics(text);
 }
 
 module.exports = {
