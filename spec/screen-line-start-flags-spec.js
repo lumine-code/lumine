@@ -1,4 +1,4 @@
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const TextBuffer = require("../src/text-buffer");
 const { isWrapBoundary } = require("../src/text-utils");
 const TestLanguageMode = require("./text-buffer-helpers/test-language-mode");
@@ -119,7 +119,7 @@ describe("DisplayLayer screen-line start flags", () => {
   });
 
   it("matches full replay across randomized folds, scopes, tabs, invisibles, and edits", () => {
-    const random = new Random(0x51a7f1a6);
+    const random = createRandom(0x51a7f1a6);
 
     for (let caseIndex = 0; caseIndex < CASE_COUNT; caseIndex++) {
       const rows = randomRows(random);

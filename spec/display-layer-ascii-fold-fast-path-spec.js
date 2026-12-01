@@ -1,4 +1,4 @@
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const TextBuffer = require("../src/text-buffer");
 const Point = require("../src/point");
 const { isWrapBoundary: standardWrapBoundary } = require("../src/text-utils");
@@ -105,7 +105,7 @@ describe("DisplayLayer ASCII boundary mode across folds", () => {
   });
 
   it("matches the general path across randomized ASCII lines and folds", () => {
-    const random = new Random(0xa5c11f0d);
+    const random = createRandom(0xa5c11f0d);
 
     for (let caseIndex = 0; caseIndex < RANDOM_CASE_COUNT; caseIndex++) {
       const rowCount = random.intBetween(1, 4);

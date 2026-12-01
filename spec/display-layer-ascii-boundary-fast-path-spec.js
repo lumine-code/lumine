@@ -1,4 +1,4 @@
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const TextBuffer = require("../src/text-buffer");
 const { isWrapBoundary } = require("../src/text-utils");
 
@@ -11,7 +11,7 @@ const STANDARD_CHARACTERS = WHITESPACE_CHARACTERS + "---///";
 
 describe("DisplayLayer ASCII boundary fast path", () => {
   it("matches the general path across randomized word boundaries and edits", () => {
-    const random = new Random(0x5eedba11);
+    const random = createRandom(0x5eedba11);
 
     for (let caseIndex = 0; caseIndex < CASE_COUNT; caseIndex++) {
       const boundaryMode = caseIndex % 2 === 0 ? "whitespace" : "standard";

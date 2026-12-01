@@ -1,3 +1,5 @@
+const xorshift32 = require("./xorshift32");
+
 // Interval treap with lazy suffix translation. An edit visits intersecting
 // markers; markers strictly after it move through one subtree tag rather than
 // one callback or allocation per marker. Coordinates are UTF-16 row/columns.
@@ -196,11 +198,8 @@ class MarkerIndex {
   }
 
   #priority() {
-    let x = this.#seed;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    return (this.#seed = x >>> 0);
+    this.#seed = xorshift32(this.#seed);
+    return this.#seed;
   }
 
   #node(id) {

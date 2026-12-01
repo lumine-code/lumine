@@ -1,4 +1,4 @@
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const TextBuffer = require("../src/text-buffer");
 const Range = require("../src/range");
 
@@ -43,7 +43,7 @@ describe("DisplayLayer fold cursor", () => {
   });
 
   it("matches the legacy sparse lookup across randomized wraps, tabs, folds, and edits", () => {
-    const random = new Random(0xf01dc0de);
+    const random = createRandom(0xf01dc0de);
 
     for (let caseIndex = 0; caseIndex < CASE_COUNT; caseIndex++) {
       const buffer = new TextBuffer({ text: randomBufferText(random) });

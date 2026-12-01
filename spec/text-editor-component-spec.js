@@ -4,7 +4,7 @@ const {
   waitForFrames,
 } = require("./helpers/async-spec-helpers");
 
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const { getRandomBufferRange, buildRandomLines } = require("./helpers/random");
 const TextEditorComponent = require("../src/text-editor-component");
 const TextEditorElement = require("../src/text-editor-element");
@@ -1822,7 +1822,7 @@ describe("TextEditorComponent", () => {
           let seed = initialSeed + i;
           // seed = 1520247533732
           const failureMessage = "Randomized test failed with seed: " + seed;
-          const random = Random(seed);
+          const random = createRandom(seed);
 
           const rowsPerTile = random.intBetween(1, 6);
           const { component, element, editor } = buildComponent({

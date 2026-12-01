@@ -1,4 +1,4 @@
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const dedent = require("dedent");
 const TextBuffer = require("../src/text-buffer");
 const DisplayLayer = require("../src/display-layer");
@@ -792,7 +792,7 @@ describe("DisplayLayer", () => {
         let seed = now + i;
 
         try {
-          const random = new Random(seed);
+          const random = createRandom(seed);
           const buffer = new TextBuffer({
             text: buildRandomLines(random, 40),
           });
@@ -2066,25 +2066,20 @@ describe("DisplayLayer", () => {
           text: "b",
           close: [],
           open: [
-            "preceding-fold",
-            "ending-at-fold-start",
-            "overlapping-fold-start",
             "surrounding-fold",
+            "overlapping-fold-start",
+            "ending-at-fold-start",
+            "preceding-fold",
           ],
         },
         {
           text: "c",
-          close: [
-            "surrounding-fold",
-            "overlapping-fold-start",
-            "ending-at-fold-start",
-            "preceding-fold",
-          ],
-          open: ["ending-at-fold-start", "overlapping-fold-start", "surrounding-fold"],
+          close: ["preceding-fold"],
+          open: [],
         },
         {
           text: "⋯",
-          close: ["surrounding-fold", "overlapping-fold-start", "ending-at-fold-start"],
+          close: ["ending-at-fold-start", "overlapping-fold-start", "surrounding-fold"],
           open: ["fold-marker"],
         },
         {
@@ -3073,7 +3068,7 @@ describe("DisplayLayer", () => {
       let seed = now + i;
 
       try {
-        const random = new Random(seed);
+        const random = createRandom(seed);
 
         const buffer = new TextBuffer({
           text: buildRandomLines(random, 20),

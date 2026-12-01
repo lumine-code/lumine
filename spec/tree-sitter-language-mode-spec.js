@@ -9,7 +9,7 @@ const TreeSitterGrammar = require("../src/tree-sitter-grammar");
 const TreeSitterLanguageMode = require("../src/tree-sitter-language-mode");
 const GrammarRegistry = require("../src/grammar-registry");
 const ScopeResolver = require("../src/scope-resolver");
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const { getRandomBufferRange, buildRandomLines } = require("./helpers/random");
 
 // Language packages live in their own repositories and arrive through
@@ -4527,7 +4527,7 @@ describe("TreeSitterLanguageMode", () => {
       const initialSeed = Number(process.env.LUMINE_SPEC_SEED) || Date.now();
       for (let i = 0, trialCount = 10; i < trialCount; i++) {
         let seed = initialSeed + i;
-        const random = Random(seed);
+        const random = createRandom(seed);
 
         // Parse the initial content and render all of the screen lines.
         buffer.setText(text);

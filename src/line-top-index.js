@@ -1,5 +1,5 @@
-const Random = require("random-seed");
 const Iterator = require("./line-top-index-iterator");
+const xorshift32 = require("./xorshift32");
 const {
   add: addLogicalPositions,
   subtract: subtractLogicalPositions,
@@ -9,7 +9,7 @@ class LineTopIndex {
   constructor(params = {}) {
     this.geometryVersion = 0;
     this.setDefaultLineHeight(params.defaultLineHeight || 0);
-    this.randomGenerator = new Random(params.seed || Date.now());
+    this.randomSeed = (params.seed || Date.now()) >>> 0 || 1;
     this.root = null;
     this.iterator = this.buildIterator();
     this.blockEndNodesById = new Map();
@@ -312,7 +312,8 @@ class LineTopIndex {
   }
 
   generateRandom() {
-    return this.randomGenerator.random();
+    this.randomSeed = xorshift32(this.randomSeed);
+    return this.randomSeed / 0x100000000;
   }
 }
 

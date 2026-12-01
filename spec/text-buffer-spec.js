@@ -8,7 +8,7 @@ const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const { join } = path;
 const temp = require("./text-buffer-helpers/temp");
-const Random = require("random-seed");
+const createRandom = require("./helpers/seeded-random");
 const Point = require("../src/point");
 const Range = require("../src/range");
 const DisplayLayer = require("../src/display-layer");
@@ -3613,7 +3613,7 @@ three\
       while (i < 20) {
         var left;
         var seed = Date.now();
-        var random = new Random(seed);
+        var random = createRandom(seed);
 
         var text = buildRandomLines(random, 40);
         buffer = new TextBuffer({ text });
@@ -4308,7 +4308,7 @@ three\
       it("returns the same results as ::scanInRange, but in the opposite order", () => {
         for (let i = 1; i < 50; i++) {
           var seed = Date.now();
-          var random = new Random(seed);
+          var random = createRandom(seed);
 
           buffer.backwardsScanChunkSize = random.intBetween(1, 80);
 

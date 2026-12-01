@@ -1,6 +1,7 @@
 const MarkerIndex = require("../../src/marker-index");
 const { Emitter } = require("@lumine-code/event-kit");
 const Point = require("../../src/point");
+const { compare } = require("../../src/point-helpers");
 const Range = require("../../src/range");
 const { MAX_BUILT_IN_SCOPE_ID } = require("../../src/constants");
 
@@ -166,6 +167,10 @@ class TestHighlightIterator {
         }
       });
     }
-    return result;
+    // Open wider scopes first to match the ordering when seeking into them.
+    const markerIndex = this.layer.markerIndex;
+    return result.sort(
+      (a, b) => compare(markerIndex.getRange(b).end, markerIndex.getRange(a).end) || a - b,
+    );
   }
 }
