@@ -116,7 +116,7 @@
     "title-bar": "github:lumine-code/title-bar#25ffbe5f8c793e5a972e0b367d42a2fc978ccd6c",
     "tree-view": "github:lumine-code/tree-view#b4af0b07a5a8b56b77abb8e8d8b0ca9bc3e68faa",
     "web-tree-sitter": "0.27.2",
-    "whitespace": "github:lumine-code/whitespace#e39ddcce3ffec0ee265b13c87f3c365935300fbc",
+    "whitespace": "github:lumine-code/whitespace#79a73a76d2dd166df9efb95eb4e0bccc94669e27",
     "winattr": "^4.0.0",
     "window-title": "github:lumine-code/window-title#399249ef004622c449287e5a55105b9b6ee1e3c6",
     "yaml": "^2.9.1"
