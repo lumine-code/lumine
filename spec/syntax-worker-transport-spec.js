@@ -100,8 +100,9 @@ describe("Syntax worker transport", () => {
     it(`paints every ${orientation} thumb destination immediately while syntax is cold`, () => {
       const Component = require("../src/text-editor-component");
       const positions = [];
-      const component = {
+      const component = Object.assign(Object.create(Component.prototype), {
         scrollAnimator: { cancel: jasmine.createSpy("cancel") },
+        scrollIntentVersion: 0,
         props: {
           model: {
             getBuffer: () => ({ getLanguageMode: () => ({ asynchronousSyntax: true }) }),
@@ -119,9 +120,9 @@ describe("Syntax worker transport", () => {
         },
         updateSync: jasmine.createSpy("paint"),
         scheduleUpdate: jasmine.createSpy("schedule"),
-      };
+      });
       for (const position of [100, 200, 300]) {
-        Component.prototype.didScrollScrollbar.call(component, { orientation, position });
+        component.didScrollScrollbar({ orientation, position });
         expect(component.updateSync).toHaveBeenCalledTimes(positions.length);
       }
       expect(positions).toEqual([
@@ -301,14 +302,15 @@ describe("Syntax worker transport", () => {
 
   it("does not repaint or revive motion for an unchanged scrollbar destination", () => {
     const Component = require("../src/text-editor-component");
-    const component = {
+    const component = Object.assign(Object.create(Component.prototype), {
       scrollAnimator: { cancel: jasmine.createSpy("cancel") },
+      scrollIntentVersion: 0,
       setScrollTop: jasmine.createSpy("setScrollTop").and.returnValue(false),
       setScrollLeft: jasmine.createSpy("setScrollLeft").and.returnValue(false),
       updateSync: jasmine.createSpy("updateSync"),
-    };
+    });
     for (const orientation of ["vertical", "horizontal"])
-      Component.prototype.didScrollScrollbar.call(component, { orientation, position: 100 });
+      component.didScrollScrollbar({ orientation, position: 100 });
     expect(component.scrollAnimator.cancel).toHaveBeenCalledTimes(2);
     expect(component.setScrollTop).toHaveBeenCalledOnceWith(100);
     expect(component.setScrollLeft).toHaveBeenCalledOnceWith(100);
