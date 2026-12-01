@@ -307,6 +307,11 @@ module.exports = class TextEditorComponent {
       this.observeBlockDecorations();
       if (this.props.model === props.model && !props.model.isDestroyed())
         props.model.setVisible(this.visible);
+      // Destruction detaches the component before notifying listeners. A
+      // listener can bind a new model while the element is still in the DOM.
+      if (!this.attached && this.element.isConnected && !this.props.model.isDestroyed()) {
+        this.didAttach();
+      }
     } else {
       this.props = props;
     }
