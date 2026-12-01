@@ -201,7 +201,6 @@
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-n": "^18.6.0",
     "globals": "^17.14.0",
-    "mock-spawn": "^0.2.6",
     "prettier": "^3.10.1",
     "sinon": "22.1.0"
   },

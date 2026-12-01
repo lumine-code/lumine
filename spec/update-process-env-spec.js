@@ -1,25 +1,34 @@
 const path = require("path");
 const childProcess = require("child_process");
+const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
 const { updateProcessEnv, shouldGetEnvFromShell } = require("../src/update-process-env");
-const mockSpawn = require("mock-spawn");
 const temp = require("@lumine-code/fs-temp").track();
 
+function spawnLoginShell() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.kill = () => child.stdout.destroy();
+  child.stdout.once("end", () => child.emit("close", 0, null));
+  queueMicrotask(() => {
+    child.stdout.end(
+      "FOO=BAR=BAZ=QUUX\0MULTILINE\nNAME=multiline\nvalue\0TERM=xterm-something\0PATH=/usr/bin:/bin:/usr/sbin:/sbin:/crazy/path",
+    );
+  });
+  return child;
+}
+
 describe("updateProcessEnv(launchEnv)", function () {
-  let originalProcessEnv, originalProcessPlatform, originalSpawn, spawn;
+  let originalProcessEnv, originalProcessPlatform, spawn;
 
   beforeEach(function () {
-    originalSpawn = childProcess.spawn;
-    spawn = mockSpawn();
-    childProcess.spawn = spawn;
+    spawn = spyOn(childProcess, "spawn").and.throwError("Unexpected shell spawn");
     originalProcessEnv = process.env;
     originalProcessPlatform = process.platform;
     process.env = {};
   });
 
   afterEach(function () {
-    if (originalSpawn) {
-      childProcess.spawn = originalSpawn;
-    }
     process.env = originalProcessEnv;
     process.platform = originalProcessPlatform;
     try {
@@ -262,16 +271,12 @@ describe("updateProcessEnv(launchEnv)", function () {
     describe("on macOS", function () {
       it("updates process.env to match the environment in the user's login shell", async function () {
         process.env.SHELL = "/my/custom/bash";
-        spawn.setDefault(
-          spawn.simple(
-            0,
-            "FOO=BAR=BAZ=QUUX\0MULTILINE\nNAME=multiline\nvalue\0TERM=xterm-something\0PATH=/usr/bin:/bin:/usr/sbin:/sbin:/crazy/path",
-          ),
-        );
+        spawn.and.callFake(spawnLoginShell);
         await updateProcessEnv(process.env, "darwin");
-        expect(spawn.calls.length).toBe(1);
-        expect(spawn.calls[0].command).toBe("/my/custom/bash");
-        expect(spawn.calls[0].args).toEqual([
+        expect(spawn.calls.count()).toBe(1);
+        const [command, args] = spawn.calls.mostRecent().args;
+        expect(command).toBe("/my/custom/bash");
+        expect(args).toEqual([
           "-ilc",
           "command awk 'BEGIN{for(v in ENVIRON) printf(\"%s=%s%c\", v, ENVIRON[v], 0)}'",
         ]);
@@ -290,16 +295,12 @@ describe("updateProcessEnv(launchEnv)", function () {
     describe("on linux", function () {
       it("updates process.env to match the environment in the user's login shell", async function () {
         process.env.SHELL = "/my/custom/bash";
-        spawn.setDefault(
-          spawn.simple(
-            0,
-            "FOO=BAR=BAZ=QUUX\0MULTILINE\nNAME=multiline\nvalue\0TERM=xterm-something\0PATH=/usr/bin:/bin:/usr/sbin:/sbin:/crazy/path",
-          ),
-        );
+        spawn.and.callFake(spawnLoginShell);
         await updateProcessEnv(process.env, "linux");
-        expect(spawn.calls.length).toBe(1);
-        expect(spawn.calls[0].command).toBe("/my/custom/bash");
-        expect(spawn.calls[0].args).toEqual([
+        expect(spawn.calls.count()).toBe(1);
+        const [command, args] = spawn.calls.mostRecent().args;
+        expect(command).toBe("/my/custom/bash");
+        expect(args).toEqual([
           "-ilc",
           "command awk 'BEGIN{for(v in ENVIRON) printf(\"%s=%s%c\", v, ENVIRON[v], 0)}'",
         ]);
@@ -321,7 +322,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         process.env = { FOO: "bar" };
 
         await updateProcessEnv(process.env);
-        expect(spawn.calls.length).toBe(0);
+        expect(spawn.calls.count()).toBe(0);
         expect(process.env).toEqual({ FOO: "bar" });
       });
     });
