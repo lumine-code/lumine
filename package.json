@@ -112,7 +112,7 @@
     "tar": "7.5.24",
     "timecop": "github:lumine-code/timecop#341529617ad1038212e9ce412d14c07f487ee324",
     "tinyglobby": "^0.2.17",
-    "title-bar": "github:lumine-code/title-bar#62c784069f25b321b4b13ba85e0a1c91bf2f759f",
+    "title-bar": "github:lumine-code/title-bar#b548837fb09aab3d4b483cd690cb3a5c1c143962",
     "tree-view": "github:lumine-code/tree-view#2350f05046b30956079c10073ed7f5993ed41528",
     "web-tree-sitter": "0.27.2",
     "whitespace": "github:lumine-code/whitespace#81510dbca6189804aa18e7877ba69b49add8ff35",
