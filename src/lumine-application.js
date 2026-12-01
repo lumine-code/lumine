@@ -39,9 +39,9 @@ const parseUri = require("./parse-uri");
 const { normalizeExternalUrl } = require("./external-url");
 const { promisify } = require("util");
 const { EventEmitter } = require("events");
+const { createRequire } = require("node:module");
 const _ = require("@lumine-code/underscore-plus");
 let FindParentDir = null;
-let Resolve = null;
 const ConfigSchema = require("./config-schema");
 
 const LocationSuffixRegExp = /(:\d+)(:\d+)?$/;
@@ -2711,36 +2711,26 @@ module.exports = class LumineApplication extends EventEmitter {
 
     process.stdout.write(`Using test runner: ${lumineTestRunner}\n`);
 
-    let testRunnerPath;
-    Resolve ||= require("resolve");
-
     // First try to run with local runners (e.g: `./test/runner.js`) or
     // packages (e.g.: `lumine-mocha-test-runner`)
     try {
-      testRunnerPath = Resolve.sync(lumineTestRunner, {
-        basedir: packageRoot,
-        // eslint-disable-next-line n/no-deprecated-api -- the editor's module system relies on require.extensions
-        extensions: Object.keys(require.extensions),
-      });
-
-      if (testRunnerPath) {
-        return testRunnerPath;
+      const resolve = createRequire(path.join(packageRoot, "package.json")).resolve;
+      // Honor legacy main entries and runner files before consulting package exports.
+      for (const root of resolve.paths(lumineTestRunner) ?? []) {
+        try {
+          return resolve(path.resolve(root, lumineTestRunner));
+        } catch (error) {
+          if (error.code !== "MODULE_NOT_FOUND") throw error;
+        }
       }
+      return resolve(lumineTestRunner);
     } catch {
       // Nothing to do, try the next strategy
     }
 
     // Then try to use one of the runners defined in Lumine
     try {
-      testRunnerPath = Resolve.sync(`./spec/${lumineTestRunner}`, {
-        basedir: this.devResourcePath,
-        // eslint-disable-next-line n/no-deprecated-api -- the editor's module system relies on require.extensions
-        extensions: Object.keys(require.extensions),
-      });
-
-      if (testRunnerPath) {
-        return testRunnerPath;
-      }
+      return require.resolve(path.join(this.devResourcePath, "spec", lumineTestRunner));
     } catch {
       // Nothing to do, try the next strategy
     }

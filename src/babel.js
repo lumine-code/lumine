@@ -170,7 +170,7 @@ function createCompilerDigest() {
         realManifests.set(candidate, null);
       }
     }
-    return require("resolve").sync(`${name}/package.json`, { basedir, preserveSymlinks: false });
+    return ownerRequire.resolve(`${name}/package.json`);
   }
   function visit(name, basedir) {
     const manifestPath = manifestFor(name, basedir);

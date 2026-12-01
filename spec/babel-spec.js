@@ -105,9 +105,22 @@ describe("Babel transpiler support", function () {
       "@fixture/transformer": "*",
     });
     const hoisted = writePackage("@fixture/transformer", "@fixture/transformer", "1.0.0");
-    const fixtureRequire = require("node:module").createRequire(
-      path.join(directory, "package.json"),
-    );
+    const nodeModule = require("node:module");
+    const createRequire = nodeModule.createRequire;
+    const fixtureRequire = createRequire(path.join(directory, "package.json"));
+    const fallbackResolve = jasmine.createSpy("manifest fallback");
+    spyOn(nodeModule, "createRequire").and.callFake((filename) => {
+      const localRequire = createRequire(filename);
+      const resolve = localRequire.resolve;
+      localRequire.resolve = Object.assign(
+        (name) => {
+          fallbackResolve(name);
+          return resolve(name);
+        },
+        { paths: resolve.paths },
+      );
+      return localRequire;
+    });
     const cachePath = () => {
       const isolated = { exports: {} };
       vm.runInNewContext(fs.readFileSync(babelPath, "utf8"), {
@@ -120,13 +133,11 @@ describe("Babel transpiler support", function () {
       });
       return isolated.exports.getCachePath("/** @babel */ module.exports = 42;", "fixture.js");
     };
-    const legacyResolve = spyOn(require("resolve"), "sync").and.callThrough();
     const first = cachePath();
-    const nested = writePackage(
-      "@lumine-code/babel-preset/node_modules/@fixture/transformer",
-      "@fixture/transformer",
-      "2.0.0",
-    );
+    const nested = writePackage("linked-transformer", "@fixture/transformer", "2.0.0");
+    const nestedScope = path.join(preset, "node_modules", "@fixture");
+    fs.mkdirSync(nestedScope, { recursive: true });
+    fs.symlinkSync(nested, path.join(nestedScope, "transformer"), "junction");
     const second = cachePath();
     expect(second).not.toBe(first);
     const manifest = path.join(nested, "package.json");
@@ -142,7 +153,7 @@ describe("Babel transpiler support", function () {
     expect(fourth).not.toBe(third);
     fs.appendFileSync(path.join(preset, "index.js"), "// New preset implementation.\n");
     expect(cachePath()).not.toBe(fourth);
-    expect(legacyResolve).not.toHaveBeenCalled();
+    expect(fallbackResolve).not.toHaveBeenCalled();
   });
 
   it("preserves static and asynchronous native imports while removing types", () => {

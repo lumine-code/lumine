@@ -96,7 +96,6 @@
     "notifications": "github:lumine-code/notifications#0a224928c708b21d66997d00ce7be2cd86ad5caf",
     "one-theme": "github:lumine-code/one-theme#b47fff870fc2682c285fb0bd5d1001235280f7cf",
     "picomatch": "^4.0.7",
-    "resolve": "1.22.14",
     "search-panel": "github:lumine-code/search-panel#9d24e386d5bad8e4856d41ca039f4f6449bef40a",
     "semver": "7.8.6",
     "settings-view": "github:lumine-code/settings-view#b00328f065b96cf0763d49d23e864974670caa6c",

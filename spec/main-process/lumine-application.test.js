@@ -2886,10 +2886,62 @@ describe("LumineApplication", function () {
     });
 
     it("resolves the default runner for a package that declares none", function () {
-      const runnerPath = app.resolveTestRunnerPath(path.resolve(__dirname, "../../spec"));
+      const root = temp.mkdirSync("lumine-default-runner-");
+      const specPath = path.join(root, "spec");
+      fs.mkdirSync(specPath);
+      fs.writeFileSync(path.join(root, "package.json"), "{}");
+      const runnerPath = app.resolveTestRunnerPath(specPath);
 
       assert.isNotNull(runnerPath);
       assert.match(runnerPath, /jasmine-test-runner/);
+      assert.isFalse(app.exit.called);
+    });
+
+    it("resolves a declared local runner before looking in the editor", function () {
+      const root = temp.mkdirSync("lumine-local-runner-");
+      const specPath = path.join(root, "spec");
+      fs.mkdirSync(specPath);
+      fs.writeFileSync(path.join(root, "package.json"), '{"lumineTestRunner":"./runner"}');
+      const runnerPath = path.join(root, "runner.js");
+      fs.writeFileSync(runnerPath, "module.exports = () => {};");
+
+      assert.strictEqual(
+        fs.realpathSync(app.resolveTestRunnerPath(specPath)),
+        fs.realpathSync(runnerPath),
+      );
+      assert.isFalse(app.exit.called);
+    });
+
+    it("resolves legacy entry points and private files in a linked runner", function () {
+      const provider = temp.mkdirSync("lumine-linked-runner-provider-");
+      fs.writeFileSync(
+        path.join(provider, "package.json"),
+        '{"main":"legacy.js","exports":{".":"./modern.js"}}',
+      );
+      for (const file of ["legacy.js", "modern.js", "private.js"]) {
+        fs.writeFileSync(path.join(provider, file), "module.exports = () => {};");
+      }
+
+      for (const [specifier, expected] of [
+        ["linked-runner", "legacy.js"],
+        ["linked-runner/private", "private.js"],
+      ]) {
+        const root = temp.mkdirSync("lumine-linked-runner-consumer-");
+        const specPath = path.join(root, "spec");
+        const modulesPath = path.join(root, "node_modules");
+        fs.mkdirSync(specPath);
+        fs.mkdirSync(modulesPath);
+        fs.symlinkSync(provider, path.join(modulesPath, "linked-runner"), "junction");
+        fs.writeFileSync(
+          path.join(root, "package.json"),
+          JSON.stringify({ lumineTestRunner: specifier }),
+        );
+
+        assert.strictEqual(
+          fs.realpathSync(app.resolveTestRunnerPath(specPath)),
+          fs.realpathSync(path.join(provider, expected)),
+        );
+      }
       assert.isFalse(app.exit.called);
     });
   });
