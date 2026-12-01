@@ -268,24 +268,35 @@ describe("DOM scrollbar navigation", () => {
           await ipcRenderer.invoke("lumine:window", "sendInputEvent", { type, keyCode, modifiers });
       };
       native.focus({ preventScroll: true });
+      const activityChanged = spyOn(controller.activity, "onChange").and.callThrough();
+      const didReveal = () => activityChanged.calls.allArgs().some(([active]) => active);
       await input("Down");
+      await window.waitForFrames(() => element.scrollTop > 0 && didReveal(), {
+        description: "native ArrowDown to scroll and reveal the scrollbar",
+      });
       expect(element.scrollTop).toBeGreaterThan(0);
-      expect(revealed()).toBeTrue();
+      expect(didReveal()).toBeTrue();
       await input("Home");
+      await window.waitForFrames(() => element.scrollTop === 0, {
+        description: "native Home to return to the start",
+      });
       expect(element.scrollTop).toBe(0);
       controller.activity.clear();
-      const activityChanged = spyOn(controller.activity, "onChange").and.callThrough();
+      activityChanged.calls.reset();
       await input("Up");
       // The viewport does not move at the boundary. Record the activation even
       // if the transient chrome has expired by the time the test observes it.
-      await conditionPromise(
-        () => activityChanged.calls.allArgs().some(([active]) => active),
-        "ArrowUp at the scroll boundary to reveal the scrollbar",
-      );
+      await conditionPromise(didReveal, "ArrowUp at the scroll boundary to reveal the scrollbar");
       expect(element.scrollTop).toBe(0);
       await input(" ");
+      await window.waitForFrames(() => element.scrollTop > 0, {
+        description: "native Space to scroll down",
+      });
       expect(element.scrollTop).toBeGreaterThan(0);
       await input(" ", ["shift"]);
+      await window.waitForFrames(() => element.scrollTop === 0, {
+        description: "native Shift+Space to scroll back to the start",
+      });
       expect(element.scrollTop).toBe(0);
       const button = document.createElement("button");
       const clicked = jasmine.createSpy("click");
@@ -314,6 +325,9 @@ describe("DOM scrollbar navigation", () => {
       content.prepend(custom);
       custom.focus({ preventScroll: true });
       await input(" ");
+      await window.waitForFrames(() => activated.calls.count() === 1, {
+        description: "native Space activation to reach the focused ARIA button",
+      });
       expect(activated).toHaveBeenCalledTimes(1);
       expect(revealed()).toBeFalse();
     },
