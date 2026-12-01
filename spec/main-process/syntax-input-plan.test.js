@@ -158,9 +158,20 @@ function holdInput(host) {
   return { entered: entered.promise, release: release.resolve };
 }
 
-test("input planning returns one cloneable complete result without stream packets or acknowledgements", async () => {
+test("input planning returns one cloneable complete result without stream packets or acknowledgements", async (t) => {
   const state = await setup();
   try {
+    // Transport assertions do not depend on elapsed query time. Projection
+    // uses the parent clock, and a parsed candidate has its own mode.
+    const queryBudget = { now: () => 0 };
+    state.host.sessions.get(1).mode.queryBudget = queryBudget;
+    const install = state.host.installModeCurrent;
+    t.mock.method(state.host, "installModeCurrent", function (session) {
+      const result = install.call(this, session);
+      session.mode.queryBudget = queryBudget;
+      return result;
+    });
+
     const plan = await state.service.prepareInputIndentation(state.session, inputRequest());
     assert.deepEqual(plan, { kind: "ready", levels: [[1, 1]] });
     assert.deepEqual(structuredClone(plan), plan);
