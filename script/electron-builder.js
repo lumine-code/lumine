@@ -2,21 +2,12 @@ const Path = require("path");
 const FS = require("fs/promises");
 const { existsSync } = require("fs");
 const { tmpdir } = require("node:os");
-const yargs = require("yargs");
-const { hideBin } = require("yargs/helpers");
+const { parseArgs } = require("node:util");
 const generateMetadata = require("./generate-metadata-for-builder");
 const macBundleDocumentTypes = require("./mac-bundle-document-types.js");
 const { prepareWindowsNsis } = require("./windows-nsis-toolset.js");
 
 const builder = require("electron-builder");
-
-const ARGS = yargs(hideBin(process.argv))
-  .option("target", {
-    alias: "t",
-    type: "string",
-    description: "Build only the comma-separated targets named for the current platform.",
-  })
-  .parse();
 
 const displayName = "Lumine";
 const baseName = "lumine";
@@ -359,22 +350,47 @@ const PLATFORMS = {
   linux: "linux",
 };
 
-function whatToBuild() {
+function whatToBuild(targets) {
   const platform = PLATFORMS[process.platform];
   if (!platform) throw new Error(`Unrecognized platform: ${process.platform}`);
-  if (ARGS.target) {
-    options[platform].target = ARGS.target.split(",").map((target) => ({ target }));
-  }
-  return options;
+  if (!targets) return options;
+  return {
+    ...options,
+    [platform]: { ...options[platform], target: targets.split(",").map((target) => ({ target })) },
+  };
 }
 
 async function main() {
-  let pack = await FS.readFile("package.json", "utf-8");
-  let options = whatToBuild();
-  let parsedPackageJson = JSON.parse(pack);
   let nsisDirectory;
 
   try {
+    const argv = process.argv
+      .slice(2)
+      .map((arg) => (arg.startsWith("-t=") ? `--target=${arg.slice(3)}` : arg));
+    const { values } = parseArgs({
+      args: argv,
+      options: {
+        target: { type: "string", short: "t" },
+        help: { type: "boolean" },
+        version: { type: "boolean" },
+      },
+    });
+    if (values.help) {
+      console.log(
+        "Options:\n" +
+          "  -t, --target <targets>  Build only the comma-separated targets for the current platform.\n" +
+          "      --help              Show help\n" +
+          "      --version           Show version number",
+      );
+      return;
+    }
+    if (values.version) {
+      console.log(require("../package.json").version);
+      return;
+    }
+
+    const parsedPackageJson = JSON.parse(await FS.readFile("package.json", "utf-8"));
+    const options = whatToBuild(values.target);
     const installedElectronVersion = require("electron/package.json").version;
     if (installedElectronVersion !== parsedPackageJson.electronVersion) {
       throw new Error(

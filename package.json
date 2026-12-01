@@ -203,8 +203,7 @@
     "globals": "^17.14.0",
     "mock-spawn": "^0.2.6",
     "prettier": "^3.10.1",
-    "sinon": "22.1.0",
-    "yargs": "18.2.0"
+    "sinon": "22.1.0"
   },
   "allowScripts": {
     "github:lumine-code/keyboard-layout#9cd590e0ec7eb15d4a5f03fe77cad658ef7f637b": true,
