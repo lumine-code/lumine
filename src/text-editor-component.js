@@ -186,6 +186,7 @@ module.exports = class TextEditorComponent {
     this.overlayComponents = new Set();
     this.remeasureScrollbars = false;
     this.pendingAutoscroll = null;
+    this.scrollIntentVersion = 0;
     this.pendingScheduledUpdates = 0;
     this.scrollTopPending = false;
     this.scrollLeftPending = false;
@@ -289,6 +290,8 @@ module.exports = class TextEditorComponent {
       // A nested same-model update is a no-op. Only a real replacement with
       // fresh ownership supersedes the model change currently being applied.
       if (this.props.model !== previousProps.model || this.blockDecorationOwner) return;
+      this.takeOverScroll();
+      this.pendingScrollLeftColumn = null;
       previousProps.model.component = null;
       props.model.component = this;
       this.props = props;
@@ -393,17 +396,27 @@ module.exports = class TextEditorComponent {
       this.screenLineWindows?.clear();
       const originalLineHeight = this.getLineHeight();
       const originalBaseCharacterWidth = this.getBaseCharacterWidth();
-      const scrollTopRow = this.getScrollTopRow();
+      const scrollIntentVersion = this.scrollIntentVersion;
+      const scrollAnchor =
+        this.settlingScrollAnchor ?? this.captureScrollAnchor({ anchorTop: true });
       const scrollLeftColumn = this.getScrollLeftColumn();
 
       this.measureCharacterDimensions();
       this.measureGutterDimensions();
       this.queryLongestLine();
 
-      if (this.getLineHeight() !== originalLineHeight) {
-        this.setScrollTopRow(scrollTopRow);
+      const characterWidthChanged = this.getBaseCharacterWidth() !== originalBaseCharacterWidth;
+      if (
+        (this.getLineHeight() !== originalLineHeight || characterWidthChanged) &&
+        this.scrollIntentVersion === scrollIntentVersion &&
+        !this.pendingScrollAnchor &&
+        !this.pendingAutoscroll
+      ) {
+        // A font change can rewrap the text in this same pass. Restore the
+        // original reference once both character metrics and wrapping agree.
+        this.pendingReflowScrollAnchor ??= scrollAnchor;
       }
-      if (this.getBaseCharacterWidth() !== originalBaseCharacterWidth) {
+      if (characterWidthChanged && this.scrollIntentVersion === scrollIntentVersion) {
         this.setScrollLeftColumn(scrollLeftColumn);
       }
       this.remeasureCharacterDimensions = false;
@@ -421,7 +434,8 @@ module.exports = class TextEditorComponent {
     )
       this.measureBlockDecorations();
 
-    if (this.updateSyncBeforeMeasuringContent(updateMode) === false) {
+    const autoscroll = this.updateSyncBeforeMeasuringContent(updateMode);
+    if (autoscroll === false) {
       this.updateScheduled = false;
       return;
     }
@@ -439,7 +453,7 @@ module.exports = class TextEditorComponent {
             if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
             return;
           }
-          const restartFrame = this.measureContentDuringUpdateSync();
+          const restartFrame = this.measureContentDuringUpdateSync(autoscroll);
           documentScheduler.updateDocument(() => {
             try {
               // Another writer can destroy the editor after the read above.
@@ -462,7 +476,7 @@ module.exports = class TextEditorComponent {
         }
       });
     } else {
-      const restartFrame = this.measureContentDuringUpdateSync();
+      const restartFrame = this.measureContentDuringUpdateSync(autoscroll);
       if (restartFrame) {
         this.updateSync({ updateMode });
       } else {
@@ -471,6 +485,8 @@ module.exports = class TextEditorComponent {
     }
 
     this.updateScheduled = false;
+    if (this.pendingAutoscroll && this.pendingAutoscroll !== autoscroll?.request)
+      this.scheduleUpdate();
   }
 
   canMeasureOffscreenAutoHeight() {
@@ -731,9 +747,23 @@ module.exports = class TextEditorComponent {
     }
     this.derivedDimensionsCache = {};
     this.updateModelSoftWrapColumn();
-    if (this.pendingAutoscroll) {
-      let { screenRange, options } = this.pendingAutoscroll;
+    const request = this.pendingAutoscroll;
+    const screenRange = request && this.getAutoscrollScreenRange(request);
+    let autoscroll;
+    if (screenRange) {
+      const { options } = request;
+      autoscroll = {
+        request,
+        screenRange,
+        generation: this.props.model.displayLayer.mappingGeneration,
+      };
+      request.screenRange = screenRange;
       this.autoscrollVertically(screenRange, options);
+    } else if (request) {
+      this.clearPendingAutoscroll();
+    }
+    if (autoscroll && request === this.pendingAutoscroll) {
+      const { options } = request;
       const target = options?.reversed === false ? screenRange.end : screenRange.start;
       const length = this.props.model.lineLengthForScreenRow(target.row);
       if (this.props.model.displayLayer.softWrapColumn === Infinity && length > 10000) {
@@ -777,9 +807,10 @@ module.exports = class TextEditorComponent {
     this.renderSync(updateMode);
     this.updateClassList();
     this.didMeasureVisibleBlockDecoration = false;
+    return autoscroll;
   }
 
-  measureContentDuringUpdateSync() {
+  measureContentDuringUpdateSync(autoscroll) {
     let gutterDimensionsChanged = false;
     if (this.remeasureGutterDimensions) {
       gutterDimensionsChanged = this.measureGutterDimensions();
@@ -800,15 +831,22 @@ module.exports = class TextEditorComponent {
     const isHorizontalScrollbarVisible =
       this.canScrollHorizontally() && this.getHorizontalScrollbarHeight() > 0;
 
-    if (this.pendingAutoscroll) {
+    let retryAutoscroll = false;
+    if (autoscroll && autoscroll.request === this.pendingAutoscroll) {
       this.derivedDimensionsCache = {};
-      const { screenRange, options } = this.pendingAutoscroll;
-      this.autoscrollHorizontally(screenRange, options);
-
-      if (!wasHorizontalScrollbarVisible && isHorizontalScrollbarVisible) {
-        this.autoscrollVertically(screenRange, options);
+      const { request, screenRange, generation } = autoscroll;
+      retryAutoscroll = generation !== this.props.model.displayLayer.mappingGeneration;
+      if (!retryAutoscroll) {
+        this.autoscrollHorizontally(screenRange, request.options, request.target);
+        if (
+          request === this.pendingAutoscroll &&
+          !wasHorizontalScrollbarVisible &&
+          isHorizontalScrollbarVisible
+        ) {
+          this.autoscrollVertically(screenRange, request.options);
+        }
+        if (request === this.pendingAutoscroll) this.clearPendingAutoscroll();
       }
-      this.pendingAutoscroll = null;
     }
 
     this.linesToMeasure.clear();
@@ -816,6 +854,7 @@ module.exports = class TextEditorComponent {
 
     return (
       gutterDimensionsChanged ||
+      retryAutoscroll ||
       wasHorizontalScrollbarVisible !== isHorizontalScrollbarVisible ||
       originForOffset(this.getScrollLeft()) !== (this.renderOriginLeft || 0) ||
       this.horizontalWindowMissesViewport()
@@ -2975,6 +3014,7 @@ module.exports = class TextEditorComponent {
   }
 
   didDetach() {
+    if (this.props.model.isDestroyed()) this.clearPendingAutoscroll();
     this.disposeScrollbarActivity();
     if (this.attached) {
       this.scrollAnimator.cancel();
@@ -3143,34 +3183,40 @@ module.exports = class TextEditorComponent {
   applyWheelScroll(x, y, timestamp, momentum = false, distanceScale = 1) {
     const model = this.props.model;
     const wheelScrollMultiplier = model.getWheelScrollMultiplier();
-    x *= wheelScrollMultiplier;
-    y *= wheelScrollMultiplier;
-    if (x === 0 && y === 0) return false;
+    return this.applyScrollDelta(x * wheelScrollMultiplier, y * wheelScrollMultiplier, {
+      smooth: model.getSmoothScrolling() && !model.isMini(),
+      duration: model.getWheelScrollDuration(),
+      momentum,
+      timestamp,
+      distanceScale,
+    });
+  }
 
-    if (model.getSmoothScrolling() && !model.isMini()) {
-      const accepted = this.scrollAnimator.scrollBy({
-        x,
-        y,
-        duration: model.getWheelScrollDuration(),
-        momentum,
-        timestamp,
-        distanceScale,
-      });
-      if (accepted) {
-        // The user took over the viewport; stop pinning the inherited anchor.
-        this.settlingScrollAnchor = null;
-      }
+  applyScrollDelta(x, y, { smooth, ...animation }) {
+    if (x === 0 && y === 0) return false;
+    if (y !== 0 && (this.pendingScrollAnchor || this.pendingReflowScrollAnchor)) {
+      // The delta is relative to the reading position in the new geometry.
+      // Settle that position before taking over from the pending anchor.
+      const intent = this.scrollIntentVersion;
+      if (this.pendingScrollAnchor) this.flushPendingCopyScrollAnchor();
+      else this.flushPendingReflowScrollAnchor();
+      if (intent !== this.scrollIntentVersion) return true;
+    }
+    if (smooth) {
+      const request = this.pendingAutoscroll;
+      const intent = this.scrollIntentVersion;
+      const accepted = this.scrollAnimator.scrollBy({ x, y, ...animation });
+      // Starting a glide can synchronously notify observers. A newer reveal
+      // from that notification owns the viewport by the time we return here.
+      if (accepted && request === this.pendingAutoscroll && intent === this.scrollIntentVersion)
+        this.takeOverScroll({ horizontalOnly: y === 0 });
       return accepted;
     }
 
+    if (!this.scrollAnimator.canScrollBy(x, y)) return false;
+    this.takeOverScroll({ horizontalOnly: !this.scrollAnimator.canScrollBy(0, y) });
     const scrollLeftChanged = x !== 0 && this.setScrollLeft(this.getScrollLeft() + x);
     const scrollTopChanged = y !== 0 && this.setScrollTop(this.getScrollTop() + y);
-
-    if (scrollTopChanged) {
-      // The user took over the viewport; stop pinning the inherited anchor.
-      this.settlingScrollAnchor = null;
-    }
-
     if (scrollLeftChanged || scrollTopChanged) {
       this.updateSync();
       return true;
@@ -3251,22 +3297,19 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  didDragScrollbar({ dragging }) {
+  didDragScrollbar({ dragging, orientation }) {
     this.syncScrollbarVisibility();
     if (!dragging) return;
+    this.takeOverScroll({ horizontalOnly: orientation === "horizontal" });
     this.scrollAnimator.cancel();
-    this.settlingScrollAnchor = null;
   }
 
   didScrollScrollbar({ orientation, position }) {
+    this.takeOverScroll({ horizontalOnly: orientation === "horizontal" });
     this.scrollAnimator.cancel();
     let scrollPositionChanged = false;
     if (orientation === "vertical") {
       scrollPositionChanged = this.setScrollTop(position);
-      if (scrollPositionChanged) {
-        // The user took over the viewport; stop pinning the inherited anchor.
-        this.settlingScrollAnchor = null;
-      }
     } else if (orientation === "horizontal") {
       scrollPositionChanged = this.setScrollLeft(position);
     }
@@ -3922,11 +3965,44 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  didRequestAutoscroll(autoscroll) {
-    this.pendingAutoscroll = autoscroll;
-    // The user took over the viewport; stop pinning the inherited anchor.
-    this.settlingScrollAnchor = null;
+  didRequestAutoscroll(autoscroll, target) {
+    this.takeOverScroll();
+    this.pendingScrollLeftColumn = null;
+    const position = target?.bufferPosition;
+    const tracker = position && this.props.model.getBuffer().trackTransactionPosition(position);
+    this.pendingAutoscroll = { ...autoscroll, target, tracker };
+    if (this.scrollAnimator.isAnimating()) this.scrollAnimator.cancel();
     this.scheduleUpdate();
+  }
+
+  clearPendingAutoscroll() {
+    this.pendingAutoscroll?.tracker?.dispose();
+    this.pendingAutoscroll = null;
+  }
+
+  getAutoscrollScreenRange({ screenRange, target, tracker }) {
+    if (tracker) {
+      const position = this.props.model.screenPositionForBufferPosition(tracker.position);
+      return Range(position, position);
+    }
+    const owner = target?.cursor ?? target?.selection;
+    if (!owner) return screenRange;
+    if (owner.marker.isDestroyed()) return null;
+    return owner.getScreenRange();
+  }
+
+  takeOverScroll({ horizontalOnly = false } = {}) {
+    this.clearPendingAutoscroll();
+    if (horizontalOnly) {
+      this.pendingScrollLeftColumn = null;
+      return;
+    }
+    this.scrollIntentVersion++;
+    this.pendingScrollAnchor = null;
+    this.pendingScrollTopRow = null;
+    this.pendingReflowScrollAnchor = null;
+    this.scrollAnchorBeforeReset = null;
+    this.settlingScrollAnchor = null;
   }
 
   flushPendingLogicalScrollPosition() {
@@ -4043,35 +4119,39 @@ module.exports = class TextEditorComponent {
     return this.setScrollTop(top);
   }
 
-  autoscrollHorizontally(screenRange, options) {
+  autoscrollHorizontally(screenRange, options, target) {
     const horizontalScrollMargin = this.getHorizontalAutoscrollMargin();
-
     const gutterContainerWidth = this.getGutterContainerWidth();
-    let left =
-      this.pixelLeftForRowAndColumn(screenRange.start.row, screenRange.start.column) +
-      gutterContainerWidth;
-    let right =
-      this.pixelLeftForRowAndColumn(screenRange.end.row, screenRange.end.column) +
-      gutterContainerWidth;
-    const desiredScrollLeft = Math.max(0, left - horizontalScrollMargin - gutterContainerWidth);
-    const desiredScrollRight = Math.min(this.getScrollWidth(), right + horizontalScrollMargin);
-    const safeWidth = this.getContentViewportWidth();
-
-    if (!options || options.reversed !== false) {
-      if (desiredScrollRight > this.getScrollLeft() + safeWidth) {
-        this.setScrollLeft(desiredScrollRight - safeWidth);
-      }
-      if (desiredScrollLeft < this.getScrollLeft()) {
-        this.setScrollLeft(desiredScrollLeft);
-      }
-    } else {
-      if (desiredScrollLeft < this.getScrollLeft()) {
-        this.setScrollLeft(desiredScrollLeft);
-      }
-      if (desiredScrollRight > this.getScrollLeft() + safeWidth) {
-        this.setScrollLeft(desiredScrollRight - safeWidth);
+    const { start, end } = screenRange;
+    let left = this.pixelLeftForRowAndColumn(start.row, start.column);
+    let right = this.pixelLeftForRowAndColumn(end.row, end.column);
+    let preferLeft = options?.reversed !== false;
+    if (target?.cursor) {
+      const line = this.renderedScreenLineForRow(start.row);
+      const caret = this.pixelLeftForCursorAnchor(line, start.column);
+      if (caret != null) {
+        left = caret;
+        right = caret + this.getBaseCharacterWidth();
       }
     }
+    if (left > right) {
+      // Document order and horizontal order can differ across rows. The
+      // requested active end still wins when both ends cannot fit.
+      [left, right] = [right, left];
+      preferLeft = !preferLeft;
+    }
+    const min =
+      right == null
+        ? -Infinity
+        : Math.min(this.getScrollWidth(), right + horizontalScrollMargin + gutterContainerWidth) -
+          this.getContentViewportWidth();
+    const max = left == null ? Infinity : Math.max(0, left - horizontalScrollMargin);
+    const scrollLeft = this.getScrollLeft();
+    this.setScrollLeft(
+      preferLeft
+        ? Math.min(Math.max(scrollLeft, min), max)
+        : Math.max(Math.min(scrollLeft, max), min),
+    );
   }
 
   getVerticalAutoscrollMargin() {
@@ -4589,8 +4669,8 @@ module.exports = class TextEditorComponent {
           )
         : undefined;
       this.requestLineToMeasure(row, this.screenLineForRendering(row, preferredColumn));
-      this.updateSyncBeforeMeasuringContent();
-      this.measureContentDuringUpdateSync();
+      const autoscroll = this.updateSyncBeforeMeasuringContent();
+      this.measureContentDuringUpdateSync(autoscroll);
       screenLine = this.renderedScreenLineForRow(row);
     }
     let rowLength = model.lineLengthForScreenRow(row);
@@ -4913,6 +4993,7 @@ module.exports = class TextEditorComponent {
   // while the old geometry is still fully populated and queryable, so the next
   // update can put the same content back under the viewport after re-wrapping.
   willResetDisplayLayer() {
+    if (this.pendingAutoscroll) return;
     // A copy's inherited anchor hasn't been applied yet; there is no viewport
     // state worth capturing, and the pending anchor is restored later anyway.
     if (this.pendingScrollAnchor) return;
@@ -4950,16 +5031,26 @@ module.exports = class TextEditorComponent {
     return this.restoreScrollAnchor(anchor);
   }
 
-  captureProjectionScrollAnchor() {
-    if (!this.hasInitialMeasurements || this.pendingScrollAnchor) return null;
+  captureEditScrollAnchor(insertionPoint) {
+    if (
+      !this.hasInitialMeasurements ||
+      this.pendingScrollAnchor ||
+      (insertionPoint && this.focused)
+    )
+      return null;
     const scrollTop = this.scrollTop;
     const row = this.rowForPixelPosition(scrollTop);
+    const bufferPosition = this.props.model.displayLayer.bufferPositionForPreviousScreenPosition(
+      Point(row, 0),
+    );
+    if (insertionPoint && !insertionPoint.isEqual(bufferPosition)) return null;
+    const rowEdge = this.rowEdgeForPixelPosition(row, scrollTop, { anchorTextBoundary: true });
     return {
       type: "row",
-      bufferPosition: this.props.model.displayLayer.bufferPositionForPreviousScreenPosition(
-        Point(row, 0),
-      ),
-      offset: this.pixelPositionBeforeBlocksForRow(row) - scrollTop,
+      bufferPosition,
+      rowEdge,
+      offset: this.pixelPositionForRowEdge(row, rowEdge) - scrollTop,
+      scrollIntentVersion: this.scrollIntentVersion,
     };
   }
 
@@ -5013,14 +5104,17 @@ module.exports = class TextEditorComponent {
     // position may no longer point at the same content); resume normal
     // capture-on-reflow behavior.
     if (changes.length > 0) this.settlingScrollAnchor = null;
-    if (changes.projectionScrollAnchor !== undefined) {
+    const editAnchor = changes.editScrollAnchor;
+    const restoreEditAnchor =
+      editAnchor && editAnchor.scrollIntentVersion === this.scrollIntentVersion;
+    if (editAnchor !== undefined && !editAnchor?.passiveInsertion) {
       // Automatic wrap changes replace the coordinate space itself. Rebuild
       // the block index and restore the translated buffer point instead of
       // applying a screen-row difference across the two projections.
       this.spliceLineTopIndex(0, Infinity, Infinity);
       this.derivedDimensionsCache = {};
       this.pendingReflowScrollAnchor = null;
-      this.restoreScrollAnchor(changes.projectionScrollAnchor);
+      if (restoreEditAnchor) this.restoreScrollAnchor(editAnchor);
       this.scheduleUpdate();
       return;
     }
@@ -5036,6 +5130,11 @@ module.exports = class TextEditorComponent {
     const firstVisibleRow = this.hasInitialMeasurements
       ? this.rowForPixelPosition(scrollTop)
       : null;
+    const hasBlocks = firstVisibleRow !== null && !this.lineTopIndex.isEmpty();
+    const rowEdge = hasBlocks
+      ? this.rowEdgeForPixelPosition(firstVisibleRow, scrollTop, { anchorTextBoundary: true })
+      : undefined;
+    const previousTop = hasBlocks ? this.pixelPositionForRowEdge(firstVisibleRow, rowEdge) : 0;
     let screenRowDelta = 0;
 
     for (let i = 0; i < changes.length; i++) {
@@ -5056,7 +5155,12 @@ module.exports = class TextEditorComponent {
       );
     }
 
-    if (screenRowDelta !== 0) {
+    if (editAnchor) {
+      if (restoreEditAnchor) this.restoreScrollAnchor(editAnchor);
+    } else if (hasBlocks) {
+      const currentTop = this.pixelPositionForRowEdge(firstVisibleRow + screenRowDelta, rowEdge);
+      if (currentTop !== previousTop) this.setScrollTop(scrollTop + currentTop - previousTop);
+    } else if (screenRowDelta !== 0) {
       const lineHeight = this.getLineHeight();
       if (lineHeight) this.setScrollTop(scrollTop + screenRowDelta * lineHeight);
     }
@@ -5106,19 +5210,19 @@ module.exports = class TextEditorComponent {
   // the viewport last moved; otherwise the row at the vertical midpoint of the
   // viewport is anchored. With `anchorTop` — the block-geometry path — the
   // cursor never decides and the first (partially) visible row is anchored
-  // instead of the midpoint: a block resizing itself must not move the top
-  // edge, the one viewport reference the user can actually watch. `offset` is
-  // the pixel distance from the viewport top to the top of the anchored row,
-  // so the row can be placed back at the same visual position after
-  // re-wrapping.
+  // instead of the midpoint. The row edge distinguishes text from the blocks
+  // around it so rewrapping or remeasurement can restore the same pixel offset.
   captureScrollAnchor({ anchorTop = false } = {}) {
     if (!this.hasInitialMeasurements) return null;
 
     const { model } = this.props;
     const scrollTop = this.getScrollTop();
+    const preserveScrollExtent = this.preservedScrollTop > 0;
+    anchorTop ||= preserveScrollExtent;
 
     let screenRow = null;
     let bufferPosition = null;
+    let rowEdge;
 
     const pinned = this.scrollAnchorBlockDecoration;
     if (pinned && !pinned.isDestroyed()) {
@@ -5131,8 +5235,13 @@ module.exports = class TextEditorComponent {
 
     if (screenRow === null && !anchorTop) {
       const cursorRow = model.getCursorScreenPosition().row;
-      if (cursorRow >= this.getFirstVisibleRow() && cursorRow <= this.getLastVisibleRow()) {
+      const cursorTop = this.pixelPositionAfterBlocksForRow(cursorRow);
+      if (
+        cursorTop < scrollTop + this.getContentViewportHeight() &&
+        cursorTop + this.getLineHeight() > scrollTop
+      ) {
         screenRow = cursorRow;
+        rowEdge = "text-start";
         // Anchor the cursor's actual buffer position, not column 0 of its
         // current wrapped screen row. After the width changes, that wrapped
         // segment may start at a different buffer column; anchoring its old
@@ -5141,13 +5250,14 @@ module.exports = class TextEditorComponent {
       }
     }
     if (screenRow === null) {
-      const midpointPixel = scrollTop + this.getScrollContainerClientHeight() / 2;
-      const contentBottom = this.getContentHeight();
+      const referencePixel = anchorTop
+        ? scrollTop
+        : scrollTop + this.getContentViewportHeight() / 2;
       // The block path never takes the bottom anchor: scrollPastEnd caps the
       // scroll three lines above the content bottom, so a first visible row
       // always exists, and anchoring it lets a block at the end grow into the
       // past-end gap instead of scrolling the text up to preserve the gap.
-      if (!anchorTop && midpointPixel > contentBottom) {
+      if (!anchorTop && referencePixel > this.getContentHeight()) {
         // Scrolled more than half a screen past the end (scrollPastEnd): anchor
         // the distance from the maximum scroll so the empty past-end gap below
         // the content keeps its size. This is relative to the scroll extent
@@ -5159,22 +5269,38 @@ module.exports = class TextEditorComponent {
           bottomOffset: Math.max(0, this.getMaxScrollTop() - scrollTop),
         };
       }
-      // Otherwise anchor the first visible row (block path) or the row at the
-      // vertical midpoint of the viewport (reflow and copy). The top row is
-      // usually clipped, so its `offset` below is negative — sub-line precision
-      // that stops the top edge from snapping to a row boundary on restore.
-      screenRow = anchorTop ? this.getFirstVisibleRow() : this.rowForPixelPosition(midpointPixel);
+      screenRow = this.rowForPixelPosition(referencePixel);
+      rowEdge = this.rowEdgeForPixelPosition(screenRow, referencePixel);
     }
 
     if (bufferPosition === null) {
       bufferPosition = model.bufferPositionForScreenPosition(Point(screenRow, 0));
     }
-    const rowTop = this.pixelPositionBeforeBlocksForRow(screenRow);
-    return {
+    const rowPixel = this.pixelPositionForRowEdge(screenRow, rowEdge);
+    const anchor = {
       type: "row",
       bufferPosition,
-      offset: rowTop - scrollTop,
+      offset: rowPixel - scrollTop,
     };
+    if (rowEdge) anchor.rowEdge = rowEdge;
+    if (preserveScrollExtent) anchor.preserveScrollExtent = true;
+    return anchor;
+  }
+
+  pixelPositionForRowEdge(row, edge) {
+    if (edge === "text-start") return this.pixelPositionAfterBlocksForRow(row);
+    if (edge === "text-end") return this.pixelPositionAfterBlocksForRow(row) + this.getLineHeight();
+    return this.pixelPositionBeforeBlocksForRow(row);
+  }
+
+  rowEdgeForPixelPosition(row, pixel, { anchorTextBoundary = false } = {}) {
+    const textTop = this.pixelPositionAfterBlocksForRow(row);
+    if (pixel < textTop) return;
+    if (pixel >= textTop + this.getLineHeight() && this.heightForBlockDecorationsAfterRow(row) > 0)
+      return "text-end";
+    // At an unadorned row boundary a newly inserted block should be visible.
+    if (anchorTextBoundary || pixel > this.pixelPositionBeforeBlocksForRow(row))
+      return "text-start";
   }
 
   // Queue an externally supplied buffer-based anchor for restoration once the
@@ -5182,12 +5308,8 @@ module.exports = class TextEditorComponent {
   // the reflows of a newly attached or resized pane, just like an anchor
   // inherited by TextEditor::copy.
   setScrollAnchor(anchor) {
+    this.takeOverScroll();
     this.pendingScrollAnchor = anchor;
-    this.pendingScrollTopRow = null;
-    this.pendingReflowScrollAnchor = null;
-    this.scrollAnchorBeforeReset = null;
-    this.settlingScrollAnchor = null;
-    this.pendingAutoscroll = null;
     this.scheduleUpdate();
   }
 
@@ -5211,58 +5333,59 @@ module.exports = class TextEditorComponent {
     }
 
     const screenPosition = this.props.model.screenPositionForBufferPosition(anchor.bufferPosition);
-    const rowTop = this.pixelPositionBeforeBlocksForRow(screenPosition.row);
-    const target = rowTop - anchor.offset;
+    let target = this.pixelPositionForRowEdge(screenPosition.row, anchor.rowEdge) - anchor.offset;
+    if (anchor.preserveScrollExtent) {
+      target = Math.min(target, this.getContentHeight());
+      this.preservedScrollTop = Math.max(0, target);
+      this.derivedDimensionsCache = {};
+    }
     changed = this.setScrollTop(target);
     return changed;
   }
 
-  // Keep the first visible content through an edit. Prepared edits provide a
-  // change map at publication. Other edits track the position with a marker.
-  preserveScrollPosition(callback, coordinateMap) {
+  // Keep the first visible content through the edit and its publication.
+  preserveScrollPosition(callback) {
     const { model } = this.props;
     if (!this.hasInitialMeasurements || model.getAutoHeight() || model.isMini()) return callback();
 
     const buffer = model.getBuffer();
     const source = buffer.getTextSnapshot();
     const revision = buffer.getTextRevision();
+    const scrollIntentVersion = this.scrollIntentVersion;
     const displayLayer = model.displayLayer;
     const pendingChanges = displayLayer.hasPendingChanges();
     const scrollTop = pendingChanges ? this.scrollTop : this.getScrollTop();
     const row = this.rowForPixelPosition(scrollTop);
-    const textTop = this.pixelPositionAfterBlocksForRow(row);
-    const anchorToText = scrollTop >= textTop;
-    const offset = (anchorToText ? textTop : this.pixelPositionBeforeBlocksForRow(row)) - scrollTop;
+    const rowEdge = this.rowEdgeForPixelPosition(row, scrollTop, { anchorTextBoundary: true });
+    const offset = this.pixelPositionForRowEdge(row, rowEdge) - scrollTop;
     const screenPosition = Point(row, 0);
     const bufferPosition = pendingChanges
       ? displayLayer.bufferPositionForPreviousScreenPosition(screenPosition)
       : model.bufferPositionForScreenPosition(screenPosition);
-    const marker = coordinateMap
-      ? null
-      : model.markBufferPosition(bufferPosition, { invalidate: "never" });
+    const tracker = buffer.trackTransactionPosition(bufferPosition);
     const restore = () => {
-      const currentPosition = coordinateMap
-        ? coordinateMap.mapPoint(bufferPosition, true)
-        : marker.isDestroyed()
-          ? null
-          : marker.getStartBufferPosition();
-      marker?.destroy();
-      if (!model.isDestroyed() && this.props.model === model && currentPosition) {
-        const position = model.screenPositionForBufferPosition(currentPosition);
-        const rowTop = anchorToText
-          ? this.pixelPositionAfterBlocksForRow(position.row)
-          : this.pixelPositionBeforeBlocksForRow(position.row);
+      const currentPosition = tracker.position;
+      tracker.dispose();
+      if (
+        !model.isDestroyed() &&
+        this.props.model === model &&
+        this.scrollIntentVersion === scrollIntentVersion &&
+        currentPosition
+      ) {
         // Keep enough scroll extent at EOF even when rows below disappear.
-        const target = Math.max(0, rowTop - offset);
-        this.preservedScrollTop = target;
-        this.derivedDimensionsCache = {};
-        this.setScrollTop(target);
+        this.restoreScrollAnchor({
+          type: "row",
+          bufferPosition: currentPosition,
+          rowEdge,
+          offset,
+          preserveScrollExtent: true,
+        });
         this.scheduleUpdate();
       }
     };
     const finish = (changed) => {
       if (!changed || this.pendingEditScrollRestoration === buffer) {
-        marker?.destroy();
+        tracker.dispose();
         return;
       }
       if (
@@ -5270,7 +5393,7 @@ module.exports = class TextEditorComponent {
           if (this.pendingEditScrollRestoration === buffer)
             this.pendingEditScrollRestoration = null;
           if (committed) restore();
-          else marker?.destroy();
+          else tracker.dispose();
         })
       ) {
         // Keep the first anchor across multiple operations in the same edit.

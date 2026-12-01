@@ -405,8 +405,8 @@ module.exports = class TextEditor {
     // A copied/restored display layer belongs to this view's wrapping choice,
     // even when its persistent geometry is shared with another editor split.
     this.displayLayer.resolveSoftWrapColumn = (size) => this.softWrapColumnForDocumentSize(size);
-    this.displayLayer.captureProjectionScrollAnchor = () =>
-      this.component?.captureProjectionScrollAnchor();
+    this.displayLayer.captureEditScrollAnchor = (insertionPoint) =>
+      this.component?.captureEditScrollAnchor(insertionPoint);
 
     this.backgroundWorkHandle = requestBackgroundWork(this.doBackgroundWork);
     this.disposables.add(
@@ -1750,7 +1750,8 @@ module.exports = class TextEditor {
     const initialScrollTopRow = this.getScrollTopRow();
     // Capture a buffer-based anchor so the copy shows the same visual position
     // even when it lands in a pane with a different width (and thus soft wrap).
-    const initialScrollAnchor = this.component ? this.component.captureScrollAnchor() : null;
+    const initialScrollAnchor =
+      this.component?.pendingScrollAnchor ?? this.component?.captureScrollAnchor();
     return new TextEditor({
       buffer: this.buffer,
       selectionsMarkerLayer,
@@ -3912,10 +3913,10 @@ module.exports = class TextEditor {
   undo(options = {}) {
     if (!this.ensureWritable("undo", options)) return;
     require("./text-editor-prepared-indent").cancel(this);
-    this.avoidMergingSelections(() =>
+    const changed = this.avoidMergingSelections(() =>
       this.buffer.undo({ selectionsMarkerLayer: this.selectionsMarkerLayer }),
     );
-    this.getLastSelection().autoscroll();
+    if (changed) this.getLastSelection().autoscroll();
   }
 
   /**
@@ -3930,10 +3931,10 @@ module.exports = class TextEditor {
   redo(options = {}) {
     if (!this.ensureWritable("redo", options)) return;
     require("./text-editor-prepared-indent").cancel(this);
-    this.avoidMergingSelections(() =>
+    const changed = this.avoidMergingSelections(() =>
       this.buffer.redo({ selectionsMarkerLayer: this.selectionsMarkerLayer }),
     );
-    this.getLastSelection().autoscroll();
+    if (changed) this.getLastSelection().autoscroll();
   }
 
   /**
@@ -8415,10 +8416,9 @@ module.exports = class TextEditor {
    * @param {String|Number|Array<Number>} [options.mode] - `nearest` (default), `zone`, `center`, a percentage, or a pair of percentages. See {@link #scrollToScreenRange}.
    */
   scrollToBufferPosition(bufferPosition, options) {
-    return this.scrollToScreenPosition(
-      this.screenPositionForBufferPosition(bufferPosition),
-      options,
-    );
+    bufferPosition = this.clipBufferPosition(bufferPosition);
+    const position = this.screenPositionForBufferPosition(bufferPosition);
+    return this.requestAutoscroll(new Range(position, position), options, { bufferPosition });
   }
 
   /**
@@ -8448,6 +8448,10 @@ module.exports = class TextEditor {
    * @param {Boolean} [options.clip] - Clip the range to the editor's contents first. (default: true)
    */
   scrollToScreenRange(screenRange, options = {}) {
+    this.requestAutoscroll(screenRange, options);
+  }
+
+  requestAutoscroll(screenRange, options = {}, target) {
     if (Object.hasOwn(options, "center") || Object.hasOwn(options, "zone")) {
       throw new TypeError("Scroll requests use 'mode', not 'center' or 'zone'");
     }
@@ -8466,7 +8470,7 @@ module.exports = class TextEditor {
     }
     options = { ...options, mode: normalizeScrollZone(mode) };
     const scrollEvent = { screenRange, options };
-    if (this.component) this.component.didRequestAutoscroll(scrollEvent);
+    if (this.component) this.component.didRequestAutoscroll(scrollEvent, target);
     this.emitter.emit("did-request-autoscroll", scrollEvent);
   }
 
@@ -8937,7 +8941,18 @@ module.exports = class TextEditor {
   }
 
   setScrollTopRow(scrollTopRow) {
-    this.getElement().component.setScrollTopRow(scrollTopRow);
+    const component = this.getElement().component;
+    if (scrollTopRow != null && !Number.isNaN(scrollTopRow)) component.takeOverScroll();
+    component.setScrollTopRow(scrollTopRow);
+  }
+
+  getScrollIntent() {
+    const component = this.component;
+    if (!component) return;
+    return {
+      version: component.scrollIntentVersion,
+      pendingReveal: component.pendingAutoscroll != null,
+    };
   }
 
   getScrollLeftColumn() {
@@ -9839,7 +9854,16 @@ function normalizeSerializedScrollAnchor(anchor) {
   }
   if (anchor.type === "row" && Number.isFinite(anchor.offset)) {
     const bufferPosition = normalizeSerializedPoint(anchor.bufferPosition);
-    if (bufferPosition) return { type: "row", bufferPosition, offset: anchor.offset };
+    if (bufferPosition) {
+      const { offset, preserveScrollExtent, rowEdge } = anchor;
+      return {
+        type: "row",
+        bufferPosition,
+        offset,
+        ...(rowEdge === "text-start" || rowEdge === "text-end" ? { rowEdge } : {}),
+        ...(preserveScrollExtent === true ? { preserveScrollExtent } : {}),
+      };
+    }
   }
   return null;
 }

@@ -59,6 +59,40 @@ describe("Viewport position through buffer changes", () => {
     expectViewportAtRow(235);
   });
 
+  it("keeps the text edge when an edit moves a block from above it to below it", () => {
+    const lines = Array.from({ length: 150 }, (_, row) => `row-${row}`);
+    lines.fill("", 11, 13);
+    build(lines.join("\n"));
+    const item = document.createElement("div");
+    item.style.height = "80px";
+    const marker = editor.markBufferPosition([12, 0], { invalidate: "never" });
+    editor.decorateMarker(marker, { type: "block", position: "after", item });
+    component.updateSync();
+    scrollToRow(13);
+
+    buffer.delete([
+      [12, 0],
+      [13, 0],
+    ]);
+
+    expect(marker.getStartBufferPosition()).toEqual([12, 0]);
+    expect(editor.lineTextForBufferRow(12)).toBe("row-13");
+    expectViewportAtRow(12);
+  });
+
+  it("keeps a passive split on its text when another editor inserts lines at its top", () => {
+    build(makeLines(500), { softWrapped: true });
+    scrollToRow(200);
+    const copy = editor.copy();
+    try {
+      copy.setCursorBufferPosition([200, 0], { autoscroll: false });
+      copy.insertText("prefix\n".repeat(8));
+      expectViewportAtRow(208);
+    } finally {
+      copy.destroy();
+    }
+  });
+
   it("keeps the top row when an append enables the large-document view", () => {
     build(makeLines(2000), { softWrapped: true });
     expect(editor.isSoftWrapped()).toBe(true);

@@ -17,6 +17,11 @@ function itemURI(item) {
   return item.getURI?.() ?? (typeof item.getText === "function" ? "" : null);
 }
 
+function captureStagedViewState(item) {
+  const viewState = item.serializeViewState?.();
+  return viewState && { viewState, scrollIntentVersion: item.getScrollIntent?.()?.version };
+}
+
 /**
  * @public
  * @status extended
@@ -750,8 +755,9 @@ class PaneItemTransferScope {
       }
       if (transferItem.textEditorState) item.restoreViewState(transferItem.textEditorState);
       stagedText = transferText.capture(item);
-      original.stagedViewState = item.serializeViewState?.();
-      for (const entry of original.sharedViewStates) entry.staged = entry.item.serializeViewState();
+      original.stagedViewState = captureStagedViewState(item);
+      for (const entry of original.sharedViewStates)
+        entry.staged = captureStagedViewState(entry.item);
       this.assertAvailable();
       this.assertLocation(targetPane, descriptor);
       if (workspace.paneForItem(item) !== targetPane || item.isDestroyed?.()) {
@@ -824,17 +830,28 @@ class PaneItemTransferScope {
           state = captured.state;
         } else {
           state = { ...current };
-          // Layout can add or normalize the anchor while the cursor stays put.
-          // Compare the user's selection and logical viewport independently.
-          if (JSON.stringify(current.selections) === JSON.stringify(captured.staged.selections)) {
+          const { viewState: staged, scrollIntentVersion } = captured.staged;
+          if (JSON.stringify(current.selections) === JSON.stringify(staged.selections)) {
             state.selections = captured.state.selections;
           }
-          if (current.scrollTopRow === captured.staged.scrollTopRow) {
+          // Applying the staged anchor can change the visible row after capture.
+          // Only a new scroll request should supersede the destination's saved view.
+          const currentIntent = candidate.getScrollIntent?.();
+          const unchangedVerticalScroll =
+            scrollIntentVersion === undefined
+              ? current.scrollTopRow === staged.scrollTopRow
+              : currentIntent?.version === scrollIntentVersion;
+          if (unchangedVerticalScroll) {
             state.scrollTopRow = captured.state.scrollTopRow;
             if (captured.state.scrollAnchor) state.scrollAnchor = captured.state.scrollAnchor;
             else delete state.scrollAnchor;
+          } else if (currentIntent?.pendingReveal) {
+            // The visible viewport still precedes this reveal. Let it render
+            // after text rollback without overriding it with the old position.
+            delete state.scrollTopRow;
+            delete state.scrollAnchor;
           }
-          if (current.scrollLeftColumn === captured.staged.scrollLeftColumn) {
+          if (current.scrollLeftColumn === staged.scrollLeftColumn) {
             state.scrollLeftColumn = captured.state.scrollLeftColumn;
           }
         }

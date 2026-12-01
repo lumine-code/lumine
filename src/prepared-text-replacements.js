@@ -227,6 +227,7 @@ function commitPlans(prepared, options = {}) {
               skipDisplayPreparation: true,
               deferDidChange: true,
               coordinateMap: entry.coordinateMap,
+              projectionEdits: entry.coordinateMap,
               syntaxChanges: entry.syntaxChanges,
               markerPlan: entry.markerPlan && {
                 verify() {},
@@ -239,7 +240,9 @@ function commitPlans(prepared, options = {}) {
         for (const entry of active) {
           if (!entry.event.oldRange.isEmpty() || !entry.event.newRange.isEmpty()) {
             attempt(() => entry.buffer.languageMode.bufferDidChange(entry.event));
-            attempt(() => entry.buffer.updateDisplayLayersForChange(entry.event));
+            attempt(() =>
+              entry.buffer.updateDisplayLayersForChange(entry.event, entry.coordinateMap),
+            );
           }
         }
         for (const buffer of buffers)

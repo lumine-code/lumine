@@ -1998,6 +1998,7 @@ class TextBuffer {
         ? (TextPatch.fromIndependentChanges(canonicalChanges) ?? patchFromChanges(changes))
         : null;
       edit.commit();
+      this.updateTransactionPositions(displayChange, changes);
       this.cachedText = null;
       if (recordHistory) this.historyProvider.pushPatch(patch);
       const updateErrors = [];
@@ -2192,6 +2193,7 @@ class TextBuffer {
       const patch = recordHistory ? edit.createPatch() : null;
       if (patch && coordinateMap) patch.coordinateMap = coordinateMap;
       edit.commit();
+      this.updateTransactionPositions(changeEvent, projectionEdits);
       this.presentationTransfer?.changes.push(change);
       // The public text revision advances before any observer reads parser input.
       this._textRevision++;
@@ -2734,6 +2736,9 @@ class TextBuffer {
     let groupingInterval, result, selectionsMarkerLayer;
     const revisionBefore = this.getTextRevision();
     const completionStart = this.transactionCompletionCallbacks?.length ?? 0;
+    const positionsBefore = this.transactionPositions?.size
+      ? Array.from(this.transactionPositions, (tracker) => [tracker, tracker.position])
+      : null;
     let aborted = false;
     if (typeof options === "function") {
       fn = options;
@@ -2783,7 +2788,15 @@ class TextBuffer {
         }
       } catch (exception) {
         aborted = true;
-        this.revertToCheckpoint(checkpointBefore, { deleteCheckpoint: true });
+        try {
+          this.revertToCheckpoint(checkpointBefore, { deleteCheckpoint: true });
+        } finally {
+          // Inverse splices cannot recover a point that was inside deleted
+          // text. Restore the positions that entered this transaction.
+          if (positionsBefore) {
+            for (const [tracker, position] of positionsBefore) tracker.position = position;
+          }
+        }
         if (!(exception instanceof TransactionAbortedError)) throw exception;
         return;
       } finally {
@@ -2839,6 +2852,22 @@ class TextBuffer {
     if (this.transactCallDepth === 0) return false;
     (this.transactionCompletionCallbacks ??= []).push(callback);
     return true;
+  }
+
+  // Follow source edits without including a presentation position in marker
+  // plans or undo state. Savepoints restore existing trackers on rollback.
+  trackTransactionPosition(position) {
+    const tracker = { position, dispose: () => this.transactionPositions.delete(tracker) };
+    (this.transactionPositions ??= new Set()).add(tracker);
+    return tracker;
+  }
+
+  updateTransactionPositions(change, projectionEdits) {
+    if (!this.transactionPositions?.size) return;
+    const bufferPositionAfterChange = require("./buffer-position-after-change");
+    for (const tracker of this.transactionPositions) {
+      tracker.position = bufferPositionAfterChange(tracker.position, change, projectionEdits);
+    }
   }
 
   // Coalesce layer-level marker notifications without opening an undo

@@ -1,5 +1,7 @@
 const path = require("path");
+const fs = require("node:fs");
 const { Disposable } = require("@lumine-code/event-kit");
+const temp = require("@lumine-code/fs-temp").track();
 const PaneItemTransferService = require("../src/pane-item-transfer-service");
 const WorkspaceDropManager = require("../src/workspace-drop-manager");
 const { conditionPromise } = require("./helpers/async-spec-helpers");
@@ -287,6 +289,82 @@ describe("PaneItemTransferService", () => {
     expect(target.getText()).toBe(originalText);
     expect(target.getFileState()).toBe("unmodified");
   });
+
+  for (const action of [
+    "without further navigation",
+    "after a pixel scroll",
+    "with a queued reveal",
+  ]) {
+    it(`restores the viewport after a rejected transfer ${action}`, async () => {
+      jasmine.useRealClock();
+      jasmine.attachToDOM(lumine.workspace.getElement());
+      const file = path.join(temp.mkdirSync(), "long-file.txt");
+      const text = Array.from({ length: 240 }, (_, row) => `source row-${row}`).join("\n");
+      fs.writeFileSync(file, text);
+      const target = await lumine.workspace.open(file, { pane: targetPane });
+      targetPane.activateItem(target, { activatePane: true });
+      const element = target.getElement();
+      element.style.height = "300px";
+      element.style.width = "620px";
+      element.setUpdatedSynchronously(false);
+      const component = element.getComponent();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      component.didResize();
+      component.updateSync();
+      const initialTop = component.pixelPositionAfterBlocksForRow(45) + 1.25;
+      element.setScrollTop(initialTop);
+      component.updateSync();
+
+      let rejectTransfer;
+      spyOn(lumine.workspaceDrops, "commit").and.callFake(
+        () =>
+          new Promise((resolve) => {
+            rejectTransfer = () => resolve(false);
+          }),
+      );
+      const descriptor = remoteDescriptor({
+        items: [
+          {
+            type: "pane-item",
+            uri: file,
+            modifiedText: text.replace("source", "modified"),
+            textEditorState: {
+              scrollTopRow: 130,
+              scrollLeftColumn: 0,
+              scrollAnchor: { type: "row", bufferPosition: [130, 0], offset: -1.25 },
+            },
+          },
+        ],
+      });
+      const drop = scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane));
+      const rejected = expectAsync(drop).toBeRejectedWithError(
+        "The source window rejected the pane item transfer",
+      );
+      await conditionPromise(() => rejectTransfer);
+      component.updateSync();
+      expect(target.getFirstVisibleScreenRow()).toBe(130);
+      let userTop;
+      if (action === "after a pixel scroll") {
+        userTop = element.getScrollTop() + 1.5;
+        element.setScrollTop(userTop);
+        component.updateSync();
+        expect(target.getFirstVisibleScreenRow()).toBe(130);
+      } else if (action === "with a queued reveal") {
+        target.scrollToBufferPosition([180, 0], { mode: "center" });
+      }
+
+      rejectTransfer();
+      await rejected;
+      component.updateSync();
+      expect(target.getText()).toBe(text);
+      if (action === "with a queued reveal") {
+        expect(component.getFirstVisibleRow()).toBeGreaterThan(165);
+        expect(component.getLastVisibleRow()).toBeGreaterThan(180);
+      } else {
+        expect(element.getScrollTop()).toBeCloseTo(userTop ?? initialTop, 5);
+      }
+    });
+  }
 
   it("removes a newly staged item after source rejection", async () => {
     spyOn(lumine.workspaceDrops, "commit").and.resolveTo(false);

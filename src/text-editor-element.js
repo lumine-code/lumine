@@ -247,6 +247,7 @@ class TextEditorElement extends HTMLElement {
 
   setScrollTop(scrollTop) {
     const component = this.getComponent();
+    if (scrollTop != null && !Number.isNaN(scrollTop)) component.takeOverScroll();
     component.setScrollTop(scrollTop);
     component.scheduleUpdate();
   }
@@ -257,6 +258,7 @@ class TextEditorElement extends HTMLElement {
 
   setScrollBottom(scrollBottom) {
     const component = this.getComponent();
+    if (scrollBottom !== undefined && !Number.isNaN(scrollBottom)) component.takeOverScroll();
     const changed = component.setScrollBottom(scrollBottom);
     if (changed) component.scheduleUpdate();
     return changed;

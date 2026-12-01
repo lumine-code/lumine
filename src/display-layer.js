@@ -13,6 +13,7 @@ const { MAX_BUILT_IN_SCOPE_ID } = require("./constants");
 const { MAX_UNITS: PAINT_WINDOW_UNITS } = require("./syntax-paint-window");
 const { isWrapBoundary: defaultIsWrapBoundary } = require("./text-utils");
 const completeCleanup = require("./complete-cleanup");
+const bufferPositionAfterChange = require("./buffer-position-after-change");
 
 const SIMPLE_LINE_FAST_PATH_MIN_LENGTH = 4096;
 const HARD_TAB_RUN_MIN_LENGTH = 64;
@@ -58,8 +59,8 @@ class DisplayLayer {
     this.windowGeneration = 0;
     this.pendingGeometryStableChange = null;
     this.pendingWrappedReflow = null;
-    this.projectionScrollCapture = null;
-    this.projectionScrollAnchor = undefined;
+    this.editScrollCapture = null;
+    this.editScrollAnchor = undefined;
 
     this.invisibles = params.invisibles != null ? params.invisibles : {};
     this.tabLength = params.tabLength != null ? params.tabLength : 4;
@@ -1472,7 +1473,7 @@ class DisplayLayer {
   }
 
   prepareProjectionForChange(change, nextSnapshot) {
-    this.projectionScrollCapture = null;
+    this.editScrollCapture = null;
     if (!this.resolveSoftWrapColumn) return;
     let delta = change.newEndIndex - change.oldEndIndex;
     if (!Number.isFinite(delta)) {
@@ -1496,14 +1497,30 @@ class DisplayLayer {
       lineCount: this.buffer.getLineCount(),
       maxLineSpan: this.buffer.getTextSnapshot().maxLineSpan,
     });
-    if (softWrapColumn === previousColumn) return;
-    if (softWrapColumn === this.softWrapColumn) return;
-    if (this.projectionScrollAnchor === undefined) {
-      this.projectionScrollCapture = {
+    const resetsProjection =
+      softWrapColumn !== previousColumn && softWrapColumn !== this.softWrapColumn;
+    if (this.editScrollAnchor === undefined) {
+      // The display patch can include the unchanged row following an edit.
+      // Identify a complete line insertion using its actual source range.
+      const { oldRange, newRange } = change;
+      const insertsLinesAtStart =
+        oldRange.start.column === 0 &&
+        newRange.end.column === 0 &&
+        newRange.end.row > oldRange.start.row &&
+        oldRange.isEmpty();
+      if (resetsProjection || insertsLinesAtStart) {
+        const anchor =
+          this.captureEditScrollAnchor?.(resetsProjection ? null : oldRange.start) ?? null;
+        if (anchor && !resetsProjection) anchor.passiveInsertion = true;
+        if (anchor || resetsProjection) this.editScrollCapture = { change, anchor };
+      }
+    } else if (resetsProjection && this.editScrollAnchor?.passiveInsertion) {
+      this.editScrollCapture = {
         change,
-        anchor: this.captureProjectionScrollAnchor?.() ?? null,
+        anchor: { ...this.editScrollAnchor, passiveInsertion: false },
       };
     }
+    if (!resetsProjection) return;
     if (this.softWrapColumn === Infinity && softWrapColumn !== Infinity) {
       // A large deletion must not first wrap the old, still-large document.
       // Apply the cheaper projection while reading the old text, then rebuild
@@ -1525,34 +1542,18 @@ class DisplayLayer {
     return this.translateScreenPosition(currentScreenPosition);
   }
 
-  updateProjectionScrollAnchor(change, projectionEdits) {
-    if (this.projectionScrollCapture && this.projectionScrollCapture.change === change) {
-      this.projectionScrollAnchor = this.projectionScrollCapture.anchor;
-      this.projectionScrollCapture = null;
+  updateEditScrollAnchor(change, projectionEdits) {
+    if (this.editScrollCapture && this.editScrollCapture.change === change) {
+      this.editScrollAnchor = this.editScrollCapture.anchor;
+      this.editScrollCapture = null;
     }
-    const anchor = this.projectionScrollAnchor;
-    if (!anchor) return;
-
-    if (Array.isArray(projectionEdits)) {
-      for (const { oldStart, oldEnd, newEnd } of projectionEdits) {
-        if (compare(anchor.bufferPosition, oldStart) < 0) break;
-        anchor.bufferPosition = positionThroughEdit(
-          anchor.bufferPosition,
-          oldStart,
-          oldEnd,
-          newEnd,
-        );
-      }
-    } else if (projectionEdits) {
-      anchor.bufferPosition = projectionEdits.mapPoint(anchor.bufferPosition, true);
-    } else {
-      anchor.bufferPosition = positionThroughEdit(
+    const anchor = this.editScrollAnchor;
+    if (anchor?.bufferPosition)
+      anchor.bufferPosition = bufferPositionAfterChange(
         anchor.bufferPosition,
-        change.oldRange.start,
-        change.oldRange.end,
-        change.newRange.end,
+        change,
+        projectionEdits,
       );
-    }
   }
 
   hasStandardCharacterWidth() {
@@ -1718,7 +1719,7 @@ class DisplayLayer {
   }
 
   bufferDidChange(change, projectionEdits) {
-    this.updateProjectionScrollAnchor(change, projectionEdits);
+    this.updateEditScrollAnchor(change, projectionEdits);
     const pendingWrappedReflow = this.pendingWrappedReflow;
     this.pendingWrappedReflow = null;
     if (this.pendingProjection) {
@@ -1786,7 +1787,7 @@ class DisplayLayer {
 
     if (layoutChange == null) return;
 
-    if (bufferChange) this.updateProjectionScrollAnchor(bufferChange, projectionEdits);
+    if (bufferChange) this.updateEditScrollAnchor(bufferChange, projectionEdits);
 
     if (Object.hasOwn(layoutChange, "softWrapColumn")) {
       this.pendingProjection = null;
@@ -1821,8 +1822,8 @@ class DisplayLayer {
   }
 
   emitDeferredChangeEvents() {
-    const projectionScrollAnchor = this.projectionScrollAnchor;
-    this.projectionScrollAnchor = undefined;
+    const editScrollAnchor = this.editScrollAnchor;
+    this.editScrollAnchor = undefined;
     if (this.changesSinceLastEvent.getChangeCount() === 0) {
       this.changeOriginsSinceLastEvent.clear();
       return;
@@ -1836,8 +1837,8 @@ class DisplayLayer {
       newRange: new Range(change.newStart, change.newEnd),
       origin,
     }));
-    if (projectionScrollAnchor !== undefined) {
-      Object.defineProperty(changes, "projectionScrollAnchor", { value: projectionScrollAnchor });
+    if (editScrollAnchor !== undefined) {
+      Object.defineProperty(changes, "editScrollAnchor", { value: editScrollAnchor });
     }
     this.changesSinceLastEvent = new Patch();
     this.changeOriginsSinceLastEvent.clear();
@@ -2997,12 +2998,6 @@ function bufferPositionThroughHunk(bufferPosition, hunk, clipDirection) {
   const fromStart = traversal(bufferPosition, hunk.oldStart);
   const toEnd = traversal(hunk.oldEnd, bufferPosition);
   return compare(fromStart, toEnd) <= 0 ? hunk.newStart : hunk.newEnd;
-}
-
-function positionThroughEdit(position, start, oldEnd, newEnd) {
-  if (compare(position, start) < 0) return position;
-  if (compare(position, oldEnd) < 0) return newEnd;
-  return traverse(newEnd, traversal(position, oldEnd));
 }
 
 function invisiblesEqual(left, right) {

@@ -956,8 +956,7 @@ module.exports = function ({
         return scrollAfterFold(this, this.foldCurrentRow());
       },
       "editor:unfold-current-row": function () {
-        this.unfoldCurrentRow();
-        return this.scrollToCursorPosition();
+        if (this.unfoldCurrentRow().length) return this.scrollToCursorPosition();
       },
       "editor:fold-selection": function () {
         return this.foldSelectedLines();
@@ -1289,25 +1288,12 @@ var scrollEditorByPage = function (editor, direction) {
   const component = element.getComponent();
   const deltaY = direction * element.offsetHeight * editor.getCommandScrollDistance();
 
-  if (editor.getSmoothScrolling()) {
-    // reset: true restarts the glide from the current position, so rapid
-    // repeated invocations don't accumulate an unbounded target.
-    const accepted = component.scrollAnimator.scrollBy({
-      y: deltaY,
-      duration: editor.getCommandScrollDuration(),
-      reset: true,
-    });
-    if (accepted) {
-      // The user took over the viewport; stop pinning the inherited anchor.
-      component.settlingScrollAnchor = null;
-    }
-  } else {
-    if (component.setScrollTop(component.getScrollTop() + deltaY)) {
-      // The user took over the viewport; stop pinning the inherited anchor.
-      component.settlingScrollAnchor = null;
-      component.updateSync();
-    }
-  }
+  // Rapid repeated commands restart the glide from the current position.
+  component.applyScrollDelta(0, deltaY, {
+    smooth: editor.getSmoothScrolling(),
+    duration: editor.getCommandScrollDuration(),
+    reset: true,
+  });
 };
 
 function scrollAfterFold(editor, result) {

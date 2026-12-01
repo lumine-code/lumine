@@ -62,10 +62,8 @@ function collapseWhitespace(editor, options, blankLines) {
     expectedRevision,
     isCurrent,
     signal: options.signal,
-    withCommit: (publish, coordinateMap) =>
-      editor.component
-        ? editor.component.preserveScrollPosition(publish, coordinateMap)
-        : publish(),
+    withCommit: (publish) =>
+      editor.component ? editor.component.preserveScrollPosition(publish) : publish(),
   });
 }
 

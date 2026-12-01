@@ -140,6 +140,57 @@ describe("Collapsing whitespace preserves the reading position", () => {
     expect(component.getScrollTop()).toBe(top);
   });
 
+  it("restores an outer anchor when an inner rollback restores its deleted text", () => {
+    const lines = Array.from({ length: 300 }, (_, row) => `row-${row}`);
+    lines.fill("", 10, 25);
+    build(lines.join("\n"));
+    const buffer = editor.getBuffer();
+    const offset = 0.25 * component.getLineHeight();
+    component.setScrollTop(component.pixelPositionAfterBlocksForRow(150) + offset);
+    component.updateSync();
+
+    editor.transact(() => {
+      editor.collapseBlankLines();
+      editor.transact(() => {
+        buffer.delete([
+          [125, 0],
+          [160, 0],
+        ]);
+        buffer.abortTransaction();
+      });
+    });
+
+    component.updateSync();
+    expect(editor.lineTextForBufferRow(component.getFirstVisibleRow())).toBe("row-150");
+    expect(component.getScrollTop() - component.pixelPositionAfterBlocksForRow(136)).toBeCloseTo(
+      offset,
+      5,
+    );
+  });
+
+  it("keeps the top through an observer's edit during prepared collapse publication", async () => {
+    const lines = Array.from({ length: 4600 }, (_, row) => `row-${row}`);
+    lines.fill("", 10, 25);
+    build(lines.join("\n"));
+    const buffer = editor.getBuffer();
+    const offset = 0.25 * component.getLineHeight();
+    component.setScrollTop(component.pixelPositionAfterBlocksForRow(200) + offset);
+    component.updateSync();
+    const subscription = buffer.onDidChangeText(() => {
+      subscription.dispose();
+      buffer.insert([0, 0], "prefix\n".repeat(20));
+    });
+
+    await editor.collapseBlankLines();
+
+    component.updateSync();
+    expect(editor.lineTextForBufferRow(component.getFirstVisibleRow())).toBe("row-200");
+    expect(component.getScrollTop() - component.pixelPositionAfterBlocksForRow(206)).toBeCloseTo(
+      offset,
+      5,
+    );
+  });
+
   for (const rowCount of [240, 4200]) {
     it(`keeps the top of a wrapped viewport when collapsing content spaces in ${rowCount} rows`, async () => {
       build(

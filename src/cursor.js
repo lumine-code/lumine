@@ -1093,7 +1093,11 @@ module.exports = class Cursor extends Model {
   }
 
   autoscroll(options = {}) {
-    this.editor.scrollToScreenRange(this.getScreenRange(), { ...options, clip: false });
+    this.editor.requestAutoscroll(
+      this.getScreenRange(),
+      { ...options, clip: false },
+      { cursor: this },
+    );
   }
 
   getBeginningOfNextParagraphBufferPosition() {

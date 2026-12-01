@@ -1714,9 +1714,10 @@ module.exports = class Selection {
 
   autoscroll(options) {
     if (this.marker.hasTail()) {
-      this.editor.scrollToScreenRange(
+      this.editor.requestAutoscroll(
         this.getScreenRange(),
         Object.assign({ reversed: this.isReversed() }, options),
+        { selection: this },
       );
     } else {
       this.cursor.autoscroll(options);
