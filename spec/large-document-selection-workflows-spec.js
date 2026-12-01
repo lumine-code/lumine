@@ -285,9 +285,14 @@ describe("Large-document selection workflows", () => {
         first.setSoftWrapped(false);
         first.setSoftWrapped(true);
       }
-      // Let ResizeObserver invalidate cached dimensions before requesting
-      // cursor reveal against the resized viewport.
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // Wait until ResizeObserver has measured the viewport before testing cursor reveal.
+      const component = element.getComponent();
+      await waitForFrames(
+        () =>
+          component.getClientContainerWidth() === component.refs.clientContainer.offsetWidth &&
+          component.getClientContainerHeight() === component.refs.clientContainer.offsetHeight,
+        { description: `split viewport at resize step ${index}` },
+      );
       invariant(first, `wrapped split ${index}`);
       invariant(second, `unwrapped split ${index}`);
       if (index % 4 === 0) {
