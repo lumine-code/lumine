@@ -1,29 +1,11 @@
-let presets = [
-  [
-    "@lumine-code/babel-preset",
-    {
-      // Node's loader handles both native ESM and CommonJS. Only compile JSX,
-      // types and legacy syntax; preserve static and asynchronous imports.
-      keepModules: true,
-      // Strip type-only imports and preserve the factory used by JSX views.
-      typescript: {
-        onlyRemoveTypeImports: false,
-        jsxPragma: "etch.dom",
-        jsxPragmaFrag: "etch.Fragment",
-      },
-      // some of the packages use non-strict JavaScript in ES6 modules! We need to add this for now. Eventually, we should fix those packages and remove these:
-      notStrictDirectiveTriggers: ["use babel"],
-      notStrictCommentTriggers: ["@babel", "@flow", "* @babel", "* @flow"],
-      // etch is the editor's JSX factory; a per-file /** @jsx */ comment
-      // overrides it. The classic runtime is required for pragma support.
-      react: { runtime: "classic", pragma: "etch.dom", pragmaFrag: "etch.Fragment" },
-    },
-  ],
+const typescript = [
+  "@babel/preset-typescript",
+  { onlyRemoveTypeImports: false, jsxPragma: "etch.dom", jsxPragmaFrag: "etch.Fragment" },
 ];
 
 // `export =` is TypeScript's explicit CommonJS export. Retain that syntax's
 // meaning even though Babel's ESM transform is disabled for native imports.
-let plugins = [
+const plugins = [
   function commonJSTypeScriptExport({ types }) {
     return {
       visitor: {
@@ -53,17 +35,73 @@ let plugins = [
       },
     };
   },
+  "@babel/plugin-transform-logical-assignment-operators",
+  "@babel/plugin-transform-optional-chaining",
+  "@babel/plugin-transform-nullish-coalescing-operator",
+  "@babel/plugin-transform-export-namespace-from",
+  "@babel/plugin-transform-numeric-separator",
+  // Legacy decorators must run before the loose class-fields transforms.
+  ["@babel/plugin-proposal-decorators", { version: "legacy" }],
+  "@babel/plugin-transform-class-properties",
+  "@babel/plugin-transform-private-methods",
+  "@babel/plugin-transform-private-property-in-object",
+  "@babel/plugin-transform-json-strings",
+  function transformNotStrict({ types }) {
+    return {
+      name: "transform-not-strict",
+      visitor: {
+        Directive(path) {
+          if (path.node.value.value !== "use strict") return;
+          for (const sibling of path.container) {
+            if (
+              types.isDirective(sibling) &&
+              ["not strict", "use babel"].includes(sibling.value.value)
+            ) {
+              path.remove();
+              return;
+            }
+            const comments = [
+              ...(sibling.leadingComments ?? []),
+              ...(sibling.trailingComments ?? []),
+            ];
+            if (
+              comments.some(({ value }) =>
+                ["@babel", "@flow", "* @babel", "* @flow"].includes(value.trim()),
+              )
+            ) {
+              path.remove();
+              return;
+            }
+          }
+        },
+      },
+    };
+  },
+  "@babel/plugin-transform-reserved-words",
 ];
 
 module.exports = {
-  presets: presets,
-  plugins: plugins,
+  // The editor's Node runtime handles native ESM and CommonJS directly.
+  plugins,
+  assumptions: { setPublicClassFields: true, privateFieldsAsProperties: true },
   overrides: [
     {
       // Plain TypeScript allows angle-bracket assertions; JSX would parse them
       // as unfinished tags. Keep JSX enabled for .tsx, .jsx and pragma JS.
       test: /\.ts$/,
-      presets: [["@lumine-code/babel-preset", { ...presets[0][1], react: false, flow: false }]],
+      presets: [typescript],
+    },
+    {
+      exclude: /\.ts$/,
+      presets: [
+        // Classic JSX supports etch and per-file factory overrides.
+        [
+          "@babel/preset-react",
+          { runtime: "classic", pragma: "etch.dom", pragmaFrag: "etch.Fragment" },
+        ],
+        "@babel/preset-flow",
+        typescript,
+      ],
     },
   ],
   exclude: "node_modules/**",

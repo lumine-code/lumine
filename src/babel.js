@@ -184,14 +184,17 @@ function createCompilerDigest() {
     }
   }
   visit("@babel/core", __dirname);
-  visit("@lumine-code/babel-preset", __dirname);
+  for (const { plugins = [], presets = [] } of [defaultOptions, ...defaultOptions.overrides]) {
+    for (const entry of [...plugins, ...presets]) {
+      const name = Array.isArray(entry) ? entry[0] : entry;
+      if (typeof name === "string") visit(name, __dirname);
+    }
+  }
 
   const digest = crypto.createHash("sha1").update("babel-cache-v2\0", "utf8");
   for (const manifest of manifests.sort()) {
     digest.update(manifest, "utf8").update("\0", "utf8");
   }
-  // The Git-pinned preset can change its implementation while staying at 1.0.0.
-  digest.update(fs.readFileSync(require.resolve("@lumine-code/babel-preset")));
   digest.update(fs.readFileSync(__filename));
   digest.update(fs.readFileSync(configFile));
   return digest.update(JSON.stringify(defaultOptions), "utf8").digest("hex");

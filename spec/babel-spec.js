@@ -5,6 +5,7 @@ process.env.DEBUG = "*";
 
 const fs = require("fs");
 const path = require("path");
+const nodeModule = require("node:module");
 const vm = require("node:vm");
 const temp = require("@lumine-code/fs-temp").track();
 const Babel = require("../src/babel");
@@ -42,8 +43,10 @@ describe("Babel transpiler support", function () {
   it("invalidates cached output when the TypeScript transformer updates without Babel core", function () {
     const babelModulePath = require.resolve("../src/babel");
     const originalBabelModule = require.cache[babelModulePath];
-    const transformerManifestPath =
-      require.resolve("@babel/plugin-transform-typescript/package.json");
+    const presetRequire = nodeModule.createRequire(require.resolve("@babel/preset-typescript"));
+    const transformerManifestPath = fs.realpathSync.native(
+      presetRequire.resolve("@babel/plugin-transform-typescript/package.json"),
+    );
     const coreManifestPath = require.resolve("@babel/core/package.json");
     const readFileSync = fs.readFileSync;
     const transformerManifest = readFileSync(transformerManifestPath, "utf8");
@@ -83,7 +86,14 @@ describe("Babel transpiler support", function () {
   it("fingerprints private manifests and the nested scoped transformer selected by each owner", () => {
     const directory = temp.mkdirSync("babel-fingerprint-graph");
     const babelPath = require.resolve("../src/babel");
-    fs.writeFileSync(path.join(directory, "babel.config.js"), "module.exports = {};");
+    const configPath = path.join(directory, "babel.config.js");
+    fs.writeFileSync(
+      configPath,
+      `module.exports = {
+        plugins: ["@fixture/plugin"],
+        overrides: [{ test: /\\.ts$/, presets: [["@fixture/preset", {}]] }],
+      };\n`,
+    );
     const writePackage = (relative, name, version, dependencies = {}) => {
       const root = path.join(directory, "node_modules", relative);
       fs.mkdirSync(root, { recursive: true });
@@ -101,11 +111,11 @@ describe("Babel transpiler support", function () {
       return root;
     };
     writePackage("@babel/core", "@babel/core", "8.0.0", { "@fixture/transformer": "*" });
-    const preset = writePackage("@lumine-code/babel-preset", "@lumine-code/babel-preset", "1.0.0", {
+    writePackage("@fixture/plugin", "@fixture/plugin", "1.0.0");
+    const preset = writePackage("@fixture/preset", "@fixture/preset", "1.0.0", {
       "@fixture/transformer": "*",
     });
     const hoisted = writePackage("@fixture/transformer", "@fixture/transformer", "1.0.0");
-    const nodeModule = require("node:module");
     const createRequire = nodeModule.createRequire;
     const fixtureRequire = createRequire(path.join(directory, "package.json"));
     const fallbackResolve = jasmine.createSpy("manifest fallback");
@@ -151,8 +161,11 @@ describe("Babel transpiler support", function () {
     );
     const fourth = cachePath();
     expect(fourth).not.toBe(third);
-    fs.appendFileSync(path.join(preset, "index.js"), "// New preset implementation.\n");
-    expect(cachePath()).not.toBe(fourth);
+    writePackage("@fixture/plugin", "@fixture/plugin", "1.0.1");
+    const fifth = cachePath();
+    expect(fifth).not.toBe(fourth);
+    fs.appendFileSync(configPath, "// New preset configuration.\n");
+    expect(cachePath()).not.toBe(fifth);
     expect(fallbackResolve).not.toHaveBeenCalled();
   });
 
