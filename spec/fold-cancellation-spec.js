@@ -1,5 +1,6 @@
 const TextEditor = require("../src/text-editor");
 const Range = require("../src/range");
+const { foldOperationsFor } = require("../src/text-editor-fold-operations");
 const { setTimeout, clearTimeout } = require("node:timers");
 const { QueryBudgetExceeded } = require("../src/tree-sitter-query-budget");
 
@@ -41,7 +42,7 @@ describe("Pending fold cancellation", () => {
     await pending;
     expect(query).toHaveBeenCalledTimes(1);
     expect(editor.isFoldedAtBufferRow(0)).toBe(false);
-    expect(editor.pendingFoldControllers.size).toBe(0);
+    expect(foldOperationsFor(editor).pendingControllers.size).toBe(0);
   });
 
   it("preserves typed failures for a persistent timeout and structural limit", async () => {
@@ -99,8 +100,8 @@ describe("Pending fold cancellation", () => {
     await Promise.all([a, b]);
     expect(editor.isFoldedAtBufferRow(0)).toBe(false);
     expect(editor.isFoldedAtBufferRow(3)).toBe(true);
-    expect(editor.pendingFoldToggles.size).toBe(0);
-    expect(editor.pendingFoldControllers.size).toBe(0);
+    expect(foldOperationsFor(editor).pendingToggles.size).toBe(0);
+    expect(foldOperationsFor(editor).pendingControllers.size).toBe(0);
   });
 
   it("starts a fresh toggle after an edit invalidates the old target", async () => {
@@ -113,8 +114,8 @@ describe("Pending fold cancellation", () => {
     releases[1](first());
     await Promise.all([a, b]);
     expect(editor.isFoldedAtBufferRow(0)).toBe(true);
-    expect(editor.pendingFoldToggles.size).toBe(0);
-    expect(editor.pendingFoldControllers.size).toBe(0);
+    expect(foldOperationsFor(editor).pendingToggles.size).toBe(0);
+    expect(foldOperationsFor(editor).pendingControllers.size).toBe(0);
   });
 
   it("starts a fresh toggle after fold-all supersedes its previous request", async () => {

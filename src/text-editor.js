@@ -16,7 +16,11 @@ const { leadingIndentation } = require("./text-source-helpers");
 const NullGrammar = require("./null-grammar");
 const ScopeDescriptor = require("./scope-descriptor");
 const { selectorMatchesAnyScope } = require("./selectors");
-const { QueryBudgetExceeded } = require("./tree-sitter-query-budget");
+const { foldOperationsFor } = require("./text-editor-fold-operations");
+const {
+  runCancellableGrammarOperation,
+  resolveSyntaxResult,
+} = require("./text-editor-syntax-operation");
 const {
   setTimeout: scheduleBackgroundWork,
   clearTimeout: cancelBackgroundWork,
@@ -50,63 +54,6 @@ function requestBackgroundWork(callback) {
     const end = performance.now() + 5;
     callback({ didTimeout: false, timeRemaining: () => Math.max(0, end - performance.now()) });
   }, 0);
-}
-
-function runCancellableGrammarOperation(editor, languageMode, signal, cancelledValue, operation) {
-  if (editor.isDestroyed() || signal?.aborted || editor.buffer.getLanguageMode() !== languageMode) {
-    return Promise.resolve(cancelledValue);
-  }
-
-  return new Promise((resolve, reject) => {
-    let completed = false;
-    const subscriptions = new CompositeDisposable();
-    const cleanup = () => {
-      subscriptions.dispose();
-      signal?.removeEventListener?.("abort", cancel);
-    };
-    const finish = (callback) => {
-      if (completed) return;
-      completed = true;
-      cleanup();
-      callback();
-    };
-    const complete = (value) => finish(() => resolve(value));
-    const fail = (error) => finish(() => reject(error));
-    const cancel = () => complete(cancelledValue);
-    const isCurrent = () =>
-      !editor.isDestroyed() && !signal?.aborted && editor.buffer.getLanguageMode() === languageMode;
-
-    subscriptions.add(editor.onDidDestroy(cancel));
-    subscriptions.add(
-      editor.buffer.onDidChangeLanguageMode((newLanguageMode) => {
-        if (newLanguageMode !== languageMode) cancel();
-      }),
-    );
-    signal?.addEventListener?.("abort", cancel, { once: true });
-    if (!isCurrent()) {
-      cancel();
-      return;
-    }
-
-    let result;
-    try {
-      result = operation();
-    } catch (error) {
-      if (isCurrent()) fail(error);
-      else cancel();
-      return;
-    }
-    Promise.resolve(result).then(
-      (value) => {
-        if (isCurrent()) complete(value);
-        else cancel();
-      },
-      (error) => {
-        if (isCurrent()) fail(error);
-        else cancel();
-      },
-    );
-  });
 }
 
 /**
@@ -7987,28 +7934,7 @@ module.exports = class TextEditor {
    * level.
    */
   foldCurrentRow() {
-    const cursor = this.getLastCursor();
-    const position = cursor.getBufferPosition();
-    const { row } = position;
-    return this.withCurrentFoldSyntax(
-      (languageMode, isCurrent, signal) => {
-        const range = languageMode.getFoldableRangeContainingPoint?.(
-          Point(row, Infinity),
-          this.getTabLength(),
-          { signal },
-        );
-        return resolveSyntaxResult(range, (range) => {
-          if (
-            range &&
-            isCurrent() &&
-            this.getLastCursor() === cursor &&
-            cursor.getBufferPosition().isEqual(position)
-          )
-            return this.displayLayer.foldBufferRange(range);
-        });
-      },
-      { independent: true },
-    );
+    return foldOperationsFor(this).foldCurrentRow();
   }
 
   /**
@@ -8018,10 +7944,7 @@ module.exports = class TextEditor {
    * Unfold the most recent cursor's row by one level.
    */
   unfoldCurrentRow() {
-    this.foldRequestVersion = (this.foldRequestVersion ?? 0) + 1;
-    this.cancelPendingFoldRequests();
-    const { row } = this.getCursorBufferPosition();
-    return this.displayLayer.destroyFoldsContainingBufferPositions([Point(row, Infinity)], false);
+    return foldOperationsFor(this).unfoldCurrentRow();
   }
 
   /**
@@ -8039,106 +7962,7 @@ module.exports = class TextEditor {
    * @param {AbortSignal} [options.signal] - Signal that cancels pending folding work.
    */
   foldBufferRow(bufferRow, { signal } = {}) {
-    return this.withCurrentFoldSyntax(
-      (languageMode, isCurrent, signal) => {
-        const fold = (position) => {
-          const foldableRange =
-            languageMode.getFoldableRangeContainingPoint &&
-            languageMode.getFoldableRangeContainingPoint(position, this.getTabLength(), { signal });
-          return resolveSyntaxResult(foldableRange, (foldableRange) => {
-            if (!isCurrent()) return;
-            if (foldableRange) {
-              const existingFolds = this.displayLayer.foldsIntersectingBufferRange(
-                Range(foldableRange.start, foldableRange.start),
-              );
-              if (existingFolds.length === 0) {
-                this.displayLayer.foldBufferRange(foldableRange);
-              } else {
-                const firstExistingFoldRange = this.displayLayer.bufferRangeForFold(
-                  existingFolds[0],
-                );
-                if (firstExistingFoldRange.start.isLessThan(position)) {
-                  return fold(Point(firstExistingFoldRange.start.row, 0));
-                }
-              }
-            }
-          });
-        };
-        return fold(Point(bufferRow, Infinity));
-      },
-      { independent: true, signal },
-    );
-  }
-
-  cancelPendingFoldRequests() {
-    for (const controller of [...(this.pendingFoldControllers ?? [])]) controller.abort();
-  }
-
-  withCurrentFoldSyntax(operation, { independent = false, signal } = {}) {
-    if (this.isDestroyed() || signal?.aborted) return;
-    // Row folds can finish independently. A replacement (fold-all) supersedes
-    // earlier work, and a later row action supersedes an unfinished replacement.
-    this.foldRequestVersion ??= 0;
-    if (!independent || this.pendingExclusiveFold?.version === this.foldRequestVersion) {
-      this.foldRequestVersion++;
-      this.cancelPendingFoldRequests();
-    }
-    const version = this.foldRequestVersion;
-    const controller = new AbortController();
-    signal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    (this.pendingFoldControllers ??= new Set()).add(controller);
-    const changes = this.buffer.onDidApplyChanges(() => controller.abort());
-    const exclusive = independent ? null : { version };
-    this.pendingExclusiveFold = exclusive;
-    const finish = () => {
-      changes.dispose();
-      this.pendingFoldControllers.delete(controller);
-      controller.abort();
-      if (this.pendingExclusiveFold === exclusive) this.pendingExclusiveFold = null;
-    };
-    const mode = this.buffer.getLanguageMode();
-    const revision = this.buffer.getTextRevision();
-    const epoch = mode.getSyntaxRequestEpoch?.();
-    const tabLength = this.getTabLength();
-    const isCurrent = () =>
-      !this.isDestroyed() &&
-      !signal.aborted &&
-      version === this.foldRequestVersion &&
-      this.buffer.getLanguageMode() === mode &&
-      revision === this.buffer.getTextRevision() &&
-      epoch === mode.getSyntaxRequestEpoch?.() &&
-      tabLength === this.getTabLength() &&
-      !mode.publicationPending;
-    const perform = (result) => {
-      if (!isCurrent() || result?.parseError) return;
-      try {
-        return operation(mode, isCurrent, signal);
-      } catch (error) {
-        if (!(error instanceof QueryBudgetExceeded) || error.reason !== "timeout") throw error;
-        // An inline query can lose a slice to a scheduler pause. Give the
-        // current command one more exact attempt after yielding to the event loop.
-        return new Promise((resolve) => setImmediate(resolve)).then(() => {
-          if (isCurrent()) return operation(mode, isCurrent, signal);
-        });
-      }
-    };
-    try {
-      const result =
-        mode.publicationPending && mode.atGrammarSettlement
-          ? mode.atGrammarSettlement().then(perform)
-          : perform();
-      if (result?.then)
-        return runCancellableGrammarOperation(this, mode, signal, undefined, () => result)
-          .catch((error) => {
-            if (error.name !== "AbortError") throw error;
-          })
-          .finally(finish);
-      finish();
-      return result;
-    } catch (error) {
-      finish();
-      throw error;
-    }
+    return foldOperationsFor(this).foldBufferRow(bufferRow, signal);
   }
 
   /**
@@ -8150,10 +7974,7 @@ module.exports = class TextEditor {
    * @param {Number} bufferRow - A `Number`
    */
   unfoldBufferRow(bufferRow) {
-    this.foldRequestVersion = (this.foldRequestVersion ?? 0) + 1;
-    this.cancelPendingFoldRequests();
-    const position = Point(bufferRow, Infinity);
-    return this.displayLayer.destroyFoldsContainingBufferPositions([position]);
+    return foldOperationsFor(this).unfoldBufferRow(bufferRow);
   }
 
   /**
@@ -8175,14 +7996,7 @@ module.exports = class TextEditor {
    * Fold all foldable lines.
    */
   foldAll() {
-    return this.withCurrentFoldSyntax((languageMode, isCurrent, signal) => {
-      const foldableRanges =
-        languageMode.getFoldableRanges &&
-        languageMode.getFoldableRanges(this.getTabLength(), { signal });
-      return resolveSyntaxResult(foldableRanges, (foldableRanges) => {
-        if (isCurrent()) this.displayLayer.replaceFoldRanges(foldableRanges ?? [], isCurrent);
-      });
-    });
+    return foldOperationsFor(this).foldAll();
   }
 
   /**
@@ -8192,11 +8006,7 @@ module.exports = class TextEditor {
    * Unfold all existing folds.
    */
   unfoldAll() {
-    this.foldRequestVersion = (this.foldRequestVersion ?? 0) + 1;
-    this.cancelPendingFoldRequests();
-    const result = this.displayLayer.destroyAllFolds();
-    if (result.length > 0) this.scrollToCursorPosition();
-    return result;
+    return foldOperationsFor(this).unfoldAll();
   }
 
   /**
@@ -8208,14 +8018,7 @@ module.exports = class TextEditor {
    * @param {Number} level - A `Number` starting at 0.
    */
   foldAllAtIndentLevel(level) {
-    return this.withCurrentFoldSyntax((languageMode, isCurrent, signal) => {
-      const foldableRanges =
-        languageMode.getFoldableRangesAtIndentLevel &&
-        languageMode.getFoldableRangesAtIndentLevel(level, this.getTabLength(), { signal });
-      return resolveSyntaxResult(foldableRanges, (foldableRanges) => {
-        if (isCurrent()) this.displayLayer.replaceFoldRanges(foldableRanges ?? [], isCurrent);
-      });
-    });
+    return foldOperationsFor(this).foldAllAtIndentLevel(level);
   }
 
   /**
@@ -8268,49 +8071,7 @@ module.exports = class TextEditor {
    * @param {Number} bufferRow - The zero-indexed buffer row.
    */
   toggleFoldAtBufferRow(bufferRow) {
-    const folded = this.isFoldedAtBufferRow(bufferRow);
-    const pending = this.pendingFoldToggles?.get(bufferRow);
-    if (pending) {
-      const current = pending.isCurrent();
-      pending.controller.abort();
-      this.pendingFoldToggles.delete(bufferRow);
-      if (current && !folded) return;
-    }
-    if (folded) {
-      return this.unfoldBufferRow(bufferRow);
-    }
-    const controller = new AbortController();
-    const mode = this.buffer.getLanguageMode();
-    const epoch = mode.getSyntaxRequestEpoch?.();
-    const revision = this.buffer.getTextRevision();
-    const tabLength = this.getTabLength();
-    const request = {
-      controller,
-      isCurrent: () =>
-        !controller.signal.aborted &&
-        request.version === this.foldRequestVersion &&
-        !this.isDestroyed() &&
-        this.buffer.getLanguageMode() === mode &&
-        mode.getSyntaxRequestEpoch?.() === epoch &&
-        this.buffer.getTextRevision() === revision &&
-        this.getTabLength() === tabLength,
-    };
-    (this.pendingFoldToggles ??= new Map()).set(bufferRow, request);
-    const finish = () => {
-      controller.abort();
-      if (this.pendingFoldToggles.get(bufferRow) === request)
-        this.pendingFoldToggles.delete(bufferRow);
-    };
-    try {
-      const result = this.foldBufferRow(bufferRow, { signal: controller.signal });
-      request.version = this.foldRequestVersion;
-      if (result?.then) return result.finally(finish);
-      finish();
-      return result;
-    } catch (error) {
-      finish();
-      throw error;
-    }
+    return foldOperationsFor(this).toggleFoldAtBufferRow(bufferRow);
   }
 
   /**
@@ -9876,10 +9637,6 @@ module.exports = class TextEditor {
 // Capture the implementation once so later prototype spies or subclass
 // overrides do not inherit the geometry-preserving replacement fast path.
 const standardRatioForCharacter = module.exports.prototype.ratioForCharacter;
-
-function resolveSyntaxResult(result, apply) {
-  return result?.then ? Promise.resolve(result).then(apply) : apply(result);
-}
 
 function canAdjustIndentation(editor, buffer, languageMode, options) {
   return (

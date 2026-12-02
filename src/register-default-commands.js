@@ -1,6 +1,7 @@
 const { ipcRenderer } = require("electron");
 const Grim = require("@lumine-code/grim");
 const { isSaveCancellationError } = require("./pane");
+const { scrollAfterFold } = require("./text-editor-fold-operations");
 
 function settleSaveCommand(result) {
   return Promise.resolve(result).catch((error) => {
@@ -1295,23 +1296,3 @@ var scrollEditorByPage = function (editor, direction) {
     reset: true,
   });
 };
-
-function scrollAfterFold(editor, result) {
-  const version = editor.foldRequestVersion;
-  const mode = editor.getBuffer().getLanguageMode();
-  const epoch = mode.getSyntaxRequestEpoch?.();
-  const revision = editor.getBuffer().getTextRevision();
-  const position = editor.getCursorBufferPosition();
-  const scroll = () => {
-    if (
-      !editor.isDestroyed() &&
-      editor.foldRequestVersion === version &&
-      editor.getBuffer().getLanguageMode() === mode &&
-      mode.getSyntaxRequestEpoch?.() === epoch &&
-      editor.getBuffer().getTextRevision() === revision &&
-      editor.getCursorBufferPosition().isEqual(position)
-    )
-      return editor.scrollToCursorPosition();
-  };
-  return result?.then ? result.then(scroll) : scroll();
-}
