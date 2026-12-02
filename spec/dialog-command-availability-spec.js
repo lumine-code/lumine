@@ -82,6 +82,38 @@ describe("Dialog command availability", () => {
     expect(defaultConfirm).not.toHaveBeenCalled();
   });
 
+  it("keeps the existing bindings when a replacement command descriptor is rejected", async () => {
+    const original = jasmine.createSpy("original command");
+    const replacement = jasmine.createSpy("replacement command");
+    const confirmed = jasmine.createSpy("default confirmation");
+    const replacementCommand = "dialog-availability:replacement";
+    host = lumine.workspace.addInputDialog({ commands: { [command]: original } });
+    model = host.getModel();
+    model.onDidConfirm(confirmed);
+    await host.show();
+    const target = model.getQueryEditor().getElement();
+
+    expect(() =>
+      model.update({
+        commands: {
+          [replacementCommand]: replacement,
+          "core:confirm": { checked: "unsupported", didDispatch() {} },
+        },
+      }),
+    ).toThrowError(TypeError, /Command checked/);
+
+    expect(lumine.commands.canDispatch(target, replacementCommand)).toBeFalse();
+    await lumine.commands.dispatch(target, command);
+    await lumine.commands.dispatch(target, "core:confirm");
+    expect(original).toHaveBeenCalledTimes(1);
+    expect(confirmed).toHaveBeenCalledTimes(1);
+
+    await model.update({ commands: { [replacementCommand]: replacement } });
+    expect(lumine.commands.canDispatch(target, command)).toBeFalse();
+    await lumine.commands.dispatch(target, replacementCommand);
+    expect(replacement).toHaveBeenCalledTimes(1);
+  });
+
   it("disables a pending local command while allowing its owned dispatch exactly once", async () => {
     let finish;
     const handler = jasmine.createSpy("pending action").and.callFake(

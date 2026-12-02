@@ -3,6 +3,7 @@
 const { Disposable, CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const etch = require("@lumine-code/etch");
 const DialogActions = require("./dialog-actions");
+const DialogActionCommands = require("./dialog-action-commands");
 const DialogSource = require("./dialog-source");
 const { PieceTree } = require("./text-model");
 const normalizeQuery = (value) =>
@@ -59,6 +60,8 @@ const SEVERITY_CLASSES = {
  * session on request.
  */
 class InputDialog {
+  #actionCommands;
+
   constructor(props, services) {
     this.props = { ...(props ?? {}) };
     queryLimit(this.props);
@@ -69,18 +72,14 @@ class InputDialog {
     this.itemActionsAvailable = false;
     this.actionsExpanded = false;
     this.pendingActionCommands = new Set();
-    this.dispatchedActionCommand = null;
-    this.evaluatingActionCommand = null;
-    this.actionPresentationCache = null;
-    this.actionCommandsDisposable = null;
-    this.actionCommandNames = new Set();
+    this.#actionCommands = new DialogActionCommands(this);
     this.host = null;
     this.hostVisible = false;
     this.sessionId = 0;
     this.dialogActions = new DialogActions({
-      dispatch: (request) => this.dispatchAction(request),
+      dispatch: (request) => this.#actionCommands.dispatch(request),
       confirm: (request) => this.confirmDialogAction(request),
-      isAvailable: (action, context) => this.isDialogActionAvailable(action, context),
+      isAvailable: (action, context) => this.#actionCommands.isAvailable(action, context),
       getItemId: (item) => this.getActionItemId(item),
       resolveItemById: (id) => this.resolveActionItemById(id),
       hooks: {
@@ -153,7 +152,7 @@ class InputDialog {
     this.component.element.setModel(this);
     this.component.element.classList.add(...this.rootClasses());
     this.materializedDisposables = new CompositeDisposable(this.registerCommands());
-    this.registerActionCommands(this.props.commands);
+    this.#actionCommands.register(this.props.commands);
     if (this.component.refs.itemActionsIndicator) {
       this.materializedDisposables.add(
         this.services.tooltipManager.add(this.component.refs.itemActionsIndicator, {
@@ -538,84 +537,6 @@ class InputDialog {
     return this.services.commandRegistry.add(this.getElement(), this.commandsForElement());
   }
 
-  registerActionCommands(commands) {
-    const listeners = this.prepareActionCommandListeners(commands);
-    this.actionCommandNames = new Set(Object.keys(listeners));
-    const nextDisposable =
-      Object.keys(listeners).length > 0
-        ? this.services.commandRegistry.add(this.getElement(), listeners)
-        : null;
-    const previousDisposable = this.actionCommandsDisposable;
-    if (previousDisposable) {
-      this.disposables.remove(previousDisposable);
-      previousDisposable.dispose();
-    }
-    this.actionCommandsDisposable = nextDisposable;
-    if (nextDisposable) this.disposables.add(nextDisposable);
-  }
-
-  prepareActionCommandListeners(commands) {
-    commands = this.commandsForRegistration(commands);
-    if (commands == null) return {};
-    if (typeof commands !== "object" || Array.isArray(commands)) {
-      throw new TypeError("Dialog commands must be a command-keyed object.");
-    }
-    const listeners = {};
-    for (const [command, listener] of Object.entries(commands)) {
-      const descriptor = typeof listener === "function" ? {} : { ...listener };
-      const didDispatch = typeof listener === "function" ? listener : descriptor.didDispatch;
-      const isAvailable = descriptor.isAvailable;
-      if (typeof didDispatch !== "function") {
-        throw new TypeError(`Dialog command '${command}' must have a didDispatch callback.`);
-      }
-      if (isAvailable != null && typeof isAvailable !== "function") {
-        throw new TypeError(`Dialog command '${command}' isAvailable must be a function.`);
-      }
-      delete descriptor.didDispatch;
-      delete descriptor.isAvailable;
-      listeners[command] = {
-        ...descriptor,
-        didDispatch: (event) => {
-          event.stopPropagation();
-          if (this.dispatchedActionCommand === command || !this.dialogActions.has(command)) {
-            return didDispatch(event);
-          }
-          return this.consumeUiAction(this.runAction(command, { source: "command" }));
-        },
-      };
-      const dialog = this;
-      listeners[command].isAvailable = function (query) {
-        if (!dialog.dialogActions.has(command))
-          return isAvailable ? isAvailable.call(this, query) : true;
-        const detail = dialog.currentActionContext(
-          query.detail?.dialog === dialog
-            ? query.detail
-            : Object.freeze(dialog.getActionContext("command")),
-        );
-        if (
-          dialog.evaluatingActionCommand !== command &&
-          !dialog.dialogActions.isLocallyAvailable(command, detail, {
-            allowPending: dialog.dispatchedActionCommand === command,
-          })
-        )
-          return false;
-        if (!isAvailable) return true;
-        return isAvailable.call(
-          this,
-          Object.freeze({
-            target: query.target,
-            currentTarget: query.currentTarget,
-            detail,
-            get context() {
-              return query.context;
-            },
-          }),
-        );
-      };
-    }
-    return listeners;
-  }
-
   commandsForRegistration(commands) {
     return commands;
   }
@@ -748,18 +669,7 @@ class InputDialog {
   getAvailableActions(context = this.getActionContext()) {
     if (!this.getQueryStatus().available) return [];
     context = this.currentActionContext(context);
-    // Availability and presentation share one command lookup per action.
-    // Nested queries restore their caller's cache when they finish.
-    const previous = this.actionPresentationCache;
-    const presentations = new Map();
-    this.actionPresentationCache = presentations;
-    try {
-      return this.dialogActions
-        .getAvailable(context)
-        .map((action) => this.describeDialogAction(action, context, presentations));
-    } finally {
-      this.actionPresentationCache = previous;
-    }
+    return this.#actionCommands.presentActions(context);
   }
 
   getActionAvailability(command, context = this.getActionContext()) {
@@ -774,7 +684,7 @@ class InputDialog {
     context = this.currentActionContext(context);
     if (!this.dialogActions.isLocallyAvailable(command, context)) return false;
     const action = this.dialogActions.actionsByCommand.get(command).action;
-    return this.isDialogActionAvailable(action, context);
+    return this.#actionCommands.isAvailable(action, context);
   }
 
   /** @private Resolve any synchronous item state without running async validation. */
@@ -792,96 +702,6 @@ class InputDialog {
    */
   isActionPending(command) {
     return this.dialogActions.isPending(command);
-  }
-
-  commandTargetForAction(action, context) {
-    let target = this.getElement();
-    if (action.dispatch === "workspace")
-      target = this.host?.window.getElement() ?? this.services.workspace.getElement();
-    if (action.dispatch === "opener") target = context.opener ?? this.getElement();
-    return target;
-  }
-
-  isDialogActionAvailable(action, context) {
-    if (!this.getQueryStatus().available) return false;
-    const target = this.commandTargetForAction(action, context);
-    const previous = this.evaluatingActionCommand;
-    this.evaluatingActionCommand = action.command;
-    try {
-      if (this.actionPresentationCache) {
-        const presentation = this.services.commandRegistry.getCommandPresentation(action.command, {
-          target,
-          bindingTarget: this.queryEditor.getElement(),
-          detail: context,
-        });
-        this.actionPresentationCache.set(action.command, presentation);
-        return presentation?.enabled === true;
-      }
-      return this.services.commandRegistry.canDispatch(target, action.command, context);
-    } finally {
-      this.evaluatingActionCommand = previous;
-    }
-  }
-
-  describeDialogAction(action, context, presentations) {
-    const target = this.commandTargetForAction(action, context);
-    const bindingTarget = this.queryEditor.getElement();
-    const descriptor = presentations?.has(action.command)
-      ? presentations.get(action.command)
-      : this.services.commandRegistry.getCommandPresentation(action.command, {
-          target,
-          bindingTarget,
-          detail: context,
-        });
-    const commandKeystrokes = Object.freeze([...(descriptor?.keystrokes ?? [])]);
-    const keystrokes = [];
-    const seenKeystrokes = new Set();
-    const bindingCommands = action.primary ? ["core:confirm", action.command] : [action.command];
-    for (const command of bindingCommands) {
-      const presentation =
-        command === action.command
-          ? descriptor
-          : this.services.commandRegistry.getCommandPresentation(command, {
-              target: bindingTarget,
-              bindingTarget,
-              detail: context,
-            });
-      for (const keystroke of presentation?.keystrokes ?? []) {
-        if (seenKeystrokes.has(keystroke)) continue;
-        seenKeystrokes.add(keystroke);
-        keystrokes.push(keystroke);
-      }
-    }
-    return Object.freeze({
-      ...action,
-      enabled: action.enabled && descriptor?.enabled === true,
-      name: (descriptor?.displayName ?? action.command).replace(/^[^:]+:\s*/, ""),
-      displayName: descriptor?.displayName,
-      description: descriptor?.description,
-      commandKeystrokes,
-      keystrokes,
-    });
-  }
-
-  async dispatchAction({ action, context, signal }) {
-    if (context.sessionId != null && context.sessionId !== this.sessionId) {
-      return DialogActions.DECLINED;
-    }
-    const target = this.commandTargetForAction(action, context);
-
-    const previousDispatchedActionCommand = this.dispatchedActionCommand;
-    this.dispatchedActionCommand = action.command;
-    let result;
-    try {
-      result = this.services.commandRegistry.dispatch(target, action.command, {
-        ...context,
-        signal,
-      });
-    } finally {
-      this.dispatchedActionCommand = previousDispatchedActionCommand;
-    }
-    if (!result) return DialogActions.DECLINED;
-    return await result;
   }
 
   async confirmDialogAction({ confirmation, context, signal }) {
@@ -1053,7 +873,7 @@ class InputDialog {
         command,
         {
           isAvailable: () =>
-            !this.actionCommandNames.has(command) &&
+            !this.#actionCommands.hasRegistration(command) &&
             (command !== "core:confirm" || this.canConfirm()),
           didDispatch,
         },
@@ -1070,10 +890,10 @@ class InputDialog {
       ?.record.action;
     if (!primary) return true;
     if (!this.dialogActions.isLocallyAvailable(primary.command, context)) return false;
-    if (this.actionPresentationCache?.has(primary.command)) {
-      return this.actionPresentationCache.get(primary.command)?.enabled === true;
-    }
-    return this.isDialogActionAvailable(primary, context);
+    return (
+      this.#actionCommands.cachedAvailability(primary.command) ??
+      this.#actionCommands.isAvailable(primary, context)
+    );
   }
 
   /**
@@ -1134,7 +954,7 @@ class InputDialog {
     if ("actions" in props) {
       this.dialogActions.validate(this.actionsForCatalog(props.actions ?? []));
     }
-    if ("commands" in props) this.prepareActionCommandListeners(props.commands);
+    if ("commands" in props) this.#actionCommands.prepareListeners(props.commands);
     if ("source" in props) this.dialogSource.validate(props.source ?? null);
   }
 
@@ -1374,8 +1194,8 @@ class InputDialog {
     }
 
     if ("commands" in props) {
+      if (this.component) this.#actionCommands.register(props.commands);
       this.props.commands = props.commands;
-      if (this.component) this.registerActionCommands(props.commands);
     }
 
     if ("source" in props) {
