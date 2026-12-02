@@ -12,7 +12,8 @@ const StateStore = require("./state-store");
 const { cloneSessionSnapshot, portableSessionSnapshot } = require("./serialized-text");
 const PackageStorage = require("./package-storage");
 const { SESSION_STATE_VERSION } = require("./session-state-schema");
-const { getProjectStateKey, getWindowProjectStateKey } = require("./project-state-keys");
+const { getProjectStateKey } = require("./project-state-keys");
+const { saveProjectSession, loadProjectSession } = require("./project-session-storage");
 const ProjectStateController = require("./project-state-controller");
 const {
   appendLifecycleError,
@@ -1823,25 +1824,15 @@ class Environment {
       const state =
         snapshot ?? (await this.captureState({ ...options, retainTextSnapshots: true }));
       assertCurrent();
-      const projectPaths = state.project?.paths ?? initialPaths;
-      const projectKey = getProjectStateKey(projectPaths);
-      const windowProjectKey = getWindowProjectStateKey(this.windowStateId, projectPaths);
-      await this.packages.storage.flush();
-      assertCurrent();
-      if (projectKey) {
-        await this.stateStore.saveWithIndex(
-          windowProjectKey,
-          state,
-          this.projectStateIndex,
-          projectKey,
-          { beforeCommit: assertCurrent },
-        );
-      } else {
-        const saved = await this.stateStore.save(windowProjectKey, state, {
-          beforeCommit: assertCurrent,
-        });
-        if (saved == null) throw new Error("Session storage is unavailable");
-      }
+      await saveProjectSession({
+        stateStore: this.stateStore,
+        projectStateIndex: this.projectStateIndex,
+        windowStateId: this.windowStateId,
+        projectPaths: state.project?.paths ?? initialPaths,
+        state,
+        flushPackages: () => this.packages.storage.flush(),
+        beforeCommit: assertCurrent,
+      });
     }
   }
 
@@ -1849,62 +1840,15 @@ class Environment {
     return (await this.loadProjectState(projectPaths)).state;
   }
 
-  async loadProjectState(projectPaths) {
-    if (!this.enablePersistence) return { state: null, reservationId: null };
-
-    const projectKey = getProjectStateKey(projectPaths);
-    if (!projectKey) {
-      return {
-        state: await this.stateStore.load(getWindowProjectStateKey(this.windowStateId, [])),
-        reservationId: null,
-      };
-    }
-
-    const windowProjectKey = getWindowProjectStateKey(this.windowStateId, projectPaths);
-    const privateState = await this.stateStore.load(windowProjectKey);
-    if (privateState != null) return { state: privateState, reservationId: null };
-
-    const access = this.applicationDelegate.reserveProjectStateAdoption
-      ? await this.applicationDelegate.reserveProjectStateAdoption(projectPaths)
-      : { allowed: true, reservationId: null };
-    if (!access.allowed) return { state: null, reservationId: null };
-
-    try {
-      const indexedStateKey = await this.projectStateIndex.load(projectKey);
-      if (indexedStateKey == null) {
-        return { state: null, reservationId: access.reservationId };
-      }
-      if (typeof indexedStateKey !== "string") {
-        await this.projectStateIndex.delete(projectKey);
-        return { state: null, reservationId: access.reservationId };
-      }
-
-      const state = await this.stateStore.load(indexedStateKey);
-      if (state == null) {
-        await this.projectStateIndex.delete(projectKey);
-        return { state: null, reservationId: access.reservationId };
-      }
-
-      await this.stateStore.save(windowProjectKey, state);
-      return { state, reservationId: access.reservationId };
-    } catch (error) {
-      const failures = [error];
-      if (access.reservationId && this.applicationDelegate.releaseProjectStateAdoption) {
-        try {
-          await this.applicationDelegate.releaseProjectStateAdoption(access.reservationId);
-        } catch (releaseError) {
-          failures.push(releaseError);
-        }
-      }
-      if (failures.length > 1) {
-        throw new AggregateError(
-          failures,
-          "Unable to load project state and release its reservation",
-          { cause: error },
-        );
-      }
-      throw error;
-    }
+  loadProjectState(projectPaths) {
+    if (!this.enablePersistence) return Promise.resolve({ state: null, reservationId: null });
+    return loadProjectSession({
+      stateStore: this.stateStore,
+      projectStateIndex: this.projectStateIndex,
+      windowStateId: this.windowStateId,
+      projectPaths,
+      applicationDelegate: this.applicationDelegate,
+    });
   }
 
   async releaseUnusedProjectStateReservation(reservationId, projectPaths) {
@@ -1919,8 +1863,6 @@ class Environment {
   async deserialize(state, options = {}, assertCurrent = () => {}) {
     assertCurrent();
     if (!state) return Promise.resolve();
-
-    const missingProjectPaths = [];
 
     await this.#storageReady;
     assertCurrent();
@@ -1974,17 +1916,6 @@ class Environment {
     }
     assertCurrent();
     this.deserializeTimings.workspace = Date.now() - startTime;
-
-    if (missingProjectPaths.length > 0) {
-      const multipleFolders = missingProjectPaths.length > 1;
-      const count = multipleFolders ? `${missingProjectPaths.length} ` : "";
-      const noun = multipleFolders ? "folders" : "folder";
-      this.notifications.addError(`Unable to open ${count}project ${noun}`, {
-        detail: missingProjectPaths.map((projectPath) => `Path: ${projectPath}`).join("\n"),
-        description: `The project ${noun} ${multipleFolders ? "are" : "is"} no longer on disk.`,
-        ...(multipleFolders ? { detailCollapsed: true, dismissable: true } : {}),
-      });
-    }
   }
 
   getConfigDirPath() {
