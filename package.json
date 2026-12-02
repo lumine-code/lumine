@@ -43,7 +43,6 @@
     "@lumine-code/watcher": "github:lumine-code/watcher#3e44bf618413b1c9fffd1af87e1e4d98a84c893b",
     "@vscode/ripgrep": "1.18.0",
     "about": "github:lumine-code/about#8124b07c2828dc94c7714ba0909eb0b8770276bf",
-    "async": "3.2.6",
     "background-tips": "github:lumine-code/background-tips#55edc6e695c0ad3de3a190735ca670b40440a8e5",
     "breadcrumbs": "github:lumine-code/breadcrumbs#3b55af182366fba76a52f1bd60ee481065dec174",
     "color": "5.0.3",

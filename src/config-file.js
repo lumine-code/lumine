@@ -3,7 +3,6 @@ const fs = require("@lumine-code/fs-plus");
 const { Disposable, Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
 const CSON = require("@lumine-code/season");
 const Path = require("path");
-const asyncQueue = require("async/queue");
 
 module.exports = class ConfigFile {
   static at(path, fileWatchClient) {
@@ -32,8 +31,7 @@ module.exports = class ConfigFile {
     this.reloadCallbacks = [];
     this.loadGeneration = 0;
 
-    // Use a queue to prevent multiple concurrent write to the same file.
-    const writeQueue = asyncQueue(async ({ data, updates }) => {
+    const writeAndReload = async (data, updates) => {
       try {
         await new Promise((resolve, reject) => {
           CSON.writeFile(this.path, data, (error) => (error ? reject(error) : resolve()));
@@ -51,16 +49,20 @@ module.exports = class ConfigFile {
       // a successful write waiting forever.
       this.reloadCallbacks.push(...updates);
       await this.reload();
-    });
+    };
 
+    // Serialize writes and their readbacks even when another batch is queued.
+    let pendingWrite = Promise.resolve();
     this.requestLoad = _.debounce(() => this.reload(), 200);
     this.requestSave = _.debounce((data) => {
       const updates = this.pendingUpdates.splice(0);
-      writeQueue.push({ data, updates }, (error) => {
-        // I/O has already settled the update promises. An observer throwing
-        // while reporting that outcome must not be presented as a failed write.
-        if (error) console.error("Failed to notify configuration observers", error);
-      });
+      pendingWrite = pendingWrite
+        .then(() => writeAndReload(data, updates))
+        .catch((error) => {
+          // I/O has already settled the update promises. An observer throwing
+          // while reporting that outcome must not be presented as a failed write.
+          if (error) console.error("Failed to notify configuration observers", error);
+        });
     }, 200);
   }
 

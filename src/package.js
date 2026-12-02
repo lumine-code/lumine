@@ -1,5 +1,4 @@
 const path = require("path");
-const asyncEach = require("async/each");
 const CSON = require("@lumine-code/season");
 const fs = require("@lumine-code/fs-plus");
 const { Disposable, Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
@@ -23,6 +22,16 @@ const MAIN_MODULE_EXTENSIONS = ["", ...CompileCache.supportedExtensions];
 const DEFAULT_MAIN_MODULE_NAMES = new Set(
   MAIN_MODULE_EXTENSIONS.map((extension) => `index${extension}`.toUpperCase()),
 );
+
+async function loadResourcePaths(paths, load) {
+  await Promise.all(
+    paths.map((resourcePath) => {
+      const { promise, resolve } = Promise.withResolvers();
+      load(resourcePath, resolve);
+      return promise;
+    }),
+  );
+}
 
 // Lists a directory, carrying each entry's type with it. The native-module walk
 // below asks "what is in here, and which of those are directories" for every
@@ -1016,7 +1025,7 @@ module.exports = class Package {
 
     const cachedGrammarPaths = this.getCachedResourcePaths("grammarPaths");
     if (cachedGrammarPaths) {
-      await new Promise((resolve) => asyncEach(cachedGrammarPaths, loadGrammar, () => resolve()));
+      await loadResourcePaths(cachedGrammarPaths, loadGrammar);
     } else {
       await new Promise((resolve) => {
         const grammarsDirPath = path.join(this.path, "grammars");
@@ -1024,7 +1033,7 @@ module.exports = class Package {
           if (!grammarsDirExists) return resolve();
           fs.list(grammarsDirPath, ["json", "jsonc"], (error, grammarPaths) => {
             if (error || !grammarPaths) return resolve();
-            asyncEach(grammarPaths, loadGrammar, () => resolve());
+            resolve(loadResourcePaths(grammarPaths, loadGrammar));
           });
         });
       });
@@ -1061,9 +1070,7 @@ module.exports = class Package {
 
     const cachedSettingsPaths = this.getCachedResourcePaths("settingsPaths");
     if (cachedSettingsPaths) {
-      return new Promise((resolve) =>
-        asyncEach(cachedSettingsPaths, loadSettingsFile, () => resolve()),
-      );
+      return loadResourcePaths(cachedSettingsPaths, loadSettingsFile);
     }
 
     return new Promise((resolve) => {
@@ -1072,7 +1079,7 @@ module.exports = class Package {
         if (!settingsDirExists) return resolve();
         fs.list(settingsDirPath, ["json", "jsonc"], (error, settingsPaths) => {
           if (error || !settingsPaths) return resolve();
-          asyncEach(settingsPaths, loadSettingsFile, () => resolve());
+          resolve(loadResourcePaths(settingsPaths, loadSettingsFile));
         });
       });
     });
