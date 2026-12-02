@@ -1,5 +1,5 @@
 const path = require("path");
-const { CompositeDisposable } = require("@lumine-code/event-kit");
+const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const MenuManager = require("../src/menu-manager");
 const WindowEventHandler = require("../src/window-event-handler");
 
@@ -294,6 +294,14 @@ describe("MenuManager", function () {
 
     const addBindings = (keymap) => bindings.push(lumine.keymaps.add("native-menu-spec", keymap));
     const sentItems = () => menu.sendToBrowserProcess.calls.mostRecent().args[0][0].submenu;
+    const attachDocument = () =>
+      menu.attachWorkspace({
+        observeWindows(callback) {
+          callback({ getDocument: () => document });
+          return new Disposable();
+        },
+        getFocusedWindow: () => null,
+      });
 
     it("prepares one native snapshot when flushing a batch of changes", () => {
       spyOn(menu, "getTemplate").and.callThrough();
@@ -544,7 +552,7 @@ describe("MenuManager", function () {
     });
 
     it("refreshes a focused row when its scope attributes change", async () => {
-      menu.observeNativeDocument(document);
+      attachDocument();
       menu.add([
         {
           label: "Actions",
@@ -560,15 +568,20 @@ describe("MenuManager", function () {
     });
 
     it("releases a cancelled session on a genuine later focus change", () => {
-      menu.observeNativeDocument(document);
+      attachDocument();
       menu.beginNativeMenu(document);
       menu.endNativeMenu();
       const other = document.createElement("button");
       document.body.appendChild(other);
+      const handler = jasmine.createSpy("other target command");
+      const registration = lumine.commands.add(other, "native-menu:other", handler);
       try {
         other.focus();
-        expect(menu.getNativeMenuTarget(document)).toBe(other);
+        menu.dispatchNativeMenuCommand("native-menu:other", null, {}, document);
+        expect(handler).toHaveBeenCalledTimes(1);
+        expect(handler.calls.mostRecent().args[0].target).toBe(other);
       } finally {
+        registration.dispose();
         other.remove();
       }
     });
@@ -578,17 +591,17 @@ describe("MenuManager", function () {
       const menuBar = menu.createMenuBar({ document });
       menuBar.element.classList.add("title-bar-menu-bar");
       document.body.appendChild(menuBar.element);
-      menu.observeNativeDocument(document);
+      attachDocument();
       try {
         menuBar.focus();
         expect(document.activeElement).toBe(menuBar.buttons[0].element);
         await Promise.resolve();
-        expect(menu.getNativeMenuTarget(document)).toBe(target);
+        advanceClock(1);
+        expect(sentItems()[0].enabled).toBe(true);
         menu.beginNativeMenu(document);
-        expect(menu.getNativeMenuTarget(document)).toBe(target);
-        expect(
-          menu.prepareNativeTemplate(menu.getNativeMenuTarget(document))[0].submenu[0].enabled,
-        ).toBe(true);
+        menu.update();
+        advanceClock(1);
+        expect(sentItems()[0].enabled).toBe(true);
       } finally {
         menuBar.destroy();
       }

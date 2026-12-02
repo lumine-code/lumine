@@ -6,9 +6,8 @@ const fs = require("@lumine-code/fs-plus");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const MenuHelpers = require("./menu-helpers");
 const ContextViewManager = require("./context-view-manager");
-const { keyBindingsForTarget, resolveKeyBindingTarget } = require("./key-binding-helpers");
+const NativeApplicationMenu = require("./native-application-menu");
 const menuLayout = require("./menu-layout");
-const changeAffectsTarget = require("./command-availability-change");
 
 const platformMenu = require("../package.json").lumineMetadata?.menu?.menu;
 
@@ -76,6 +75,8 @@ const platformMenu = require("../package.json").lumineMetadata?.menu?.menu;
  * See {@link #add} for more information about adding menus directly.
  */
 module.exports = class MenuManager {
+  #nativeMenu;
+
   constructor({
     resourcePath,
     keymapManager,
@@ -88,16 +89,19 @@ module.exports = class MenuManager {
     this.packageManager = packageManager;
     this.commandRegistry = commandRegistry;
     this.platform = platform;
-    this.initialized = false;
-    this.pendingUpdateOperation = null;
     this.updateTransactionDepth = 0;
     this.updateRequested = false;
     this.disposables = new CompositeDisposable();
     this.emitter = new Emitter();
     this.contextViewManager = null;
     this.contextViewManagers = new Map();
-    this.nativeDocuments = new Map();
-    this.nativeMenuSession = null;
+    this.#nativeMenu = new NativeApplicationMenu({
+      keymapManager,
+      commandRegistry,
+      isSupported: () => this.platform === "darwin",
+      getTemplate: () => this.getTemplate(),
+      publish: (template) => this.sendToBrowserProcess(template),
+    });
     this.template = [];
     // Paths of the submenus declared by core. Keep their positions when the
     // last contributing package deactivates. See {@link MenuHelpers.unmerge}.
@@ -118,25 +122,13 @@ module.exports = class MenuManager {
     this.ensureContextViewManager();
     this.disposables.add(this.keymapManager.onDidReloadKeymap(() => this.update()));
     this.disposables.add(this.keymapManager.onDidUnloadKeymap(() => this.update()));
-    if (this.commandRegistry)
-      this.disposables.add(
-        this.commandRegistry.onDidChange((change) => {
-          const target = this.getNativeMenuTarget(this.nativeDocument);
-          if (changeAffectsTarget(change, target)) this.scheduleNativeUpdate();
-        }),
-      );
     this.update();
-    this.initialized = true;
+    this.#nativeMenu.initialize();
   }
 
   destroy() {
-    this.initialized = false;
-    if (this.pendingUpdateOperation != null) {
-      clearTimeout(this.pendingUpdateOperation);
-      this.pendingUpdateOperation = null;
-    }
+    this.#nativeMenu.destroy();
     this.disposables.dispose();
-    for (const document of this.nativeDocuments.keys()) this.releaseNativeDocument(document);
     for (const manager of this.contextViewManagers.values()) manager.destroy();
     this.contextViewManagers.clear();
     this.contextViewManager = null;
@@ -194,133 +186,23 @@ module.exports = class MenuManager {
   releaseDocument(document) {
     this.contextViewManagers.get(document)?.destroy();
     this.contextViewManagers.delete(document);
-    this.releaseNativeDocument(document);
+    this.#nativeMenu.releaseDocument(document);
   }
 
   attachWorkspace(workspace) {
-    this.workspace = workspace;
-    if (this.platform !== "darwin") return;
-    this.disposables.add(
-      workspace.observeWindows((presentation) =>
-        this.observeNativeDocument(presentation.getDocument()),
-      ),
-    );
-    this.scheduleNativeUpdate();
-  }
-
-  observeNativeDocument(document) {
-    if (!document || this.nativeDocuments.has(document)) return;
-    const record = { target: this.focusTargetForDocument(document) };
-    const didFocus = (event) => {
-      if (event.target.closest?.("lumine-context-view, [role='menubar']")) return;
-      record.target = this.focusTargetForDocument(document, event.target);
-      if (
-        this.nativeMenuSession &&
-        !this.nativeMenuSession.open &&
-        (this.nativeMenuSession.document !== document ||
-          this.nativeMenuSession.target !== record.target)
-      )
-        this.nativeMenuSession = null;
-      this.nativeDocument = document;
-      this.scheduleNativeUpdate();
-    };
-    const didFocusWindow = () => {
-      if (
-        this.nativeMenuSession &&
-        !this.nativeMenuSession.open &&
-        this.nativeMenuSession.document !== document
-      )
-        this.nativeMenuSession = null;
-      this.nativeDocument = document;
-      this.scheduleNativeUpdate();
-    };
-    const didBlurWindow = () => {
-      if (!this.nativeMenuSession?.open) this.nativeMenuSession = null;
-    };
-    const didBlurTarget = () => {
-      queueMicrotask(() => {
-        if (
-          !this.nativeDocuments.has(document) ||
-          !document.hasFocus() ||
-          this.nativeMenuSession?.open
-        )
-          return;
-        const target = this.focusTargetForDocument(document);
-        if (target?.closest?.("lumine-context-view, [role='menubar']") || target === record.target)
-          return;
-        record.target = target;
-        this.nativeMenuSession = null;
-        this.scheduleNativeUpdate();
-      });
-    };
-    document.addEventListener("focusin", didFocus, true);
-    document.addEventListener("focusout", didBlurTarget, true);
-    document.defaultView.addEventListener("focus", didFocusWindow);
-    document.defaultView.addEventListener("blur", didBlurWindow);
-    const observer = new document.defaultView.MutationObserver((mutations) => {
-      if (!record.target?.isConnected) {
-        record.target = this.focusTargetForDocument(document);
-        this.scheduleNativeUpdate();
-      } else if (
-        mutations.some(
-          (mutation) => mutation.type === "attributes" && mutation.target.contains(record.target),
-        )
-      )
-        this.scheduleNativeUpdate();
-    });
-    observer.observe(document.body, { attributes: true, childList: true, subtree: true });
-    record.dispose = () => {
-      document.removeEventListener("focusin", didFocus, true);
-      document.removeEventListener("focusout", didBlurTarget, true);
-      document.defaultView.removeEventListener("focus", didFocusWindow);
-      document.defaultView.removeEventListener("blur", didBlurWindow);
-      observer.disconnect();
-    };
-    this.nativeDocuments.set(document, record);
-  }
-
-  releaseNativeDocument(document) {
-    this.nativeDocuments.get(document)?.dispose();
-    this.nativeDocuments.delete(document);
-    if (this.nativeDocument === document) this.nativeDocument = null;
-    if (this.nativeMenuSession?.document === document) this.nativeMenuSession = null;
-  }
-
-  focusTargetForDocument(document, target = document?.activeElement) {
-    return target === document?.body
-      ? (document.body.querySelector("lumine-workspace") ?? target)
-      : target;
-  }
-
-  getNativeMenuTarget(document) {
-    if (!document) return null;
-    if (this.nativeMenuSession?.document === document) return this.nativeMenuSession.target;
-    return this.nativeDocuments.get(document)?.target ?? this.focusTargetForDocument(document);
+    this.#nativeMenu.attachWorkspace(workspace);
   }
 
   beginNativeMenu(document) {
-    if (!document || this.nativeMenuSession?.open) return;
-    this.nativeMenuSession = {
-      document,
-      target: this.nativeDocuments.get(document)?.target ?? this.focusTargetForDocument(document),
-      open: true,
-    };
+    this.#nativeMenu.begin(document);
   }
 
   endNativeMenu() {
-    // Cocoa may deliver the selected command after menu-will-close. Keep its
-    // original target until the command arrives or another session begins.
-    if (this.nativeMenuSession) this.nativeMenuSession.open = false;
+    this.#nativeMenu.end();
   }
 
-  dispatchNativeMenuCommand(command, detail, { scope } = {}, document) {
-    document = this.nativeMenuSession?.document ?? document;
-    const target = this.getNativeMenuTarget(document);
-    this.nativeMenuSession = null;
-    if (!target?.isConnected || !MenuHelpers.matchesScope(target, scope)) return null;
-    const commands = this.commandRegistry ?? globalThis.lumine?.commands;
-    if (!commands?.canDispatch(target, command, detail)) return null;
-    return commands.dispatch(target, command, detail);
+  dispatchNativeMenuCommand(command, detail, options, document) {
+    return this.#nativeMenu.dispatch(command, detail, options, document);
   }
 
   /**
@@ -460,65 +342,7 @@ module.exports = class MenuManager {
   }
 
   prepareNativeTemplate(target) {
-    const commands = this.commandRegistry ?? globalThis.lumine?.commands;
-    const bindingsByTarget = new Map();
-    const keystrokesForTarget = (bindingTarget) => {
-      if (bindingsByTarget.has(bindingTarget)) return bindingsByTarget.get(bindingTarget);
-      const byCommand = new Map();
-      for (const binding of keyBindingsForTarget(this.keymapManager, bindingTarget)) {
-        if (/^alt-(shift-)?.$/.test(binding.keystrokes)) continue;
-        const keystrokes = byCommand.get(binding.command) ?? [];
-        keystrokes.push(binding.keystrokes);
-        byCommand.set(binding.command, keystrokes);
-      }
-      bindingsByTarget.set(bindingTarget, byCommand);
-      return byCommand;
-    };
-    const prepare = (items) =>
-      items.map((item) => {
-        if (item.submenu) item.submenu = prepare(item.submenu);
-        // Application commands and Electron roles are handled by the main
-        // process. They do not require a renderer command registration.
-        const native = item.role || /^application:/.test(item.command ?? "");
-        const state = MenuHelpers.menuItemState(item, target, commands);
-        if (state) {
-          item.type = state.type;
-          // Electron exposes Boolean checked state in native menus.
-          item.checked = state.checked === true;
-          if (state.checked === "mixed") item.label = `${item.label} (Mixed)`;
-        } else {
-          delete item.checked;
-          if (Array.isArray(item.submenu) && ["checkbox", "radio"].includes(item.type))
-            delete item.type;
-        }
-        item.enabled = MenuHelpers.isMenuItemEnabled(
-          native ? { ...item, command: undefined } : item,
-          target,
-          commands,
-        );
-        // Cocoa populates role-owned menus such as Services after this snapshot.
-        if (Array.isArray(item.submenu) && !item.role) {
-          item.enabled &&= item.submenu.some(
-            (child) => child.type !== "separator" && child.visible !== false && child.enabled,
-          );
-        }
-        const bindingCommand =
-          item.keyBindingCommand !== undefined
-            ? item.keyBindingCommand
-            : item.commandDetail == null
-              ? item.command
-              : null;
-        const bindingTarget = resolveKeyBindingTarget(item.keyBindingTarget, target, target);
-        item.keystrokes =
-          bindingCommand && bindingTarget && item.enabled
-            ? [...(keystrokesForTarget(bindingTarget).get(bindingCommand) ?? [])]
-            : [];
-        // DOM elements and callback resolvers must never cross the IPC boundary.
-        delete item.keyBindingTarget;
-        delete item.keyBindingCommand;
-        return item;
-      });
-    return prepare(this.getTemplate());
+    return this.#nativeMenu.prepareTemplate(target);
   }
 
   /**
@@ -553,25 +377,7 @@ module.exports = class MenuManager {
   }
 
   scheduleNativeUpdate() {
-    // Only macOS presents the application template in the main process. The
-    // HTML menu bar on Windows and Linux reads the same prepared snapshot and
-    // resolves displayed bindings when it opens.
-    if (!this.initialized || this.platform !== "darwin") return;
-    if (this.pendingUpdateOperation != null) {
-      clearTimeout(this.pendingUpdateOperation);
-    }
-    this.pendingUpdateOperation = setTimeout(() => {
-      this.pendingUpdateOperation = null;
-      const document = this.nativeMenuSession?.open
-        ? this.nativeMenuSession.document
-        : (this.workspace?.getFocusedWindow()?.getDocument() ??
-          this.nativeDocument ??
-          globalThis.document);
-      const target = this.nativeMenuSession?.open
-        ? this.nativeMenuSession.target
-        : (this.nativeDocuments.get(document)?.target ?? this.focusTargetForDocument(document));
-      this.sendToBrowserProcess(this.prepareNativeTemplate(target));
-    }, 1);
+    this.#nativeMenu.scheduleUpdate();
   }
 
   loadPlatformItems() {

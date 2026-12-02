@@ -204,6 +204,11 @@ const MODIFIER_KEYS = new Set([
 // Contextual wrappers can name the equivalent keyboard command without changing
 // their dispatch target or details. A behavior-changing variant has no inferred
 // binding unless its owner explicitly identifies such a command.
+function keyBindingCommandForMenuItem(item) {
+  if (item.keyBindingCommand !== undefined) return item.keyBindingCommand;
+  return item.commandDetail == null ? item.command : null;
+}
+
 function keyBindingLabelForMenuItem(
   item,
   target,
@@ -213,11 +218,7 @@ function keyBindingLabelForMenuItem(
 ) {
   const explicitCommand = item.keyBindingCommand !== undefined;
   const explicitTarget = item.keyBindingTarget !== undefined;
-  const command = explicitCommand
-    ? item.keyBindingCommand
-    : item.commandDetail == null
-      ? item.command
-      : null;
+  const command = keyBindingCommandForMenuItem(item);
   const emptyLabel = explicitCommand || explicitTarget ? "" : undefined;
   if (!command || !keymapManager) return emptyLabel;
   const bindingTarget = resolveKeyBindingTarget(item.keyBindingTarget, invokingElement, target);
@@ -330,6 +331,7 @@ module.exports = {
   cloneMenuItem,
   stripPositioningKeys,
   acceleratorForKeystroke,
+  keyBindingCommandForMenuItem,
   keyBindingLabelForMenuItem,
   matchesScope,
   normalizeCommandTarget,

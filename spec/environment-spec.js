@@ -95,8 +95,10 @@ describe("Environment", () => {
 
     afterEach(() => {
       visibility(false);
-      lumine.menu.nativeMenuSession = null;
       registration.dispose();
+      lumine.dispatchApplicationMenuCommand("native-menu-spec:run", null, {
+        applicationMenu: true,
+      });
       original.remove();
       other.remove();
     });
