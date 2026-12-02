@@ -450,24 +450,6 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return count >= 128;
   }
 
-  copyHighlighting(source, target) {
-    const visible = [...this.requests].filter(primaryRequest).flatMap((request) => request.ranges);
-    if (
-      this.cache.copyRange(
-        source.start,
-        source.end,
-        target,
-        [this.grammar.idForScope(this.grammar.scopeName)],
-        (snapshot) => visible.some(([first, last]) => intersectsRows(snapshot, first, last)),
-      )
-    ) {
-      this.emitter.emit(
-        "did-change-highlighting",
-        new Range(target, target.traverse(source.getExtent())),
-      );
-    }
-  }
-
   applyPresentationMap(coordinateMap) {
     this.cache.edit({ coordinateMap });
     for (const { start, end, target } of coordinateMap.transfers) {

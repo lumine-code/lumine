@@ -362,12 +362,6 @@ class HighlightCache {
     }));
     snapshot.rowOffset = 0;
   }
-  copyRange(start, end, target, fallback, keep) {
-    const snapshots = this.captureRange(start, end, target, fallback);
-    if (!snapshots.length) return false;
-    this.replace(snapshots, null, keep);
-    return true;
-  }
   captureRange(start, end, target, fallback) {
     if (compare(start, end) >= 0) return [];
     // Folded/offscreen source text may only be partially cached. Copy its

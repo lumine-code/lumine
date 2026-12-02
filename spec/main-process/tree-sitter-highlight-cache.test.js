@@ -279,7 +279,11 @@ test("copied paint follows edits but cannot satisfy current syntax coverage", ()
     ],
   );
   const current = { revision: 2, generation: 1, presentation: 1 };
-  assert.equal(cache.copyRange(point(0, 1), point(1, 3), point(5, 2), [1]), true);
+  cache.edit({
+    coordinateMap: TextChangeMap.transfer(TextChangeMap.fromChanges([]), [
+      { start: point(0, 1), end: point(1, 3), target: point(5, 2), copy: true },
+    ]),
+  });
   assert.deepEqual(at(cache, point(5, 3)), [1, 2]);
   assert.deepEqual(at(cache, point(6, 1)), [1, 3]);
   assert.equal(cache.covers(point(5, 2), point(6, 3)), true);
@@ -295,12 +299,17 @@ test("copying partial paint preserves its gaps and empty copies do not claim cov
   const cache = new HighlightCache();
   record(cache, point(0), point(1), [1], []);
   record(cache, point(2), point(3), [1, 2], []);
-  assert.equal(cache.copyRange(point(0), point(3), point(5), [1]), true);
-  assert.equal(cache.copyRange(point(0), point(0), point(5), [1]), false);
-  assert.equal(cache.copyRange(point(20), point(21), point(30), [1]), false);
+  cache.edit({
+    coordinateMap: TextChangeMap.transfer(TextChangeMap.fromChanges([]), [
+      { start: point(0), end: point(3), target: point(5), copy: true },
+      { start: point(20), end: point(21), target: point(30), copy: true },
+      { start: point(0), end: point(0), target: point(40), copy: true },
+    ]),
+  });
   assert.equal(cache.covers(point(5), point(6)), true);
   assert.equal(cache.covers(point(6), point(7)), false);
   assert.deepEqual(at(cache, point(7)), [1, 2]);
+  assert.deepEqual(cache.uncoveredRanges(point(30), point(41)), [[point(30), point(41)]]);
 });
 test("rebases painted scope boundaries through insert, delete and undo geometry", () => {
   const cache = new HighlightCache();
@@ -1226,7 +1235,11 @@ test("byte accounting follows checkpoint creation, boundary splits, replacement,
   cache.replace([{ start: point(20), end: point(80), scopes: [1], events: [] }], {});
   assert.ok(cache.eventCount < 100);
   const beforeCopy = cache.estimatedBytes;
-  assert.equal(cache.copyRange(point(0), point(10), point(120), [1]), true);
+  cache.edit({
+    coordinateMap: TextChangeMap.transfer(TextChangeMap.fromChanges([]), [
+      { start: point(0), end: point(10), target: point(120), copy: true },
+    ]),
+  });
   assert.ok(cache.estimatedBytes > beforeCopy);
   while (cache.snapshots.length) cache.removeSnapshot(0);
   assert.equal(cache.estimatedBytes, 0);
