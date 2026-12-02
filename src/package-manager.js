@@ -11,6 +11,7 @@ const fs = require("@lumine-code/fs-plus");
 const ServiceHub = require("./service-hub");
 const ActivationHooks = require("./activation-hooks");
 const Package = require("./package");
+const { activatePackageInstance, deactivatePackage } = require("./package-activation");
 const PackageInventory = require("./package-inventory");
 const PackageStorage = require("./package-storage");
 const {
@@ -43,15 +44,6 @@ function settlesWithin(promise, ms) {
     cancelLifecycleTimeout(timer);
     return settled;
   });
-}
-
-class PackageActivationCancelledError extends Error {
-  constructor(packageName) {
-    super(`Activation of package '${packageName}' was cancelled`);
-    this.name = "PackageActivationCancelledError";
-    this.code = "PACKAGE_ACTIVATION_CANCELLED";
-    this.packageName = packageName;
-  }
 }
 
 /**
@@ -1515,209 +1507,7 @@ module.exports = class PackageManager {
   }
 
   activatePackageInstance(pack, generation = null, cause = { type: "internal" }) {
-    const record = this.packageLifecycles.get(pack.name);
-    if (
-      !record ||
-      record.pack !== pack ||
-      record.state === "unloaded" ||
-      record.unloadRequested ||
-      (generation != null && generation !== record.generation)
-    ) {
-      return Promise.reject(new PackageActivationCancelledError(pack.name));
-    }
-    if (this.isPackageDisabled(pack.name)) {
-      return Promise.reject(new Error(`Cannot activate disabled package '${pack.name}'`));
-    }
-    if (record.state === "active") return record.activationPromise || Promise.resolve(pack);
-    if (record.state === "activating") return record.activationPromise;
-    if (record.state === "deactivating") {
-      if (generation != null) return Promise.reject(new PackageActivationCancelledError(pack.name));
-      return (record.deactivationPromise || Promise.resolve()).then(() =>
-        this.activatePackageInstance(pack, null, cause),
-      );
-    }
-
-    if (record.state !== "loaded") {
-      return Promise.reject(new PackageActivationCancelledError(pack.name));
-    }
-
-    const activationGeneration = ++record.generation;
-    const abortController = new AbortController();
-    record.abortController = abortController;
-    this.setPackageLifecycleState(record, "activating");
-
-    // Publish the completion-shaped promise before invoking package code. A
-    // view provider, deserializer, or service callback can re-enter the
-    // manager while the synchronous bootstrap is still on the stack.
-    let resolveActivation;
-    let rejectActivation;
-    const readiness = new Promise((resolve, reject) => {
-      resolveActivation = resolve;
-      rejectActivation = reject;
-    });
-    readiness.catch(() => {});
-    record.activationPromise = readiness;
-    record.rejectCancellation = rejectActivation;
-
-    // Package activation is intentionally synchronous. Invoke the package
-    // immediately so commands, openers, deserializers and service facades are
-    // visible before this method returns. The Promise returned to existing
-    // lifecycle callers is only a completion-shaped wrapper; it no longer
-    // gates the bootstrap on asynchronous feature work.
-    try {
-      pack.activateMain({
-        signal: abortController.signal,
-        cause,
-        generation: activationGeneration,
-      });
-    } catch (error) {
-      if (
-        this.packageLifecycles.get(pack.name) !== record ||
-        record.state !== "activating" ||
-        record.generation !== activationGeneration
-      ) {
-        // Package code can cancel its own activation before throwing. Its
-        // current teardown owns cleanup; a second rollback would later tear
-        // down a generation reactivated by the first deactivation's observers.
-        rejectActivation(error);
-        return readiness;
-      }
-      const rollbackPromise = this.rollbackFailedActivation(record, error);
-      const failed = rollbackPromise.catch(rejectActivation);
-      failed.catch(() => {});
-      // Keep the published promise stable for re-entrant callers; the
-      // rollback continuation rejects it with the activation and cleanup errors.
-      return readiness;
-    }
-
-    const current = this.packageLifecycles.get(pack.name);
-    if (
-      current !== record ||
-      record.state !== "activating" ||
-      record.generation !== activationGeneration ||
-      record.unloadRequested ||
-      this.isPackageDisabled(pack.name)
-    ) {
-      record.rejectCancellation = null;
-      rejectActivation(new PackageActivationCancelledError(pack.name));
-      return readiness;
-    }
-
-    this.setPackageLifecycleState(record, "active");
-    pack.activationError = null;
-    this.activePackages[pack.name] = pack;
-
-    // The package hook itself is synchronous, but grammar/settings discovery
-    // started by the bootstrap still forms the lifecycle completion boundary.
-    // Callers that await `activatePackage()` therefore retain a fully usable
-    // grammar registry, while `activate()` has already published commands,
-    // openers and services synchronously.
-    const resourceLoad = pack.resourceLoadPromise;
-    if (resourceLoad) {
-      resourceLoad.then(
-        () => {
-          if (
-            this.packageLifecycles.get(pack.name) === record &&
-            record.state === "active" &&
-            record.generation === activationGeneration
-          ) {
-            record.rejectCancellation = null;
-          }
-          resolveActivation(pack);
-        },
-        (error) => {
-          if (
-            this.packageLifecycles.get(pack.name) !== record ||
-            record.state !== "active" ||
-            record.generation !== activationGeneration
-          ) {
-            rejectActivation(error);
-            return;
-          }
-          const rollbackPromise = this.rollbackFailedActivation(record, error);
-          rollbackPromise.catch(rejectActivation);
-        },
-      );
-    } else {
-      record.rejectCancellation = null;
-      resolveActivation(pack);
-    }
-    // Wire readiness before invoking observers. If one throws, later teardown
-    // must still be able to await the resources instead of a pending orphan.
-    this.emitter.emit("did-activate-package", pack);
-    return readiness;
-  }
-
-  rollbackFailedActivation(record, error) {
-    const { pack } = record;
-    let resolveDeactivation, rejectDeactivation;
-    const deactivation = new Promise((resolve, reject) => {
-      resolveDeactivation = resolve;
-      rejectDeactivation = reject;
-    });
-    deactivation.catch(() => {});
-    record.deactivationPromise = deactivation;
-    this.setPackageLifecycleState(record, "deactivating");
-    record.generation++;
-    const rollback = (async () => {
-      const cleanupFailures = [];
-      captureLifecycleError(cleanupFailures, () => pack.disposeActivationEntryPoints());
-      captureLifecycleError(cleanupFailures, () => record.abortController?.abort());
-      await awaitLifecycleCleanup(cleanupFailures, () => pack.deactivate());
-      captureLifecycleError(cleanupFailures, () => this.finishPackageDeactivation(record));
-      if (cleanupFailures.length > 0) {
-        rejectDeactivation(
-          combineLifecycleErrors(
-            cleanupFailures,
-            `Package '${pack.name}' activation rollback failed`,
-          ),
-        );
-      } else {
-        resolveDeactivation();
-      }
-      const failures = [];
-      if (cleanupFailures.length === 0) failures.push(error);
-      else appendLifecycleError(failures, error);
-      for (const failure of cleanupFailures) appendLifecycleError(failures, failure);
-      const failure = combineLifecycleErrors(
-        failures,
-        `Package '${pack.name}' activation and rollback failed`,
-      );
-      if (!pack.mainActivated) pack.activationError = failure;
-      const reportingFailures = [];
-      captureLifecycleError(reportingFailures, () =>
-        this.reportPackageActivationError(pack, failure),
-      );
-      if (reportingFailures.length === 0) throw failure;
-      const reportedFailures = [];
-      appendLifecycleError(reportedFailures, failure);
-      for (const reportingFailure of reportingFailures)
-        appendLifecycleError(reportedFailures, reportingFailure);
-      throw combineLifecycleErrors(
-        reportedFailures,
-        `Package '${pack.name}' activation reporting failed`,
-      );
-    })();
-    rollback.catch(() => {});
-    return rollback;
-  }
-
-  finishPackageDeactivation(record) {
-    const { pack } = record;
-    const failures = [];
-    captureLifecycleError(failures, () => pack.finishDeactivation());
-    if (this.packageLifecycles.get(pack.name) === record && !record.unloadRequested) {
-      this.setPackageLifecycleState(record, "loaded");
-    }
-    if (this.activePackages[pack.name] === pack) delete this.activePackages[pack.name];
-    record.abortController = null;
-    record.activationPromise = null;
-    record.rejectCancellation = null;
-    record.deactivationPromise = null;
-    // Finalize before notifying observers: a listener may reactivate this
-    // package or replace its lifecycle record, even if it then throws.
-    captureLifecycleError(failures, () => this.emitter.emit("did-deactivate-package", pack));
-    throwLifecycleErrors(failures, `Package '${pack.name}' deactivation completion failed`);
+    return activatePackageInstance(this, pack, generation, cause);
   }
 
   recordPackageStartupError(pack, error) {
@@ -1812,68 +1602,8 @@ module.exports = class PackageManager {
    * @returns {Promise<void>} Resolves when the package reaches `loaded`.
    * @category Package Lifecycle
    */
-  async deactivatePackage(name, { serialize = true } = {}) {
-    const pack = this.getLoadedPackage(name);
-    if (pack == null) return;
-    const record = this.packageLifecycles.get(pack.name);
-    if (
-      !record ||
-      record.pack !== pack ||
-      (record.state === "loaded" && !pack.mainInitialized) ||
-      record.state === "unloaded"
-    ) {
-      return;
-    }
-    if (record.state === "deactivating") return record.deactivationPromise;
-
-    const failures = [];
-    const wasActive = record.state === "active";
-    const wasActivating = record.state === "activating";
-    let resolveDeactivation, rejectDeactivation;
-    const deactivationPromise = new Promise((resolve, reject) => {
-      resolveDeactivation = resolve;
-      rejectDeactivation = reject;
-    });
-    deactivationPromise.catch(() => {});
-    record.deactivationPromise = deactivationPromise;
-    this.setPackageLifecycleState(record, "deactivating");
-    record.generation++;
-    const prepareState =
-      serialize && wasActive && typeof pack.mainModule?.prepareToSerialize === "function";
-    if (serialize && wasActive && !prepareState) {
-      captureLifecycleError(failures, () => this.serializePackageSessionState(pack));
-    }
-    // Remove URI registrations immediately; arbitrary package code is then
-    // allowed to finish/abort before teardown.
-    captureLifecycleError(failures, () => pack.disposeActivationEntryPoints());
-    captureLifecycleError(failures, () => record.abortController?.abort());
-    if (wasActivating) {
-      record.rejectCancellation?.(new PackageActivationCancelledError(pack.name));
-    }
-    if (this.activePackages[pack.name] === pack) delete this.activePackages[pack.name];
-
-    const deactivation = (async () => {
-      if (record.activationPromise) {
-        try {
-          await record.activationPromise;
-        } catch {
-          // Activation/resource failures are reported on their own path;
-          // teardown still has to reach a stable loaded state.
-        }
-      }
-      if (prepareState) {
-        await awaitLifecycleCleanup(failures, () =>
-          pack.mainModule.prepareToSerialize({ isUnloading: true }),
-        );
-        captureLifecycleError(failures, () => this.serializePackageSessionState(pack));
-      }
-      captureLifecycleError(failures, () => this.unregisterThemePacksForPackage(pack.name));
-      await awaitLifecycleCleanup(failures, () => pack.deactivate());
-      captureLifecycleError(failures, () => this.finishPackageDeactivation(record));
-      throwLifecycleErrors(failures, `Package '${pack.name}' failed to deactivate cleanly`);
-    })();
-    deactivation.then(resolveDeactivation, rejectDeactivation);
-    await deactivationPromise;
+  deactivatePackage(name, options = {}) {
+    return deactivatePackage(this, name, options);
   }
 
   handleMetadataError(error, packagePath) {
