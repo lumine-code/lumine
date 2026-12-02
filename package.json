@@ -63,7 +63,7 @@
     "deprecation-cop": "github:lumine-code/deprecation-cop#1d68af278253a299549c21943ea32b55ad578c0d",
     "dev-live-reload": "github:lumine-code/dev-live-reload#d82ba9871f0a5296ea38eab0bc14a274fb8261ae",
     "diff": "^9.0.0",
-    "dompurify": "^3.5.0",
+    "dompurify": "^3.5.1",
     "encoding-selector": "github:lumine-code/encoding-selector#c400f13b584177d367f4974eac6f089918e5a0ae",
     "focus-trap": "8.2.6",
     "git-chunk": "github:lumine-code/git-chunk#601744186ee815f1283af61017f62e366fca207b",
