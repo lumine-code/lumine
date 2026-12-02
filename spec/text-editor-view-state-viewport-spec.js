@@ -39,6 +39,14 @@ describe("Text editor viewport restoration", () => {
     return component;
   }
 
+  function expectViewport(component, row, offset) {
+    expect(component.getFirstVisibleRow()).toBe(row);
+    expect(component.getScrollTop() - component.pixelPositionAfterBlocksForRow(row)).toBeCloseTo(
+      offset,
+      5,
+    );
+  }
+
   it("preserves temporary EOF space in copies and JSON view-state round trips", () => {
     const lines = Array.from({ length: 105 }, (_, row) => `row-${row}`);
     lines.fill("", 80, 104);
@@ -79,6 +87,99 @@ describe("Text editor viewport restoration", () => {
     const first = copy(editor);
     const second = copy(first);
     expect(attach(second).getScrollTop()).toBeCloseTo(sourceTop, 5);
+  });
+
+  for (const createComponent of [false, true]) {
+    const preparation = createComponent ? "with a detached component" : "without a component";
+    it(`follows shared-buffer edits before displaying a copy ${preparation}`, () => {
+      const editor = build(text);
+      const component = attach(editor);
+      const topRow = 120;
+      const offset = 1.25;
+      editor.getElement().setScrollTop(component.pixelPositionAfterBlocksForRow(topRow) + offset);
+      component.updateSync();
+
+      const copied = copy(editor);
+      if (createComponent) copied.getElement();
+      expect(Boolean(copied.component)).toBe(createComponent);
+
+      const addedRows = 10;
+      editor.getBuffer().insert([0, 0], "prefix\n".repeat(addedRows));
+      const copiedComponent = attach(copied);
+
+      expectViewport(copiedComponent, topRow + addedRows, offset);
+    });
+  }
+
+  it("keeps a copied anchor through rollback when the component is created inside the transaction", () => {
+    const editor = build(text);
+    const component = attach(editor);
+    const topRow = 120;
+    const offset = 1.25;
+    editor.getElement().setScrollTop(component.pixelPositionAfterBlocksForRow(topRow) + offset);
+    component.updateSync();
+    const buffer = editor.getBuffer();
+    const copied = copy(editor);
+    expect(copied.component).toBeFalsy();
+
+    expect(() => {
+      buffer.transact(() => {
+        buffer.insert([0, 0], "prefix\n".repeat(10));
+        copied.getElement();
+        throw new Error("Abort copy fixture edit");
+      });
+    }).toThrowError("Abort copy fixture edit");
+
+    expect(copied.component).toBeTruthy();
+    expect(buffer.getText()).toBe(text);
+    expectViewport(attach(copied), topRow, offset);
+  });
+
+  it("tracks detached view restoration until display or explicit vertical navigation", () => {
+    const editor = build(text);
+    const component = attach(editor);
+    const topRow = 120;
+    const offset = 1.25;
+    editor.getElement().setScrollTop(component.pixelPositionAfterBlocksForRow(topRow) + offset);
+    component.updateSync();
+    const state = JSON.parse(JSON.stringify(editor.serializeViewState()));
+    const buffer = editor.getBuffer();
+    const trackerCount = () => buffer.transactionPositions?.size ?? 0;
+    const originalCount = trackerCount();
+    const [restored, navigated] = Array.from({ length: 2 }, () => {
+      const next = new TextEditor({ buffer, autoHeight: false, softWrapped: false });
+      editors.push(next);
+      next.restoreViewState(state);
+      return next;
+    });
+    expect(trackerCount()).toBe(originalCount + 2);
+
+    const addedRows = 10;
+    buffer.insert([0, 0], "prefix\n".repeat(addedRows));
+    navigated.setScrollTopRow(40);
+    expect(trackerCount()).toBe(originalCount + 1);
+
+    expectViewport(attach(restored), topRow + addedRows, offset);
+    expectViewport(attach(navigated), 40, 0);
+    expect(trackerCount()).toBe(originalCount);
+  });
+
+  it("releases a pending copy position when its model is destroyed before creating a component", () => {
+    const editor = build(text);
+    const component = attach(editor);
+    editor.setScrollTopRow(65);
+    component.updateSync();
+    const buffer = editor.getBuffer();
+    const trackerCount = () => buffer.transactionPositions?.size ?? 0;
+    const originalCount = trackerCount();
+
+    const copied = copy(editor);
+    expect(copied.component).toBeFalsy();
+    expect(trackerCount()).toBe(originalCount + 1);
+
+    copied.destroy();
+
+    expect(trackerCount()).toBe(originalCount);
   });
 
   for (const [label, scroll] of [

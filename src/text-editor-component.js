@@ -2,6 +2,7 @@ const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const { Point, Range } = require("./text-buffer");
 const LineTopIndex = require("./line-top-index");
 const TextEditor = require("./text-editor");
+const PendingScrollAnchor = require("./pending-scroll-anchor");
 const ScrollAnimator = require("./scroll-animator");
 const { originForOffset, physicalExtent } = require("./scroll-coordinate-space");
 const { idleDisposals } = require("./idle-disposal-queue");
@@ -283,7 +284,7 @@ module.exports = class TextEditorComponent {
     this.pendingScrollLeftColumn = this.props.initialScrollLeftColumn;
     // A buffer-based scroll anchor (from a copied editor) takes precedence over
     // pendingScrollTopRow so the visual position survives a different width.
-    this.pendingScrollAnchor = this.props.initialScrollAnchor;
+    this.pendingScrollAnchorState = this.props.model.takeInitialScrollAnchor();
     this.tabIndex =
       this.props.element && this.props.element.tabIndex ? this.props.element.tabIndex : -1;
 
@@ -310,6 +311,7 @@ module.exports = class TextEditorComponent {
       previousProps.model.setVisible(false);
       props.model.component = this;
       this.props = props;
+      this.pendingScrollAnchorState = props.model.takeInitialScrollAnchor();
       this.preservedScrollTop = 0;
       this.bindBlockDecorationLifetime();
       this.observeBlockDecorations();
@@ -3168,10 +3170,7 @@ module.exports = class TextEditorComponent {
   }
 
   didDetach() {
-    if (this.props.model.isDestroyed()) {
-      this.clearPendingAutoscroll();
-      this.pendingReflowScrollAnchor = null;
-    }
+    if (this.props.model.isDestroyed()) this.takeOverScroll();
     this.disposeScrollbarActivity();
     if (this.attached) {
       this.scrollAnimator.cancel();
@@ -4169,6 +4168,24 @@ module.exports = class TextEditorComponent {
     this.settlingScrollAnchor = null;
   }
 
+  isCurrentScrollIntent(model, version) {
+    return (
+      this.props.model === model && this.scrollIntentVersion === version && !model.isDestroyed()
+    );
+  }
+
+  // Callers such as Git Panel compare the supplied anchor by identity before
+  // clearing it. The tracked position is resolved only when using the anchor.
+  get pendingScrollAnchor() {
+    return this.pendingScrollAnchorState?.anchor ?? null;
+  }
+
+  set pendingScrollAnchor(anchor) {
+    if (this.pendingScrollAnchor === anchor) return;
+    this.pendingScrollAnchorState?.dispose();
+    this.pendingScrollAnchorState = anchor ? new PendingScrollAnchor(anchor) : null;
+  }
+
   flushPendingLogicalScrollPosition() {
     let changedScrollTop = false;
     if (this.pendingScrollAnchor) {
@@ -4181,7 +4198,7 @@ module.exports = class TextEditorComponent {
         // right region instead of the top of the buffer. A row anchor doesn't
         // depend on the viewport height, so this is usually already exact; the
         // authoritative restore corrects any residue before the next paint.
-        changedScrollTop = this.restoreScrollAnchor(this.pendingScrollAnchor);
+        changedScrollTop = this.restoreScrollAnchor(this.pendingScrollAnchorState.snapshot());
       }
     } else if (this.pendingScrollTopRow > 0) {
       changedScrollTop = this.setScrollTopRow(this.pendingScrollTopRow, false);
@@ -4209,7 +4226,7 @@ module.exports = class TextEditorComponent {
     if (!this.pendingScrollAnchor || !this.hasInitialMeasurements) return false;
     if (this.getScrollContainerClientHeight() <= 0) return false;
 
-    const anchor = this.pendingScrollAnchor;
+    const anchor = this.pendingScrollAnchorState.snapshot();
     this.pendingScrollAnchor = null;
     this.pendingScrollTopRow = null;
     // Keep re-applying this anchor across the reflows a new split pane goes
@@ -5189,40 +5206,30 @@ module.exports = class TextEditorComponent {
   }
 
   get pendingReflowScrollAnchor() {
-    return this.reflowScrollAnchor;
+    return this.reflowScrollAnchor?.anchor ?? null;
   }
 
   set pendingReflowScrollAnchor(anchor) {
-    if (this.reflowScrollAnchor === anchor) return;
-    this.reflowScrollAnchorTracker?.dispose();
-    this.reflowScrollAnchor = anchor;
+    if (this.pendingReflowScrollAnchor === anchor) return;
+    this.reflowScrollAnchor?.dispose();
     // Keep the anchor object stable for callers that cancel it by identity.
     // Inherited anchors can pin a pixel offset while a pane settles.
-    this.reflowScrollAnchorTracker =
-      anchor?.type === "row" && anchor !== this.settlingScrollAnchor
-        ? this.props.model
-            .getBuffer()
-            .trackTransactionPosition(Point.fromObject(anchor.bufferPosition))
-        : null;
-  }
-
-  getPendingReflowScrollAnchor() {
-    const anchor = this.pendingReflowScrollAnchor;
-    const position = this.reflowScrollAnchorTracker?.position;
-    return position && position !== anchor.bufferPosition
-      ? { ...anchor, bufferPosition: position }
-      : anchor;
+    const buffer =
+      anchor && anchor !== this.settlingScrollAnchor ? this.props.model.getBuffer() : null;
+    this.reflowScrollAnchor = anchor ? new PendingScrollAnchor(anchor, buffer) : null;
   }
 
   getScrollAnchorForState() {
     return (
-      this.pendingScrollAnchor ?? this.getPendingReflowScrollAnchor() ?? this.captureScrollAnchor()
+      this.pendingScrollAnchorState?.snapshot() ??
+      this.reflowScrollAnchor?.snapshot() ??
+      this.captureScrollAnchor()
     );
   }
 
   flushPendingReflowScrollAnchor() {
     if (!this.pendingReflowScrollAnchor || !this.hasInitialMeasurements) return false;
-    const anchor = this.getPendingReflowScrollAnchor();
+    const anchor = this.reflowScrollAnchor.snapshot();
     this.pendingReflowScrollAnchor = null;
     return this.restoreScrollAnchor(anchor);
   }
@@ -5518,9 +5525,10 @@ module.exports = class TextEditorComponent {
   // editor's current layout has been measured. It stays authoritative through
   // the reflows of a newly attached or resized pane, just like an anchor
   // inherited by TextEditor::copy.
-  setScrollAnchor(anchor) {
+  setScrollAnchor(anchor, { trackBufferPosition = false } = {}) {
     this.takeOverScroll();
-    this.pendingScrollAnchor = anchor;
+    const buffer = trackBufferPosition ? this.props.model.getBuffer() : null;
+    this.pendingScrollAnchorState = anchor ? new PendingScrollAnchor(anchor, buffer) : null;
     this.scheduleUpdate();
   }
 
@@ -5577,12 +5585,7 @@ module.exports = class TextEditorComponent {
     const restore = () => {
       const currentPosition = tracker.position;
       tracker.dispose();
-      if (
-        !model.isDestroyed() &&
-        this.props.model === model &&
-        this.scrollIntentVersion === scrollIntentVersion &&
-        currentPosition
-      ) {
+      if (currentPosition && this.isCurrentScrollIntent(model, scrollIntentVersion)) {
         // Keep enough scroll extent at EOF even when rows below disappear.
         this.restoreScrollAnchor({
           type: "row",
@@ -5630,7 +5633,8 @@ module.exports = class TextEditorComponent {
   // pending autoscroll is applied later in the same update after block
   // decoration measurements have settled.
   withScrollAnchor(callback) {
-    if (this.props.model.isDestroyed()) return callback();
+    const { model } = this.props;
+    if (model.isDestroyed()) return callback();
     if (this.shouldDeferBlockProjection()) {
       if (!this.blockProjectionPending) {
         this.pendingReflowScrollAnchor ??= this.captureEditScrollAnchor(null, {
@@ -5645,11 +5649,12 @@ module.exports = class TextEditorComponent {
     // user, no gesture of theirs caused it — so the top edge of the viewport
     // is what holds still, never the cursor: which row a stale caret happens
     // to sit on must not decide where the viewport lands.
+    const version = this.scrollIntentVersion;
     const anchor = this.captureScrollAnchor({ anchorTop: true });
     try {
       return callback();
     } finally {
-      this.restoreScrollAnchor(anchor);
+      if (this.isCurrentScrollIntent(model, version)) this.restoreScrollAnchor(anchor);
     }
   }
 

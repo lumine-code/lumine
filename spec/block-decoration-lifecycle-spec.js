@@ -195,6 +195,45 @@ describe("block decoration property lifecycle", () => {
     expect(component.blockDecorationLifetime).toBeNull();
   });
 
+  it("keeps a scroll requested by a block's deselection callback during removal", () => {
+    class ScrollOnDeselect extends HTMLElement {
+      static get observedAttributes() {
+        return ["data-block-decoration-selected"];
+      }
+
+      attributeChangedCallback(name, oldValue, newValue) {
+        if (newValue === null) this.onDeselect();
+      }
+    }
+    const tagName = "block-decoration-scroll-on-deselect";
+    customElements.define(tagName, ScrollOnDeselect);
+    editor.setText("line with content\n".repeat(150));
+    attach();
+
+    const originalRowTop = rowTop(2);
+    const block = document.createElement(tagName);
+    block.style.display = "block";
+    block.style.height = "60px";
+    block.onDeselect = jasmine.createSpy("block deselection").and.callFake(() => {
+      element.setScrollTop(900);
+      return element.getScrollTop();
+    });
+    const decoration = decorate({ type: "block", position: "before", item: block });
+    component.updateSync();
+    expect(rowTop(2)).toBe(originalRowTop + 60);
+    element.setScrollTop(300);
+    block.setAttribute("data-block-decoration-selected", "");
+    expect(block.onDeselect).not.toHaveBeenCalled();
+
+    decoration.destroy();
+    component.updateSync();
+
+    expect(block.onDeselect).toHaveBeenCalledTimes(1);
+    expect(block.onDeselect.calls.mostRecent().returnValue).toBe(900);
+    expect(rowTop(2)).toBe(originalRowTop);
+    expect(element.getScrollTop()).toBe(900);
+  });
+
   it("rebinds block ownership when the real editor element changes models", () => {
     attach();
     const oldItem = item(40);

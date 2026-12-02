@@ -7,6 +7,7 @@ const { PieceTree } = require("./text-model");
 const { constants: bufferConstants } = require("node:buffer");
 const documentCostPolicy = require("./document-cost-policy");
 const { Point, Range } = TextBuffer;
+const PendingScrollAnchor = require("./pending-scroll-anchor");
 const DecorationManager = require("./decoration-manager");
 const Cursor = require("./cursor");
 const Selection = require("./selection");
@@ -281,7 +282,6 @@ module.exports = class TextEditor {
     }
     this.initialScrollTopRow = params.initialScrollTopRow;
     this.initialScrollLeftColumn = params.initialScrollLeftColumn;
-    this.initialScrollAnchor = params.initialScrollAnchor;
     this.decorationManager = params.decorationManager;
     this.selectionsMarkerLayer = params.selectionsMarkerLayer;
     this.mini = params.mini != null ? params.mini : false;
@@ -454,6 +454,9 @@ module.exports = class TextEditor {
       priority: 0,
       visible: params.lineNumberGutterVisible,
     });
+    this.initialScrollAnchor = params.initialScrollAnchor
+      ? new PendingScrollAnchor(params.initialScrollAnchor, this.buffer)
+      : null;
   }
 
   get element() {
@@ -1064,7 +1067,7 @@ module.exports = class TextEditor {
 
     const scrollAnchor = normalizeSerializedScrollAnchor(state.scrollAnchor);
     if (scrollAnchor) {
-      this.getElement().component.setScrollAnchor(scrollAnchor);
+      this.getElement().component.setScrollAnchor(scrollAnchor, { trackBufferPosition: true });
     } else if (isNonNegativeFiniteNumber(state.scrollTopRow)) {
       this.setScrollTopRow(state.scrollTopRow);
     }
@@ -1165,6 +1168,7 @@ module.exports = class TextEditor {
     if (this.buffer.atomicEditContext) this.buffer.assertCanEdit();
     if (!this.alive) return;
     this.alive = false;
+    this.takeInitialScrollAnchor()?.dispose();
     // Release the attached component while it is still reachable from the
     // element. DOM removal may happen later, after these references are cleared.
     this.component?.didDetach();
@@ -8820,6 +8824,12 @@ module.exports = class TextEditor {
    * @category Rendering
    */
 
+  takeInitialScrollAnchor() {
+    const anchor = this.initialScrollAnchor;
+    this.initialScrollAnchor = null;
+    return anchor;
+  }
+
   /**
    * @public
    * @status essential
@@ -8839,7 +8849,6 @@ module.exports = class TextEditor {
         updatedSynchronously: TextEditorElement.prototype.updatedSynchronously,
         initialScrollTopRow: this.initialScrollTopRow,
         initialScrollLeftColumn: this.initialScrollLeftColumn,
-        initialScrollAnchor: this.initialScrollAnchor,
       });
     }
     return this.component.element;
