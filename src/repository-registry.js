@@ -1,5 +1,6 @@
 const { isRepositoryUnavailableError } = require("./git-error");
 const RepositoryOperationManager = require("./repository-operation-manager");
+const RepositorySelection = require("./repository-selection");
 const completeCleanup = require("./complete-cleanup");
 const fs = require("fs");
 const path = require("path");
@@ -290,6 +291,8 @@ function mergeRefreshHints(current, next) {
  * a window with no provider installed can answer nothing.
  */
 module.exports = class RepositoryRegistry {
+  #selection;
+
   constructor({ project, config, notificationManager, packageManager, confirm }) {
     this.project = null;
     this.config = config;
@@ -297,13 +300,8 @@ module.exports = class RepositoryRegistry {
     this.emitter = new Emitter();
     this.subscriptions = new CompositeDisposable();
     this.projectSubscriptions = new CompositeDisposable();
-    this.workspaceSubscriptions = new CompositeDisposable();
     this.workspace = null;
-    this.activeRepository = null;
-    this.activeWorkingDirectory = null;
-    this.activeRepositoryPinned = false;
-    this.activeRepositoryPin = null;
-    this.activeResolutionGeneration = 0;
+    this.#selection = new RepositorySelection(this, { normalizePath, pathContains });
 
     this.entriesById = new Map();
     this.entryByRepository = new WeakMap();
@@ -381,7 +379,7 @@ module.exports = class RepositoryRegistry {
 
     this.scanGeneration++;
     this.fileChangeGeneration++;
-    this.activeResolutionGeneration++;
+    this.#selection.invalidateDiscovery();
     this.projectSubscriptions.dispose();
     this.projectSubscriptions = new CompositeDisposable();
 
@@ -394,7 +392,7 @@ module.exports = class RepositoryRegistry {
 
     // Release the active repository before pruning so its keep-alive pin
     // cannot hold a repository across a project detach.
-    this.applyActiveRepository(null, { pinned: false });
+    this.#selection.clear();
 
     for (const entry of Array.from(this.entriesById.values())) {
       entry.rootOwners.clear();
@@ -404,31 +402,12 @@ module.exports = class RepositoryRegistry {
     this.project = null;
   }
 
-  // Follow the workspace's active pane item to maintain the active repository.
-  // Safe to call again after the workspace resets its pane containers.
   attachWorkspace(workspace) {
-    if (this.destroyed) throw new Error("Cannot attach a destroyed RepositoryRegistry");
-    this.workspaceSubscriptions.dispose();
-    this.workspaceSubscriptions = new CompositeDisposable();
-    this.workspace = workspace;
-    this.workspaceSubscriptions.add(
-      workspace.getCenter().onDidChangeActivePaneItem((item) => {
-        this.updateActiveRepositoryFromPaneItem(item);
-      }),
-      workspace.onDidChangePaneItemURI?.(({ item }) => {
-        if (item === workspace.getCenter().getActivePaneItem()) {
-          this.updateActiveRepositoryFromPaneItem(item);
-        }
-      }) ?? new Disposable(),
-    );
-    this.updateActiveRepositoryFromPaneItem(workspace.getCenter().getActivePaneItem());
+    this.#selection.attachWorkspace(workspace);
   }
 
   detachWorkspace(workspace) {
-    if (this.workspace !== workspace) return;
-    this.workspaceSubscriptions.dispose();
-    this.workspaceSubscriptions = new CompositeDisposable();
-    this.workspace = null;
+    this.#selection.detachWorkspace(workspace);
   }
 
   /**
@@ -447,7 +426,7 @@ module.exports = class RepositoryRegistry {
    * @returns {GitRepository|null}, or `null` when the active item belongs to none.
    */
   getActiveRepository() {
-    return this.activeRepository;
+    return this.#selection.repository;
   }
 
   /**
@@ -469,11 +448,7 @@ module.exports = class RepositoryRegistry {
    * @returns {Object} frozen `Object`.
    */
   getActiveRepositoryContext() {
-    return Object.freeze({
-      repository: this.activeRepository,
-      workingDirectory: this.activeWorkingDirectory,
-      pinned: this.activeRepositoryPinned,
-    });
+    return this.#selection.getContext();
   }
 
   /**
@@ -485,7 +460,7 @@ module.exports = class RepositoryRegistry {
    * @returns {Boolean}
    */
   isActiveRepositoryPinned() {
-    return this.activeRepositoryPinned;
+    return this.#selection.pinned;
   }
 
   /**
@@ -536,22 +511,7 @@ module.exports = class RepositoryRegistry {
    *   cleared instead of following the next pane-item change.
    */
   setActiveRepository(repository, { pin = false } = {}) {
-    if (this.destroyed) throw new Error("Cannot activate a repository on a destroyed registry");
-
-    if (repository == null) {
-      this.activeRepositoryPinned = false;
-      this.recomputeActiveRepository({ emitOnPinChange: true });
-      return;
-    }
-
-    const generation = ++this.activeResolutionGeneration;
-
-    const entry = this.entryByRepository.get(repository) || this.register(repository);
-    if (!entry) {
-      throw new TypeError("Cannot activate an unregistered or destroyed repository");
-    }
-    if (generation !== this.activeResolutionGeneration) return;
-    this.applyActiveRepository(entry.repository, { pinned: pin });
+    this.#selection.setRepository(repository, pin);
   }
 
   /**
@@ -576,239 +536,18 @@ module.exports = class RepositoryRegistry {
     return repository;
   }
 
-  // Items may report the repository they belong to either through a file path
-  // or, for path-less views such as terminals and diff panes, through a
-  // working directory.
-  static pathForPaneItem(item) {
-    if (typeof item?.getWorkingDirectory === "function") {
-      const workingDirectory = item.getWorkingDirectory();
-      if (workingDirectory) return workingDirectory;
-    }
-    return typeof item?.getPath === "function" ? item.getPath() : null;
-  }
-
-  updateActiveRepositoryFromPaneItem(item, { discover = true } = {}) {
-    if (this.destroyed || this.activeRepositoryPinned) return;
-
-    const itemPath = RepositoryRegistry.pathForPaneItem(item);
-    if (itemPath) {
-      // The context follows every file-backed item, even outside all known
-      // repositories, so consumers can offer initialize/clone for the focused
-      // location instead of showing an unrelated repository.
-      const generation = ++this.activeResolutionGeneration;
-      const repository = this.getForPath(itemPath);
-      this.applyActiveRepository(repository, {
-        workingDirectory: repository ? null : this.contextDirectoryFor(item, itemPath),
-        pinned: false,
-      });
-      if (!discover) return;
-      this.discoverForPath(itemPath).then(
-        (discovered) => {
-          if (
-            this.destroyed ||
-            this.activeRepositoryPinned ||
-            generation !== this.activeResolutionGeneration ||
-            RepositoryRegistry.pathForPaneItem(
-              this.workspace?.getCenter?.().getActivePaneItem?.(),
-            ) !== itemPath
-          ) {
-            this.abandonDiscoveredRepository(discovered, itemPath);
-            return;
-          }
-          this.commitDiscoveredRepository(discovered, itemPath);
-          const registered = this.register(discovered);
-          if (generation !== this.activeResolutionGeneration) return;
-          const registeredRepository =
-            registered && this.entriesById.get(registered.id) === registered
-              ? registered.repository
-              : null;
-          const resolved = this.getForPath(itemPath) || registeredRepository;
-          this.applyActiveRepository(resolved, {
-            workingDirectory: resolved ? null : this.contextDirectoryFor(item, itemPath),
-            pinned: false,
-          });
-        },
-        (error) => console.error(`Unable to resolve Git repository for ${itemPath}`, error),
-      );
-      return;
-    }
-
-    // Path-less items (settings tabs, untitled buffers) keep the current
-    // context so transient tabs never blank it out.
-    if (this.activeRepository && !this.activeRepository.isDestroyed?.()) {
-      return;
-    }
-    if (!this.activeRepository && this.activeWorkingDirectory) {
-      return;
-    }
-    const context = this.defaultActiveContext();
-    this.applyActiveRepository(context.repository, {
-      workingDirectory: context.workingDirectory,
-      pinned: false,
-    });
-  }
-
-  recomputeActiveRepository({ emitOnPinChange = false } = {}) {
-    const generation = ++this.activeResolutionGeneration;
-    const context = this.deriveActiveContext();
-    this.applyActiveRepository(context.repository, {
-      workingDirectory: context.workingDirectory,
-      pinned: false,
-      emitOnPinChange,
-    });
-    const item = this.workspace?.getCenter?.().getActivePaneItem?.();
-    const itemPath = RepositoryRegistry.pathForPaneItem(item);
-    if (itemPath) {
-      this.discoverForPath(itemPath).then(
-        (discovered) => {
-          if (
-            this.destroyed ||
-            this.activeRepositoryPinned ||
-            generation !== this.activeResolutionGeneration ||
-            RepositoryRegistry.pathForPaneItem(
-              this.workspace?.getCenter?.().getActivePaneItem?.(),
-            ) !== itemPath
-          ) {
-            this.abandonDiscoveredRepository(discovered, itemPath);
-            return;
-          }
-          this.commitDiscoveredRepository(discovered, itemPath);
-          const registered = this.register(discovered);
-          if (generation !== this.activeResolutionGeneration) return;
-          const registeredRepository =
-            registered && this.entriesById.get(registered.id) === registered
-              ? registered.repository
-              : null;
-          const repository = this.getForPath(itemPath) || registeredRepository;
-          this.applyActiveRepository(repository, {
-            workingDirectory: repository ? null : this.contextDirectoryFor(item, itemPath),
-            pinned: false,
-            emitOnPinChange,
-          });
-        },
-        (error) => console.error(`Unable to resolve Git repository for ${itemPath}`, error),
-      );
-    }
-  }
-
-  deriveActiveContext() {
-    const item = this.workspace?.getCenter?.().getActivePaneItem?.();
-    const itemPath = RepositoryRegistry.pathForPaneItem(item);
-    if (itemPath) {
-      const repository = this.getForPath(itemPath);
-      return {
-        repository,
-        workingDirectory: repository ? null : this.contextDirectoryFor(item, itemPath),
-      };
-    }
-    if (this.activeRepository && !this.activeRepository.isDestroyed?.()) {
-      return { repository: this.activeRepository, workingDirectory: null };
-    }
-    if (this.activeWorkingDirectory) {
-      // A repository may have appeared at the focused out-of-repository
-      // directory (for example after `initialize` completes).
-      const repository = this.getForPath(this.activeWorkingDirectory);
-      return { repository, workingDirectory: repository ? null : this.activeWorkingDirectory };
-    }
-    return this.defaultActiveContext();
-  }
-
-  defaultActiveContext() {
-    // Adopt a repository as the default only when the workspace center is empty
-    // (no active pane item). When any item is focused — a file, even one in a
-    // no-repo root, or a path-less tab such as the About page — the panel
-    // follows that item instead of jumping to an arbitrary discovered repo.
-    const centerItem = this.workspace?.getCenter?.().getActivePaneItem?.();
-    if (centerItem) {
-      return { repository: null, workingDirectory: null };
-    }
-
-    for (const rootPath of this.rootPaths) {
-      const repository = this.getForPath(rootPath);
-      if (repository) {
-        return { repository, workingDirectory: null };
-      }
-    }
-    const repositories = this.getRepositories();
-    if (repositories.length > 0) {
-      return { repository: repositories[0], workingDirectory: null };
-    }
-    // A window whose roots hold no repositories still gets a context, so a
-    // fresh project can offer initialize/clone for its first root.
-    if (this.rootPaths.length > 0) {
-      return { repository: null, workingDirectory: this.rootPaths[0] };
-    }
-    return { repository: null, workingDirectory: null };
-  }
-
-  contextDirectoryFor(item, itemPath) {
-    const containingRoot = this.rootPaths.find((rootPath) => pathContains(rootPath, itemPath));
-    if (containingRoot) return containingRoot;
-    // pathForPaneItem prefers getWorkingDirectory, so a truthy working
-    // directory means itemPath already names a directory.
-    if (typeof item?.getWorkingDirectory === "function" && item.getWorkingDirectory()) {
-      return itemPath;
-    }
-    return path.dirname(itemPath);
-  }
-
-  applyActiveRepository(
-    repository,
-    { workingDirectory = null, pinned, emitOnPinChange = true } = {},
-  ) {
-    const normalized = repository && !repository.isDestroyed?.() ? repository : null;
-    const nextWorkingDirectory = normalized
-      ? this.entryByRepository.get(normalized)?.workingDirectory || normalized.getWorkingDirectory()
-      : workingDirectory || null;
-    const nextPinned = normalized ? pinned : false;
-    const repositoryChanged = normalized !== this.activeRepository;
-    const workingDirectoryChanged =
-      (nextWorkingDirectory ? normalizePath(nextWorkingDirectory) : null) !==
-      (this.activeWorkingDirectory ? normalizePath(this.activeWorkingDirectory) : null);
-    const pinChanged = nextPinned !== this.activeRepositoryPinned;
-    if (!repositoryChanged && !workingDirectoryChanged && !(pinChanged && emitOnPinChange)) {
-      this.activeRepositoryPinned = nextPinned;
-      return;
-    }
-
-    // Only a pinned manual selection keeps its repository alive; an
-    // automatically selected repository follows the normal ownership
-    // lifecycle and falls back through removeEntry when it goes away.
-    // Acquire the new pin before releasing the old one so a pin-state-only
-    // change can never prune the repository in between.
-    const nextPin = normalized && nextPinned ? this.retain(normalized, "active-repository") : null;
-    if (this.activeRepositoryPin) this.activeRepositoryPin.dispose();
-    this.activeRepositoryPin = nextPin;
-    this.activeRepository = normalized;
-    this.activeWorkingDirectory = nextWorkingDirectory;
-    this.activeRepositoryPinned = nextPinned;
-    this.emitter.emit(
-      "did-change-active-repository",
-      Object.freeze({
-        repository: normalized,
-        workingDirectory: nextWorkingDirectory,
-        pinned: nextPinned,
-      }),
-    );
-  }
-
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
     this.repositoryDiscoveryChanges.clear();
     this.scanGeneration++;
     this.fileChangeGeneration++;
-    this.activeResolutionGeneration++;
     const serviceSubscription = this.serviceSubscription;
-    const activeRepositoryPin = this.activeRepositoryPin;
     const owners = [...this.bufferOwners.values()];
     const entries = [...this.entriesById.values()];
     this.serviceSubscription = null;
     this.workspace = null;
-    this.activeRepository = null;
-    this.activeWorkingDirectory = null;
-    this.activeRepositoryPinned = false;
-    this.activeRepositoryPin = null;
+    const activeRepositoryPin = this.#selection.reset();
     this.bufferOwners.clear();
     this.entriesById.clear();
     this.routingDirectoryOwners.clear();
@@ -823,7 +562,7 @@ module.exports = class RepositoryRegistry {
         () => this.subscriptions.dispose(),
         () => serviceSubscription?.dispose(),
         () => this.projectSubscriptions.dispose(),
-        () => this.workspaceSubscriptions.dispose(),
+        () => this.#selection.disposeWorkspaceSubscriptions(),
         () => activeRepositoryPin?.dispose(),
         ...owners.map((owner) => () => owner.subscriptions.dispose()),
         ...entries.flatMap((entry) => [
@@ -2033,23 +1772,7 @@ module.exports = class RepositoryRegistry {
       });
     }
 
-    // Recompute the active context only to adopt a repository that arrived with
-    // the roots, or to invalidate a no-repository context whose directory was
-    // removed. Do NOT eagerly default to a no-repository first root here: at
-    // startup, repositories are still being discovered asynchronously, and
-    // defaulting now flashes an empty "initialize here" context before the real
-    // repository is adopted. A genuinely repository-less window still gets its
-    // no-repository context from deriveActiveContext when an item is focused.
-    const activeDirInvalidated =
-      this.activeWorkingDirectory &&
-      rootsRemoved.some((rootPath) => pathContains(rootPath, this.activeWorkingDirectory));
-    if (
-      !this.activeRepositoryPinned &&
-      !this.activeRepository &&
-      (added.length > 0 || activeDirInvalidated)
-    ) {
-      this.recomputeActiveRepository();
-    }
+    this.#selection.projectRootsChanged(rootsRemoved, added.length > 0);
 
     if (scan) {
       const generation = this.scanGeneration;
@@ -2944,7 +2667,10 @@ module.exports = class RepositoryRegistry {
     const rootAliases = this.rootPaths.flatMap((rootPath) => pathAliases(rootPath));
     for (const entry of this.entriesById.values()) {
       if (entry.missing || entry.repository.isDestroyed?.()) continue;
-      if (entry.repository !== this.activeRepository && this.watcherCovers(entry, rootAliases)) {
+      if (
+        entry.repository !== this.#selection.repository &&
+        this.watcherCovers(entry, rootAliases)
+      ) {
         continue;
       }
       entry.repository.scheduleStatusSnapshotRefresh?.();
@@ -3715,14 +3441,7 @@ module.exports = class RepositoryRegistry {
     }
     for (const displaced of displacedEntries) this.prune(displaced);
 
-    // A window without an active repository adopts the first one that appears.
-    if (!this.activeRepository) {
-      queueMicrotask(() => {
-        if (!this.destroyed && !this.activeRepository) {
-          this.recomputeActiveRepository();
-        }
-      });
-    }
+    this.#selection.repositoryRegistered();
 
     return entry;
   }
@@ -3864,38 +3583,7 @@ module.exports = class RepositoryRegistry {
         this.gitDirectoryOwners.delete(directory);
       }
     }
-    const wasActive = entry.repository === this.activeRepository;
-    const activePin = wasActive ? this.activeRepositoryPin : null;
-    if (wasActive) {
-      this.activeRepositoryPin = null;
-      this.activeRepository = null;
-      this.activeWorkingDirectory = null;
-      this.activeRepositoryPinned = false;
-    }
-    const activeCleanup = wasActive
-      ? [
-          () => activePin?.dispose(),
-          () => {
-            if (
-              !this.destroyed &&
-              !this.activeRepository &&
-              !this.activeWorkingDirectory &&
-              !this.activeRepositoryPinned
-            ) {
-              this.emitter.emit(
-                "did-change-active-repository",
-                Object.freeze({ repository: null, workingDirectory: null, pinned: false }),
-              );
-            }
-          },
-          () =>
-            queueMicrotask(() => {
-              if (!this.destroyed && !this.activeRepository) {
-                this.recomputeActiveRepository({ emitOnPinChange: true });
-              }
-            }),
-        ]
-      : [];
+    const activeCleanup = this.#selection.repositoryRemoved(entry.repository);
     completeCleanup(
       [
         () => entry.destroySubscription.dispose(),
@@ -3968,13 +3656,7 @@ module.exports = class RepositoryRegistry {
       if (bufferPath && affected(bufferPath)) owner.update?.({ discover: false });
     }
 
-    if (!this.activeRepositoryPinned) {
-      const item = this.workspace?.getCenter?.().getActivePaneItem?.();
-      const itemPath = RepositoryRegistry.pathForPaneItem(item);
-      if (itemPath && affected(itemPath)) {
-        this.updateActiveRepositoryFromPaneItem(item, { discover: false });
-      }
-    }
+    this.#selection.routingChanged(affected);
   }
 };
 

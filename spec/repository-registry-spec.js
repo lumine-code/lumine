@@ -3175,6 +3175,38 @@ describe("RepositoryRegistry", () => {
       expect(registry.getActiveRepository()).toBe(repoA);
     });
 
+    it("releases a pin and emits the change when the focused item keeps the same repository", () => {
+      registry.attachWorkspace(workspace);
+      workspace.setActiveItem(itemFor(path.join(workdirA, "file.txt")));
+      registry.setActiveRepository(repoA, { pin: true });
+      const events = [];
+      registry.onDidChangeActiveRepository((event) => events.push(event));
+
+      registry.setActiveRepository(null);
+
+      expect(registry.getActiveRepository()).toBe(repoA);
+      expect(events).toEqual([{ repository: repoA, workingDirectory: workdirA, pinned: false }]);
+      registry.setProjectRoots([]);
+      expect(repoA.isDestroyed()).toBe(true);
+    });
+
+    it("does not reselect a repository pruned when its active pin is released", async () => {
+      registry.attachWorkspace(workspace);
+      workspace.setActiveItem({});
+      const repository = new FakeRepository(temp.mkdirSync("active-repository-pin-only"));
+      registry.setActiveRepository(repository, { pin: true });
+      const events = [];
+      registry.onDidChangeActiveRepository((event) => events.push(event));
+
+      registry.setActiveRepository(null);
+      await flushMicrotasks();
+
+      expect(repository.isDestroyed()).toBe(true);
+      expect(registry.getRepositories()).not.toContain(repository);
+      expect(registry.getActiveRepository()).toBeNull();
+      expect(events).toEqual([{ repository: null, workingDirectory: null, pinned: false }]);
+    });
+
     it("allows an unpinned manual selection to be superseded by the next item change", () => {
       registry.attachWorkspace(workspace);
 
