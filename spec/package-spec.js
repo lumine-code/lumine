@@ -137,11 +137,11 @@ describe("Package", function () {
 
   describe("when the package contains incompatible native modules", function () {
     beforeEach(function () {
-      lumine.packages.devMode = false;
+      lumine.packages.inventory.devMode = false;
       mockLocalStorage();
     });
 
-    afterEach(() => (lumine.packages.devMode = true));
+    afterEach(() => (lumine.packages.inventory.devMode = true));
 
     it("reports incompatible bindings when explicitly inspected", function () {
       const packagePath = lumine.project
@@ -270,11 +270,11 @@ describe("Package", function () {
 
   describe("::rebuild()", function () {
     beforeEach(function () {
-      lumine.packages.devMode = false;
+      lumine.packages.inventory.devMode = false;
       mockLocalStorage();
     });
 
-    afterEach(() => (lumine.packages.devMode = true));
+    afterEach(() => (lumine.packages.inventory.devMode = true));
 
     it("returns a promise resolving to the results of `apm rebuild`", async () => {
       const packagePath = lumine.project
@@ -338,11 +338,11 @@ describe("Package", function () {
         .resolve("packages/package-with-native-and-plain-dependencies");
 
     beforeEach(function () {
-      lumine.packages.devMode = false;
+      lumine.packages.inventory.devMode = false;
       mockLocalStorage();
     });
 
-    afterEach(() => (lumine.packages.devMode = true));
+    afterEach(() => (lumine.packages.inventory.devMode = true));
 
     it("reports only the dependencies that actually ship native code", function () {
       const packagePath = resolveFixture();
@@ -379,11 +379,11 @@ describe("Package", function () {
         .resolve("packages/package-with-native-and-plain-dependencies");
 
     beforeEach(function () {
-      lumine.packages.devMode = false;
+      lumine.packages.inventory.devMode = false;
       mockLocalStorage();
     });
 
-    afterEach(() => (lumine.packages.devMode = true));
+    afterEach(() => (lumine.packages.inventory.devMode = true));
 
     it("does not walk the dependency tree again for a later package instance", function () {
       const packagePath = resolveFixture();

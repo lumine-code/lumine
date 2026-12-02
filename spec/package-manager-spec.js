@@ -226,10 +226,9 @@ describe("PackageManager", () => {
         path.join(configDirPath, "packages-dev"),
         path.join(configDirPath, "packages"),
       ]);
-      expect(packageManger.packageDirPaths.map((p) => packageManger.getPackageDirTier(p))).toEqual([
-        "dev",
-        "installed",
-      ]);
+      expect(
+        packageManger.packageDirPaths.map((p) => packageManger.inventory.getPackageDirTier(p)),
+      ).toEqual(["dev", "installed"]);
     });
   });
 
@@ -248,7 +247,7 @@ describe("PackageManager", () => {
     });
 
     it("reuses its package index for lookups made while packages load", async () => {
-      const scan = spyOn(lumine.packages, "scanAvailablePackages").and.callThrough();
+      const scan = spyOn(lumine.packages.inventory, "scanAvailablePackages").and.callThrough();
       lumine.packages.loadAvailablePackage.and.callFake(() => {
         expect(lumine.packages.getAvailablePackage("status-bar")).toBeDefined();
         expect(lumine.packages.getAvailablePackage("definitely-not-a-package")).toBeUndefined();
@@ -258,7 +257,7 @@ describe("PackageManager", () => {
 
       expect(scan.calls.count()).toBe(1);
       await Promise.resolve();
-      expect(lumine.packages.availablePackageIndex).toBeNull();
+      expect(lumine.packages.inventory.availablePackageIndex).toBeNull();
     });
   });
 
@@ -2449,7 +2448,7 @@ describe("PackageManager", () => {
       };
       try {
         expect(lumine.packages.resolvePackagePath(relative)).toBe(directory);
-        expect(lumine.packages.describePackagePath(relative).path).toBe(directory);
+        expect(lumine.packages.inventory.describePackagePath(relative).path).toBe(directory);
         const pack = await lumine.packages.activatePackage(relative);
         expect(pack.path).toBe(directory);
         expect(pack.mainModule.value).toBe(42);
@@ -2487,7 +2486,7 @@ describe("PackageManager", () => {
       const loserPath = writePackage("zzz-copy", { name: "duplicated-package" });
       const disabledName = "package-identity-disabled";
       writePackage(disabledName, { name: disabledName });
-      const readRoot = spyOn(lumine.packages, "readPackageRootEntries").and.callThrough();
+      const readRoot = spyOn(lumine.packages.inventory, "readPackageRootEntries").and.callThrough();
 
       const winners = lumine.packages
         .getAvailablePackages()
@@ -2515,7 +2514,7 @@ describe("PackageManager", () => {
     it("shares discovery during a lookup batch and only invalidates the edited manifest", () => {
       const edited = writePackage("package-identity-edited", { version: "1.0.0" });
       writePackage("package-identity-stable", { version: "1.0.0" });
-      const scan = spyOn(lumine.packages, "scanAvailablePackages").and.callThrough();
+      const scan = spyOn(lumine.packages.inventory, "scanAvailablePackages").and.callThrough();
       const index = lumine.packages.getAvailablePackageIndex();
       const stable = lumine.packages.getAvailablePackage("package-identity-stable");
       expect(lumine.packages.getAvailablePackages()).toContain(stable);

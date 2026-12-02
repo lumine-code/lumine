@@ -36,11 +36,11 @@ describe("baked build metadata", () => {
     const PackageManager = loadWithManifest("package-manager", manifest);
     const manager = new PackageManager({ config: lumine.config, storage: {} });
     expect(manager.packagesCache).toEqual(metadata.packages);
-    expect(Array.from(manager.getBundledPackageNames())).toEqual(["fixture-package"]);
-    manager.packagesCache = {};
+    expect(Array.from(manager.inventory.getBundledPackageNames())).toEqual(["fixture-package"]);
+    manager.inventory.packagesCache = {};
     await manager.reset();
     expect(manager.packagesCache).toEqual(metadata.packages);
-    expect(Array.from(manager.getBundledPackageNames())).toEqual(["fixture-package"]);
+    expect(Array.from(manager.inventory.getBundledPackageNames())).toEqual(["fixture-package"]);
     manager.emitter.dispose();
   });
 
