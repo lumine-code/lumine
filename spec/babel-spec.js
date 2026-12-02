@@ -43,9 +43,8 @@ describe("Babel transpiler support", function () {
   it("invalidates cached output when the TypeScript transformer updates without Babel core", function () {
     const babelModulePath = require.resolve("../src/babel");
     const originalBabelModule = require.cache[babelModulePath];
-    const presetRequire = nodeModule.createRequire(require.resolve("@babel/preset-typescript"));
     const transformerManifestPath = fs.realpathSync.native(
-      presetRequire.resolve("@babel/plugin-transform-typescript/package.json"),
+      require.resolve("@babel/plugin-transform-typescript/package.json"),
     );
     const coreManifestPath = require.resolve("@babel/core/package.json");
     const readFileSync = fs.readFileSync;

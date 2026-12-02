@@ -1,5 +1,5 @@
 const typescript = [
-  "@babel/preset-typescript",
+  "@babel/plugin-transform-typescript",
   { onlyRemoveTypeImports: false, jsxPragma: "etch.dom", jsxPragmaFrag: "etch.Fragment" },
 ];
 
@@ -23,7 +23,7 @@ const plugins = [
         },
       },
       post(file) {
-        // The TS preset marks a file as ESM when its last type-only import is
+        // The TypeScript transform marks a file as ESM when its last type-only import is
         // removed. An explicit CommonJS export must remain CommonJS instead.
         if (!this.commonJSExport) return;
         file.path.traverse({
@@ -86,12 +86,12 @@ module.exports = {
   assumptions: { setPublicClassFields: true, privateFieldsAsProperties: true },
   overrides: [
     {
-      // Plain TypeScript allows angle-bracket assertions; JSX would parse them
-      // as unfinished tags. Keep JSX enabled for .tsx, .jsx and pragma JS.
-      test: /\.ts$/,
-      presets: [typescript],
+      test: /\.tsx?$/,
+      plugins: [typescript],
     },
     {
+      // Plain TypeScript allows angle-bracket assertions; JSX would parse them
+      // as unfinished tags. Keep JSX enabled for .tsx, .jsx and pragma JS.
       exclude: /\.ts$/,
       presets: [
         // Classic JSX supports etch and per-file factory overrides.
@@ -100,7 +100,6 @@ module.exports = {
           { runtime: "classic", pragma: "etch.dom", pragmaFrag: "etch.Fragment" },
         ],
         "@babel/preset-flow",
-        typescript,
       ],
     },
   ],
