@@ -144,15 +144,21 @@ describe("layout resizing with focused embedded content", () => {
         const nextY = y - (location === "bottom" ? 60 : 0);
         await mouse("mouseMove", x, y);
         await mouse("mouseDown", x, y, true);
-        await settle();
+        await window.waitForFrames(isLayoutDragActive, {
+          description: "native dock resize to start",
+        });
         expect(isLayoutDragActive()).toBe(true);
         expect(getComputedStyle(frame).pointerEvents).toBe("none");
         await mouse("mouseMove", nextX, nextY, true);
-        await settle();
+        await window.waitForFrames(() => dock.state.size > 150, {
+          description: "native dock resize to change its size",
+        });
         expect(dock.state.size).toBeGreaterThan(150);
         expectFrameFocus(opaque);
         await mouse("mouseUp", nextX, nextY);
-        await settle();
+        await window.waitForFrames(() => !isLayoutDragActive(), {
+          description: "native dock resize to end",
+        });
         expect(isLayoutDragActive()).toBe(false);
         expect(getComputedStyle(frame).pointerEvents).toBe("auto");
         expectFrameFocus(opaque);
