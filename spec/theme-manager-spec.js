@@ -497,6 +497,74 @@ describe("lumine.themes", () => {
 
         expect(styleElementRemovedHandler).toHaveBeenCalled();
       });
+
+      it("retires the previous stylesheet when the resolved path changes", async () => {
+        await lumine.themes.loadUserStylesheet();
+        const replacementPath = path.join(path.dirname(userStylesheetPath), "other.css");
+        fs.writeFileSync(replacementPath, "body { border-style: dashed; }");
+        lumine.styles.getUserStyleSheetPath.and.returnValue(replacementPath);
+
+        await lumine.themes.loadUserStylesheet();
+
+        const styles = lumine.styles.styleElementsBySourcePath;
+        expect(styles[userStylesheetPath]).toBeUndefined();
+        expect(styles[replacementPath].textContent).toContain("dashed");
+      });
+
+      it("reloads an edit received while a theme switch applies an older stylesheet", async () => {
+        jasmine.useRealClock();
+        let notifyChange;
+        spyOn(lumine.fileWatchClient, "watchFile").and.callFake(() => ({
+          ready: Promise.resolve(),
+          closed: Promise.resolve(),
+          onDidChange(callback) {
+            notifyChange = callback;
+          },
+          onDidInvalidate() {},
+          onDidError() {},
+          dispose() {},
+        }));
+        await lumine.themes.loadUserStylesheet();
+        spyOn(lumine.themes, "applyWithCrossFade").and.callFake(async (apply) => {
+          fs.writeFileSync(userStylesheetPath, "body { border-style: dashed; }");
+          notifyChange();
+          apply();
+        });
+
+        await lumine.themes.switchThemes();
+
+        await waitForCondition(() => getComputedStyle(document.body).borderStyle === "dashed");
+      });
+    });
+
+    it("ignores a pending stylesheet load after its watch has stopped", async () => {
+      await lumine.themes.unwatchUserStylesheet();
+      const started = Promise.withResolvers();
+      const ready = Promise.withResolvers();
+      const dispose = jasmine.createSpy("dispose stylesheet watch");
+      const addError = spyOn(lumine.notifications, "addError").and.callThrough();
+      const read = spyOn(lumine.themes, "loadStylesheet").and.callThrough();
+      spyOn(lumine.fileWatchClient, "watchFile").and.callFake(() => {
+        started.resolve();
+        return {
+          ready: ready.promise,
+          closed: Promise.resolve(),
+          onDidChange() {},
+          onDidInvalidate() {},
+          onDidError() {},
+          dispose,
+        };
+      });
+
+      const loading = lumine.themes.loadUserStylesheet();
+      await started.promise;
+      await lumine.themes.unwatchUserStylesheet();
+      ready.reject(Object.assign(new Error("Stylesheet watch stopped"), { code: "ABORT_ERR" }));
+      await loading;
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalledWith(userStylesheetPath);
+      expect(addError).not.toHaveBeenCalled();
     });
 
     describe("when there is an error reading the stylesheet", () => {

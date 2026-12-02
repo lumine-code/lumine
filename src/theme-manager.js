@@ -1,12 +1,9 @@
 const path = require("path");
-const _ = require("@lumine-code/underscore-plus");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 const { THEME_VARIABLES } = require("./theme-variables");
-
-// Keeping a reference to the entire object so that it can be mocked more
-// easily in the specs.
 const { watchFile } = require("./file-watch");
+const UserStylesheet = require("./user-stylesheet");
 
 // The core stylesheets, in loading order (relative to static/). Plain CSS —
 // all theming flows through the custom-property contract at runtime, so the
@@ -94,6 +91,8 @@ function buildAccentStylesheet(accentColor) {
  * An instance of this class is always available as the `lumine.themes` global.
  */
 module.exports = class ThemeManager {
+  #userStylesheet;
+
   constructor({
     packageManager,
     config,
@@ -118,9 +117,14 @@ module.exports = class ThemeManager {
     this.themePacks = new Set();
     this.packageManager.registerPackageActivator(this, ["theme"]);
 
-    this.reloadStylesheet = _.debounce(() => {
-      this.loadUserStylesheet();
-    }, 20);
+    this.#userStylesheet = new UserStylesheet({
+      styleManager,
+      notificationManager,
+      watchFile: (filePath) =>
+        this.fileWatchClient ? this.fileWatchClient.watchFile(filePath) : watchFile(filePath),
+      loadStylesheet: (filePath) => this.loadStylesheet(filePath),
+      reload: () => this.loadUserStylesheet(),
+    });
   }
 
   initialize({ resourcePath, configDirPath, safeMode }) {
@@ -537,96 +541,12 @@ module.exports = class ThemeManager {
     }
   }
 
-  async unwatchUserStylesheet() {
-    this.stylesheetWatchGeneration = (this.stylesheetWatchGeneration || 0) + 1;
-    const previous = this.userStylesheetSubscription;
-    this.userStylesheetSubscription = null;
-    previous?.dispose();
-    await previous?.closed;
+  unwatchUserStylesheet() {
+    return this.#userStylesheet.unwatch();
   }
 
-  removeUserStylesheet() {
-    this.userStyleSheetDisposable?.dispose();
-    this.userStyleSheetDisposable = null;
-  }
-
-  async loadUserStylesheet() {
-    await this.watchUserStylesheet();
-    this.applyUserStylesheet(this.readUserStylesheet());
-  }
-
-  async watchUserStylesheet() {
-    const closing = this.unwatchUserStylesheet();
-    const generation = this.stylesheetWatchGeneration;
-    await closing;
-    if (generation !== this.stylesheetWatchGeneration) return;
-
-    const userStylesheetPath = this.styleManager.getUserStyleSheetPath();
-    if (!userStylesheetPath) return;
-
-    try {
-      const handle = this.fileWatchClient
-        ? this.fileWatchClient.watchFile(userStylesheetPath)
-        : watchFile(userStylesheetPath);
-      this.userStylesheetSubscription = handle;
-      handle.onDidChange(() => this.reloadStylesheet());
-      handle.onDidInvalidate(() => this.reloadStylesheet());
-      handle.onDidError((error) => {
-        if (error.code !== "ABORT_ERR")
-          this.notificationManager.addError("Unable to watch user stylesheet", {
-            detail: error.message,
-            dismissable: true,
-          });
-      });
-      await handle.ready;
-    } catch (error) {
-      let description = "Make sure you have permission to read the file.";
-      if (process.platform === "linux") {
-        description +=
-          " On Linux the per-user inotify watch limit is often too low. See the [troubleshooting guide](https://lumine-code.github.io/docs.html#troubleshooting/common-issues).";
-      }
-      this.notificationManager.addError("Unable to watch the user stylesheet", {
-        detail: `Path: ${userStylesheetPath}\n${error.message}`,
-        description,
-        dismissable: true,
-      });
-    }
-  }
-
-  readUserStylesheet() {
-    const sourcePath = this.styleManager.getUserStyleSheetPath();
-    if (!fs.isFileSync(sourcePath)) {
-      return { sourcePath, exists: false, contents: null };
-    }
-
-    try {
-      return { sourcePath, exists: true, contents: this.loadStylesheet(sourcePath) };
-    } catch (error) {
-      // Unreadable — say so and keep the previous styles applied, rather than
-      // leaving the window silently stuck on them.
-      this.notificationManager.addError("Unable to load the user stylesheet", {
-        detail: `Path: ${sourcePath}\n${error.message}`,
-        dismissable: true,
-      });
-      return { sourcePath, exists: true, contents: null };
-    }
-  }
-
-  applyUserStylesheet({ sourcePath, exists, contents }) {
-    if (!exists) {
-      this.removeUserStylesheet();
-      return;
-    }
-    if (contents == null) return;
-
-    // `addStyleSheet` updates the existing style element in place when the
-    // source path matches, so the user styles never leave the DOM. Drop the
-    // old disposable without disposing it — disposing would remove the
-    // reused element.
-    this.userStyleSheetDisposable = this.styleManager.addStyleSheet(contents, {
-      sourcePath,
-      priority: 2,
-    });
+  loadUserStylesheet() {
+    return this.#userStylesheet.load();
   }
 
   loadBaseStylesheets() {
@@ -811,7 +731,7 @@ module.exports = class ThemeManager {
   destroy() {
     this.stopObservingThemeChanges();
     void this.unwatchUserStylesheet();
-    this.removeUserStylesheet();
+    this.#userStylesheet.remove();
     this.emitter.dispose();
     this.workspace = null;
   }
@@ -858,7 +778,7 @@ module.exports = class ThemeManager {
 
     // The user stylesheet and the active packages' style sheets are read now
     // too, so the whole window can restyle in a single frame.
-    const userStylesheet = this.readUserStylesheet();
+    const userStylesheet = this.#userStylesheet.read();
 
     const activePackages = this.packageManager
       .getActivePackages()
@@ -878,7 +798,7 @@ module.exports = class ThemeManager {
       for (const pack of oldThemes) pack.deactivateStylesheets();
       for (const pack of newThemes) pack.activateStylesheets();
       this.addActiveThemeClasses(newThemes);
-      this.applyUserStylesheet(userStylesheet);
+      this.#userStylesheet.apply(userStylesheet);
       for (const pack of activePackages) {
         pack.deactivateStylesheets();
         pack.activateStylesheets();
@@ -906,7 +826,7 @@ module.exports = class ThemeManager {
     this.packageManager.reorderActivePackages(newThemes.map((pack) => pack.name));
 
     if (generation !== (this.themeOperationGeneration || 0)) return;
-    await this.watchUserStylesheet();
+    await this.#userStylesheet.watch();
     if (generation !== (this.themeOperationGeneration || 0)) return;
     this.initialLoadComplete = true;
     this.emitter.emit("did-change-active-themes");
@@ -976,7 +896,7 @@ module.exports = class ThemeManager {
     this.stopObservingThemeChanges();
     this.removeActiveThemeClasses();
     this.unwatchUserStylesheet();
-    this.removeUserStylesheet();
+    this.#userStylesheet.remove();
     const results = this.getActiveThemes().map((pack) =>
       this.packageManager.deactivatePackage(pack.name),
     );
