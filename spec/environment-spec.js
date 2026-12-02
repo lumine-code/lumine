@@ -1210,6 +1210,59 @@ describe("Environment", () => {
       });
     }
 
+    for (const fails of [false, true]) {
+      it(`waits for package retirement before committing close${fails ? " and keeps the window open on failure" : ""}`, async () => {
+        const environment = new Environment({ applicationDelegate: lumine.applicationDelegate });
+        environment.initialize({
+          window: { requestIdleCallback() {}, addEventListener() {}, removeEventListener() {} },
+          document: document.implementation.createHTMLDocument(),
+        });
+        let enter, finish, refuse;
+        const entered = new Promise((resolve) => (enter = resolve));
+        const retirement = new Promise((resolve, reject) => {
+          finish = resolve;
+          refuse = reject;
+        });
+        const save = spyOn(environment, "saveState").and.resolveTo();
+        spyOn(environment.workspace, "confirmClose").and.resolveTo(true);
+        spyOn(environment.packages, "getActivePackages").and.returnValue([
+          {
+            mainModule: {
+              prepareToUnloadWindow(signal) {
+                enter(signal);
+                return retirement;
+              },
+            },
+          },
+        ]);
+        spyOn(environment.packages, "deactivatePackages").and.resolveTo();
+        const commit = spyOn(environment.applicationDelegate, "commitWindowUnload").and.resolveTo();
+        const report = spyOn(environment.notifications, "addError");
+        const log = spyOn(console, "error");
+        const closing = environment.prepareToUnloadEditorWindow({ id: "close", reason: "close" });
+        try {
+          const signal = await entered;
+          expect(save).toHaveBeenCalledTimes(1);
+          expect(commit).not.toHaveBeenCalled();
+          expect(environment.unloading).toBe(false);
+          if (fails) refuse(new Error("Compiler still writing"));
+          else finish();
+
+          expect(await closing).toBe(!fails);
+          expect(signal.aborted).toBe(fails);
+          expect(commit).toHaveBeenCalledTimes(fails ? 0 : 1);
+          expect(save).toHaveBeenCalledTimes(fails ? 1 : 2);
+          expect(report).toHaveBeenCalledTimes(fails ? 1 : 0);
+          expect(log).toHaveBeenCalledTimes(fails ? 1 : 0);
+          expect(environment.workspace.windowLifecycleChanging).toBe(!fails);
+        } finally {
+          finish();
+          await closing;
+          environment.destroy();
+        }
+      });
+    }
+
     it("waits for the saved session's main-process acknowledgement before teardown", async () => {
       const environment = new Environment({ applicationDelegate: lumine.applicationDelegate });
       environment.initialize({

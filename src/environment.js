@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const path = require("path");
 const util = require("util");
+const { setTimeout: delay } = require("node:timers/promises");
 
 const _ = require("@lumine-code/underscore-plus");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
@@ -80,6 +81,7 @@ const stat = util.promisify(fs.stat);
 // file, asking a language server to leave — should be allowed to finish; the
 // bound exists so that one which never finishes cannot hold the window open.
 const UNLOAD_DEACTIVATION_TIMEOUT_MS = 2000;
+const UNLOAD_PREPARATION_TIMEOUT_MS = 8000;
 
 let nextId = 0;
 
@@ -1404,7 +1406,34 @@ class Environment {
     throw new Error("Packages changed while the workspace snapshot was being prepared.");
   }
 
+  async #preparePackagesToUnloadWindow(signal) {
+    const packages = this.packages
+      .getActivePackages()
+      .filter((pack) => typeof pack.mainModule?.prepareToUnloadWindow === "function");
+    if (packages.length === 0) return true;
+    const deadline = new AbortController();
+    try {
+      await Promise.race([
+        Promise.all(packages.map(async (pack) => pack.mainModule.prepareToUnloadWindow(signal))),
+        delay(UNLOAD_PREPARATION_TIMEOUT_MS, undefined, { signal: deadline.signal }).then(() => {
+          throw new Error("Timed out waiting for background operations to stop.");
+        }),
+      ]);
+      return true;
+    } catch (error) {
+      console.error(error);
+      this.notifications.addError("Unable to finish background operations before closing", {
+        detail: error?.message ?? String(error),
+        dismissable: true,
+      });
+      return false;
+    } finally {
+      deadline.abort();
+    }
+  }
+
   async prepareToUnloadEditorWindow({ id }) {
+    const preparation = new AbortController();
     const save = async () => {
       try {
         await this.saveState({ isUnloading: true });
@@ -1430,6 +1459,9 @@ class Environment {
         }));
 
       if (closing) {
+        // Let opt-in packages drain external writers while close can still be
+        // declined. After commit, the native window may force teardown.
+        if (!(await this.#preparePackagesToUnloadWindow(preparation.signal))) return false;
         // Confirmation can save or rename documents. Preserve that final state
         // before deactivation can release their shared recovery payloads.
         if (!(await save())) return false;
@@ -1479,7 +1511,10 @@ class Environment {
       } else if (this.workspace) this.workspace.windowLifecycleChanging = false;
       return closing;
     } finally {
-      if (!this.unloading && this.workspace) this.workspace.windowLifecycleChanging = false;
+      if (!this.unloading) {
+        preparation.abort();
+        if (this.workspace) this.workspace.windowLifecycleChanging = false;
+      }
     }
   }
 
