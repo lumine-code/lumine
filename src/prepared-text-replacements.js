@@ -1,5 +1,98 @@
 const DefaultHistoryProvider = require("./default-history-provider");
+const Range = require("./range");
 const plans = new WeakMap();
+
+async function preparePlan(buffer, regex, replacement, options) {
+  buffer.assertCanEdit();
+  const { buildReplacement } = require("./document-search");
+  const revision = buffer.getTextRevision();
+  const snapshot = buffer.getTextSnapshot();
+  const ranges = (options.ranges ?? [buffer.getRange()])
+    .map((range) => buffer.clipRange(Range.fromObject(range)))
+    .sort((a, b) => a.start.compare(b.start));
+  const merged = [];
+  for (const range of ranges) {
+    const last = merged.at(-1);
+    if (last && last.end.compare(range.start) >= 0) merged[merged.length - 1] = last.union(range);
+    else merged.push(range);
+  }
+  const sessions = merged.map((range) =>
+    buffer.createSearch(regex, { range, signal: options.signal }),
+  );
+  const ReplacementMarkerPlan = require("./replacement-marker-plan");
+  const markerPlan = options.onlyMatch
+    ? null
+    : new ReplacementMarkerPlan(buffer, snapshot, { allowCustomTrackers: true });
+  const result = await buildReplacement(snapshot, sessions, replacement, {
+    ...options,
+    onReplacement: (start, end, length, boundaries) =>
+      markerPlan?.splice(start, end, length, boundaries),
+  });
+  for (const session of sessions) session.check();
+  if (revision !== buffer.getTextRevision())
+    throw Object.assign(new Error("The document changed during replacement"), {
+      code: "ERR_STALE_EDIT",
+    });
+  buffer.assertCanEdit();
+  markerPlan?.verify();
+  const range = options.onlyMatch
+    ? new Range(
+        snapshot.positionAt(options.onlyMatch.start),
+        snapshot.positionAt(options.onlyMatch.end),
+      )
+    : buffer.getRange();
+  const inserted = options.onlyMatch
+    ? result.snapshot.subtext(
+        options.onlyMatch.start,
+        result.snapshot.length - (snapshot.length - options.onlyMatch.end),
+      )
+    : result.snapshot;
+  if (
+    options.onlyMatch &&
+    inserted.length > require("node:buffer").constants.MAX_STRING_LENGTH &&
+    Object.values(buffer.markerLayers).some((layer) => layer.trackRanges && layer.getMarkerCount())
+  )
+    throw Object.assign(
+      new Error(
+        "This replacement is too large for a custom range tracker. Use a smaller replacement.",
+      ),
+      { code: "ERR_REPLACE_RANGE_TRACKER" },
+    );
+  const check = () => {
+    for (const session of sessions) session.check();
+    if (options.isCurrent?.() === false)
+      throw Object.assign(new Error("Replacement owner changed"), { code: "ERR_STALE_EDIT" });
+  };
+  let intermediate;
+  if (markerPlan?.requiresIntermediateEdits && result.changedCount) {
+    // Custom trackers must read the actual intermediate live text. Prepare
+    // every storage state before a synchronous, possibly multi-buffer commit.
+    intermediate = await buffer.buffer.preparePublication(
+      require("./text-change-map-edits")(result.coordinateMap),
+      { check },
+    );
+    try {
+      check();
+      markerPlan.verify();
+    } catch (error) {
+      intermediate.dispose();
+      throw error;
+    }
+  }
+  return createPlan({
+    buffer,
+    before: snapshot,
+    snapshot: result.snapshot,
+    count: result.count,
+    changedCount: result.changedCount,
+    range,
+    inserted,
+    coordinateMap: result.coordinateMap,
+    markerPlan,
+    intermediate,
+    check,
+  });
+}
 
 function createPlan(data) {
   const plan = Object.freeze({
@@ -283,4 +376,4 @@ function commitPlans(prepared, options = {}) {
     );
   return count;
 }
-module.exports = { createPlan, commitPlans };
+module.exports = { preparePlan, createPlan, commitPlans };
