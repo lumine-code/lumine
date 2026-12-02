@@ -1,11 +1,8 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const Client = require("./syntax-worker-client");
-const { environment, configuration } = require("./syntax-worker-environment");
-const { watchFile } = require("./file-watch");
+const SyntaxWorkerConnection = require("./syntax-worker-connection");
 const { canInlineIndentation, canPrepareInputIndentation } = require("./syntax-worker-protocol");
 const insertedSource = (change) => change.newTextSource ?? change.inserted ?? change.newText;
-
-const yieldTask = () => new Promise((resolve) => setImmediate(resolve));
 
 // Readiness belongs to the shared service/document. Cancel only this waiter,
 // and observe late failures even after its caller has stopped waiting.
@@ -26,17 +23,18 @@ function waitForReadiness(promise, signal) {
 }
 
 class SyntaxWorkerService {
+  #connection;
+
   constructor(grammars, { clientFactory = () => new Client() } = {}) {
     this.grammars = grammars;
     this.clientFactory = clientFactory;
     this.sessions = new Map();
-    this.watches = new Map();
     this.nextSession = 0;
-    this.environmentVersion = 0;
     this.syntaxEpoch = 0;
-    this.environmentReady = Promise.resolve();
-    this.environmentDirty = true;
-    this.configurationDirty = false;
+    this.#connection = new SyntaxWorkerConnection(this, () => {
+      this.syntaxEpoch++;
+      this.#notifyPending();
+    });
     this.subscriptions = new CompositeDisposable(
       grammars.onDidAddGrammar(() => this.invalidateEnvironment()),
       grammars.onDidUpdateGrammar(() => this.invalidateEnvironment()),
@@ -58,20 +56,15 @@ class SyntaxWorkerService {
       );
   }
 
+  get environmentDirty() {
+    return this.#connection.environmentDirty;
+  }
+
   connect() {
     if (this.closed) throw new Error("Syntax worker service is closed");
     if (this.terminalError) throw this.terminalError;
     clearTimeout(this.idleTimer);
-    if (!this.client) {
-      this.client = this.clientFactory();
-      this.eventSubscription = this.client.onDidReceiveEvent((event) => this.receive(event));
-      const client = this.client;
-      this.closeSubscription = client.onDidClose((error) => this.recover(client, error));
-      this.environmentDirty = true;
-      this.environmentReady = Promise.resolve();
-      this.syncing = null;
-    }
-    return this.client;
+    return this.#connection.connect();
   }
 
   focusBuffer(buffer) {
@@ -95,8 +88,8 @@ class SyntaxWorkerService {
 
   invalidateEnvironment() {
     this.syntaxEpoch++;
-    this.environmentDirty = true;
-    for (const session of this.sessions.values()) session.listener({ event: "pending" });
+    this.#connection.invalidateEnvironment();
+    this.#notifyPending();
     this.synchronizeEnvironment();
   }
 
@@ -150,53 +143,17 @@ class SyntaxWorkerService {
 
   invalidateConfiguration() {
     this.syntaxEpoch++;
-    this.configurationDirty = true;
-    for (const session of this.sessions.values()) session.listener({ event: "pending" });
+    this.#connection.invalidateConfiguration();
+    this.#notifyPending();
     this.synchronizeEnvironment();
   }
 
+  #notifyPending() {
+    for (const session of this.sessions.values()) session.listener({ event: "pending" });
+  }
+
   ensureEnvironment() {
-    const client = this.connect();
-    if (!this.syncing) {
-      this.syncing = client;
-      this.environmentReady = this.environmentReady
-        .catch(() => {})
-        .then(async () => {
-          try {
-            while (
-              (this.environmentDirty || this.configurationDirty) &&
-              !this.closed &&
-              this.client === client
-            ) {
-              await yieldTask();
-              // A crash or shutdown can replace this owner during the yield.
-              // Its task must not consume the replacement's dirty flags.
-              if (this.closed || this.client !== client) break;
-              const reload = this.environmentDirty;
-              this.environmentDirty = false;
-              this.configurationDirty = false;
-              const version = ++this.environmentVersion;
-              if (reload) {
-                const data = environment(this.grammars, version, {
-                  devMode: globalThis.lumine?.window?.isDevMode() ?? false,
-                  specMode: globalThis.lumine?.window?.isSpecMode() ?? false,
-                });
-                await client.request("environment", data);
-              } else
-                await client.request("configure", {
-                  version,
-                  configuration: configuration(this.grammars.config),
-                });
-            }
-          } catch (error) {
-            if (this.client === client) this.environmentDirty = true;
-            throw error;
-          } finally {
-            if (this.syncing === client) this.syncing = null;
-          }
-        });
-    }
-    return this.environmentReady;
+    return this.#connection.ensureEnvironment(this.connect());
   }
 
   receive(event) {
@@ -247,32 +204,9 @@ class SyntaxWorkerService {
         queryType: event.queryType,
       });
     } else if (event.event === "watch") {
-      const handle = this.grammars.fileWatchClient?.watchFile(event.file) ?? watchFile(event.file);
-      const client = this.client;
-      const send = (message) => {
-        if (this.client !== client) return;
-        if (message.operation === "watch-event") {
-          this.syntaxEpoch++;
-          for (const session of this.sessions.values()) session.listener({ event: "pending" });
-        }
-        client.send({ type: "control", watch: event.id, ...message });
-      };
-      const subscriptions = new CompositeDisposable(
-        handle,
-        handle.onDidChange((events) => send({ operation: "watch-event", kind: "change", events })),
-        handle.onDidInvalidate((events) =>
-          send({ operation: "watch-event", kind: "invalidate", events }),
-        ),
-        handle.onDidError((error) => send({ operation: "watch-error", message: error.message })),
-      );
-      this.watches.set(event.id, subscriptions);
-      handle.ready.then(
-        () => send({ operation: "watch-ready" }),
-        (error) => send({ operation: "watch-error", message: error.message }),
-      );
+      this.#connection.watch(event);
     } else if (event.event === "unwatch") {
-      this.watches.get(event.id)?.dispose();
-      this.watches.delete(event.id);
+      this.#connection.unwatch(event.id);
     } else if (event.event === "notification") {
       const notifications = globalThis.lumine?.notifications;
       if (event.level === "error") notifications?.addError(event.message, event.options);
@@ -843,15 +777,7 @@ class SyntaxWorkerService {
     clearTimeout(this.idleTimer);
     clearTimeout(this.recycleTimer);
     this.recycleTimer = null;
-    this.eventSubscription?.dispose();
-    this.eventSubscription = null;
-    this.closeSubscription?.dispose();
-    this.closeSubscription = null;
-    this.client?.close();
-    this.client = null;
-    for (const watch of this.watches.values()) watch.dispose();
-    this.watches.clear();
-    this.environmentDirty = true;
+    this.#connection.disconnect();
   }
 
   dispose() {

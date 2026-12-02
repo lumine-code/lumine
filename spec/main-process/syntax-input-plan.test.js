@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+const { Disposable } = require("@lumine-code/event-kit");
 const Client = require("../../src/syntax-worker-client");
 const Endpoint = require("../../src/syntax-worker-endpoint");
 const Host = require("../../src/syntax-worker-host");
@@ -86,15 +86,11 @@ async function setup(text = "class Record:") {
         if (copy.type === "result" || copy.type === "error") replies.get(copy.id)?.resolve(copy);
       },
     });
-    service = Object.assign(Object.create(Service.prototype), {
-      nextSession: 1,
-      syntaxEpoch: 0,
-      client,
-      sessions: new Map(),
-      watches: new Map(),
-      subscriptions: new CompositeDisposable(),
-      ensureEnvironment: () => Promise.resolve(),
-    });
+    service = new Service(host.grammars, { clientFactory: () => client });
+    service.nextSession = data.session;
+    // The test already initialized the environment on the in-process host.
+    service.ensureEnvironment = () => Promise.resolve();
+    service.connect();
     const session = {
       id: 1,
       buffer,
