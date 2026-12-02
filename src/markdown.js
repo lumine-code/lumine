@@ -23,8 +23,8 @@ const mdComponents = {
 };
 
 function addGitHubHeadingLinks(markdown) {
-  const GithubSlugger = require("github-slugger");
-  const slugger = new GithubSlugger();
+  const sluggerModule = require("github-slugger");
+  const slugger = new (sluggerModule.default ?? sluggerModule)();
   let Token;
   markdown.core.ruler.push("github_heading_links", (state) => {
     Token = state.Token;
