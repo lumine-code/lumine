@@ -499,6 +499,31 @@ ${JSON.stringify(manifest, null, 2)}
     expect(fs.existsSync(keep)).toBe(true);
   });
 
+  it("sweeps staging directories without reading installed manifests", async () => {
+    const stage = path.join(root, ".lumine-stage-abc123");
+    const installed = path.join(root, "sample-package");
+    fs.mkdirSync(stage);
+    fs.mkdirSync(installed);
+    writeSourceFiles(installed);
+    spyOn(CSON, "readFileSync").and.callThrough();
+
+    expect(await PackageInstallationService.sweep(root)).toEqual([stage]);
+    expect(CSON.readFileSync).not.toHaveBeenCalled();
+    expect(fs.existsSync(installed)).toBe(true);
+  });
+
+  it("sweeps an identified backup when its package is installed under another name", async () => {
+    const backup = path.join(root, ".lumine-backup-sample-package-1-2");
+    const installed = path.join(root, "local-directory-name");
+    fs.mkdirSync(backup);
+    fs.mkdirSync(installed);
+    writeSourceFiles(backup);
+    writeSourceFiles(installed);
+
+    expect(await PackageInstallationService.sweep(root)).toEqual([backup]);
+    expect(fs.existsSync(installed)).toBe(true);
+  });
+
   it("preserves an interrupted backup when no installed copy can replace it", async () => {
     const backup = path.join(root, ".lumine-backup-orphaned-package-1-2");
     fs.mkdirSync(backup);

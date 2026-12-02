@@ -368,6 +368,7 @@ module.exports = class PackageManager {
     const name = manifest.name || dirname;
     // Everything downstream reads the identity off the metadata as well.
     manifest.metadata.name = name;
+    const packageManager = this;
     return {
       name,
       dirname,
@@ -375,7 +376,11 @@ module.exports = class PackageManager {
       tier: options.tier != null ? options.tier : this.getPackageDirTier(path.dirname(packagePath)),
       isBundled,
       metadata: manifest.metadata,
-      packageRootEntries: this.readPackageRootEntries(packagePath, isBundled),
+      // Selecting a winner only needs its manifest. Delay the directory read
+      // until the package's resources are needed.
+      get packageRootEntries() {
+        return packageManager.readPackageRootEntries(packagePath, isBundled);
+      },
       nameSource: manifest.name ? "manifest" : "dirname",
       error: manifest.error,
     };

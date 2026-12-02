@@ -1644,15 +1644,6 @@ class Config {
     });
   }
 
-  isSubKeyPath(keyPath, subKeyPath) {
-    if (keyPath == null || subKeyPath == null) {
-      return false;
-    }
-    const pathSubTokens = splitKeyPath(subKeyPath);
-    const pathTokens = splitKeyPath(keyPath).slice(0, pathSubTokens.length);
-    return _.isEqual(pathTokens, pathSubTokens);
-  }
-
   setRawDefault(keyPath, value) {
     setValueAtKeyPath(this.defaultSettings, keyPath, value);
     return this.emitChangeEvent({
@@ -1854,6 +1845,7 @@ class Config {
 
     const changes = this.pendingChangeRecords;
     this.pendingChangeRecords = [];
+    let changePathParts;
     const event = Object.freeze({
       changes: Object.freeze(changes.map((record) => Object.freeze(Object.assign({}, record)))),
       affectsConfiguration: (keyPath, options = {}) => {
@@ -1861,20 +1853,26 @@ class Config {
           throw new TypeError("Configuration change checks read with 'scope', not 'scopeSelector'");
         }
         if (options.scope != null) ScopeDescriptor.fromObject(options.scope);
-        return changes.some((record) => {
-          if (
-            record.keyPath != null &&
-            keyPath != null &&
-            !this.isSubKeyPath(record.keyPath, keyPath) &&
-            !this.isSubKeyPath(keyPath, record.keyPath)
-          ) {
-            return false;
+        if (keyPath == null) return true;
+
+        // Both base and scoped changes can affect the requested scope.
+        // Consumers read their own effective value for complex selectors.
+        changePathParts ??= [];
+        let queryParts;
+        for (let index = 0; index < changes.length; index++) {
+          const changePath = changes[index].keyPath;
+          if (changePath == null) return true;
+          queryParts ??= splitKeyPath(keyPath);
+          const parts = (changePathParts[index] ??= splitKeyPath(changePath));
+          // Either path can be an ancestor of the other.
+          const length = Math.min(queryParts.length, parts.length);
+          let common = 0;
+          while (common < length && queryParts[common] === parts[common]) {
+            common++;
           }
-          // A base change can affect every scope. Scoped changes conservatively
-          // invalidate every observer of the key; consumers then read their
-          // own effective value and avoid false negatives for complex selectors.
-          return true;
-        });
+          if (common === length) return true;
+        }
+        return false;
       },
     });
 

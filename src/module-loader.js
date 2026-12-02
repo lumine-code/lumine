@@ -35,6 +35,7 @@ let nextGeneration = 1;
 let compiler = null;
 let hooks = null;
 let resourcePath = path.dirname(__dirname);
+let apiURL = pathToFileURL(path.join(resourcePath, "exports", ".lumine-api.mjs")).href;
 let apiSource = null;
 let parser = null;
 
@@ -299,7 +300,7 @@ function resolve(specifier, context, nextResolve) {
   // ESM facade while require('lumine') keeps returning the original object.
   if (specifier === "lumine" && !context.conditions.includes("require")) {
     return {
-      url: pathToFileURL(path.join(resourcePath, "exports", ".lumine-api.mjs")).href,
+      url: apiURL,
       format: "module",
       shortCircuit: true,
     };
@@ -332,7 +333,6 @@ function resolve(specifier, context, nextResolve) {
 }
 
 function load(url, context, nextLoad) {
-  const apiURL = pathToFileURL(path.join(resourcePath, "exports", ".lumine-api.mjs")).href;
   if (url === apiURL) {
     if (apiSource == null) {
       const apiPath = path.join(resourcePath, "exports", "lumine.js");
@@ -601,6 +601,7 @@ exports.install = function (compileSource, nodeRequire = require) {
 
 exports.setResourcePath = function (directory) {
   resourcePath = directory;
+  apiURL = pathToFileURL(path.join(resourcePath, "exports", ".lumine-api.mjs")).href;
   apiSource = null;
 };
 
@@ -626,14 +627,23 @@ exports.registerPackage = function (directory) {
   const root = path.resolve(directory);
   if (packages.has(root)) return;
   const roots = new Set([root]);
+  let realRoot;
   try {
-    roots.add(fs.realpathSync(root));
+    realRoot = fs.realpathSync(root);
+    roots.add(realRoot);
   } catch {
     /* The package may have been removed. */
   }
-  const existing = [...packages.values()].find((entry) =>
-    [...roots].some((candidate) => entry.roots.has(candidate)),
-  );
+  const rootOwner = packageRoots.get(root);
+  const realRootOwner = packageRoots.get(realRoot);
+  let existing = rootOwner ?? realRootOwner;
+  if (rootOwner && realRootOwner && rootOwner !== realRootOwner) {
+    // A retargeted junction can join two preexisting aliases. Keep selecting
+    // the first registered owner in that case.
+    existing = [...packages.values()].find((entry) =>
+      [...roots].some((candidate) => entry.roots.has(candidate)),
+    );
+  }
   if (existing) {
     for (const candidate of roots) {
       existing.roots.add(candidate);

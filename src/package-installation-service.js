@@ -26,6 +26,24 @@ function resolveManifestPath(directory) {
   return null;
 }
 
+function readInstalledPackageNames(packagesDirectory, entries) {
+  const names = new Set();
+  for (const entry of entries) {
+    if (entry.name.startsWith(".lumine-") || (!entry.isDirectory() && !entry.isSymbolicLink())) {
+      continue;
+    }
+    const manifestPath = resolveManifestPath(path.join(packagesDirectory, entry.name));
+    if (!manifestPath) continue;
+    try {
+      const metadata = CSON.readFileSync(manifestPath) || {};
+      names.add(metadata.name || entry.name);
+    } catch {
+      // An unreadable installed copy cannot prove that deleting its backup is safe.
+    }
+  }
+  return names;
+}
+
 class PackageInstallationService {
   constructor({
     packagesDirectory,
@@ -378,23 +396,8 @@ class PackageInstallationService {
       return [];
     }
 
-    const availablePackageNames = new Set();
-    for (const entry of entries) {
-      if (entry.name.startsWith(".lumine-") || (!entry.isDirectory() && !entry.isSymbolicLink())) {
-        continue;
-      }
-      const directory = path.join(packagesDirectory, entry.name);
-      const manifestPath = resolveManifestPath(directory);
-      if (!manifestPath) continue;
-      try {
-        const metadata = CSON.readFileSync(manifestPath) || {};
-        availablePackageNames.add(metadata.name || entry.name);
-      } catch {
-        // An unreadable installed copy cannot prove that deleting its backup is
-        // safe, but a marked rollback backup is still retained below.
-      }
-    }
-
+    // Installed manifests are needed only to verify an identified backup.
+    let availablePackageNames;
     const swept = [];
     for (const entry of entries) {
       if (!/^\.lumine-(stage|backup)-/.test(entry.name)) continue;
@@ -403,12 +406,16 @@ class PackageInstallationService {
         if (fs.existsSync(path.join(target, ".lumine-rollback-failed"))) continue;
         const manifestPath = resolveManifestPath(target);
         if (manifestPath) {
+          let metadata;
           try {
-            const metadata = CSON.readFileSync(manifestPath) || {};
-            if (metadata.name && !availablePackageNames.has(metadata.name)) continue;
+            metadata = CSON.readFileSync(manifestPath);
           } catch {
             // Without a readable receipt there is no package identity to match;
             // fall back to the ordinary stale-backup sweep.
+          }
+          if (metadata?.name) {
+            availablePackageNames ??= readInstalledPackageNames(packagesDirectory, entries);
+            if (!availablePackageNames.has(metadata.name)) continue;
           }
         }
       }

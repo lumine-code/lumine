@@ -18,6 +18,12 @@ const {
   markLifecycleErrorReported,
   throwLifecycleErrors,
 } = require("./package-lifecycle-errors");
+
+const MAIN_MODULE_EXTENSIONS = ["", ...CompileCache.supportedExtensions];
+const DEFAULT_MAIN_MODULE_NAMES = new Set(
+  MAIN_MODULE_EXTENSIONS.map((extension) => `index${extension}`.toUpperCase()),
+);
+
 // Lists a directory, carrying each entry's type with it. The native-module walk
 // below asks "what is in here, and which of those are directories" for every
 // module in every package's dependency tree, and answers it here in one syscall
@@ -1222,13 +1228,21 @@ module.exports = class Package {
         this.mainModulePath = null;
       }
     } else {
-      const mainModulePath = this.metadata.main
-        ? path.join(this.path, this.metadata.main)
-        : path.join(this.path, "index");
-      this.mainModulePath = fs.resolveExtension(mainModulePath, [
-        "",
-        ...CompileCache.supportedExtensions,
-      ]);
+      const { main } = this.metadata;
+      // Use the inventory only to rule out the implicit entry point. Let the
+      // filesystem resolve casing, extension precedence and symlinks.
+      if (
+        main ||
+        !(this.packageRootEntries instanceof Set) ||
+        this.packageRootEntries
+          .values()
+          .some((entry) => DEFAULT_MAIN_MODULE_NAMES.has(entry.toUpperCase()))
+      ) {
+        this.mainModulePath = fs.resolveExtension(
+          path.join(this.path, main || "index"),
+          MAIN_MODULE_EXTENSIONS,
+        );
+      }
     }
     return this.mainModulePath;
   }

@@ -102,6 +102,27 @@ describe("Package", function () {
   });
 
   describe("a package root index", function () {
+    it("skips resolving the implicit entrypoint when the root lists no index", function () {
+      const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");
+      const pack = buildPackage(packagePath);
+      pack.packageRootEntries = new Set(["README.md", "package.json"]);
+      const resolve = spyOn(fs, "resolveExtension").and.callThrough();
+
+      expect(pack.getMainModulePath()).toBeUndefined();
+      expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it("leaves entrypoint resolution to the filesystem for a possible index or unknown root", function () {
+      const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");
+      const expected = fs.realpathSync(path.join(packagePath, "index.js"));
+      const indexed = buildPackage(packagePath);
+      indexed.packageRootEntries = new Set(["INDEX.JS"]);
+      const unknown = buildPackage(packagePath);
+
+      expect(indexed.getMainModulePath()).toBe(expected);
+      expect(unknown.getMainModulePath()).toBe(expected);
+    });
+
     it("skips asynchronous probes for resource directories known to be absent", async function () {
       const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");
       const pack = buildPackage(packagePath);

@@ -482,6 +482,13 @@ describe("Config", () => {
       ]);
       expect(events[0].affectsConfiguration("fileTypes.source\\.python")).toBe(true);
       expect(events[0].affectsConfiguration("fileTypes.source.python")).toBe(false);
+      expect(events[0].affectsConfiguration("fileTypes")).toBe(true);
+      expect(events[0].affectsConfiguration("fileTypes.source\\.python.extra")).toBe(true);
+      expect(events[0].affectsConfiguration("fileTypes.source\\.python3")).toBe(false);
+      expect(events[0].affectsConfiguration("fileTypes", { scope: [".python"] })).toBe(true);
+      expect(() => events[0].affectsConfiguration("fileTypes", { scope: ".python" })).toThrowError(
+        TypeError,
+      );
     });
 
     it("preserves tie precedence when another value in a surviving selector changes", () => {

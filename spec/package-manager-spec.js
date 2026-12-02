@@ -2485,6 +2485,9 @@ describe("PackageManager", () => {
     it("loads only the first directory providing a name, and reports the rest", async () => {
       const winnerPath = writePackage("aaa-copy", { name: "duplicated-package" });
       const loserPath = writePackage("zzz-copy", { name: "duplicated-package" });
+      const disabledName = "package-identity-disabled";
+      writePackage(disabledName, { name: disabledName });
+      const readRoot = spyOn(lumine.packages, "readPackageRootEntries").and.callThrough();
 
       const winners = lumine.packages
         .getAvailablePackages()
@@ -2497,8 +2500,15 @@ describe("PackageManager", () => {
       expect(everyCopy.map((pack) => pack.path)).toEqual([winnerPath, loserPath]);
       expect(everyCopy.map((pack) => pack.isWinner)).toEqual([true, false]);
       expect(everyCopy[1].shadowedBy.path).toBe(winnerPath);
+      expect(readRoot).not.toHaveBeenCalled();
+
+      const disabled = lumine.packages.getAvailablePackage(disabledName);
+      expect(lumine.packages.loadAvailablePackage(disabled, new Set([disabledName]))).toBeNull();
+      expect(readRoot).not.toHaveBeenCalled();
 
       expect(lumine.packages.loadPackage("duplicated-package").path).toBe(winnerPath);
+      expect(readRoot.calls.allArgs()).toEqual([[winnerPath, false]]);
+      expect(everyCopy[1].packageRootEntries).toEqual(new Set(["package.json"]));
       await lumine.packages.unloadPackage("duplicated-package");
     });
 
