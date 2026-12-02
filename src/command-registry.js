@@ -2,6 +2,7 @@
 
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const { calculateSpecificity, validateSelector } = require("./css-selectors");
+const { keyBindingsForTarget } = require("./key-binding-helpers");
 const _ = require("@lumine-code/underscore-plus");
 
 let SequenceCount = 0;
@@ -431,9 +432,10 @@ module.exports = class CommandRegistry {
    * @public
    * @status experimental
    *
-   * Return the display metadata and effective keybindings for one command at a
+   * Return the display metadata and primary keybindings for one command at a
    * target. This is the shared presentation used by command pickers and modal
-   * action lists.
+   * action lists. Keybindings follow static keymap precedence, as in menus and
+   * tooltips; a handler may still decline a binding at runtime and fall through.
    *
    * @param {String} commandName - Command to describe.
    * @param {Object} options
@@ -446,18 +448,9 @@ module.exports = class CommandRegistry {
     const descriptor = this.findCommands({ target }).find(({ name }) => name === commandName);
     if (!descriptor) return null;
 
-    const seen = new Set();
-    const keystrokes = [];
-    if (this.keymapManager) {
-      for (const binding of this.keymapManager.findKeyBindings({
-        command: commandName,
-        target: bindingTarget,
-      })) {
-        if (seen.has(binding.keystrokes)) continue;
-        seen.add(binding.keystrokes);
-        keystrokes.push(binding.keystrokes);
-      }
-    }
+    const keystrokes = keyBindingsForTarget(this.keymapManager, bindingTarget)
+      .filter((binding) => binding.command === commandName)
+      .map((binding) => binding.keystrokes);
     return Object.freeze({
       ...presentationMetadata(descriptor),
       ...this.getCommandState(commandName, { target, detail }),
@@ -472,7 +465,8 @@ module.exports = class CommandRegistry {
    *
    * Return presentation metadata for every effective command at a target.
    * Metadata and keybindings are each scanned once; availability uses the
-   * indexed registrations of each command. Disabled commands remain visible.
+   * indexed registrations of each command. Keybindings follow static keymap
+   * precedence. Disabled commands remain visible.
    *
    * @param {Object} options
    * @param {Element} [options.target] - Element from which commands would be dispatched.
@@ -481,19 +475,10 @@ module.exports = class CommandRegistry {
    */
   getCommandPresentations({ target, bindingTarget = target }) {
     const keystrokesByCommand = new Map();
-    if (this.keymapManager) {
-      for (const binding of this.keymapManager.findKeyBindings({
-        target: bindingTarget,
-      })) {
-        let state = keystrokesByCommand.get(binding.command);
-        if (!state) {
-          state = { seen: new Set(), keystrokes: [] };
-          keystrokesByCommand.set(binding.command, state);
-        }
-        if (state.seen.has(binding.keystrokes)) continue;
-        state.seen.add(binding.keystrokes);
-        state.keystrokes.push(binding.keystrokes);
-      }
+    for (const binding of keyBindingsForTarget(this.keymapManager, bindingTarget)) {
+      const keystrokes = keystrokesByCommand.get(binding.command) ?? [];
+      keystrokes.push(binding.keystrokes);
+      keystrokesByCommand.set(binding.command, keystrokes);
     }
 
     const seenCommands = new Set();
@@ -501,9 +486,7 @@ module.exports = class CommandRegistry {
     for (const descriptor of this.findCommands({ target })) {
       if (seenCommands.has(descriptor.name)) continue;
       seenCommands.add(descriptor.name);
-      const keystrokes = Object.freeze([
-        ...(keystrokesByCommand.get(descriptor.name)?.keystrokes ?? []),
-      ]);
+      const keystrokes = Object.freeze(keystrokesByCommand.get(descriptor.name) ?? []);
       presentations.push(
         Object.freeze({
           ...presentationMetadata(descriptor),

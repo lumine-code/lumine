@@ -1,10 +1,12 @@
 const CommandRegistry = require("../src/command-registry");
+const KeymapManager = require("../src/keymap-manager");
 const _ = require("@lumine-code/underscore-plus");
 
 describe("CommandRegistry", () => {
-  let registry, parent, child, grandchild;
+  let registry, parent, child, grandchild, keymapManager;
 
   beforeEach(() => {
+    keymapManager = null;
     parent = document.createElement("div");
     child = document.createElement("div");
     grandchild = document.createElement("div");
@@ -19,7 +21,10 @@ describe("CommandRegistry", () => {
     registry.attach(parent);
   });
 
-  afterEach(() => registry.destroy());
+  afterEach(() => {
+    registry.destroy();
+    keymapManager?.destroy();
+  });
 
   it("dispatches in another document without reaching the owning window's listeners", async () => {
     const frame = document.createElement("iframe");
@@ -548,15 +553,12 @@ describe("CommandRegistry", () => {
 
   describe("::getCommandPresentation(commandName, {target})", () => {
     it("combines command metadata with deduplicated effective keybindings", () => {
-      const keymapManager = {
-        findKeyBindings: jasmine
-          .createSpy("findKeyBindings")
-          .and.returnValue([
-            { keystrokes: "ctrl-x" },
-            { keystrokes: "ctrl-x" },
-            { keystrokes: "alt-x" },
-          ]),
-      };
+      keymapManager = new KeymapManager();
+      keymapManager.add("presentation", {
+        ".child": { "ctrl-x": "namespace:command", "alt-x": "namespace:command" },
+        ".parent": { "ctrl-x": "namespace:command" },
+      });
+      spyOn(keymapManager, "findKeyBindings").and.callThrough();
       registry.destroy();
       registry = new CommandRegistry({ keymapManager });
       registry.attach(parent);
@@ -576,14 +578,11 @@ describe("CommandRegistry", () => {
         displayName: "A Command",
         description: "Does one thing.",
         enabled: true,
-        keystrokes: ["ctrl-x", "alt-x"],
+        keystrokes: ["alt-x", "ctrl-x"],
       });
       expect(Object.isFrozen(presentation)).toBe(true);
       expect(Object.isFrozen(presentation.keystrokes)).toBe(true);
-      expect(keymapManager.findKeyBindings).toHaveBeenCalledWith({
-        command: "namespace:command",
-        target: child,
-      });
+      expect(keymapManager.findKeyBindings).toHaveBeenCalledOnceWith({ target: child });
       expect(
         registry.getCommandPresentation("namespace:missing", { target: grandchild }),
       ).toBeNull();
@@ -592,13 +591,12 @@ describe("CommandRegistry", () => {
 
   describe("::getCommandPresentations({target})", () => {
     it("scans commands and keybindings once for a complete frozen catalogue", () => {
-      const keymapManager = {
-        findKeyBindings: jasmine.createSpy("findKeyBindings").and.returnValue([
-          { command: "namespace:first", keystrokes: "ctrl-x" },
-          { command: "namespace:first", keystrokes: "ctrl-x" },
-          { command: "namespace:second", keystrokes: "alt-y" },
-        ]),
-      };
+      keymapManager = new KeymapManager();
+      keymapManager.add("presentation", {
+        ".child": { "ctrl-x": "namespace:first", "alt-y": "namespace:second" },
+        ".parent": { "ctrl-x": "namespace:first" },
+      });
+      spyOn(keymapManager, "findKeyBindings").and.callThrough();
       registry.destroy();
       registry = new CommandRegistry({ keymapManager });
       registry.attach(parent);
@@ -622,6 +620,72 @@ describe("CommandRegistry", () => {
       expect(Object.isFrozen(presentations)).toBe(true);
       expect(presentations.every(Object.isFrozen)).toBe(true);
       expect(presentations.every(({ keystrokes }) => Object.isFrozen(keystrokes))).toBe(true);
+    });
+  });
+
+  describe("keybinding precedence in command presentations", () => {
+    beforeEach(() => {
+      keymapManager = new KeymapManager();
+      registry.destroy();
+      registry = new CommandRegistry({ keymapManager });
+      registry.attach(parent);
+      registry.add(grandchild, "namespace:local", () => {});
+      registry.add(parent, "namespace:global", () => {});
+      keymapManager.add("default", {
+        ".parent": { f11: "namespace:global", "ctrl-alt-f11": "namespace:global" },
+      });
+    });
+
+    function presentation(name, bindingTarget = grandchild) {
+      const single = registry.getCommandPresentation(name, { target: grandchild, bindingTarget });
+      const batch = registry
+        .getCommandPresentations({ target: grandchild, bindingTarget })
+        .find((command) => command.name === name);
+      expect(batch).toEqual(single);
+      return single;
+    }
+
+    it("removes a shadowed F11 without disabling the command or its other shortcut", async () => {
+      const handler = jasmine.createSpy("global command");
+      registry.add(parent, "namespace:global", handler);
+      const override = keymapManager.add(
+        "user",
+        { ".grandchild": { f11: "namespace:local" } },
+        100,
+      );
+
+      expect(presentation("namespace:local").keystrokes).toEqual(["f11"]);
+      expect(presentation("namespace:global").keystrokes).toEqual(["ctrl-alt-f11"]);
+      expect(presentation("namespace:global").enabled).toBe(true);
+      await registry.dispatch(grandchild, "namespace:global");
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      override.dispose();
+      expect(presentation("namespace:global").keystrokes).toEqual(["ctrl-alt-f11", "f11"]);
+    });
+
+    it("resolves shortcuts at the binding target independently of the command target", () => {
+      keymapManager.add("user", { ".grandchild": { f11: "namespace:local" } }, 100);
+
+      expect(presentation("namespace:local", child).keystrokes).toEqual([]);
+      expect(presentation("namespace:global", child).keystrokes).toEqual(["ctrl-alt-f11", "f11"]);
+      expect(presentation("namespace:local", child).enabled).toBe(true);
+      expect(presentation("namespace:global", null).keystrokes).toEqual([]);
+    });
+
+    it("shows primary bindings while preserving a handler's runtime fallback", () => {
+      registry.add(grandchild, "namespace:local", (event) => event.abortKeyBinding());
+      const fallback = jasmine.createSpy("fallback");
+      registry.add(parent, "namespace:global", fallback);
+      keymapManager.add("user", { ".grandchild": { f11: "namespace:local" } }, 100);
+
+      expect(presentation("namespace:local").keystrokes).toEqual(["f11"]);
+      expect(presentation("namespace:global").keystrokes).toEqual(["ctrl-alt-f11"]);
+      expect(fallback).not.toHaveBeenCalled();
+      expect(keymapManager.dispatchKeystroke("f11", grandchild, { preventDefault() {} })).toBe(
+        true,
+      );
+      expect(fallback).toHaveBeenCalledTimes(1);
     });
   });
 

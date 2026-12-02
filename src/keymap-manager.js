@@ -430,12 +430,14 @@ module.exports = KeymapManager = (function () {
      * @public
      * @status public
      *
-     * Get the key bindings for a given command and optional target.
+     * Get registered key bindings matching a command and optional target.
+     * Results include overridden bindings and keymap directives; matching a
+     * selector does not mean that binding wins its keystroke.
      *
      * @param {Object} [params] - An `Object` whose keys constrain the binding search:
      * @param {String} [params.keystrokes] - A `String` representing one or more keystrokes, such as 'ctrl-x ctrl-s'
      * @param {String} [params.command] - A `String` representing the name of a command, such as 'editor:backspace'
-     * @param {Element} [params.target] - An optional DOM element constraining the search. If this parameter is supplied, the call will only return bindings that can be invoked by a KeyboardEvent originating from the target element.
+     * @param {Element} [params.target] - An optional DOM element constraining the search to selectors matching that element or its ancestors, in keymap precedence order.
      * @returns {Array<KeyBinding>} of key bindings.
      */
     findKeyBindings(params) {
