@@ -36,37 +36,38 @@ module.exports = class Pane {
   }
 
   static deserialize(state, { deserializers, applicationDelegate, config, notifications, views }) {
-    const { activeItemIndex } = state;
-    const activeItemURI = state.activeItemURI || state.activeItemUri;
-
     const items = [];
-    let activeItem;
-    for (const [index, itemState] of state.items.entries()) {
+    const restoredIndices = new Map();
+    for (const [savedIndex, itemState] of state.items.entries()) {
       const item = deserializers.deserialize(itemState);
-      if (item) items.push(item);
-      if (index === activeItemIndex) activeItem = item;
+      if (!item) continue;
+      restoredIndices.set(savedIndex, items.length);
+      items.push(item);
     }
-    state.items = items;
 
-    state.activeItem = activeItem;
-    if (!state.activeItem && activeItemURI) {
-      state.activeItem = state.items.find(
+    const activeItemURI = state.activeItemURI || state.activeItemUri;
+    let activeItem = items[restoredIndices.get(state.activeItemIndex)];
+    if (!activeItem && activeItemURI) {
+      activeItem = items.find(
         (item) => typeof item.getURI === "function" && item.getURI() === activeItemURI,
       );
     }
 
-    return new Pane(
-      Object.assign(
-        {
-          deserializerManager: deserializers,
-          notificationManager: notifications,
-          viewRegistry: views,
-          config,
-          applicationDelegate,
-        },
-        state,
-      ),
-    );
+    const savedStack = Array.isArray(state.itemStackIndices) ? state.itemStackIndices : [];
+    const itemStackIndices = savedStack
+      .map((index) => restoredIndices.get(index))
+      .filter((index) => index !== undefined);
+    return new Pane({
+      deserializerManager: deserializers,
+      notificationManager: notifications,
+      viewRegistry: views,
+      config,
+      applicationDelegate,
+      ...state,
+      items,
+      activeItem,
+      itemStackIndices,
+    });
   }
 
   constructor(params = {}) {

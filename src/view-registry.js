@@ -32,6 +32,7 @@ const AnyConstructor = Symbol("any-constructor");
  */
 module.exports = class ViewRegistry {
   #participantGeneration = null;
+  #pendingPaintWork = new Set();
 
   constructor(lumineEnvironment) {
     this.animationFrameRequest = null;
@@ -412,21 +413,36 @@ module.exports = class ViewRegistry {
    * @public
    * @status extended
    *
-   * Defer work until the renderer has had an opportunity to paint the current
-   * document. Use this after mounting a lightweight loading view. While every
-   * presentation is hidden, the background document scheduler runs the callback.
+   * Defer work until the shared presentation scheduler has had a frame
+   * opportunity. Use this after mounting a lightweight loading view. The
+   * background scheduler still advances when every presentation is hidden.
    * @param {Function} callback - Work to run after the paint opportunity.
    * @returns {Disposable} Cancels the callback before it begins.
    * @category Views
    */
   afterNextPaint(callback) {
-    const pending = new CompositeDisposable();
+    const pending = new CompositeDisposable(
+      new Disposable(() => this.#pendingPaintWork.delete(pending)),
+    );
+    this.#pendingPaintWork.add(pending);
     pending.add(
       this.updateDocument(() => {
         // The current document cycle drains new writes before it returns.
         // Enqueue the second cycle once the current one finishes.
         queueMicrotask(() => {
-          if (!pending.disposed) pending.add(this.updateDocument(callback));
+          if (pending.disposed) return;
+          pending.add(
+            this.updateDocument(() => {
+              // Renderer setup can be expensive or throw. Let the document
+              // cycle finish its writes and reads before starting that work.
+              const timeout = scheduleBackgroundUpdate(() => {
+                if (pending.disposed) return;
+                pending.dispose();
+                callback();
+              }, 0);
+              pending.add(new Disposable(() => cancelBackgroundUpdate(timeout)));
+            }),
+          );
         });
       }),
     );
@@ -454,6 +470,7 @@ module.exports = class ViewRegistry {
   clearDocumentRequests() {
     this.documentReaders = [];
     this.documentWriters = [];
+    for (const pending of this.#pendingPaintWork) pending.dispose();
     this.nextUpdatePromise = null;
     this.resolveNextUpdatePromise = null;
     if (this.animationFrameRequest != null) {

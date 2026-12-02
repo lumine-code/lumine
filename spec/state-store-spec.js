@@ -72,22 +72,6 @@ describe("StateStore", () => {
       expect(await store.count()).toBe(0);
     });
 
-    it("loads previously saved entries into an in-memory lookup", async () => {
-      const locationStore = createStore(`${databaseName}-locations`, version);
-      const configDirPath = lumine.getConfigDirPath();
-      locationStore.initialize({ configDirPath });
-      await locationStore.save("lumine://first-panel", "left");
-      await locationStore.save("lumine://second-panel", "bottom");
-      locationStore.close();
-
-      expect(new Map(locationStore.loadEntriesSync())).toEqual(
-        new Map([
-          ["lumine://first-panel", "left"],
-          ["lumine://second-panel", "bottom"],
-        ]),
-      );
-    });
-
     it("returns a database instance via dbPromise", async () => {
       const store = createStore(databaseName, version);
       store.initialize({ configDirPath: lumine.getConfigDirPath() });

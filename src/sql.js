@@ -150,22 +150,6 @@ module.exports = class SQLStateStore {
     }
   }
 
-  loadEntriesSync() {
-    if (!this.db) return [];
-    const release = this.textSnapshots.retainRead();
-    try {
-      return this.db
-        .prepare(`SELECT key, value FROM ${this.tableName}`)
-        .all()
-        .map(({ key, value }) => [
-          key,
-          this.textSnapshots.restoreSync(JSON.parse(value, reviver)?.value),
-        ]);
-    } finally {
-      release();
-    }
-  }
-
   readValue(key) {
     const result = getOne(this.db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
     if (!result) return null;

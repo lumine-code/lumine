@@ -312,7 +312,7 @@ module.exports = class Workspace extends Model {
   #windowRestoreOpenOptions = new WeakSet();
   #openerRegistry;
   #defaultDockItems;
-  #itemLocations = new Map();
+  #dockItemLocations = new Map();
   #showingDockItems = new WeakSet();
   #search;
 
@@ -1127,13 +1127,6 @@ module.exports = class Workspace extends Model {
 
   initialize({ configDirPath }) {
     this.itemLocationStore.initialize({ configDirPath });
-    if (this.enablePersistence) {
-      try {
-        this.#itemLocations = new Map(this.itemLocationStore.loadEntriesSync());
-      } catch (error) {
-        console.error("Unable to load previous pane item locations", error);
-      }
-    }
 
     this.subscribeToAddedItems();
     this.subscribeToRegisteredTextEditorGrammarUsage();
@@ -1181,6 +1174,7 @@ module.exports = class Workspace extends Model {
       deserializer: "Workspace",
       packagesWithActiveGrammars: this.getPackageNamesWithActiveGrammars(),
       destroyedItemURIs: this.destroyedItemURIs.slice(),
+      dockItemLocations: [...this.#dockItemLocations],
       paneContainers: {
         center: this.paneContainers.center.serialize(),
         left: this.paneContainers.left.serialize(),
@@ -1227,6 +1221,16 @@ module.exports = class Workspace extends Model {
   }
 
   beginInitialDockRestore(state) {
+    this.#dockItemLocations.clear();
+    if (Array.isArray(state?.dockItemLocations)) {
+      for (const entry of state.dockItemLocations) {
+        if (!Array.isArray(entry)) continue;
+        const [uri, location] = entry;
+        if (typeof uri === "string" && this.paneContainers[location] instanceof Dock) {
+          this.#dockItemLocations.set(uri, location);
+        }
+      }
+    }
     this.#defaultDockItems.beginRestore(state);
   }
 
@@ -1986,7 +1990,9 @@ module.exports = class Workspace extends Model {
     for (const paneContainer of this.getPaneContainers()) {
       paneContainer.observePanes((pane) => {
         pane.observeItems((item) => {
-          this.paneItemURIs.set(item, this.getItemURI(item));
+          const uri = this.getItemURI(item);
+          this.paneItemURIs.set(item, uri);
+          this.#rememberItemLocation(item, uri, paneContainer.getLocation(), false);
           if (typeof item.onDidChangeURI !== "function") return;
           const subscriptions = new CompositeDisposable(
             item.onDidChangeURI(() => this.didChangePaneItemURI(item, pane)),
@@ -2002,26 +2008,22 @@ module.exports = class Workspace extends Model {
     }
   }
 
-  #rememberItemLocation(item, uri, location) {
+  #rememberItemLocation(item, uri, location, persist = true) {
     if (!uri) return;
-    const previous = this.#itemLocations.get(uri);
     const preferred = location === defaultLocationForItem(item) ? undefined : location;
-    if (preferred) this.#itemLocations.set(uri, preferred);
-    else this.#itemLocations.delete(uri);
-    if (!this.enablePersistence) return;
-
-    const persist = () =>
-      preferred ? this.itemLocationStore.save(uri, preferred) : this.itemLocationStore.delete(uri);
-    if (!this.#showingDockItems.has(item)) {
-      persist();
-    } else if (previous !== preferred) {
-      // The preference takes effect in memory now. A database write must not
-      // delay the frame in which the dock opens.
-      setImmediate(() => {
-        if (!this.isAlive() || this.#itemLocations.get(uri) !== preferred) return;
-        void persist().catch((error) => console.error("Unable to save the dock location", error));
-      });
+    if (preferred && this.paneContainers[preferred] instanceof Dock) {
+      this.#dockItemLocations.set(uri, preferred);
+    } else {
+      this.#dockItemLocations.delete(uri);
     }
+    // Dock commands keep placement in the window snapshot. The URI opener's
+    // separate location store still supports its existing callers.
+    if (!persist || !this.enablePersistence || this.#showingDockItems.has(item)) return;
+
+    const saved = preferred
+      ? this.itemLocationStore.save(uri, preferred)
+      : this.itemLocationStore.delete(uri);
+    saved?.catch((error) => console.error("Unable to save the pane item location", error));
   }
 
   // On macOS, fades the application window's proxy icon when the current item
@@ -3050,7 +3052,7 @@ module.exports = class Workspace extends Model {
    * @param {Object} item - The dock item to show.
    * @param {Object} [options]
    * @param {Boolean} [options.focus=false] - Focus the destination pane.
-   * @param {String} [options.location] - Requested dock for a new item, overriding its remembered location.
+   * @param {String} [options.location] - Requested dock for a new item, overriding its remembered location in this window.
    * @param {String} [options.split] - Place a new item at the left, right, up or down edge of the dock.
    * @returns {Object|undefined} The displayed item, or undefined if it cannot be shown in a dock.
    * @category Dock Items
@@ -3067,7 +3069,9 @@ module.exports = class Workspace extends Model {
         (candidate) => this.paneContainers[candidate] instanceof Dock,
       );
       const preferred =
-        location ?? this.#itemLocations.get(this.getItemURI(item)) ?? defaultLocationForItem(item);
+        location ??
+        this.#dockItemLocations.get(this.getItemURI(item)) ??
+        defaultLocationForItem(item);
       dock = this.paneContainers[allowed.includes(preferred) ? preferred : allowed[0]];
       pane = dock?.getActivePane();
     }
@@ -3079,29 +3083,26 @@ module.exports = class Workspace extends Model {
         const edge = DOCK_SPLIT_METHODS.get(split);
         if (!edge) throw new TypeError(`Invalid dock split '${split}'.`);
         const sibling = pane[edge[0]]();
-        if (sibling === pane) {
-          pane = pane[edge[1]]({ items: [item], activate: false });
-          this.#rememberItemLocation(item, this.getItemURI(item), dock.getLocation());
-        } else {
-          pane = sibling;
-        }
+        pane = sibling === pane ? pane[edge[1]]({ items: [item], activate: false }) : sibling;
       }
       if (pane.getPendingItem() === item) pane.clearPendingItem();
       pane.activateItem(item);
     } finally {
       this.#showingDockItems.delete(item);
     }
-    if (pane.isDestroyed() || pane.getActiveItem() !== item) return;
+    const stillSelected = () => !pane.isDestroyed() && pane.getActiveItem() === item;
+    const stillShown = () => stillSelected() && dock.isVisibilityRequested();
+    if (!stillSelected()) return;
     dock.show();
-    if (focus && dock.isContentVisible() && !pane.isDestroyed()) pane.activate();
-    if (pane.isDestroyed() || !pane.getItems().includes(item)) return;
+    if (!stillShown()) return;
+    if (focus && dock.isContentVisible()) pane.activate();
+    if (!stillShown()) return;
 
     this.itemOpened(item);
     const uri = this.getItemURI(item);
     this.emitter.emit("did-open", { uri, pane, item, index: pane.getActiveItemIndex() });
-    if (uri && pane.getItems().includes(item))
-      this.packageManager.hooks.trigger(`${uri}:uri-opened`);
-    return item;
+    if (stillShown() && uri) this.packageManager.hooks.trigger(`${uri}:uri-opened`);
+    if (stillShown()) return item;
   }
 
   /**
@@ -3118,7 +3119,7 @@ module.exports = class Workspace extends Model {
     item = this.#resolveDockItem(item);
     const pane = this.paneForItem(item);
     const dock = this.paneContainers[pane?.getContainer()?.getLocation()];
-    if (dock instanceof Dock && dock.isVisible() && pane.getActiveItem() === item) {
+    if (dock instanceof Dock && dock.isVisibilityRequested() && pane.getActiveItem() === item) {
       dock.hide();
       return;
     }

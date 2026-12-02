@@ -205,6 +205,10 @@ module.exports = class Dock {
     return this.state.visible;
   }
 
+  isVisibilityRequested() {
+    return this.restoreRequestedVisible ?? this.state.visible;
+  }
+
   /**
    * @public
    * @status extended

@@ -4,6 +4,7 @@
  * DS207: Consider shorter variations of null checks
  * Full docs: https://github.com/decaffeinate/decaffeinate/blob/master/docs/suggestions.md
  */
+const { setTimeout: waitForTask } = require("node:timers/promises");
 const ViewRegistry = require("../src/view-registry");
 
 describe("ViewRegistry", () => {
@@ -184,8 +185,9 @@ describe("ViewRegistry", () => {
       ]);
     });
 
-    it("lets the renderer finish a frame before starting deferred work", async () => {
+    it("runs deferred work outside the document update after a frame opportunity", async () => {
       const callback = jasmine.createSpy("deferred work");
+      const readDocument = jasmine.createSpy("document read");
       registry.afterNextPaint(callback);
 
       expect(frameRequests.length).toBe(1);
@@ -194,7 +196,11 @@ describe("ViewRegistry", () => {
       await Promise.resolve();
 
       expect(frameRequests.length).toBe(2);
+      registry.readDocument(readDocument);
       frameRequests[1]();
+      expect(readDocument).toHaveBeenCalledTimes(1);
+      expect(callback).not.toHaveBeenCalled();
+      await waitForTask(0);
       expect(callback).toHaveBeenCalledTimes(1);
     });
 
@@ -207,6 +213,31 @@ describe("ViewRegistry", () => {
       await Promise.resolve();
 
       expect(frameRequests.length).toBe(1);
+      expect(callback).not.toHaveBeenCalled();
+    });
+
+    it("does not requeue paint work when document requests are cleared between cycles", async () => {
+      const callback = jasmine.createSpy("deferred work");
+      registry.afterNextPaint(callback);
+
+      frameRequests[0]();
+      registry.clearDocumentRequests();
+      await Promise.resolve();
+
+      expect(frameRequests.length).toBe(1);
+      expect(callback).not.toHaveBeenCalled();
+    });
+
+    it("cancels the deferred callback when document requests are cleared after both cycles", async () => {
+      const callback = jasmine.createSpy("deferred work");
+      registry.afterNextPaint(callback);
+
+      frameRequests[0]();
+      await Promise.resolve();
+      frameRequests[1]();
+      registry.clearDocumentRequests();
+      await waitForTask(0);
+
       expect(callback).not.toHaveBeenCalled();
     });
   });

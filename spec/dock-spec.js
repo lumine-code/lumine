@@ -45,9 +45,49 @@ describe("Dock", () => {
       expect(workspace.paneForItem(item)).toBe(pane);
 
       pane.removeItem(item);
+      const { dockItemLocations } = workspace.serialize();
+      expect(dockItemLocations).toContain([item.getURI(), "right"]);
+      workspace.beginInitialDockRestore({ dockItemLocations });
+      workspace.endInitialDockRestore();
+
       const replacement = panel(item.getURI());
       expect(workspace.showDockItem(replacement)).toBe(replacement);
       expect(workspace.paneContainerForItem(replacement)).toBe(dock);
+    });
+
+    it("leaves focus with the editor if a reveal observer selects another item", () => {
+      const workspace = lumine.workspace;
+      jasmine.attachToDOM(workspace.getElement());
+      const centerPane = workspace.getCenter().getActivePane();
+      centerPane.activate();
+      const dock = workspace.getLeftDock();
+      const dockPane = dock.getActivePane();
+      const other = panel("dock-spec://observer-selection");
+      dockPane.addItem(other);
+      dock.onDidChangeVisible((visible) => {
+        if (visible) dockPane.activateItem(other);
+      });
+
+      expect(
+        workspace.showDockItem(panel("dock-spec://superseded"), { focus: true }),
+      ).toBeUndefined();
+      expect(dock.getActivePaneItem()).toBe(other);
+      expect(workspace.getActivePane()).toBe(centerPane);
+    });
+
+    it("toggles the requested visibility when restore is still masking the dock", () => {
+      const workspace = lumine.workspace;
+      const dock = workspace.getLeftDock();
+      const item = panel("dock-spec://restoring-toggle");
+      dock.beginInitialRestore({ visible: true });
+      dock.getActivePane().activateItem(item);
+
+      expect(workspace.toggleDockItem(item)).toBeUndefined();
+      expect(workspace.toggleDockItem(item)).toBe(item);
+      expect(dock.isContentVisible()).toBe(false);
+
+      dock.endInitialRestore();
+      expect(dock.isContentVisible()).toBe(true);
     });
   });
 
