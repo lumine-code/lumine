@@ -23,6 +23,14 @@ const {
   UPDATE_MODE_NORMAL,
   UPDATE_MODE_SCROLL_TILES,
 } = require("./text-editor-component-helpers");
+const {
+  boundingClientRectForTextNodes,
+  clientRectForRange,
+  clientRectsForTextNode,
+  clientRectsForTextNodes,
+  columnForTextNodeAndOffset,
+  rectRelativeToOrigin,
+} = require("./text-editor-dom-measurement");
 
 let TextEditorElement;
 
@@ -5028,7 +5036,7 @@ module.exports = class TextEditorComponent {
 
         for (let [index, endIndex] of fragments) {
           let fragmentText = textContent.substring(index, endIndex);
-          let rects = Array.from(clientRectsForRange(containingTextNode, index, endIndex));
+          let rects = Array.from(clientRectsForTextNode(containingTextNode, index, endIndex));
           if (rects.some((r) => targetClientLeft >= r.left && targetClientLeft <= r.right)) {
             containingTextNodeBounds = [index, endIndex];
             containingText = fragmentText;
@@ -6444,163 +6452,6 @@ module.exports = class TextEditorComponent {
     return this.props.chromeVersion || parseInt(process.versions.chrome);
   }
 };
-
-const measurementRanges = new WeakMap();
-function measurementRange(node) {
-  const ownerDocument = node?.ownerDocument ?? globalThis.document;
-  let range = measurementRanges.get(ownerDocument);
-  if (!range) {
-    range = ownerDocument.createRange();
-    measurementRanges.set(ownerDocument, range);
-  }
-  return range;
-}
-function clientRectForRange(textNode, startIndex, endIndex) {
-  const rangeForMeasurement = measurementRange(textNode);
-  rangeForMeasurement.setStart(textNode, startIndex);
-  rangeForMeasurement.setEnd(textNode, endIndex);
-  return rangeForMeasurement.getBoundingClientRect();
-}
-
-function clientRectsForRange(textNode, startIndex, endIndex) {
-  const rangeForMeasurement = measurementRange(textNode);
-  rangeForMeasurement.setStart(textNode, startIndex);
-  rangeForMeasurement.setEnd(textNode, endIndex);
-  return rangeForMeasurement.getClientRects();
-}
-
-function clientRectsForTextNode(textNode, startIndex = null, endIndex = null) {
-  const rangeForMeasurement = measurementRange(textNode);
-  if (startIndex === null) {
-    rangeForMeasurement.setStartBefore(textNode);
-  } else {
-    rangeForMeasurement.setStart(textNode, startIndex);
-  }
-  if (endIndex === null) {
-    rangeForMeasurement.setEndAfter(textNode);
-  } else {
-    rangeForMeasurement.setEnd(textNode, endIndex);
-  }
-  return rangeForMeasurement.getClientRects();
-}
-
-function boundingClientRectForTextNodes(textNodes) {
-  const rangeForMeasurement = measurementRange(textNodes[0]);
-  rangeForMeasurement.setStartBefore(textNodes[0]);
-  rangeForMeasurement.setEndAfter(textNodes[textNodes.length - 1]);
-  return rangeForMeasurement.getBoundingClientRect();
-}
-
-// Given the `TextNodes` that make up a screen line and a starting and ending
-// column on that screen line, returns the `DOMRect`s that make up that
-// range.
-function clientRectsForTextNodes(textNodes, startColumn, endColumn) {
-  const rangeForMeasurement = measurementRange(textNodes[0]);
-  let [startTextNode, startOffset] = textNodeAndOffsetForColumn(textNodes, startColumn);
-  let [endTextNode, endOffset] = textNodeAndOffsetForColumn(textNodes, endColumn);
-
-  if (
-    startTextNode === undefined ||
-    endTextNode === undefined ||
-    startOffset === undefined ||
-    endOffset === undefined
-  ) {
-    return [];
-  }
-
-  rangeForMeasurement.setStart(startTextNode, startOffset);
-  rangeForMeasurement.setEnd(endTextNode, endOffset);
-  return consolidateClientRects(rangeForMeasurement.getClientRects());
-}
-
-// Returns whether two `DOMRect`s overlap. `epsilon` widens the comparison so
-// rects separated by a sub-pixel seam still count; fonts with fractional
-// glyph advances (common on Windows) produce adjacent inline boxes whose
-// edges don't line up exactly.
-function rectsOverlap(rectA, rectB, epsilon = 0) {
-  if (rectA.right + epsilon < rectB.left) return false;
-  if (rectA.left > rectB.right + epsilon) return false;
-  if (rectA.top > rectB.bottom) return false;
-  if (rectA.bottom < rectB.top) return false;
-  return true;
-}
-
-function mergeOverlappingRects(rectA, rectB) {
-  let x = Math.min(rectA.x, rectB.x);
-  let y = Math.min(rectA.top, rectB.top);
-  let left = Math.min(rectA.left, rectB.left);
-  let right = Math.max(rectA.right, rectB.right);
-  let width = right - left;
-  let top = Math.min(rectA.top, rectB.top);
-  let bottom = Math.max(rectA.bottom, rectB.bottom);
-  let height = bottom - top;
-
-  return { x, y, left, right, width, top, bottom, height };
-}
-
-// Given any number of `DOMRect`s that might overlap, consolidate them into
-// a discrete number of `DOMRect`s that do not overlap. Rects within a pixel
-// of one another are treated as contiguous so sub-pixel seams between inline
-// boxes don't split a highlight; genuinely separate runs (e.g. RTL segments)
-// sit much further apart.
-function consolidateClientRects(clientRects) {
-  let results = [];
-  for (let i = 0; i < clientRects.length; i++) {
-    let rect = clientRects[i];
-    let previousRect = results[results.length - 1];
-    if (previousRect && rectsOverlap(previousRect, rect, 1)) {
-      results[results.length - 1] = mergeOverlappingRects(previousRect, rect);
-    } else {
-      results.push(rect);
-    }
-  }
-  return results;
-}
-
-// Given the `TextNode`s that make up a line and a column offset, returns the
-// correct `TextNode` and its internal offset suitable for bringing into
-// `Range::setStart` or `Range::setEnd`.
-function textNodeAndOffsetForColumn(textNodes, column) {
-  let prev = 0;
-  if (column === 0) return [textNodes[0], 0];
-
-  for (let node of textNodes) {
-    if (prev + node.length >= column) {
-      return [node, column - prev];
-    }
-    // Not in this text node.
-    prev += node.length;
-  }
-  return [undefined, undefined];
-}
-
-// Reverses the logic above; given a text node and an offset (and a collection
-// of text nodes for a given line), figures out the correct column.
-function columnForTextNodeAndOffset(activeTextNode, offset, allTextNodes) {
-  if (allTextNodes.length === 1 && activeTextNode === allTextNodes[0]) return offset;
-
-  let delta = 0;
-  for (let i = 0; i < allTextNodes.length; i++) {
-    if (allTextNodes[i] === activeTextNode) {
-      return delta + offset;
-    }
-    delta += allTextNodes[i].length;
-  }
-  return -1;
-}
-
-// Given two `DOMRect`s, returns a `DOMRect`ish object that adjusts the
-// coordinates of the first to be relative to the second.
-function rectRelativeToOrigin(rect, origin) {
-  return {
-    left: rect.left - origin.left,
-    top: rect.top - origin.top,
-    width: rect.width,
-    height: rect.height,
-    bottom: rect.bottom - origin.top,
-    right: rect.right - origin.left,
-  };
-}
 
 function constrainRangeToRows(range, startRow, endRow) {
   if (range.start.row < startRow || range.end.row >= endRow) {
