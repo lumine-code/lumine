@@ -1,11 +1,11 @@
 const _ = require("@lumine-code/underscore-plus");
 const path = require("path");
-const { fileURLToPath } = require("url");
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 const ProjectDirectory = require("./project-directory");
 const RipgrepDirectorySearcher = require("./ripgrep-directory-searcher");
 const Dock = require("./dock");
+const DefaultDockItems = require("./default-dock-items");
 const Model = require("./model");
 const StateStore = require("./state-store");
 const TextEditor = require("./text-editor");
@@ -27,14 +27,12 @@ const layoutResize = require("./layout-resize");
 const ModalDialogFactory = require("./modal-dialog-factory");
 const FileDocumentRegistry = require("./file-document-registry");
 const ItemOpenRequestManager = require("./item-open-request-manager");
+const { PathOpenerRegistry, normalizePathOpening } = require("./path-opener-registry");
 const ItemRegistry = require("./item-registry");
 const CommandAvailabilityObserver = require("./command-availability-observer");
 const { AlwaysIgnoredNames, compile, merge } = require("./ignored-names");
 const { defaultLocationForItem, allowedLocationsForItem } = require("./pane-item-locations");
 const { captureLifecycleError, throwLifecycleErrors } = require("./package-lifecycle-errors");
-
-const PATH_KINDS = ["file", "directory"];
-const OPEN_DESTINATIONS = ["current", "new-window", "detached-window"];
 
 function protocolForURI(uri) {
   try {
@@ -42,30 +40,6 @@ function protocolForURI(uri) {
   } catch {
     return null;
   }
-}
-
-function isPathURI(uri) {
-  if (typeof uri !== "string" || !uri) return false;
-  if (path.isAbsolute(uri)) return true;
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(uri)?.[1].toLowerCase();
-  return !scheme || scheme === "file";
-}
-
-function pathOpenerPredicate(callback, uri, options) {
-  const result = callback(uri, options);
-  if (typeof result !== "boolean") {
-    throw new TypeError("Path opener predicates must return a boolean synchronously");
-  }
-  return result;
-}
-
-function normalizePathOpening(uri, options = {}) {
-  if (typeof uri === "string" && /^file:/i.test(uri)) {
-    const url = new URL(uri);
-    if (url.hash && options.uriFragment == null) options = { ...options, uriFragment: url.hash };
-    uri = fileURLToPath(url);
-  }
-  return { uri, options };
 }
 
 // Given a path pattern like `foo/bar/baz` and a list of the current root path
@@ -136,7 +110,6 @@ function hasPaneItemsToDeserialize(root) {
   // A custom deserializer can create an editor even without serialized items.
   return true;
 }
-const DOCK_LOCATIONS = ["left", "right", "bottom"];
 
 /**
  * @public
@@ -391,10 +364,8 @@ module.exports = class Workspace extends Model {
   #pendingWindowOpens = new Set();
   #windowOperationOpenOptions = new WeakSet();
   #windowRestoreOpenOptions = new WeakSet();
-  #pathOpenerResolutionListeners = new Set();
-  #defaultDockItems = new Set();
-  #defaultDockItemsPrepared = false;
-  #defaultDockItemsApplied = false;
+  #openerRegistry;
+  #defaultDockItems;
 
   constructor(params) {
     super(...arguments);
@@ -417,6 +388,13 @@ module.exports = class Workspace extends Model {
     this.disposables.add(this.fileDocuments);
     this.observeFileDocuments();
     this.notificationManager = params.notificationManager;
+    this.#defaultDockItems = new DefaultDockItems({
+      isAlive: () => this.isAlive(),
+      getDock: (location) => this.paneContainers[location],
+      isItemOpen: (item, uri) => this.paneForItem(item) || (uri && this.paneForURI(uri)),
+      openItem: (item, options) => this.open(item, options),
+      notifications: this.notificationManager,
+    });
     this.viewRegistry = params.viewRegistry;
     this.modalDialogServices = {
       workspace: this,
@@ -441,27 +419,12 @@ module.exports = class Workspace extends Model {
     this.itemLocationStore = new StateStore("LuminePreviousItemLocations", 1);
 
     this.emitter = new Emitter();
-    this.openers = [];
-    this.openerReuseCapabilities = new Map();
-    this.pathOpeners = [];
-    this.pathOpenerItems = new WeakMap();
-    this.textPathOpener = {
-      id: "text-editor",
-      label: "Text Editor",
-      pathKinds: ["file"],
-      destinations: [...OPEN_DESTINATIONS],
-      handlesItem: (item) => item instanceof TextEditor,
-    };
-    this.projectPathOpener = {
-      id: "project-folder",
-      label: "Project Folder",
-      pathKinds: ["directory"],
-      destinations: ["current", "new-window"],
-      opener: async (uri) => {
-        await this.project.setState([uri]);
-        return "";
-      },
-    };
+    this.#openerRegistry = new PathOpenerRegistry({
+      project: this.project,
+      isTextEditor: (item) => item instanceof TextEditor,
+      isItemOpen: (item) => this.paneForItem(item),
+      getItemURI: (item) => this.getItemURI(item),
+    });
     this.#itemOpenRequests = new ItemOpenRequestManager({
       isAvailable: () =>
         this.isAlive() && this.#resettingItemOpens === 0 && !this.projectStateChanging,
@@ -1117,9 +1080,7 @@ module.exports = class Workspace extends Model {
 
   reset(packageManager) {
     this.#layoutGeneration++;
-    this.#clearDefaultDockItems();
-    this.#defaultDockItemsPrepared = false;
-    this.#defaultDockItemsApplied = false;
+    this.#defaultDockItems.reset();
     this.#resettingItemOpens++;
     try {
       const domWindow = this.mainEditorWindow?.getDOMWindow();
@@ -1199,11 +1160,7 @@ module.exports = class Workspace extends Model {
         }),
       };
 
-      this.openers = [];
-      this.openerReuseCapabilities.clear();
-      this.pathOpeners = [];
-      this.#pathOpenerResolutionListeners.clear();
-      this.pathOpenerItems = new WeakMap();
+      this.#openerRegistry.reset();
       this.destroyedItemURIs = [];
       this.invalidateLongTitles();
       if (this.element) {
@@ -1305,177 +1262,23 @@ module.exports = class Workspace extends Model {
    * @category Dock Items
    */
   addDefaultDockItem(getItem, placement) {
-    if (typeof getItem !== "function") throw new TypeError("Expected a dock item factory");
-    if (!this.isAlive() || this.#defaultDockItemsPrepared) return new Disposable();
-    const registration = { getItem, placement, controller: new AbortController() };
-    this.#defaultDockItems.add(registration);
-    return new Disposable(() => {
-      this.#defaultDockItems.delete(registration);
-      registration.controller.abort();
-    });
+    return this.#defaultDockItems.add(getItem, placement);
   }
 
-  // Package bootstraps are synchronous. Reserve new default docks before
-  // awaiting their resources so the first center frame has its final width.
-  prepareDefaultDockItems({ hasProject, hasOpenFiles, hasPaneItemTransfer } = {}) {
-    if (this.#defaultDockItemsPrepared || !this.isAlive()) return;
-    this.#defaultDockItemsPrepared = true;
-    const generation = this.#layoutGeneration;
-    const savedLocations = new Set(this.initialDockRestoreLocations);
-    // Launch intent stays empty even when a package opens its welcome page
-    // during activation. Requested files may not have arrived in center yet.
-    const projectOrEmpty = hasProject || (!hasOpenFiles && !hasPaneItemTransfer);
-    const isEligible = (item) => {
-      const visibility = item.getDefaultVisibility?.();
-      if (visibility == null || visibility === false || visibility === "manual") return false;
-      if (visibility !== "visible" && visibility !== "project-or-empty")
-        throw new TypeError(`Unknown default dock visibility: ${visibility}`);
-      return visibility === "visible" || projectOrEmpty;
-    };
-    const availableDockFor = (item, isCurrent) => {
-      const preferredLocation = defaultLocationForItem(item);
-      const allowedLocations = allowedLocationsForItem(item);
-      const location = allowedLocations.includes(preferredLocation)
-        ? preferredLocation
-        : allowedLocations[0];
-      if (!DOCK_LOCATIONS.includes(location))
-        throw new TypeError("Default dock items must open in a dock");
-      const dock = this.paneContainers[location];
-      if (
-        isCurrent() &&
-        !savedLocations.has(location) &&
-        dock.getPaneItems().length === 0 &&
-        !dock.isVisible()
-      ) {
-        return dock;
-      }
-    };
-    for (const registration of [...this.#defaultDockItems]) {
-      const isCurrent = () =>
-        this.isAlive() &&
-        generation === this.#layoutGeneration &&
-        this.#defaultDockItems.has(registration) &&
-        !registration.controller.signal.aborted;
-      try {
-        if (!isCurrent() || DOCK_LOCATIONS.every((location) => savedLocations.has(location)))
-          continue;
-        const { placement } = registration;
-        if (placement && (!isEligible(placement) || !availableDockFor(placement, isCurrent)))
-          continue;
-        const item = registration.getItem();
-        if (!isCurrent() || !item || item.isDestroyed?.()) continue;
-        if (typeof item.then === "function")
-          throw new TypeError("Default dock item factories must return synchronously");
-        if (!isEligible(item)) continue;
-        const uri = item.getURI?.();
-        if (this.paneForItem(item) || (uri && this.paneForURI(uri))) continue;
-        const dock = availableDockFor(item, isCurrent);
-        if (!dock) continue;
-        const previousSize = dock.state.size;
-        dock.reserveSpaceForItem(item);
-        registration.item = item;
-        registration.dock = dock;
-        // A user opening another item or changing visibility while resources
-        // or the default opening are pending takes precedence over the default.
-        const presentation = new CompositeDisposable(
-          dock.onDidChangeVisible(() => registration.controller.abort()),
-          dock.onDidAddPaneItem(({ item: added }) => {
-            if (added !== item) registration.controller.abort();
-          }),
-        );
-        let released = false;
-        const release = () => {
-          if (released) return;
-          released = true;
-          presentation.dispose();
-          registration.controller.signal.removeEventListener("abort", release);
-          if (!dock.destroyed && dock.getPaneItems().length === 0)
-            dock.setState({ visible: false, size: previousSize });
-        };
-        registration.release = release;
-        registration.controller.signal.addEventListener("abort", release, { once: true });
-        if (!isCurrent()) release();
-      } catch (error) {
-        if (isCurrent())
-          this.notificationManager.addError("Unable to open default dock item", {
-            detail: error.message,
-            stack: error.stack,
-          });
-      }
-    }
+  prepareDefaultDockItems(context) {
+    return this.#defaultDockItems.prepare(context);
   }
 
-  // Only the content waits for deserialization. Geometry was already reserved
-  // synchronously, and explicit user choices keep priority throughout startup.
-  async openDefaultDockItems(context) {
-    if (this.#defaultDockItemsApplied || !this.isAlive()) return;
-    this.prepareDefaultDockItems(context);
-    this.#defaultDockItemsApplied = true;
-    const generation = this.#layoutGeneration;
-    for (const registration of [...this.#defaultDockItems]) {
-      const { item, dock, controller } = registration;
-      const isCurrent = () =>
-        this.isAlive() &&
-        generation === this.#layoutGeneration &&
-        this.#defaultDockItems.has(registration) &&
-        !controller.signal.aborted;
-      try {
-        if (!isCurrent() || !item || item.isDestroyed?.()) continue;
-        const uri = item.getURI?.();
-        if (this.paneForItem(item) || (uri && this.paneForURI(uri))) continue;
-        if (dock.destroyed || this.paneContainers[dock.getLocation()] !== dock) continue;
-        if (dock.getPaneItems().length > 0) continue;
-        await this.open(item, {
-          searchAllPanes: true,
-          activatePane: false,
-          activateItem: false,
-          signal: controller.signal,
-        });
-      } catch (error) {
-        if (isCurrent())
-          this.notificationManager.addError("Unable to open default dock item", {
-            detail: error.message,
-            stack: error.stack,
-          });
-      } finally {
-        registration.release?.();
-        this.#defaultDockItems.delete(registration);
-      }
-    }
+  openDefaultDockItems(context) {
+    return this.#defaultDockItems.open(context);
   }
 
-  #clearDefaultDockItems() {
-    for (const registration of this.#defaultDockItems) registration.controller.abort();
-    this.#defaultDockItems.clear();
-    this.initialDockRestoreLocations = null;
-  }
-
-  // Apply only the saved dock shell before package activation: its size and
-  // place in the workspace are visible immediately, while its pane contents
-  // remain hidden until deserialization selects the final active item.
   beginInitialDockRestore(state) {
-    if (this.initialDockRestoreLocations) {
-      for (const location of this.initialDockRestoreLocations) {
-        this.paneContainers[location].endInitialRestore();
-      }
-    }
-    this.initialDockRestoreLocations = [];
-    if (!state?.paneContainers) return;
-
-    for (const location of DOCK_LOCATIONS) {
-      const dockState = state.paneContainers[location];
-      if (!dockState) continue;
-      this.paneContainers[location].beginInitialRestore(dockState);
-      this.initialDockRestoreLocations.push(location);
-    }
+    this.#defaultDockItems.beginRestore(state);
   }
 
   endInitialDockRestore() {
-    if (!this.initialDockRestoreLocations) return;
-    for (const location of this.initialDockRestoreLocations) {
-      this.paneContainers[location].endInitialRestore();
-    }
-    this.initialDockRestoreLocations = null;
+    this.#defaultDockItems.endRestore();
   }
 
   // * `options` An optional `Object` that may contain the following key:
@@ -3328,16 +3131,14 @@ module.exports = class Workspace extends Model {
     let item = this.itemForPathOpener(this.getActivePane(), uri, pathOpener, options);
     if (uri && item == null) {
       const openers = pathOpener
-        ? pathOpener === this.textPathOpener
-          ? []
-          : [pathOpener.opener]
+        ? this.#openerRegistry.callbacksFor(pathOpener)
         : this.getOpeners();
       for (const opener of openers) {
         item = opener(uri, options);
         if (item) break;
       }
     }
-    if (pathOpener && pathOpener !== this.textPathOpener && item == null) return;
+    if (!this.#openerRegistry.canOpenAsText(pathOpener) && item == null) return;
     if (item == null) {
       item = this.project.openSync(uri, { initialLine, initialColumn });
     }
@@ -3426,9 +3227,7 @@ module.exports = class Workspace extends Model {
         : this.resolvePathOpener(uri, options);
     if (uri != null) {
       const openers = pathOpener
-        ? pathOpener === this.textPathOpener
-          ? []
-          : [pathOpener.opener]
+        ? this.#openerRegistry.callbacksFor(pathOpener)
         : this.getOpeners();
       // A package opener may synchronously construct editors or select a
       // grammar. The plain text path can overlap its own read with discovery
@@ -3440,7 +3239,7 @@ module.exports = class Workspace extends Model {
       for (const opener of openers) {
         if (openRequest && !this.#itemOpenRequests.isCurrent(openRequest)) return;
         if (reuseRequest?.controller.signal.aborted) return;
-        const reuse = this.openerReuseCapabilities.get(opener);
+        const reuse = this.#openerRegistry.openerReuseCapabilities.get(opener);
         const candidate = reuseRequest?.item;
         if (
           candidate &&
@@ -3481,7 +3280,7 @@ module.exports = class Workspace extends Model {
 
     // An explicit or default file handler owns this attempt. A refusal or
     // cancellation must not silently open the same file through another type.
-    if (pathOpener && pathOpener !== this.textPathOpener) return;
+    if (!this.#openerRegistry.canOpenAsText(pathOpener)) return;
 
     // The fallback is a center text editor, so its destination no longer
     // depends on an opener's default location.
@@ -3902,19 +3701,19 @@ module.exports = class Workspace extends Model {
    * @category Opening
    */
   addOpener(opener, options = {}) {
-    if (options.canReusePendingItem && typeof options.reusePendingItem !== "function") {
-      throw new TypeError("A reusable opener must provide reusePendingItem");
-    }
-    this.openers.push(opener);
-    this.openerReuseCapabilities.set(opener, options);
-    return new Disposable(() => {
-      _.remove(this.openers, opener);
-      this.openerReuseCapabilities.delete(opener);
-    });
+    return this.#openerRegistry.addOpener(opener, options);
   }
 
   getOpeners() {
     return this.openers;
+  }
+
+  get openers() {
+    return this.#openerRegistry.openers;
+  }
+
+  get openerReuseCapabilities() {
+    return this.#openerRegistry.openerReuseCapabilities;
   }
 
   /**
@@ -3932,26 +3731,7 @@ module.exports = class Workspace extends Model {
    * @category Opening
    */
   onWillResolvePathOpeners(callback) {
-    if (typeof callback !== "function")
-      throw new TypeError("A path opener resolution callback must be a function");
-    const listener = { callback, invoking: false };
-    this.#pathOpenerResolutionListeners.add(listener);
-    return new Disposable(() => this.#pathOpenerResolutionListeners.delete(listener));
-  }
-
-  /** @private Discover descriptors before availability checks or explicit ID lookup. */
-  preparePathOpeners(uri, options) {
-    for (const listener of [...this.#pathOpenerResolutionListeners]) {
-      if (listener.invoking || !this.#pathOpenerResolutionListeners.has(listener)) continue;
-      listener.invoking = true;
-      try {
-        const result = listener.callback({ uri, options });
-        if (result && typeof result.then === "function")
-          throw new TypeError("Path opener resolution callbacks must finish synchronously");
-      } finally {
-        listener.invoking = false;
-      }
-    }
+    return this.#openerRegistry.onWillResolvePathOpeners(callback);
   }
 
   /**
@@ -3976,84 +3756,7 @@ module.exports = class Workspace extends Model {
    * @category Opening
    */
   addPathOpener(descriptor) {
-    if (
-      !descriptor ||
-      typeof descriptor.id !== "string" ||
-      !descriptor.id ||
-      typeof descriptor.label !== "string" ||
-      !descriptor.label ||
-      typeof descriptor.canOpen !== "function" ||
-      typeof descriptor.open !== "function"
-    ) {
-      throw new TypeError("A path opener requires id, label, canOpen and open");
-    }
-    if (
-      descriptor.id === this.textPathOpener.id ||
-      descriptor.id === this.projectPathOpener.id ||
-      this.pathOpeners.some((entry) => entry.id === descriptor.id)
-    ) {
-      throw new Error(`A path opener with ID '${descriptor.id}' is already registered`);
-    }
-    for (const key of [
-      "isDefaultEligible",
-      "handlesItem",
-      "canReusePendingItem",
-      "reusePendingItem",
-    ]) {
-      if (descriptor[key] != null && typeof descriptor[key] !== "function") {
-        throw new TypeError(`Path opener ${key} must be a function`);
-      }
-    }
-    const pathKinds = descriptor.pathKinds ?? ["file"];
-    const destinations = descriptor.destinations ?? OPEN_DESTINATIONS;
-    for (const [key, values, allowed] of [
-      ["pathKinds", pathKinds, PATH_KINDS],
-      ["destinations", destinations, OPEN_DESTINATIONS],
-    ]) {
-      if (
-        !Array.isArray(values) ||
-        values.length === 0 ||
-        values.some((value) => !allowed.includes(value)) ||
-        new Set(values).size !== values.length
-      ) {
-        throw new TypeError(`Path opener ${key} must list supported values without duplicates`);
-      }
-    }
-    if (!destinations.includes("current")) {
-      throw new TypeError("Path openers must support the current destination");
-    }
-    const record = { ...descriptor, pathKinds: [...pathKinds], destinations: [...destinations] };
-    const remember = (item) => {
-      if (!this.pathOpeners.includes(record)) {
-        if (item && typeof item === "object" && !this.paneForItem(item)) item.destroy?.();
-        return;
-      }
-      if (item && typeof item === "object") this.pathOpenerItems.set(item, record);
-      return item;
-    };
-    record.opener = (uri, options = {}) => {
-      if (
-        !this.pathOpeners.includes(record) ||
-        !isPathURI(uri) ||
-        !this.pathOpenerAvailable(record, uri, options)
-      )
-        return;
-      if (
-        options.opener !== record.id &&
-        record.isDefaultEligible &&
-        !pathOpenerPredicate(record.isDefaultEligible, uri, this.pathOpenerOptions(uri, options))
-      )
-        return;
-      const item = record.open(uri, options);
-      return item?.then ? item.then(remember) : remember(item);
-    };
-    const registration = this.addOpener(record.opener, record);
-    this.pathOpeners.push(record);
-    return new Disposable(() => {
-      registration.dispose();
-      const index = this.pathOpeners.indexOf(record);
-      if (index !== -1) this.pathOpeners.splice(index, 1);
-    });
+    return this.#openerRegistry.addPathOpener(descriptor);
   }
 
   /**
@@ -4072,90 +3775,11 @@ module.exports = class Workspace extends Model {
    * @category Opening
    */
   getAvailablePathOpeners(uri, options = {}) {
-    ({ uri, options } = normalizePathOpening(this.project.resolvePath(uri), options));
-    if (!uri || !isPathURI(uri)) return [];
-    options = this.pathOpenerOptions(uri, options);
-    this.preparePathOpeners(uri, options);
-    const available = this.pathOpeners.filter((entry) =>
-      this.pathOpenerAvailable(entry, uri, options),
-    );
-    const defaultOpener = this.defaultPathOpener(available, uri, options);
-    const fallback = this.builtinPathOpener(uri, options);
-    return [defaultOpener, ...available, fallback]
-      .filter((entry, index, entries) => entries.indexOf(entry) === index)
-      .map(({ id, label, destinations }) => ({
-        id,
-        label,
-        isDefault: id === defaultOpener.id,
-        destinations: [...destinations],
-      }));
-  }
-
-  pathKind(uri, options = {}) {
-    if (options.pathKind != null) {
-      if (!PATH_KINDS.includes(options.pathKind)) {
-        throw new TypeError("A path kind must be 'file' or 'directory'");
-      }
-      return options.pathKind;
-    }
-    return fs.isDirectorySync(uri) ? "directory" : "file";
-  }
-
-  builtinPathOpener(uri, options) {
-    return this.pathKind(uri, options) === "directory"
-      ? this.projectPathOpener
-      : this.textPathOpener;
-  }
-
-  pathOpenerOptions(uri, options) {
-    const pathKind = this.pathKind(uri, options);
-    return options.pathKind == null ? { ...options, pathKind } : options;
-  }
-
-  pathOpenerAvailable(entry, uri, options) {
-    return (
-      entry.pathKinds.includes(this.pathKind(uri, options)) &&
-      (!entry.canOpen ||
-        pathOpenerPredicate(entry.canOpen, uri, this.pathOpenerOptions(uri, options)))
-    );
-  }
-
-  defaultPathOpener(available, uri, options) {
-    return (
-      available.find(
-        (entry) =>
-          !entry.isDefaultEligible ||
-          pathOpenerPredicate(entry.isDefaultEligible, uri, this.pathOpenerOptions(uri, options)),
-      ) ?? this.builtinPathOpener(uri, options)
-    );
+    return this.#openerRegistry.getAvailablePathOpeners(uri, options);
   }
 
   resolvePathOpener(uri, options = {}) {
-    ({ uri, options } = normalizePathOpening(this.project.resolvePath(uri), options));
-    if (uri && isPathURI(uri)) {
-      options = this.pathOpenerOptions(uri, options);
-      this.preparePathOpeners(uri, options);
-    }
-    let entry;
-    if (options.opener != null) {
-      entry = [this.textPathOpener, this.projectPathOpener, ...this.pathOpeners].find(
-        (candidate) => candidate.id === options.opener,
-      );
-      if (!entry || !isPathURI(uri) || !this.pathOpenerAvailable(entry, uri, options)) {
-        throw new Error(`The '${options.opener}' opener is not available for this path`);
-      }
-    } else {
-      if (!uri || !isPathURI(uri)) return null;
-      const available = this.pathOpeners.filter((candidate) =>
-        this.pathOpenerAvailable(candidate, uri, options),
-      );
-      entry = this.defaultPathOpener(available, uri, options);
-    }
-    const destination = options.destination ?? "current";
-    if (!entry.destinations.includes(destination)) {
-      throw new Error(`The '${entry.id}' opener does not support the '${destination}' destination`);
-    }
-    return entry;
+    return this.#openerRegistry.resolvePathOpener(uri, options);
   }
 
   /**
@@ -4186,7 +3810,9 @@ module.exports = class Workspace extends Model {
     if (options.signal?.aborted) return;
     this.applicationDelegate.open({
       pathsToOpen:
-        this.pathKind(uri, options) === "directory" ? [uri] : [...this.project.getPaths(), uri],
+        this.#openerRegistry.pathKind(uri, options) === "directory"
+          ? [uri]
+          : [...this.project.getPaths(), uri],
       opener: opener.id,
       openerPath: uri,
       ...(options.initialLine == null ? {} : { initialLine: options.initialLine }),
@@ -4200,17 +3826,7 @@ module.exports = class Workspace extends Model {
   }
 
   itemForPathOpener(pane, uri, opener, options = {}) {
-    if (!pane) return;
-    if (!opener) return pane.itemForURI(uri);
-    return pane
-      .getItems()
-      .find(
-        (item) =>
-          (this.getItemURI(item) === uri || item.getPath?.() === uri) &&
-          (opener.handlesItem
-            ? opener.handlesItem(item, uri, options)
-            : this.pathOpenerItems.get(item) === opener),
-      );
+    return this.#openerRegistry.itemForPathOpener(pane, uri, opener, options);
   }
 
   paneForPathOpener(uri, opener, options) {
@@ -4742,8 +4358,8 @@ module.exports = class Workspace extends Model {
 
   // Called by Model superclass when destroyed
   destroyed() {
-    this.#pathOpenerResolutionListeners.clear();
-    this.#clearDefaultDockItems();
+    this.#openerRegistry.clearResolutionListeners();
+    this.#defaultDockItems.clear();
     const failures = [];
     const capture = (callback) => captureLifecycleError(failures, callback);
     capture(() => this.launcherProviderRegistration?.dispose());
