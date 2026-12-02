@@ -1,3 +1,5 @@
+const Range = require("./range");
+
 // Compares “informal” points like the ones in a Tree-sitter tree; saves us
 // from having to convert them to actual `Point`s.
 function comparePoints(a, b) {
@@ -7,6 +9,10 @@ function comparePoints(a, b) {
   } else {
     return rows;
   }
+}
+
+function rangeForNode(node) {
+  return new Range(node.startPosition, node.endPosition);
 }
 
 function resolveNodeDescriptor(node, descriptor) {
@@ -32,4 +38,4 @@ function resolveNodePosition(node, descriptor) {
   return result[lastPart];
 }
 
-module.exports = { comparePoints, resolveNodePosition };
+module.exports = { comparePoints, rangeForNode, resolveNodePosition };
