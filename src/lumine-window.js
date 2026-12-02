@@ -1,12 +1,4 @@
-const {
-  BrowserWindow,
-  app,
-  dialog,
-  ipcMain,
-  nativeImage,
-  screen,
-  webContents,
-} = require("electron");
+const { BrowserWindow, app, dialog, nativeImage, screen, webContents } = require("electron");
 const { getAppName } = require("./get-app-details.js");
 const path = require("path");
 const fs = require("fs");
@@ -17,6 +9,7 @@ const AuxiliaryWindowBroker = require("./auxiliary-window-broker");
 const StartupTime = require("./startup-time");
 const attachEmbeddedKeyboardIpc = require("./embedded-keyboard-ipc");
 const attachNativeWindowInput = require("./native-window-input");
+const WindowUnloadRequest = require("./window-unload-request");
 const windowZoom = require("./window-zoom");
 const {
   isWindowStatePersistenceEnabled,
@@ -44,8 +37,6 @@ function iconFileNameForMode(safeMode, devMode) {
 let includeShellLoadTime = true;
 let nextId = 0;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const COMMITTED_CLOSE_TIMEOUT_MS = 8000;
-const FORCE_CLOSE_TIMEOUT_MS = 2000;
 
 module.exports = class LumineWindow extends EventEmitter {
   constructor(lumineApplication, fileRecoveryService, settings = {}) {
@@ -481,52 +472,20 @@ module.exports = class LumineWindow extends EventEmitter {
       return this.unloadRequest.promise;
     }
 
-    const request = { id: crypto.randomUUID(), reason, committed: false, completed: false };
-    this.unloadRequest = request;
-    this.unloadApproved = false;
-    let resolve;
-    request.promise = new Promise((complete) => (resolve = complete));
-    this.lastPrepareToUnloadPromise = request.promise;
-    const clearTimers = () => {
-      clearTimeout(request.closeTimer);
-      clearTimeout(request.destroyTimer);
-    };
-    const callback = (event, result) => {
-      if (
-        event.sender === this.browserWindow.webContents &&
-        result &&
-        typeof result === "object" &&
-        result.id === request.id
-      )
-        finish(request.committed || result.approved === true);
-    };
-    const closed = () => {
-      request.dispose();
-      finish(true);
-    };
-    request.dispose = () => {
-      clearTimers();
-      ipcMain.removeListener("did-prepare-to-unload", callback);
-      this.browserWindow.removeListener("closed", closed);
-    };
-    const finish = (approved) => {
-      if (request.completed) return;
-      request.completed = true;
-      ipcMain.removeListener("did-prepare-to-unload", callback);
+    const request = new WindowUnloadRequest(this.browserWindow, reason, (approved) => {
       this.unloadApproved = approved;
       if (!approved) {
-        request.dispose();
         this.unloadRequest = null;
         this.unloading = false;
         this.lumineApplication.quitting = false;
       }
-      resolve(approved);
-    };
-    request.finish = finish;
-    ipcMain.on("did-prepare-to-unload", callback);
-    this.browserWindow.once("closed", closed);
+    });
+    this.unloadRequest = request;
+    this.unloadApproved = false;
+    this.lastPrepareToUnloadPromise = request.promise;
+    request.listen();
     // A renderer that cannot be reached has no remaining state to save.
-    if (!this.sendToRenderer("prepare-to-unload", { id: request.id, reason })) finish(true);
+    if (!this.sendToRenderer("prepare-to-unload", { id: request.id, reason })) request.finish(true);
     return request.promise;
   }
 
@@ -543,19 +502,10 @@ module.exports = class LumineWindow extends EventEmitter {
     this.closeCommitted = true;
     if (request.closeTimer || this.browserWindow.isDestroyed()) return;
     this.windowState?.freeze();
-    // Saving and close confirmation have finished. Allow orderly teardown in
-    // the hidden renderer, then fall back to its normal beforeunload cleanup.
-    request.closeTimer = setTimeout(() => {
-      if (this.browserWindow.isDestroyed()) return;
-      console.warn("Window cleanup did not finish after committing its close");
+    request.startCloseTimeout(() => {
       this.unloadApproved = true;
-      request.destroyTimer = setTimeout(() => {
-        if (!this.browserWindow.isDestroyed()) this.browserWindow.destroy();
-      }, FORCE_CLOSE_TIMEOUT_MS);
-      request.destroyTimer.unref?.();
       this.close();
-    }, COMMITTED_CLOSE_TIMEOUT_MS);
-    request.closeTimer.unref?.();
+    });
     for (const hide of [() => this.browserWindow.hide(), () => this.auxiliaryWindowBroker.hide()]) {
       try {
         hide();
