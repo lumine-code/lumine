@@ -3,6 +3,7 @@ const { normalizeDescriptor } = require("./workspace-drop-protocol");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const { PaneItemOperationError, assertItemLocation } = require("./pane-item-contract");
 const transferText = require("./pane-item-transfer-text");
+const PaneItemTransferDestination = require("./pane-item-transfer-destination");
 const {
   awaitLifecycleCleanup,
   captureLifecycleError,
@@ -15,11 +16,6 @@ function cancelledError() {
 
 function itemURI(item) {
   return item.getURI?.() ?? (typeof item.getText === "function" ? "" : null);
-}
-
-function captureStagedViewState(item) {
-  const viewState = item.serializeViewState?.();
-  return viewState && { viewState, scrollIntentVersion: item.getScrollIntent?.()?.version };
 }
 
 /**
@@ -655,32 +651,10 @@ class PaneItemTransferScope {
     return result && typeof result.then === "function" ? result.then(finish) : finish(result);
   }
 
-  assertNoCollision(uri, items) {
-    if (!uri) return;
-    if (
-      items.some(
-        (item) =>
-          itemURI(item) === uri &&
-          item.getFileState?.() !== "unmodified" &&
-          item.getFileState?.() != null,
-      )
-    ) {
-      throw new Error("The target window already has unsaved changes for this file");
-    }
-  }
-
   async openRemoteItem(context, prepared) {
     const { workspace, workspaceDrops, windowService } = this.service;
     const { descriptor, sourceWindowId, transferItem } = prepared;
-    const itemsBeforeOpen = new Set(workspace.getPaneItems());
-    this.assertNoCollision(transferItem.uri, [...itemsBeforeOpen]);
-    // Reopening an existing item emits opener hooks before its Promise resolves.
-    // Retain the destination's view state before those hooks can change it.
-    const viewStatesBeforeOpen = new Map(
-      [...itemsBeforeOpen]
-        .filter((candidate) => typeof candidate.serializeViewState === "function")
-        .map((candidate) => [candidate, candidate.serializeViewState()]),
-    );
+    const destination = new PaneItemTransferDestination(workspace, transferItem.uri);
     const targetPane = context.resolvePane({ allowSplit: prepared.allowSplit });
     this.assertLocation(targetPane, descriptor);
     const item = await workspace.open(transferItem.uri, {
@@ -693,50 +667,15 @@ class PaneItemTransferScope {
     if (!item) throw new Error("The target window could not open the dragged pane item");
     const openedPane = workspace.paneForItem(item);
     if (!openedPane) throw new Error("The opened pane item has no owning pane");
-    const existedBeforeOpen = itemsBeforeOpen.has(item);
-    const sharedBufferItem =
-      !existedBeforeOpen && typeof item.getBuffer === "function"
-        ? [...itemsBeforeOpen].find((candidate) => candidate.getBuffer?.() === item.getBuffer())
-        : null;
-    const original = {
-      existedBeforeOpen,
-      pane: openedPane,
-      index: openedPane.getItems().indexOf(item),
-      activeItem: openedPane.getActiveItem(),
-      text: existedBeforeOpen || sharedBufferItem ? transferText.capture(item) : undefined,
-      viewState: existedBeforeOpen ? viewStatesBeforeOpen.get(item) : undefined,
-      sharedViewStates:
-        typeof item.getBuffer === "function"
-          ? [...itemsBeforeOpen]
-              .filter(
-                (candidate) =>
-                  candidate !== item &&
-                  candidate.getBuffer?.() === item.getBuffer() &&
-                  typeof candidate.serializeViewState === "function",
-              )
-              .map((candidate) => ({ item: candidate, state: viewStatesBeforeOpen.get(candidate) }))
-          : [],
-    };
+    destination.captureOpenedItem(item, openedPane);
     let committed = false;
-    let stagedText = transferText.capture(item);
     try {
       this.assertAvailable();
       this.assertLocation(targetPane, descriptor);
-      this.assertNoCollision(transferItem.uri, workspace.getPaneItems());
-      if (Object.hasOwn(transferItem, "modifiedText") && typeof item.setText !== "function") {
-        throw new Error("The target item cannot restore the transferred content");
-      }
-      if (transferItem.textTransfer && !item.getBuffer?.()?.getTextSnapshot)
-        throw new Error("The target item cannot restore chunked text");
-      if (transferItem.textEditorState && typeof item.restoreViewState !== "function") {
-        throw new Error("The target item cannot restore the transferred view state");
-      }
+      destination.assertCanStage(transferItem);
       this.moveItem(openedPane, targetPane, item, context.index);
       if (Object.hasOwn(transferItem, "modifiedText") || transferItem.textTransfer) {
-        if (original.text !== undefined) {
-          original.buffer = item.getBuffer?.();
-          original.checkpoint = original.buffer?.createCheckpoint();
-        }
+        destination.checkpointText();
         const text = transferItem.textTransfer
           ? await transferText.receive(
               workspaceDrops,
@@ -749,15 +688,9 @@ class PaneItemTransferScope {
               () => this.assertAvailable(),
             )
           : transferItem.modifiedText;
-        if (!transferText.matches(item, stagedText))
-          throw new Error("The target item changed while its text was being transferred");
-        transferText.restore(item, text);
+        destination.stageText(text);
       }
-      if (transferItem.textEditorState) item.restoreViewState(transferItem.textEditorState);
-      stagedText = transferText.capture(item);
-      original.stagedViewState = captureStagedViewState(item);
-      for (const entry of original.sharedViewStates)
-        entry.staged = captureStagedViewState(entry.item);
+      destination.stageViewState(transferItem.textEditorState);
       this.assertAvailable();
       this.assertLocation(targetPane, descriptor);
       if (workspace.paneForItem(item) !== targetPane || item.isDestroyed?.()) {
@@ -768,7 +701,7 @@ class PaneItemTransferScope {
       committed = await workspaceDrops.commit(descriptor.token, { sourceWindowId });
       if (!committed) throw new Error("The source window rejected the pane item transfer");
     } catch (error) {
-      if (!committed) await this.restoreRemoteItem(item, original, stagedText);
+      if (!committed) await destination.rollback();
       throw error;
     }
     if (!this.disposed && !this.service.destroyed) {
@@ -781,87 +714,6 @@ class PaneItemTransferScope {
       }
     }
     return { pane: targetPane, item };
-  }
-
-  async restoreRemoteItem(item, original, stagedText) {
-    const { workspace } = this.service;
-    const currentPane = workspace.paneForItem(item);
-    if (!original.existedBeforeOpen) {
-      // Edits made after staging belong to the target user, even on failure.
-      if (transferText.matches(item, stagedText)) {
-        if (original.text !== undefined) this.restoreText(item, original);
-        await currentPane?.destroyItem(item, true);
-      }
-      return;
-    }
-    if (currentPane && currentPane !== original.pane && !original.pane.isDestroyed()) {
-      currentPane.moveItemToPane(item, original.pane, original.index);
-    } else if (currentPane === original.pane) {
-      original.pane.moveItem(item, original.index);
-    }
-    if (original.text !== undefined && transferText.matches(item, stagedText)) {
-      this.restoreText(item, original);
-    }
-    if (original.activeItem && original.pane.getItems().includes(original.activeItem)) {
-      original.pane.activateItem(original.activeItem);
-    }
-  }
-
-  restoreText(item, original) {
-    // Compare before restoring text: replacing a shared buffer itself moves
-    // selection markers in every editor that displays it.
-    const snapshots = new Map(original.sharedViewStates.map((entry) => [entry.item, entry]));
-    if (original.viewState) {
-      snapshots.set(item, { state: original.viewState, staged: original.stagedViewState });
-    }
-    const sharedItems = original.buffer
-      ? this.service.workspace
-          .getPaneItems()
-          .filter((candidate) => candidate.getBuffer?.() === original.buffer)
-      : [item];
-    const viewStates = sharedItems.flatMap((candidate) => {
-      if (candidate.isDestroyed?.() || typeof candidate.serializeViewState !== "function")
-        return [];
-      const current = candidate.serializeViewState();
-      const captured = snapshots.get(candidate);
-      let state = current;
-      if (captured) {
-        if (!captured.staged) {
-          state = captured.state;
-        } else {
-          state = { ...current };
-          const { viewState: staged, scrollIntentVersion } = captured.staged;
-          if (JSON.stringify(current.selections) === JSON.stringify(staged.selections)) {
-            state.selections = captured.state.selections;
-          }
-          // Applying the staged anchor can change the visible row after capture.
-          // Only a new scroll request should supersede the destination's saved view.
-          const currentIntent = candidate.getScrollIntent?.();
-          const unchangedVerticalScroll =
-            scrollIntentVersion === undefined
-              ? current.scrollTopRow === staged.scrollTopRow
-              : currentIntent?.version === scrollIntentVersion;
-          if (unchangedVerticalScroll) {
-            state.scrollTopRow = captured.state.scrollTopRow;
-            if (captured.state.scrollAnchor) state.scrollAnchor = captured.state.scrollAnchor;
-            else delete state.scrollAnchor;
-          } else if (currentIntent?.pendingReveal) {
-            // The visible viewport still precedes this reveal. Let it render
-            // after text rollback without overriding it with the old position.
-            delete state.scrollTopRow;
-            delete state.scrollAnchor;
-          }
-          if (current.scrollLeftColumn === staged.scrollLeftColumn) {
-            state.scrollLeftColumn = captured.state.scrollLeftColumn;
-          }
-        }
-      }
-      return [{ item: candidate, state }];
-    });
-    if (original.checkpoint == null || !original.buffer.revertToCheckpoint(original.checkpoint)) {
-      transferText.restore(item, original.text);
-    }
-    for (const entry of viewStates) entry.item.restoreViewState(entry.state);
   }
 
   moveItem(sourcePane, targetPane, item, index, { activatePane = false } = {}) {
