@@ -1789,6 +1789,18 @@ describe("Pane", () => {
       expect(newPane.getActiveItem()).toEqual(newPane.itemAtIndex(1));
     });
 
+    it("keeps the active tab when an earlier saved item is unavailable", () => {
+      const deserialize = lumine.deserializers.deserialize.bind(lumine.deserializers);
+      spyOn(lumine.deserializers, "deserialize").and.callFake((state) =>
+        state.name === "A" ? undefined : deserialize(state),
+      );
+      pane.activateItemAtIndex(1);
+
+      const restored = Pane.deserialize(pane.serialize(), lumine);
+      expect(restored.getItems().map((item) => item.name)).toEqual(["B", "C"]);
+      expect(restored.getActiveItem().name).toBe("B");
+    });
+
     it("restores the active item when it doesn't implement getURI()", () => {
       pane.items[1].getURI = null;
       pane.activateItemAtIndex(1);

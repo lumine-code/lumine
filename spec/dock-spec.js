@@ -5,6 +5,52 @@ const etch = require("@lumine-code/etch");
 const getNextUpdatePromise = () => etch.getScheduler().nextUpdatePromise;
 
 describe("Dock", () => {
+  describe("showDockItem", () => {
+    function panel(uri) {
+      const item = copyableElement("div", ["left", "right"]);
+      item.getURI = () => uri;
+      item.getDefaultLocation = () => "left";
+      return item;
+    }
+
+    it("selects and reveals a new panel immediately without activating its pane", () => {
+      const workspace = lumine.workspace;
+      jasmine.attachToDOM(workspace.getElement());
+      const centerPane = workspace.getCenter().getActivePane();
+      centerPane.activate();
+      const item = panel("dock-spec://immediate");
+      const dock = workspace.getLeftDock();
+
+      expect(workspace.showDockItem(item)).toBe(item);
+      expect(dock.isContentVisible()).toBe(true);
+      expect(dock.getActivePaneItem()).toBe(item);
+      expect(item.isConnected).toBe(true);
+      expect(workspace.getActivePane()).toBe(centerPane);
+
+      workspace.showDockItem(item, { focus: true });
+      expect(workspace.getActivePane()).toBe(dock.getActivePane());
+    });
+
+    it("reveals the existing split and keeps the remembered dock after the item is removed", () => {
+      const workspace = lumine.workspace;
+      const item = panel("dock-spec://placement");
+      workspace.showDockItem(item, { location: "right", split: "down" });
+      const dock = workspace.getRightDock();
+      const pane = workspace.paneForItem(item);
+      expect(dock.getPanes()).toHaveLength(2);
+
+      workspace.toggleDockItem(item);
+      expect(dock.isVisible()).toBe(false);
+      expect(workspace.showDockItem(panel(item.getURI()))).toBe(item);
+      expect(workspace.paneForItem(item)).toBe(pane);
+
+      pane.removeItem(item);
+      const replacement = panel(item.getURI());
+      expect(workspace.showDockItem(replacement)).toBe(replacement);
+      expect(workspace.paneContainerForItem(replacement)).toBe(dock);
+    });
+  });
+
   describe("an empty dock's context menu", () => {
     it("offers Hide Dock in every dock and hides the selected dock", async () => {
       await lumine.reset();
@@ -1004,6 +1050,8 @@ describe("Dock", () => {
       jasmine.attachToDOM(lumine.workspace.getElement());
       const dock = lumine.workspace.getLeftDock();
       const item = copyableElement("div", ["left"]);
+      const contentChanged = jasmine.createSpy("content visibility changed");
+      dock.onDidChangeContentVisibility(contentChanged);
 
       dock.beginInitialRestore({ size: 173, visible: true });
       dock.getActivePane().addItem(item);
@@ -1013,12 +1061,18 @@ describe("Dock", () => {
       expect(dock.isVisible()).toBe(true);
       expect(dock.getElement().offsetWidth).toBe(173);
       expect(dock.refs.wrapperElement).toHaveClass("lumine-dock-restoring");
+      expect(dock.getElement().querySelector('.dock-loading[role="status"]')).toBeTruthy();
+      expect(dock.isContentVisible()).toBe(false);
+      expect(contentChanged).not.toHaveBeenCalled();
 
       dock.endInitialRestore();
 
       expect(dock.isVisible()).toBe(true);
       expect(dock.getActivePaneItem()).toBe(item);
       expect(dock.refs.wrapperElement).not.toHaveClass("lumine-dock-restoring");
+      expect(dock.getElement().querySelector(".dock-loading")).toBeNull();
+      expect(dock.isContentVisible()).toBe(true);
+      expect(contentChanged.calls.allArgs()).toEqual([[true]]);
     });
 
     it("defers a package's request to show a saved hidden dock", async () => {

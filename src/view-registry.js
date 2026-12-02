@@ -210,6 +210,37 @@ module.exports = class ViewRegistry {
 
   /**
    * @public
+   * @status extended
+   *
+   * Create a dock item's initial loading view. Keep it mounted until the first
+   * complete result, empty state, or action is available.
+   * @param {Object} options
+   * @param {String} options.message - A description of the current operation.
+   * @param {String} [options.icon] - The semantic icon name used by the item.
+   * @returns {HTMLElement} An accessible status with an indeterminate indicator.
+   */
+  createDockLoadingView({ icon = "dashboard", message }) {
+    const document = this.lumineEnvironment.document ?? globalThis.document;
+    const status = document.createElement("div");
+    status.className = "dock-loading";
+    status.setAttribute("role", "status");
+
+    const mark = document.createElement("span");
+    mark.className = "dock-loading-icon";
+    mark.setAttribute("aria-hidden", "true");
+    const glyph = document.createElement("span");
+    glyph.className = "icon";
+    this.lumineEnvironment.icons.applyTo(glyph, { name: icon || "dashboard" }, { live: false });
+    mark.append(glyph);
+
+    const label = document.createElement("span");
+    label.textContent = message;
+    status.append(mark, label);
+    return status;
+  }
+
+  /**
+   * @public
    * @status essential
    *
    * Register a factory that creates DOM views for model objects.

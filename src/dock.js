@@ -205,7 +205,21 @@ module.exports = class Dock {
     return this.state.visible;
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Check whether the dock is showing pane content. Startup can reserve its
+   * geometry and display a loading status before exposing any pane views.
+   * @returns {Boolean} Whether the pane content is revealed.
+   * @category Visibility
+   */
+  isContentVisible() {
+    return this.state.visible && !this.state.restoring && !this.state.defaultItemLoading;
+  }
+
   setState(newState) {
+    const wasContentVisible = this.isContentVisible();
     const prevState = this.state;
     const nextState = Object.assign({}, prevState, newState);
 
@@ -222,7 +236,8 @@ module.exports = class Dock {
       if (
         shouldBeVisible !== wasVisible ||
         this.state.size !== prevState.size ||
-        this.state.restoring !== prevState.restoring
+        this.state.restoring !== prevState.restoring ||
+        this.state.defaultItemLoading !== prevState.defaultItemLoading
       )
         etch.updateSync(this);
       else etch.update(this);
@@ -233,6 +248,10 @@ module.exports = class Dock {
     }
     if (visible !== prevState.visible) {
       this.emitter.emit("did-change-visible", visible);
+    }
+    const contentVisible = this.isContentVisible();
+    if (contentVisible !== wasContentVisible) {
+      this.emitter.emit("did-change-content-visibility", contentVisible);
     }
   }
 
@@ -263,6 +282,12 @@ module.exports = class Dock {
     const wrapperStyle = { [this.widthOrHeight]: `${size}px` };
     const wrapperClassList = ["lumine-dock-content-wrapper", this.location];
     if (this.state.restoring) wrapperClassList.push("lumine-dock-restoring");
+    const loading =
+      this.state.visible && (this.state.restoreLoading || this.state.defaultItemLoading);
+    if (loading && this.loadingOptions !== loading) {
+      this.loadingView = this.viewRegistry.createDockLoadingView(loading);
+      this.loadingOptions = loading;
+    }
 
     return $(
       "lumine-dock",
@@ -289,6 +314,7 @@ module.exports = class Dock {
             $(ElementComponent, { element: this.paneContainer.getElement() }),
             $.div({ className: cursorOverlayElementClassList.join(" ") }),
           ),
+          loading ? $(ElementComponent, { element: this.loadingView }) : null,
         ),
         $(DockToggleButton, {
           ref: "toggleButton",
@@ -317,8 +343,8 @@ module.exports = class Dock {
 
   handleDidAddPaneItem() {
     if (this.state.restoring) return;
-    if (this.state.size == null) {
-      this.setState({ size: this.getInitialSize() });
+    if (this.state.size == null || this.state.defaultItemLoading) {
+      this.setState({ size: this.state.size ?? this.getInitialSize(), defaultItemLoading: null });
     }
   }
 
@@ -525,6 +551,7 @@ module.exports = class Dock {
   reserveSpaceForItem(item) {
     this.setState({
       visible: true,
+      defaultItemLoading: loadingStatusForItem(item),
       size: Math.max(
         MINIMUM_SIZE,
         this.state.size || getPreferredSize(item, this.location) || DEFAULT_INITIAL_SIZE,
@@ -543,11 +570,13 @@ module.exports = class Dock {
   }
 
   serialize() {
+    const item = this.getActivePaneItem();
     return {
       deserializer: "Dock",
       size: this.state.size,
       paneContainer: this.paneContainer.serialize(),
       visible: this.state.visible,
+      ...(item && this.state.visible ? { loading: loadingStatusForItem(item) } : {}),
     };
   }
 
@@ -557,6 +586,7 @@ module.exports = class Dock {
       restoring: true,
       size: serialized.size || null,
       visible: Boolean(serialized.visible),
+      restoreLoading: serialized.loading || { message: "Restoring dock…" },
     });
   }
 
@@ -568,7 +598,13 @@ module.exports = class Dock {
     visible = visible && hasItems;
     const size = hasItems ? this.state.size || this.getInitialSize() : null;
     this.restoreRequestedVisible = null;
-    this.setState({ restoring: false, size, visible, hovered: visible && this.state.hovered });
+    this.setState({
+      restoring: false,
+      restoreLoading: null,
+      size,
+      visible,
+      hovered: visible && this.state.hovered,
+    });
   }
 
   deserialize(serialized, deserializerManager) {
@@ -596,6 +632,18 @@ module.exports = class Dock {
    */
   onDidChangeVisible(callback) {
     return this.emitter.on("did-change-visible", callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Observe pane content reveal and concealment, including the end of startup restoration.
+   * @param {Function} callback - Receives the new content visibility.
+   * @returns {Disposable} Removes the observer.
+   */
+  onDidChangeContentVisibility(callback) {
+    return this.emitter.on("did-change-content-visibility", callback);
   }
 
   /**
@@ -1038,6 +1086,11 @@ class ElementComponent {
   update(props) {
     this.element = props.element;
   }
+}
+
+function loadingStatusForItem(item) {
+  const title = item.getTitle?.();
+  return { icon: item.getIconName?.(), message: title ? `Loading ${title}…` : "Loading dock…" };
 }
 
 function getWidthOrHeight(location) {

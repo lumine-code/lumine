@@ -42,6 +42,12 @@ function protocolForURI(uri) {
 
 const STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY = 100;
 const ALL_LOCATIONS = ["center", "left", "right", "bottom"];
+const DOCK_SPLIT_METHODS = new Map([
+  ["left", ["findLeftmostSibling", "splitLeft"]],
+  ["right", ["findRightmostSibling", "splitRight"]],
+  ["up", ["findTopmostSibling", "splitUp"]],
+  ["down", ["findBottommostSibling", "splitDown"]],
+]);
 
 function hasPaneItemsToDeserialize(root) {
   if (!root) return false;
@@ -306,6 +312,8 @@ module.exports = class Workspace extends Model {
   #windowRestoreOpenOptions = new WeakSet();
   #openerRegistry;
   #defaultDockItems;
+  #itemLocations = new Map();
+  #showingDockItems = new WeakSet();
   #search;
 
   constructor(params) {
@@ -1119,6 +1127,13 @@ module.exports = class Workspace extends Model {
 
   initialize({ configDirPath }) {
     this.itemLocationStore.initialize({ configDirPath });
+    if (this.enablePersistence) {
+      try {
+        this.#itemLocations = new Map(this.itemLocationStore.loadEntriesSync());
+      } catch (error) {
+        console.error("Unable to load previous pane item locations", error);
+      }
+    }
 
     this.subscribeToAddedItems();
     this.subscribeToRegisteredTextEditorGrammarUsage();
@@ -1981,19 +1996,30 @@ module.exports = class Workspace extends Model {
           );
         });
         pane.onDidAddItem(({ item }) => {
-          if (typeof item.getURI === "function" && this.enablePersistence) {
-            const uri = item.getURI();
-            if (uri) {
-              const location = paneContainer.getLocation();
-              const defaultLocation = defaultLocationForItem(item);
-              if (location === defaultLocation) {
-                this.itemLocationStore.delete(item.getURI());
-              } else {
-                this.itemLocationStore.save(item.getURI(), location);
-              }
-            }
-          }
+          this.#rememberItemLocation(item, item.getURI?.(), paneContainer.getLocation());
         });
+      });
+    }
+  }
+
+  #rememberItemLocation(item, uri, location) {
+    if (!uri) return;
+    const previous = this.#itemLocations.get(uri);
+    const preferred = location === defaultLocationForItem(item) ? undefined : location;
+    if (preferred) this.#itemLocations.set(uri, preferred);
+    else this.#itemLocations.delete(uri);
+    if (!this.enablePersistence) return;
+
+    const persist = () =>
+      preferred ? this.itemLocationStore.save(uri, preferred) : this.itemLocationStore.delete(uri);
+    if (!this.#showingDockItems.has(item)) {
+      persist();
+    } else if (previous !== preferred) {
+      // The preference takes effect in memory now. A database write must not
+      // delay the frame in which the dock opens.
+      setImmediate(() => {
+        if (!this.isAlive() || this.#itemLocations.get(uri) !== preferred) return;
+        void persist().catch((error) => console.error("Unable to save the dock location", error));
       });
     }
   }
@@ -2083,11 +2109,7 @@ module.exports = class Workspace extends Model {
     if (reuseRequest?.item === item) this.recordReusedPendingItemURI(reuseRequest);
     this.invalidateLongTitles();
     this.itemOpened(item);
-    if (newURI && this.enablePersistence) {
-      const location = pane.getContainer().getLocation();
-      if (location === defaultLocationForItem(item)) this.itemLocationStore.delete(newURI);
-      else this.itemLocationStore.save(newURI, location);
-    }
+    this.#rememberItemLocation(item, newURI, pane.getContainer().getLocation());
     if (this.getActivePaneItem() === item) this.didChangeActivePaneItem(item);
     if (this.getCenter().getActivePaneItem() === item)
       this.didChangeCenterTextEditorResolutions(item);
@@ -3005,6 +3027,102 @@ module.exports = class Workspace extends Model {
     }
 
     return { foundItems, closingItems };
+  }
+
+  #resolveDockItem(item) {
+    if (!item || typeof item !== "object" || typeof item.then === "function") {
+      throw new TypeError("A dock item must be constructed synchronously before it is shown.");
+    }
+    if (this.paneForItem(item)) return item;
+    const singleton = this.#paneItemRegistry.getItemForSingletonKey(item.getSingletonKey?.());
+    const uri = this.getItemURI(item);
+    return singleton ?? (uri ? this.paneForURI(uri)?.itemForURI(uri) : null) ?? item;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Synchronously select an already constructed dock item and reveal its dock.
+   * Show a lightweight view immediately and let it update when its data is ready.
+   * An existing item with the same singleton key or URI keeps its current pane.
+   *
+   * @param {Object} item - The dock item to show.
+   * @param {Object} [options]
+   * @param {Boolean} [options.focus=false] - Focus the destination pane.
+   * @param {String} [options.location] - Requested dock for a new item, overriding its remembered location.
+   * @param {String} [options.split] - Place a new item at the left, right, up or down edge of the dock.
+   * @returns {Object|undefined} The displayed item, or undefined if it cannot be shown in a dock.
+   * @category Dock Items
+   */
+  showDockItem(item, { focus = false, location, split } = {}) {
+    if (!this.isAlive() || this.#resettingItemOpens || this.projectStateChanging) return;
+    item = this.#resolveDockItem(item);
+    if (item.isDestroyed?.()) return;
+    let pane = this.paneForItem(item);
+    const alreadyPlaced = Boolean(pane);
+    let dock = this.paneContainers[pane?.getContainer()?.getLocation()];
+    if (!pane) {
+      const allowed = allowedLocationsForItem(item).filter(
+        (candidate) => this.paneContainers[candidate] instanceof Dock,
+      );
+      const preferred =
+        location ?? this.#itemLocations.get(this.getItemURI(item)) ?? defaultLocationForItem(item);
+      dock = this.paneContainers[allowed.includes(preferred) ? preferred : allowed[0]];
+      pane = dock?.getActivePane();
+    }
+    if (!(dock instanceof Dock) || !pane || pane.isDestroyed()) return;
+
+    this.#showingDockItems.add(item);
+    try {
+      if (split && !alreadyPlaced) {
+        const edge = DOCK_SPLIT_METHODS.get(split);
+        if (!edge) throw new TypeError(`Invalid dock split '${split}'.`);
+        const sibling = pane[edge[0]]();
+        if (sibling === pane) {
+          pane = pane[edge[1]]({ items: [item], activate: false });
+          this.#rememberItemLocation(item, this.getItemURI(item), dock.getLocation());
+        } else {
+          pane = sibling;
+        }
+      }
+      if (pane.getPendingItem() === item) pane.clearPendingItem();
+      pane.activateItem(item);
+    } finally {
+      this.#showingDockItems.delete(item);
+    }
+    if (pane.isDestroyed() || pane.getActiveItem() !== item) return;
+    dock.show();
+    if (focus && dock.isContentVisible() && !pane.isDestroyed()) pane.activate();
+    if (pane.isDestroyed() || !pane.getItems().includes(item)) return;
+
+    this.itemOpened(item);
+    const uri = this.getItemURI(item);
+    this.emitter.emit("did-open", { uri, pane, item, index: pane.getActiveItemIndex() });
+    if (uri && pane.getItems().includes(item))
+      this.packageManager.hooks.trigger(`${uri}:uri-opened`);
+    return item;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Hide the dock if it is showing this item. Otherwise reveal the item while retaining focus.
+   * @param {Object} item - The dock item to toggle.
+   * @returns {Object|undefined} The item when revealed, or undefined when hidden or unavailable.
+   * @category Dock Items
+   */
+  toggleDockItem(item) {
+    if (!this.isAlive() || this.#resettingItemOpens || this.projectStateChanging) return;
+    item = this.#resolveDockItem(item);
+    const pane = this.paneForItem(item);
+    const dock = this.paneContainers[pane?.getContainer()?.getLocation()];
+    if (dock instanceof Dock && dock.isVisible() && pane.getActiveItem() === item) {
+      dock.hide();
+      return;
+    }
+    return this.showDockItem(item);
   }
 
   /**

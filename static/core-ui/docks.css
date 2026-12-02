@@ -113,6 +113,71 @@ lumine-dock {
   visibility: hidden;
 }
 
+.dock-loading {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75em;
+  padding: 0.75em;
+  color: var(--text-color-subtle);
+  text-align: center;
+}
+
+.dock-loading[hidden] {
+  display: none;
+}
+
+.dock-loading-icon {
+  --ui-icon-size: 32px;
+  --ui-icon-spacing: 0px;
+  position: relative;
+  display: grid;
+  width: 58px;
+  height: 58px;
+  flex: none;
+  place-items: center;
+  color: var(--accent-indicator-color);
+}
+
+.dock-loading-icon > .icon::before {
+  margin: 0;
+  font-size: var(--ui-icon-size);
+}
+
+.dock-loading-icon::after {
+  position: absolute;
+  inset: 0;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-block-end-color: transparent;
+  border-radius: 50%;
+  animation: dock-loading-spin 1.1s linear infinite;
+  content: "";
+}
+
+@keyframes dock-loading-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-loading-icon::after {
+    animation: none;
+  }
+}
+
+.lumine-dock-mask > .dock-loading {
+  position: absolute;
+  inset: 0;
+  background-color: var(--tool-panel-background-color);
+  pointer-events: none;
+}
+
 /* Toggle button -------------- */
 
 /* Keep the arc centered on the outer edge. Expose one more pixel of the

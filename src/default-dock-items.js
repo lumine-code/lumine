@@ -104,8 +104,12 @@ module.exports = class DefaultDockItems {
           released = true;
           presentation.dispose();
           registration.controller.signal.removeEventListener("abort", release);
-          if (!dock.destroyed && dock.getPaneItems().length === 0)
-            dock.setState({ visible: false, size: previousSize });
+          if (!dock.destroyed) {
+            dock.setState({
+              defaultItemLoading: null,
+              ...(dock.getPaneItems().length === 0 ? { visible: false, size: previousSize } : {}),
+            });
+          }
         };
         registration.release = release;
         registration.controller.signal.addEventListener("abort", release, { once: true });

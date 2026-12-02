@@ -46,6 +46,10 @@ module.exports = class StateStore {
     return this._getOrCreateImplementation().loadSync(key);
   }
 
+  loadEntriesSync() {
+    return this._getOrCreateImplementation().loadEntriesSync();
+  }
+
   delete(key) {
     return this._getOrCreateImplementation().delete(key);
   }

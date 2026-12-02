@@ -40,13 +40,15 @@ module.exports = class Pane {
     const activeItemURI = state.activeItemURI || state.activeItemUri;
 
     const items = [];
-    for (const itemState of state.items) {
+    let activeItem;
+    for (const [index, itemState] of state.items.entries()) {
       const item = deserializers.deserialize(itemState);
       if (item) items.push(item);
+      if (index === activeItemIndex) activeItem = item;
     }
     state.items = items;
 
-    state.activeItem = items[activeItemIndex];
+    state.activeItem = activeItem;
     if (!state.activeItem && activeItemURI) {
       state.activeItem = state.items.find(
         (item) => typeof item.getURI === "function" && item.getURI() === activeItemURI,

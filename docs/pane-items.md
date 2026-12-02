@@ -12,6 +12,14 @@ Items implement `getTitle()` and expose a DOM element through `getElement()`, th
 
 `getSingletonKey()` returns a namespaced non-empty string for a resource that has one item in this workspace, or null when uniqueness is not required. Workspace tools use a constant key; independent search results and command executions use different resource keys. Reopening an existing key activates its existing item without making a split. Changing the key emits `onDidChangeSingletonKey(callback)`, or `onDidChangeURI(callback)` when it follows the URI; subscriptions return a Disposable. Publish the change before awaiting rendering so the former resource slot is immediately available. Closing the item releases its key.
 
+## Opening dock items
+
+Use `workspace.showDockItem(item, { focus })` to select and reveal a dock item synchronously. Construct a lightweight item first, with its stable title, icon and view root. The workspace reuses its existing pane or chooses a dock from the saved location and the item's allowed locations. Focus is opt-in. Use `workspace.toggleDockItem(item)` for a visibility toggle that preserves the item and its state.
+
+If the initial content needs asynchronous work, show `views.createDockLoadingView({ icon, message })` inside the item and update the same root when the first complete result arrives. Render cached content immediately when it is valid for the current context. Show loading, content, empty, error and user actions such as sign-in when their corresponding state is known. Keep post-load updates from taking focus, and reject results that arrive after the item closes or changes context.
+
+A dock may reserve its saved layout while restoring. Check `dock.isContentVisible()` and use `dock.onDidChangeContentVisibility(callback)` when work should start only once the dock's content is revealed. Check the pane's active item separately when the work belongs to the selected card.
+
 ## Tab connection
 
 An active standard tab is open toward its item's content by default. Add `tab-content-separated` to the pane item's view root when the content should have a continuous boundary below the tabs, such as a terminal with its own palette or a table whose header has a different background. The class applies in the center and every dock; compact icon tabs keep their existing presentation. Packages may toggle the class as their view changes, without events or changes to the tab DOM.
