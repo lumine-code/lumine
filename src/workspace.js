@@ -1288,23 +1288,26 @@ module.exports = class Workspace extends Model {
    * it during package activation. Call this from the package's synchronous
    * bootstrap and dispose the registration when the package deactivates.
    *
-   * After the synchronous package bootstraps, the workspace calls `getItem`
-   * and reads the item's `getDefaultVisibility()`. It reserves the dock's space
-   * before the first workspace frame, then opens its content after layout
-   * restoration. A saved dock layout takes precedence over defaults.
+   * After the synchronous package bootstraps, the workspace checks `placement`
+   * when provided and only calls `getItem` for an eligible dock. The actual
+   * item still determines its visibility, location and size. The workspace
+   * reserves the dock's space before the first workspace frame, then opens its
+   * content after layout restoration. A saved dock layout takes precedence over
+   * defaults.
    * Registrations made after this initial preparation do not open automatically.
    *
    * Disposing cancels an unfinished default opening. The package retains
    * ownership of the item and is responsible for destroying it on deactivation.
    *
    * @param {Function} getItem - Return the package's current dock item synchronously.
+   * @param {Object} [placement] - An optional lightweight declaration of the item's synchronous `getDefaultVisibility()`, `getDefaultLocation()` and, if needed to determine its location, `getAllowedLocations()` methods.
    * @returns {Disposable} The registration to dispose when the package deactivates.
    * @category Dock Items
    */
-  addDefaultDockItem(getItem) {
+  addDefaultDockItem(getItem, placement) {
     if (typeof getItem !== "function") throw new TypeError("Expected a dock item factory");
     if (!this.isAlive() || this.#defaultDockItemsPrepared) return new Disposable();
-    const registration = { getItem, controller: new AbortController() };
+    const registration = { getItem, placement, controller: new AbortController() };
     this.#defaultDockItems.add(registration);
     return new Disposable(() => {
       this.#defaultDockItems.delete(registration);
@@ -1322,6 +1325,31 @@ module.exports = class Workspace extends Model {
     // Launch intent stays empty even when a package opens its welcome page
     // during activation. Requested files may not have arrived in center yet.
     const projectOrEmpty = hasProject || (!hasOpenFiles && !hasPaneItemTransfer);
+    const isEligible = (item) => {
+      const visibility = item.getDefaultVisibility?.();
+      if (visibility == null || visibility === false || visibility === "manual") return false;
+      if (visibility !== "visible" && visibility !== "project-or-empty")
+        throw new TypeError(`Unknown default dock visibility: ${visibility}`);
+      return visibility === "visible" || projectOrEmpty;
+    };
+    const availableDockFor = (item, isCurrent) => {
+      const preferredLocation = defaultLocationForItem(item);
+      const allowedLocations = allowedLocationsForItem(item);
+      const location = allowedLocations.includes(preferredLocation)
+        ? preferredLocation
+        : allowedLocations[0];
+      if (!DOCK_LOCATIONS.includes(location))
+        throw new TypeError("Default dock items must open in a dock");
+      const dock = this.paneContainers[location];
+      if (
+        isCurrent() &&
+        !savedLocations.has(location) &&
+        dock.getPaneItems().length === 0 &&
+        !dock.isVisible()
+      ) {
+        return dock;
+      }
+    };
     for (const registration of [...this.#defaultDockItems]) {
       const isCurrent = () =>
         this.isAlive() &&
@@ -1331,32 +1359,18 @@ module.exports = class Workspace extends Model {
       try {
         if (!isCurrent() || DOCK_LOCATIONS.every((location) => savedLocations.has(location)))
           continue;
+        const { placement } = registration;
+        if (placement && (!isEligible(placement) || !availableDockFor(placement, isCurrent)))
+          continue;
         const item = registration.getItem();
         if (!isCurrent() || !item || item.isDestroyed?.()) continue;
         if (typeof item.then === "function")
           throw new TypeError("Default dock item factories must return synchronously");
-        const visibility = item.getDefaultVisibility?.();
-        if (visibility == null || visibility === false || visibility === "manual") continue;
-        if (visibility !== "visible" && visibility !== "project-or-empty")
-          throw new TypeError(`Unknown default dock visibility: ${visibility}`);
-        if (visibility === "project-or-empty" && !projectOrEmpty) continue;
+        if (!isEligible(item)) continue;
         const uri = item.getURI?.();
         if (this.paneForItem(item) || (uri && this.paneForURI(uri))) continue;
-        const preferredLocation = defaultLocationForItem(item);
-        const allowedLocations = allowedLocationsForItem(item);
-        const location = allowedLocations.includes(preferredLocation)
-          ? preferredLocation
-          : allowedLocations[0];
-        if (!DOCK_LOCATIONS.includes(location))
-          throw new TypeError("Default dock items must open in a dock");
-        const dock = this.paneContainers[location];
-        if (
-          !isCurrent() ||
-          savedLocations.has(location) ||
-          dock.getPaneItems().length > 0 ||
-          dock.isVisible()
-        )
-          continue;
+        const dock = availableDockFor(item, isCurrent);
+        if (!dock) continue;
         const previousSize = dock.state.size;
         dock.reserveSpaceForItem(item);
         registration.item = item;

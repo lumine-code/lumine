@@ -55,9 +55,9 @@ describe("default dock items", () => {
     return item;
   }
 
-  function registerItem(item = buildItem()) {
+  function registerItem(item = buildItem(), placement) {
     const getItem = jasmine.createSpy("get default dock item").and.returnValue(item);
-    const registration = workspace.addDefaultDockItem(getItem);
+    const registration = workspace.addDefaultDockItem(getItem, placement);
     return { item, getItem, registration };
   }
 
@@ -169,6 +169,31 @@ describe("default dock items", () => {
     expect(dock.isVisible()).toBe(false);
     await openDefaults({ hasOpenFiles: true });
     expect(measure()).toEqual(before);
+  });
+
+  it("skips a declared project-or-empty factory on a standalone file launch", async () => {
+    const { getItem } = registerItem(buildItem(), {
+      getDefaultVisibility: () => "project-or-empty",
+      getDefaultLocation: () => "left",
+    });
+
+    await openDefaults({ hasOpenFiles: true });
+
+    expect(getItem).not.toHaveBeenCalled();
+    expect(workspace.getLeftDock().isVisible()).toBe(false);
+  });
+
+  it("still checks the real item's visibility after a declared placement qualifies", async () => {
+    const { getItem } = registerItem(buildItem({ visibility: "manual" }), {
+      getDefaultVisibility: () => "visible",
+      getDefaultLocation: () => "left",
+    });
+
+    await openDefaults({ hasProject: true });
+
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(workspace.getLeftDock().getPaneItems()).toEqual([]);
+    expect(workspace.getLeftDock().isVisible()).toBe(false);
   });
 
   it("keeps a saved hidden dock out of the first layout frame", async () => {
@@ -382,11 +407,15 @@ describe("default dock items", () => {
 
   it("respects a saved empty dock even when other dock state is absent", async () => {
     const state = { paneContainers: { left: workspace.getLeftDock().serialize() } };
-    const { item } = registerItem(buildItem({ visibility: "visible" }));
+    const { item, getItem } = registerItem(buildItem({ visibility: "visible" }), {
+      getDefaultVisibility: () => "visible",
+      getDefaultLocation: () => "left",
+    });
     restoreInitialState(state);
 
     await openDefaults({ hasProject: true });
 
+    expect(getItem).not.toHaveBeenCalled();
     expect(workspace.paneForItem(item)).toBeUndefined();
     expect(workspace.getLeftDock().getPaneItems()).toEqual([]);
     expect(workspace.getLeftDock().isVisible()).toBe(false);
