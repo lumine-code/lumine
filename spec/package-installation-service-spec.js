@@ -59,13 +59,13 @@ describe("PackageInstallationService", function () {
   // A GitHub archive of the installed commit: one root directory holding the
   // repository's files, gzipped, served as a fetch response. `archivedSha`
   // states which commit the archive says it holds.
-  function tarballResponse({ archivedSha } = {}) {
+  async function tarballResponse({ archivedSha } = {}) {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-installer-archive-"));
     const rootName = `repo-${SHA}`;
     fs.mkdirSync(path.join(scratch, rootName));
     writeSourceFiles(path.join(scratch, rootName));
     const archivePath = path.join(scratch, "archive.tar");
-    tar.c({ sync: true, cwd: scratch, file: archivePath }, [rootName]);
+    await tar.c({ cwd: scratch, file: archivePath }, [rootName]);
     let body = fs.readFileSync(archivePath);
     if (archivedSha) body = Buffer.concat([paxGlobalHeader(archivedSha), body]);
     body = zlib.gzipSync(body);
