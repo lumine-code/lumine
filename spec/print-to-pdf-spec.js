@@ -37,6 +37,19 @@ describe("lumine.application.printToPDF", () => {
     expect(contents.length).toBeGreaterThan(0);
   });
 
+  it("replaces an existing PDF with a completed file and leaves no publishing temporary", async () => {
+    fs.writeFileSync(outputPath, "%PDF-previous\n", { mode: 0o640 });
+    const previous = fs.statSync(outputPath, { bigint: true });
+    const result = await lumine.application.printToPDF("<h1>Replacement PDF</h1>", outputPath);
+
+    expect(result).toEqual({ outcome: "success", result: outputPath });
+    const replacement = fs.statSync(outputPath, { bigint: true });
+    expect(replacement.ino).not.toEqual(previous.ino);
+    if (process.platform !== "win32") expect(replacement.mode).toBe(previous.mode);
+    expect(fs.readFileSync(outputPath).subarray(0, 5).toString()).toBe("%PDF-");
+    expect(fs.readdirSync(path.dirname(outputPath))).toEqual([path.basename(outputPath)]);
+  });
+
   it("honours the print options it is passed", async () => {
     const portraitPath = path.join(path.dirname(outputPath), "portrait.pdf");
     await lumine.application.printToPDF("<!doctype html><title>t</title><p>x</p>", portraitPath, {
@@ -61,6 +74,7 @@ describe("lumine.application.printToPDF", () => {
     );
 
     expect(result.outcome).toBe("failure");
+    expect(result.error.code).toBe("EISDIR");
     expect(result.error.message).toBeTruthy();
   });
 

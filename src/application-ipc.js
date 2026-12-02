@@ -2,6 +2,7 @@ const { BrowserWindow, app, dialog, ipcMain, safeStorage, systemPreferences } = 
 const crypto = require("crypto");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
+const { setTimeout: delay } = require("node:timers/promises");
 const { getAccentColor } = require("./accent-color");
 const applicationLauncher = require("./application-launcher");
 const { normalizeExternalUrl } = require("./external-url");
@@ -472,6 +473,71 @@ const handleWindowBroadcast = (event, eventName, ...args) => {
   }
 };
 
+async function printDestination(outputPath) {
+  const destination = path.resolve(outputPath);
+  try {
+    return await fs.promises.realpath(destination);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  // A dangling final link still names the file an ordinary write would create.
+  let link;
+  try {
+    link = await fs.promises.readlink(destination);
+  } catch (error) {
+    if (["ENOENT", "EINVAL"].includes(error.code)) return destination;
+    throw error;
+  }
+  const parent = await fs.promises.realpath(path.dirname(destination));
+  return printDestination(path.resolve(parent, link));
+}
+
+async function publishPrintedPdf(outputPath, pdf) {
+  const destination = await printDestination(outputPath);
+  const directory = path.dirname(destination);
+  await fs.promises.mkdir(directory, { recursive: true });
+  const existing = await fs.promises.stat(destination).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (existing) {
+    if (!existing.isFile()) {
+      throw Object.assign(new Error(`The PDF destination is not a file: ${outputPath}`), {
+        code: existing.isDirectory() ? "EISDIR" : "EINVAL",
+      });
+    }
+    await fs.promises.access(destination, fs.constants.W_OK);
+  }
+  const mode = existing ? existing.mode & 0o777 : undefined;
+  const temporary = path.join(directory, `.lumine-print-${crypto.randomUUID()}.tmp`);
+  const file = await fs.promises.open(temporary, "wx", mode);
+  try {
+    try {
+      await file.writeFile(pdf);
+      if (existing && process.platform !== "win32") await file.chmod(mode);
+    } finally {
+      await file.close();
+    }
+    for (let retry = 0; ; retry++) {
+      try {
+        await fs.promises.rename(temporary, destination);
+        return;
+      } catch (error) {
+        // A Windows reader may still hold the previous file while copying it.
+        if (
+          process.platform !== "win32" ||
+          retry >= 4 ||
+          !["EACCES", "EBUSY", "EPERM"].includes(error.code)
+        )
+          throw error;
+        await delay(50 * (retry + 1));
+      }
+    }
+  } catch (error) {
+    await fs.promises.unlink(temporary).catch(() => {});
+    throw error;
+  }
+}
+
 // Render a complete HTML document to a PDF file.
 //
 // A package cannot do this itself: `BrowserWindow` is main-process only, and
@@ -503,7 +569,7 @@ const printHtmlToPDF = async (html, outputPath, options) => {
     // Backgrounds default on: a document whose code blocks and callouts lose
     // their fill prints as something the user did not see on screen.
     const pdf = await printWindow.webContents.printToPDF({ printBackground: true, ...options });
-    fs.writeFileSync(outputPath, pdf);
+    await publishPrintedPdf(outputPath, pdf);
   } finally {
     printWindow.destroy();
     try {
