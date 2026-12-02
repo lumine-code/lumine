@@ -91,6 +91,7 @@ describe("Workspace", () => {
     workspace.editorWindowHost = lumine.auxiliaryWindowHost;
     workspace.initialize({ configDirPath: lumine.getConfigDirPath() });
     workspace.deserialize(workspaceState, lumine.deserializers);
+    lumine.themes.workspace = workspace;
     lumine.repositories.attachWorkspace(workspace);
     lumine.workspaceDrops.workspace = workspace;
     workspace.workspaceDropManager = lumine.workspaceDrops;
@@ -4481,6 +4482,7 @@ describe("Workspace", () => {
 
           describe("when a custom directory searcher is registered", () => {
             let fakeSearch = null;
+            let providerRegistration;
             // Function that is invoked once all of the fields on fakeSearch are set.
             let onFakeSearchCreated = null;
 
@@ -4510,16 +4512,22 @@ describe("Workspace", () => {
             beforeEach(() => {
               fakeSearch = null;
               onFakeSearchCreated = null;
-              lumine.packages.serviceHub.provide("workspace.search-provider", "1.0.0", {
-                canSearchDirectory(directory) {
-                  return directory.getPath() === dir1;
+              providerRegistration = lumine.packages.serviceHub.provide(
+                "workspace.search-provider",
+                "1.0.0",
+                {
+                  canSearchDirectory(directory) {
+                    return directory.getPath() === dir1;
+                  },
+                  search(directory, regex, options) {
+                    fakeSearch = new FakeSearch(options);
+                    return fakeSearch;
+                  },
                 },
-                search(directory, regex, options) {
-                  fakeSearch = new FakeSearch(options);
-                  return fakeSearch;
-                },
-              });
+              );
             });
+
+            afterEach(() => providerRegistration.dispose());
 
             it("can override the built-in directory searcher on a per-directory basis", async () => {
               const foreignFilePath = "ssh://foreign-directory:8080/hello.txt";
@@ -4573,6 +4581,32 @@ describe("Workspace", () => {
               resultOfPromiseSearch = await thenable;
 
               expect(resultOfPromiseSearch).toBe("cancelled");
+            });
+
+            it("uses the earlier same-directory provider once the most recent one is removed", async () => {
+              onFakeSearchCreated = (search) => search.hoistedResolve();
+              const search = jasmine
+                .createSpy("preferred search")
+                .and.callFake((_dirs, _regex, options) => new FakeSearch(options));
+              const preferred = lumine.packages.serviceHub.provide(
+                "workspace.search-provider",
+                "1.0.0",
+                {
+                  canSearchDirectory: (directory) => directory.getPath() === dir1,
+                  search,
+                },
+              );
+              try {
+                await scan(/aaaa/, {}, () => {});
+                expect(search).toHaveBeenCalledTimes(1);
+                expect(fakeSearch).toBeNull();
+              } finally {
+                preferred.dispose();
+              }
+
+              await scan(/aaaa/, {}, () => {});
+              expect(search).toHaveBeenCalledTimes(1);
+              expect(fakeSearch).not.toBeNull();
             });
 
             it("will have the side-effect of failing the overall search if it fails", async () => {

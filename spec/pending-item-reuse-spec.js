@@ -4,6 +4,7 @@ const { flushMicrotasks } = require("./helpers/async-spec-helpers");
 
 describe("Pending pane item reuse", () => {
   let workspace, pane, opener, registration, requests, created, originalPersistence;
+  let reusePendingItem;
 
   const deferred = () => {
     let resolve, reject;
@@ -47,13 +48,7 @@ describe("Pending pane item reuse", () => {
   function registerPreviewOpener() {
     registration = workspace.addOpener(opener, {
       canReusePendingItem: (item, uri) => created.includes(item) && uri.startsWith("preview://"),
-      reusePendingItem: async (item, uri, options, { signal }) => {
-        const gate = deferred();
-        requests.push({ item, uri, options, signal, gate });
-        await gate.promise;
-        if (signal.aborted) return false;
-        item.setURI(uri);
-      },
+      reusePendingItem: (...args) => reusePendingItem(...args),
     });
   }
 
@@ -74,6 +69,13 @@ describe("Pending pane item reuse", () => {
     lumine.config.set("core.allowPendingPaneItems", true);
     requests = [];
     created = [];
+    reusePendingItem = async (item, uri, options, { signal }) => {
+      const gate = deferred();
+      requests.push({ item, uri, options, signal, gate });
+      await gate.promise;
+      if (signal.aborted) return false;
+      item.setURI(uri);
+    };
     opener = jasmine.createSpy("preview opener").and.callFake((uri) => {
       if (!uri.startsWith("preview://")) return;
       const item = makeItem(uri);
@@ -241,7 +243,7 @@ describe("Pending pane item reuse", () => {
 
   it("allows reuse to decline and uses the ordinary constructor", async () => {
     const item = await workspace.open("preview://a", { pending: true });
-    workspace.openerReuseCapabilities.get(opener).reusePendingItem = async () => false;
+    reusePendingItem = async () => false;
     const next = await workspace.open("preview://b", { pending: true });
     expect(next).not.toBe(item);
     expect(next.getURI()).toBe("preview://b");
@@ -251,7 +253,7 @@ describe("Pending pane item reuse", () => {
 
   it("preserves the old document and pending state when replacement fails", async () => {
     const item = await workspace.open("preview://a", { pending: true });
-    workspace.openerReuseCapabilities.get(opener).reusePendingItem = async () => {
+    reusePendingItem = async () => {
       throw new Error("invalid document");
     };
     let failure;
@@ -272,12 +274,7 @@ describe("Pending pane item reuse", () => {
     const item = await workspace.open("preview://a", { pending: true });
     const opened = jasmine.createSpy("opened");
     const subscription = workspace.onDidOpen(opened);
-    workspace.openerReuseCapabilities.get(opener).reusePendingItem = async (
-      _item,
-      _uri,
-      _options,
-      { signal },
-    ) => {
+    reusePendingItem = async (_item, _uri, _options, { signal }) => {
       expect(signal.aborted).toBe(false);
       const error = new Error("Explicit navigation superseded the preview");
       error.name = "AbortError";
@@ -292,7 +289,7 @@ describe("Pending pane item reuse", () => {
     expect(item.isDestroyed()).toBe(false);
     expect(workspace.destroyedItemURIs).not.toContain("preview://a");
     expect(workspace.incoming.size).toBe(0);
-    workspace.openerReuseCapabilities.get(opener).reusePendingItem = async (pendingItem, uri) => {
+    reusePendingItem = async (pendingItem, uri) => {
       pendingItem.setURI(uri);
     };
     expect(await workspace.open("preview://c", { pending: true })).toBe(item);
@@ -306,11 +303,16 @@ describe("Pending pane item reuse", () => {
     const item = await workspace.open("preview://a", { pending: true });
     const earlierItem = makeItem("preview://b");
     const earlier = (uri) => (uri === "preview://b" ? earlierItem : undefined);
-    workspace.openers.unshift(earlier);
-    expect(await workspace.open("preview://b", { pending: true })).toBe(earlierItem);
-    expect(requests.length).toBe(0);
-    expect(item.isDestroyed()).toBe(true);
-    workspace.openers.splice(workspace.openers.indexOf(earlier), 1);
+    registration.dispose();
+    const earlierRegistration = workspace.addOpener(earlier);
+    try {
+      registerPreviewOpener();
+      expect(await workspace.open("preview://b", { pending: true })).toBe(earlierItem);
+      expect(requests.length).toBe(0);
+      expect(item.isDestroyed()).toBe(true);
+    } finally {
+      earlierRegistration.dispose();
+    }
   });
 
   it("activates an existing URI before considering reuse", async () => {

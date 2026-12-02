@@ -3,7 +3,6 @@ const path = require("path");
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 const ProjectDirectory = require("./project-directory");
-const RipgrepDirectorySearcher = require("./ripgrep-directory-searcher");
 const Dock = require("./dock");
 const DefaultDockItems = require("./default-dock-items");
 const Model = require("./model");
@@ -13,8 +12,8 @@ const NullGrammar = require("./null-grammar");
 const Panel = require("./panel");
 const PanelContainer = require("./panel-container");
 const ModalFlow = require("./modal-flow");
-const Task = require("./task");
 const WorkspaceCenter = require("./workspace-center");
+const WorkspaceSearch = require("./workspace-search");
 const EditorWindow = require("./editor-window");
 const transferPaneLayout = require("./pane-window-transfer");
 const { fileEditorForItem, embeddedEditorForItem } = require("./item-text-editors");
@@ -30,7 +29,6 @@ const ItemOpenRequestManager = require("./item-open-request-manager");
 const { PathOpenerRegistry, normalizePathOpening } = require("./path-opener-registry");
 const ItemRegistry = require("./item-registry");
 const CommandAvailabilityObserver = require("./command-availability-observer");
-const { AlwaysIgnoredNames, compile, merge } = require("./ignored-names");
 const { defaultLocationForItem, allowedLocationsForItem } = require("./pane-item-locations");
 const { captureLifecycleError, throwLifecycleErrors } = require("./package-lifecycle-errors");
 
@@ -40,64 +38,6 @@ function protocolForURI(uri) {
   } catch {
     return null;
   }
-}
-
-// Given a path pattern like `foo/bar/baz` and a list of the current root path
-// basenames, reinterprets the path pattern and decides which root(s) it refers
-// to.
-//
-// We need to do this when there are multiple project roots, since the first
-// segment may tell us which root is being targeted.
-//
-// Returns a two-item array. The first item is the root basename to which the
-// pattern applies, or `null` if it applies to all roots. The second item is
-// the normalized path exclusion to pass along to the searcher when applicable.
-//
-// Exclusions can be interpreted in the same manner and will be correctly
-// normalized.
-//
-// Examples:
-//
-// If `foo` is in `rootBasenames`, pattern `foo/bar` will be reinterpreted to
-// `bar`; `['foo', 'bar']` will be returned.
-//
-// If `foo` is in `rootBasenames`, pattern `!foo/bar` will be reinterpreted to
-// `!bar`; `['foo', '!bar']` will be returned.
-//
-// If `foo` _is not_ in `rootBasenames`, pattern `foo/bar` will remain as-is;
-// `[null, 'foo/bar']` will be returned.
-//
-// If `foo` _is not_ in `rootBasenames`, pattern `!foo/bar` will remain as-is;
-// `[null, '!foo/bar']` will be returned.
-//
-function extractProjectRootsFromPathPattern(pathPattern, rootBasenames) {
-  let negated = pathPattern.startsWith("!");
-  if (negated) {
-    pathPattern = pathPattern.substring(1);
-  }
-  let prefix = negated ? "!" : "";
-  let normalized = pathPattern.replace(/\\/g, "/");
-  let originalPathPattern = normalized;
-  if (pathPattern === "") return [null, ""];
-  let rootBasename;
-  if (!normalized.includes("/")) {
-    rootBasename = normalized;
-    pathPattern = "";
-  } else {
-    let index = normalized.indexOf("/");
-    rootBasename = normalized.substring(0, index);
-    pathPattern = normalized.slice(index + 1);
-  }
-
-  if (rootBasenames.includes(rootBasename)) {
-    return [rootBasename, `${prefix}${pathPattern}`];
-  }
-  return [null, `${prefix}${originalPathPattern}`];
-}
-
-function getBasenamesFromProjectRoots() {
-  let roots = lumine.project.getPaths();
-  return roots.map((r) => path.basename(r));
 }
 
 const STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY = 100;
@@ -366,6 +306,7 @@ module.exports = class Workspace extends Model {
   #windowRestoreOpenOptions = new WeakSet();
   #openerRegistry;
   #defaultDockItems;
+  #search;
 
   constructor(params) {
     super(...arguments);
@@ -439,7 +380,7 @@ module.exports = class Workspace extends Model {
     this.paneDocumentsAwaitingGrammarObservation = new WeakSet();
     this.registeredTextEditorGrammarSubscription = null;
 
-    this.ripgrepDirectorySearcher = new RipgrepDirectorySearcher();
+    this.#search = new WorkspaceSearch({ config: this.config, project: this.project });
     this.consumeServices(this.packageManager);
 
     this.paneContainers = {
@@ -1216,10 +1157,7 @@ module.exports = class Workspace extends Model {
       registration.dispose();
     });
     this.disposables.add(this.launcherProviderRegistration);
-    this.directorySearchers = [];
-    serviceHub.consume("workspace.search-provider", "^1.0.0", (provider) =>
-      this.directorySearchers.unshift(provider),
-    );
+    this.#search.connect(serviceHub);
   }
 
   // Called by the Serializable mixin during serialization.
@@ -3705,15 +3643,7 @@ module.exports = class Workspace extends Model {
   }
 
   getOpeners() {
-    return this.openers;
-  }
-
-  get openers() {
     return this.#openerRegistry.openers;
-  }
-
-  get openerReuseCapabilities() {
-    return this.#openerRegistry.openerReuseCapabilities;
   }
 
   /**
@@ -4377,6 +4307,7 @@ module.exports = class Workspace extends Model {
     this.activeItemGrammarUsageLeases.clear();
     capture(() => this.fileDocumentObservation?.dispose());
     capture(() => this.fileDocuments.dispose());
+    capture(() => this.#search.dispose());
     capture(() => this.closeStateStore());
     capture(() => {
       void this.modalDialogFactory.destroy();
@@ -4779,253 +4710,7 @@ module.exports = class Workspace extends Model {
    * @returns {Promise} with a `cancel()` method that will cancel all of the underlying searches that were started as part of this scan.
    */
   scan(regex, options = {}, iterator) {
-    if (_.isFunction(options)) {
-      iterator = options;
-      options = {};
-    }
-
-    const coreIgnoredNames =
-      options.useCoreIgnoredNames === false ? [] : (this.config.get("core.ignoredNames") ?? []);
-    const ignoredNames = compile(
-      merge(AlwaysIgnoredNames, coreIgnoredNames, options.ignoredNames),
-    ).patterns;
-    const excludeVcsIgnoredPaths =
-      options.excludeVcsIgnoredPaths ?? this.config.get("core.excludeVcsIgnoredPaths") ?? true;
-
-    const hasMultipleProjectRoots = lumine.project.getPaths().length > 1;
-    let pathsWithProjectRoots = options.paths?.map((p) => [null, p]) ?? undefined;
-    if (hasMultipleProjectRoots) {
-      let rootBasenames = getBasenamesFromProjectRoots();
-      pathsWithProjectRoots = options.paths
-        ? options.paths.map((p) => extractProjectRootsFromPathPattern(p, rootBasenames))
-        : options.paths;
-    } else if (pathsWithProjectRoots) {
-      pathsWithProjectRoots = options.paths?.map((p) => [null, p]) ?? undefined;
-    }
-
-    // Find a searcher for every Directory in the project. Each searcher that
-    // is matched will be associated with an Array of Directory objects in the
-    // Map.
-    const directoriesForSearcher = new Map();
-    const customInclusionsForDirectory = new Map();
-
-    // We set this variable's initial value to what we need it to be in order
-    // for a single project root to pass the check below — because if there's
-    // only one project root, it can never be skipped altogether.
-    let hasOnlyExclusions = true;
-
-    for (const directory of this.project.getDirectories()) {
-      let isExplicitlyExcluded = false;
-      let filteredPaths = options.paths;
-      if (hasMultipleProjectRoots && options.paths) {
-        // When there are multiple project roots, we must interpret each path
-        // inclusion as though it _could_ start with a segment that references
-        // the basename of the project root. That's how users can refine path
-        // inclusions/exclusions in a multi-project environment.
-        //
-        // But we don't want to _mandate_ that path exclusions work this way,
-        // since that would make it more tedious to specify globs like (e.g.)
-        // `**/src/*.js`. We should only interpret the first segment to refer
-        // to a project root if the basename matches that of one of our actual
-        // project roots.
-        //
-        // Given a project with two root folders whose basenames are `foo` and
-        // `bar`, here's how various path values are reinterpreted:
-        //
-        // * `foo/src` is interpreted to mean "search root `foo` with inclusion
-        //   `src` and ignore other roots."
-        // * `!foo/src` is interpreted to mean "search root `foo` and exclude
-        //   results from `src`; also, search root `bar` with no path
-        //   inclusions or exclusions."
-        // * `foo` is interpreted to mean "search only root `foo` with no path
-        //   inclusions or exclusions."
-        // * `!foo` is interpreted to mean "search all roots except for `foo`
-        //   with no path inclusions or exclusions."
-        // * `src/*.js` cannot refer to a project root (since there is no root
-        //   with basename of `src`), so it is not reinterpreted; each root
-        //   will be searched with a path inclusion of `src/*.js`.
-        //
-        // Based on these rules, each project root gets its own custom `paths`
-        // value; some values may be modified, and some entries in the list may
-        // be filtered out entirely.
-        //
-        // Note that we allow any number of arbitrary paths to be added to a
-        // project; the basename of the path is not guaranteed to be unique.
-        // But if the user (for instance) adds two different roots with the
-        // basename `foo`, we can fairly conclude that they are not concerned
-        // with the ability to search only one root and not the other via path
-        // exclusions.
-        //
-        let basename = path.basename(directory.getPath());
-        filteredPaths = [];
-        for (let [intendedRoot, singlePath] of pathsWithProjectRoots) {
-          let isExclusion = singlePath.startsWith("!");
-          if (!isExclusion) {
-            hasOnlyExclusions = false;
-          }
-          if (intendedRoot === null) {
-            // This path pattern was specifically meant for this root, or else
-            // was meant to apply to all roots.
-            filteredPaths.push(singlePath);
-          } else if (intendedRoot === basename) {
-            // This path pattern was specifically meant for this root.
-            if (singlePath === "!") {
-              // This path pattern is specifically excluding this project root
-              // altogether! Thus we should skip searching in it entirely, even
-              // if other path patterns would have matched.
-              isExplicitlyExcluded = true;
-              break;
-            }
-            // Otherwise it counts as an inclusion.
-            filteredPaths.push(singlePath);
-          } else {
-            // This path pattern is referring to a specific pattern in another
-            // root. Do nothing.
-          }
-        }
-        customInclusionsForDirectory.set(directory, filteredPaths);
-      }
-
-      // Ordinarily, when `paths` is undefined or empty, we interpret that as
-      // meaning that we should search the entire root.
-      //
-      // But when there are multiple project roots, it's harder to discern.
-      // Here are the rules we're trying to follow:
-      //
-      // * If `paths` explicitly excludes the current root entirely, we'll skip
-      //   it, no matter what. (For example, `!foo` will exclude root `foo`, no
-      //   matter what other values may be present in `paths`.)
-      // * Otherwise, if `paths` includes at least one value that applies to
-      //   the current root — either because its basename is mentioned
-      //   explicitly or because it is a pattern whose first segment does not
-      //   match up with a root basename — then we will include it in the
-      //   search.
-      // * If neither of the first two rules applies, that means no `paths`
-      //   target the current root, but it is still presumed to be included
-      //   unless it is _implicitly excluded_ by the given paths. For instance:
-      //   if there are roots `foo` and `bar`, and `paths` contains only
-      //   `bar/src`, then the fact the user opted into `bar` by name is
-      //   interpreted as implicitly excluding `foo`.
-      // * On the other hand, if `paths` contained only `!bar/src` in the
-      //   example above, then no other roots were explicitly included or
-      //   implicitly excluded; thus `foo` would be included in the search.
-      //
-      if (isExplicitlyExcluded || ((filteredPaths ?? []).length === 0 && !hasOnlyExclusions)) {
-        // This directory is either explicitly or implicitly excluded in its
-        // entirety based on the normalized value of `paths`.
-        continue;
-      }
-
-      // ripgrep is the built-in searcher; a package-provided directory searcher
-      // (workspace.search-provider) still takes precedence when it claims the dir.
-      let searcher = this.ripgrepDirectorySearcher;
-      for (const directorySearcher of this.directorySearchers) {
-        if (directorySearcher.canSearchDirectory(directory)) {
-          searcher = directorySearcher;
-          break;
-        }
-      }
-      let directories = directoriesForSearcher.get(searcher);
-      if (!directories) {
-        directories = [];
-        directoriesForSearcher.set(searcher, directories);
-      }
-      directories.push(directory);
-    }
-
-    // Define the onPathsSearched callback.
-    let onPathsSearched;
-    if (_.isFunction(options.onPathsSearched)) {
-      // Each directory search reports its own cumulative count, even when
-      // several roots use the same searcher.
-      const onPathsSearchedOption = options.onPathsSearched;
-      let totalNumberOfPathsSearched = 0;
-      const numberOfPathsSearchedForDirectory = new Map();
-      onPathsSearched = function (directory, numberOfPathsSearched) {
-        const oldValue = numberOfPathsSearchedForDirectory.get(directory);
-        if (oldValue) {
-          totalNumberOfPathsSearched -= oldValue;
-        }
-        numberOfPathsSearchedForDirectory.set(directory, numberOfPathsSearched);
-        totalNumberOfPathsSearched += numberOfPathsSearched;
-        return onPathsSearchedOption(totalNumberOfPathsSearched);
-      };
-    } else {
-      onPathsSearched = function () {};
-    }
-
-    // Kick off all of the searches and unify them into one Promise.
-    const allSearches = [];
-    directoriesForSearcher.forEach((directories, searcher) => {
-      const searchOptions = {
-        inclusions: options.paths || [],
-        includeHidden: true,
-        excludeVcsIgnores: excludeVcsIgnoredPaths,
-        exclusions: ignoredNames,
-        follow: this.config.get("core.followSymlinks"),
-        leadingContextLineCount: options.leadingContextLineCount || 0,
-        trailingContextLineCount: options.trailingContextLineCount || 0,
-        PCRE2: options.PCRE2,
-        didMatch: iterator,
-        didError(error) {
-          return iterator(null, error);
-        },
-      };
-      // When there are multiple roots, we build separate `inclusions` for each
-      // root. If those were set earlier, we should use them now.
-      //
-      // Several roots can share a searcher, but each directory needs a
-      // separate search with its own inclusions and progress callback.
-      let directorySearchers = directories.map((dir) => {
-        let customInclusions = customInclusionsForDirectory.get(dir);
-        let customSearchOptions = {
-          ...searchOptions,
-          didSearchPaths(count) {
-            return onPathsSearched(dir, count);
-          },
-        };
-        if (customInclusions) {
-          customSearchOptions.inclusions = customInclusions;
-        }
-        return searcher.search([dir], regex, customSearchOptions);
-      });
-      allSearches.push(...directorySearchers);
-    });
-
-    const searchPromise = Promise.all(allSearches);
-
-    // Make sure the Promise that is returned to the client is cancelable. To
-    // be consistent with the existing behavior, instead of cancel() rejecting
-    // the promise, it should resolve it with the special value 'cancelled'. At
-    // least the built-in search-panel package relies on this behavior.
-    let isCancelled = false;
-    const cancellablePromise = new Promise((resolve, reject) => {
-      const onSuccess = function () {
-        if (isCancelled) {
-          resolve("cancelled");
-        } else {
-          resolve(null);
-        }
-      };
-
-      const onFailure = function (error) {
-        for (let promise of allSearches) {
-          promise.cancel();
-        }
-        reject(error);
-      };
-
-      searchPromise.then(onSuccess, onFailure);
-    });
-    cancellablePromise.cancel = () => {
-      isCancelled = true;
-      // Note that cancelling all of the members of allSearches will cause all of the searches
-      // to resolve, which causes searchPromise to resolve, which is ultimately what causes
-      // cancellablePromise to resolve.
-      allSearches.map((promise) => promise.cancel());
-    };
-
-    return cancellablePromise;
+    return this.#search.scan(regex, options, iterator);
   }
 
   /**
@@ -5044,61 +4729,8 @@ module.exports = class Workspace extends Model {
    * @param {Object} iterator.options - with keys `filePath` and `replacements`.
    * @returns {Promise<void>}
    */
-  async replace(regex, replacementText, filePaths, iterator) {
-    const requestedPaths = [...new Set(filePaths)];
-    if (requestedPaths.length === 0) return;
-
-    const requestedPathSet = new Set(requestedPaths);
-    const openBuffers = this.project
-      .getBuffers()
-      .filter((buffer) => requestedPathSet.has(buffer.getPath()))
-      .map((buffer) => ({ buffer, file: buffer.file, path: buffer.getPath() }));
-    await Promise.all(openBuffers.map(({ buffer }) => buffer.getFileWatchStartPromise()));
-    const suspended = [];
-    try {
-      for (const { buffer } of openBuffers) {
-        if (buffer.isDestroyed()) continue;
-        suspended.push(buffer);
-        await buffer.beginFileOperation();
-      }
-      await new Promise((resolve, reject) => {
-        const flags = regex.global ? regex.flags : `${regex.flags}g`;
-        const task = Task.once(
-          require.resolve("./replace-handler"),
-          requestedPaths,
-          regex.source,
-          flags,
-          replacementText,
-          openBuffers.map(({ path }) => path),
-          () => resolve(),
-        );
-        const deliver = (callback) => {
-          try {
-            callback();
-          } catch (error) {
-            task.terminate();
-            reject(error);
-          }
-        };
-        task.on("replace:path-replaced", ({ filePath, replacements, fileChanges }) =>
-          deliver(() => {
-            for (const entry of openBuffers) {
-              if (
-                entry.path === filePath &&
-                entry.buffer.file === entry.file &&
-                entry.buffer.getPath() === filePath
-              ) {
-                entry.buffer.applyFileChanges(fileChanges);
-              }
-            }
-            iterator({ filePath, replacements });
-          }),
-        );
-        task.on("replace:file-error", (error) => deliver(() => iterator(null, error)));
-      });
-    } finally {
-      await Promise.all(suspended.map((buffer) => buffer.endFileOperation()));
-    }
+  replace(regex, replacementText, filePaths, iterator) {
+    return this.#search.replace(regex, replacementText, filePaths, iterator);
   }
 
   async checkoutHeadRevision(editor) {
