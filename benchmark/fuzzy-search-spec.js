@@ -47,6 +47,9 @@ describe("Fuzzy search performance", () => {
           );
       const oldView = compile("select-list", { "./fuzzy-matcher": matcher });
       const currentView = require("../src/select-list");
+      // The reference methods predate the matcher that owns these fields.
+      delete currentView.prototype.filterMatcher;
+      currentView.prototype.scoreModifierVersion = 0;
       for (const name of ["matchCandidates", "getMatchIndices"])
         currentView.prototype[name] = oldView.prototype[name];
     }
@@ -136,7 +139,9 @@ describe("Fuzzy search performance", () => {
     }
     const hash = (data) => crypto.createHash("sha256").update(data).digest("hex");
     const sources = {};
-    for (const name of ["fuzzy-matcher", "select-list", "select-list-model"]) {
+    const listSources = ["fuzzy-matcher", "select-list", "select-list-model"];
+    if (!referenceDirectory) listSources.push("select-list-matching");
+    for (const name of listSources) {
       const filename = referenceDirectory
         ? path.join(referenceDirectory, name + "-before.js")
         : path.resolve(__dirname, "../src", name + ".js");

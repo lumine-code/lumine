@@ -3,6 +3,19 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const Module = require("node:module");
 
+function resetMatching(list, legacyOverlay) {
+  if (!legacyOverlay && list.matching) {
+    list.matching.clear();
+    return;
+  }
+  // Frozen views before the matcher extraction still own these caches.
+  list.clearWorkerMatcher();
+  list.filterMatcher = null;
+  list.filterMatcherGeneration = null;
+  list.filterMatcherRecords = null;
+  list.filterMatcherOptions = null;
+}
+
 describe("Fleet fuzzy interaction performance", () => {
   it("measures the actual file pickers through layout", async () => {
     jasmine.useRealClock();
@@ -15,6 +28,7 @@ describe("Fleet fuzzy interaction performance", () => {
     const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
     let matching = snapshot?.load("lumine/src/fuzzy-matcher.js") ?? lumine.tools.fuzzyMatcher;
     const sources = snapshot?.sources ?? {};
+    let legacyMatcherOverlay = false;
     const compile = (file, original, overrides = {}) => {
       const filename = path.resolve(original);
       const instance = new Module(filename, module);
@@ -49,6 +63,11 @@ describe("Fleet fuzzy interaction performance", () => {
         { "./fuzzy-matcher": matching },
       );
       const view = require("../src/select-list");
+      legacyMatcherOverlay = !Object.hasOwn(oldView.prototype, "filterMatcher");
+      if (legacyMatcherOverlay) view.prototype.scoreModifierVersion = 0;
+      for (const key of ["workerPreparation", "filterMatcher"]) {
+        if (!Object.hasOwn(oldView.prototype, key)) delete view.prototype[key];
+      }
       for (const key of Object.getOwnPropertyNames(oldView.prototype))
         if (key !== "constructor")
           Object.defineProperty(
@@ -60,7 +79,9 @@ describe("Fleet fuzzy interaction performance", () => {
       view.prototype.prepareWorkerOnIdle = function () {};
       view.prototype.shouldSearchInWorker = () => false;
     }
-    for (const name of snapshot ? [] : ["fuzzy-matcher", "select-list", "select-list-model"]) {
+    const listSources = ["fuzzy-matcher", "select-list", "select-list-model"];
+    if (!config.reference) listSources.push("select-list-matching");
+    for (const name of snapshot ? [] : listSources) {
       const file = config.reference
         ? path.join(config.reference, `${name}-before.js`)
         : path.resolve(__dirname, "../src", `${name}.js`);
@@ -184,13 +205,7 @@ describe("Fleet fuzzy interaction performance", () => {
           await list.update({
             search: { ...list.props.search, worker: false },
           });
-        if (config.cold) {
-          list.clearWorkerMatcher();
-          list.filterMatcher = null;
-          list.filterMatcherGeneration = null;
-          list.filterMatcherRecords = null;
-          list.filterMatcherOptions = null;
-        }
+        if (config.cold) resetMatching(list, legacyMatcherOverlay);
         await host.show();
         if (!list.getItemCount()) await list.reload();
         list.getElement().getBoundingClientRect();
@@ -202,13 +217,8 @@ describe("Fleet fuzzy interaction performance", () => {
         if (initialOpen === null) initialOpen = { duration: openDuration, longestTaskGap: openGap };
         // Preserve default startup for the initial open/query pair. Measured
         // reopen trials cannot inherit speculative preparation from opening.
-        if (config.cold && !config.waitForPreparation && !firstOpen) {
-          list.clearWorkerMatcher();
-          list.filterMatcher = null;
-          list.filterMatcherGeneration = null;
-          list.filterMatcherRecords = null;
-          list.filterMatcherOptions = null;
-        }
+        if (config.cold && !config.waitForPreparation && !firstOpen)
+          resetMatching(list, legacyMatcherOverlay);
         if (config.waitForPreparation && list.workerPreparation) {
           await list.workerPreparation?.promise;
           record("prepared", performance.now() - started, sample);

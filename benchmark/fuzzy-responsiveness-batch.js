@@ -20,6 +20,7 @@ const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const frozen = new Set([
   "src/select-list.js",
+  "src/select-list-matching.js",
   "src/select-list-model.js",
   "src/select-list-helpers.js",
   "src/fuzzy-matcher.js",

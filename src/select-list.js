@@ -7,7 +7,7 @@ const SelectListComponent = require("./select-list-component");
 const SelectListModel = require("./select-list-model");
 const { PreparedItems } = require("./dialog-actions");
 const { highlightMatches, createTwoLineItem } = require("./select-list-helpers");
-const fuzzyMatcher = require("./fuzzy-matcher");
+const SelectListMatching = require("./select-list-matching");
 const $ = etch.dom;
 
 // Rendering hundreds of rows costs real time and nobody scans them; the list
@@ -118,20 +118,15 @@ class SelectList extends InputDialog {
     this.itemDomIds = new Map();
     this.recentBoundaryIndex = -1;
     this.matchIndicesMap = new Map();
-    this.filterMatcher = null;
-    this.filterMatcherIds = null;
-    this.filterMatcherIgnoresDiacritics = null;
-    this.filterMatcherGeneration = null;
-    this.filterMatcherRecords = null;
-    this.filterMatcherOptions = null;
-    this.filterScoreModifier = null;
-    this.scoreModifierVersion = 0;
+    this.matching = new SelectListMatching({
+      getFilterText: (item) => this.model.getFilterText(item),
+      getHighlightCount: () => this.model.getPageSize(),
+    });
     this.queryWork = null;
     this.sourceItemsSource = this.props.source?.mode === "query" ? this.props.source : null;
     this.sourceItemsQuery = this.getQueryStatus().available ? this.getQuery() : null;
     this.filteringProgressTimer = null;
     this.filteringProgressVisible = false;
-    this.workerPreparation = null;
     this.renderedItemsTree = null;
     this.recentRevision = 0;
     this.recentLoadGeneration = 0;
@@ -699,16 +694,10 @@ class SelectList extends InputDialog {
    */
   async destroyNow() {
     this.cancelQueryWork();
-    this.clearWorkerMatcher();
+    this.matching.clear();
     this.renderedItemsTree = null;
     this.sourceItemsSource = null;
     this.sourceItemsQuery = null;
-    this.filterMatcher = null;
-    this.filterMatcherIds = null;
-    this.filterMatcherIgnoresDiacritics = null;
-    this.filterMatcherRecords = null;
-    this.filterMatcherOptions = null;
-    this.filterScoreModifier = null;
     this.overflowResizeObserver?.disconnect();
     this.overflowViewport = null;
     try {
@@ -1073,8 +1062,7 @@ class SelectList extends InputDialog {
         recentsOnly ? this.model._filteredRecords : searchInWorker ? [] : undefined,
       );
       if (!recentsOnly) this.cancelQueryWork(searchInWorker);
-      if (this.workerPreparation?.generation !== this.model.getGeneration())
-        this.clearWorkerMatcher();
+      this.matching.clearOutdatedWorker(this.model.getGeneration());
     }
     if (resetOverflow) this.overflowSectionsActive = false;
     if (itemsChanged && nextProps.source?.mode === "query") {
@@ -1380,11 +1368,7 @@ class SelectList extends InputDialog {
    * @returns {Promise<void>}
    */
   refreshScores() {
-    this.scoreModifierVersion++;
-    if (this.workerPreparation) {
-      this.workerPreparation.rankings.clear();
-      this.workerPreparation.rankingBytes = 0;
-    }
+    this.matching.refreshScores();
     if (!this.getQueryStatus().available) return this.updateComponent();
     return this.update({ query: this.getQuery() });
   }
@@ -1620,7 +1604,7 @@ class SelectList extends InputDialog {
     const query = this.model.getQuery();
     const options = {
       ...this.props.search,
-      scoreModifierVersion: this.scoreModifierVersion,
+      scoreModifierVersion: this.matching.scoreModifierVersion,
     };
     const check = () => {
       controller.signal.throwIfAborted();
@@ -1714,155 +1698,23 @@ class SelectList extends InputDialog {
     void work.promise.catch(() => {});
   }
 
+  /** @private Clear only worker preparation for a cold worker run. */
   clearWorkerMatcher() {
-    this.workerPreparation?.controller.abort();
-    this.workerPreparation?.client.close();
-    this.workerPreparation = null;
+    this.matching.clearWorker();
   }
 
-  prepareWorkerCandidates(records, generation, options) {
-    let preparation = this.workerPreparation;
-    if (
-      !preparation ||
-      preparation.generation !== generation ||
-      preparation.records !== records ||
-      preparation.client.closed
-    ) {
-      this.clearWorkerMatcher();
-      this.filterMatcher = null;
-      this.filterMatcherIds = null;
-      this.filterMatcherGeneration = null;
-      this.filterMatcherRecords = null;
-      this.filterMatcherOptions = null;
-      this.filterScoreModifier = null;
-      const WorkerClient = require("./fuzzy-search-worker-client");
-      preparation = this.workerPreparation = {
-        generation,
-        records,
-        next: 0,
-        controller: new AbortController(),
-        client: new WorkerClient({ ignoreDiacritics: !!options.ignoreDiacritics }),
-        rankings: new Map(),
-        rankingBytes: 0,
-      };
-      const { client, controller } = preparation;
-      preparation.promise = (async () => {
-        await client.ready;
-        while (preparation.next < records.length) {
-          controller.signal.throwIfAborted();
-          const offset = preparation.next;
-          const end = Math.min(offset + 1024, records.length);
-          const values = [];
-          for (let i = offset; i < end; i++) values.push(this.model.getFilterText(records[i].item));
-          await client.request("add", { offset, values }, { signal: controller.signal });
-          preparation.next = end;
-        }
-        return client;
-      })();
-      // Idle preparation is speculative. Query requests observe the rejection;
-      // a subsequent request may retry a failed worker.
-      void preparation.promise.catch((error) => client.close(error));
-    }
-    return preparation;
+  /** @private Expose preparation state to diagnostics and performance specs. */
+  get workerPreparation() {
+    return this.matching.workerPreparation;
   }
 
-  async matchInWorker(records, generation, query, options, signal) {
-    signal.throwIfAborted();
-    const preparation = this.prepareWorkerCandidates(records, generation, options);
-    const client = await new Promise((resolve, reject) => {
-      const abort = () => {
-        signal.removeEventListener("abort", abort);
-        reject(signal.reason);
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      preparation.promise.then(
-        (client) => {
-          signal.removeEventListener("abort", abort);
-          resolve(client);
-        },
-        (error) => {
-          signal.removeEventListener("abort", abort);
-          reject(error);
-        },
-      );
-    });
-    signal.throwIfAborted();
-    const cached = preparation.rankings.get(query);
-    if (
-      cached &&
-      cached.modifier === options.scoreModifier &&
-      cached.version === options.scoreModifierVersion
-    ) {
-      preparation.rankings.delete(query);
-      preparation.rankings.set(query, cached);
-      return {
-        order: cached.order,
-        highlights: cached.highlights.map(({ id, indexes }) => ({
-          id,
-          indexes: indexes?.slice() ?? null,
-        })),
-      };
-    }
-    const matchingOptions = { algorithm: options.algorithm || "fuzzaldrin" };
-    let scores;
-    if (options.scoreModifier) {
-      const raw = await client.request("scan", { query, options: matchingOptions }, { signal });
-      scores = new Float64Array(records.length);
-      let deadline = performance.now() + 4;
-      for (let i = 0; i < records.length; i++) {
-        if (raw.scores[i] > 0) {
-          const score =
-            raw.ceiling === null ? raw.scores[i] : Math.min(1, raw.scores[i] / raw.ceiling);
-          scores[i] = options.scoreModifier(score, records[i].item);
-        }
-        if ((i & 255) === 0 && performance.now() >= deadline) {
-          await new Promise((resolve) => setImmediate(resolve));
-          signal.throwIfAborted();
-          deadline = performance.now() + 4;
-        }
-      }
-    }
-    signal.throwIfAborted();
-    const result = await client.request(
-      "rank",
-      {
-        query,
-        options: matchingOptions,
-        scores,
-        highlightCount: this.model.getPageSize(),
-      },
-      { signal, transfer: scores ? [scores.buffer] : [] },
-    );
-    signal.throwIfAborted();
-    // Modified rankings otherwise require another round trip, callback pass
-    // and complete sort on every revisit. Keep bounded, revision-owned results.
-    if (options.scoreModifier && query.length <= 256) {
-      const bytes =
-        result.order.byteLength +
-        query.length * 2 +
-        result.highlights.reduce((sum, row) => sum + 8 + (row.indexes?.length ?? 0) * 8, 0);
-      if (bytes <= 8 * 1024 * 1024) {
-        preparation.rankingBytes -= preparation.rankings.get(query)?.bytes ?? 0;
-        preparation.rankings.delete(query);
-        preparation.rankings.set(query, {
-          order: result.order,
-          highlights: result.highlights.map(({ id, indexes }) => ({
-            id,
-            indexes: indexes?.slice() ?? null,
-          })),
-          modifier: options.scoreModifier,
-          version: options.scoreModifierVersion,
-          bytes,
-        });
-        preparation.rankingBytes += bytes;
-        while (preparation.rankings.size > 8 || preparation.rankingBytes > 8 * 1024 * 1024) {
-          const oldest = preparation.rankings.keys().next().value;
-          preparation.rankingBytes -= preparation.rankings.get(oldest).bytes;
-          preparation.rankings.delete(oldest);
-        }
-      }
-    }
-    return result;
+  /** @private Expose the prepared local matcher to diagnostics and specs. */
+  get filterMatcher() {
+    return this.matching.localMatcher;
+  }
+
+  matchInWorker(records, generation, query, options, signal) {
+    return this.matching.matchInWorker(records, generation, query, options, signal);
   }
 
   didClickItem(itemIndex, event) {
@@ -1940,37 +1792,7 @@ class SelectList extends InputDialog {
   }
 
   matchCandidates(candidates, query, context, options) {
-    // Rejected transactions may reuse a proposed generation, source records
-    // or individual rows. Both the full source and search configuration must
-    // belong to this attempt before its prepared texts can be reused.
-    if (
-      this.filterMatcherGeneration !== context.generation ||
-      this.filterMatcherRecords !== candidates ||
-      this.filterMatcherOptions !== options
-    ) {
-      const texts = candidates.map(
-        (candidate) => candidate.filterText ?? context.getFilterText(candidate.item),
-      );
-      const ignoreDiacritics = !!options.ignoreDiacritics;
-      if (this.filterMatcher && this.filterMatcherIgnoresDiacritics === ignoreDiacritics)
-        this.filterMatcher.setCandidates(texts);
-      else this.filterMatcher = fuzzyMatcher.setCandidates(texts, { ignoreDiacritics });
-      this.filterMatcherIgnoresDiacritics = ignoreDiacritics;
-      this.filterMatcherIds = new Map(candidates.map((candidate, index) => [candidate.id, index]));
-      this.filterMatcherGeneration = context.generation;
-      this.filterMatcherRecords = candidates;
-      this.filterMatcherOptions = options;
-      this.filterScoreModifier = options.scoreModifier
-        ? (score, id) => options.scoreModifier(score, candidates[id].item)
-        : undefined;
-    }
-    return this.filterMatcher
-      .matchIds(query, {
-        algorithm: options.algorithm,
-        scoreModifier: this.filterScoreModifier,
-        scoreModifierVersion: this.scoreModifierVersion,
-      })
-      .map((id) => candidates[id]);
+    return this.matching.matchCandidates(candidates, query, context, options);
   }
 
   /** @private Prepare only the worker; synchronous lists stay lazy. */
@@ -1984,7 +1806,7 @@ class SelectList extends InputDialog {
     )
       return;
     try {
-      this.prepareWorkerCandidates(
+      this.matching.prepareWorker(
         this.model._records,
         this.model.getGeneration(),
         this.props.search,
@@ -2039,15 +1861,14 @@ class SelectList extends InputDialog {
     // Match the original display text so expanding folds preserve its offsets.
     const ignoreDiacritics = !!this.props.search?.ignoreDiacritics;
     const options = { algorithm: this.props.search?.algorithm, ignoreDiacritics };
-    const id = this.filterMatcherIds?.get(itemId);
-    const prepared =
-      id !== undefined &&
-      this.filterMatcherGeneration === this.model.getGeneration() &&
-      filterKey === this.getFilterKey(item);
-    const indexes = prepared
-      ? this.filterMatcher.getMatchIndexes(id, matchQuery, options)
-      : (fuzzyMatcher.match(filterKey, matchQuery, { ...options, recordMatchIndexes: true })
-          ?.matchIndexes ?? null);
+    const indexes = this.matching.getMatchIndexes(
+      itemId,
+      filterKey,
+      matchQuery,
+      options,
+      this.model.getGeneration(),
+      () => this.getFilterKey(item),
+    );
     this.matchIndicesMap?.set(itemId, { text: filterKey, indexes });
     return indexes;
   }

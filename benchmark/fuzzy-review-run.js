@@ -86,6 +86,10 @@ function freeze(label, refs) {
       repo === "lumine"
         ? sources.map((name) => `src/${name}`)
         : git(repo, "ls-tree", "-r", "--name-only", ref, "lib").toString().trim().split("\n");
+    const matching = "src/select-list-matching.js";
+    if (repo === "lumine" && git(repo, "ls-tree", "--name-only", ref, matching).length > 0) {
+      files.push(matching);
+    }
     for (const file of files) {
       const bytes = git(repo, "show", `${ref}:${file}`);
       const destination = path.join(target, repo, file);
