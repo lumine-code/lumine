@@ -1,4 +1,4 @@
-const { Disposable } = require("@lumine-code/event-kit");
+const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const {
   setTimeout: scheduleBackgroundUpdate,
   clearTimeout: cancelBackgroundUpdate,
@@ -406,6 +406,31 @@ module.exports = class ViewRegistry {
     return new Disposable(() => {
       this.documentWriters = this.documentWriters.filter((writer) => writer !== fn);
     });
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Defer work until the renderer has had an opportunity to paint the current
+   * document. Use this after mounting a lightweight loading view. While every
+   * presentation is hidden, the background document scheduler runs the callback.
+   * @param {Function} callback - Work to run after the paint opportunity.
+   * @returns {Disposable} Cancels the callback before it begins.
+   * @category Views
+   */
+  afterNextPaint(callback) {
+    const pending = new CompositeDisposable();
+    pending.add(
+      this.updateDocument(() => {
+        // The current document cycle drains new writes before it returns.
+        // Enqueue the second cycle once the current one finishes.
+        queueMicrotask(() => {
+          if (!pending.disposed) pending.add(this.updateDocument(callback));
+        });
+      }),
+    );
+    return pending;
   }
 
   readDocument(fn) {

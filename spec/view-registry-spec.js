@@ -183,6 +183,32 @@ describe("ViewRegistry", () => {
         "write from read 2",
       ]);
     });
+
+    it("lets the renderer finish a frame before starting deferred work", async () => {
+      const callback = jasmine.createSpy("deferred work");
+      registry.afterNextPaint(callback);
+
+      expect(frameRequests.length).toBe(1);
+      frameRequests[0]();
+      expect(callback).not.toHaveBeenCalled();
+      await Promise.resolve();
+
+      expect(frameRequests.length).toBe(2);
+      frameRequests[1]();
+      expect(callback).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels work while it is waiting for the paint opportunity", async () => {
+      const callback = jasmine.createSpy("deferred work");
+      const pending = registry.afterNextPaint(callback);
+
+      frameRequests[0]();
+      pending.dispose();
+      await Promise.resolve();
+
+      expect(frameRequests.length).toBe(1);
+      expect(callback).not.toHaveBeenCalled();
+    });
   });
 
   describe("::getNextUpdatePromise()", () =>
