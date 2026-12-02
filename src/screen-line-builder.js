@@ -1,5 +1,6 @@
 const Point = require("./point");
 const { compare } = require("./point-helpers");
+const { SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE } = require("./constants");
 
 const HARD_TAB = 1 << 0;
 const LEADING_WHITESPACE = 1 << 2;
@@ -7,7 +8,6 @@ const TRAILING_WHITESPACE = 1 << 3;
 const INVISIBLE_CHARACTER = 1 << 4;
 const LINE_ENDING = 1 << 6;
 const FOLD = 1 << 7;
-const SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE = 1 << 0;
 const TEXT_READ_UNITS = 4096;
 
 let nextScreenLineId = 1;
