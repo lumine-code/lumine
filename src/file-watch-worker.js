@@ -1,6 +1,15 @@
 const fs = require("fs");
 const path = require("path");
-const { absolutePath, containsPath, relativePath, ancestors } = require("./file-watch-paths");
+const FileWatchSourcePlanner = require("./file-watch-source-planner");
+const {
+  absolutePath,
+  containsPath,
+  relativePath,
+  ancestors,
+  isMissingPathError,
+  fileIdentity,
+  watchSourceKey,
+} = require("./file-watch-paths");
 const {
   MAX_QUEUED_EVENTS,
   deferred,
@@ -9,23 +18,16 @@ const {
   mergeChange,
 } = require("./file-watch-protocol");
 
-const MISSING_CODES = new Set(["ENOENT", "ENOTDIR"]);
 const { createFileWatchTrace, summarizeFileWatchPayload } = require("./file-watch-trace");
 
-function identity(stat) {
-  return `${stat.dev}:${stat.ino}`;
-}
-
 function fingerprint(stat) {
-  return stat ? `${identity(stat)}:${stat.size}:${stat.mtimeNs ?? stat.mtimeMs}` : null;
-}
-
-function sourceKey(directory, recursive, guard) {
-  return `${directory}\0${recursive ? 1 : 0}\0${guard ? 1 : 0}`;
+  return stat ? `${fileIdentity(stat)}:${stat.size}:${stat.mtimeNs ?? stat.mtimeMs}` : null;
 }
 
 /** Logical fixed-path subscriptions and canonical directory source pooling. */
 class FileWatchWorker {
+  #sourcePlanner;
+
   constructor({
     engine,
     sendEvent,
@@ -44,39 +46,29 @@ class FileWatchWorker {
     this.subscriptions = new Map();
     this.nextIncident = 0;
     this.pendingIncidents = new Map();
-    this.planningReads = new Map();
+    this.#sourcePlanner = new FileWatchSourcePlanner({
+      getFilesystem: () => this.fs,
+      getPlatform: () => this.platform,
+      stat: (targetPath, filesystem) => this.stat(targetPath, filesystem),
+    });
     this.effectiveBindings = new WeakMap();
     this.closed = false;
     this.trace = createFileWatchTrace("worker");
   }
 
+  get planningReads() {
+    return this.#sourcePlanner.planningReads;
+  }
+
   planningFilesystem() {
-    if (this.planningFs) return this.planningFs;
-    const filesystem = {};
-    for (const method of ["stat", "lstat", "realpath", "readlink"]) {
-      filesystem[method] = (targetPath, ...options) => {
-        const key = `${method}\0${targetPath}`;
-        let pending = this.planningReads.get(key);
-        if (!pending) {
-          pending = Promise.resolve().then(() => this.fs[method](targetPath, ...options));
-          this.planningReads.set(key, pending);
-          const forget = () => {
-            if (this.planningReads.get(key) === pending) this.planningReads.delete(key);
-          };
-          pending.then(forget, forget);
-        }
-        return pending;
-      };
-    }
-    this.planningFs = filesystem;
-    return filesystem;
+    return this.#sourcePlanner.planningFilesystem();
   }
 
   async stat(targetPath, filesystem = this.fs) {
     try {
       return await filesystem.stat(targetPath, { bigint: true });
     } catch (error) {
-      if (MISSING_CODES.has(error.code)) return null;
+      if (isMissingPathError(error)) return null;
       throw error;
     }
   }
@@ -92,201 +84,12 @@ class FileWatchWorker {
     }).finally(() => signal.removeEventListener("abort", cancel));
   }
 
-  async resolveTarget(targetPath, filesystem = this.fs) {
-    const links = [];
-    let current = path.parse(targetPath).root;
-    let components = targetPath.slice(current.length).split(path.sep).filter(Boolean);
-    let followed = 0;
-    while (components.length) {
-      const component = components.shift();
-      if (component === ".") continue;
-      if (component === "..") {
-        current = path.dirname(current);
-        continue;
-      }
-      const entry = path.join(current, component);
-      let stat;
-      try {
-        stat = await filesystem.lstat(entry, { bigint: true });
-      } catch (error) {
-        if (!MISSING_CODES.has(error.code)) throw error;
-        // realpath on the complete target cannot resolve a dangling link.
-        // Keep the missing suffix after the last existing, resolved component.
-        return {
-          path: path.join(await filesystem.realpath(current), component, ...components),
-          stat: null,
-          links,
-        };
-      }
-      if (stat.isSymbolicLink()) {
-        if (++followed > 40) {
-          throw Object.assign(new Error(`Too many symbolic links: ${targetPath}`), {
-            code: "ELOOP",
-            path: targetPath,
-          });
-        }
-        const parent = await filesystem.realpath(current);
-        const target = await filesystem.readlink(entry);
-        links.push({
-          path: path.join(parent, component),
-          parent,
-          target,
-          identity: identity(stat),
-        });
-        const normalizedTarget = path.sep === "\\" ? target.replaceAll("/", "\\") : target;
-        const root = path.parse(normalizedTarget).root;
-        current = root ? path.resolve(parent, root) : parent;
-        // Keep dot segments until traversal: a preceding symbolic component
-        // may change what `..` means, so path.resolve(target) here is unsafe.
-        components = normalizedTarget
-          .slice(root.length)
-          .split(path.sep)
-          .filter(Boolean)
-          .concat(components);
-      } else {
-        current = entry;
-        if (components.length && !stat.isDirectory()) {
-          const blockedPath = await filesystem.realpath(current);
-          return { path: path.join(blockedPath, ...components), stat: null, links, blockedPath };
-        }
-        if (!components.length) {
-          return { path: await filesystem.realpath(current), stat, links };
-        }
-      }
-    }
-    return {
-      path: await filesystem.realpath(current),
-      stat: await this.stat(current, filesystem),
-      links,
-    };
+  resolveTarget(targetPath, filesystem) {
+    return this.#sourcePlanner.resolveTarget(targetPath, filesystem);
   }
 
-  async nearestDirectory(targetPath, filesystem = this.fs) {
-    let current = targetPath;
-    while (true) {
-      if ((await this.stat(current, filesystem))?.isDirectory())
-        return filesystem.realpath(current);
-      const parent = path.dirname(current);
-      if (parent === current) {
-        throw Object.assign(new Error(`No existing directory for ${targetPath}`), {
-          code: "ENOENT",
-          path: targetPath,
-        });
-      }
-      current = parent;
-    }
-  }
-
-  async plan(logical, coalesce = false) {
-    const filesystem = coalesce ? this.planningFilesystem() : this.fs;
-    const resolution = await this.resolveTarget(logical.path, filesystem);
-    const targetStat = resolution.stat;
-    if (targetStat && targetStat.isDirectory() !== (logical.kind === "directory")) {
-      throw Object.assign(new Error(`Expected a ${logical.kind}: ${logical.path}`), {
-        code: logical.kind === "directory" ? "ENOTDIR" : "EISDIR",
-        path: logical.path,
-      });
-    }
-    const canonicalTarget = resolution.path;
-    const guardTarget = resolution.blockedPath || canonicalTarget;
-    const descriptors = new Map();
-    const add = async (directoryPath, recursive, guardPath, main = false, guard = false) => {
-      // Canonical targets and resolved link parents can request the same source
-      // as both a location guard and a main binding. The descriptor already
-      // carries this plan's metadata; another stat/realpath would be discarded.
-      let descriptor = descriptors.get(sourceKey(directoryPath, recursive, guard));
-      if (descriptor) {
-        if (guardPath)
-          descriptor.guardPaths.add(path.join(descriptor.directory, path.basename(guardPath)));
-        if (main) descriptor.main = true;
-        return true;
-      }
-      const stat = await this.stat(directoryPath, filesystem);
-      if (!stat?.isDirectory()) return false;
-      const canonical = await filesystem.realpath(directoryPath);
-      const key = sourceKey(canonical, recursive, guard);
-      descriptor = descriptors.get(key);
-      if (!descriptor) {
-        descriptor = {
-          key,
-          directory: canonical,
-          recursive,
-          guard,
-          identity: identity(stat),
-          guardPaths: new Set(),
-          main: false,
-        };
-        descriptors.set(key, descriptor);
-      }
-      if (guardPath) descriptor.guardPaths.add(path.join(canonical, path.basename(guardPath)));
-      if (main) descriptor.main = true;
-      return true;
-    };
-    const addGuards = async (directoryPath, leafTarget = null) => {
-      const chain = ancestors(directoryPath);
-      for (let i = 0; i < chain.length; i++) {
-        const child = chain[i + 1] || leafTarget;
-        if (!child) break;
-        if (!(await add(chain[i], false, child))) break;
-      }
-    };
-    if (this.platform === "darwin") {
-      // FSEvents WatchRoot detects relocation of an ordinary source. Watching
-      // every ancestor would create a volume-wide FSEvents stream at `/`.
-      // Only symbolic-link entries and missing-target anchors need separate
-      // vnode guards, whose events describe directory membership, not content.
-      for (const link of resolution.links) await add(link.parent, false, link.path, false, true);
-      if (!targetStat) {
-        const anchor = await this.nearestDirectory(path.dirname(guardTarget), filesystem);
-        const relative = relativePath(anchor, guardTarget);
-        const child = path.join(anchor, relative.split(path.sep)[0]);
-        await add(anchor, false, child, false, true);
-      }
-    } else {
-      // Every traversed link matters, including links in a target chain that
-      // are outside both the original alias and the final resolved target.
-      for (const link of resolution.links) await addGuards(link.parent, link.path);
-      if (logical.kind === "file" || resolution.blockedPath)
-        await addGuards(path.dirname(guardTarget), guardTarget);
-      else await addGuards(guardTarget);
-    }
-    if (logical.kind === "file") {
-      if (targetStat || (this.platform !== "darwin" && !resolution.blockedPath)) {
-        await add(path.dirname(canonicalTarget), false, null, true);
-      }
-    } else if (targetStat) {
-      await add(canonicalTarget, logical.recursive, null, true);
-    }
-    // A main shallow source already observes membership at its own root.
-    // Reuse it for link-entry guards requested by this same subscription.
-    for (const [key, descriptor] of descriptors) {
-      if (!descriptor.guard) continue;
-      const main = [...descriptors.values()].find(
-        (candidate) =>
-          candidate.main && !candidate.recursive && candidate.directory === descriptor.directory,
-      );
-      if (!main) continue;
-      for (const guardedPath of descriptor.guardPaths) main.guardPaths.add(guardedPath);
-      descriptors.delete(key);
-    }
-    const topology = [
-      canonicalTarget,
-      resolution.blockedPath || null,
-      resolution.links.map(({ path: linkPath, target, identity }) => [linkPath, target, identity]),
-      [...descriptors.values()].map((descriptor) => [
-        descriptor.key,
-        descriptor.identity,
-        [...descriptor.guardPaths],
-        descriptor.main,
-      ]),
-    ];
-    return {
-      descriptors,
-      stat: targetStat,
-      canonicalTarget,
-      topology: JSON.stringify(topology),
-      signature: JSON.stringify([topology, Boolean(targetStat)]),
-    };
+  plan(logical, coalesce) {
+    return this.#sourcePlanner.plan(logical, coalesce);
   }
 
   refreshMember(logical, source) {
@@ -340,7 +143,7 @@ class FileWatchWorker {
     // Canonical ancestor keys avoid scanning every native source for each
     // descriptor, including fleets of unrelated fixed-file subscriptions.
     const candidates = ancestors(descriptor.directory)
-      .map((directory) => this.sources.get(sourceKey(directory, true, false)))
+      .map((directory) => this.sources.get(watchSourceKey(directory, true, false)))
       .filter(
         (source) =>
           source?.recursive &&
@@ -355,9 +158,9 @@ class FileWatchWorker {
         const source = candidates[index];
         const descriptors = logical?.acquiring?.plan?.descriptors;
         const planned =
-          descriptors?.get(sourceKey(source.path, false, false)) ||
-          descriptors?.get(sourceKey(source.path, true, false)) ||
-          descriptors?.get(sourceKey(source.path, false, true));
+          descriptors?.get(watchSourceKey(source.path, false, false)) ||
+          descriptors?.get(watchSourceKey(source.path, true, false)) ||
+          descriptors?.get(watchSourceKey(source.path, false, true));
         if (planned) {
           // Preliminary identities can choose a candidate synchronously.
           // Final verification and migration still read afresh.
@@ -376,7 +179,7 @@ class FileWatchWorker {
         return pending.then((stat) => {
           if (
             stat?.isDirectory() &&
-            identity(stat) === source.identity &&
+            fileIdentity(stat) === source.identity &&
             !source.invalid &&
             this.sources.get(source.key) === source
           )
@@ -461,7 +264,7 @@ class FileWatchWorker {
     )
       return;
     const stat = await this.stat(parent.path);
-    if (!stat?.isDirectory() || identity(stat) !== parent.identity) {
+    if (!stat?.isDirectory() || fileIdentity(stat) !== parent.identity) {
       throw Object.assign(new Error("File watch covering root changed before migration"), {
         code: "ENOENT",
       });
@@ -809,7 +612,7 @@ class FileWatchWorker {
           );
           if (verifiedRoot?.identity === source.identity && !source.invalid) continue;
           const stat = await this.waitFor(logical, this.stat(source.path));
-          if (!stat?.isDirectory() || identity(stat) !== source.identity || source.invalid) {
+          if (!stat?.isDirectory() || fileIdentity(stat) !== source.identity || source.invalid) {
             throw Object.assign(new Error("File watch covering root changed while arming"), {
               code: "ENOENT",
             });
@@ -869,7 +672,7 @@ class FileWatchWorker {
         // The filesystem may move between stat, realpath and native startup.
         // Retry its topology, but do not turn permission/resource errors into
         // an apparently armed watcher or spin indefinitely on a busy tree.
-        if (!logical.cancelled && MISSING_CODES.has(error.code) && ++attempts < 8) continue;
+        if (!logical.cancelled && isMissingPathError(error) && ++attempts < 8) continue;
         throw error;
       } finally {
         if (logical.acquiring === attempt) logical.acquiring = null;

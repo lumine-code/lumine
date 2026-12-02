@@ -48,4 +48,24 @@ function ancestors(directoryPath, pathApi = path) {
   }
 }
 
-module.exports = { absolutePath, relativePath, containsPath, ancestors };
+function isMissingPathError({ code }) {
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+function fileIdentity(stat) {
+  return `${stat.dev}:${stat.ino}`;
+}
+
+function watchSourceKey(directory, recursive, guard) {
+  return `${directory}\0${recursive ? 1 : 0}\0${guard ? 1 : 0}`;
+}
+
+module.exports = {
+  absolutePath,
+  relativePath,
+  containsPath,
+  ancestors,
+  isMissingPathError,
+  fileIdentity,
+  watchSourceKey,
+};
