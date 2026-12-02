@@ -978,8 +978,10 @@ describe("GrammarRegistry", () => {
       );
       grammar.contentRegex = /^$/;
       const contents = [];
-      const score = grammarRegistry.scoreGrammarWithContents.bind(grammarRegistry);
-      spyOn(grammarRegistry, "scoreGrammarWithContents").and.callFake(
+      const score = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
+        grammarRegistry.grammarSelection,
+      );
+      spyOn(grammarRegistry.grammarSelection, "scoreGrammarWithContents").and.callFake(
         (candidate, filePath, text) => {
           if (candidate === grammar) contents.push(text);
           return score(candidate, filePath, text);
@@ -1027,7 +1029,10 @@ describe("GrammarRegistry", () => {
           finishRead = resolve;
         }),
       );
-      const score = spyOn(grammarRegistry, "scoreGrammarWithContents").and.callThrough();
+      const score = spyOn(
+        grammarRegistry.grammarSelection,
+        "scoreGrammarWithContents",
+      ).and.callThrough();
       const selection = grammarRegistry.selectGrammarAsync("pending.py", {
         signal: controller.signal,
       });
@@ -1045,19 +1050,23 @@ describe("GrammarRegistry", () => {
       spyOn(grammarRegistry, "getGrammars").and.returnValue(new Array(20).fill(grammar));
       spyOn(fs.promises, "readFile").and.returnValue(Promise.resolve(""));
       const controller = new AbortController();
-      const originalScore = grammarRegistry.scoreGrammarWithContents.bind(grammarRegistry);
+      const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
+        grammarRegistry.grammarSelection,
+      );
       let scored = 0;
-      spyOn(grammarRegistry, "scoreGrammarWithContents").and.callFake((...args) => {
-        if (args[0] === grammar) {
-          scored++;
-          if (scored === 1) setImmediate(() => controller.abort());
-          const start = performance.now();
-          while (performance.now() - start < 6) {
-            // Ensure this individual score exceeds the slice budget.
+      spyOn(grammarRegistry.grammarSelection, "scoreGrammarWithContents").and.callFake(
+        (...args) => {
+          if (args[0] === grammar) {
+            scored++;
+            if (scored === 1) setImmediate(() => controller.abort());
+            const start = performance.now();
+            while (performance.now() - start < 6) {
+              // Ensure this individual score exceeds the slice budget.
+            }
           }
-        }
-        return originalScore(...args);
-      });
+          return originalScore(...args);
+        },
+      );
 
       const selection = grammarRegistry.selectGrammarAsync("many.py", {
         signal: controller.signal,
@@ -1074,19 +1083,23 @@ describe("GrammarRegistry", () => {
         require.resolve("./fixtures/grammars/plain-text.json"),
       );
       const read = spyOn(fs.promises, "readFile").and.returnValue(Promise.resolve(""));
-      const originalScore = grammarRegistry.scoreGrammarWithContents.bind(grammarRegistry);
+      const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
+        grammarRegistry.grammarSelection,
+      );
       let scored = false;
-      spyOn(grammarRegistry, "scoreGrammarWithContents").and.callFake((...args) => {
-        if (args[0] === grammar && !scored) {
-          scored = true;
-          setImmediate(() => grammarRegistry.removeGrammar(grammar));
-          const start = performance.now();
-          while (performance.now() - start < 6) {
-            // Let the scheduled unload run before selection finishes.
+      spyOn(grammarRegistry.grammarSelection, "scoreGrammarWithContents").and.callFake(
+        (...args) => {
+          if (args[0] === grammar && !scored) {
+            scored = true;
+            setImmediate(() => grammarRegistry.removeGrammar(grammar));
+            const start = performance.now();
+            while (performance.now() - start < 6) {
+              // Let the scheduled unload run before selection finishes.
+            }
           }
-        }
-        return originalScore(...args);
-      });
+          return originalScore(...args);
+        },
+      );
 
       expect(await grammarRegistry.selectGrammarAsync("removed.py")).toBe(plainText);
       expect(read.calls.allArgs().filter(([filePath]) => filePath === "removed.py").length).toBe(1);
@@ -1101,21 +1114,25 @@ describe("GrammarRegistry", () => {
       );
       lumine.config.set("core.customFileTypes", { "source.python": ["custom-change"] });
       const read = spyOn(fs.promises, "readFile").and.returnValue(Promise.resolve(""));
-      const originalScore = grammarRegistry.scoreGrammarWithContents.bind(grammarRegistry);
+      const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
+        grammarRegistry.grammarSelection,
+      );
       let changed = false;
-      spyOn(grammarRegistry, "scoreGrammarWithContents").and.callFake((...args) => {
-        if (args[0] === python && !changed) {
-          changed = true;
-          setImmediate(() =>
-            lumine.config.set("core.customFileTypes", { "source.js": ["custom-change"] }),
-          );
-          const start = performance.now();
-          while (performance.now() - start < 6) {
-            // Let the configuration change run after Python already scored.
+      spyOn(grammarRegistry.grammarSelection, "scoreGrammarWithContents").and.callFake(
+        (...args) => {
+          if (args[0] === python && !changed) {
+            changed = true;
+            setImmediate(() =>
+              lumine.config.set("core.customFileTypes", { "source.js": ["custom-change"] }),
+            );
+            const start = performance.now();
+            while (performance.now() - start < 6) {
+              // Let the configuration change run after Python already scored.
+            }
           }
-        }
-        return originalScore(...args);
-      });
+          return originalScore(...args);
+        },
+      );
 
       expect(await grammarRegistry.selectGrammarAsync("test.custom-change")).toBe(javascript);
       expect(
