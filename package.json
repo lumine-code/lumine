@@ -49,7 +49,7 @@
     "@lumine-code/fs-temp": "github:lumine-code/fs-temp#55ad235f992a672461b2590ed3b595c23f772d2f",
     "@lumine-code/fuzzy-search": "github:lumine-code/fuzzy-search#7960cdd19d4097816f8493212994e84c056d41f1",
     "@lumine-code/grim": "github:lumine-code/grim#98db32c026e9ea526c9aeb94b523fdfefa52feae",
-    "@lumine-code/keyboard-layout": "github:lumine-code/keyboard-layout#5c102379f33951c8fa71d2c36d712cefabe3a770",
+    "@lumine-code/keyboard-layout": "github:lumine-code/keyboard-layout#18ea26f58356478d6514e75ce0664249073804cc",
     "@lumine-code/season": "github:lumine-code/season#9d93cb211c6cb49232cbee4ada5a5bb385ba4d1b",
     "@lumine-code/selector-store": "github:lumine-code/selector-store#28f0ae4fc0ab6bbac283ada215cc3c72abe973a2",
     "@lumine-code/underscore-plus": "github:lumine-code/underscore-plus#b5565319089490951fa718c9a0806a7f92b034fc",
@@ -212,7 +212,7 @@
     "sinon": "22.1.0"
   },
   "allowScripts": {
-    "github:lumine-code/keyboard-layout#5c102379f33951c8fa71d2c36d712cefabe3a770": true,
+    "github:lumine-code/keyboard-layout#18ea26f58356478d6514e75ce0664249073804cc": true,
     "github:lumine-code/fs-admin#781b3b024564e4734cb45fcae41cee41427fbc21": true,
     "github:lumine-code/watcher#e846d5e0471c253c9162f29cf2220f844ba36d8c": true
   },
