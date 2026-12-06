@@ -10,11 +10,10 @@ const { setTimeout: delay } = require("node:timers/promises");
 
 const core = path.resolve(__dirname, "..");
 const root = path.dirname(core);
-const defaultSnapshotRoot = path.join(root, ".dev/fuzzy-performance-review-20261023");
-// An explicit alternate comparison family; use a new series rather than
-// replacing the historical snapshots. Pass the resolved path to child runs.
-const previous = path.resolve(process.env.LUMINE_FUZZY_SNAPSHOT_ROOT || defaultSnapshotRoot);
-const directory = path.join(root, ".dev/fuzzy-responsiveness-20261023");
+const snapshotRoot = process.env.LUMINE_FUZZY_SNAPSHOT_ROOT;
+if (!snapshotRoot)
+  throw new Error("Set LUMINE_FUZZY_SNAPSHOT_ROOT to the prepared snapshot directory");
+const previous = path.resolve(snapshotRoot);
 const read = (file) => JSON.parse(fs.readFileSync(file));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
@@ -160,9 +159,9 @@ function options() {
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
     const [name, inline] = args[i].split("=", 2);
-    if (!["--sizes", "--pickers", "--series", "--mode"].includes(name))
+    if (!["--sizes", "--pickers", "--series", "--mode", "--output"].includes(name))
       throw new Error(
-        "Usage: node benchmark/fuzzy-responsiveness-batch.js [--sizes 100000,500000] [--pickers fuzzy-explorer,fuzzy-files] [--series name] [--mode trace|plain|cold-query|plain-cold-query]",
+        "Usage: node benchmark/fuzzy-responsiveness-batch.js [--sizes 100000,500000] [--pickers fuzzy-explorer,fuzzy-files] [--series name] [--mode trace|plain|cold-query|plain-cold-query] [--output DIRECTORY]",
       );
     result[name.slice(2)] = inline ?? args[++i];
     if (!result[name.slice(2)]) throw new Error(`Missing value for ${name}`);
@@ -185,6 +184,9 @@ async function main() {
     throw new Error("Unknown frozen corpus size");
   if (pickers.some((picker) => !["fuzzy-explorer", "fuzzy-files"].includes(picker)))
     throw new Error("Unknown picker");
+  const directory = path.resolve(
+    config.output ?? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-fuzzy-responsiveness-")),
+  );
   fs.mkdirSync(directory, { recursive: true });
   const manifestFile = path.join(directory, `${series}-batch.json`);
   const privateLog = path.join(directory, `${series}-processes-private.jsonl`);
@@ -222,7 +224,7 @@ async function main() {
       };
   if ((batch.mode ?? "trace") !== mode)
     throw new Error("Use a different series for a different trace mode");
-  if (path.resolve(batch.snapshotRoot ?? defaultSnapshotRoot) !== previous)
+  if (batch.snapshotRoot && path.resolve(batch.snapshotRoot) !== previous)
     throw new Error("Use a different series for a different snapshot root");
   const save = () => write(manifestFile, batch);
   const assertIdentity = (current) => {
@@ -235,6 +237,7 @@ async function main() {
   };
   assertIdentity(baseline);
   batch.mode = mode;
+  batch.snapshotRoot = previous;
   for (const slot of plan)
     if (!batch.plan.some((entry) => entry.slotId === slot.slotId)) batch.plan.push(slot);
   batch.status = "running";
@@ -277,7 +280,11 @@ async function main() {
       batch.attempts.push(record);
       save();
       const descriptor = fs.openSync(record.launcherLog, "w");
-      const env = { ...process.env, LUMINE_FUZZY_SNAPSHOT_ROOT: previous };
+      const env = {
+        ...process.env,
+        LUMINE_FUZZY_SNAPSHOT_ROOT: previous,
+        LUMINE_FUZZY_OUTPUT_DIRECTORY: directory,
+      };
       delete env.CI;
       delete env.ELECTRON_RUN_AS_NODE;
       try {

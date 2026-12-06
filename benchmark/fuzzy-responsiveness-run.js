@@ -1,18 +1,13 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 const root = path.resolve(__dirname, "../..");
 const core = path.join(root, "lumine");
-// Allow an explicit isolated comparison without modifying historical snapshots.
-const previous = path.resolve(
-  process.env.LUMINE_FUZZY_SNAPSHOT_ROOT ||
-    path.join(root, ".dev/fuzzy-performance-review-20261023"),
-);
-const directory = path.join(root, ".dev/fuzzy-responsiveness-20261023");
 
 async function run() {
   const [
@@ -23,12 +18,20 @@ async function run() {
     picker = "fuzzy-files",
   ] = process.argv.slice(2);
   if (!["before", "after"].includes(variant)) throw new Error("Expected before or after");
+  const snapshotRoot = process.env.LUMINE_FUZZY_SNAPSHOT_ROOT;
+  if (!snapshotRoot)
+    throw new Error("Set LUMINE_FUZZY_SNAPSHOT_ROOT to the prepared snapshot directory");
+  const previous = path.resolve(snapshotRoot);
   const coldQueries = mode === "cold-query" || mode === "plain-cold-query";
   const tracing = mode !== "plain" && mode !== "plain-cold-query";
-  fs.mkdirSync(directory, { recursive: true });
   const corpus = JSON.parse(fs.readFileSync(path.join(previous, "corpus.json")));
   const workload = corpus.workloads.find((value) => value.count === Number(size));
   if (!workload) throw new Error("Unknown frozen corpus size");
+  const directory = path.resolve(
+    process.env.LUMINE_FUZZY_OUTPUT_DIRECTORY ??
+      fs.mkdtempSync(path.join(os.tmpdir(), "lumine-fuzzy-responsiveness-")),
+  );
+  fs.mkdirSync(directory, { recursive: true });
   const stem = path.join(directory, label);
   for (const suffix of ["-ready", "-done"]) {
     if (fs.existsSync(stem + suffix)) throw new Error(`Use a new label: ${label}`);

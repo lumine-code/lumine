@@ -9577,7 +9577,7 @@
         "code": 0,
         "specs": 110,
         "failures": 0,
-        "log": "<workspace>\\.dev\\multiline-20261019\\validation-retry\\run-1.log",
+        "log": "<temporary-directory>\\multiline-20261019\\validation-retry\\run-1.log",
         "pending": 0,
         "failureNames": [],
         "cleanupRepair": true
@@ -10038,14 +10038,14 @@
           "code": 0,
           "specs": 110,
           "failures": 0,
-          "log": "<workspace>\\.dev\\multiline-20261019\\validation-retry\\run-0.log"
+          "log": "<temporary-directory>\\multiline-20261019\\validation-retry\\run-0.log"
         },
         {
           "name": "code-format",
           "code": 0,
           "specs": 110,
           "failures": 0,
-          "log": "<workspace>\\.dev\\multiline-20261019\\validation-retry\\run-1.log"
+          "log": "<temporary-directory>\\multiline-20261019\\validation-retry\\run-1.log"
         }
       ],
       "finishedAt": "2026-10-19T13:58:08.030Z"

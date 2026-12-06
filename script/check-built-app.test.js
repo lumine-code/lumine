@@ -24,8 +24,8 @@ function write(root, file, value) {
 
 const builderRequire = createRequire(require.resolve("app-builder-lib"));
 const universalRequire = createRequire(builderRequire.resolve("@electron/universal"));
-// ASAR matches the absolute filename. Match the basename so a hidden scratch
-// directory such as .dev does not exclude native fixtures from unpacking.
+// ASAR matches the absolute filename. Match the basename so a dot-prefixed
+// parent directory does not exclude native fixtures from unpacking.
 const UNPACK_NATIVE = { unpack: "*.node" };
 
 for (const [name, implementation] of [

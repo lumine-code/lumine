@@ -5,8 +5,8 @@
 // retaining the same benchmark/fixtures. --package-root DIRECTORY optionally
 // links its language-python and language-ipython packages into the isolated home.
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
-const crypto = require("node:crypto");
 const { spawn, spawnSync, execFileSync } = require("node:child_process");
 
 if (process.env.LUMINE_PERF_QUIET_WINDOW !== "1")
@@ -73,13 +73,7 @@ if (
 )
   throw new Error("Measured source must be a clean checkout");
 const directory = path.resolve(
-  options.output ??
-    path.join(
-      root,
-      ".dev",
-      "multicursor-input",
-      `${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomUUID().slice(0, 8)}`,
-    ),
+  options.output ?? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-multicursor-input-")),
 );
 if (fs.existsSync(directory) && fs.readdirSync(directory).length)
   throw new Error("Choose a fresh result directory");

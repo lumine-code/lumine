@@ -6,9 +6,11 @@ function resolvedLocation(location) {
   let ancestor = path.resolve(location);
   while (!fs.existsSync(ancestor)) {
     tail.unshift(path.basename(ancestor));
-    ancestor = path.dirname(ancestor);
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) throw new Error(`Path has no existing root: ${location}`);
+    ancestor = parent;
   }
-  return path.join(fs.realpathSync(ancestor), ...tail);
+  return path.join(fs.realpathSync.native(ancestor), ...tail);
 }
 
 function isInside(root, target) {
@@ -16,12 +18,8 @@ function isInside(root, target) {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function resolveCaptureDirectory(workspace, directory, sourceRoots) {
-  const scratch = path.join(fs.realpathSync(workspace), ".dev");
+function resolveCaptureDirectory(directory, sourceRoots) {
   const target = resolvedLocation(directory);
-  if (!path.relative(scratch, target) || !isInside(scratch, target)) {
-    throw new Error("Capture output must be a new directory under the workspace's .dev directory.");
-  }
   if (sourceRoots.some((root) => isInside(resolvedLocation(root), target))) {
     throw new Error("Capture output must be outside the source checkouts.");
   }

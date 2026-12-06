@@ -13,8 +13,8 @@
       "platform": "win32",
       "arch": "x64",
       "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-      "source": ".dev/superstring-perf/editor-source-8b",
-      "binding": ".dev/superstring-perf/baseline/superstring.node",
+      "source": "<temporary-directory>/superstring-perf/editor-source-8b",
+      "binding": "<temporary-directory>/superstring-perf/baseline/superstring.node",
       "bindingSha256": "bfc94478fecbde55406ae020f761145741e984baf1242d5cbb85d0bf1711437b",
       "gcBetweenSamples": true
     },
@@ -34,7 +34,7 @@
       "pooledSamplesPerBuild": 18
     },
     "fixedSourceManifest": {
-      "source": ".dev/superstring-perf/editor-source-8b",
+      "source": "<temporary-directory>/superstring-perf/editor-source-8b",
       "sourceCommit": "8b2a2f2",
       "sourceHashes": {
         "src/accent-color.js": "e58337aeca15f8f2fa6857bebc67f3b470f444fd096dae4b99061dd6bb9990bc",
@@ -311,12 +311,12 @@
         "lumine/node_modules/@lumine-code/superstring/index.js": "18172c88c105486f720dd6c427903ad26795c02a7f23a561c3ea616f70a96a41",
         "lumine/node_modules/@lumine-code/superstring/package.json": "48f10416de12f552e605d77f45ff3a46dde0fc15c3e1fba79b448c890c1356c8"
       },
-      "benchmark": ".dev/superstring-perf/editor-superstring-benchmark-fixed-0bb3d0d1efc6.cjs",
+      "benchmark": "<temporary-directory>/superstring-perf/editor-superstring-benchmark-fixed-0bb3d0d1efc6.cjs",
       "benchmarkSha256": "0bb3d0d1efc6296955beaa878bf4f388be0043fab753b4b1821ce2e56de8de13",
       "node": "v24.18.0",
       "bindingFiles": {
-        "baseline": ".dev/superstring-perf/baseline/superstring.node",
-        "optimized": ".dev/superstring-perf/optimized/superstring.node"
+        "baseline": "<temporary-directory>/superstring-perf/baseline/superstring.node",
+        "optimized": "<temporary-directory>/superstring-perf/optimized/superstring.node"
       },
       "bindingHashes": {
         "baseline": "bfc94478fecbde55406ae020f761145741e984baf1242d5cbb85d0bf1711437b",
@@ -334,35 +334,35 @@
         {
           "run": "before-1",
           "variant": "baseline",
-          "output": ".dev/superstring-perf/editor-fixed-before-1.json",
+          "output": "<temporary-directory>/superstring-perf/editor-fixed-before-1.json",
           "outputSha256": "a33536da67ce5146cdfb76089845793c99fc2284b76356807fef2b6daa28ab4a",
           "checksum": 1188335214
         },
         {
           "run": "after-1",
           "variant": "optimized",
-          "output": ".dev/superstring-perf/editor-fixed-after-1.json",
+          "output": "<temporary-directory>/superstring-perf/editor-fixed-after-1.json",
           "outputSha256": "cb12a0c51b241c83b697459393487498910e83b519edc89150d5bfa4115d5f76",
           "checksum": 1188335214
         },
         {
           "run": "after-2",
           "variant": "optimized",
-          "output": ".dev/superstring-perf/editor-fixed-after-2.json",
+          "output": "<temporary-directory>/superstring-perf/editor-fixed-after-2.json",
           "outputSha256": "64ec3eee5a74a6f3f14f3ba5a4553b8d3aae59acfa727a06aae0253ec791b8a7",
           "checksum": 1188335214
         },
         {
           "run": "before-2",
           "variant": "baseline",
-          "output": ".dev/superstring-perf/editor-fixed-before-2.json",
+          "output": "<temporary-directory>/superstring-perf/editor-fixed-before-2.json",
           "outputSha256": "c6f9d02481d2e852a7b66d58183950143d3bffdf31c2d510e22a6d23c8e96d63",
           "checksum": 1188335214
         }
       ],
       "status": "complete"
     },
-    "manifestEvidence": ".dev/superstring-perf/editor-fixed-comparison-manifest.json",
+    "manifestEvidence": "<temporary-directory>/superstring-perf/editor-fixed-comparison-manifest.json",
     "manifestSha256": "683f21cf9530082e2bdc3bbb850779a8790bb1df3fffd3362cf2d3206aba3e14",
     "runs": [
       {
@@ -373,13 +373,13 @@
           "platform": "win32",
           "arch": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "source": ".dev/superstring-perf/editor-source-8b",
-          "binding": ".dev/superstring-perf/baseline/superstring.node",
+          "source": "<temporary-directory>/superstring-perf/editor-source-8b",
+          "binding": "<temporary-directory>/superstring-perf/baseline/superstring.node",
           "bindingSha256": "bfc94478fecbde55406ae020f761145741e984baf1242d5cbb85d0bf1711437b",
           "gcBetweenSamples": true
         },
         "checksum": 1188335214,
-        "evidence": ".dev/superstring-perf/editor-fixed-before-1.json",
+        "evidence": "<temporary-directory>/superstring-perf/editor-fixed-before-1.json",
         "evidenceSha256": "a33536da67ce5146cdfb76089845793c99fc2284b76356807fef2b6daa28ab4a"
       },
       {
@@ -390,13 +390,13 @@
           "platform": "win32",
           "arch": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "source": ".dev/superstring-perf/editor-source-8b",
-          "binding": ".dev/superstring-perf/optimized/superstring.node",
+          "source": "<temporary-directory>/superstring-perf/editor-source-8b",
+          "binding": "<temporary-directory>/superstring-perf/optimized/superstring.node",
           "bindingSha256": "2401825b89961caccdd03907b4e76b915b1ae288a7182a5b58d56f586f46eb38",
           "gcBetweenSamples": true
         },
         "checksum": 1188335214,
-        "evidence": ".dev/superstring-perf/editor-fixed-after-1.json",
+        "evidence": "<temporary-directory>/superstring-perf/editor-fixed-after-1.json",
         "evidenceSha256": "cb12a0c51b241c83b697459393487498910e83b519edc89150d5bfa4115d5f76"
       },
       {
@@ -407,13 +407,13 @@
           "platform": "win32",
           "arch": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "source": ".dev/superstring-perf/editor-source-8b",
-          "binding": ".dev/superstring-perf/optimized/superstring.node",
+          "source": "<temporary-directory>/superstring-perf/editor-source-8b",
+          "binding": "<temporary-directory>/superstring-perf/optimized/superstring.node",
           "bindingSha256": "2401825b89961caccdd03907b4e76b915b1ae288a7182a5b58d56f586f46eb38",
           "gcBetweenSamples": true
         },
         "checksum": 1188335214,
-        "evidence": ".dev/superstring-perf/editor-fixed-after-2.json",
+        "evidence": "<temporary-directory>/superstring-perf/editor-fixed-after-2.json",
         "evidenceSha256": "64ec3eee5a74a6f3f14f3ba5a4553b8d3aae59acfa727a06aae0253ec791b8a7"
       },
       {
@@ -424,13 +424,13 @@
           "platform": "win32",
           "arch": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "source": ".dev/superstring-perf/editor-source-8b",
-          "binding": ".dev/superstring-perf/baseline/superstring.node",
+          "source": "<temporary-directory>/superstring-perf/editor-source-8b",
+          "binding": "<temporary-directory>/superstring-perf/baseline/superstring.node",
           "bindingSha256": "bfc94478fecbde55406ae020f761145741e984baf1242d5cbb85d0bf1711437b",
           "gcBetweenSamples": true
         },
         "checksum": 1188335214,
-        "evidence": ".dev/superstring-perf/editor-fixed-before-2.json",
+        "evidence": "<temporary-directory>/superstring-perf/editor-fixed-before-2.json",
         "evidenceSha256": "c6f9d02481d2e852a7b66d58183950143d3bffdf31c2d510e22a6d23c8e96d63"
       }
     ],
@@ -3394,14 +3394,14 @@
       {
         "run": "before-1",
         "variant": "baseline",
-        "evidence": ".dev/superstring-perf/marker-profile/before-js.jsonl",
+        "evidence": "<temporary-directory>/superstring-perf/marker-profile/before-js.jsonl",
         "evidenceSha256": "6ffe0decaf22058bfd499193696245b64eebfc5f008b2705e759e2f80fc8ff81",
         "methodology": {
           "node": "v24.18.0",
           "platform": "win32",
           "architecture": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "binding": "../.dev/superstring-perf/optimized/superstring.node",
+          "binding": "<temporary-directory>/superstring-perf/optimized/superstring.node",
           "samples": 9,
           "warmups": 2,
           "iterations": 100,
@@ -3417,14 +3417,14 @@
       {
         "run": "after-1",
         "variant": "optimized",
-        "evidence": ".dev/superstring-perf/marker-profile/after-js.jsonl",
+        "evidence": "<temporary-directory>/superstring-perf/marker-profile/after-js.jsonl",
         "evidenceSha256": "4894c90578326d5e1ba6dcb1353cb17176bb4c47e07dd5e2bb29f51be6aee3d4",
         "methodology": {
           "node": "v24.18.0",
           "platform": "win32",
           "architecture": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "binding": "../.dev/superstring-perf/marker-optimized/superstring.node",
+          "binding": "<temporary-directory>/superstring-perf/marker-optimized/superstring.node",
           "samples": 9,
           "warmups": 2,
           "iterations": 100,
@@ -3440,14 +3440,14 @@
       {
         "run": "after-2",
         "variant": "optimized",
-        "evidence": ".dev/superstring-perf/marker-profile/after-js-reversed.jsonl",
+        "evidence": "<temporary-directory>/superstring-perf/marker-profile/after-js-reversed.jsonl",
         "evidenceSha256": "7c6ba3e91e22d711216ce4f3493844237e286d1c18799b77634af341199c7047",
         "methodology": {
           "node": "v24.18.0",
           "platform": "win32",
           "architecture": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "binding": "../.dev/superstring-perf/marker-optimized/superstring.node",
+          "binding": "<temporary-directory>/superstring-perf/marker-optimized/superstring.node",
           "samples": 9,
           "warmups": 2,
           "iterations": 100,
@@ -3463,14 +3463,14 @@
       {
         "run": "before-2",
         "variant": "baseline",
-        "evidence": ".dev/superstring-perf/marker-profile/before-js-reversed.jsonl",
+        "evidence": "<temporary-directory>/superstring-perf/marker-profile/before-js-reversed.jsonl",
         "evidenceSha256": "a79566e32532e75fb8c4f1d022f94bc72a9ec575315c40eeafc8af2d9f7f343d",
         "methodology": {
           "node": "v24.18.0",
           "platform": "win32",
           "architecture": "x64",
           "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
-          "binding": "../.dev/superstring-perf/optimized/superstring.node",
+          "binding": "<temporary-directory>/superstring-perf/optimized/superstring.node",
           "samples": 9,
           "warmups": 2,
           "iterations": 100,
@@ -6078,7 +6078,7 @@
       }
     ],
     "nativePhases": {
-      "evidence": ".dev/superstring-perf/marker-profile/native-phases.jsonl",
+      "evidence": "<temporary-directory>/superstring-perf/marker-profile/native-phases.jsonl",
       "evidenceSha256": "58a3d768bd3a170f879ef88e83861b496528f1bf88e219a5a23726415199f712",
       "methodology": {
         "runtime": "native C++17 Release",
@@ -6610,7 +6610,7 @@
       ]
     },
     "nativeControl": {
-      "evidence": ".dev/superstring-perf/marker-profile/native-control.jsonl",
+      "evidence": "<temporary-directory>/superstring-perf/marker-profile/native-control.jsonl",
       "evidenceSha256": "779a0e77c3a4875253b035dfac691e82b349c0163324d450933f1e7e5634bb0e",
       "methodology": {
         "runtime": "native C++17 Release",
@@ -7051,7 +7051,7 @@
       ]
     },
     "nativeCandidateBefore": {
-      "evidence": ".dev/superstring-perf/marker-profile/candidate-before-native.jsonl",
+      "evidence": "<temporary-directory>/superstring-perf/marker-profile/candidate-before-native.jsonl",
       "evidenceSha256": "1c1e9515d29f5eacb2bad152724241ba2500bf2561a0cb95eb5e08a9231a7fde",
       "methodology": {
         "runtime": "native C++17 Release",
@@ -7493,7 +7493,7 @@
       ]
     },
     "nativeCandidateAfter": {
-      "evidence": ".dev/superstring-perf/marker-profile/candidate-after-native.jsonl",
+      "evidence": "<temporary-directory>/superstring-perf/marker-profile/candidate-after-native.jsonl",
       "evidenceSha256": "d28b6225bcb18b26645333c4efd7ccd64e43f38faf92a952f95c36edcf6ff0c8",
       "methodology": {
         "runtime": "native C++17 Release",
@@ -7950,12 +7950,12 @@
       "queriesChecked": 144503,
       "rangesChecked": 118117,
       "result": "passed",
-      "evidence": ".dev/superstring-perf/marker-profile/candidate-differential.log",
+      "evidence": "<temporary-directory>/superstring-perf/marker-profile/candidate-differential.log",
       "evidenceSha256": "c3f2ff3beeeb28ada7ad825d9317dfb24dffd8a19aa52de2c85d53f3b59cf1d3"
     }
   },
   "renderer": {
-    "evidence": ".dev/superstring-perf/editor-renderer-fixed.json",
+    "evidence": "<temporary-directory>/superstring-perf/editor-renderer-fixed.json",
     "evidenceSha256": "faaf9fa1ae9bc2593297a9c4376dc5945f3b2a9fcc31a6211fff3f809dc3779d",
     "sourceCommit": "8b2a2f2aea830e0ad284bfbe1794f2b75e2b4873",
     "installedNativeCommit": "5d40a3282cb3255e8145d2f45ba7979e0a9c6f94",
@@ -8072,28 +8072,28 @@
         "name": "core integration",
         "specs": 409,
         "failures": 0,
-        "evidence": ".dev/superstring-perf/editor-integration.log",
+        "evidence": "<temporary-directory>/superstring-perf/editor-integration.log",
         "evidenceSha256": "382a68808f84ae9851c9239eda1d4be5639629fb5ba350e1657ba7348bdc88a0"
       },
       {
         "name": "autocomplete integration",
         "specs": 27,
         "failures": 0,
-        "evidence": ".dev/superstring-perf/autocomplete-integration.log",
+        "evidence": "<temporary-directory>/superstring-perf/autocomplete-integration.log",
         "evidenceSha256": "6a957f87025c127c68f184236b9d51a0373d9dd735fe5a3dab1dcb5b24bf5392"
       },
       {
         "name": "file/document fixture integration",
         "specs": 8,
         "failures": 0,
-        "evidence": ".dev/superstring-perf/file-document-move-fixed.log",
+        "evidence": "<temporary-directory>/superstring-perf/file-document-move-fixed.log",
         "evidenceSha256": "b82c11ad7ae7b76e4eb1630e0204e017fa24c3512afb2881960054d4685b92bd"
       },
       {
         "name": "renderer benchmark",
         "specs": 1,
         "failures": 0,
-        "evidence": ".dev/superstring-perf/editor-renderer-fixed.log",
+        "evidence": "<temporary-directory>/superstring-perf/editor-renderer-fixed.log",
         "evidenceSha256": "2b4773ed0de6a4426e2ba9f758a60236ac0be261679d8b2d3f2296c2439e5281"
       }
     ],
@@ -8107,12 +8107,12 @@
         "testCases": 60,
         "assertions": 115670,
         "failures": 0,
-        "evidence": ".dev/superstring-perf/marker-native-full.log",
+        "evidence": "<temporary-directory>/superstring-perf/marker-native-full.log",
         "evidenceSha256": "2e3817b8af2d20bbf929c543e95fa8acde6b3e96549568abde1b8ad31e81f80d"
       }
     },
     "existingWarnings": {
-      "evidence": ".dev/superstring-perf/autocomplete-integration.log",
+      "evidence": "<temporary-directory>/superstring-perf/autocomplete-integration.log",
       "note": "The autocomplete integration log contains pre-existing grammar/Jasmine warnings; its final summary reports zero failures."
     }
   },
@@ -8131,13 +8131,13 @@
     "fixturePatchCommit": "ab9cbbeae3",
     "tests": [
       {
-        "file": ".dev/superstring-perf/final-editor-integration.log",
+        "file": "<temporary-directory>/superstring-perf/final-editor-integration.log",
         "specs": 417,
         "failures": 0,
         "sha256": "e858f5434bbdb42dd0f9f99b8935162b0a51dfdd09d52da1ee9b7d76913db441"
       },
       {
-        "file": ".dev/superstring-perf/final-autocomplete-integration.log",
+        "file": "<temporary-directory>/superstring-perf/final-autocomplete-integration.log",
         "specs": 27,
         "failures": 0,
         "sha256": "092e022427f7a40c7c7ef25c18576ddedf98c5fa9f7a772c11e08b0c17660492"

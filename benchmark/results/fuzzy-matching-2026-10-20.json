@@ -6006,7 +6006,7 @@
       },
       "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
       "parallelism": 20,
-      "modulePath": "<workspace>\\.dev\\fuzzy-js-20261020\\native.node",
+      "modulePath": "<temporary-directory>\\fuzzy-js-20261020\\native.node",
       "implementationHash": "300291a8b211be0fcade42a4ff849a803e381be4f8cd630536ca4278f6320ba6",
       "implementationFiles": [
         ["native.node", "e3aafec0313fed5135a18ee48742b87a813ce905b81fecb58e359af810476728"]
@@ -8743,7 +8743,7 @@
       },
       "cpu": "Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz",
       "parallelism": 20,
-      "modulePath": "<workspace>\\.dev\\fuzzy-js-20261020\\native.node",
+      "modulePath": "<temporary-directory>\\fuzzy-js-20261020\\native.node",
       "implementationHash": "300291a8b211be0fcade42a4ff849a803e381be4f8cd630536ca4278f6320ba6",
       "implementationFiles": [
         ["native.node", "e3aafec0313fed5135a18ee48742b87a813ce905b81fecb58e359af810476728"]

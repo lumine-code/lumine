@@ -21,7 +21,7 @@ An independent API candidate run measured medians of 1.8 and 1.3 ms. Switching t
 
 Short alternating insert/backspace probes initially concealed the cumulative input queue. CDP command completion was also much faster than insertion: the handler could finish while its prepared edit still waited. The comparison above measures the editor's insertion notification from the original DOM keydown, including that queue.
 
-Local CPU profiles, raw input/frame samples and diagnostic scripts remain under `.dev/ipy-typing-20261104` in the workspace. The private source and its filesystem path are not included in this repository.
+The private source and its filesystem path are not included in this repository.
 
 ## Validation
 

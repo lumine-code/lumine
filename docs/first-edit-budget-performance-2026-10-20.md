@@ -22,7 +22,7 @@ Initial grammar readiness and scrolling finish before a 500 ms wait. Command tim
 
 A separate ordinary-typing round gives each file 240 mixed commands at 60/s and 120 at 8/s, near EOF. It includes spaces and an Enter every sixtieth command. Renderer CPU is process user plus system time through grammar settlement, including UI, packages and other renderer threads. This round uses the existing cadence benchmark, whose frame recording ends at settlement; frame definitions therefore differ from the first-edit round and are compared only within each round. Every final tree matches the latest input/revision; input, final text and named syntax-tree hashes agree across variants. Files are never saved, and private contents/path are excluded.
 
-Two processes per variant provide local observations, not confidence intervals. First-edit tables show both results as ranges. Frozen sources, orchestration and diagnostic profiles remain in `.dev/first-edit-budget-20261020`.
+Two processes per variant provide local observations, not confidence intervals. First-edit tables show both results as ranges.
 
 ## Results
 

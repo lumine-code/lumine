@@ -97,7 +97,7 @@ These are machine-specific measurements, not a universal language ranking. Four 
 
 File encoding, cancellation, reload races and save snapshots were tested for correctness. This series does not measure disk I/O, startup of the entire application, sustained interactive scrolling, arbitrary pathological regexes or every package in the ecosystem. Only Windows was exercised for this WIP; no new cross-platform CI was run because the work remains uncommitted.
 
-Exploratory reports under `.dev/js-document-integration/` include an earlier candidate before line caching. Those runs informed the optimization and are not pooled with this final report. The old bare-kernel benchmark is likewise not included in these comparisons.
+The exploratory reports included an earlier candidate before line caching. Those runs informed the optimization and are not pooled with this final report. The old bare-kernel benchmark is likewise not included in these comparisons.
 
 ## Correctness checks
 

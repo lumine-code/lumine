@@ -2,6 +2,7 @@
 // its own checkout, dependency tree, Lumine home and Electron spec process.
 // Run after npm ci and npm run build in core. An optional --package <name>
 // restricts a local diagnostic run; the manual CI workflow always runs the set.
+// Set FILE_WATCH_PACKAGE_RESULTS to keep results in a specific directory.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -102,11 +103,11 @@ async function main() {
   const selected = args.length ? packages.filter((entry) => entry.repo === args[1]) : packages;
   if (!selected.length) throw new Error(`Unknown package: ${args[1]}`);
 
-  const resultsDirectory = path.resolve(
-    process.env.FILE_WATCH_PACKAGE_RESULTS ||
-      path.join(coreDirectory, ".dev", "file-watch-package-results"),
-  );
+  const resultsDirectory = process.env.FILE_WATCH_PACKAGE_RESULTS
+    ? path.resolve(process.env.FILE_WATCH_PACKAGE_RESULTS)
+    : fs.mkdtempSync(path.join(os.tmpdir(), "lumine-file-watch-results-"));
   fs.mkdirSync(resultsDirectory, { recursive: true });
+  console.log(`Package results: ${resultsDirectory}`);
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-file-watch-packages-"));
   const report = {
     coreSHA: revision(coreDirectory),

@@ -1,4 +1,5 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
 const crypto = require("crypto");
@@ -14,16 +15,7 @@ function option(name, fallback) {
 }
 const mode = args.includes("--release") || option("profile") === "release" ? "release" : "quick";
 const output = path.resolve(
-  option(
-    "output",
-    path.join(
-      path.dirname(ROOT),
-      ".dev",
-      "benchmarks",
-      "injection-routing",
-      new Date().toISOString().replace(/[:.]/g, "-"),
-    ),
-  ),
+  option("output") ?? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-injection-routing-")),
 );
 const baseline = path.resolve(option("baseline", path.join(output, "baseline", "lumine")));
 const candidate = path.resolve(option("source", ROOT));

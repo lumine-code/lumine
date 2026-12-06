@@ -38,7 +38,7 @@ Local runs leave `CI` unset and use isolated homes with source package checkouts
 
 The 54 pending specs are retained explicitly: language-server integration groups and isolated Python or notebook checks. Passing local runs do not establish that those tests ran or establish cross-platform CI. Autosave and Notifications deliberately exercise exception reporting; their exact negative fixtures remain visible in the raw logs rather than being erased by a generic error allowlist.
 
-Local reproducible evidence is in `.dev/fuzzy-fleet-review-20261023`: `review.cjs`, `results-*.json`, individual logs, `audit-matrix.json` and `audit-draft.md`. Run `regenerate-audit.cjs` there to rebuild the matrix from completed attempts. The matrix does not double-count repeated suites as additional coverage.
+The review matrix was generated from the completed attempts and their individual logs. The matrix does not double-count repeated suites as additional coverage.
 
 ## Published package validation
 

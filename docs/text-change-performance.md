@@ -66,7 +66,7 @@ The native and editor prepared-change prototype patches were retired with the na
 
 ## Evidence and reproduction
 
-The [raw report](../benchmark/results/text-change-boundary-2026-10-17.json) contains source and binary hashes, process order, all model and renderer samples, confidence intervals and diagnostic flags. Frozen checkouts, prototype binaries, build logs, the failed baseline sweep and superseded exploratory series remain locally under `.dev/benchmarks/prepared-edits/2026-10-17` at the workspace root.
+The [raw report](../benchmark/results/text-change-boundary-2026-10-17.json) contains source and binary hashes, process order, all model and renderer samples, confidence intervals and diagnostic flags.
 
 Use one benchmark file against immutable before/after sources and the same saved native binary in fresh processes, alternating their order:
 

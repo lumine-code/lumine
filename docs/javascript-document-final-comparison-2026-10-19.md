@@ -282,4 +282,4 @@ Timed fixtures verify resulting text and undo/redo; renderer fixtures additional
 | whitespace          |    56 |        0 |         0 |
 | tree-sitter-runtime |    46 |        0 |         0 |
 
-The native reference, final JS snapshot, shared historical packages, current package copies and orchestration scripts are retained under `.dev/js-native-final-20261019/`. The performance runner is `run.cjs`; `validate.cjs` runs regression checks only after performance completes. Production source files were not changed for this measurement.
+The comparison used frozen native and JavaScript sources with the same package versions. The performance runner was `run.cjs`. The `validate.cjs` regressions ran after the measurements. Production source files were not changed for this measurement.

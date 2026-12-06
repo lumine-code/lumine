@@ -87,7 +87,7 @@ The complete [protected CI run](https://github.com/lumine-code/lumine/actions/ru
 
 ## Reproduction and fixes
 
-The committed harness expects the frozen source graphs and corpus documented in the earlier report under the workspace's local `.dev/fuzzy-performance-review-20261023` directory. The new results go to `.dev/fuzzy-responsiveness-20261023`. Rebuild those inputs with the earlier snapshot tooling when reproducing elsewhere; the compact report is evidence, not a bundled 500000-path corpus.
+Set `LUMINE_FUZZY_SNAPSHOT_ROOT` to a directory prepared with `node benchmark/fuzzy-review-run.js prepare`, `freeze-before` and `freeze-after`. Each batch writes to a new system temporary directory by default. To resume a batch, supply the same `--output` directory and `--series` name.
 
 ```powershell
 node benchmark/fuzzy-responsiveness-batch.js --sizes 100000,500000 --series example-trace --mode trace

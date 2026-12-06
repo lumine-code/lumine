@@ -4,7 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const directory = path.resolve(__dirname, "../../.dev/fuzzy-performance-review-20261023");
+const snapshotRoot = process.env.LUMINE_FUZZY_SNAPSHOT_ROOT;
+if (!snapshotRoot)
+  throw new Error("Set LUMINE_FUZZY_SNAPSHOT_ROOT to the prepared snapshot directory");
+const directory = path.resolve(snapshotRoot);
 const read = (file) => JSON.parse(fs.readFileSync(path.join(directory, file)));
 const runs = read("runs.json");
 const corpus = read("corpus.json");

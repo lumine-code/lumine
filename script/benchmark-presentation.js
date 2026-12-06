@@ -3,6 +3,7 @@
 // not measure physical monitor scanout. No DevTools or offscreen rendering.
 //   node script/benchmark-presentation.js --samples 100 --output <directory>
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn, execFileSync } = require("node:child_process");
@@ -18,17 +19,7 @@ const executable = path.resolve(option("electron", require("electron")));
 if (!Number.isInteger(samples) || samples < 1) throw new Error("--samples must be positive");
 if (15 * (samples + 3) >= 60000) throw new Error("--samples exceeds the revision marker range");
 const output = path.resolve(
-  option(
-    "output",
-    path.join(
-      root,
-      "..",
-      ".dev",
-      "benchmarks",
-      "editor-presentation",
-      new Date().toISOString().replace(/[:.]/g, "-"),
-    ),
-  ),
+  option("output") ?? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-presentation-")),
 );
 fs.mkdirSync(output, { recursive: true });
 if (

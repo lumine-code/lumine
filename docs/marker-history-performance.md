@@ -37,7 +37,7 @@ All marker rows above maintain history. History-disabled and empty-layer control
 
 With 10000 markers, forty ordinary inserts before markers on later rows retained approximately 161.56 MiB of additional JavaScript heap in the baseline. Candidate deltas ranged from -13672 to 40752 bytes across the four processes, within the noise of this heap-difference probe; they do not mean history needs no memory. For forty newlines, which move all marker ranges, the corresponding deltas were approximately 161.64 MiB and 56.89 MiB. These are separate retained-memory workloads, not the allocation totals of the timing cases.
 
-The [raw comparison](../benchmark/results/marker-history-2026-10-17.json) retains all timing samples, process medians, heap deltas and source/binary hashes. Frozen checkouts, individual process reports and exploratory variants remain locally under `.dev/benchmarks/marker-history/2026-10-17` at the workspace root.
+The [raw comparison](../benchmark/results/marker-history-2026-10-17.json) retains all timing samples, process medians, heap deltas and source/binary hashes.
 
 ## Correctness
 

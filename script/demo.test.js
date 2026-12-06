@@ -15,6 +15,7 @@ const {
   check,
   readmeWithImages,
   accept,
+  capture,
   seedSecrets,
   sourceRevisions,
 } = require("./demo");
@@ -123,41 +124,67 @@ test("source snapshots still reject directories that are not Git repositories", 
   await assert.rejects(sourceRevisions([["package", directory]]), /not a git repository/i);
 });
 
-test("capture paths stay in workspace scratch space, including with junctions", (t) => {
-  const root = fs.realpathSync(temporary(t));
+test("capture paths resolve junctions and stay outside source checkouts", (t) => {
+  const root = fs.realpathSync.native(temporary(t));
   const workspace = path.join(root, "workspace");
   const source = path.join(workspace, "package");
-  const scratch = path.join(workspace, ".dev");
-  const run = path.join(scratch, "demos", "run");
-  fs.mkdirSync(workspace);
-  fs.mkdirSync(source);
-  assert.equal(resolveCaptureDirectory(workspace, run, [source]), run);
-  for (const target of [scratch, path.join(source, "run"), path.join(root, "public", "run")]) {
-    assert.throws(() => resolveCaptureDirectory(workspace, target, [source]), /\.dev/);
+  const output = path.join(root, "captures");
+  const run = path.join(output, "run");
+  fs.mkdirSync(source, { recursive: true });
+  fs.mkdirSync(output);
+  assert.equal(resolveCaptureDirectory(run, [source]), run);
+  for (const target of [source, path.join(source, "run")]) {
+    assert.throws(() => resolveCaptureDirectory(target, [source]), /source checkouts/);
   }
-  assert.throws(() => resolveCaptureDirectory(workspace, run, [workspace]), /source checkouts/);
+  assert.throws(
+    () => resolveCaptureDirectory(path.join(workspace, "capture"), [workspace]),
+    /source checkouts/,
+  );
 
   const linkType = process.platform === "win32" ? "junction" : "dir";
-  fs.symlinkSync(root, scratch, linkType);
-  assert.throws(() => resolveCaptureDirectory(workspace, run, [source]), /\.dev/);
-  fs.unlinkSync(scratch);
-  fs.mkdirSync(scratch);
-  const alias = path.join(scratch, "alias");
+  const alias = path.join(root, "source-alias");
   fs.symlinkSync(source, alias, linkType);
   assert.throws(
-    () => resolveCaptureDirectory(workspace, path.join(alias, "run"), [source]),
-    /\.dev/,
+    () => resolveCaptureDirectory(path.join(alias, "run"), [source]),
+    /source checkouts/,
   );
+  assert.throws(
+    () => resolveCaptureDirectory(path.join(source, "run"), [alias]),
+    /source checkouts/,
+  );
+  const outputAlias = path.join(root, "output-alias");
+  fs.symlinkSync(output, outputAlias, linkType);
+  assert.equal(resolveCaptureDirectory(path.join(outputAlias, "run"), [source]), run);
+});
+
+test("capture refuses to reuse an output directory", async (t) => {
+  const workspace = temporary(t);
+  const repo = path.join(workspace, "one-theme");
+  fs.mkdirSync(path.join(repo, "demo"), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, "package.json"),
+    JSON.stringify({ name: "one-theme", engines: { lumine: "^1.0.0" } }),
+  );
+  fs.writeFileSync(path.join(repo, "demo.js"), `module.exports = (${recipe.toString()})();`);
+
+  const output = path.join(workspace, "capture");
+  fs.mkdirSync(output);
+  fs.writeFileSync(path.join(output, "existing.txt"), "previous capture");
+
+  await assert.rejects(capture(repo, { workspace, out: output }), { code: "EEXIST" });
+  assert.deepEqual(fs.readdirSync(output), ["existing.txt"]);
+  assert.equal(fs.readFileSync(path.join(output, "existing.txt"), "utf8"), "previous capture");
 });
 
 test("privacy checks recognize native, slash and escaped paths in rendered text", () => {
-  const roots = ["C:\\Users\\Example", "C:\\Work\\Source", "/home/example"];
+  const roots = ["C:\\Users\\Example", "C:\\Work\\Source", "/home/example", "/tmp/lumine-capture"];
   for (const text of [
     "PS C:\\Users\\Example> ",
     '"C:\\\\Work\\\\Source\\\\project"',
-    "PS C:\\Work\\Source\\.dev\\demos\\run\\project> ",
+    "PS C:\\Work\\Source\\demos\\run\\project> ",
     "file:///c:/work/source/main.rs",
     "/home/example/private",
+    "/tmp/lumine-capture/project/main.rs",
   ]) {
     assert.throws(() => assertPublicText(text, roots), /local workspace/);
   }

@@ -8,7 +8,17 @@ const { execFileSync, spawn } = require("node:child_process");
 
 const workspace = path.resolve(__dirname, "../..");
 const core = path.join(workspace, "lumine");
-const directory = path.join(workspace, ".dev/fuzzy-performance-review-20261023");
+const command = process.argv[2];
+if (!["prepare", "freeze-before", "freeze-after", "smoke", "run", "library"].includes(command))
+  throw new Error(
+    "Usage: node benchmark/fuzzy-review-run.js prepare|freeze-before|freeze-after|smoke|run|library",
+  );
+const snapshotRoot = process.env.LUMINE_FUZZY_SNAPSHOT_ROOT;
+if (!snapshotRoot && command !== "prepare")
+  throw new Error("Set LUMINE_FUZZY_SNAPSHOT_ROOT to the prepared snapshot directory");
+const directory = snapshotRoot
+  ? path.resolve(snapshotRoot)
+  : fs.mkdtempSync(path.join(os.tmpdir(), "lumine-fuzzy-review-"));
 const git = (repo, ...args) =>
   execFileSync("git", ["-C", path.join(workspace, repo), ...args], { windowsHide: true });
 const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -123,10 +133,7 @@ function prepare() {
     });
     for (const file of files) paths.push(`${entry.name}/${file}`);
   }
-  const project =
-    process.platform === "win32"
-      ? "C:\\Lumine-fuzzy-benchmark\\project"
-      : path.join(os.tmpdir(), "lumine-fuzzy-benchmark/project");
+  const project = path.join(directory, "project");
   fs.mkdirSync(project, { recursive: true });
   const activeFile = path.join(project, "copy-000/lumine/src/select-list.js");
   fs.mkdirSync(path.dirname(activeFile), { recursive: true });
@@ -309,7 +316,11 @@ async function libraryRuns() {
       const child = spawn(
         process.execPath,
         ["--expose-gc", path.join(__dirname, "fuzzy-review-library.js"), variant, output],
-        { windowsHide: true, stdio: "inherit" },
+        {
+          windowsHide: true,
+          stdio: "inherit",
+          env: { ...process.env, LUMINE_FUZZY_SNAPSHOT_ROOT: directory },
+        },
       );
       child.on("error", reject);
       child.on("exit", resolve);
@@ -345,7 +356,6 @@ async function libraryRuns() {
   }
 }
 
-const command = process.argv[2];
 if (command === "prepare") prepare();
 else if (command === "freeze-before")
   freeze("before", {
@@ -371,7 +381,3 @@ else if (command === "library")
     console.error(error);
     process.exitCode = 1;
   });
-else
-  throw new Error(
-    "Usage: node benchmark/fuzzy-review-run.js prepare|freeze-before|freeze-after|smoke|run",
-  );

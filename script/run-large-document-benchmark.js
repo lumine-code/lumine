@@ -11,7 +11,7 @@ const ROOT = path.resolve(__dirname, "..");
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const HELP = `Usage: node script/run-large-document-benchmark.js [options]
   --input PATH          Optional external file; read only, never saved
-  --output DIRECTORY    Fresh result directory (default: .dev/large-document-benchmark/<run>)
+  --output DIRECTORY    Fresh result directory (default: a new system temporary directory)
   --link DIRECTORY      Link a package checkout into the isolated profile; repeatable
   --packages NAMES      Comma-separated additional package names to activate
   --samples NUMBER      Enter commands at each of start/middle/end (default: 30)
@@ -633,13 +633,7 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
   const output = path.resolve(
-    options.output ||
-      path.join(
-        ROOT,
-        ".dev",
-        "large-document-benchmark",
-        new Date().toISOString().replace(/[:.]/g, "-") + "-" + crypto.randomUUID().slice(0, 8),
-      ),
+    options.output ?? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-large-document-")),
   );
   fs.mkdirSync(output, { recursive: true });
   const resultFile = path.join(output, "results.json");

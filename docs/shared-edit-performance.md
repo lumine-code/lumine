@@ -99,6 +99,6 @@ The independent-buffer case retains twelve 1120000-unit insertions with their un
 
 The native and editor ownership prototype patches were retired with the native comparison tooling. Their implementations and tests remain available in Git history at the measured revisions.
 
-Frozen checkouts, build/test logs, compiled addons, differential traces, measurement drivers and raw process outputs are retained locally under `.dev/benchmarks/shared-edits/2026-10-17` at the workspace root. The native experiment changes no dependencies. Its Windows, macOS and Linux jobs validate package contents with `npm pack --dry-run`.
+The native experiment changes no dependencies. Its Windows, macOS and Linux jobs validate package contents with `npm pack --dry-run`.
 
 The [raw comparison](../benchmark/results/shared-edit-ownership-2026-10-17.json) retains every measured model, interaction, renderer and memory sample, process order, source and binary hashes, both renderer series, confidence intervals and diagnostic flags. It records Node 24.18.0 and an Intel Core i9-10900K for model measurements, and Electron 44.9.0 / Node 24.22.0 for renderer measurements, on Windows x64. Reproduce the model comparison with the existing `benchmark/editor-superstring-benchmark.js` against the frozen source and selected binding; the archived local drivers also reproduce the interaction, renderer and memory cases.

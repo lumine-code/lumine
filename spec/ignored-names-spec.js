@@ -27,7 +27,7 @@ describe("ignored names", () => {
       "nameone",
       "namethree",
       "!literal",
-      ".dev/kept",
+      ".scratch/kept",
     ]) {
       let prefix = "";
       const matched = input.split("/").some((part) => {

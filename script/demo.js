@@ -330,12 +330,10 @@ async function capture(repository, options = {}) {
   const fixtures = inside(repo, recipe.fixtures || "demo");
   const inputs = fixtureFiles(fixtures);
   const directory = resolveCaptureDirectory(
-    workspace,
     options.out ||
       path.join(
-        workspace,
-        ".dev",
-        "demos",
+        os.tmpdir(),
+        "lumine-demos",
         `${manifest.name}-${crypto.randomBytes(3).toString("hex")}`,
       ),
     [ROOT, ...packages.values()],
@@ -407,7 +405,7 @@ async function capture(repository, options = {}) {
     sources,
     viewport: recipe.viewport,
     expectedFiles: recipe.scenes.map((s) => s.file),
-    privacy: { version: 1, location: "workspace-scratch", textChecked: true },
+    privacy: { version: 1, location: "local-scratch", textChecked: true },
     images: [],
   };
   writeJSON(path.join(directory, "run.json"), run);
@@ -451,7 +449,7 @@ async function capture(repository, options = {}) {
     ]);
     launched = true;
     run.environment = await evaluate(
-      `return await require(${JSON.stringify(path.join(__dirname, "demo-renderer.js"))}).setup(${JSON.stringify({ profile, project, recipePath, packages: wanted, packagePaths: Object.fromEntries(packages), nodePath: process.execPath, viewport: recipe.viewport, privateRoots: [workspace, ROOT, os.homedir(), path.dirname(process.execPath), ...packages.values()] })});`,
+      `return await require(${JSON.stringify(path.join(__dirname, "demo-renderer.js"))}).setup(${JSON.stringify({ profile, project, recipePath, packages: wanted, packagePaths: Object.fromEntries(packages), nodePath: process.execPath, viewport: recipe.viewport, privateRoots: [directory, workspace, ROOT, os.homedir(), path.dirname(process.execPath), ...packages.values()] })});`,
     );
     for (const scene of recipe.scenes) {
       console.log(`  ${scene.id}`);

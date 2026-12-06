@@ -75,16 +75,16 @@ const runtimeModules = ["lumine", "electron"];
 
 module.exports = [
   {
-    // `**/fixtures/**` are intentional test fixtures (deliberately broken syntax,
-    // asserted-exact content); `.dev/**` is a local developer sandbox (LSP
-    // experiments) with deps that aren't installed in the workspace.
+    // Hidden local directories and exact test fixtures are outside the lint scope.
     ignores: [
       "**/*.ts",
       "**/*.tsx",
       "vendor/**",
       "dist/**",
+      ".*/**",
+      "!.github/",
+      "!.github/**",
       "**/fixtures/**",
-      ".dev/**",
       // Scaffolding for `script/new-grammar-package.js`; {{token}} placeholders
       // rather than valid source.
       "script/templates/**",

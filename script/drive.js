@@ -38,10 +38,11 @@ require("../src/electron-rm-sync-compatibility");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const net = require("net");
+const os = require("node:os");
 const path = require("path");
 
 const ROOT = path.join(__dirname, "..");
-const SCRATCH = path.join(ROOT, "..", ".dev", "drive");
+const SCRATCH = path.join(os.tmpdir(), "lumine-drive");
 const DEFAULT_PORT = Number(process.env.LUMINE_DRIVE_PORT || 9223);
 
 // The window is usable once its packages have activated; `lumine-workspace` alone
@@ -71,8 +72,8 @@ Commands:
 Options:
   --port <n>             CDP port (default ${DEFAULT_PORT}, or $LUMINE_DRIVE_PORT)
   --window <n>           Which window to drive when several are open (default 0)
-  --home <dir>           launch: scratch LUMINE_HOME (default .dev/drive/launch-<port>)
-                         benchmark: fresh profile by default under .dev/drive/
+  --home <dir>           launch: scratch LUMINE_HOME (default: launch-<port> under OS temp/lumine-drive)
+                         benchmark: fresh profile by default under OS temp/lumine-drive
   --link <dir>           launch: symlink a package checkout into <home>/packages, repeatable
   --fresh                launch: also pass --clear-window-state
   --no-dev               launch: omit --dev
@@ -81,7 +82,7 @@ Options:
   --json                 benchmark: emit the full samples as JSON
   --package-threshold <n> benchmark: report every package above this duration (default 5 ms)
   --ms <n>               console/issues: how long to stream, 0 to stream until killed (default 5000)
-  --out <file>           shot: output path (default .dev/drive/drive-shot.png)
+  --out <file>           shot: output path (default: drive-shot.png under OS temp/lumine-drive)
   --scale <n>            shot: capture scale (default 1)
   --index <n>            shot/drag: which match to use when the selector hits several
   --steps <n>            drag: how many moves between press and release (default 8)

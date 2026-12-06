@@ -1,4 +1,5 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn, execFileSync } = require("child_process");
@@ -12,16 +13,7 @@ function option(name, fallback) {
 }
 const mode = args.includes("--release") || option("profile") === "release" ? "release" : "quick";
 const runDirectory = path.resolve(
-  option(
-    "output",
-    path.join(
-      WORKSPACE,
-      ".dev",
-      "benchmarks",
-      "display-legacy",
-      new Date().toISOString().replace(/[:.]/g, "-"),
-    ),
-  ),
+  option("output") ?? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-display-")),
 );
 const config = { mode, samples: mode === "release" ? 30 : 3, warmups: mode === "release" ? 5 : 1 };
 const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");

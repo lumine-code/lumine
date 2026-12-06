@@ -14,7 +14,7 @@ node script/demo.js capture ../markdown-preview
 node script/demo.js capture ../launcher
 ```
 
-Each command creates a new directory under `.dev/demos/` at the workspace root. It copies the fixtures into a disposable project with a clean local Git baseline, launches a fresh isolated profile in normal mode, checks each scene, and saves raw and rounded PNGs. It uses default fonts, the One theme, a fixed window size and a 10-pixel corner mask. It closes its window afterward. `--out <new-directory>` selects a fresh directory under the workspace’s `.dev/`. The runner resolves symlinks and junctions before checking the destination.
+Each command creates a new directory in the system temporary directory by default. It copies the fixtures into a disposable project with a clean local Git baseline, launches a fresh isolated profile in normal mode, checks each scene, and saves raw and rounded PNGs. It uses default fonts, the One theme, a fixed window size and a 10-pixel corner mask. It closes its window afterward. `--out <new-directory>` selects an unused directory outside the editor and participating package checkouts. The runner resolves symlinks and junctions before checking the destination.
 
 Demo processes set `LUMINE_DISABLE_URI_HANDLER_REGISTRATION=1`, so startup never checks, registers or removes the system's `lumine://` association. This is process-local and does not change the normal profile's preferences. Automatic update checks are also disabled in the disposable profile; the updater's own demo invokes its check explicitly.
 

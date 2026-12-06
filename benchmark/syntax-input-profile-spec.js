@@ -2,6 +2,7 @@
 // accepted latency measurements. No runtime methods are replaced or wrapped.
 // LUMINE_SYNTAX_INPUT_PROFILE_CONFIG={"caseIds":[...],"cycles":10,"mode":"burst","output":"..."}
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const dispatch = require("../src/text-editor-input-queue");
@@ -16,9 +17,6 @@ const caseIds = config.caseIds ?? [
 const cycles = config.cycles ?? 10;
 const mode = config.mode ?? "burst";
 const maxDurationMs = config.maxDurationMs ?? 120000;
-const output = path.resolve(
-  config.output ?? path.join(__dirname, "..", ".dev", "syntax-input-profile"),
-);
 const analysisModule = path.join(__dirname, "helpers", "syntax-input-profiler.js");
 assert.ok(Array.isArray(caseIds) && caseIds.length > 0);
 assert.ok(Number.isSafeInteger(cycles) && cycles > 0);
@@ -28,10 +26,17 @@ for (const id of caseIds)
     definitions.some((entry) => entry.id === id),
     id,
   );
+const output = path.resolve(
+  config.output ?? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-syntax-input-profile-")),
+);
 
 describe("Syntax input CPU diagnostics", () => {
   let editor;
   let previousExecution;
+
+  beforeAll(() => {
+    console.log(`Writing syntax input profiles to ${output}`);
+  });
 
   beforeEach(async () => {
     jasmine.useRealClock();

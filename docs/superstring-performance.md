@@ -67,7 +67,7 @@ Local integration checks passed: 409 core specs, 27 autocomplete specs, 8 file/d
 
 After installing the final f2b73f4 pin, consumer validation on the fixed source snapshot passed 417 core/file-move specs and 27 autocomplete specs. The final library CI passed on Windows, macOS and Linux; these runs validate correctness rather than cross-platform timing.
 
-The [raw integration report](../benchmark/results/superstring-integration-2026-10-02.json) contains pooled statistics, per-run medians and samples, source and native hashes, native phase records, renderer statistics and test evidence references. Local standalone evidence remains under .dev/superstring-perf; absolute workstation paths are normalized in the published report.
+The [raw integration report](../benchmark/results/superstring-integration-2026-10-02.json) contains pooled statistics, per-run medians and samples, source and native hashes, native phase records, renderer statistics and test evidence references. The published report normalizes absolute workstation paths.
 
 ## Reproduce
 

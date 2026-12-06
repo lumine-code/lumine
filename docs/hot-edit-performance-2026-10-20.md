@@ -134,4 +134,4 @@ These scenarios exercise selected package integrations. Activation alone does no
 
 Total: 4530 specs, zero failures.
 
-Reproduction and frozen inputs remain under `.dev/hot-paths-20261020/`: `combined.cjs` measures the editing paths, `release.cjs` measures the final completion implementation and performs final integration checks, and `validate.cjs` tests `release/after`. Use fresh output directories. Earlier profiles and interrupted or intermediate runs remain diagnostics.
+The comparison used `combined.cjs` to measure the editing paths, `release.cjs` to measure the final completion implementation and run integration checks, and `validate.cjs` to test `release/after`. Use fresh output directories. Earlier profiles and interrupted or intermediate runs remain diagnostics.
