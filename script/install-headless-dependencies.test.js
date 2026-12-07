@@ -86,6 +86,48 @@ test("ports and security archives retain their official endpoints", () => {
   assert(actual.includes("https://ports.ubuntu.com/ubuntu-ports"));
   assert(actual.includes("https://security.ubuntu.com/ubuntu"));
 });
+test("Canonical cloud mirrors retain signed sources and use their official archive fallback", () => {
+  const cloudMirrors = [
+    ["http://us-west-2.ec2.archive.ubuntu.com/ubuntu/", "archive", "ubuntu"],
+    ["https://us-west-2a.clouds.archive.ubuntu.com/ubuntu", "archive", "ubuntu"],
+    ["http://us-west-2.ec2.ports.ubuntu.com/ubuntu-ports/", "ports", "ubuntu-ports"],
+    ["https://us-west-2a.clouds.ports.ubuntu.com/ubuntu-ports", "ports", "ubuntu-ports"],
+  ];
+  for (const [uri, kind, archivePath] of cloudMirrors) {
+    const text = source.replace("mirror+file:/etc/apt/apt-mirrors.txt", uri);
+    const input = [{ name: "ubuntu.sources", text }];
+    assert.equal(p.officialUri(uri), kind);
+    assert.equal(p.selectSources(input, "unused").sources, text + "\n");
+    assert.equal(
+      p.selectSources(input, "unused", true).sources,
+      text.replace(uri, `https://${kind}.ubuntu.com/${archivePath}`) + "\n",
+    );
+    assert.throws(
+      () => p.selectSources([{ name: "ubuntu.sources", text: text + "Trusted: yes\n" }], "unused"),
+      /verification/,
+    );
+  }
+  const mirrorFile = cloudMirrors.map(([uri], index) => `${uri}\tpriority:${index + 1}\n`).join("");
+  assert.equal(p.mirrorList(mirrorFile), mirrorFile);
+});
+test("cloud mirror recognition refuses lookalikes, wrong paths and unsafe URI options", () => {
+  for (const uri of [
+    "https://us-west-2.ec2.archive.ubuntu.com.example.test/ubuntu",
+    "https://nested.us-west-2.ec2.archive.ubuntu.com/ubuntu",
+    "https://-us-west-2.ec2.archive.ubuntu.com/ubuntu",
+    "https://us-west-2-.ec2.archive.ubuntu.com/ubuntu",
+    "https://ec2.archive.ubuntu.com/ubuntu",
+    "https://us-west-2.ec2.archive.ubuntu.com/ubuntu-ports",
+    "https://us-west-2a.clouds.ports.ubuntu.com/ubuntu",
+    "ftp://us-west-2.ec2.archive.ubuntu.com/ubuntu",
+    "https://user:password@us-west-2.ec2.archive.ubuntu.com/ubuntu",
+    "https://us-west-2.ec2.archive.ubuntu.com:8443/ubuntu",
+    "https://us-west-2.ec2.archive.ubuntu.com/ubuntu?trusted=yes",
+    "https://us-west-2.ec2.archive.ubuntu.com/ubuntu#archive",
+  ]) {
+    assert.equal(p.officialUri(uri), null, uri);
+  }
+});
 test("refuses mixed official/unrelated stanzas instead of weakening their trust configuration", () =>
   assert.throws(
     () =>

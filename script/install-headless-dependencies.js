@@ -45,13 +45,19 @@ function officialUri(uri) {
     return null;
   const host = value.hostname.toLowerCase(),
     pathname = value.pathname.replace(/\/$/, "");
+  const cloudMirrorKind =
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:ec2|clouds)\.(archive|ports)\.ubuntu\.com$/.exec(
+      host,
+    )?.[1];
   if (
     pathname === "/ubuntu" &&
     (["archive.ubuntu.com", "azure.archive.ubuntu.com", "security.ubuntu.com"].includes(host) ||
-      /^[a-z]{2}\.archive\.ubuntu\.com$/.test(host))
+      /^[a-z]{2}\.archive\.ubuntu\.com$/.test(host) ||
+      cloudMirrorKind === "archive")
   )
     return host === "security.ubuntu.com" ? "security" : "archive";
-  if (host === "ports.ubuntu.com" && pathname === "/ubuntu-ports") return "ports";
+  if (pathname === "/ubuntu-ports" && (host === "ports.ubuntu.com" || cloudMirrorKind === "ports"))
+    return "ports";
   return null;
 }
 function mappedUri(uri, fallback, privateMirrorUri) {
