@@ -51,6 +51,12 @@ lumine-text-editor ::-webkit-scrollbar-thumb {
 .lumine-scrollport {
   scrollbar-width: none !important;
 }
+/* Package and user styles can supply their own anchor names. */
+@layer lumine-scrollbar-anchors {
+  .lumine-scrollport[data-lumine-scrollport-anchor] {
+    anchor-name: attr(data-lumine-scrollport-anchor type(<custom-ident>), none);
+  }
+}
 .lumine-scrollport::-webkit-scrollbar {
   width: 0 !important;
   height: 0 !important;
@@ -101,6 +107,9 @@ lumine-text-editor ::-webkit-scrollbar-thumb {
 .lumine-scrollbar.vertical {
   top: 0;
   right: 0;
+}
+.lumine-scrollbar-overlay > .vertical {
+  bottom: 0;
 }
 .lumine-scrollbar.horizontal {
   bottom: 0;

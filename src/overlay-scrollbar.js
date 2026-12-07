@@ -122,10 +122,17 @@ function createScrollbarRuntime() {
   }
 
   class OverlayScrollbar {
-    constructor({ document, orientation = "vertical", onScroll, onDragChange = () => {} }) {
+    constructor({
+      document,
+      orientation = "vertical",
+      onScroll,
+      onDragChange = () => {},
+      stretchTrack = false,
+    }) {
       this.orientation = orientation;
       this.onScroll = onScroll;
       this.onDragChange = onDragChange;
+      this.stretchTrack = stretchTrack;
       this.element = document.createElement("div");
       this.element.className = `lumine-scrollbar ${orientation}`;
       this.element.dataset.scrollbarChrome = "";
@@ -184,7 +191,7 @@ function createScrollbarRuntime() {
       const horizontal = this.orientation === "horizontal";
       const sizeKey = horizontal ? "width" : "height";
       const thicknessKey = horizontal ? "height" : "width";
-      if (old.trackSize !== this.metrics.trackSize)
+      if (!this.stretchTrack && old.trackSize !== this.metrics.trackSize)
         this.element.style[sizeKey] = `${this.metrics.trackSize}px`;
       if (old.thickness !== this.metrics.thickness)
         this.element.style[thicknessKey] = `${this.metrics.thickness}px`;
@@ -284,6 +291,7 @@ function createScrollbarRuntime() {
   const excluded =
     "lumine-text-editor,.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
   const owners = new WeakMap();
+  let nextAnchorId = 0;
 
   class DOMScrollbarController {
     constructor(manager, element, options = {}) {
@@ -300,6 +308,7 @@ function createScrollbarRuntime() {
       this.manager = manager;
       this.element = element;
       this.options = options;
+      this.anchorName = `--lumine-scrollport-${++nextAnchorId}`;
       this.callbacks = new Set();
       this.endStyles = new Map(
         ["padding-bottom", "scroll-padding-bottom"].map((property) => [
@@ -330,6 +339,7 @@ function createScrollbarRuntime() {
         new OverlayScrollbar({
           document: element.ownerDocument,
           orientation,
+          stretchTrack: true,
           onScroll: (position) => {
             // A scrollbar gesture owns its position immediately, including a
             // thumb claim that cancels an authored smooth-scroll animation.
@@ -497,27 +507,19 @@ function createScrollbarRuntime() {
       const scrollHeight = element.scrollHeight;
       const presentation = scrollbarPresentation(element, this.options);
       const gutter = presentation.layout === "gutter";
+      const borders = {
+        left: parseFloat(style.borderLeftWidth) || 0,
+        right: parseFloat(style.borderRightWidth) || 0,
+        top: parseFloat(style.borderTopWidth) || 0,
+        bottom: parseFloat(style.borderBottomWidth) || 0,
+      };
       const verticalGutter = gutter
-        ? Math.max(
-            0,
-            element.offsetWidth -
-              width -
-              (parseFloat(style.borderLeftWidth) || 0) -
-              (parseFloat(style.borderRightWidth) || 0),
-          )
+        ? Math.max(0, element.offsetWidth - width - borders.left - borders.right)
         : 0;
       const horizontalGutter = gutter
-        ? Math.max(
-            0,
-            element.offsetHeight -
-              height -
-              (parseFloat(style.borderTopWidth) || 0) -
-              (parseFloat(style.borderBottomWidth) || 0),
-          )
+        ? Math.max(0, element.offsetHeight - height - borders.top - borders.bottom)
         : 0;
-      const leftGutter = gutter
-        ? Math.max(0, element.clientLeft - (parseFloat(style.borderLeftWidth) || 0))
-        : 0;
+      const leftGutter = gutter ? Math.max(0, element.clientLeft - borders.left) : 0;
       const edge = gutter
         ? leftGutter
           ? "left"
@@ -540,6 +542,14 @@ function createScrollbarRuntime() {
       // Mount in the existing containing block: never wrap/reparent authored
       // content or change which ancestor positions a package's own overlays.
       let parent = element.offsetParent;
+      let anchorToPort =
+        parent &&
+        style.position !== "fixed" &&
+        style.anchorScope !== "all" &&
+        (style.anchorName === "none" || style.anchorName === this.anchorName) &&
+        [style.transform, style.translate, style.rotate, style.scale].every(
+          (transform) => transform === "none",
+        );
       if (!parent) {
         for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
           if (styleFor(ancestor).position !== "static") {
@@ -561,10 +571,13 @@ function createScrollbarRuntime() {
         ancestor = ancestor.parentElement
       ) {
         const ancestorStyle = styleFor(ancestor);
+        if (ancestorStyle.anchorScope === "all") anchorToPort = false;
         if (
           !/(auto|scroll|hidden|clip)/.test(`${ancestorStyle.overflowX} ${ancestorStyle.overflowY}`)
         )
           continue;
+        // A sibling overlay cannot inherit clipping from these ancestors.
+        anchorToPort = false;
         const bounds = ancestor.getBoundingClientRect();
         const top = rect.top + element.clientTop;
         const left = rect.left + element.clientLeft - leftGutter;
@@ -636,6 +649,7 @@ function createScrollbarRuntime() {
         documentTrack,
         layerWidth,
         layerHeight,
+        anchorBorders: anchorToPort ? borders : null,
         followSibling,
         stacking: Number.isFinite(configuredZIndex)
           ? String(Math.trunc(configuredZIndex))
@@ -691,6 +705,41 @@ function createScrollbarRuntime() {
           const base = style.getPropertyValue(property).trim();
           state.base = base && base !== "auto" ? base : "0px";
         }
+    }
+
+    positionLayer(snapshot) {
+      const position = {
+        positionAnchor: "",
+        left: `${snapshot.left}px`,
+        top: `${snapshot.top}px`,
+        width: `${snapshot.layerWidth}px`,
+        height: `${snapshot.layerHeight}px`,
+        clipPath: snapshot.clip,
+        display: snapshot.visible ? "" : "none",
+        zIndex: snapshot.stacking,
+      };
+      if (snapshot.anchorBorders) {
+        if (this.element.dataset.lumineScrollportAnchor !== this.anchorName)
+          this.element.dataset.lumineScrollportAnchor = this.anchorName;
+        const { left, right, top, bottom } = snapshot.anchorBorders;
+        const borderWidth = left + right;
+        const borderHeight = top + bottom;
+        // Follow the live padding box; retain the measured bounds as a fallback
+        // if authored styling or reparenting makes the anchor unavailable.
+        position.positionAnchor = this.anchorName;
+        position.left = `calc(anchor(left, ${snapshot.left - left}px) + ${left}px)`;
+        position.top = `calc(anchor(top, ${snapshot.top - top}px) + ${top}px)`;
+        position.width = `calc(anchor-size(width, ${snapshot.layerWidth + borderWidth}px) - ${borderWidth}px)`;
+        position.height = `calc(anchor-size(height, ${snapshot.layerHeight + borderHeight}px) - ${borderHeight}px)`;
+      } else this.clearAnchor();
+      const style = this.layer.style;
+      for (const [key, value] of Object.entries(position))
+        if (style[key] !== value) style[key] = value;
+    }
+
+    clearAnchor() {
+      if (this.element.dataset.lumineScrollportAnchor === this.anchorName)
+        delete this.element.dataset.lumineScrollportAnchor;
     }
 
     write(snapshot) {
@@ -765,21 +814,16 @@ function createScrollbarRuntime() {
       if (snapshot.followSibling) {
         if (this.element.nextSibling !== this.layer)
           snapshot.parent.insertBefore(this.layer, this.element.nextSibling);
-      } else if (this.layer.parentElement !== snapshot.parent)
+      } else if (
+        this.layer.parentElement !== snapshot.parent ||
+        (snapshot.anchorBorders &&
+          this.layer.compareDocumentPosition(this.element) &
+            this.manager.window.Node.DOCUMENT_POSITION_FOLLOWING)
+      )
         snapshot.parent.appendChild(this.layer);
       this.owner = snapshot.owner;
       this.manager.updateRouting(this, snapshot);
-      const style = this.layer.style;
-      for (const [key, value] of Object.entries({
-        left: `${snapshot.left}px`,
-        top: `${snapshot.top}px`,
-        width: `${snapshot.layerWidth}px`,
-        height: `${snapshot.layerHeight}px`,
-        clipPath: snapshot.clip,
-        display: snapshot.visible ? "" : "none",
-        zIndex: snapshot.stacking,
-      }))
-        if (style[key] !== value) style[key] = value;
+      this.positionLayer(snapshot);
       this.layer.classList.toggle("is-persistent", snapshot.persistent);
       this.layer.classList.toggle("is-document", snapshot.documentTrack);
       this.layer.classList.toggle("is-gutter", snapshot.layout === "gutter");
@@ -801,6 +845,7 @@ function createScrollbarRuntime() {
         canScroll: snapshot.canScrollHorizontally,
       });
       this.horizontal.element.style.left = `${snapshot.horizontalInset}px`;
+      this.horizontal.element.style.right = `${Math.max(0, snapshot.layerWidth - snapshot.horizontalInset - snapshot.horizontalTrackSize)}px`;
       const transient =
         !snapshot.persistent &&
         snapshot.layout === "overlay" &&
@@ -1004,6 +1049,7 @@ function createScrollbarRuntime() {
       this.layer.remove();
       this.manager.retiredEndStyles.set(this.element, this.endStyles);
       this.restorePadding();
+      this.clearAnchor();
       this.element.classList.remove("lumine-scrollport");
       this.element.classList.remove("lumine-scrollport-gutter");
       if (this.element.style.scrollbarWidth === "none")

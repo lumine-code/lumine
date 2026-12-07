@@ -210,6 +210,89 @@ describe("Shared overlay scrollbars", () => {
     expect(controller.horizontal.metrics.trackSize).toBe(290);
   });
 
+  for (const [direction, nested] of [
+    ["ltr", false],
+    ["rtl", true],
+  ]) {
+    it(`keeps both rails aligned while an ${direction.toUpperCase()} ${nested ? "nested" : "inset"} scrollport resizes`, () => {
+      const { fixture, element, controller } = scrollport({ policy: "always" });
+      element.style.direction = direction;
+      if (nested) {
+        const wrapper = document.createElement("div");
+        wrapper.style.cssText = "margin:12px 18px;height:calc(100% - 24px)";
+        fixture.prepend(wrapper);
+        wrapper.appendChild(element);
+        element.style.boxSizing = "border-box";
+        element.style.borderStyle = "solid";
+        element.style.borderWidth = "3px 4px 5px 6px";
+      } else {
+        element.style.position = "absolute";
+        element.style.inset = "12px 18px";
+        element.style.width = element.style.height = "auto";
+      }
+      measure(controller);
+      const published = controller.geometry;
+      const initial = element.getBoundingClientRect();
+
+      for (const [width, height] of [
+        [385, 230],
+        [245, 133],
+      ]) {
+        fixture.style.width = `${width}px`;
+        fixture.style.height = `${height}px`;
+        const port = element.getBoundingClientRect();
+        const left = port.left + element.clientLeft;
+        const top = port.top + element.clientTop;
+        const right = left + element.clientWidth;
+        const bottom = top + element.clientHeight;
+        const vertical = controller.vertical.element.getBoundingClientRect();
+        const horizontal = controller.horizontal.element.getBoundingClientRect();
+
+        // Check the paint geometry before delivering observers or a document update.
+        expect(port.width).not.toBe(initial.width);
+        expect(port.height).not.toBe(initial.height);
+        expect(controller.geometry).toBe(published);
+        expect(vertical.top).toBe(top);
+        expect(vertical.bottom).toBe(bottom);
+        expect(horizontal.bottom).toBe(bottom);
+        if (direction === "rtl") {
+          expect(vertical.left).toBe(left);
+          expect(horizontal.left).toBe(vertical.right);
+          expect(horizontal.right).toBe(right);
+        } else {
+          expect(vertical.right).toBe(right);
+          expect(horizontal.left).toBe(left);
+          expect(horizontal.right).toBe(vertical.left);
+        }
+      }
+    });
+  }
+
+  it("preserves authored anchors through scrollbar measurement and disposal", () => {
+    const { fixture, element, controller } = scrollport();
+    const style = document.createElement("style");
+    style.textContent = ".scrollbar-authored-anchor { anchor-name: --authored-scrollport; }";
+    fixture.prepend(style);
+    element.classList.add("scrollbar-authored-anchor");
+    const dependent = document.createElement("div");
+    dependent.style.cssText =
+      "position:absolute;position-anchor:--authored-scrollport;left:anchor(right);top:anchor(bottom);width:5px;height:5px";
+    fixture.appendChild(dependent);
+    measure(controller);
+
+    expect(getComputedStyle(element).anchorName).toBe("--authored-scrollport");
+    expect(element.style.anchorName).toBe("");
+    expect(dependent.getBoundingClientRect().left).toBe(element.getBoundingClientRect().right);
+    expect(dependent.getBoundingClientRect().top).toBe(element.getBoundingClientRect().bottom);
+
+    controller.destroy();
+    fixture.style.width = "240px";
+    expect(controller.layer.isConnected).toBeFalse();
+    expect(getComputedStyle(element).anchorName).toBe("--authored-scrollport");
+    expect(dependent.getBoundingClientRect().left).toBe(element.getBoundingClientRect().right);
+    expect(dependent.getBoundingClientRect().top).toBe(element.getBoundingClientRect().bottom);
+  });
+
   for (const direction of ["ltr", "rtl"]) {
     for (const layout of ["overlay", "gutter"]) {
       it(`gives the ${direction} ${layout} intersection to the full-height vertical rail`, () => {
