@@ -194,6 +194,156 @@ describe("File watch runtime", () => {
     }
   });
 
+  describe("Linux file exchanges", () => {
+    let first;
+    let second;
+
+    beforeEach(() => {
+      worker.platform = "linux";
+      first = path.join(directory, "first");
+      second = path.join(directory, "second");
+      fs.writeFileSync(first, "old first");
+    });
+
+    function exchange() {
+      // Reproduce the final on-disk state portably, then deliver the four
+      // inotify records from RENAME_EXCHANGE through the fake source.
+      const staging = path.join(directory, "staging");
+      fs.renameSync(first, staging);
+      fs.renameSync(second, first);
+      fs.renameSync(staging, second);
+      return [
+        { action: "deleted", path: first },
+        { action: "created", path: second },
+        { action: "deleted", path: second },
+        { action: "created", path: first },
+      ];
+    }
+
+    for (const split of [false, true]) {
+      for (const watchFile of [false, true]) {
+        it(`reports both exchanged paths (split callbacks: ${split}, fixed file: ${watchFile})`, async () => {
+          fs.writeFileSync(second, "old second");
+          await subscribe(1, "directory", directory, true);
+          if (watchFile) await subscribe(2, "file", second);
+          const exchangeEvents = exchange();
+          if (split) {
+            for (const event of exchangeEvents) engine.emit(event);
+          } else {
+            const source = engine.created.find((candidate) => candidate.directory === directory);
+            source.callback({ type: "changes", events: exchangeEvents });
+          }
+
+          await until(() => changes(1).length && (!watchFile || changes(2).length));
+          expect(changes(1)).toEqual(
+            jasmine.arrayWithExactContents([
+              { action: "updated", path: first },
+              { action: "updated", path: second },
+            ]),
+          );
+          if (watchFile) expect(changes(2)).toEqual([{ action: "updated", path: second }]);
+        });
+      }
+    }
+
+    it("keeps the creation of a new exchange partner that remains in the directory", async () => {
+      await subscribe(1, "directory", directory, true);
+      fs.writeFileSync(second, "new second");
+      engine.emit({ action: "created", path: second });
+      for (const event of exchange()) engine.emit(event);
+
+      await until(() => changes(1).length);
+      expect(changes(1)).toEqual(
+        jasmine.arrayWithExactContents([
+          { action: "updated", path: first },
+          { action: "created", path: second },
+        ]),
+      );
+    });
+
+    it("suppresses a temporary file created, written and removed before delivery", async () => {
+      await subscribe(1, "directory", directory, true);
+      fs.writeFileSync(second, "temporary");
+      engine.emit({ action: "created", path: second });
+      fs.appendFileSync(second, " content");
+      engine.emit({ action: "updated", path: second, contentChanged: true });
+      fs.unlinkSync(second);
+      engine.emit({ action: "deleted", path: second });
+      fs.appendFileSync(first, " still present");
+      engine.emit({ action: "updated", path: first, contentChanged: true });
+
+      await until(() => changes(1).length);
+      expect(changes(1)).toEqual([{ action: "updated", path: first }]);
+    });
+
+    it("reports creation when a transient path is created again before delivery", async () => {
+      await subscribe(1, "directory", directory, true);
+      fs.writeFileSync(second, "temporary");
+      engine.emit({ action: "created", path: second });
+      fs.unlinkSync(second);
+      engine.emit({ action: "deleted", path: second });
+      fs.writeFileSync(second, "lasting");
+      engine.emit({ action: "created", path: second });
+
+      await until(() => changes(1).length);
+      expect(changes(1)).toEqual([{ action: "created", path: second }]);
+    });
+
+    it("reports deletion when a previously existing exchange partner is then removed", async () => {
+      fs.writeFileSync(second, "old second");
+      await subscribe(1, "directory", directory, true);
+      for (const event of exchange()) engine.emit(event);
+      fs.unlinkSync(second);
+      engine.emit({ action: "deleted", path: second });
+
+      await until(() => changes(1).length);
+      expect(changes(1)).toEqual(
+        jasmine.arrayWithExactContents([
+          { action: "updated", path: first },
+          { action: "deleted", path: second },
+        ]),
+      );
+    });
+
+    it("keeps a newer creation when a directory presence read is already in flight", async () => {
+      await subscribe(1, "directory", directory, true);
+      spyOn(worker, "schedule");
+      const started = deferred();
+      const finish = deferred();
+      const filesystem = worker.fs;
+      worker.fs = {
+        ...filesystem,
+        async lstat(filePath, options) {
+          const stat = await filesystem.lstat(filePath, options);
+          if (filePath === second) {
+            started.resolve();
+            await finish.promise;
+          }
+          return stat;
+        },
+      };
+      fs.writeFileSync(second, "temporary");
+      engine.emit({ action: "created", path: second });
+      fs.unlinkSync(second);
+      engine.emit({ action: "deleted", path: second });
+      // The path is present again while the new creation is still pending
+      // in the native queue. The earlier probe must not replace that event.
+      fs.writeFileSync(second, "lasting");
+      const logical = worker.subscriptions.get(1);
+      const update = worker.update(logical);
+      try {
+        await started.promise;
+        engine.emit({ action: "created", path: second });
+      } finally {
+        finish.resolve();
+        await update;
+      }
+
+      await worker.update(logical);
+      expect(changes(1)).toEqual([{ action: "created", path: second }]);
+    });
+  });
+
   it("retains a recursive create event while the new file is repeatedly rewritten", async () => {
     await subscribe(1, "directory", directory, true);
     const target = path.join(directory, "rapid-file");

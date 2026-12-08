@@ -463,10 +463,11 @@ class FileWatchWorker {
           if (!descriptor) continue;
           const relative = relativePath(descriptor.directory, event.path);
           const eventPath = relative ? path.join(logical.path, relative) : logical.path;
-          mergeChange(logical.events, {
-            action: directoryActions.get(event) || event.action,
-            path: eventPath,
-          });
+          this.queueDirectoryChange(
+            logical,
+            { action: directoryActions.get(event) || event.action, path: eventPath },
+            event.action,
+          );
           if (logical.events.size > MAX_QUEUED_EVENTS) {
             logical.events.clear();
             logical.invalidation = {
@@ -479,6 +480,72 @@ class FileWatchWorker {
       }
       if (logical.rebind || logical.checkFile || logical.events.size || logical.invalidation)
         this.schedule(logical);
+    }
+  }
+
+  queueDirectoryChange(logical, event, nativeAction) {
+    const { events } = logical;
+    if (this.platform !== "linux") {
+      mergeChange(events, event);
+      return;
+    }
+
+    const previous = events.get(event.path);
+    if (previous?.ifPresent) {
+      if (nativeAction === "updated") return;
+      if (nativeAction === "deleted") {
+        // A later removal can delete an exchanged entry outright. Refresh
+        // the queued entry so an in-flight metadata read is discarded.
+        const action = previous.ifPresent === "updated" ? "deleted" : previous.action;
+        events.set(event.path, { ...previous, action });
+        return;
+      }
+      if (!previous.action) events.delete(event.path);
+    }
+
+    // Keep the raw creation evidence even if it merged into an update, or
+    // a fixed-file subscriber already supplied a present baseline.
+    const creations = previous?.creations || 0;
+    if (nativeAction === "created") event.creations = creations + 1;
+    else if (nativeAction === "updated" && creations) event.creations = creations;
+    mergeChange(events, event);
+    if (nativeAction === "deleted" && creations) {
+      // RENAME_EXCHANGE can produce a create followed by a delete for a
+      // name whose directory entry still exists. Keep that ambiguity in the
+      // bounded settle queue until we can distinguish it from a temporary
+      // entry that was actually removed. A second creation can be the move
+      // into a name that this same batch had already introduced.
+      events.set(event.path, {
+        path: event.path,
+        action: events.get(event.path)?.action,
+        ifPresent: previous.action === "created" && creations > 1 ? "created" : "updated",
+      });
+    }
+  }
+
+  async reconcileDirectory(logical) {
+    const pending = [...logical.events.values()].filter((event) => event.ifPresent);
+    if (!pending.length) return;
+    const presence = await this.waitFor(
+      logical,
+      Promise.all(
+        pending.map(({ path }) =>
+          // A dangling symlink is still a member of its directory.
+          this.fs.lstat(path).then(
+            () => true,
+            (error) => {
+              if (isMissingPathError(error)) return false;
+              throw error;
+            },
+          ),
+        ),
+      ),
+    );
+    for (const [index, event] of pending.entries()) {
+      if (logical.events.get(event.path) !== event) continue;
+      const action = presence[index] ? event.ifPresent : event.action;
+      if (action) logical.events.set(event.path, { action, path: event.path });
+      else logical.events.delete(event.path);
     }
   }
 
@@ -749,6 +816,10 @@ class FileWatchWorker {
     if (logical.kind === "file" && (rebind || checkFile))
       await this.reconcileFile(logical, false, contentChanged);
     if (logical.cancelled) return;
+    if (this.platform === "linux" && logical.kind === "directory") {
+      await this.reconcileDirectory(logical);
+      if (logical.cancelled) return;
+    }
     if (logical.kind === "file" && Boolean(logical.plan?.stat) !== (logical.fingerprint !== null)) {
       // Creation/deletion can race the verified topology while old sources
       // are draining. Publish its change only after the matching content or
@@ -770,9 +841,13 @@ class FileWatchWorker {
       this.emit(logical, "invalidate", { path: logical.path, ...invalidation });
     }
     if (logical.events.size) {
-      const events = [...logical.events.values()];
-      logical.events.clear();
-      this.emit(logical, "changes", events);
+      const events = [];
+      for (const [path, event] of logical.events) {
+        if (event.ifPresent) continue;
+        events.push({ action: event.action, path });
+        logical.events.delete(path);
+      }
+      if (events.length) this.emit(logical, "changes", events);
     }
   }
 
