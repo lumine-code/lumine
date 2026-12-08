@@ -11,6 +11,7 @@ const { FileMatcher, getNodeModuleFileMatcher } = require("app-builder-lib/inter
 const { whatToBuild } = require("./electron-builder");
 const {
   checkBuiltApp,
+  executableForArchive,
   findArchives,
   platformForArchive,
   RUNTIME_ASSETS,
@@ -19,7 +20,29 @@ const {
 function write(root, file, value) {
   const destination = path.join(root, file);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.writeFileSync(destination, typeof value === "object" ? JSON.stringify(value) : value);
+  fs.writeFileSync(
+    destination,
+    typeof value === "object" && !Buffer.isBuffer(value) ? JSON.stringify(value) : value,
+  );
+}
+
+function nativeHeader(platform, arch) {
+  const header = Buffer.alloc(96);
+  if (platform === "win32") {
+    header.write("MZ");
+    header.writeUInt32LE(64, 0x3c);
+    header.write("PE\0\0", 64);
+    header.writeUInt16LE({ x64: 0x8664, arm64: 0xaa64, ia32: 0x014c }[arch], 68);
+  } else if (platform === "linux") {
+    header.writeUInt32BE(0x7f454c46);
+    header[4] = arch === "ia32" ? 1 : 2;
+    header[5] = 1;
+    header.writeUInt16LE({ x64: 62, arm64: 183, ia32: 3 }[arch], 18);
+  } else {
+    header.writeUInt32LE(0xfeedfacf);
+    header.writeUInt32LE({ x64: 0x01000007, arm64: 0x0100000c }[arch], 4);
+  }
+  return header;
 }
 
 const builderRequire = createRequire(require.resolve("app-builder-lib"));
@@ -83,6 +106,7 @@ async function fixture(
   t,
   {
     platform = "linux",
+    arch = "x64",
     changeManifest,
     omit = [],
     packNative = false,
@@ -99,10 +123,11 @@ async function fixture(
   const repoRoot = path.join(temp, "repo");
   const source = path.join(temp, "source");
   const buildDir = path.join(temp, "dist");
+  const archSuffix = arch === "x64" ? "" : `-${arch}`;
   const relativeResources = {
-    linux: "linux-unpacked/resources",
-    win32: "win-unpacked/resources",
-    darwin: "mac/Lumine.app/Contents/Resources",
+    linux: `linux${archSuffix}-unpacked/resources`,
+    win32: `win${archSuffix}-unpacked/resources`,
+    darwin: `mac${archSuffix}/Lumine.app/Contents/Resources`,
   }[platform];
   const resources = path.join(buildDir, relativeResources);
   const archive = path.join(resources, "app.asar");
@@ -122,6 +147,7 @@ async function fixture(
     dependencies: {
       sample: "github:lumine-code/sample#0123456789012345678901234567890123456789",
       "@lumine-code/native": "github:lumine-code/native#0123456789012345678901234567890123456789",
+      "@vscode/ripgrep": "1.18.0",
     },
     devDependencies: { "electron-builder": "27.0.0-alpha.14" },
     license: "MIT",
@@ -151,6 +177,17 @@ async function fixture(
   const nativeManifest = { name: "@lumine-code/native", version: "1.0.0", main: "lib/main.js" };
   write(repoRoot, "node_modules/@lumine-code/native/package.json", nativeManifest);
   write(repoRoot, "node_modules/@lumine-code/native/LICENSE.md", "Native library terms\r\n");
+  const ripgrepPackage = `@vscode/ripgrep-${platform}-${arch}`;
+  const rgFile = `node_modules/${ripgrepPackage}/bin/${platform === "win32" ? "rg.exe" : "rg"}`;
+  write(repoRoot, "node_modules/@vscode/ripgrep/package.json", {
+    name: "@vscode/ripgrep",
+    version: "1.18.0",
+    optionalDependencies: { [ripgrepPackage]: "1.18.0" },
+  });
+  write(repoRoot, `node_modules/${ripgrepPackage}/package.json`, {
+    name: ripgrepPackage,
+    version: "1.18.0",
+  });
   for (const targetPlatform of ["linux", "win32", "darwin"]) {
     write(repoRoot, `menus/${targetPlatform}.json`, {
       menu: [{ label: `File ${targetPlatform}` }],
@@ -189,14 +226,22 @@ async function fixture(
     recursive: true,
   });
   const nativeFile = "node_modules/@lumine-code/native/build/Release/native.node";
-  write(source, nativeFile, "native binding");
+  const header = nativeHeader(platform, arch);
+  const executable = executableForArchive(archive, platform);
+  write(path.dirname(executable), path.basename(executable), header);
+  write(source, nativeFile, header);
+  write(source, rgFile, header);
   for (const [entry, value] of Object.entries(add)) write(source, entry, value);
   for (const entry of omit) fs.unlinkSync(path.join(source, entry));
   fs.mkdirSync(resources, { recursive: true });
   for (const name of ["LICENSE", "THIRD_PARTY_NOTICES"]) {
     fs.copyFileSync(path.join(repoRoot, name), path.join(resources, name));
   }
-  await asar.createPackageWithOptions(source, archive, packNative ? {} : UNPACK_NATIVE);
+  await asar.createPackageWithOptions(
+    source,
+    archive,
+    packNative ? {} : { unpack: "{*.node,rg,rg.exe}" },
+  );
   write(
     resources,
     "lumine.sh",
@@ -218,7 +263,7 @@ async function fixture(
       write(path.dirname(resources), entry, "resource");
     }
   }
-  return { archive, repoRoot, buildDir, nativeFile };
+  return { archive, repoRoot, buildDir, executable, nativeFile, rgFile };
 }
 
 test("rejects a Windows package with a missing crash helper", async (t) => {
@@ -418,7 +463,9 @@ for (const platform of ["linux", "win32", "darwin"]) {
     assert.equal(platformForArchive(app.archive), platform);
     const result = checkBuiltApp(app.archive, { repoRoot: app.repoRoot });
     assert.equal(result.bundledPackages, 1);
-    assert.equal(result.unpackedFiles, 1);
+    assert.equal(result.unpackedFiles, 2);
+    assert.equal(result.nativeBinaries, 3);
+    assert.deepEqual(result.architectures, ["x64"]);
   });
 
   test(`rejects a ${platform} build missing its shared launcher`, async (t) => {
@@ -441,6 +488,79 @@ for (const platform of ["linux", "win32", "darwin"]) {
     );
   });
 }
+
+test("reports mismatched launcher, native binding, and ripgrep headers on the target architecture", async (t) => {
+  const app = await fixture(t, { platform: "linux", arch: "arm64" });
+  for (const [file, header] of [
+    [app.executable, nativeHeader("linux", "x64")],
+    [path.join(`${app.archive}.unpacked`, app.nativeFile), nativeHeader("linux", "x64")],
+    [path.join(`${app.archive}.unpacked`, app.rgFile), nativeHeader("win32", "arm64")],
+  ]) {
+    fs.writeFileSync(file, header);
+  }
+  assert.throws(
+    () => checkBuiltApp(app.archive, { repoRoot: app.repoRoot }),
+    (error) =>
+      error.message.includes("architecture for lumine: expected arm64, found x64") &&
+      error.message.includes(`architecture for ${app.nativeFile}: expected arm64, found x64`) &&
+      error.message.includes(`format for ${app.rgFile}: expected ELF, found PE`),
+  );
+});
+
+test("requires the target ripgrep binary even when its package is installed", async (t) => {
+  const rgFile = "node_modules/@vscode/ripgrep-linux-x64/bin/rg";
+  const app = await fixture(t, { omit: [rgFile] });
+  assert.throws(
+    () => checkBuiltApp(app.archive, { repoRoot: app.repoRoot }),
+    (error) => error.message.includes(`Missing active native binary in app.asar: ${rgFile}`),
+  );
+});
+
+test("checks only the fswin prebuild selected by the packaged Windows executable", async (t) => {
+  const bindingDir = "node_modules/winattr/node_modules/fswin";
+  const selected = `${bindingDir}/arm64/fswin.node`;
+  const inactive = `${bindingDir}/x64/fswin.node`;
+  const app = await fixture(t, {
+    platform: "win32",
+    arch: "arm64",
+    installed: { [`${bindingDir}/package.json`]: { name: "fswin", version: "1.0.0" } },
+    add: {
+      [selected]: nativeHeader("win32", "arm64"),
+      [inactive]: nativeHeader("win32", "x64"),
+    },
+  });
+  const result = checkBuiltApp(app.archive, { repoRoot: app.repoRoot });
+  assert.equal(result.nativeBinaries, 4);
+  fs.writeFileSync(path.join(`${app.archive}.unpacked`, selected), nativeHeader("win32", "x64"));
+  assert.throws(
+    () => checkBuiltApp(app.archive, { repoRoot: app.repoRoot }),
+    (error) => error.message.includes(`architecture for ${selected}: expected arm64, found x64`),
+  );
+});
+
+test("validates the Mach-O headers inside a fat binary", async (t) => {
+  const arm64 = nativeHeader("darwin", "arm64");
+  const x64 = nativeHeader("darwin", "x64");
+  const table = Buffer.alloc(48);
+  table.writeUInt32BE(0xcafebabe);
+  table.writeUInt32BE(2, 4);
+  for (const [index, header] of [arm64, x64].entries()) {
+    const entry = 8 + index * 20;
+    table.writeUInt32BE(header.readUInt32LE(4), entry);
+    table.writeUInt32BE(table.length + index * header.length, entry + 8);
+    table.writeUInt32BE(header.length, entry + 12);
+  }
+  const fat = Buffer.concat([table, arm64, x64]);
+  const entry = "node_modules/@lumine-code/native/build/Release/native.node";
+  const app = await fixture(t, { platform: "darwin", arch: "arm64", add: { [entry]: fat } });
+  assert.equal(checkBuiltApp(app.archive, { repoRoot: app.repoRoot }).nativeBinaries, 3);
+  x64.copy(fat, table.length);
+  fs.writeFileSync(path.join(`${app.archive}.unpacked`, entry), fat);
+  assert.throws(
+    () => checkBuiltApp(app.archive, { repoRoot: app.repoRoot }),
+    /Mach-O slice disagrees with architecture table/,
+  );
+});
 
 test("rejects metadata and runtime dependency pins removed by manifest cleanup", async (t) => {
   const app = await fixture(t, {

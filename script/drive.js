@@ -40,6 +40,8 @@ const fs = require("fs");
 const net = require("net");
 const os = require("node:os");
 const path = require("path");
+const { addAbortListener } = require("node:events");
+const { setTimeout: delay } = require("node:timers/promises");
 
 const ROOT = path.join(__dirname, "..");
 const SCRATCH = path.join(os.tmpdir(), "lumine-drive");
@@ -153,8 +155,8 @@ async function requireAvailablePort(port) {
 
 // A page target per window — plus one for DevTools itself when it is open, which
 // is why the URL is matched rather than the title.
-async function listWindows(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function listWindows(port, signal) {
+  const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal });
   const targets = await response.json();
   return targets
     .filter(
@@ -168,16 +170,19 @@ async function listWindows(port) {
     );
 }
 
-async function connect({ port, window = 0, timeout = 20000 }) {
-  const deadline = Date.now() + timeout;
+async function connect({ port, window = 0, timeout = 20000, signal, requireLoadedPage = false }) {
+  const deadline = AbortSignal.timeout(timeout);
+  const discovery = signal ? AbortSignal.any([signal, deadline]) : deadline;
   let windows = [];
-  while (Date.now() < deadline) {
-    windows = await listWindows(port).catch(() => []);
+  while (!discovery.aborted) {
+    windows = await listWindows(port, discovery).catch(() => []);
+    if (requireLoadedPage) windows = windows.filter(({ url }) => url !== "about:blank");
     if (windows.length > window) break;
-    await sleep(400);
+    await delay(400, undefined, { signal: discovery }).catch(() => {});
   }
+  signal?.throwIfAborted();
   if (windows.length <= window) {
-    fail(
+    throw new Error(
       `no debuggable Lumine window ${window} on port ${port} — ` +
         `start one with: node script/drive.js launch`,
     );
@@ -187,12 +192,26 @@ async function connect({ port, window = 0, timeout = 20000 }) {
   }
 
   const socket = new WebSocket(windows[window].webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    socket.addEventListener("open", resolve, { once: true });
-    socket.addEventListener("error", () => reject(new Error("could not open the CDP socket")), {
-      once: true,
+  try {
+    await new Promise((resolve, reject) => {
+      const listeners = new AbortController();
+      const finish = (error) => {
+        listeners.abort();
+        if (error) reject(error);
+        else resolve();
+      };
+      const abort = addAbortListener(discovery, () => finish(discovery.reason));
+      listeners.signal.addEventListener("abort", () => abort[Symbol.dispose](), { once: true });
+      const options = { once: true, signal: listeners.signal };
+      const failed = () => finish(new Error("could not open the CDP socket"));
+      socket.addEventListener("open", () => finish(), options);
+      socket.addEventListener("error", failed, options);
+      socket.addEventListener("close", failed, options);
     });
-  });
+  } catch (error) {
+    socket.close();
+    throw error;
+  }
 
   let lastId = 0;
   const pending = new Map();
@@ -939,13 +958,17 @@ const COMMANDS = {
   quit,
 };
 
-const [name, ...rest] = process.argv.slice(2);
-const parsed = parseArgs(rest);
-const askedForHelp = !name || name.startsWith("-") || parsed.options.help || parsed.options.h;
-if (askedForHelp) {
-  console.log(USAGE);
-  process.exit(name ? 0 : 1);
-}
-if (!COMMANDS[name]) fail(`unknown command "${name}"\n\n${USAGE}`);
+if (require.main === module) {
+  const [name, ...rest] = process.argv.slice(2);
+  const parsed = parseArgs(rest);
+  const askedForHelp = !name || name.startsWith("-") || parsed.options.help || parsed.options.h;
+  if (askedForHelp) {
+    console.log(USAGE);
+    process.exit(name ? 0 : 1);
+  }
+  if (!COMMANDS[name]) fail(`unknown command "${name}"\n\n${USAGE}`);
 
-COMMANDS[name](parsed).catch((error) => fail(error.message));
+  COMMANDS[name](parsed).catch((error) => fail(error.message));
+}
+
+module.exports = { connect, prepareIsolatedHome };

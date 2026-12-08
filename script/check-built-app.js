@@ -13,9 +13,13 @@ const { isDeepStrictEqual } = require("node:util");
 const asar = require("@electron/asar");
 const CSON = require("@lumine-code/season");
 const { scanBundledPackageNames, clearCache } = require("../src/bundled-packages");
+const { readNativeBinary } = require("./native-binary");
 
 const ROOT = path.resolve(__dirname, "..");
-const PLATFORMS = ["darwin", "linux", "win32"];
+const NATIVE_FORMATS = { darwin: "Mach-O", linux: "ELF", win32: "PE" };
+const RIPGREP_PACKAGE = "node_modules/@vscode/ripgrep";
+const FSWIN_MANIFEST = /(?:^|\/)node_modules\/fswin\/package\.json$/;
+const FSWIN_BINDING = /(?:^|\/)node_modules\/fswin\/([^/]+)\/fswin\.node$/;
 const LEGAL_FILE =
   /^(?:(?:licen[cs]e|copying|notice|copyright)(?:[._-].*)?|third[-_ ]?party[-_ ]?(?:notices|licenses)(?:[._-].*)?)$/i;
 const RUNTIME_ASSETS = [
@@ -66,6 +70,127 @@ function platformForArchive(file) {
   if (fs.existsSync(path.join(appDir, "Lumine.exe"))) return "win32";
   if (fs.existsSync(path.join(appDir, "lumine"))) return "linux";
   return process.platform;
+}
+
+function executableForArchive(file, platform = platformForArchive(file)) {
+  const contents = path.dirname(path.dirname(file));
+  if (platform === "darwin") return path.join(contents, "MacOS", "Lumine");
+  return path.join(contents, platform === "win32" ? "Lumine.exe" : "lumine");
+}
+
+function architecturesForOutputLayout(file, platform) {
+  const resources = path.dirname(file);
+  const output = path.basename(path.resolve(resources, platform === "darwin" ? "../../.." : ".."));
+  const prefix = { darwin: "mac", linux: "linux", win32: "win" }[platform];
+  const suffix = platform === "darwin" ? "" : "-unpacked";
+  const match = new RegExp(`^${prefix}(?:-(x64|arm64|ia32|armv7l|universal))?${suffix}$`).exec(
+    output,
+  );
+  if (!match) return null;
+  // electron-builder omits the architecture suffix for its default x64 output.
+  if (match[1] === "universal") return ["arm64", "x64"];
+  return [match[1] === "armv7l" ? "arm" : match[1] || "x64"];
+}
+
+function validateNativeFiles(file, entries, platform, expect) {
+  const format = NATIVE_FORMATS[platform];
+  let nativeBinaries = 0;
+  function inspect(label, filename, architectures, exact = false) {
+    try {
+      const binary = readNativeBinary(filename);
+      if (binary.format !== format) {
+        expect(
+          false,
+          `Incorrect native binary format for ${label}: expected ${format}, found ${binary.format}`,
+        );
+        return null;
+      }
+      if (architectures) {
+        const matches = exact
+          ? isDeepStrictEqual(architectures, binary.architectures)
+          : architectures.every((arch) => binary.architectures.includes(arch));
+        if (!matches) {
+          expect(
+            false,
+            `Incorrect native binary architecture for ${label}: expected ${architectures.join("+")}, found ${binary.architectures.join("+")}`,
+          );
+          return null;
+        }
+      }
+      nativeBinaries++;
+      return binary.architectures;
+    } catch (error) {
+      expect(false, `Cannot read native binary ${label}: ${error.message}`);
+      return null;
+    }
+  }
+
+  const executable = executableForArchive(file, platform);
+  const layoutArchitectures = architecturesForOutputLayout(file, platform);
+  const executableArchitectures = inspect(
+    path.basename(executable),
+    executable,
+    layoutArchitectures,
+    true,
+  );
+  const architectures = layoutArchitectures ?? executableArchitectures ?? [];
+  const ripgrepBinaries = new Map();
+  if (entries.has(`${RIPGREP_PACKAGE}/package.json`)) {
+    for (const arch of architectures) {
+      const name = platform === "win32" ? "rg.exe" : "rg";
+      const entry = `node_modules/@vscode/ripgrep-${platform}-${arch}/bin/${name}`;
+      // The loader looks beside its own package before resolving the hoisted copy.
+      const nested = `${RIPGREP_PACKAGE}/${entry}`;
+      ripgrepBinaries.set(entries.has(nested) ? nested : entry, [arch]);
+    }
+  }
+  const required = new Set(ripgrepBinaries.keys());
+  if (platform === "win32") {
+    for (const entry of entries) {
+      if (!FSWIN_MANIFEST.test(entry)) continue;
+      for (const arch of architectures) {
+        required.add(`${path.posix.dirname(entry)}/${arch}/fswin.node`);
+      }
+    }
+  }
+
+  let unpackedFiles = 0;
+  for (const entry of entries) {
+    const stat = asar.statFile(file, path.normalize(entry), false);
+    if (stat.files || stat.link) continue;
+    required.delete(entry);
+    if (/\.(?:node|exe|dll|so|dylib)$/.test(entry) || /\/ripgrep[^/]*\/bin\/rg$/.test(entry)) {
+      expect(
+        stat.unpacked === true,
+        `Native or executable runtime file is packed inside app.asar: ${entry}`,
+      );
+    }
+    if (!stat.unpacked) continue;
+    unpackedFiles++;
+    const external = path.join(`${file}.unpacked`, entry);
+    const size = fs.statSync(external, { throwIfNoEntry: false })?.size;
+    expect(size != null, `Missing app.asar.unpacked file: ${entry}`);
+    if (size == null) continue;
+    expect(size === stat.size, `Incorrect app.asar.unpacked file size: ${entry}`);
+    if (size !== stat.size) continue;
+
+    const ripgrepArchitectures = ripgrepBinaries.get(entry);
+    if (ripgrepArchitectures) {
+      inspect(entry, external, ripgrepArchitectures);
+    } else if (entry.endsWith(".node") && architectures.length > 0) {
+      const fswinArchitecture = FSWIN_BINDING.exec(entry)?.[1];
+      // fswin selects exactly one Windows prebuild using process.arch.
+      if (
+        fswinArchitecture &&
+        (platform !== "win32" || !architectures.includes(fswinArchitecture))
+      ) {
+        continue;
+      }
+      inspect(entry, external, fswinArchitecture ? [fswinArchitecture] : architectures);
+    }
+  }
+  for (const entry of required) expect(false, `Missing active native binary in app.asar: ${entry}`);
+  return { architectures, unpackedFiles, nativeBinaries };
 }
 
 function readObject(file) {
@@ -140,7 +265,7 @@ function packageSourceResolver(repoRoot) {
 }
 
 function checkBuiltApp(file, { repoRoot = ROOT, platform = platformForArchive(file) } = {}) {
-  assert.ok(PLATFORMS.includes(platform), `Unsupported packaged platform: ${platform}`);
+  assert.ok(Object.hasOwn(NATIVE_FORMATS, platform), `Unsupported packaged platform: ${platform}`);
   // ASAR caches headers by filename; revalidation after a rebuild must read the
   // archive currently on disk, rather than a previous generation.
   asar.uncache(file);
@@ -325,28 +450,7 @@ function checkBuiltApp(file, { repoRoot = ROOT, platform = platformForArchive(fi
     }
   }
 
-  let unpackedCount = 0;
-  for (const entry of entries) {
-    const stat = asar.statFile(file, path.normalize(entry), false);
-    if (stat.files || stat.link) continue;
-    if (/\.(?:node|exe|dll|so|dylib)$/.test(entry) || /\/ripgrep[^/]*\/bin\/rg$/.test(entry)) {
-      expect(
-        stat.unpacked === true,
-        `Native or executable runtime file is packed inside app.asar: ${entry}`,
-      );
-    }
-    if (stat.unpacked) {
-      unpackedCount++;
-      const external = path.join(`${file}.unpacked`, entry);
-      expect(fs.existsSync(external), `Missing app.asar.unpacked file: ${entry}`);
-      if (fs.existsSync(external)) {
-        expect(
-          fs.statSync(external).size === stat.size,
-          `Incorrect app.asar.unpacked file size: ${entry}`,
-        );
-      }
-    }
-  }
+  const nativeFiles = validateNativeFiles(file, new Set(entries), platform, expect);
   for (const name of [
     "electron",
     "electron-builder",
@@ -411,7 +515,7 @@ function checkBuiltApp(file, { repoRoot = ROOT, platform = platformForArchive(fi
     file,
     platform,
     bundledPackages: Object.keys(metadata.packages || {}).length,
-    unpackedFiles: unpackedCount,
+    ...nativeFiles,
   };
 }
 
@@ -421,8 +525,8 @@ function main() {
     for (const file of findArchives(input)) {
       const result = checkBuiltApp(file);
       console.log(
-        `built app: ${result.platform}, ${result.bundledPackages} bundled packages, ` +
-          `${result.unpackedFiles} unpacked files verified (${file})`,
+        `built app: ${result.platform}/${result.architectures.join("+")}, ${result.bundledPackages} bundled packages, ` +
+          `${result.unpackedFiles} unpacked files and ${result.nativeBinaries} native binaries verified (${file})`,
       );
     }
   } catch (error) {
@@ -433,4 +537,10 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { checkBuiltApp, findArchives, platformForArchive, RUNTIME_ASSETS };
+module.exports = {
+  checkBuiltApp,
+  executableForArchive,
+  findArchives,
+  platformForArchive,
+  RUNTIME_ASSETS,
+};

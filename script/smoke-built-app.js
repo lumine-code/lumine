@@ -1,0 +1,271 @@
+"use strict";
+
+// Run the electron-builder app as a normal user would, with CDP enabled only
+// for this run. Usage: node script/smoke-built-app.js <dist|app.asar> [scratch root]
+const assert = require("node:assert/strict");
+const { spawn, spawnSync } = require("node:child_process");
+const { addAbortListener } = require("node:events");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const { executableForArchive, findArchives, platformForArchive } = require("./check-built-app");
+const { connect, prepareIsolatedHome } = require("./drive");
+
+const SCROLL_ROW = 250;
+const SEARCH_TEXT = "LumineReleaseSmokeMarker";
+
+async function checkEditor({ archive, home, document, row }) {
+  const assert = require("node:assert/strict");
+  const path = require("node:path");
+  const { window, workspace } = lumine;
+  await window.whenLoaded();
+  assert.equal(window.isDevMode(), false, "expected normal mode");
+  assert.equal(
+    path.relative(path.dirname(archive), process.resourcesPath),
+    "",
+    "unexpected resources",
+  );
+  assert.equal(path.relative(home, lumine.getConfigDirPath()), "", "unexpected Lumine profile");
+
+  const editor = await workspace.open(document);
+  assert.equal(path.relative(document, editor.getPath()), "", "unexpected open editor");
+  assert.equal(editor.getGrammar().scopeName, "source.json");
+  assert.ok(await editor.whenGrammarSettled(), "JSON grammar did not settle");
+  const [scope] = (await editor.getScopeDescriptorsForBufferPositions([[row, 12]])) ?? [];
+  assert.ok(
+    scope?.getScopesArray().includes("constant.numeric.json"),
+    "JSON number was not parsed",
+  );
+
+  // Verify a real viewport change, including the target line becoming visible.
+  editor.scrollToBufferPosition([0, 0]);
+  const [initialFirst, initialLast] = await waitForViewport(editor, 0, (first) => first === 0);
+  assert.ok(initialLast < row, "scroll target is already visible");
+  editor.scrollToBufferPosition([row, 0], { mode: "center" });
+  const [first, last] = await waitForViewport(editor, row, (first) => first > initialFirst);
+  return { first, last };
+
+  async function waitForViewport(editor, target, acceptFirst) {
+    for (let frame = 0; frame < 60; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const [first, last] = editor.getVisibleRowRange();
+      if (acceptFirst(first) && first <= target && target <= last) return [first, last];
+    }
+    throw new Error(`Editor did not scroll to row ${target}: ${editor.getVisibleRowRange()}`);
+  }
+}
+
+async function checkSearch({ file, marker }) {
+  const assert = require("node:assert/strict");
+  const path = require("node:path");
+  const hits = [];
+  const errors = [];
+  // The default workspace searcher invokes the packaged ripgrep. This file
+  // only exists on disk, so the open editor cannot supply a matching buffer.
+  await lumine.workspace.scan(new RegExp(marker), (result, error) => {
+    if (error) errors.push(error);
+    if (!result) return;
+    for (const match of result.matches) {
+      hits.push([path.relative(file, result.filePath), match.matchText]);
+    }
+  });
+  assert.deepEqual(errors, [], "project search reported errors");
+  assert.deepEqual(hits, [["", marker]], "unexpected project search matches");
+}
+
+async function waitForPort(profile, signal) {
+  const portFile = path.join(profile, "DevToolsActivePort");
+  for (;;) {
+    try {
+      const port = Number(fs.readFileSync(portFile, "utf8").split("\n", 1)[0]);
+      if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    await delay(100, undefined, { signal });
+  }
+}
+
+function killApplication(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    const result = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 5000,
+    });
+    if (result.status !== 0) child.kill("SIGKILL");
+  } else {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
+}
+
+function printLogTail(logFile) {
+  if (!fs.existsSync(logFile)) return;
+  const fd = fs.openSync(logFile, "r");
+  try {
+    const { size } = fs.fstatSync(fd);
+    const tail = Buffer.alloc(Math.min(size, 16 * 1024));
+    fs.readSync(fd, tail, 0, tail.length, size - tail.length);
+    if (tail.length) console.error(tail.toString("utf8").trimEnd());
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+async function smokeBuiltApp(archive, scratchRoot) {
+  const platform = platformForArchive(archive);
+  const executable = executableForArchive(archive, platform);
+  const appDirectory = path.resolve(
+    path.dirname(executable),
+    platform === "darwin" ? "../.." : ".",
+  );
+  assert.ok(fs.existsSync(executable), `Missing packaged executable: ${executable}`);
+  assert.ok(
+    !fs.existsSync(path.resolve(appDirectory, "..", ".lumine")),
+    "A portable .lumine directory beside the packaged application overrides the smoke profile",
+  );
+
+  const scratch = fs.mkdtempSync(path.join(scratchRoot, "lumine-release-smoke-"));
+  const logFile = path.join(scratch, "electron.log");
+  try {
+    const project = path.join(scratch, "project");
+    const home = path.join(scratch, "home");
+    const profile = path.join(home, "electronUserData");
+    prepareIsolatedHome(home);
+    fs.mkdirSync(project);
+    const document = path.join(project, "fixture.json");
+    const searchFile = path.join(project, "search.txt");
+    const rows = Array.from({ length: 400 }, (_, index) => `  {"value": ${index}}`);
+    fs.writeFileSync(document, `[\n${rows.join(",\n")}\n]\n`);
+    fs.writeFileSync(searchFile, `${SEARCH_TEXT}\n`);
+
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (
+        /^(?:LUMINE_|ELECTRON_)/i.test(key) ||
+        /^(?:NODE_OPTIONS|NODE_PATH|RIPGREP_CONFIG_PATH|npm_config_arch)$/i.test(key) ||
+        (key.toUpperCase() === "CI" && env.GITHUB_ACTIONS !== "true")
+      ) {
+        delete env[key];
+      }
+    }
+    env.LUMINE_HOME = home;
+    env.LUMINE_DISABLE_URI_HANDLER_REGISTRATION = "1";
+    env.LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT = "true";
+    const args = [
+      "--enable-logging",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+      // The unpacked Linux build has not installed its setuid sandbox helper.
+      ...(platform === "linux" ? ["--no-sandbox"] : []),
+      "--remote-debugging-address=127.0.0.1",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      project,
+    ];
+    const log = fs.openSync(logFile, "w");
+    let child;
+    try {
+      child = spawn(executable, args, {
+        cwd: project,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", log, log],
+        env,
+      });
+    } finally {
+      fs.closeSync(log);
+    }
+
+    let stage = "starting the packaged application";
+    let quitting = false;
+    const run = new AbortController();
+    const timer = setTimeout(() => run.abort(new Error("Timed out after 50 seconds")), 50000);
+    const exit = new Promise((resolve) => {
+      child.once("exit", (code, signal) => resolve(signal ?? code));
+      child.once("error", resolve);
+    });
+    exit.then((result) => {
+      if (!quitting) run.abort(new Error(`Application exited unexpectedly (${result})`));
+    });
+
+    try {
+      const port = await waitForPort(profile, run.signal);
+      const client = await connect({
+        port,
+        signal: run.signal,
+        timeout: 50000,
+        requireLoadedPage: true,
+      });
+      const closeOnAbort = addAbortListener(run.signal, () => client.close());
+      try {
+        while (!(await client.evaluate("Boolean(window.lumine?.window && lumine.workspace)"))) {
+          await delay(100, undefined, { signal: run.signal });
+        }
+        stage = "opening, parsing and scrolling the JSON fixture";
+        const viewport = await client.evaluate(
+          `(${checkEditor})(${JSON.stringify({ archive, home, document, row: SCROLL_ROW })})`,
+        );
+        console.log(`  JSON parsed and viewport moved to rows ${viewport.first}–${viewport.last}`);
+
+        stage = "searching the project with ripgrep";
+        await client.evaluate(
+          `(${checkSearch})(${JSON.stringify({ file: searchFile, marker: SEARCH_TEXT })})`,
+        );
+        console.log("  Project search found the expected match on disk");
+
+        stage = "requesting application quit";
+        quitting = true;
+        // Let CDP return its acknowledgment before the app tears down the window.
+        await client.evaluate(`
+          setTimeout(() => lumine.commands.dispatch(
+            lumine.views.getView(lumine.workspace), "application:quit"
+          ), 50);
+          true;
+        `);
+      } finally {
+        closeOnAbort[Symbol.dispose]();
+        client.close();
+      }
+
+      clearTimeout(timer);
+      stage = "waiting for application exit";
+      const result = await Promise.race([exit, delay(15000, "timeout", { ref: false })]);
+      assert.equal(result, 0, `Application did not exit cleanly (${result})`);
+      console.log("  Exited cleanly with code 0");
+    } catch (error) {
+      throw new Error(`${stage}: ${run.signal.reason?.message ?? error.message}`, { cause: error });
+    } finally {
+      clearTimeout(timer);
+      killApplication(child);
+      await Promise.race([exit, delay(5000, undefined, { ref: false })]);
+    }
+  } catch (error) {
+    printLogTail(logFile);
+    throw error;
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+async function main() {
+  const [input = "dist", scratchRoot = os.tmpdir()] = process.argv.slice(2);
+  const archives = findArchives(input).filter(
+    (file) => platformForArchive(file) === process.platform,
+  );
+  assert.ok(archives.length > 0, `No ${process.platform} packaged application found in ${input}`);
+  for (const archive of archives) {
+    console.log(`Packaged application smoke test: ${archive}`);
+    await smokeBuiltApp(fs.realpathSync(archive), fs.realpathSync(scratchRoot));
+  }
+}
+
+main().catch((error) => {
+  console.error(`Packaged application smoke test failed: ${error.message}`);
+  process.exitCode = 1;
+});

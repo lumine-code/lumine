@@ -1,8 +1,8 @@
 name: Release
 
 # Cutting a release is deliberate and separate from CI. Tests already run on
-# every push to `master` (see ci.yml), so this workflow only builds the
-# distributable binaries and stages them.
+# every push to `master` (see ci.yml). This workflow builds, validates and
+# stages the distributable binaries.
 #
 #   tag vX.Y.Z            build 3-OS binaries -> DRAFT GitHub Release
 #   tag vX.Y.Z-rc.N       same, marked as a pre-release (still a draft)
@@ -49,7 +49,7 @@ jobs:
           # fail the job: the lists this actually needs still fetched, and the
           # install below stays strict, so a missing package still stops us.
           sudo apt-get update || true
-          sudo apt-get install -y libx11-dev libxkbfile-dev libsecret-1-dev
+          sudo apt-get install -y libx11-dev libxkbfile-dev libsecret-1-dev xvfb xauth
       # npm records the @lumine-code git forks with ssh URLs, but the runners
       # have no ssh key. Rewrite them to anonymous HTTPS (the forks are public).
       - name: Use HTTPS for GitHub git dependencies
@@ -73,8 +73,17 @@ jobs:
       # release is created explicitly in the release job below.
       - name: Build distributable binaries
         run: npm run dist
-      - name: Check packaged application
+      - name: Validate packaged contents and native architectures
         run: node script/check-built-app.js dist
+      - name: Smoke test packaged application
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run --auto-servernum node script/smoke-built-app.js dist "$RUNNER_TEMP"
+          else
+            node script/smoke-built-app.js dist "$RUNNER_TEMP"
+          fi
       - name: Upload binaries
         uses: actions/upload-artifact@v7
         with:
