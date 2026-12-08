@@ -4819,7 +4819,10 @@ module.exports = class Workspace extends Model {
    * @param {RegExp} regex - to search with.
    * @param {Object} [options]
    * @param {Array<String>} [options.paths] - An `Array` of glob patterns to search within. (See note below for multi-root projects.)
-   * @param {{kind: "literal-directory", rootPath: string, relativePath: string}} [options.pathScope] - Use the built-in searcher for one literal folder in the specified current project root, overriding `paths`. Pass an empty `relativePath` for the root itself. A missing folder or unavailable root yields no results.
+   * @param {Object} [options.pathScope] - Use the built-in searcher for one literal folder, overriding `paths`. A missing folder or unavailable root yields no results.
+   * @param {String} options.pathScope.kind - Must be `"literal-directory"`.
+   * @param {String} options.pathScope.rootPath - The absolute path of a current project root.
+   * @param {String} options.pathScope.relativePath - The literal folder path relative to `rootPath`. Use an empty string to search the root itself.
    * @param {Array<String>} [options.ignoredNames] - an `Array` of additional `String` globs to exclude.
    * @param {Boolean} options.useCoreIgnoredNames - whether to include `core.ignoredNames`; defaults to `true`.
    * @param {Boolean} options.excludeVcsIgnoredPaths - whether to honor VCS ignore files. Defaults to `core.excludeVcsIgnoredPaths`.
