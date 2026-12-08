@@ -465,6 +465,18 @@ describe("LumineApplication", function () {
         await scenario.assert("[a 1.md]");
       });
 
+      it("keeps the window close listener count constant across repeated opens", async function () {
+        const window = scenario.getWindow(0);
+        const closeListenerCount = window.browserWindow.listenerCount("closed");
+
+        for (let i = 0; i < 12; i++) {
+          assert.strictEqual(await scenario.open(parseCommandLine(["a/1.md"])), window);
+        }
+
+        assert.strictEqual(window.browserWindow.listenerCount("closed"), closeListenerCount);
+        await scenario.assert("[a 1.md]");
+      });
+
       // This is also the case when a user clicks on a project root folder in their file manager
       it("opens a directory that matches the project root", async function () {
         await scenario.open(parseCommandLine(["a"]));
@@ -696,6 +708,7 @@ describe("LumineApplication", function () {
 
       it("kills the specified pid after all newly-opened files in an existing window are closed", async function () {
         const [w] = await scenario.launch(parseCommandLine(["--new-window", "a"]));
+        const app = scenario.getApplication(0);
         await scenario.open(
           parseCommandLine(["--add", "--wait", "--pid", "303", "a/1.md", "b/2.md"]),
         );
@@ -703,14 +716,11 @@ describe("LumineApplication", function () {
 
         assert.lengthOf(scenario.killedPids, 0);
 
-        scenario
-          .getApplication(0)
-          .windowDidClosePathWithWaitSession(w, scenario.convertEditorPath("b/2.md"));
+        app.windowDidClosePathWithWaitSession(w, scenario.convertEditorPath("b/2.md"));
         assert.lengthOf(scenario.killedPids, 0);
-        scenario
-          .getApplication(0)
-          .windowDidClosePathWithWaitSession(w, scenario.convertEditorPath("a/1.md"));
+        app.windowDidClosePathWithWaitSession(w, scenario.convertEditorPath("a/1.md"));
         assert.deepEqual(scenario.killedPids, [303]);
+        assert.isFalse(app.waitSessionsByWindow.has(w));
       });
 
       it("kills the specified pid after a newly-opened directory in an existing window is closed", async function () {
@@ -724,6 +734,43 @@ describe("LumineApplication", function () {
           .getApplication(0)
           .windowDidClosePathWithWaitSession(w, scenario.convertRootPath("b"));
         assert.deepEqual(scenario.killedPids, [404]);
+      });
+
+      it("releases concurrent waiters in one window as their files or the window close", async function () {
+        const windowPid = 500;
+        const singleFilePids = [501, 502, 503, 504, 505, 506];
+        const twoFilePids = [507, 508, 509, 510, 511, 512];
+        const [window] = await scenario.launch(
+          parseCommandLine(["--new-window", "--wait", "--pid", String(windowPid)]),
+        );
+        const app = scenario.getApplication(0);
+        const closeListenerCount = window.browserWindow.listenerCount("closed");
+
+        const openedWindows = await Promise.all([
+          ...singleFilePids.map((pid) =>
+            scenario.open(parseCommandLine(["--wait", "--pid", String(pid), "a/1.md"])),
+          ),
+          ...twoFilePids.map((pid) =>
+            scenario.open(parseCommandLine(["--wait", "--pid", String(pid), "a/1.md", "b/2.md"])),
+          ),
+        ]);
+
+        assert.isTrue(openedWindows.every((openedWindow) => openedWindow === window));
+        await scenario.assert("[_ 1.md,2.md]");
+        assert.lengthOf(scenario.killedPids, 0);
+        assert.strictEqual(window.browserWindow.listenerCount("closed"), closeListenerCount);
+
+        app.windowDidClosePathWithWaitSession(window, scenario.convertEditorPath("a/1.md"));
+        assert.deepEqual(
+          scenario.killedPids.toSorted((a, b) => a - b),
+          singleFilePids,
+        );
+
+        window.close();
+        assert.deepEqual(
+          scenario.killedPids.toSorted((a, b) => a - b),
+          [windowPid, ...singleFilePids, ...twoFilePids],
+        );
       });
     });
 
@@ -906,7 +953,10 @@ describe("LumineApplication", function () {
       ["a trailing separator", (root) => root + path.sep],
       ["parent segments", (root) => root + path.sep + ".." + path.sep + "a" + path.sep],
       ...(process.platform === "win32"
-        ? [["a lowercase drive letter", (root) => root[0].toLowerCase() + root.slice(1)]]
+        ? [
+            ["a lowercase drive letter", (root) => root[0].toLowerCase() + root.slice(1)],
+            ["forward slashes", (root) => root.replaceAll("\\", "/")],
+          ]
         : []),
     ]) {
       it(`normalizes an absolute directory path with ${description} before creating the window`, async function () {

@@ -549,6 +549,7 @@ module.exports = class LumineApplication extends EventEmitter {
       window.browserWindow.on("focus", focusHandler);
       window.browserWindow.on("blur", blurHandler);
       window.browserWindow.once("closed", () => {
+        this.killProcessesForWindow(window);
         this.windowStack.removeWindow(window);
         window.browserWindow.removeListener("focus", focusHandler);
         window.browserWindow.removeListener("blur", blurHandler);
@@ -1626,10 +1627,12 @@ module.exports = class LumineApplication extends EventEmitter {
     }
 
     if (pidToKillWhenClosed != null) {
-      if (!this.waitSessionsByWindow.has(openedWindow)) {
-        this.waitSessionsByWindow.set(openedWindow, []);
+      let sessions = this.waitSessionsByWindow.get(openedWindow);
+      if (!sessions) {
+        sessions = new Set();
+        this.waitSessionsByWindow.set(openedWindow, sessions);
       }
-      this.waitSessionsByWindow.get(openedWindow).push({
+      sessions.add({
         pid: pidToKillWhenClosed,
         remainingPaths: new Set(
           locationsToOpen.map((location) => location.pathToOpen).filter(Boolean),
@@ -1637,13 +1640,12 @@ module.exports = class LumineApplication extends EventEmitter {
       });
     }
 
-    openedWindow.browserWindow.once("closed", () => this.killProcessesForWindow(openedWindow));
     return openedWindow;
   }
 
   // Kill all processes associated with opened windows.
   killAllProcesses() {
-    for (let window of this.waitSessionsByWindow.keys()) {
+    for (const window of this.waitSessionsByWindow.keys()) {
       this.killProcessesForWindow(window);
     }
   }
@@ -1651,23 +1653,22 @@ module.exports = class LumineApplication extends EventEmitter {
   killProcessesForWindow(window) {
     const sessions = this.waitSessionsByWindow.get(window);
     if (!sessions) return;
+    this.waitSessionsByWindow.delete(window);
     for (const session of sessions) {
       this.killProcess(session.pid);
     }
-    this.waitSessionsByWindow.delete(window);
   }
 
   windowDidClosePathWithWaitSession(window, initialPath) {
-    const waitSessions = this.waitSessionsByWindow.get(window);
-    if (!waitSessions) return;
-    for (let i = waitSessions.length - 1; i >= 0; i--) {
-      const session = waitSessions[i];
-      session.remainingPaths.delete(initialPath);
-      if (session.remainingPaths.size === 0) {
+    const sessions = this.waitSessionsByWindow.get(window);
+    if (!sessions) return;
+    for (const session of sessions) {
+      if (session.remainingPaths.delete(initialPath) && session.remainingPaths.size === 0) {
+        sessions.delete(session);
         this.killProcess(session.pid);
-        waitSessions.splice(i, 1);
       }
     }
+    if (sessions.size === 0) this.waitSessionsByWindow.delete(window);
   }
 
   // Kill the process with the given pid.
