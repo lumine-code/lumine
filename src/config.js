@@ -1824,42 +1824,54 @@ class Config {
 
     const changes = this.pendingChangeRecords;
     this.pendingChangeRecords = [];
-    let changePathParts;
-    const event = Object.freeze({
+
+    try {
+      return this.emitter.emit("did-change");
+    } finally {
+      this.emitter.emit("did-change-configuration", Config.changeEventForRecords(changes));
+    }
+  }
+
+  static changeEventForRecords(changes) {
+    const changePathParts = [];
+    const storesBySelector = new Map();
+    return Object.freeze({
       changes: Object.freeze(changes.map((record) => Object.freeze(Object.assign({}, record)))),
       affectsConfiguration: (keyPath, options = {}) => {
         if (options.scopeSelector != null) {
           throw new TypeError("Configuration change checks read with 'scope', not 'scopeSelector'");
         }
-        if (options.scope != null) ScopeDescriptor.fromObject(options.scope);
-        if (keyPath == null) return true;
+        const scope = options.scope == null ? null : ScopeDescriptor.fromObject(options.scope);
+        const scopeChain = options.matchScope && scope ? scope.getScopeChain() : null;
 
         // Both base and scoped changes can affect the requested scope.
-        // Consumers read their own effective value for complex selectors.
-        changePathParts ??= [];
+        // Consumers with a single, exact read scope can exclude selectors
+        // that cannot match it. Other consumers get a conservative key match.
         let queryParts;
         for (let index = 0; index < changes.length; index++) {
-          const changePath = changes[index].keyPath;
-          if (changePath == null) return true;
-          queryParts ??= splitKeyPath(keyPath);
-          const parts = (changePathParts[index] ??= splitKeyPath(changePath));
-          // Either path can be an ancestor of the other.
-          const length = Math.min(queryParts.length, parts.length);
-          let common = 0;
-          while (common < length && queryParts[common] === parts[common]) {
-            common++;
+          const { keyPath: changePath, scopeSelector } = changes[index];
+          if (keyPath != null && typeof changePath === "string") {
+            queryParts ??= splitKeyPath(keyPath);
+            const parts = (changePathParts[index] ??= splitKeyPath(changePath));
+            // Either path can be an ancestor of the other.
+            const length = Math.min(queryParts.length, parts.length);
+            let common = 0;
+            while (common < length && queryParts[common] === parts[common]) common++;
+            if (common !== length) continue;
           }
-          if (common === length) return true;
+          if (scopeChain == null || typeof scopeSelector !== "string") return true;
+          let store = storesBySelector.get(scopeSelector);
+          if (!store) {
+            store = new SelectorStore();
+            store.addProperties("change", { [scopeSelector]: { changed: true } });
+            storesBySelector.set(scopeSelector, store);
+          }
+          if (!store.propertySets.length || store.getPropertyValue(scopeChain, "changed"))
+            return true;
         }
         return false;
       },
     });
-
-    try {
-      return this.emitter.emit("did-change");
-    } finally {
-      this.emitter.emit("did-change-configuration", event);
-    }
   }
 
   resetScopedSettings(newScopedSettings, options = {}) {

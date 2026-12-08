@@ -5,6 +5,8 @@ const Client = require("../../src/syntax-worker-client");
 const Endpoint = require("../../src/syntax-worker-endpoint");
 const Host = require("../../src/syntax-worker-host");
 const Service = require("../../src/syntax-worker-service");
+const Config = require("../../src/config");
+const GrammarRegistry = require("../../src/grammar-registry");
 const TextBuffer = require("../../src/text-buffer");
 const scheduler = require("../../src/tree-sitter-scheduler");
 const { configuration } = require("../../src/syntax-worker-environment");
@@ -564,10 +566,10 @@ for (const [name, overrides] of [
 test("the input capability accepts exactly 128 changes and a 64 KiB inserted source", async () => {
   const controls = [],
     requests = [];
-  const service = Object.assign(Object.create(Service.prototype), {
+  const service = new Service(new GrammarRegistry({ config: new Config() }));
+  Object.assign(service, {
     nextSession: 1,
-    syntaxEpoch: 0,
-    client: { send: (message) => controls.push(message) },
+    client: { send: (message) => controls.push(message), close() {} },
     async request(_session, operation, data) {
       requests.push({ operation, data });
       return { count: 1, levels: [[1, 1]] };
@@ -579,24 +581,28 @@ test("the input capability accepts exactly 128 changes and a 64 KiB inserted sou
     controller: new AbortController(),
   };
   const change = inputRequest().changes[0];
-  const result = await service.prepareInputIndentation(
-    session,
-    inputRequest({
-      changes: Array.from({ length: 128 }, (_, index) => ({
-        ...change,
-        newText: "x".repeat(index === 0 ? 65536 - 127 : 1),
-      })),
-    }),
-  );
-  assert.deepEqual(result, { kind: "ready", levels: [[1, 1]] });
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].operation, "input-indent");
-  assert.equal(requests[0].data.changes.length, 128);
-  assert.equal(
-    requests[0].data.changes.reduce((units, entry) => units + entry.text.length, 0),
-    65536,
-  );
-  assert.deepEqual(controls, [{ type: "control", operation: "release", session: 2 }]);
+  try {
+    const result = await service.prepareInputIndentation(
+      session,
+      inputRequest({
+        changes: Array.from({ length: 128 }, (_, index) => ({
+          ...change,
+          newText: "x".repeat(index === 0 ? 65536 - 127 : 1),
+        })),
+      }),
+    );
+    assert.deepEqual(result, { kind: "ready", levels: [[1, 1]] });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].operation, "input-indent");
+    assert.equal(requests[0].data.changes.length, 128);
+    assert.equal(
+      requests[0].data.changes.reduce((units, entry) => units + entry.text.length, 0),
+      65536,
+    );
+    assert.deepEqual(controls, [{ type: "control", operation: "release", session: 2 }]);
+  } finally {
+    service.dispose();
+  }
 });
 
 for (const [name, input] of [

@@ -1,6 +1,6 @@
 const path = require("node:path");
 const fs = require("node:fs");
-const Config = require("./config");
+const { SyntaxWorkerConfig } = require("./syntax-worker-environment");
 const SelectorStore = require("@lumine-code/selector-store");
 const GrammarRegistry = require("./grammar-registry");
 const TreeSitterGrammar = require("./tree-sitter-grammar");
@@ -26,6 +26,7 @@ const INPUT_PARSE_PRIORITY = -100;
 const OPTIONAL_PAINT_BUDGET_MS = 8;
 const PAINT_SCAN_SLICE_MS = 4;
 const MAX_SCOPED_POINTS = 256;
+const UNKNOWN_CONFIGURATION_CHANGE = [{ keyPath: null, scopeSelector: null, source: null }];
 const FOLD_BUILTINS = new Set([
   "getFoldRangeForRow",
   "getFoldableRanges",
@@ -58,9 +59,11 @@ class SyntaxWorkerHost {
     this.runtimeSubscription = runtime.onDidFail((failure) => {
       this.notify({ event: "runtime-failure", failure });
     });
-    this.config = new Config();
+    this.config = new SyntaxWorkerConfig();
     this.sessions = new Map();
     this.modules = [];
+    this.moduleConfigurationKeys = new Set();
+    this.configurationJobs = new Set();
     this.watches = new Map();
     this.nextWatch = 0;
     this.environmentVersion = 0;
@@ -167,7 +170,7 @@ class SyntaxWorkerHost {
       module.children = module.children.filter((child) => !removed.has(child));
   }
 
-  updateConfiguration(configuration) {
+  updateConfiguration(configuration, changes = UNKNOWN_CONFIGURATION_CHANGE) {
     this.config.schema = configuration.schema;
     this.config.defaultSettings = configuration.values;
     const store = new SelectorStore();
@@ -179,20 +182,84 @@ class SyntaxWorkerHost {
       );
     this.config.scopedSettingsStore = store;
     this.config.resolvedScopedSettingsStore = null;
-    this.config.emitChangeEvent({ keyPath: null, scopeSelector: null, source: "syntax-worker" });
+    this.config.transact(() => {
+      for (const change of changes) this.config.emitChangeEvent(change);
+    });
   }
 
-  async updateEnvironment(data) {
-    this.environmentVersion = data.version;
+  configure({ version, configuration, changes }) {
+    if (!changes?.length) changes = UNKNOWN_CONFIGURATION_CHANGE;
+    const event = SyntaxWorkerConfig.changeEventForRecords(changes);
+    for (const controller of this.configurationJobs) controller.abort(aborted());
+
+    // A factory can register a different set of injection points. Recreate
+    // registrations in their original order when one of its inputs changes.
+    for (const key of this.moduleConfigurationKeys) {
+      if (event.affectsConfiguration(key))
+        return this.updateEnvironment(
+          { ...this.environment, version, configuration, changes },
+          true,
+        );
+    }
+
+    // Each mode observes the batch through its resolver. Its epoch also
+    // records topology changes made by a module's configuration listener.
+    const previous = [...this.sessions.values()].map((session) => {
+      const { mode } = session;
+      const preview = this.previews.entries.get(session.id)?.mode;
+      return {
+        session,
+        preview,
+        previewEpoch: preview?.getSyntaxRequestEpoch(),
+        rebuild: mode?.callbackConfigurationChanged(event),
+        epoch: mode?.getSyntaxRequestEpoch(),
+      };
+    });
+    this.updateConfiguration(configuration, changes);
+
+    const unknown = changes.some(
+      ({ keyPath, scopeSelector }) => keyPath == null && scopeSelector == null,
+    );
+    const stale = new Map();
+    for (const { session, preview, previewEpoch, rebuild, epoch } of previous) {
+      if (
+        unknown ||
+        rebuild ||
+        session.mode?.getSyntaxRequestEpoch() !== epoch ||
+        preview?.getSyntaxRequestEpoch() !== previewEpoch ||
+        preview?.callbackConfigurationChanged(event)
+      ) {
+        const owner = session.parent ? this.sessions.get(session.parent) : session;
+        if (owner) stale.set(owner, stale.get(owner) || (owner === session && rebuild));
+      }
+    }
+    for (const [session, rebuild] of stale) {
+      this.previews.release(session);
+      if (rebuild) {
+        this.invalidate(session, true);
+        this.installMode(session);
+      } else this.abortJobs(session, true);
+    }
+    return version;
+  }
+
+  updateEnvironment(data, configurationChanged = false) {
+    const { configuration, changes, version, ...environment } = data;
+    this.environment = environment;
+    this.environmentVersion = version;
     this.devMode = data.devMode;
     this.specMode = data.specMode;
-    for (const session of this.sessions.values()) this.invalidate(session);
+    for (const session of this.sessions.values()) {
+      this.previews.release(session);
+      this.invalidate(session, configurationChanged);
+    }
     for (const module of this.modules.splice(0)) module.dispose?.();
+    this.moduleConfigurationKeys.clear();
     for (const grammar of this.grammars.getGrammars()) {
       this.grammars.removeGrammar(grammar);
       grammar.destroy?.();
     }
-    this.updateConfiguration(data.configuration);
+    this.updateConfiguration(configuration, changes);
     for (const { file, definition } of data.grammars) {
       const grammar = new TreeSitterGrammar(this.grammars, file, definition);
       grammar.subscriptions.add(
@@ -209,29 +276,36 @@ class SyntaxWorkerHost {
     }
     for (const descriptor of data.modules ?? []) {
       this.modules.push(
-        this.grammars.registerSyntaxModule(descriptor.path, {
-          method: descriptor.method,
-          args: descriptor.args ?? [],
-        }),
+        this.config.readForSyntax(this.moduleConfigurationKeys, () =>
+          this.grammars.registerSyntaxModule(descriptor.path, {
+            method: descriptor.method,
+            args: descriptor.args ?? [],
+          }),
+        ),
       );
     }
     for (const session of this.sessions.values())
       if (session.initialized) this.installMode(session);
-    return data.version;
+    return version;
   }
 
-  invalidate(session) {
-    this.abortJobs(session);
+  invalidate(session, configuration) {
+    this.abortJobs(session, configuration);
     session.subscriptions?.dispose();
   }
 
-  abortJobs(session) {
+  abortJobs(session, configuration = false) {
     for (const id of session.forks ?? []) this.closeSession(id);
     session.generation++;
     session.metadataDirty = true;
     session.tabStyleReady = false;
     for (const controller of session.jobs) controller.abort(aborted());
-    this.notify({ event: "invalidate", session: session.id, generation: session.generation });
+    this.notify({
+      event: "invalidate",
+      session: session.id,
+      generation: session.generation,
+      configuration,
+    });
   }
 
   installMode(session) {
@@ -504,19 +578,16 @@ class SyntaxWorkerHost {
   }
 
   async dispatchOperation(operation, data, { signal, emit } = {}) {
-    if (operation === "environment") {
+    if (operation === "environment" || operation === "configure") {
       this.environmentReady = this.environmentReady
         .catch(() => {})
-        .then(() => this.updateEnvironment(data));
+        .then(() =>
+          operation === "environment" ? this.updateEnvironment(data) : this.configure(data),
+        );
       return waitFor(this.environmentReady, signal);
     }
     await waitFor(this.environmentReady, signal);
     signal?.throwIfAborted();
-    if (operation === "configure") {
-      for (const session of this.sessions.values()) this.abortJobs(session);
-      this.updateConfiguration(data.configuration);
-      return data.version;
-    }
     if (operation === "open") {
       if (this.sessions.has(data.session)) throw new Error("Duplicate syntax session");
       const buffer = new TextBuffer({ text: "" });
@@ -842,6 +913,7 @@ class SyntaxWorkerHost {
     const queryEpoch = useQueryEpoch ? mode?.getSyntaxRequestEpoch?.() : null;
     if (data.revision !== undefined && data.revision !== revision) throw aborted();
     session.jobs.add(controller);
+    if (operation === "analyze") this.configurationJobs.add(controller);
     const current = () => {
       combined.throwIfAborted();
       if (
@@ -1141,6 +1213,7 @@ class SyntaxWorkerHost {
       };
     } finally {
       session.jobs.delete(controller);
+      if (operation === "analyze") this.configurationJobs.delete(controller);
       controller.abort(aborted("Syntax analysis finished"));
     }
   }

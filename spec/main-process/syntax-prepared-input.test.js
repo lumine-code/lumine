@@ -6,6 +6,8 @@ const { configuration } = require("../../src/syntax-worker-environment");
 const rules = require("../../src/typing-indentation-rules");
 const Endpoint = require("../../src/syntax-worker-endpoint");
 const Service = require("../../src/syntax-worker-service");
+const Config = require("../../src/config");
+const GrammarRegistry = require("../../src/grammar-registry");
 const Range = require("../../src/range");
 const LanguageMode = require("../../src/tree-sitter-language-mode");
 const PieceTree = require("../../src/piece-tree");
@@ -527,20 +529,21 @@ for (const stop of ["complete", "break", "obsolete"])
   test(`the service delivers inline results through its cancellable iterator (${stop})`, async () => {
     const sent = [],
       requests = [];
-    const service = {
-      nextSession: 0,
-      syntaxEpoch: 0,
-      client: { send: (message) => sent.push(message) },
+    const service = new Service(new GrammarRegistry({ config: new Config() }));
+    Object.assign(service, {
+      client: { send: (message) => sent.push(message), close() {} },
       async request(_session, operation, input) {
         requests.push([operation, input.inline]);
         if (stop === "obsolete") this.syntaxEpoch++;
         return { count: 1, levels: [[1, 1]] };
       },
+    });
+    const session = {
+      buffer: { getTextRevision: () => 9 },
+      controller: new AbortController(),
+      epoch: 0,
     };
-    Object.setPrototypeOf(service, Service.prototype);
-    const session = { buffer: { getTextRevision: () => 9 }, epoch: 0 };
-    const stream = Service.prototype.scanPreparedIndentation.call(
-      service,
+    const stream = service.scanPreparedIndentation(
       session,
       [
         {
@@ -553,15 +556,20 @@ for (const stop of ["complete", "break", "obsolete"])
       [[1, 1]],
       4,
     );
-    if (stop === "obsolete") await assert.rejects(stream.next(), { name: "AbortError" });
-    else {
-      assert.deepEqual(await stream.next(), { done: false, value: [[1, 1]] });
-      const next = stop === "break" ? await stream.return() : await stream.next();
-      assert.equal(next.done, true);
+    try {
+      if (stop === "obsolete") await assert.rejects(stream.next(), { name: "AbortError" });
+      else {
+        assert.deepEqual(await stream.next(), { done: false, value: [[1, 1]] });
+        const next = stop === "break" ? await stream.return() : await stream.next();
+        assert.equal(next.done, true);
+      }
+      assert.deepEqual(requests, [["prepared-indent", true]]);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].operation, "release");
+    } finally {
+      await stream.return();
+      service.dispose();
     }
-    assert.deepEqual(requests, [["prepared-indent", true]]);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].operation, "release");
   });
 
 test("typing filter proves ordinary Python text cannot dedent and retains keywords and delimiters", async () => {

@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const { Emitter } = require("@lumine-code/event-kit");
 const Mode = require("../../src/tree-sitter-worker-language-mode");
 const Service = require("../../src/syntax-worker-service");
+const Config = require("../../src/config");
+const GrammarRegistry = require("../../src/grammar-registry");
 const HighlightCache = require("../../src/tree-sitter-highlight-cache");
 const RangeList = require("../../src/tree-sitter-range-list");
 const TextBuffer = require("../../src/text-buffer");
@@ -439,11 +441,11 @@ test("a preview response never emits exact settlement through the worker service
     listener: (event) => events.push(event),
   };
   let syntaxReady = false;
-  const service = Object.create(Service.prototype);
+  const service = new Service(new GrammarRegistry({ config: new Config() }));
   Object.assign(service, {
-    syntaxEpoch: 0,
     ensureEnvironment: () => Promise.resolve(),
     client: {
+      close() {},
       request: async () => ({
         revision: buffer.getTextRevision(),
         generation: 0,
@@ -459,6 +461,7 @@ test("a preview response never emits exact settlement through the worker service
     assert.deepEqual(await service.request(session, "view"), { syntaxReady: true });
     assert.deepEqual(events, [{ event: "settled", revision: buffer.getTextRevision() }]);
   } finally {
+    service.dispose();
     buffer.destroy();
   }
 });

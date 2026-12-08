@@ -7,13 +7,14 @@ const { PieceTree } = require("../../src/text-model");
 
 function setup() {
   const subscribe = () => new Disposable();
+  const configEvents = new Emitter();
   const grammars = {
     onDidAddGrammar: subscribe,
     onDidUpdateGrammar: subscribe,
     onDidRemoveGrammar: subscribe,
     onDidChangeSyntaxModules: subscribe,
     config: {
-      onDidChange: subscribe,
+      onDidChangeConfiguration: (callback) => configEvents.on("configuration", callback),
       schema: {},
       get: () => ({}),
       getScopedSettingsStore: () => ({ propertySets: [] }),
@@ -51,7 +52,11 @@ function setup() {
       return client;
     },
   });
-  return { service, clients };
+  return {
+    service,
+    clients,
+    changeConfiguration: (changes) => configEvents.emit("configuration", { changes }),
+  };
 }
 
 async function enterEnvironmentYield() {
@@ -104,6 +109,160 @@ test("a retired environment task cannot clear a replacement worker's pending con
     service.dispose();
   }
 });
+
+test(
+  "configuration fences responses, stream packets and fold paint until affected sessions are known",
+  { timeout: 5000 },
+  async () => {
+    const { service, clients, changeConfiguration } = setup();
+    const documents = ["source.js", "source.json"].map((scopeName) => {
+      const buffer = new TextBuffer({ text: "123" });
+      const events = [];
+      const session = service.acquire(buffer, { scopeName }, (event) => events.push(event.event));
+      return { buffer, events, session };
+    });
+    const started = Promise.withResolvers();
+    const configureStarted = Promise.withResolvers();
+    const configure = Promise.withResolvers();
+    const oldResponses = Promise.withResolvers();
+    try {
+      await Promise.all(documents.map(({ session }) => session.chain));
+      const packets = [];
+      let queries = 0;
+      clients[0].request = async (operation, data, { onChunk } = {}) => {
+        if (operation === "configure") {
+          configureStarted.resolve(data);
+          return configure.promise;
+        }
+        if (++queries === 4) started.resolve();
+        await oldResponses.promise;
+        if (operation === "view") await onChunk(data.session);
+        return { revision: data.revision, generation: 0, value: data.session };
+      };
+      const accepted = [];
+      const completed = Promise.allSettled(
+        documents.flatMap(({ session }) => [
+          service.request(session, "builtin").then((value) => accepted.push(value)),
+          service.request(session, "view", {}, { onChunk: (packet) => packets.push(packet) }),
+        ]),
+      );
+      await started.promise;
+      const changes = [
+        { keyPath: "language-javascript.indent", scopeSelector: ".source.js", source: "user" },
+      ];
+      changeConfiguration(changes);
+      assert.deepEqual((await configureStarted.promise).changes, changes);
+      oldResponses.resolve();
+      for (const { buffer, session } of documents)
+        service.receive({
+          event: "paint-folds",
+          session: session.id,
+          generation: 0,
+          revision: buffer.getTextRevision(),
+        });
+      await new Promise(setImmediate);
+      assert.deepEqual(accepted, []);
+      assert.deepEqual(packets, []);
+      assert.deepEqual(
+        documents.map(({ events }) => events),
+        [[], []],
+      );
+
+      const [{ session: affected }, { session: retained }] = documents;
+      service.receive({
+        event: "invalidate",
+        session: affected.id,
+        generation: 1,
+        configuration: true,
+      });
+      configure.resolve();
+      const results = await completed;
+      for (const result of results.slice(0, 2)) {
+        assert.equal(result.status, "rejected");
+        assert.equal(result.reason.name, "AbortError");
+      }
+      assert.deepEqual(
+        results.slice(2).map(({ status }) => status),
+        ["fulfilled", "fulfilled"],
+      );
+      assert.deepEqual(accepted, [retained.id]);
+      assert.deepEqual(packets, [retained.id]);
+      assert.deepEqual(
+        documents.map(({ events }) => events),
+        [["invalidate"], ["paint-folds"]],
+      );
+      assert.equal(affected.epoch, 1);
+      assert.equal(retained.epoch, 0);
+      assert.equal(service.syntaxEpoch, 0);
+    } finally {
+      configure.resolve();
+      oldResponses.resolve();
+      service.dispose();
+      for (const { buffer } of documents) buffer.destroy();
+    }
+  },
+);
+
+test(
+  "configuration queued during an RPC is applied before waiting results",
+  { timeout: 5000 },
+  async () => {
+    const { service, clients, changeConfiguration } = setup();
+    const buffer = new TextBuffer({ text: "123" });
+    const session = service.acquire(buffer, { scopeName: "source.json" }, () => {});
+    const waiting = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const sent = [Promise.withResolvers(), Promise.withResolvers()];
+    const batches = [];
+    try {
+      await session.chain;
+      clients[0].request = async (operation, data) => {
+        if (operation === "configure") {
+          const index = batches.push(data.changes) - 1;
+          sent[index].resolve();
+          return index === 0 ? first.promise : second.promise;
+        }
+        waiting.resolve();
+        await reply.promise;
+        return { revision: data.revision, generation: 0, value: "current" };
+      };
+      const accepted = [];
+      const completed = Promise.allSettled([
+        service.request(session, "builtin").then((value) => accepted.push(value)),
+      ]);
+      await waiting.promise;
+      const records = [
+        { keyPath: "editor.fontSize", scopeSelector: null, source: "user" },
+        { keyPath: "language-javascript.indent", scopeSelector: ".source.js", source: "project" },
+        { keyPath: null, scopeSelector: ".source.js", source: "syntax" },
+      ];
+      changeConfiguration([records[0]]);
+      changeConfiguration([records[1]]);
+      await sent[0].promise;
+      changeConfiguration([records[2]]);
+      reply.resolve();
+      await new Promise(setImmediate);
+      assert.deepEqual(batches, [records.slice(0, 2)]);
+      assert.deepEqual(accepted, []);
+
+      first.resolve();
+      await sent[1].promise;
+      assert.deepEqual(batches, [records.slice(0, 2), records.slice(2)]);
+      assert.deepEqual(accepted, []);
+      second.resolve();
+      assert.equal((await completed)[0].status, "fulfilled");
+      assert.deepEqual(accepted, ["current"]);
+    } finally {
+      reply.resolve();
+      first.resolve();
+      second.resolve();
+      service.dispose();
+      buffer.destroy();
+    }
+  },
+);
 
 test("a crash during startup sends the full environment before reopening the document", async () => {
   const { service, clients } = setup();
@@ -397,7 +556,9 @@ test("prepared paste transports only bounded new text against the existing worke
   const session = { id: 1, buffer, epoch: 1, controller: new AbortController() };
   const operations = [],
     controls = [];
-  const client = {
+  const { service } = setup();
+  const client = service.connect();
+  Object.assign(client, {
     async request(operation, data, options) {
       operations.push({ operation, data });
       if (operation === "prepared-indent") {
@@ -409,9 +570,8 @@ test("prepared paste transports only bounded new text against the existing worke
       }
     },
     send: (message) => controls.push(message),
-  };
-  const service = Object.assign(Object.create(Service.prototype), {
-    client,
+  });
+  Object.assign(service, {
     nextSession: 1,
     syntaxEpoch: 1,
     request: async (_session, operation, data) => {
@@ -459,6 +619,7 @@ test("prepared paste transports only bounded new text against the existing worke
     assert.equal(controls.at(-1).operation, "release");
     assert.equal(controls.at(-1).session, 2);
   } finally {
+    service.dispose();
     buffer.destroy();
   }
 });

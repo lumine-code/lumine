@@ -655,24 +655,80 @@ test("syntax results retain coordinate types as data and reject functions", () =
   assert.throws(() => serialize({ callback() {} }), /must return data/);
 });
 
-test("configuration updates invalidate analyses without reconstructing the syntax tree", async () => {
-  const { host, data } = await setup();
-  try {
-    await host.dispatch("settle", data);
-    const session = host.sessions.get(1);
-    const tree = session.mode.rootLanguageLayer.tree;
-    const next = configuration(host.config);
-    next.values.editor.fontSize += 1;
-    await host.dispatch("configure", { version: 2, configuration: next });
-    const result = await host.dispatch("settle", data);
-    assert.equal(session.mode.rootLanguageLayer.tree, tree);
-    assert.equal(result.generation, 1);
-    assert.equal(host.config.get("editor.fontSize"), next.values.editor.fontSize);
-    assert.equal(session.jobs.size, 0);
-  } finally {
-    host.close();
-  }
-});
+test(
+  "an unrelated configuration key leaves a paused paint request current",
+  { timeout: 10000 },
+  async () => {
+    const { host, data } = await setup();
+    const entered = Promise.withResolvers();
+    const accepted = Promise.withResolvers();
+    try {
+      await host.dispatch("settle", data);
+      const session = host.sessions.get(data.session);
+      const generation = session.generation;
+      const painting = host.dispatch(
+        "view",
+        { ...data, ranges: [[0, 0]], stream: true },
+        {
+          emit(packet) {
+            if (packet.kind !== "end") return;
+            entered.resolve();
+            return accepted.promise;
+          },
+        },
+      );
+      painting.catch(() => {});
+      await entered.promise;
+      const next = configuration(host.config);
+      next.values.editor.fontSize += 1;
+      await host.dispatch("configure", {
+        version: 2,
+        configuration: next,
+        changes: [{ keyPath: "editor.fontSize", scopeSelector: null, source: "user" }],
+      });
+      assert.equal(session.generation, generation);
+      assert.equal(host.config.get("editor.fontSize"), next.values.editor.fontSize);
+      accepted.resolve();
+      assert.equal((await painting).generation, generation);
+      assert.equal(session.jobs.size, 0);
+    } finally {
+      accepted.resolve();
+      host.close();
+    }
+  },
+);
+
+test(
+  "an unknown configuration change cancels analyses without reconstructing the syntax tree",
+  { timeout: 10000 },
+  async () => {
+    const { host, data } = await setup();
+    try {
+      await host.dispatch("settle", data);
+      const session = host.sessions.get(1);
+      const tree = session.mode.rootLanguageLayer.tree;
+      const entered = Promise.withResolvers();
+      const analysis = host.dispatch(
+        "analyze",
+        { ...data, module: processor, method: "waitForCancellation" },
+        { emit: () => entered.resolve() },
+      );
+      const cancelled = assert.rejects(analysis, { name: "AbortError" });
+      await entered.promise;
+      const next = configuration(host.config);
+      next.values.editor.fontSize += 1;
+      await host.dispatch("configure", { version: 2, configuration: next });
+      await cancelled;
+      const result = await host.dispatch("settle", data);
+      assert.equal(session.mode.rootLanguageLayer.tree, tree);
+      assert.equal(result.generation, 1);
+      assert.equal(host.config.get("editor.fontSize"), next.values.editor.fontSize);
+      assert.equal(session.jobs.size, 0);
+    } finally {
+      host.close();
+    }
+  },
+);
 
 test("paste candidates share the saved source and reuse a private incremental tree without changing the parent", async () => {
   const original = "function work() {\n\n}\n";

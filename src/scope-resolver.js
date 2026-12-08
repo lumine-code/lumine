@@ -94,7 +94,11 @@ class ConfigCache {
 
     this.subscriptions.add(
       this.config.onDidChangeConfiguration((event) => {
-        this.clearAll();
+        for (const [scopeName, cache] of this.cachesByGrammar) {
+          const options = { scope: [scopeName], matchScope: true };
+          for (const key of cache.keys())
+            if (event.affectsConfiguration(key, options)) cache.delete(key);
+        }
         this.emitter.emit("did-change-configuration", event);
       }),
       lumine.grammars.onDidAddGrammar(() => this.clearAll()),

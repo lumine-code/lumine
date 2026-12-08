@@ -14,7 +14,8 @@ module.exports = class SyntaxWorkerConnection {
   #environmentVersion = 0;
   #environmentReady = Promise.resolve();
   #environmentDirty = true;
-  #configurationDirty = false;
+  #configurationChanges = [];
+  #configuring;
   #syncing;
 
   constructor(service, onWatchChange) {
@@ -26,12 +27,17 @@ module.exports = class SyntaxWorkerConnection {
     return this.#environmentDirty;
   }
 
+  get configurationPending() {
+    return this.#configurationChanges.length > 0 || Boolean(this.#configuring);
+  }
+
   invalidateEnvironment() {
     this.#environmentDirty = true;
   }
 
-  invalidateConfiguration() {
-    this.#configurationDirty = true;
+  invalidateConfiguration(changes) {
+    if (!this.#service.client || this.#environmentDirty) return;
+    for (const change of changes) this.#configurationChanges.push(change);
   }
 
   connect() {
@@ -57,7 +63,7 @@ module.exports = class SyntaxWorkerConnection {
         .then(async () => {
           try {
             while (
-              (this.#environmentDirty || this.#configurationDirty) &&
+              (this.#environmentDirty || this.#configurationChanges.length) &&
               !service.closed &&
               service.client === client
             ) {
@@ -66,8 +72,10 @@ module.exports = class SyntaxWorkerConnection {
               // Its task must not consume the replacement's dirty flags.
               if (service.closed || service.client !== client) break;
               const reload = this.#environmentDirty;
+              const changes = this.#configurationChanges;
               this.#environmentDirty = false;
-              this.#configurationDirty = false;
+              this.#configurationChanges = [];
+              if (changes.length) this.#configuring = client;
               const version = ++this.#environmentVersion;
               if (reload) {
                 const data = environment(service.grammars, version, {
@@ -79,6 +87,7 @@ module.exports = class SyntaxWorkerConnection {
                 await client.request("configure", {
                   version,
                   configuration: configuration(service.grammars.config),
+                  changes,
                 });
             }
           } catch (error) {
@@ -86,6 +95,7 @@ module.exports = class SyntaxWorkerConnection {
             throw error;
           } finally {
             if (this.#syncing === client) this.#syncing = null;
+            if (this.#configuring === client) this.#configuring = null;
           }
         });
     }
@@ -131,5 +141,7 @@ module.exports = class SyntaxWorkerConnection {
     for (const watch of this.#watches.values()) watch.dispose();
     this.#watches.clear();
     this.#environmentDirty = true;
+    this.#configurationChanges = [];
+    this.#configuring = undefined;
   }
 };

@@ -102,15 +102,23 @@ const INITIAL_INJECTION_UPDATE_BUDGET_MILLIS = 8;
 const MAX_IDLE_PARSERS_PER_LANGUAGE = 2;
 const OPTIONAL_QUERY_TYPES = new Set(["localsQuery", "tagsQuery", "parseBoundariesQuery"]);
 const ANCILLARY_QUERY_TYPES = ["foldsQuery", "indentsQuery"];
-const HIGHLIGHT_CONFIG_KEYS = new WeakMap();
+const QUERY_CONFIG_KEYS = new WeakMap();
+// Some syntax operations read configuration outside query predicates. Their
+// scopes can include captures as well as root and injected language scopes.
+const SYNTAX_CONFIG_KEYS = [
+  "editor.commentDelimiters",
+  "editor.commentStart",
+  "editor.commentEnd",
+  "editor.nonWordCharacters",
+];
 const FUNCTION_TRUE = () => true;
 
 function last(array) {
   return array[array.length - 1];
 }
 
-function configKeysForHighlightQuery(query) {
-  let keys = HIGHLIGHT_CONFIG_KEYS.get(query);
+function configKeysForQuery(query) {
+  let keys = QUERY_CONFIG_KEYS.get(query);
   if (keys) return keys;
   keys = new Set();
   for (const properties of [
@@ -125,7 +133,7 @@ function configKeysForHighlightQuery(query) {
       if (key) keys.add(key);
     }
   }
-  HIGHLIGHT_CONFIG_KEYS.set(query, keys);
+  QUERY_CONFIG_KEYS.set(query, keys);
   return keys;
 }
 
@@ -264,6 +272,7 @@ class TreeSitterLanguageMode {
     this.highlightRangeWaiters = scopedPresentation ? new Set() : null;
     this.grammar = grammar;
     this.config = config ?? lumine.config;
+    this.callbackConfigurationKeys = new Set();
     this.grammarRegistry = grammars;
 
     this.syncTimeoutMicros = syncTimeoutMicros ?? PARSE_JOB_LIMIT_MICROS;
@@ -381,7 +390,7 @@ class TreeSitterLanguageMode {
         this.rootLanguageLayer = new LanguageLayer(null, this, grammar, 0);
         this.subscriptions.add(
           ScopeResolver.onDidChangeConfiguration(this.config, (event) =>
-            this.highlightConfigurationChanged(event),
+            this.configurationChanged(event),
           ),
         );
         return this.getOrCreateParserForLanguage(language);
@@ -1145,25 +1154,47 @@ class TreeSitterLanguageMode {
     return advance(0);
   }
 
-  highlightConfigurationChanged(event) {
+  configurationChanged(event) {
     if (this.destroyed) return;
-    this.invalidateSyntaxConfiguration();
     const ranges = new TreeSitterRangeList();
+    const unknown = event.changes.some(
+      ({ keyPath, scopeSelector }) => keyPath == null && scopeSelector == null,
+    );
+    let affected = unknown || SYNTAX_CONFIG_KEYS.some((key) => event.affectsConfiguration(key));
+    if (unknown) ranges.add(this.buffer.getRange());
     for (const layer of this.getAllLanguageLayers()) {
-      const query = layer?.queries?.highlightsQuery;
-      if (!query) continue;
-      const keys = configKeysForHighlightQuery(query);
-      for (const key of keys) {
-        if (event?.affectsConfiguration && !event.affectsConfiguration(key)) continue;
-        ranges.add(layer.getExtent());
-        break;
+      if (!layer) continue;
+      const options = { scope: [layer.grammar.scopeName], matchScope: true };
+      for (const [type, query] of Object.entries(layer.queries)) {
+        if (!query) continue;
+        const keys = configKeysForQuery(query);
+        for (const key of keys) {
+          if (!event.affectsConfiguration(key, options)) continue;
+          affected = true;
+          if (type === "highlightsQuery") ranges.add(layer.getExtent());
+          break;
+        }
       }
     }
-    for (const range of ranges) {
-      this.presentation.invalidate(range);
-      this.scopeDescriptorCache = null;
-    }
-    this.presentation.flush();
+    if (!affected) return;
+    this.invalidateSyntaxConfiguration();
+    this.scopeDescriptorCache = null;
+    this.foldRangeIndex = null;
+    this.isFoldableCache.clear();
+    for (const range of ranges) this.presentation.invalidate(range);
+    if (ranges.ranges.length) this.presentation.flush();
+  }
+
+  readCallbackConfiguration(callback) {
+    if (this.config.readForSyntax)
+      return this.config.readForSyntax(this.callbackConfigurationKeys, callback);
+    return callback();
+  }
+
+  callbackConfigurationChanged(event) {
+    for (const key of this.callbackConfigurationKeys)
+      if (event.affectsConfiguration(key)) return true;
+    return false;
   }
 
   scheduleDirtyHighlightUpdate(range) {
@@ -4103,7 +4134,9 @@ class LanguageLayer {
     let languageScopeIdForRange = () => this.languageScopeId;
     if (typeof this.languageScope === "function") {
       languageScopeIdForRange = (range) => {
-        let scopeName = this.languageScope(this.grammar, this.languageMode.buffer, range);
+        const scopeName = this.languageMode.readCallbackConfiguration(() =>
+          this.languageScope(this.grammar, this.languageMode.buffer, range),
+        );
         if (Array.isArray(scopeName)) {
           return scopeName.map((s) => this.languageMode.idForScope(s));
         } else {
@@ -4360,7 +4393,10 @@ class LanguageLayer {
     const registration = this.languageMode.grammarRegistry?.rootLanguageRangesByBuffer?.get(
       this.buffer,
     );
-    const requested = registration?.provider(this.buffer) ?? null;
+    const requested = registration
+      ? (this.languageMode.readCallbackConfiguration(() => registration.provider(this.buffer)) ??
+        null)
+      : null;
     this.rootRangePolicyNeedsUpdate = false;
     if (requested === null) {
       if (this.rootRangesRestricted) {
@@ -6069,6 +6105,12 @@ class LanguageLayer {
   }
 
   _advanceInjectionPlan(plan, chunkSize, tree, injectionPointVersion) {
+    return this.languageMode.readCallbackConfiguration(() =>
+      this._advanceInjectionPlanCurrent(plan, chunkSize, tree, injectionPointVersion),
+    );
+  }
+
+  _advanceInjectionPlanCurrent(plan, chunkSize, tree, injectionPointVersion) {
     let operations = 0;
     const isCurrent = () => this._injectionCandidateScanIsCurrent(tree, injectionPointVersion);
 

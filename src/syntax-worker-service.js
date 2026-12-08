@@ -24,6 +24,7 @@ function waitForReadiness(promise, signal) {
 
 class SyntaxWorkerService {
   #connection;
+  #configurationEpoch = 0;
 
   constructor(grammars, { clientFactory = () => new Client() } = {}) {
     this.grammars = grammars;
@@ -40,7 +41,9 @@ class SyntaxWorkerService {
       grammars.onDidUpdateGrammar(() => this.invalidateEnvironment()),
       grammars.onDidRemoveGrammar(() => this.invalidateEnvironment()),
       grammars.onDidChangeSyntaxModules(() => this.invalidateEnvironment()),
-      grammars.config.onDidChange(() => this.invalidateConfiguration()),
+      grammars.config.onDidChangeConfiguration(({ changes }) =>
+        this.invalidateConfiguration(changes),
+      ),
     );
     const packages = globalThis.lumine?.packages;
     const workspace = globalThis.lumine?.workspace;
@@ -141,10 +144,9 @@ class SyntaxWorkerService {
     this.recover(client, Client.abortError("Syntax runtime was replaced"), Boolean(culprit));
   }
 
-  invalidateConfiguration() {
-    this.syntaxEpoch++;
-    this.#connection.invalidateConfiguration();
-    this.#notifyPending();
+  invalidateConfiguration(changes) {
+    this.#configurationEpoch++;
+    this.#connection.invalidateConfiguration(changes);
     this.synchronizeEnvironment();
   }
 
@@ -154,6 +156,17 @@ class SyntaxWorkerService {
 
   ensureEnvironment() {
     return this.#connection.ensureEnvironment(this.connect());
+  }
+
+  #afterConfiguration(signal, callback) {
+    signal.throwIfAborted();
+    // The worker decides which documents used the changed settings. An older
+    // response can arrive before that decision, including a paused stream.
+    if (this.#connection.configurationPending)
+      return waitForReadiness(this.ensureEnvironment(), signal).then(() =>
+        this.#afterConfiguration(signal, callback),
+      );
+    return callback();
   }
 
   receive(event) {
@@ -185,13 +198,25 @@ class SyntaxWorkerService {
       }
       if (session.failure) return;
       if (event.event === "paint-folds") {
-        if (
-          event.generation === session.generation &&
-          event.revision === session.buffer.getTextRevision()
-        )
-          session.listener(event);
+        const client = this.client;
+        const syntaxEpoch = this.syntaxEpoch,
+          epoch = session.epoch;
+        const pending = this.#afterConfiguration(session.controller.signal, () => {
+          if (
+            this.client === client &&
+            this.syntaxEpoch === syntaxEpoch &&
+            session.epoch === epoch &&
+            event.generation === session.generation &&
+            event.revision === session.buffer.getTextRevision()
+          )
+            session.listener(event);
+        });
+        // The shared synchronization reports connection failures. A closed
+        // document can also stop waiting for this optional paint packet.
+        void pending?.catch(() => {});
         return;
       }
+      if (event.event === "invalidate" && event.configuration) session.epoch++;
       if (event.generation !== undefined) session.generation = event.generation;
       session.listener(event);
       return;
@@ -560,7 +585,9 @@ class SyntaxWorkerService {
     onChunk,
     operation = "prepared-indent",
   ) {
-    const signal = options.signal ?? session.controller.signal;
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, session.controller.signal])
+      : session.controller.signal;
     const id = ++this.nextSession;
     const revision = session.buffer.getTextRevision();
     const epoch = session.epoch,
@@ -579,6 +606,12 @@ class SyntaxWorkerService {
       )
         throw Client.abortError("Prepared paste is obsolete");
     };
+    const deliver = (batch) =>
+      this.#afterConfiguration(signal, async () => {
+        check();
+        await onChunk(batch);
+        check();
+      });
     try {
       const units =
         changes.length <= 128
@@ -608,11 +641,7 @@ class SyntaxWorkerService {
           {
             signal,
             revision,
-            onChunk: async (batch) => {
-              check();
-              await onChunk(batch);
-              check();
-            },
+            onChunk: deliver,
           },
         );
         check();
@@ -620,8 +649,7 @@ class SyntaxWorkerService {
           // requestCurrent has already checked the response revision and
           // generation. Keep the iterator's local backpressure/cancellation
           // contract without holding a worker-side acknowledgement open.
-          await onChunk(result.levels);
-          check();
+          await deliver(result.levels);
         }
         return result;
       }
@@ -666,17 +694,12 @@ class SyntaxWorkerService {
           tabLength,
           options: parameters,
         },
-        {
-          signal,
-          onChunk: async (batch) => {
-            check();
-            await onChunk(batch);
-            check();
-          },
-        },
+        { signal, onChunk: deliver },
       );
-      check();
-      return result.value;
+      return this.#afterConfiguration(signal, () => {
+        check();
+        return result.value;
+      });
     } finally {
       // The id is known before requesting the fork, including cancellation
       // after the worker created it but before its reply was delivered.
@@ -699,28 +722,45 @@ class SyntaxWorkerService {
       sessionEpoch = session.epoch;
     await waitForReadiness(this.ensureEnvironment(), combined);
     await waitForReadiness(session.chain, combined);
-    combined.throwIfAborted();
-    if (syntaxEpoch !== this.syntaxEpoch || sessionEpoch !== session.epoch)
-      throw Client.abortError("Syntax configuration changed");
-    if (revision !== session.buffer.getTextRevision())
-      throw Client.abortError("Syntax revision changed");
-    const client = this.client;
-    const result = await client.request(
-      operation,
-      { ...data, session: session.id, revision },
-      { signal: combined, onChunk },
-    );
-    combined.throwIfAborted();
-    if (
-      client !== this.client ||
-      syntaxEpoch !== this.syntaxEpoch ||
-      sessionEpoch !== session.epoch ||
-      result.revision !== session.buffer.getTextRevision() ||
-      result.generation !== session.generation
-    )
-      throw Client.abortError("Syntax response is obsolete");
-    if (result.syntaxReady) session.listener({ event: "settled", revision: result.revision });
-    return result.value;
+    return this.#afterConfiguration(combined, async () => {
+      const client = this.client,
+        generation = session.generation,
+        configurationEpoch = this.#configurationEpoch;
+      const check = () => {
+        if (
+          client !== this.client ||
+          syntaxEpoch !== this.syntaxEpoch ||
+          sessionEpoch !== session.epoch ||
+          revision !== session.buffer.getTextRevision() ||
+          generation !== session.generation ||
+          // A package processor may read arbitrary configuration.
+          (operation === "analyze" && configurationEpoch !== this.#configurationEpoch)
+        )
+          throw Client.abortError("Syntax response is obsolete");
+      };
+      check();
+      const result = await client.request(
+        operation,
+        { ...data, session: session.id, revision },
+        {
+          signal: combined,
+          onChunk:
+            onChunk &&
+            ((packet) =>
+              this.#afterConfiguration(combined, () => {
+                check();
+                return onChunk(packet);
+              })),
+        },
+      );
+      return this.#afterConfiguration(combined, () => {
+        check();
+        if (result.revision !== revision || result.generation !== generation)
+          throw Client.abortError("Syntax response is obsolete");
+        if (result.syntaxReady) session.listener({ event: "settled", revision });
+        return result.value;
+      });
+    });
   }
 
   async settle(session, signal) {
