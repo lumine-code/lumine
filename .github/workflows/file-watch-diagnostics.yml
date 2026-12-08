@@ -37,6 +37,22 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Resolve the pinned watcher source
+        id: watcher
+        shell: bash
+        run: |
+          node -e 'const match = /^github:lumine-code\/watcher#([a-f0-9]{40})$/.exec(require("./package.json").dependencies["@lumine-code/watcher"]); if (!match) throw new Error("Expected an immutable watcher revision"); console.log("revision=" + match[1]);' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: lumine-code/watcher
+          ref: ${{ steps.watcher.outputs.revision }}
+          path: .watcher-spec-source
+          persist-credentials: false
+      - name: Test the pinned native watcher
+        working-directory: .watcher-spec-source
+        run: |
+          npm ci
+          npm test
       - name: Install Linux build and headless-display dependencies
         if: runner.os == 'Linux'
         run: |
