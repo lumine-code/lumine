@@ -48,7 +48,7 @@
     "@lumine-code/season": "github:lumine-code/season#9d93cb211c6cb49232cbee4ada5a5bb385ba4d1b",
     "@lumine-code/selector-store": "github:lumine-code/selector-store#e84bbbfe6fd697695cf3e5dbb24c3b7036e0a217",
     "@lumine-code/underscore-plus": "github:lumine-code/underscore-plus#b5565319089490951fa718c9a0806a7f92b034fc",
-    "@lumine-code/watcher": "github:lumine-code/watcher#e846d5e0471c253c9162f29cf2220f844ba36d8c",
+    "@lumine-code/watcher": "github:lumine-code/watcher#5078b1dc9561acfaa3a671028b67967e8948c7b2",
     "@vscode/ripgrep": "1.18.0",
     "about": "github:lumine-code/about#f0264c73833c976ab56bb9b69f4f7c2bc76c459c",
     "background-tips": "github:lumine-code/background-tips#3953562a6726e9ca791fb64ce4fa7f94237adef5",
@@ -209,6 +209,6 @@
   "allowScripts": {
     "github:lumine-code/keyboard-layout#f9c32678b590044b736c13c224cef74d30ef644f": true,
     "github:lumine-code/fs-admin#781b3b024564e4734cb45fcae41cee41427fbc21": true,
-    "github:lumine-code/watcher#e846d5e0471c253c9162f29cf2220f844ba36d8c": true
+    "github:lumine-code/watcher#5078b1dc9561acfaa3a671028b67967e8948c7b2": true
   }
 }
