@@ -168,6 +168,16 @@ app
     await shown;
     await new Promise(setImmediate);
     await restored;
+    if (stage === "initial" && process.platform === "linux") {
+      // Showing the window can precede the window manager's initial placement.
+      await change(
+        window,
+        "resize",
+        () => {},
+        () => matchesBounds(window, bounds.initial),
+        "initial window placement",
+      );
+    }
     const start = {
       bounds: window.getNormalBounds(),
       maximized: window.isMaximized(),
