@@ -12,6 +12,7 @@
     "urlForum": "https://github.com/orgs/lumine-code/discussions"
   },
   "main": "./src/main.js",
+  "type": "commonjs",
   "repository": {
     "type": "git",
     "url": "https://github.com/lumine-code/lumine"

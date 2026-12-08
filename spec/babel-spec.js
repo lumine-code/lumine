@@ -273,6 +273,7 @@ module.exports = <p>Menu > Settings } Advanced</p>;`;
   describe("when a .js file does not start with 'use babel';", function () {
     it("loads its native ESM without invoking Babel", function () {
       spyOn(Babel, "compile").and.callThrough();
+      // The fixture package leaves its module type unspecified to exercise syntax detection.
       const loaded = require("./fixtures/babel/invalid.js");
 
       expect(loaded.default).toBe(42);
