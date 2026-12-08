@@ -169,8 +169,6 @@ module.exports = class LumineApplication extends EventEmitter {
   static open(options) {
     StartupTime.addMarker("main-process:lumine-application:open");
 
-    const socketSecret = getExistingSocketSecret(options.version);
-    const socketPath = getSocketPath(socketSecret);
     const createApplication =
       options.createApplication ||
       (async () => {
@@ -179,15 +177,15 @@ module.exports = class LumineApplication extends EventEmitter {
         return app;
       });
 
+    if (options.test || options.nativeSingleInstance) return createApplication(options);
+    const socketSecret = getExistingSocketSecret(options.version);
+    const socketPath = getSocketPath(socketSecret);
+
     // FIXME: Sometimes when socketPath doesn't exist, net.connect would strangely
     // take a few seconds to trigger 'error' event, it could be a bug of node
     // or electron, before it's fixed we check the existence of socketPath to
     // speedup startup.
-    if (
-      !socketPath ||
-      options.test ||
-      (process.platform !== "win32" && !fs.existsSync(socketPath))
-    ) {
+    if (!socketPath || (process.platform !== "win32" && !fs.existsSync(socketPath))) {
       return createApplication(options);
     }
 
@@ -296,14 +294,11 @@ module.exports = class LumineApplication extends EventEmitter {
       this.applicationMenu = new MacApplicationMenu(this.version);
     }
     const configFilePromise = this.loadInitialConfig();
-    let socketServerPromise;
-    if (options.test) {
-      socketServerPromise = Promise.resolve();
-    } else {
-      socketServerPromise = this.listenForArgumentsFromNewProcess();
-    }
-
-    await Promise.all([socketServerPromise, configFilePromise]);
+    const socketServer =
+      options.test || options.nativeSingleInstance
+        ? undefined
+        : this.listenForArgumentsFromNewProcess();
+    await Promise.all([socketServer, configFilePromise]);
     this.setupDockMenu();
 
     const result = await this.launch(options);

@@ -50,7 +50,7 @@ describe("Lumine profile paths", () => {
 
   it("creates and seeds a portable profile on the first launch from a marked archive", () => {
     markPortable();
-    configureProfile(app, options, appDirectory);
+    expect(configureProfile(app, options, appDirectory)).toBeTrue();
     expectProfile(portableHome);
     expect(fs.readdirSync(portableHome).sort()).toEqual([
       "electronUserData",
@@ -114,7 +114,7 @@ describe("Lumine profile paths", () => {
     fs.mkdirSync(portableHome);
     const collision = path.join(portableHome, "electronUserData");
     fs.writeFileSync(collision, "keep");
-    configureProfile(app, options, appDirectory);
+    expect(configureProfile(app, options, appDirectory)).toBeFalse();
     expectProfile(normalHome, defaultUserData);
     expect(fs.readdirSync(portableHome)).toEqual(["electronUserData"]);
     expect(fs.readFileSync(collision, "utf8")).toBe("keep");
@@ -138,10 +138,17 @@ describe("Lumine profile paths", () => {
     markPortable();
     const home = path.join(root, "explicit");
     process.env.LUMINE_HOME = home;
-    configureProfile(app, options, appDirectory);
+    expect(configureProfile(app, options, appDirectory)).toBeFalse();
     expectProfile(home);
     expect(fs.existsSync(path.join(home, "init.js"))).toBeTrue();
     expect(fs.existsSync(portableHome)).toBeFalse();
+  });
+
+  it("recognizes the portable home inherited by a relaunched process", () => {
+    markPortable();
+    process.env.LUMINE_HOME = portableHome;
+    expect(configureProfile(app, options, appDirectory)).toBeTrue();
+    expectProfile(portableHome);
   });
 
   it("honors an explicit Electron override alongside a portable Lumine home", () => {

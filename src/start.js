@@ -88,11 +88,12 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
   process.env.LUMINE_CHANNEL ??= releaseChannel;
   // Set Electron's final profile before the single-instance lock, the crash
   // reporter and ready. Seed new Lumine homes before any of them create files.
+  let portable;
   try {
     if (args.userDataDir != null) {
       args.userDataDir = path.resolve(args.executedFrom, args.userDataDir);
     }
-    luminePaths.configureProfile(app, {
+    portable = luminePaths.configureProfile(app, {
       resourcePath: args.resourcePath,
       packageCommand: args.packageCommand,
       userDataDir: args.userDataDir ?? (args.test ? temp.mkdirSync("lumine-test-data") : undefined),
@@ -108,6 +109,19 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
   if (args.packageCommand) {
     const { runPackageCommand } = require("./package-cli");
     runPackageCommand(args.packageCommand).then((code) => process.exit(code));
+    return;
+  }
+
+  // On Windows the native lock arbitrates ownership of portable Chromium data
+  // before two cold starts can both open it.
+  args.nativeSingleInstance = process.platform === "win32" && portable && !args.test;
+  const profileHome = process.env.LUMINE_HOME;
+  if (
+    args.nativeSingleInstance &&
+    !app.requestSingleInstanceLock({ profileHome, options: { ...args, env: { ...args.env } } })
+  ) {
+    // A secondary process must leave before Chromium becomes ready.
+    app.exit(0);
     return;
   }
 
@@ -185,9 +199,8 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
   // NB: This prevents Win10 from showing dupe items in the taskbar.
   app.setAppUserModelId(appUserModelId);
 
-  // Lumine uses a custom mechanism for ensuring a single instance, so we don't
-  // need `app.requestSingleInstanceLock()`. But we call this method on Windows
-  // anyway in order to benefit from a side effect.
+  // Ordinary Windows profiles use the custom application socket for handoff.
+  // Request the native lock as well for foreground activation.
   //
   // Windows doesn't like it when applications try to move themselves to the
   // front unilaterally. There are certain escape hatches, though; one process
@@ -201,7 +214,7 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
   //
   // The effects are not seen here, but rather in `lumine-application.js`, where
   // calls to `app.focus` will actually work instead of having no effect.
-  if (process.platform === "win32") {
+  if (process.platform === "win32" && !args.nativeSingleInstance) {
     app.requestSingleInstanceLock();
     // Add an explicit no-op listener here to ensure that this channel isn't
     // used for communication — we already have a way for the second instance
@@ -223,15 +236,42 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
   app.on("open-url", addUrlToOpen);
 
   StartupTime.addMarker("main-process:electron-onready:start");
-  app.on("ready", function () {
+  function openApplication() {
     StartupTime.addMarker("main-process:electron-onready:end");
     app.removeListener("open-file", addPathToOpen);
     app.removeListener("open-url", addUrlToOpen);
     StartupTime.addMarker("main-process:lumine-application:require:start");
     const LumineApplication = require(path.join(args.resourcePath, "src", "lumine-application"));
     StartupTime.addMarker("main-process:lumine-application:require:end");
-    LumineApplication.open(args);
-  });
+    return LumineApplication.open(args);
+  }
+
+  if (args.nativeSingleInstance) {
+    const application = app.whenReady().then(openApplication);
+    application.catch((error) => {
+      console.error("Cannot initialize the portable Lumine application.", error);
+      app.exit(1);
+    });
+
+    // Keep requests in arrival order, including any delivered during startup.
+    let pending = Promise.resolve();
+    app.on("second-instance", (_event, _commandLine, _workingDirectory, request) => {
+      if (
+        !request?.options ||
+        typeof request.profileHome !== "string" ||
+        path.relative(profileHome, request.profileHome) !== ""
+      ) {
+        return;
+      }
+      pending = pending
+        .then(async () => (await application).openWithOptions(request.options))
+        .catch((error) =>
+          console.error("Unable to open locations from another Lumine instance", error),
+        );
+    });
+  } else {
+    app.on("ready", openApplication);
+  }
 };
 
 function getConfig() {

@@ -27,12 +27,14 @@ function getAppDirectory() {
   return path.dirname(process.execPath);
 }
 
-function preparePortableProfile(appDirectory, normalHome, userDataOverride) {
+function findPortableHome(appDirectory, normalHome) {
   const marked = fs.existsSync(path.join(appDirectory, ".lumine-portable"));
   const home = path.resolve(appDirectory, marked ? "." : "..", ".lumine");
   if (path.relative(normalHome, home) === "") return;
-  if (!marked && !fs.existsSync(home)) return;
+  if (marked || fs.existsSync(home)) return home;
+}
 
+function preparePortableProfile(home, userDataOverride) {
   const userData = userDataOverride ?? path.join(home, "electronUserData");
   try {
     const created = prepareDirectory(home);
@@ -79,9 +81,11 @@ function configureProfile(
   const homeOverride = process.env.LUMINE_HOME;
   const userDataOverride = userDataDir == null ? undefined : path.resolve(userDataDir);
   const normalHome = path.join(app.getPath("home"), ".lumine");
-  const portable = homeOverride
-    ? undefined
-    : preparePortableProfile(appDirectory, normalHome, userDataOverride);
+  const portableHome = findPortableHome(appDirectory, normalHome);
+  const portable =
+    !homeOverride && portableHome
+      ? preparePortableProfile(portableHome, userDataOverride)
+      : undefined;
   const home = portable?.home ?? (homeOverride ? path.resolve(homeOverride) : normalHome);
   let userData = portable?.userData ?? userDataOverride;
 
@@ -113,6 +117,8 @@ function configureProfile(
     app.setPath("sessionData", userData);
   }
   process.env.LUMINE_HOME = home;
+  // Electron relaunch inherits the resolved home from the original process.
+  return portableHome != null && path.relative(home, portableHome) === "";
 }
 
 module.exports = { configureProfile, seedUserConfig };
