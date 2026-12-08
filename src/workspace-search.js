@@ -5,6 +5,8 @@ const { plans } = require("./project-search-replacements");
 const RipgrepDirectorySearcher = require("./ripgrep-directory-searcher");
 const Task = require("./task");
 
+const MAX_LITERAL_SEARCHES = 4;
+
 // With multiple roots, a leading segment that names one of them limits the
 // pattern to that root. A bare negated root name excludes it entirely.
 function rootPattern(pattern, rootBasenames) {
@@ -64,6 +66,65 @@ function cancellableSearch(searches) {
   return result;
 }
 
+function searchLiteralTargets(targets, start) {
+  let nextTarget = 0;
+  let stopped = false;
+  const workers = Array.from({ length: Math.min(MAX_LITERAL_SEARCHES, targets.length) }, () => {
+    let active;
+    const worker = (async () => {
+      while (!stopped && nextTarget < targets.length) {
+        active = start(targets[nextTarget++]);
+        await active;
+      }
+    })();
+    worker.cancel = () => {
+      stopped = true;
+      active?.cancel();
+    };
+    return worker;
+  });
+  return cancellableSearch(workers);
+}
+
+function literalTargets(scopes, projectDirectories, ignoredNames) {
+  if (!Array.isArray(scopes) || scopes.length === 0) return [];
+
+  const roots = new Map(projectDirectories.map((directory) => [directory.getPath(), directory]));
+  const selectedPathsByRoot = new Map();
+  const targets = [];
+  for (const scope of scopes) {
+    const { kind, rootPath, relativePath } = scope ?? {};
+    const directory = roots.get(rootPath);
+    if (
+      !directory ||
+      kind !== "literal-directory" ||
+      !path.isAbsolute(rootPath) ||
+      typeof relativePath !== "string" ||
+      relativePath.includes("\0") ||
+      path.parse(relativePath).root
+    ) {
+      continue;
+    }
+
+    const relativeDirectory = path.relative(rootPath, path.join(rootPath, relativePath));
+    if (
+      relativeDirectory === ".." ||
+      relativeDirectory.startsWith(".." + path.sep) ||
+      path.isAbsolute(relativeDirectory) ||
+      ignoredNames.matches(relativeDirectory)
+    ) {
+      continue;
+    }
+
+    let selectedPaths = selectedPathsByRoot.get(rootPath);
+    if (!selectedPaths) selectedPathsByRoot.set(rootPath, (selectedPaths = new Set()));
+    if (selectedPaths.has(relativeDirectory)) continue;
+    selectedPaths.add(relativeDirectory);
+    targets.push({ directory, relativeDirectory });
+  }
+  return targets;
+}
+
 module.exports = class WorkspaceSearch {
   #config;
   #project;
@@ -121,40 +182,29 @@ module.exports = class WorkspaceSearch {
     const didSearchPaths = countSearchedPaths(options.onPathsSearched);
     const projectDirectories = this.#project.getDirectories();
 
-    if (options.pathScope !== undefined) {
-      const { kind, rootPath, relativePath } = options.pathScope ?? {};
-      if (
-        kind !== "literal-directory" ||
-        typeof rootPath !== "string" ||
-        !path.isAbsolute(rootPath) ||
-        typeof relativePath !== "string" ||
-        path.parse(relativePath).root
-      ) {
-        return cancellableSearch([]);
-      }
-
-      const directory = projectDirectories.find((directory) => directory.getPath() === rootPath);
-      if (!directory) return cancellableSearch([]);
-
-      const relativeDirectory = path.relative(rootPath, path.join(rootPath, relativePath));
-      if (
-        relativeDirectory === ".." ||
-        relativeDirectory.startsWith(".." + path.sep) ||
-        path.isAbsolute(relativeDirectory) ||
-        ignoredNames.matches(relativeDirectory)
-      ) {
-        return cancellableSearch([]);
-      }
-
+    const hasLiteralUnion = options.pathScopes !== undefined;
+    if (hasLiteralUnion || options.pathScope !== undefined) {
+      const scopes = hasLiteralUnion ? options.pathScopes : [options.pathScope];
+      const targets = literalTargets(scopes, projectDirectories, ignoredNames);
+      const inclusions = hasLiteralUnion ? (options.paths ?? []) : [];
+      const seen = new Set();
+      const didMatch = (result) => {
+        // An explicitly searched descendant can include files an ancestor scan ignores.
+        if (seen.has(result.filePath)) return;
+        seen.add(result.filePath);
+        if (typeof options.onPathsSearched === "function") options.onPathsSearched(seen.size);
+        iterator(result);
+      };
       // The v1 provider contract only understands globs and can widen a literal scope.
-      return cancellableSearch([
+      return searchLiteralTargets(targets, ({ directory, relativeDirectory }) =>
         this.#fallback.search([directory], regex, {
           ...searchOptions,
-          inclusions: [],
+          inclusions,
           relativeDirectory,
-          didSearchPaths: (count) => didSearchPaths(directory, count),
+          didMatch: hasLiteralUnion ? didMatch : iterator,
+          didSearchPaths: hasLiteralUnion ? () => {} : (count) => didSearchPaths(directory, count),
         }),
-      ]);
+      );
     }
 
     const roots = this.#project.getPaths();

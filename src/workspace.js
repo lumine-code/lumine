@@ -4807,8 +4807,8 @@ module.exports = class Workspace extends Model {
    *
    * #### Caveats
    *
-   * When a project has multiple roots, the patterns in `options.paths` may opt
-   * into or out of specific roots.
+   * When a project has multiple roots and no literal scopes, the patterns in
+   * `options.paths` may opt into or out of specific roots.
    *
    * For instance: when only one root is present, `'foo/bar.js'` is construed
    * as a glob meant to match `<root>/foo/bar.js`; when multiple roots are
@@ -4818,11 +4818,12 @@ module.exports = class Workspace extends Model {
    *
    * @param {RegExp} regex - to search with.
    * @param {Object} [options]
-   * @param {Array<String>} [options.paths] - An `Array` of glob patterns to search within. (See note below for multi-root projects.)
+   * @param {Array<String>} [options.paths] - Glob patterns to search within. With `pathScopes`, these filter files within the specified folders.
    * @param {Object} [options.pathScope] - Use the built-in searcher for one literal folder, overriding `paths`. A missing folder or unavailable root yields no results.
    * @param {String} options.pathScope.kind - Must be `"literal-directory"`.
    * @param {String} options.pathScope.rootPath - The absolute path of a current project root.
    * @param {String} options.pathScope.relativePath - The literal folder path relative to `rootPath`. Use an empty string to search the root itself.
+   * @param {Array<Object>} [options.pathScopes] - Literal folder descriptors with the same fields as `pathScope`. Searches their union with the built-in searcher, overriding `pathScope` when both are supplied. Missing or invalid folders contribute no results.
    * @param {Array<String>} [options.ignoredNames] - an `Array` of additional `String` globs to exclude.
    * @param {Boolean} options.useCoreIgnoredNames - whether to include `core.ignoredNames`; defaults to `true`.
    * @param {Boolean} options.excludeVcsIgnoredPaths - whether to honor VCS ignore files. Defaults to `core.excludeVcsIgnoredPaths`.

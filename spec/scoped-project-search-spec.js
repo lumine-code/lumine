@@ -82,6 +82,63 @@ describe("Workspace.scan with a literal directory scope", () => {
     expect(scopedRoot).toEqual([selected, path.join(projectRoot, "excluded.txt")].sort());
   });
 
+  it("filters literal folders independently across roots with the same basename", async () => {
+    const first = writeMatch(projectRoot, path.join("first, [folder]", "nested", "match.js"));
+    const second = writeMatch(otherRoot, path.join("!second", "match.js"));
+    writeMatch(projectRoot, path.join("first, [folder]", "unwanted.txt"));
+    writeMatch(otherRoot, path.join("!second", "skip.js"));
+    writeMatch(projectRoot, path.join("!second", "match.js"));
+    writeMatch(otherRoot, path.join("first, [folder]", "match.js"));
+    writeMatch(otherRoot, "outside.js");
+
+    const paths = await findPaths({
+      pathScopes: [scope("first, [folder]"), { ...scope("!second"), rootPath: otherRoot }],
+      paths: ["**/*.js", "!**/skip.js"],
+    });
+
+    expect(paths).toEqual([first, second].sort());
+  });
+
+  it("reports overlapping literal results once and includes explicitly selected ignored children", async () => {
+    const parent = writeMatch(projectRoot, path.join("parent", "match.txt"));
+    const child = writeMatch(projectRoot, path.join("parent", "child", "match.txt"));
+    const ignored = writeMatch(projectRoot, path.join("parent", "ignored", "match.txt"));
+    fs.writeFileSync(path.join(projectRoot, ".ignore"), "parent/ignored/\n");
+    const progress = [];
+
+    expect(await findPaths({ pathScope: scope("parent") })).toEqual([parent, child].sort());
+    expect(
+      await findPaths({
+        pathScopes: [
+          scope("parent"),
+          scope(path.join("parent", "child")),
+          scope(path.join("parent", ".", "child")),
+          scope(path.join("parent", "ignored")),
+        ],
+        onPathsSearched: (count) => progress.push(count),
+      }),
+    ).toEqual([parent, child, ignored].sort());
+    expect(progress).toEqual([1, 2, 3]);
+  });
+
+  it("does not search outside the requested folders when literal scopes are empty or invalid", async () => {
+    writeMatch(projectRoot, "outside.txt");
+    const selected = writeMatch(otherRoot, path.join("valid", "match.txt"));
+    const invalid = [
+      scope(path.join("..", "..", "other", path.basename(otherRoot))),
+      scope("missing"),
+      scope("outside.txt"),
+      null,
+      { ...scope("valid"), rootPath: path.dirname(otherRoot) },
+    ];
+
+    expect(await findPaths({ pathScopes: [], paths: ["**/*.txt"] })).toEqual([]);
+    expect(await findPaths({ pathScopes: invalid, paths: ["**/*.txt"] })).toEqual([]);
+    expect(
+      await findPaths({ pathScopes: [...invalid, { ...scope("valid"), rootPath: otherRoot }] }),
+    ).toEqual([selected]);
+  });
+
   it("returns no matches when the directory or root is gone", async () => {
     writeMatch(projectRoot, "elsewhere.txt");
     writeMatch(otherRoot, "elsewhere.txt");
@@ -126,6 +183,16 @@ describe("Workspace.scan with a literal directory scope", () => {
     writeMatch(projectRoot, path.join("selected", "match.txt"));
     const didMatch = jasmine.createSpy("didMatch");
     const scan = lumine.workspace.scan(/word/, { pathScope: scope("selected") }, didMatch);
+    scan.cancel();
+    expect(await scan).toBe("cancelled");
+    expect(didMatch).not.toHaveBeenCalled();
+  });
+
+  it("cancels active and queued literal scopes before delivering results", async () => {
+    const folders = Array.from({ length: 6 }, (_value, index) => `folder-${index}`);
+    for (const folder of folders) writeMatch(projectRoot, path.join(folder, "match.txt"));
+    const didMatch = jasmine.createSpy("didMatch");
+    const scan = lumine.workspace.scan(/word/, { pathScopes: folders.map(scope) }, didMatch);
     scan.cancel();
     expect(await scan).toBe("cancelled");
     expect(didMatch).not.toHaveBeenCalled();
