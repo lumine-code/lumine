@@ -30,6 +30,27 @@ describe("Renders Markdown", () => {
     expect(lumine.tools.markdown.render(input).trim()).toBe(expected);
   });
 
+  describe("Markdown-it plugins", () => {
+    const renderInlineCode = (markdown) => {
+      markdown.renderer.rules.code_inline = () => '<strong onclick="example()">Plugin</strong>';
+    };
+
+    it("installs plugins for a single render call", () => {
+      expect(lumine.tools.markdown.render("`code`", { plugins: [renderInlineCode] })).toBe(
+        "<p><strong>Plugin</strong></p>\n",
+      );
+      expect(lumine.tools.markdown.render("`code`")).toBe("<p><code>code</code></p>\n");
+    });
+
+    it("applies the configured sanitizer to plugin output", () => {
+      const options = { plugins: [renderInlineCode] };
+      expect(lumine.tools.markdown.render("`code`", { ...options, sanitize: false })).toContain(
+        'onclick="example()"',
+      );
+      expect(lumine.tools.markdown.render("`code`", options)).not.toContain("onclick");
+    });
+  });
+
   describe("front matter", () => {
     it("renders YAML variables and preserves the document body", () => {
       const output = lumine.tools.markdown.render("---\nvars:\n  title: Hello\n---\n**Body**");

@@ -146,6 +146,8 @@ function addTaskListCheckboxes(markdown, { taskCheckboxDisabled, taskCheckboxDiv
  * data should be processed and displayed. Other language headers remain Markdown.
  * @param {Boolean} [givenOpts.useDefaultEmoji=false] - Whether `markdown-it-emoji` should be enabled.
  * @param {Boolean} [givenOpts.useGitHubHeadings=false] - Whether to add GitHub-style heading anchors.
+ * @param {Function[]} [givenOpts.plugins=[]] - Markdown-it plugins installed in order on this
+ * render's parser instance, before the built-in extensions.
  * @param {Boolean} [givenOpts.useTaskCheckbox=true] - Whether to render task list markers as checkboxes.
  * @param {Boolean} [givenOpts.taskCheckboxDisabled=true] - Whether task checkboxes are disabled.
  * @param {Boolean} [givenOpts.taskCheckboxDivWrap=false] - Whether to wrap each checkbox and its label in a div.
@@ -176,6 +178,7 @@ function renderMarkdown(content, givenOpts = {}) {
     handleFrontMatter: true, // Determines if Front Matter content should be parsed
     useDefaultEmoji: false, // Use `markdown-it-emoji`
     useGitHubHeadings: false,
+    plugins: [],
     useTaskCheckbox: true,
     taskCheckboxDisabled: true,
     taskCheckboxDivWrap: false,
@@ -229,6 +232,9 @@ function renderMarkdown(content, givenOpts = {}) {
     return false;
   };
 
+  for (const plugin of opts.plugins) {
+    md.use(plugin);
+  }
   if (opts.useDefaultEmoji) {
     mdComponents.deps.markdownItEmoji ??= require("markdown-it-emoji").full;
     md.use(mdComponents.deps.markdownItEmoji, {});
