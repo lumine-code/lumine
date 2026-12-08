@@ -25,7 +25,7 @@ TextEditor.setScheduler(global.lumine.views);
 require("@lumine-code/etch").setScheduler(global.lumine.views);
 
 // Like sands through the hourglass, so are the days of our lives.
-module.exports = function ({ blobStore }) {
+module.exports = function ({ blobStore, startupWindow }) {
   const { updateProcessEnv } = require("./update-process-env");
   const path = require("path");
   require("./window");
@@ -51,7 +51,7 @@ module.exports = function ({ blobStore }) {
     env: process.env,
   });
 
-  return global.lumine.startEditorWindow().then(function () {
+  return global.lumine.startEditorWindow({ startupWindow }).then(function () {
     // Workaround for focus getting cleared upon window creation
     const windowFocused = function () {
       window.removeEventListener("focus", windowFocused);

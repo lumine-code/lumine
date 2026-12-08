@@ -32,6 +32,7 @@
   const StartupTime = require("../src/startup-time");
   const entryPointDirPath = __dirname;
   let blobStore = null;
+  let startupWindow = null;
 
   // Configuration may be reconciled while the renderer is still booting.
   const captureUserSettings = (_event, message, settings, revision) => {
@@ -43,11 +44,12 @@
     getWindowLoadSettings.set(data.loadSettings);
     if (data.startupMarkers) StartupTime.importData(data.startupMarkers);
     StartupTime.addMarker("window:start", startWindowTime);
+    return Boolean(data.startupMarkers);
   });
 
   async function onWindowLoad() {
     try {
-      await bootstrapPromise;
+      const firstWindow = await bootstrapPromise;
       StartupTime.addMarker("window:onload:start");
       const startTime = Date.now();
 
@@ -72,10 +74,25 @@
       if (getWindowLoadSettings().profileStartup) {
         profileStartup(Date.now() - startTime);
       } else {
+        const settings = getWindowLoadSettings();
+        if (
+          firstWindow &&
+          !settings.isSpec &&
+          !settings.headless &&
+          !settings.offscreen &&
+          settings.windowInitializationScript ===
+            path.resolve(entryPointDirPath, "../src/initialize-application-window.js")
+        ) {
+          const createStartupWindow = require("./startup-window");
+          startupWindow = createStartupWindow(electron.ipcRenderer, settings, StartupTime);
+          await startupWindow.show();
+          if (startupWindow.cancelled) return;
+        }
         await setupWindowAndRecordLoadTime(startTime);
       }
     } catch (error) {
-      handleSetupError(error);
+      startupWindow?.fail();
+      if (!startupWindow?.cancelled) handleSetupError(error);
     }
     StartupTime.addMarker("window:onload:end");
   }
@@ -100,6 +117,7 @@
   }
 
   function setupWindow() {
+    startupWindow?.beginEditorStartup();
     const CompileCache = require("../src/compile-cache");
     CompileCache.setLumineHomeDirectory(process.env.LUMINE_HOME);
     CompileCache.install(process.resourcesPath, require);
@@ -117,7 +135,8 @@
     // The delegate takes over synchronously when the editor initializes.
     electron.ipcRenderer.removeListener("message", captureUserSettings);
 
-    return initialize({ blobStore: blobStore }).then(async function () {
+    return initialize({ blobStore: blobStore, startupWindow }).then(async function () {
+      if (startupWindow?.cancelled) return;
       StartupTime.addMarker("window:initialize:end");
       await electron.ipcRenderer.invoke("lumine:window", "loaded");
     });
