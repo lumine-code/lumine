@@ -180,6 +180,79 @@ describe("Babel transpiler support", function () {
     expect(compiled).not.toContain("require(");
   });
 
+  it("uses native JavaScript syntax through compiled package reloads", async () => {
+    const name = "native-syntax-jsx-package";
+    const directory = temp.mkdirSync(name);
+    const mainPath = path.join(directory, "index.jsx");
+    const source = `export * as paths from "node:path";
+const etch = { dom: (...args) => args };
+export const separator = "${String.fromCodePoint(0x2028)}";
+export function render(input) {
+  let abstract = input?.value ?? null;
+  abstract ??= 1_000;
+  abstract &&= abstract + 1;
+  abstract ||= 2;
+  return <div>{abstract}</div>;
+}
+export function fail() {
+  throw new Error("babel fixture");
+}`;
+    fs.writeFileSync(
+      path.join(directory, "package.json"),
+      JSON.stringify({ name, main: "./index.jsx", type: "module" }),
+    );
+    fs.writeFileSync(mainPath, source);
+
+    const stats = CompileCache.getCacheStats()[".jsx"];
+    const { hits, misses } = stats;
+    function stackFor(mainModule) {
+      try {
+        mainModule.fail();
+      } catch (error) {
+        return error.stack;
+      }
+    }
+
+    try {
+      const original = (await lumine.packages.activatePackage(directory)).mainModule;
+      expect(original.paths.basename("a/b")).toBe("b");
+      expect(original.separator).toBe(String.fromCodePoint(0x2028));
+      expect(original.render()).toEqual(["div", null, 1001]);
+      expect(original.render({ value: 0 })).toEqual(["div", null, 2]);
+      expect(stats.misses).toBe(misses + 1);
+      const compiled = fs.readFileSync(
+        path.join(CompileCache.getCacheDirectory(), Babel.getCachePath(source, mainPath)),
+        "utf8",
+      );
+      for (const syntax of [
+        'export * as paths from "node:path"',
+        String.raw`"\u2028"`,
+        "let abstract = input?.value ?? null",
+        "abstract ??= 1_000",
+        "abstract &&= abstract + 1",
+        "abstract ||= 2",
+      ]) {
+        expect(compiled).toContain(syntax);
+      }
+
+      await lumine.packages.unloadPackage(name);
+      const cached = (await lumine.packages.activatePackage(directory)).mainModule;
+      expect(cached.render).not.toBe(original.render);
+      expect(stats.hits).toBe(hits + 1);
+      // The literal U+2028 is a line break in the original source.
+      expect(stackFor(cached)).toMatch(/[/\\]index\.jsx:13:9\b/);
+
+      await lumine.packages.unloadPackage(name);
+      fs.writeFileSync(mainPath, "\n" + source.replace("1_000", "2_000"));
+      const edited = (await lumine.packages.activatePackage(directory)).mainModule;
+      expect(edited.render()).toEqual(["div", null, 2001]);
+      expect(stats.misses).toBe(misses + 2);
+      expect(stackFor(edited)).toMatch(/[/\\]index\.jsx:14:9\b/);
+    } finally {
+      if (lumine.packages.isPackageLoaded(name)) await lumine.packages.unloadPackage(name);
+    }
+  });
+
   describe("when a .js file starts with /** @babel */;", () =>
     it("transpiles it using babel", function () {
       const transpiled = require("./fixtures/babel/babel-comment.js");
@@ -241,9 +314,10 @@ module.exports = <p>Menu > Settings } Advanced</p>;`;
   });
 
   describe("when a .js file contains a legacy decorator", () =>
-    it("transpiles the decorator before class properties", function () {
+    it("transpiles legacy class and field decorators before lowering fields", function () {
       const Display = require("./fixtures/babel/legacy-decorator.js");
       expect(Display.observed).toBe(true);
+      expect(new Display().value).toBe(4);
     }));
 
   describe("when a .js file starts with 'use babel';", () =>

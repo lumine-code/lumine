@@ -35,16 +35,14 @@ const plugins = [
       },
     };
   },
-  "@babel/plugin-transform-logical-assignment-operators",
-  "@babel/plugin-transform-optional-chaining",
-  "@babel/plugin-transform-nullish-coalescing-operator",
-  "@babel/plugin-transform-export-namespace-from",
-  "@babel/plugin-transform-numeric-separator",
-  // Legacy decorators must run before the loose class-fields transforms.
+  // Legacy field decorators need class-fields lowering. Keep the existing
+  // assignment and private-field semantics together in Babel-compiled files.
   ["@babel/plugin-proposal-decorators", { version: "legacy" }],
   "@babel/plugin-transform-class-properties",
   "@babel/plugin-transform-private-methods",
   "@babel/plugin-transform-private-property-in-object",
+  // Babel's generator counts only LF in emitted strings when building maps.
+  // Escaping U+2028 and U+2029 keeps its generated positions aligned with V8.
   "@babel/plugin-transform-json-strings",
   function transformNotStrict({ types }) {
     return {
@@ -77,7 +75,6 @@ const plugins = [
       },
     };
   },
-  "@babel/plugin-transform-reserved-words",
 ];
 
 module.exports = {
