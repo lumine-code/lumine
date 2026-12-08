@@ -89,6 +89,26 @@ describe("TextBuffer known file changes", () => {
     expect(applied.calls.mostRecent().args[0].origin).toBe("reload");
   });
 
+  it("treats a file buffer as clean when disjoint edits restore its saved text", async () => {
+    const oldText = "aaaa";
+    await openFile(oldText);
+
+    buffer.delete([
+      [0, 0],
+      [0, 1],
+    ]);
+    expect(buffer.getFileState()).toBe("modified");
+    buffer.append("a");
+    expect(buffer.getText()).toBe(oldText);
+    expect(buffer.getFileState()).toBe("unmodified");
+
+    fs.writeFileSync(filePath, "baaa");
+    await buffer.endFileOperation();
+
+    expect(buffer.getText()).toBe("baaa");
+    expect(buffer.getFileState()).toBe("unmodified");
+  });
+
   it("maps disk edits through unsaved rows and columns before their targets", async () => {
     const oldText = "heading\ntarget and target\n";
     await openFile(oldText);

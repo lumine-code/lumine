@@ -642,7 +642,8 @@ class TextStore {
     this.#resetGeneration++;
   }
   isModified() {
-    return this.#changes.getChangeCount() !== 0;
+    // Disjoint changes can produce exactly the same text as the saved base.
+    return this.#changes.getChangeCount() !== 0 && !this.#text.equals(this.#base);
   }
   diff(text) {
     return diff(this.#text, asText(text));
