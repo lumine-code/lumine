@@ -505,6 +505,53 @@ test("stored changes and history serialize UTF-16 payloads without native object
   assert.equal(other.isModified(), false);
 });
 
+test("later modification checks reuse a snapshot proven equal to the saved text", (t) => {
+  const store = new TextStore("aaaa");
+  const saved = store.getTextSnapshot();
+  const first = { start: { row: 0, column: 0 }, end: { row: 0, column: 1 } };
+  const append = { start: { row: 0, column: 3 }, end: { row: 0, column: 3 } };
+  const last = { start: append.start, end: { row: 0, column: 4 } };
+  store.setTextInRange(first, "");
+  store.setTextInRange(append, "a");
+  const restored = store.getTextSnapshot();
+  assert.notEqual(restored, saved);
+
+  const equals = t.mock.method(Object.getPrototypeOf(saved), "equals");
+  assert.equal(store.isModified(), false);
+  assert.equal(equals.mock.calls.at(-1).arguments[0], saved);
+
+  store.setTextInRange(last, "b");
+  assert.equal(store.isModified(), true);
+  assert.equal(equals.mock.calls.at(-1).arguments[0], restored);
+
+  store.reset("baaa");
+  store.setTextInRange(first, "a");
+  assert.equal(store.getText(), "aaaa");
+  assert.equal(store.isModified(), true);
+});
+
+test("finishing a save invalidates a comparison snapshot of the previous saved text", async () => {
+  const store = new TextStore("aaaa");
+  const first = { start: { row: 0, column: 0 }, end: { row: 0, column: 1 } };
+  const append = { start: { row: 0, column: 3 }, end: { row: 0, column: 3 } };
+  const last = { start: append.start, end: { row: 0, column: 4 } };
+  store.setTextInRange(first, "");
+  store.setTextInRange(append, "a");
+  assert.equal(store.isModified(), false);
+
+  store.setTextInRange(last, "b");
+  const output = new PassThrough();
+  output.resume();
+  const saving = store.save(output);
+  store.setTextInRange(last, "a");
+  assert.equal(store.isModified(), false);
+  await saving;
+
+  assert.equal(store.isModified(), true);
+  store.setTextInRange(last, "b");
+  assert.equal(store.isModified(), false);
+});
+
 test("file streams preserve split surrogate pairs and saving snapshots leaves later edits dirty", async () => {
   const source = "a".repeat(32767) + "😀\r\n終";
   const store = new TextStore(source);

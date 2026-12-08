@@ -217,6 +217,7 @@ function diff(before, after) {
 class TextStore {
   #document;
   #base;
+  #comparisonBase;
   #changes = livePatch();
   #revision = 0;
   #digest = null;
@@ -634,6 +635,7 @@ class TextStore {
     const base = asText(text),
       digest = base === this.#base ? this.#digest : null;
     this.#base = base;
+    this.#comparisonBase = undefined;
     this.#document = new DocumentCore(this.#base, { historyLimit: 0 });
     this.#invalidateLines();
     this.#changes = livePatch();
@@ -642,8 +644,12 @@ class TextStore {
     this.#resetGeneration++;
   }
   isModified() {
-    // Disjoint changes can produce exactly the same text as the saved base.
-    return this.#changes.getChangeCount() !== 0 && !this.#text.equals(this.#base);
+    if (this.#changes.getChangeCount() === 0) return false;
+    const text = this.#text;
+    if (!text.equals(this.#comparisonBase ?? this.#base)) return true;
+    // Future edits can share aligned subtrees with this verified equal snapshot.
+    this.#comparisonBase = text;
+    return false;
   }
   diff(text) {
     return diff(this.#text, asText(text));
@@ -727,6 +733,7 @@ class TextStore {
       if (sequence > this.#lastSaved && resetGeneration === this.#resetGeneration) {
         this.#lastSaved = sequence;
         this.#base = snapshot;
+        this.#comparisonBase = undefined;
         this.#digest = null;
         this.#changes = diff(snapshot, this.#text);
       }
