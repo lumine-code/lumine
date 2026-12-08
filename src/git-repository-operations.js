@@ -1,3 +1,4 @@
+const fs = require("fs/promises");
 const path = require("path");
 
 function pathsFrom(value) {
@@ -13,6 +14,45 @@ function coAuthorTrailer(author) {
   if (typeof author === "string") return `Co-authored-by: ${author}`;
   if (!author || !author.name || !author.email) return null;
   return `Co-authored-by: ${author.name} <${author.email}>`;
+}
+
+function blobSourceError(code, message, cause) {
+  return Object.assign(new Error(message, { cause }), { code, operation: "createBlob" });
+}
+
+async function inspectBlobSource(workingDirectory, relativePath, signal) {
+  let currentPath = workingDirectory;
+  let stat;
+  const components = relativePath.split(path.sep);
+  for (const [index, component] of components.entries()) {
+    currentPath = path.join(currentPath, component);
+    try {
+      stat = await fs.lstat(currentPath, { bigint: true });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error.code === "ENOENT") return { missing: error };
+      throw blobSourceError(
+        "ERR_GIT_BLOB_SOURCE_UNREADABLE",
+        `Cannot inspect snapshot source ${relativePath}`,
+        error,
+      );
+    }
+    signal?.throwIfAborted();
+    const isSource = index === components.length - 1;
+    if (isSource ? !stat.isFile() : !stat.isDirectory()) {
+      throw blobSourceError(
+        "ERR_GIT_BLOB_SOURCE_UNSUPPORTED",
+        `Cannot snapshot ${relativePath}: ${currentPath} is not a ${isSource ? "regular file" : "directory"}`,
+      );
+    }
+  }
+  return { stat };
+}
+
+function sameBlobSource(before, after) {
+  return ["dev", "ino", "mode", "size", "mtimeNs", "ctimeNs"].every(
+    (field) => before[field] === after[field],
+  );
 }
 
 class GitRepositoryOperations {
@@ -228,7 +268,12 @@ class GitRepositoryOperations {
   checkoutFiles(paths, reference, options = {}) {
     const filePaths = pathsFrom(paths);
     if (filePaths.length === 0) return Promise.resolve("");
-    return this.run(["checkout", ...(reference ? [reference] : []), "--", ...filePaths], options);
+    // Discard snapshots only the selected files, including names with glob metacharacters.
+    const literalPaths = filePaths.map((filePath) => `:(literal)${filePath}`);
+    return this.run(
+      ["checkout", ...(reference ? [reference] : []), "--", ...literalPaths],
+      options,
+    );
   }
 
   async fetch(remote, reference, options = {}) {
@@ -371,30 +416,52 @@ class GitRepositoryOperations {
     return this.run(["remote", "set-url", name, url], options);
   }
 
-  createBlob(options = {}) {
-    const args = ["hash-object", "-w"];
-    const executionOptions = { ...options };
-    if (options.filePath) args.push("--", options.filePath);
-    else {
-      args.push("--stdin");
-      executionOptions.stdin = options.stdin || "";
+  async createBlob(options = {}) {
+    if (!options.filePath) {
+      return (
+        await this.run(["hash-object", "-w", "--stdin"], { ...options, stdin: options.stdin || "" })
+      ).trim();
     }
-    return this.run(args, executionOptions)
-      .then((stdout) => stdout.trim())
-      .catch((error) => {
-        const missingSource =
-          options.filePath &&
-          error?.code === "ERR_GIT_COMMAND_FAILED" &&
-          /(?:no such file|does not exist|cannot find|could not open.*for reading)/i.test(
-            String(error.stderr || error.message),
-          );
-        if (missingSource) {
-          error.gitCode = error.code;
-          error.code = "ERR_GIT_CREATE_BLOB";
-          error.operation = "createBlob";
-        }
-        throw error;
-      });
+
+    if (!this.workingDirectory) {
+      throw blobSourceError("ERR_GIT_CREATE_BLOB", "File snapshots require a Git working tree");
+    }
+    const { filePath, signal } = options;
+    const sourcePath = path.resolve(this.workingDirectory, filePath);
+    const relativePath = path.relative(this.workingDirectory, sourcePath);
+    if (
+      !relativePath ||
+      path.isAbsolute(relativePath) ||
+      relativePath.split(path.sep)[0] === ".."
+    ) {
+      throw blobSourceError(
+        "ERR_GIT_CREATE_BLOB",
+        `Snapshot path must name a file inside the working tree: ${filePath}`,
+      );
+    }
+
+    signal?.throwIfAborted();
+    const before = await inspectBlobSource(this.workingDirectory, relativePath, signal);
+    if (before.missing) {
+      throw blobSourceError(
+        "ERR_GIT_BLOB_SOURCE_MISSING",
+        `Cannot snapshot missing file ${filePath}`,
+        before.missing,
+      );
+    }
+
+    // Discard undo copies the blob's bytes directly back to the working tree.
+    // Git failures stay errors regardless of diagnostics or a later deletion.
+    const stdout = await this.run(["hash-object", "-w", "--no-filters", "--", sourcePath], options);
+    const after = await inspectBlobSource(this.workingDirectory, relativePath, signal);
+    if (!after.stat || !sameBlobSource(before.stat, after.stat)) {
+      throw blobSourceError(
+        "ERR_GIT_BLOB_SOURCE_CHANGED",
+        `File changed while taking a snapshot: ${filePath}`,
+        after.missing,
+      );
+    }
+    return stdout.trim();
   }
 
   async expandBlobToFile(filePath, sha, options = {}) {

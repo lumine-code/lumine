@@ -681,36 +681,140 @@ describe("GitRepositoryOperationProvider", () => {
     );
   });
 
-  it("maps only a missing createBlob source to the public race error", async () => {
-    const missing = Object.assign(new Error("missing"), {
-      code: "ERR_GIT_COMMAND_FAILED",
-      exitCode: 128,
-      stderr: "fatal: could not open 'gone.txt' for reading: No such file or directory",
-    });
-    const permission = Object.assign(new Error("denied"), {
-      code: "ERR_GIT_COMMAND_FAILED",
-      exitCode: 128,
-      stderr: "fatal: unable to write object: Permission denied",
-    });
-    let failure = missing;
-    const provider = new GitRepositoryOperationProvider({
-      exec: async () => Promise.reject(failure),
-    });
-    const operations = provider.createRepositoryOperations(await repositoryContext("/repo"));
-
-    let missingResult;
-    try {
-      await operations.createBlob({ filePath: "gone.txt" });
-    } catch (error) {
-      missingResult = error;
-    }
-    expect(missingResult.code).toBe("ERR_GIT_CREATE_BLOB");
-    expect(missingResult.gitCode).toBe("ERR_GIT_COMMAND_FAILED");
-
-    failure = permission;
-    await expectAsync(operations.createBlob({ filePath: "protected.txt" })).toBeRejectedWith(
-      permission,
+  it("snapshots exact worktree bytes and reports a deleted file through GitHost", async () => {
+    const provider = new GitRepositoryOperationProvider();
+    const workingDirectory = temp.mkdirSync("git-blob-source");
+    await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
+    const operations = provider.createRepositoryOperations(
+      await repositoryContext(workingDirectory),
     );
+    const filePath = path.join(workingDirectory, "tracked.txt");
+    const original = Buffer.from("file contents\r\n");
+    fs.writeFileSync(path.join(workingDirectory, ".gitattributes"), "*.txt text eol=lf\n");
+    fs.writeFileSync(filePath, original);
+    await operations.stageFiles(["tracked.txt"]);
+
+    const oid = await operations.createBlob({ filePath: "tracked.txt" });
+    const checkedOutPath = path.join(workingDirectory, "snapshot.txt");
+    await operations.expandBlobToFile(checkedOutPath, oid);
+    expect(fs.readFileSync(checkedOutPath)).toEqual(original);
+    fs.unlinkSync(filePath);
+    await expectAsync(operations.createBlob({ filePath: "tracked.txt" })).toBeRejectedWith(
+      jasmine.objectContaining({
+        code: "ERR_GIT_BLOB_SOURCE_MISSING",
+        operation: "createBlob",
+        cause: jasmine.objectContaining({ code: "ENOENT" }),
+      }),
+    );
+  });
+
+  it("preserves English and localized Git read failures for an existing source", async () => {
+    const workingDirectory = temp.mkdirSync("git-blob-error");
+    fs.writeFileSync(path.join(workingDirectory, "protected.txt"), "worktree data");
+    const exec = jasmine.createSpy("Git execution");
+    const provider = new GitRepositoryOperationProvider({ exec });
+    const operations = provider.createRepositoryOperations(
+      await repositoryContext(workingDirectory),
+    );
+
+    for (const stderr of [
+      "fatal: could not open 'protected.txt' for reading: Permission denied",
+      "fatal: nie można otworzyć 'protected.txt' do odczytu: Brak dostępu",
+    ]) {
+      const failure = Object.assign(new Error("Git command failed"), {
+        code: "ERR_GIT_COMMAND_FAILED",
+        exitCode: 128,
+        stderr,
+      });
+      exec.and.rejectWith(failure);
+      await expectAsync(operations.createBlob({ filePath: "protected.txt" })).toBeRejectedWith(
+        failure,
+      );
+      expect(failure.code).toBe("ERR_GIT_COMMAND_FAILED");
+    }
+  });
+
+  it("does not classify a filesystem access error as a missing source", async () => {
+    const workingDirectory = temp.mkdirSync("git-blob-access");
+    const filePath = path.join(workingDirectory, "protected.txt");
+    fs.writeFileSync(filePath, "worktree data");
+    const exec = jasmine.createSpy("Git execution");
+    const provider = new GitRepositoryOperationProvider({ exec });
+    const operations = provider.createRepositoryOperations(
+      await repositoryContext(workingDirectory),
+    );
+    const lstat = fs.promises.lstat;
+    const cause = Object.assign(new Error("Brak dostępu"), { code: "EACCES" });
+    spyOn(fs.promises, "lstat").and.callFake(async (target, options) => {
+      if (target === filePath) throw cause;
+      return lstat(target, options);
+    });
+
+    await expectAsync(operations.createBlob({ filePath: "protected.txt" })).toBeRejectedWith(
+      jasmine.objectContaining({ code: "ERR_GIT_BLOB_SOURCE_UNREADABLE", cause }),
+    );
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("does not accept a missing source beneath a dangling directory link", async () => {
+    const workingDirectory = temp.mkdirSync("git-blob-dangling-parent");
+    fs.symlinkSync(
+      path.join(workingDirectory, "missing-parent"),
+      path.join(workingDirectory, "parent-link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const exec = jasmine.createSpy("Git execution");
+    const provider = new GitRepositoryOperationProvider({ exec });
+    const operations = provider.createRepositoryOperations(
+      await repositoryContext(workingDirectory),
+    );
+
+    await expectAsync(operations.createBlob({ filePath: "parent-link/file.txt" })).toBeRejectedWith(
+      jasmine.objectContaining({ code: "ERR_GIT_BLOB_SOURCE_UNSUPPORTED" }),
+    );
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("rejects a snapshot if its source disappears while Git hashes it", async () => {
+    const workingDirectory = temp.mkdirSync("git-blob-race");
+    const filePath = path.join(workingDirectory, "vanishing.txt");
+    fs.writeFileSync(filePath, "worktree data");
+    const provider = new GitRepositoryOperationProvider({
+      exec: async () => {
+        fs.unlinkSync(filePath);
+        return { exitCode: 0, stdout: "abc\n", stderr: "" };
+      },
+    });
+    const operations = provider.createRepositoryOperations(
+      await repositoryContext(workingDirectory),
+    );
+
+    await expectAsync(operations.createBlob({ filePath: "vanishing.txt" })).toBeRejectedWith(
+      jasmine.objectContaining({ code: "ERR_GIT_BLOB_SOURCE_CHANGED" }),
+    );
+  });
+
+  it("checks out only the literal file names requested", async () => {
+    const provider = new GitRepositoryOperationProvider();
+    const workingDirectory = temp.mkdirSync("git-literal-checkout");
+    await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
+    const operations = provider.createRepositoryOperations(
+      await repositoryContext(workingDirectory),
+    );
+    const fileNames = ["[ab].txt", "a.txt", "b.txt", "--include"];
+    for (const fileName of fileNames) {
+      fs.writeFileSync(path.join(workingDirectory, fileName), "staged");
+    }
+    await operations.stageFiles(["."]);
+    for (const fileName of fileNames) {
+      fs.writeFileSync(path.join(workingDirectory, fileName), "modified");
+    }
+
+    await operations.checkoutFiles(["[ab].txt", "--include"]);
+
+    expect(
+      fileNames.map((fileName) => fs.readFileSync(path.join(workingDirectory, fileName), "utf8")),
+    ).toEqual(["staged", "modified", "modified", "staged"]);
   });
 
   it("writes merge conflict stages to the index for a tracked file", async () => {
