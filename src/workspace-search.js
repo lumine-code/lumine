@@ -103,11 +103,59 @@ module.exports = class WorkspaceSearch {
     const config = this.#config;
     const coreIgnoredNames =
       options.useCoreIgnoredNames === false ? [] : (config.get("core.ignoredNames") ?? []);
-    const exclusions = compile(
-      merge(AlwaysIgnoredNames, coreIgnoredNames, options.ignoredNames),
-    ).patterns;
+    const ignoredNames = compile(merge(AlwaysIgnoredNames, coreIgnoredNames, options.ignoredNames));
     const excludeVcsIgnores =
       options.excludeVcsIgnoredPaths ?? config.get("core.excludeVcsIgnoredPaths") ?? true;
+    const searchOptions = {
+      includeHidden: true,
+      excludeVcsIgnores,
+      exclusions: ignoredNames.patterns,
+      follow: config.get("core.followSymlinks"),
+      leadingContextLineCount: options.leadingContextLineCount || 0,
+      trailingContextLineCount: options.trailingContextLineCount || 0,
+      PCRE2: options.PCRE2,
+      prepareReplacement: options.prepareReplacement,
+      didMatch: iterator,
+      didError: (error) => iterator(null, error),
+    };
+    const didSearchPaths = countSearchedPaths(options.onPathsSearched);
+    const projectDirectories = this.#project.getDirectories();
+
+    if (options.pathScope !== undefined) {
+      const { kind, rootPath, relativePath } = options.pathScope ?? {};
+      if (
+        kind !== "literal-directory" ||
+        typeof rootPath !== "string" ||
+        !path.isAbsolute(rootPath) ||
+        typeof relativePath !== "string" ||
+        path.parse(relativePath).root
+      ) {
+        return cancellableSearch([]);
+      }
+
+      const directory = projectDirectories.find((directory) => directory.getPath() === rootPath);
+      if (!directory) return cancellableSearch([]);
+
+      const relativeDirectory = path.relative(rootPath, path.join(rootPath, relativePath));
+      if (
+        relativeDirectory === ".." ||
+        relativeDirectory.startsWith(".." + path.sep) ||
+        path.isAbsolute(relativeDirectory) ||
+        ignoredNames.matches(relativeDirectory)
+      ) {
+        return cancellableSearch([]);
+      }
+
+      // The v1 provider contract only understands globs and can widen a literal scope.
+      return cancellableSearch([
+        this.#fallback.search([directory], regex, {
+          ...searchOptions,
+          inclusions: [],
+          relativeDirectory,
+          didSearchPaths: (count) => didSearchPaths(directory, count),
+        }),
+      ]);
+    }
 
     const roots = this.#project.getPaths();
     let rootPatterns;
@@ -117,7 +165,7 @@ module.exports = class WorkspaceSearch {
     }
     const onlyExclusions = rootPatterns?.every(([, pattern]) => pattern.startsWith("!"));
     const directoriesBySearcher = new Map();
-    for (const directory of this.#project.getDirectories()) {
+    for (const directory of projectDirectories) {
       const inclusions = rootPatterns
         ? pathsForDirectory(directory, rootPatterns, onlyExclusions)
         : undefined;
@@ -135,27 +183,13 @@ module.exports = class WorkspaceSearch {
       directories.push({ directory, inclusions });
     }
 
-    const didSearchPaths = countSearchedPaths(options.onPathsSearched);
     const searches = [];
     for (const [searcher, directories] of directoriesBySearcher) {
-      const searchOptions = {
-        inclusions: options.paths || [],
-        includeHidden: true,
-        excludeVcsIgnores,
-        exclusions,
-        follow: config.get("core.followSymlinks"),
-        leadingContextLineCount: options.leadingContextLineCount || 0,
-        trailingContextLineCount: options.trailingContextLineCount || 0,
-        PCRE2: options.PCRE2,
-        prepareReplacement: options.prepareReplacement,
-        didMatch: iterator,
-        didError: (error) => iterator(null, error),
-      };
       for (const { directory, inclusions } of directories) {
         searches.push(
           searcher.search([directory], regex, {
             ...searchOptions,
-            inclusions: inclusions ?? searchOptions.inclusions,
+            inclusions: inclusions ?? (options.paths || []),
             didSearchPaths: (count) => didSearchPaths(directory, count),
           }),
         );

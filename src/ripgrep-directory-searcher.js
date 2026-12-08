@@ -1,4 +1,5 @@
 const { spawn } = require("child_process");
+const { stat, lstat } = require("fs/promises");
 const path = require("path");
 const { toRipgrepGlobArgs } = require("./ignored-names");
 const BoundedJsonLines = require("./bounded-json-lines");
@@ -10,6 +11,26 @@ const {
   fingerprint,
 } = require("./project-search-replacements");
 const MAX_MATCHES_PER_FILE = 100000;
+
+async function isSearchableDirectory(root, relativeDirectory, follow, signal) {
+  try {
+    if (follow || !relativeDirectory) {
+      return (await stat(path.join(root, relativeDirectory))).isDirectory();
+    }
+
+    // Ripgrep follows an explicit directory argument even without --follow.
+    // Check every component that a walk from the project root would visit.
+    let current = root;
+    for (const component of relativeDirectory.split(path.sep)) {
+      current = path.join(current, component);
+      if (signal.aborted || !(await lstat(current)).isDirectory()) return false;
+    }
+    return true;
+  } catch (error) {
+    if (signal.aborted || error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
 
 // `ripgrep` and `scandal` have a different way of handling the trailing and leading
 // context lines:
@@ -214,17 +235,15 @@ module.exports = class RipgrepDirectorySearcher {
     return promise;
   }
 
-  searchInDirectory(directory, regexp, options, numPathsFound) {
+  #spawnSearch(directoryPath, regexp, layout, options) {
     // Delay the require of @vscode/ripgrep to not mess with the snapshot creation.
     if (!this.rgPath) {
       this.rgPath = require("./ripgrep").rgPath;
     }
 
-    const directoryPath = directory.getPath();
     const regexpStr = this.prepareRegexp(regexp.source);
 
     const args = ["--json", "--regexp", regexpStr];
-    const layout = options.prepareReplacement ? captureLayout(regexp) : null;
     if (layout) args.push("--replace", layout.template);
     if (options.leadingContextLineCount) {
       args.push("--before-context", options.leadingContextLineCount);
@@ -264,21 +283,43 @@ module.exports = class RipgrepDirectorySearcher {
       args.push("--pcre2");
     }
 
-    args.push(".");
+    const relativeDirectory = options.relativeDirectory;
+    // The leading separator after "." protects names such as "-", and the
+    // trailing separator keeps a folder replaced by a file out of the scan.
+    const target = relativeDirectory ? `.${path.sep}${relativeDirectory}${path.sep}` : ".";
+    args.push("--", target);
 
-    const child = spawn(this.rgPath, args, {
+    return spawn(this.rgPath, args, {
       cwd: directoryPath,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    // Decode as UTF-8 so multibyte characters are never split across `data` chunk
-    // boundaries (Node's StringDecoder reassembles them).
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
+  }
 
+  searchInDirectory(directory, regexp, options, numPathsFound) {
+    const directoryPath = directory.getPath();
     const didMatch = options.didMatch || (() => {});
     const abort = new AbortController();
+    let child;
     let cancelled = false;
     const returnedPromise = (async () => {
+      const { relativeDirectory, follow } = options;
+      if (relativeDirectory !== undefined) {
+        const searchable = await isSearchableDirectory(
+          directoryPath,
+          relativeDirectory,
+          follow,
+          abort.signal,
+        );
+        if (!searchable || cancelled) return;
+      }
+
+      const layout = options.prepareReplacement ? captureLayout(regexp) : null;
+      child = this.#spawnSearch(directoryPath, regexp, layout, options);
+      // Decode as UTF-8 so multibyte characters are never split across `data` chunk
+      // boundaries (Node's StringDecoder reassembles them).
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+
       let bufferError = "";
       let pendingEvent;
       let pendingPlan;
@@ -433,7 +474,7 @@ module.exports = class RipgrepDirectorySearcher {
 
     returnedPromise.cancel = () => {
       cancelled = true;
-      child.kill();
+      child?.kill();
       abort.abort();
     };
 
