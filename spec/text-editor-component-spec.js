@@ -10440,36 +10440,124 @@ describe("TextEditorComponent", () => {
       }
     });
 
-    it("returns a position rather than throwing when bidi layout defies the RTL fragment pattern", async () => {
-      // Both probed rows are scrolled out of view, forcing the second-strategy
-      // drill-down, and both render a single text node as more than one
-      // DOMRect. Row 0 starts with an RTL run at index 0. Row 1 reorders plain
-      // ASCII with a bidi override the RTL character pattern cannot see at
-      // all, which is the shape a binary file misdecoded as text takes.
+    it("finds the nearest rendered caret in offscreen mixed-direction text", async () => {
+      // The second row contains only ASCII and direction controls. Chromium
+      // reorders it even though no letter has a right-to-left code point.
       const text =
         "\u05e9\u05dc\u05d5\u05dd abcdef\n\u202eabcdef\u202c ghijk\n" + "filler\n".repeat(8);
       const { component } = buildComponent({ text, rowsPerTile: 2, autoHeight: false });
       await setEditorHeightInLines(component, 3);
       await setScrollTop(component, 5 * component.getLineHeight());
+      expect(component.getFirstVisibleRow()).toBeGreaterThan(1);
       const { component: referenceComponent, editor: referenceEditor } = buildComponent({ text });
 
       const charWidth = component.getBaseCharacterWidth();
+      const pixel = 1 / window.devicePixelRatio;
       for (let row = 0; row <= 1; row++) {
         const lineLength = referenceEditor.lineLengthForScreenRow(row);
-        const top =
-          referenceComponent.pixelPositionForScreenPosition({ row, column: 0 }).top +
-          component.getLineHeight() / 3;
-        const lineEnd = referenceComponent.pixelPositionForScreenPosition({
-          row,
-          column: lineLength,
-        }).left;
-        for (let left = 0; left <= lineEnd; left += charWidth / 2) {
+        const carets = Array.from({ length: lineLength + 1 }, (_, column) =>
+          referenceComponent.pixelPositionForScreenPosition({ row, column }),
+        );
+        const caretLefts = carets.map((caret) => caret.left);
+        const top = carets[0].top + component.getLineHeight() / 2;
+        const leftEdge = Math.min(...caretLefts) - charWidth;
+        const rightEdge = Math.max(...caretLefts) + charWidth;
+        expect(caretLefts[2]).toBeLessThan(caretLefts[1]);
+
+        for (let left = leftEdge; left <= rightEdge; left += charWidth / 4) {
           const position = component.screenPositionForPixelPosition({ top, left });
           expect(position.row).toBe(row);
-          expect(position.column).toBeGreaterThanOrEqual(0);
-          expect(position.column).toBeLessThanOrEqual(lineLength);
+          const nearest = Math.min(...caretLefts.map((caretLeft) => Math.abs(caretLeft - left)));
+          expect(Math.abs(caretLefts[position.column] - left)).toBeLessThanOrEqual(nearest + pixel);
         }
       }
+    });
+
+    it("hits the nearest caret across a tab and an inline decoration on a mixed-direction line", async () => {
+      const style = document.createElement("style");
+      style.textContent = '.spec-bidi-label::before { content: "preview"; display: inline-block; }';
+      jasmine.attachToDOM(style);
+
+      const { component, editor } = buildComponent({
+        text: "\u05e9\u05dc\u05d5\u05dd abc\tlabel0123",
+      });
+      editor.decorateMarker(
+        editor.markBufferRange([
+          [0, 10],
+          [0, 11],
+        ]),
+        { type: "text", class: "spec-bidi-label" },
+      );
+      await component.getNextUpdatePromise();
+
+      const beforeTab = editor.screenPositionForBufferPosition([0, 8]);
+      const afterTab = editor.screenPositionForBufferPosition([0, 9]);
+      expect(afterTab.column - beforeTab.column).toBeGreaterThan(1);
+      const tabStart = component.pixelPositionForScreenPosition(beforeTab).left;
+      const tabEnd = component.pixelPositionForScreenPosition(afterTab).left;
+      const top = component.getLineHeight() / 2;
+      expect(
+        component.screenPositionForPixelPosition({ top, left: tabStart + (tabEnd - tabStart) / 4 }),
+      ).toEqual(beforeTab);
+      expect(
+        component.screenPositionForPixelPosition({ top, left: tabEnd - (tabEnd - tabStart) / 4 }),
+      ).toEqual(afterTab);
+
+      const labelColumn = editor.screenPositionForBufferPosition([0, 10]);
+      const labelStart = clientRectAroundCharacter(component, 0, afterTab.column).right;
+      const labelEnd = clientLeftForCharacter(component, 0, labelColumn.column);
+      const linesLeft = component.refs.lineTiles.getBoundingClientRect().left;
+      const charWidth = component.getBaseCharacterWidth();
+      expect(labelEnd - labelStart).toBeGreaterThan(4 * charWidth);
+      expect(
+        component.screenPositionForPixelPosition({ top, left: labelEnd - linesLeft - charWidth }),
+      ).toEqual(labelColumn);
+    });
+
+    it("keeps the existing caret boundaries of paired characters on a mixed-direction line", () => {
+      const { component } = buildComponent({ text: "\u05e9\u05dc\u05d5\u05dd a\u0301😀 end" });
+      const top = component.getLineHeight() / 2;
+      for (const column of [5, 7]) {
+        const start = component.pixelPositionForScreenPosition(Point(0, column)).left;
+        const end = component.pixelPositionForScreenPosition(Point(0, column + 2)).left;
+        const width = end - start;
+        expect(width).toBeGreaterThan(0);
+        expect(component.screenPositionForPixelPosition({ top, left: start + width / 4 })).toEqual([
+          0,
+          column,
+        ]);
+        expect(component.screenPositionForPixelPosition({ top, left: end - width / 4 })).toEqual([
+          0,
+          column + 2,
+        ]);
+      }
+    });
+
+    it("keeps bidi hits in screen coordinates in a shifted horizontal render window", async () => {
+      const prefixLength = 200_000;
+      const text = "a".repeat(prefixLength) + " \u202eabcdef\u202c xyz " + "z".repeat(200);
+      const { component, editor } = buildComponent({
+        text,
+        softWrapped: false,
+        unwrappedLineLengthLimit: Infinity,
+      });
+      editor.setCursorBufferPosition([0, prefixLength + 15]);
+      await component.getNextUpdatePromise();
+      expect(component.renderOriginLeft).toBeGreaterThan(0);
+      const windowLine = component.renderedScreenLineForRow(0);
+      expect(windowLine.startScreenColumn).toBeGreaterThan(0);
+      expect(windowLine.lineText.includes("\u202eabcdef\u202c")).toBe(true);
+
+      const screen = editor.screenPositionForBufferPosition([0, prefixLength + 4]);
+      const pixel = component.pixelPositionForScreenPosition(screen);
+      const next = component.pixelPositionForScreenPosition(screen.translate([0, 1]));
+      expect(next.left).toBeLessThan(pixel.left);
+      expect(
+        component.screenPositionForPixelPosition({
+          top: pixel.top + component.getLineHeight() / 2,
+          left: pixel.left + (next.left - pixel.left) / 4,
+        }),
+      ).toEqual(screen);
     });
   });
 
@@ -10674,6 +10762,52 @@ describe("TextEditorComponent", () => {
   });
 
   describe("RTL text handling", () => {
+    it("places the pointer caret and drag selection on their nearest visual columns", async () => {
+      const { component, element, editor } = buildComponent({
+        text: "\u05e9\u05dc\u05d5\u05dd abcdef\noffset \u202eabcdef\u202c tail",
+      });
+
+      function dispatchMouse(target, type, row, clientX) {
+        const clientY = clientTopForLine(component, row) + component.getLineHeight() / 2;
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, detail: 1, clientX, clientY }));
+      }
+
+      // Blink's own hit test can choose an affinity Lumine does not draw at
+      // the visual left edge of an initial Hebrew run.
+      const firstGlyph = clientRectAroundCharacter(component, 0, 3);
+      const clientX = firstGlyph.left + firstGlyph.width / 6;
+      const caretLefts = Array.from({ length: editor.lineLengthForScreenRow(0) + 1 }, (_, column) =>
+        clientLeftForCharacter(component, 0, column),
+      );
+      try {
+        dispatchMouse(lineNodeForScreenRow(component, 0), "mousedown", 0, clientX);
+        component.updateSync();
+        const caretLeft = element.querySelector(".cursor").getBoundingClientRect().left;
+        const nearest = Math.min(...caretLefts.map((left) => Math.abs(left - clientX)));
+        expect(Math.abs(caretLeft - clientX)).toBeLessThanOrEqual(
+          nearest + 1 / window.devicePixelRatio,
+        );
+      } finally {
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      }
+
+      try {
+        const line = lineNodeForScreenRow(component, 1);
+        dispatchMouse(line, "mousedown", 1, clientLeftForCharacter(component, 1, 10));
+        expect(editor.getCursorScreenPosition()).toEqual([1, 10]);
+
+        dispatchMouse(window, "mousemove", 1, clientLeftForCharacter(component, 1, 13));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        expect(editor.getSelectedBufferRange()).toEqual([
+          [1, 10],
+          [1, 13],
+        ]);
+        expect(editor.getSelectedText()).toBe("cde");
+      } finally {
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      }
+    });
+
     it("renders multiple decorations for a contiguous selection if line contains bidirectional text", async () => {
       const { component, element, editor } = buildComponent({ text: SAMPLE_WITH_RTL_TEXT });
       editor.setSoftWrapped(true);
@@ -10904,6 +11038,7 @@ function buildEditor(params = {}) {
     "softWrapped",
     "softWrapMinColumn",
     "softWrapMaxColumn",
+    "unwrappedLineLengthLimit",
     "wheelScrollMultiplier",
     "smoothScrolling",
     "wheelScrollDuration",

@@ -6,7 +6,7 @@ const PendingScrollAnchor = require("./pending-scroll-anchor");
 const ScrollAnimator = require("./scroll-animator");
 const { originForOffset, physicalExtent } = require("./scroll-coordinate-space");
 const { idleDisposals } = require("./idle-disposal-queue");
-const { isPairedCharacter, hasRtlText } = require("./text-utils");
+const { mayReorderText } = require("./text-utils");
 const NodePool = require("./node-pool");
 const EditorScrollbarComponent = require("./editor-scrollbar-component");
 const { ScrollbarActivity, scrollbarSize, scrollbarPresentation } = require("./overlay-scrollbar");
@@ -27,13 +27,16 @@ const {
 const {
   boundingClientRectForTextNodes,
   clientRectForRange,
-  clientRectsForTextNode,
   clientRectsForTextNodes,
+  closestCaretColumnForTextNodes,
   columnForTextNodeAndOffset,
+  columnForUnidirectionalTextNodes,
   rectRelativeToOrigin,
 } = require("./text-editor-dom-measurement");
 
 let TextEditorElement;
+
+const bidirectionalScreenLines = new WeakMap();
 
 const DEFAULT_ROWS_PER_TILE = 6;
 const NORMAL_WIDTH_CHARACTER = "x";
@@ -4856,319 +4859,91 @@ module.exports = class TextEditorComponent {
       this.measureContentDuringUpdateSync(autoscroll);
       screenLine = this.renderedScreenLineForRow(row);
     }
-    let rowLength = model.lineLengthForScreenRow(row);
-    const startColumn = screenLine.startScreenColumn || 0;
+    const rowLength = model.lineLengthForScreenRow(row);
+    if (!rowLength) return Point(row, 0);
 
-    let { textNodes } = this.lineComponentsByScreenLineId.get(screenLine.id);
-
-    let linesClientRect = this.refs.lineTiles.getBoundingClientRect();
-    let targetClientLeft = linesClientRect.left + Math.max(0, left) - (this.renderOriginLeft || 0);
-    let targetClientTop = linesClientRect.top + Math.max(0, top) - this.renderOriginTop;
-
-    // STRATEGY 1:
-    //
-    // If the user actually clicked on a place where we can put a cursor, we
-    // can look up the DOM `Range` using Chromium’s nonstandard
-    // `caretRangeFromPoint` API.
-    //
-    // This should work wherever the point in question is rendered and visible
-    // within the viewport — e.g., anywhere the user clicks.
-    let inherentRange = this.document.caretRangeFromPoint(targetClientLeft, targetClientTop);
-
-    if (inherentRange && textNodes.includes(inherentRange.startContainer)) {
-      // The range identified a text node on this line. Now we can convert the
-      // range start offset to a screen column by adding the lengths of all the
-      // previous nodes.
-      let column = columnForTextNodeAndOffset(
-        inherentRange.startContainer,
-        inherentRange.startOffset,
-        textNodes,
+    const estimatedPosition = () =>
+      Point(
+        row,
+        model.displayLayer.screenColumnForPixelColumn(
+          row,
+          left / (this.getBaseCharacterWidth() || 1),
+        ),
       );
+    const lineComponent = screenLine && this.lineComponentsByScreenLineId.get(screenLine.id);
+    const textNodes = lineComponent?.textNodes;
+    // The row may have been retired during a synchronous measurement update.
+    if (!textNodes?.length) {
+      return model.displayLayer.requiresScreenLineWindow(row) ? estimatedPosition() : Point(row, 0);
+    }
 
-      // As a final sanity check, grab this range's bounding DOMRect and ensure
-      // it actually contains the point in question.
-      //
-      // TODO: `caretRangeFromPoint` is incredibly convenient, but this sanity
-      // check is required in order to work around a strange behavior that
-      // produced a test suite failure. If any further quirks emerge, it might
-      // eventually be worth it to skip `caretRangeFromPoint` and go straight
-      // to the fallback approach.
-      let { top, bottom } = inherentRange.getBoundingClientRect();
-      if (targetClientTop >= top && targetClientTop <= bottom) {
-        return Point(row, startColumn + column);
+    const startColumn = screenLine.startScreenColumn || 0;
+    const endColumn = Math.min(rowLength, startColumn + screenLine.lineText.length);
+    const linesClientRect = this.refs.lineTiles.getBoundingClientRect();
+    const targetClientLeft =
+      linesClientRect.left + Math.max(0, left) - (this.renderOriginLeft || 0);
+    let mayBeBidirectional = bidirectionalScreenLines.get(screenLine);
+    if (mayBeBidirectional === undefined) {
+      mayBeBidirectional = mayReorderText(screenLine.lineText);
+      bidirectionalScreenLines.set(screenLine, mayBeBidirectional);
+    }
+
+    if (!mayBeBidirectional) {
+      // The native hit test is the fast path for visible, unidirectional text.
+      const targetClientTop = linesClientRect.top + Math.max(0, top) - this.renderOriginTop;
+      const range = this.document.caretRangeFromPoint(targetClientLeft, targetClientTop);
+      if (range && textNodes.includes(range.startContainer)) {
+        const { top, bottom } = range.getBoundingClientRect();
+        if (targetClientTop >= top && targetClientTop <= bottom) {
+          const column = columnForTextNodeAndOffset(
+            range.startContainer,
+            range.startOffset,
+            textNodes,
+          );
+          return Point(row, Math.min(endColumn, startColumn + column));
+        }
       }
     }
 
-    // SECOND STRATEGY:
-    //
-    // We need this if the point on screen isn't visible. This can happen if a
-    // package calls `screenPositionForPixelPosition` programmatically for a
-    // point that is not currently in view.
-    //
-    // A multi-stage drill-down:
-    //
-    // * First we find the single text node that contains the position we want.
-    // * Next, if necessary, we divide the line further into fragments so that
-    //   each fragment is highly likely to have exactly one `DOMRect`; this
-    //   tells us that we can assume a single direction of text across that
-    //   fragment.
-    // * Do a binary search within that fragment until we drill down to the
-    //   exact character.
-    //
-    // Find the text node that contains the position we want.
-    {
-      let boundingClientRect = boundingClientRectForTextNodes(textNodes);
-      // Weed out cases where the pixel position is outside the left and right
-      // bounds of the text nodes’ bounding box. These should be clamped, in
-      // effect, to the beginning and end of the line.
-      if (targetClientLeft < boundingClientRect.left) {
-        return Point(
-          row,
-          screenLine.startScreenColumn == null
-            ? 0
-            : Math.max(
-                0,
-                Math.min(
-                  rowLength,
-                  Math.round(
-                    model.displayLayer.screenColumnForPixelColumn(
-                      row,
-                      left / this.getBaseCharacterWidth(),
-                    ),
-                  ),
-                ),
-              ),
-        );
-      }
-      if (targetClientLeft > boundingClientRect.right) {
-        return Point(
-          row,
-          screenLine.startScreenColumn == null
-            ? rowLength
-            : Math.max(
-                0,
-                Math.min(
-                  rowLength,
-                  Math.round(
-                    model.displayLayer.screenColumnForPixelColumn(
-                      row,
-                      left / this.getBaseCharacterWidth(),
-                    ),
-                  ),
-                ),
-              ),
-        );
-      }
-
-      // Inline decorations can occupy space without owning text (inlay hints,
-      // padding, pseudo-elements). The union's bounding box includes those
-      // gaps, whereas the individual text rects do not. Use the nearest real
-      // text edge there; adjacent source fragments share the same column.
-      // This also handles fractional gaps without inventing a glyph width.
-      let containingTextNode;
-      let nearestLeft = targetClientLeft;
-      let distance = Infinity;
-      for (const node of textNodes) {
-        if (!node.length) continue;
-        for (const rect of clientRectsForTextNode(node)) {
-          const edge = Math.max(rect.left, Math.min(rect.right, targetClientLeft));
-          const delta = Math.abs(edge - targetClientLeft);
-          if (delta < distance) {
-            containingTextNode = node;
-            nearestLeft = edge;
-            distance = delta;
-          }
-        }
-        if (distance === 0) break;
-      }
-      // A package may hide all of a line's text. There is no rendered caret
-      // to measure in that case, so use its first available source boundary.
-      if (!containingTextNode) return Point(row, startColumn);
-      targetClientLeft = nearestLeft;
-
-      let containingTextNodeIndex = textNodes.indexOf(containingTextNode);
-      let characterIndex;
-
-      // The space we will search will be either a full text node or some
-      // subset of it. We will ensure that this range of the text node has
-      // exactly one text direction.
-      let containingTextNodeBounds;
-      let containingText;
-
-      if (clientRectsForTextNode(containingTextNode).length === 1) {
-        // The whole text node is a single-directional fragment. Great!
-        containingText = containingTextNode.textContent;
-        containingTextNodeBounds = [0, containingText.length - 1];
-      } else {
-        // There are multiple `DOMRect`s used to draw this text range. Since
-        // this is a single screen line, it won't be because of text wrapping;
-        // hence it's almost certainly because we're drawing text in two
-        // different directions.
-        //
-        // Let's divide this text node up along the likely boundaries of RTL
-        // text divisions.
-        let { textContent } = containingTextNode;
-
-        // Detect unbroken strings of RTL text. These will help us divide the
-        // string into fragments, each of which will be considered
-        // individually. We use a pattern designed to detect Arabic, Hebrew,
-        // and Persian characters in their standard unicode ranges.
-
-        // This pattern describes any number of RTL characters separated only
-        // by strings.
-        let textMatches = Array.from(
-          textContent.matchAll(
-            /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]+(?:\s+[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]+)*/g,
-          ),
-        );
-
-        // These matches identify the RTL sections. Using them, we'll divide
-        // the entire line up into fragments, each of which is unidrectional.
-        let fragments = [];
-        let lastMatchIndex = textMatches.length - 1;
-
-        for (let [i, match] of Array.from(textMatches).entries()) {
-          let { index } = match;
-          let matchLength = match[0].length;
-          if (fragments.length === 0 && index > 0) {
-            // The first match doesn't start the line, so add a fragment to
-            // represent everything until the first match.
-            fragments.push([0, index]);
-          }
-          let lastFragmentEnd = fragments.length > 0 ? fragments[fragments.length - 1][1] : 0;
-          if (lastFragmentEnd < index) {
-            // A gap exists between the last fragment we added and this match,
-            // so add another fragment to represent the gap.
-            fragments.push([lastFragmentEnd, index]);
-          }
-          // Add a fragment for this match.
-          fragments.push([index, index + matchLength]);
-
-          if (i === lastMatchIndex && index + matchLength < textContent.length - 1) {
-            // This is the last match, but there's text on the line after this
-            // match, so we'll add one final fragment to represent that text.
-            fragments.push([index + matchLength, textContent.length - 1]);
-          }
-        }
-
-        for (let [index, endIndex] of fragments) {
-          let fragmentText = textContent.substring(index, endIndex);
-          let rects = Array.from(clientRectsForTextNode(containingTextNode, index, endIndex));
-          if (rects.some((r) => targetClientLeft >= r.left && targetClientLeft <= r.right)) {
-            containingTextNodeBounds = [index, endIndex];
-            containingText = fragmentText;
-            break;
-          }
-        }
-
-        if (!containingTextNodeBounds) {
-          // The browser's bidi runs don't have to line up with the RTL ranges
-          // the pattern above can detect (bidi controls, misdecoded binary
-          // bytes), so the point can fall in none of the fragments. Fall back
-          // to the whole node and let the word split below narrow it down.
-          containingText = textContent;
-          containingTextNodeBounds = [0, textContent.length - 1];
-        }
-
-        let clientRects = clientRectsForTextNode(
-          containingTextNode,
-          containingTextNodeBounds[0],
-          containingTextNodeBounds[1],
-        );
-        if (clientRects.length > 1) {
-          // We've still got a bidirectional fragment somehow. Split the whole
-          // thing into individual words. This is a more aggressive way to
-          // ensure unidirectionality within a text.
-          let words = containingText.split(/\b/);
-          let textNodeStart = containingTextNodeBounds[0];
-          let wordStart = 0;
-          let found = false;
-          let targetClientRects;
-          for (let word of words) {
-            let boundaries = [textNodeStart + wordStart, textNodeStart + wordStart + word.length];
-            let clientRects = Array.from(
-              clientRectsForTextNode(containingTextNode, boundaries[0], boundaries[1]),
-            );
-            if (
-              clientRects.some((r) => targetClientLeft >= r.left && targetClientLeft <= r.right)
-            ) {
-              found = true;
-              targetClientRects = clientRects;
-              containingTextNodeBounds = boundaries;
-              // `boundaries` indexes the text node; `containingText` is the
-              // fragment, which starts at `textNodeStart`.
-              containingText = containingText.substring(wordStart, wordStart + word.length);
-              break;
-            }
-            wordStart += word.length;
-          }
-          // At this point, if we can't find one — or if we can't isolate it to
-          // a single contiguous `DOMRect` — then we should give up.
-          if (!found || targetClientRects.length > 1) {
-            console.error(
-              `Error: could not find a valid cursor position for coordinates: (${left}, ${top}) within the editor.`,
-            );
-            // Declare defeat and fall back to the 0th column.
-            return Point(row, 0);
-          }
-        }
-      }
-
-      if (!containingTextNodeBounds) {
-        console.error(
-          `Error: could not find a valid cursor position for coordinates: (${left}, ${top}) within the editor.`,
-        );
-        // Declare defeat and fall back to the 0th column.
-        return Point(row, 0);
-      }
-
-      let mode = hasRtlText(containingText) ? "rtl" : "ltr";
-
-      characterIndex = -1;
-      {
-        let low = containingTextNodeBounds[0];
-        let high = containingTextNodeBounds[1];
-        while (low <= high) {
-          let charIndex = low + ((high - low) >> 1);
-          const nextCharIndex = isPairedCharacter(containingTextNode.textContent, charIndex)
-            ? charIndex + 2
-            : charIndex + 1;
-
-          const rangeRect = clientRectForRange(containingTextNode, charIndex, nextCharIndex);
-
-          if (
-            (mode === "ltr" && targetClientLeft < rangeRect.left) ||
-            (mode === "rtl" && targetClientLeft > rangeRect.right)
-          ) {
-            high = charIndex - 1;
-            characterIndex = Math.max(0, charIndex - 1);
-          } else if (
-            (mode === "ltr" && targetClientLeft > rangeRect.right) ||
-            (mode === "rtl" && targetClientLeft < rangeRect.left)
-          ) {
-            low = nextCharIndex;
-            characterIndex = Math.min(containingTextNode.textContent.length, nextCharIndex);
-          } else {
-            let mid = (rangeRect.left + rangeRect.right) / 2;
-            if (
-              (mode === "ltr" && targetClientLeft <= mid) ||
-              (mode === "rtl" && targetClientLeft >= mid)
-            ) {
-              characterIndex = charIndex;
-            } else {
-              characterIndex = nextCharIndex;
-            }
-            break;
-          }
-        }
-        let textNodeStartColumn = 0;
-        for (let i = 0; i < containingTextNodeIndex; i++) {
-          textNodeStartColumn += textNodes[i].length;
-        }
-        const column = textNodeStartColumn + characterIndex;
-        return Point(row, startColumn + column);
-      }
+    const bounds = boundingClientRectForTextNodes(textNodes);
+    const beforeText = targetClientLeft < bounds.left;
+    const afterText = targetClientLeft > bounds.right;
+    // A windowed row only contains a slice of the text. Keep the display
+    // layer's estimate for points toward parts of the row absent from the DOM.
+    if ((beforeText && startColumn > 0) || (afterText && endColumn < rowLength)) {
+      return estimatedPosition();
     }
+
+    if (mayBeBidirectional) {
+      const renderOrigin = this.renderOriginLeft || 0;
+      const lineClientLeft = lineComponent.element.getBoundingClientRect().left;
+      const devicePixelRatio = this.window.devicePixelRatio;
+      const snap = (clientLeft) =>
+        lineClientLeft +
+        roundToPhysicalPixelBoundary(clientLeft - lineClientLeft + renderOrigin, devicePixelRatio) -
+        renderOrigin;
+      // Exclude synthetic tab cells and offsets the display layer clips out
+      // of paired characters. Only test candidates that could win.
+      const canUse = (column) => {
+        column += startColumn;
+        const clipped = model.clipScreenPosition([row, column]);
+        return clipped.row === row && clipped.column === column;
+      };
+      const column = closestCaretColumnForTextNodes(
+        textNodes,
+        targetClientLeft,
+        endColumn - startColumn,
+        lineComponent.cursorAnchors,
+        snap,
+        canUse,
+      );
+      return Point(row, startColumn + (column ?? 0));
+    }
+
+    if (beforeText) return Point(row, 0);
+    if (afterText) return Point(row, rowLength);
+    const column = columnForUnidirectionalTextNodes(textNodes, targetClientLeft);
+    return Point(row, Math.min(endColumn, startColumn + column));
   }
 
   // Called by the model just before the display layer resets its screen-row

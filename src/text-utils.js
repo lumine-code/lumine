@@ -57,9 +57,12 @@ const isPairedCharacter = (string, index = 0) => {
   );
 };
 
-const RE_RTL_TEXT = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
+// Bidi_Control and a superset of the R/AL blocks in Unicode DerivedBidiClass.
+// Only used to select a hit-testing strategy; the browser resolves the runs.
+const RE_BIDI_TEXT =
+  /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
-const hasRtlText = (text) => RE_RTL_TEXT.test(text);
+const mayReorderText = (text) => RE_BIDI_TEXT.test(text);
 
 const IsJapaneseKanaCharacter = (charCode) => charCode >= 0x3000 && charCode <= 0x30ff;
 
@@ -132,7 +135,7 @@ const hasPairedCharacter = (string) => {
 module.exports = {
   isPairedCharacter,
   hasPairedCharacter,
-  hasRtlText,
+  mayReorderText,
   isDoubleWidthCharacter,
   isHalfWidthCharacter,
   isKoreanCharacter,
