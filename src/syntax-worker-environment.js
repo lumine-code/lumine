@@ -25,6 +25,17 @@ class SyntaxWorkerConfig extends Config {
     return super.getSchema(keyPath);
   }
 
+  // A scoped setting at any key can introduce or remove a source or selector.
+  getSources() {
+    this.#dependencyKeys?.add(null);
+    return super.getSources();
+  }
+
+  getScopeSelectors() {
+    this.#dependencyKeys?.add(null);
+    return super.getScopeSelectors();
+  }
+
   onDidChangeConfiguration(callback) {
     this.#dependencyKeys?.add(null);
     return super.onDidChangeConfiguration(callback);

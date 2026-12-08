@@ -38,6 +38,11 @@ describe("Configuration changes with worker syntax", () => {
 
   const token = (editor) => editor.getBuffer().getSyntaxSnapshotToken();
   const sessionId = (editor) => editor.getBuffer().getLanguageMode().session.id;
+  const jsonTemplate = 'const data = `{"value": 1}`;\n';
+  async function hasJsonInjection(editor) {
+    const [scope] = await editor.getScopeDescriptorsForBufferPositions([[0, 17]]);
+    return scope.getScopesArray().includes("source.json");
+  }
   const configurePayloads = (request) =>
     request.calls
       .allArgs()
@@ -134,33 +139,66 @@ describe("Configuration changes with worker syntax", () => {
         const { config, grammars } = lumine;
         const [javascript, json] = editors;
         const setting = "editor.showInvisibles";
-        const hasInjection = async () => {
-          const [scope] = await javascript.getScopeDescriptorsForBufferPositions([[0, 17]]);
-          return scope.getScopesArray().includes("source.json");
-        };
-        javascript.setText('const data = `{"value": 1}`;\n');
+        javascript.setText(jsonTemplate);
         config.set(setting, true);
 
         const registration = grammars.registerSyntaxModule(injection, { method });
         try {
           await service.ensureEnvironment();
-          expect(await hasInjection()).toBeTrue();
+          expect(await hasJsonInjection(javascript)).toBeTrue();
           expect(await json.whenGrammarSettled()).toBeTrue();
           const before = token(json);
 
           config.set(setting, false);
           await service.ensureEnvironment();
-          expect(await hasInjection()).toBeFalse();
+          expect(await hasJsonInjection(javascript)).toBeFalse();
           if (invalidatesOnlyJavaScript) expect(token(json)).toBe(before);
 
           config.set(setting, true);
           await service.ensureEnvironment();
-          expect(await hasInjection()).toBeTrue();
+          expect(await hasJsonInjection(javascript)).toBeTrue();
         } finally {
           registration.dispose();
           await service.ensureEnvironment();
         }
-        expect(await hasInjection()).toBeFalse();
+        expect(await hasJsonInjection(javascript)).toBeFalse();
+      },
+      timeout,
+    );
+  }
+
+  const scopeSelector = ".source.syntax-inventory-test";
+  const source = "syntax-inventory-test";
+  for (const [method, reader, target] of [
+    ["registerSourceInjection", "an injection callback reads its configuration sources", source],
+    ["registerSelectorInjection", "the module factory reads its scope selectors", scopeSelector],
+  ]) {
+    it(
+      `refreshes a live injection when ${reader}`,
+      async () => {
+        const { config, grammars } = lumine;
+        const [javascript] = editors;
+        const setting = "editor.showInvisibles";
+        const options = { scopeSelector, source };
+        javascript.setText(jsonTemplate);
+
+        const registration = grammars.registerSyntaxModule(injection, { method, args: [target] });
+        try {
+          await service.ensureEnvironment();
+          expect(await hasJsonInjection(javascript)).toBeFalse();
+
+          config.set(setting, true, options);
+          await service.ensureEnvironment();
+          expect(await hasJsonInjection(javascript)).toBeTrue();
+
+          config.unset(setting, options);
+          await service.ensureEnvironment();
+          expect(await hasJsonInjection(javascript)).toBeFalse();
+        } finally {
+          config.unset(setting, options);
+          registration.dispose();
+          await service.ensureEnvironment();
+        }
       },
       timeout,
     );
