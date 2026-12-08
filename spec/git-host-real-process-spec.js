@@ -115,20 +115,22 @@ const timer = setInterval(() => {
 }
 
 describe("git-host real process", () => {
+  let host;
+
   beforeEach(() => {
-    GitHost.reset();
-    GitHost.setForkModeForTesting(true);
-    GitHost.setChildFactoryForTesting(null);
+    host = new GitHost({ fork: ChildProcess.fork });
   });
 
-  afterEach(() => {
-    GitHost.reset();
-    GitHost.setForkModeForTesting(null);
+  afterEach(async () => {
+    const child = host.child;
+    host.terminate();
+    if (child && child.exitCode == null && child.signalCode == null) {
+      await new Promise((resolve) => child.once("exit", resolve));
+    }
   });
 
   it("boots the worker and transports CLI results, buffers, and errors", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
 
     const execution = await host.request("exec", {
       workingDirectory: descriptor.workingDirectory,
@@ -194,17 +196,17 @@ describe("git-host real process", () => {
   });
 
   it("rejects malformed request stream manifests and sequences in the worker", async () => {
-    const transport = GitHost.instance();
     const child = ChildProcess.fork(
       require.resolve("../src/git-host-bootstrap"),
       ["--no-deprecation"],
       {
-        env: transport.childEnv(),
+        env: host.childEnv(),
         silent: true,
         windowsHide: true,
         serialization: "advanced",
       },
     );
+    const exited = new Promise((resolve) => child.once("exit", resolve));
     try {
       await waitForChildMessage(child, ({ event }) => event === "git:ready");
 
@@ -262,13 +264,13 @@ describe("git-host real process", () => {
     } finally {
       if (child.connected) child.disconnect();
       child.kill();
+      await exited;
     }
   });
 
   it("identifies a repository working directory that moved after discovery", async () => {
     const descriptor = await copyRepository();
     const movedDirectory = `${descriptor.workingDirectory}-moved`;
-    const host = GitHost.instance();
     let error;
 
     fs.renameSync(descriptor.workingDirectory, movedDirectory);
@@ -299,8 +301,6 @@ describe("git-host real process", () => {
     const descriptor = await hostDescriptorForPath(workingDirectory);
     fs.removeSync(descriptor.gitDirectory);
     fs.writeFileSync(path.join(workingDirectory, "now-owned-by-parent.txt"), "parent data\n");
-    const host = GitHost.instance();
-
     await expectAsync(
       host.request("snapshot", {
         descriptor,
@@ -318,21 +318,6 @@ describe("git-host real process", () => {
 
   it("streams a large real status snapshot and preserves the public result", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
-    const messages = [];
-    let interceptMessage = null;
-    const handleMessage = host.handleMessage.bind(host);
-    host.handleMessage = (message, child) => {
-      if (message?.event?.startsWith("git:reply")) {
-        messages.push({
-          event: message.event,
-          itemCount: message.items?.length ?? 0,
-          itemBytes: message.items ? v8.serialize(message.items).byteLength : 0,
-        });
-      }
-      interceptMessage?.(message);
-      return handleMessage(message, child);
-    };
 
     const hashResult = await host.request("exec", {
       workingDirectory: descriptor.workingDirectory,
@@ -352,20 +337,69 @@ describe("git-host real process", () => {
       raw: false,
     });
 
+    const trace = [];
+    const generationsById = new Map();
+    const controller = new AbortController();
+    const child = host.child;
+    const send = child.send;
+    const handleMessage = host.handleMessage;
+    child.send = function (message, ...args) {
+      const generation = message?.payload?.request?.generations?.status;
+      if (
+        message?.event === "git:request" &&
+        message.op === "snapshot" &&
+        message.payload?.descriptor?.gitDirectory === descriptor.gitDirectory &&
+        message.payload.descriptor.workingDirectory === descriptor.workingDirectory &&
+        generation != null
+      ) {
+        generationsById.set(message.id, generation);
+      }
+      if (message?.event === "git:chunk-ack" && generationsById.has(message.id)) {
+        trace.push({
+          event: message.event,
+          generation: generationsById.get(message.id),
+          sequence: message.sequence,
+        });
+      }
+      return send.call(this, message, ...args);
+    };
+    host.handleMessage = function (message, sourceChild) {
+      if (message?.event?.startsWith("git:reply") && generationsById.has(message.id)) {
+        const generation = generationsById.get(message.id);
+        trace.push({
+          event: message.event,
+          generation,
+          sequence: message.sequence,
+          itemCount: message.items?.length ?? 0,
+          itemBytes: message.items ? v8.serialize(message.items).byteLength : 0,
+        });
+        if (generation === 3 && message.event === "git:reply-chunk") controller.abort();
+      }
+      return handleMessage.call(this, message, sourceChild);
+    };
+    const repliesFor = (generation) =>
+      trace.filter(
+        (entry) => entry.generation === generation && entry.event.startsWith("git:reply"),
+      );
+
     const result = await host.request("snapshot", {
       descriptor,
       request: { status: true, refs: false, generations: { status: 1 } },
       options: {},
     });
+    expect(result.status.value.generation).toBe(1);
     expect(result.status.value.files.filter(({ path: filePath }) => filePath.startsWith("bulk/")))
       .withContext("all streamed status records reach the public result")
       .toHaveSize(1200);
 
-    const streamMessages = messages.filter(({ event }) => event !== "git:reply");
-    expect(streamMessages.map(({ event }) => event)).toContain("git:reply-start");
-    expect(streamMessages.map(({ event }) => event)).toContain("git:reply-end");
+    const streamMessages = repliesFor(1);
     const chunks = streamMessages.filter(({ event }) => event === "git:reply-chunk");
     expect(chunks.length).toBeGreaterThan(1);
+    expect(streamMessages.map(({ event }) => event)).toEqual([
+      "git:reply-start",
+      ...chunks.map(({ event }) => event),
+      "git:reply-end",
+    ]);
     for (const chunk of chunks) {
       expect(chunk.itemCount).toBeLessThanOrEqual(GIT_HOST_STREAM_MAX_RECORDS);
       if (chunk.itemCount > 1) {
@@ -373,42 +407,22 @@ describe("git-host real process", () => {
       }
     }
 
-    messages.length = 0;
-    const unchanged = await host.request("snapshot", {
-      descriptor,
-      request: {
-        status: true,
-        refs: false,
-        generations: { status: 2 },
-        knownFingerprints: { status: result.status.fingerprint },
-      },
-      options: {},
-    });
+    const [discovery, unchanged] = await Promise.all([
+      host.request("discoverRepository", { startPath: descriptor.workingDirectory }),
+      host.request("snapshot", {
+        descriptor,
+        request: {
+          status: true,
+          refs: false,
+          generations: { status: 2 },
+          knownFingerprints: { status: result.status.fingerprint },
+        },
+        options: {},
+      }),
+    ]);
+    expect(discovery.status).toBe("present");
     expect(unchanged.status.unchanged).toBe(true);
-    expect(messages.map(({ event }) => event)).toEqual(["git:reply"]);
-
-    const trace = [];
-    const requestIds = [];
-    const send = host.child.send.bind(host.child);
-    host.child.send = (message, ...args) => {
-      if (message?.event === "git:request" && message.op === "snapshot") {
-        requestIds.push(message.id);
-      }
-      if (message?.event === "git:chunk-ack") {
-        trace.push({ event: message.event, id: message.id });
-      }
-      return send(message, ...args);
-    };
-    const controller = new AbortController();
-    let cancelled = false;
-    interceptMessage = (message) => {
-      if (message?.event !== "git:reply-chunk") return;
-      trace.push({ event: message.event, id: message.id });
-      if (!cancelled && message.id === requestIds[0]) {
-        cancelled = true;
-        controller.abort();
-      }
-    };
+    expect(repliesFor(2).map(({ event }) => event)).toEqual(["git:reply"]);
 
     const cancelledSnapshot = host.request(
       "snapshot",
@@ -420,22 +434,24 @@ describe("git-host real process", () => {
       { signal: controller.signal },
     );
     await expectAsync(cancelledSnapshot).toBeRejectedWithError(Error, /aborted/);
-    const followingSnapshot = host.request("snapshot", {
+    const followingSnapshot = await host.request("snapshot", {
       descriptor,
       request: { status: true, refs: false, generations: { status: 4 } },
       options: {},
     });
-    expect((await followingSnapshot).status.value.files.length).toBeGreaterThanOrEqual(1200);
+    expect(followingSnapshot.status.value.generation).toBe(4);
+    expect(followingSnapshot.status.value.files.length).toBeGreaterThanOrEqual(1200);
 
     const firstChunk = trace.findIndex(
-      ({ event, id: traceId }) => event === "git:reply-chunk" && traceId === requestIds[0],
+      ({ event, generation }) => event === "git:reply-chunk" && generation === 3,
     );
+    const discardedSequence = trace[firstChunk]?.sequence;
     const discardAck = trace.findIndex(
-      ({ event, id: traceId }) => event === "git:chunk-ack" && traceId === requestIds[0],
+      ({ event, generation, sequence }) =>
+        event === "git:chunk-ack" && generation === 3 && sequence === discardedSequence,
     );
     const nextChunk = trace.findIndex(
-      ({ event, id: traceId }, index) =>
-        index > firstChunk && event === "git:reply-chunk" && traceId !== requestIds[0],
+      ({ event, generation }) => event === "git:reply-chunk" && generation === 4,
     );
     expect(firstChunk).toBeGreaterThanOrEqual(0);
     expect(discardAck).toBeGreaterThan(firstChunk);
@@ -444,7 +460,6 @@ describe("git-host real process", () => {
 
   it("streams large blob buffers and decoded strings through the real worker", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
     const content = Buffer.alloc(GIT_HOST_STREAM_MAX_BYTES * 3 + 137, 0x78);
     const hashResult = await host.request("exec", {
       workingDirectory: descriptor.workingDirectory,
@@ -487,7 +502,6 @@ describe("git-host real process", () => {
 
   it("rejects a partial real read on worker crash and recovers with a fresh worker", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
     const content = Buffer.alloc(GIT_HOST_STREAM_MAX_BYTES * 4 + 137, 0x63);
     const { stdout } = await host.request("execRepository", {
       descriptor,
@@ -526,7 +540,6 @@ describe("git-host real process", () => {
 
   it("cancels a partial real read without blocking a second large reply", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
     const content = Buffer.alloc(GIT_HOST_STREAM_MAX_BYTES * 4 + 137, 0x61);
     const { stdout } = await host.request("execRepository", {
       descriptor,
@@ -565,12 +578,11 @@ describe("git-host real process", () => {
   it("cancels a real Git child before a disconnected worker exits", async () => {
     const descriptor = await copyRepository();
     const hook = installHeldCommitHook(descriptor);
-    const transport = new GitHost();
     const child = ChildProcess.fork(
       require.resolve("../src/git-host-bootstrap"),
       ["--no-deprecation"],
       {
-        env: transport.childEnv(),
+        env: host.childEnv(),
         silent: true,
         windowsHide: true,
         serialization: "advanced",
@@ -602,7 +614,6 @@ describe("git-host real process", () => {
   it("does not overlap a successor mutation with surviving work from a cancelled commit", async () => {
     const descriptor = await copyRepository();
     const hook = installHeldCommitHook(descriptor);
-    const host = GitHost.instance();
     const controller = new AbortController();
     const first = host
       .request(
@@ -642,7 +653,6 @@ describe("git-host real process", () => {
 
   it("reads through an index lock, reports a blocked write and recovers after removal", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
     const lockPath = path.join(descriptor.gitDirectory, "index.lock");
     const lockContents = "external Git operation owns this lock\n";
     fs.writeFileSync(path.join(descriptor.workingDirectory, "a.txt"), "changed\n");
@@ -684,49 +694,64 @@ describe("git-host real process", () => {
 
   it("streams 32 MiB command stdin out of the renderer in bounded messages", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
     await host.ensureStarted();
+    const args = ["hash-object", "-w", "--stdin"];
     const content = Buffer.alloc(32 * 1024 * 1024 + 137, 0x5a);
     const expectedOid = crypto
       .createHash("sha1")
       .update(`blob ${content.length}\0`)
       .update(content)
       .digest("hex");
-    const messages = [];
-    const send = host.child.send.bind(host.child);
-    host.child.send = (message, ...args) => {
-      if (message?.event?.startsWith("git:request")) messages.push(message);
-      return send(message, ...args);
-    };
-
-    const result = await host.request("execRepository", {
-      descriptor,
-      args: ["hash-object", "-w", "--stdin"],
-      options: { stdin: content },
-    });
+    const send = spyOn(host.child, "send").and.callThrough();
+    // Discovery and a streamed command use the same worker channel.
+    const [, result] = await Promise.all([
+      host.request("discoverRepository", { startPath: descriptor.workingDirectory }),
+      host.request("execRepository", { descriptor, args, options: { stdin: content } }),
+    ]);
 
     expect(result.stdout.trim()).toBe(expectedOid);
-    expect(messages[0]).toEqual(
+    const messages = send.calls.allArgs().map(([message]) => message);
+    const commandEnvelopes = messages.filter(
+      ({ op, payload }) =>
+        op === "execRepository" &&
+        payload?.descriptor?.gitDirectory === descriptor.gitDirectory &&
+        payload?.args?.length === args.length &&
+        args.every((arg, index) => payload.args[index] === arg),
+    );
+    // Match either form of the command envelope so an inline send fails even
+    // if it received a different request ID.
+    expect(commandEnvelopes.map(({ event }) => event)).toEqual(["git:request-start"]);
+    const [start] = commandEnvelopes;
+    if (!start) return;
+    const frames = messages.filter(({ id }) => id === start.id);
+    expect(frames[0]).toBe(start);
+    expect(start).toEqual(
       jasmine.objectContaining({
-        event: "git:request-start",
-        op: "execRepository",
+        id: jasmine.any(String),
         payload: jasmine.objectContaining({
           options: jasmine.objectContaining({ stdin: null }),
         }),
+        streams: [
+          {
+            name: "execRepository.options.stdin",
+            path: ["options", "stdin"],
+            kind: "buffer",
+            length: content.length,
+          },
+        ],
       }),
     );
-    const chunks = messages.filter(({ event }) => event === "git:request-chunk");
+    const chunks = frames.slice(1, -1);
     expect(chunks.length).toBeGreaterThan(100);
-    expect(messages.at(-1).event).toBe("git:request-end");
-    expect(messages.some(({ event }) => event === "git:request")).toBe(false);
+    expect(frames.at(-1).event).toBe("git:request-end");
     for (const chunk of chunks) {
+      expect(chunk.event).toBe("git:request-chunk");
       expect(v8.serialize(chunk.items).byteLength).toBeLessThanOrEqual(GIT_HOST_STREAM_MAX_BYTES);
     }
   });
 
   it("rejects a streamed read when its descriptor changes before reply-end", async () => {
     const { descriptor, markerPath, otherGitDirectory } = await copyGitfileRepository();
-    const host = GitHost.instance();
     const content = Buffer.alloc(GIT_HOST_STREAM_MAX_BYTES * 4 + 137, 0x78);
     const sourcePath = path.join(descriptor.workingDirectory, "large.bin");
     fs.writeFileSync(sourcePath, content);
@@ -764,7 +789,6 @@ describe("git-host real process", () => {
 
   it("postvalidates a streamed execRepository read with its stable operation", async () => {
     const { descriptor, markerPath, otherGitDirectory } = await copyGitfileRepository();
-    const host = GitHost.instance();
     const content = Buffer.alloc(GIT_HOST_STREAM_MAX_BYTES * 2 + 137, 0x79);
     const hashResult = await host.request("execRepository", {
       descriptor,
@@ -799,7 +823,6 @@ describe("git-host real process", () => {
 
   it("streams a real minified diff line larger than one object chunk", async () => {
     const descriptor = await copyRepository();
-    const host = GitHost.instance();
     const lineText = `const sourceMap = "${"x".repeat(GIT_HOST_STREAM_MAX_BYTES * 2)}";`;
     fs.writeFileSync(path.join(descriptor.workingDirectory, "a.txt"), `${lineText}\n`);
 

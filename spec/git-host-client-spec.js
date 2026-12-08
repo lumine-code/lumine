@@ -30,28 +30,33 @@ describe("GitHostClient", () => {
   });
 
   it("resolves the current GitHost singleton for every request", async () => {
+    const descriptor = { gitDirectory: "repo/.git", workingDirectory: "repo" };
+    const signal = new AbortController().signal;
     const firstHost = { request: jasmine.createSpy("first request").and.resolveTo("first") };
     const secondHost = { request: jasmine.createSpy("second request").and.resolveTo("second") };
+    const resolveRealHost = GitHost.instance.bind(GitHost);
     let currentHost = firstHost;
-    spyOn(GitHost, "instance").and.callFake(() => currentHost);
+    spyOn(GitHost, "instance").and.callFake(() => {
+      const selectedHost = currentHost;
+      return {
+        request(operation, payload, options) {
+          // Other repositories can still be doing background discovery or refresh.
+          const host =
+            operation === "describe" && options?.signal === signal
+              ? selectedHost
+              : resolveRealHost();
+          return host.request(operation, payload, options);
+        },
+      };
+    });
     const client = new GitHostClient();
-    const descriptor = { gitDirectory: "repo/.git", workingDirectory: "repo" };
 
-    expect(await client.getDescription(descriptor)).toBe("first");
+    expect(await client.getDescription(descriptor, { signal })).toBe("first");
     currentHost = secondHost;
-    expect(await client.getDescription(descriptor)).toBe("second");
+    expect(await client.getDescription(descriptor, { signal })).toBe("second");
 
-    expect(GitHost.instance.calls.count()).toBe(2);
-    expect(firstHost.request).toHaveBeenCalledWith(
-      "describe",
-      { descriptor },
-      { signal: undefined },
-    );
-    expect(secondHost.request).toHaveBeenCalledWith(
-      "describe",
-      { descriptor },
-      { signal: undefined },
-    );
+    expect(firstHost.request).toHaveBeenCalledOnceWith("describe", { descriptor }, { signal });
+    expect(secondHost.request).toHaveBeenCalledOnceWith("describe", { descriptor }, { signal });
   });
 
   it("asks the worker to decode object contents", async () => {
