@@ -56,7 +56,7 @@ const USAGE = `Usage: node script/drive.js <command> [options]
 
 Commands:
   launch [paths...]      Start an isolated instance with CDP enabled, wait until ready
-  benchmark [paths...]   Measure isolated cold/warm startup runs and quit each instance
+  benchmark [paths...]   Measure window show, frame opportunity and editor readiness
   eval <expression>      Evaluate in the renderer, print the result as JSON
   eval -f <file>         Evaluate a file's contents instead
   lsp -f <manifest>      Run a real-window language-server conformance matrix
@@ -75,11 +75,12 @@ Options:
   --port <n>             CDP port (default ${DEFAULT_PORT}, or $LUMINE_DRIVE_PORT)
   --window <n>           Which window to drive when several are open (default 0)
   --home <dir>           launch: scratch LUMINE_HOME (default: launch-<port> under OS temp/lumine-drive)
-                         benchmark: fresh profile by default under OS temp/lumine-drive
-  --link <dir>           launch: symlink a package checkout into <home>/packages, repeatable
-  --fresh                launch: also pass --clear-window-state
+                         benchmark: new or empty profile (default: fresh under OS temp/lumine-drive)
+  --link <dir>           launch/benchmark: symlink a package checkout into <home>/packages, repeatable
+  --fresh                launch/benchmark: also pass --clear-window-state
   --no-dev               launch: omit --dev
-  --runs <n>             benchmark: number of launches (default 5)
+  --dev                  benchmark: run the source checkout in dev mode (default: normal mode)
+  --runs <n>             benchmark: number of launches on one profile (default 5, first is cold)
   --executable <file>    benchmark: launch a packaged Lumine executable
   --json                 benchmark: emit the full samples as JSON
   --package-threshold <n> benchmark: report every package above this duration (default 5 ms)
@@ -90,9 +91,12 @@ Options:
   --steps <n>            drag: how many moves between press and release (default 8)
   --raw                  eval: print strings unquoted
   --throttle <n>         any command: throttle the renderer while it runs (8 = eight times slower)
+
+Benchmark times use the main-process startup marker as the origin. Window show is the
+display request. The startup chrome's frame opportunity may come from its fallback timer.
 `;
 
-const BOOLEAN = new Set(["--fresh", "--no-dev", "--raw", "--json", "--help", "-h"]);
+const BOOLEAN = new Set(["--fresh", "--dev", "--no-dev", "--raw", "--json", "--help", "-h"]);
 
 function parseArgs(argv) {
   const positional = [];
@@ -284,13 +288,13 @@ async function clientFor(options, extra = {}) {
   return client;
 }
 
-async function waitForReady(client, timeout = 60000, ready = READY) {
+async function waitForReady(client, timeout = 60000, ready = READY, signal) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (await client.evaluate(ready).catch(() => false)) return;
-    await sleep(400);
+    await delay(400, undefined, { signal });
   }
-  fail("the window came up but its packages never activated");
+  throw new Error("the window came up but its packages never activated");
 }
 
 // `fs.symlinkSync` needs the "junction" type for directories on Windows —
@@ -380,6 +384,16 @@ const STARTUP_STAGES = [
     end: "window:environment:start-editor-window:end",
   },
   {
+    name: "totalToWindowShow",
+    start: "main-process:start",
+    end: "window:environment:start-editor-window:display-window",
+  },
+  {
+    name: "totalToStartupFrameOpportunity",
+    start: "main-process:start",
+    end: "window:startup-chrome:frame-opportunity",
+  },
+  {
     name: "totalToEditorReady",
     start: "main-process:start",
     end: "window:environment:start-editor-window:end",
@@ -434,23 +448,96 @@ function summarizePackages(samples, timeKey) {
     .sort((a, b) => b.median - a.median || b.max - a.max || a.name.localeCompare(b.name));
 }
 
-function waitForChildExit(child, timeout = 20000) {
-  if (child.exitCode != null) return Promise.resolve(child.exitCode);
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error(`Lumine process ${child.pid} did not exit after the benchmark run`));
-    }, timeout);
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      resolve(code);
+async function readStartupSnapshot(client, signal) {
+  await waitForReady(client, 60000, READY, signal);
+  return client.evaluate(
+    `lumine.window.whenLoaded().then(() => ({
+      windowLoadTime: lumine.window.getLoadTime(),
+      markers: lumine.window.getStartupMarkers(),
+      packages: lumine.packages.getLoadedPackages().map(pack => ({
+        name: pack.name,
+        loadTime: pack.loadTime,
+        mainModuleLoadTime: pack.mainModuleLoadTime,
+        initializeTime: pack.initializeTime,
+        activateTime: pack.activateTime,
+        settingsLoadTime: pack.settingsLoadTime,
+        grammarLoadTime: pack.grammarLoadTime
+      }))
+    }))`,
+  );
+}
+
+async function sampleStartup(executable, argv, env, logPath, port) {
+  const log = fs.openSync(logPath, "a");
+  const started = performance.now();
+  let child;
+  try {
+    child = spawn(executable, argv, { cwd: ROOT, stdio: ["ignore", log, log], env });
+  } finally {
+    fs.closeSync(log);
+  }
+
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const exited = new Promise((resolve) => {
+    child.once("error", (error) => {
+      lifetime.abort(error);
+      resolve({ error });
+    });
+    child.once("exit", (code, exitSignal) => {
+      const error = code === 0 ? null : new Error(`Lumine exited with ${exitSignal ?? code}`);
+      lifetime.abort(error ?? new Error("Lumine exited before reporting startup"));
+      resolve({ error });
     });
   });
+
+  let client;
+  let cancelWait;
+  let timeout = setTimeout(() => lifetime.abort(new Error("Lumine startup timed out")), 90000);
+  try {
+    client = await connect({ port, timeout: 90000, signal, requireLoadedPage: true });
+    // A renderer stuck in CDP evaluation may also leave a socket close pending.
+    const aborted = new Promise((_, reject) => {
+      cancelWait = addAbortListener(signal, () => reject(signal.reason));
+    });
+    const snapshot = await Promise.race([readStartupSnapshot(client, signal), aborted]);
+    signal.throwIfAborted();
+    const sample = {
+      wall: performance.now() - started,
+      windowLoadTime: snapshot.windowLoadTime,
+      ...startupDurations(snapshot.markers),
+      packages: snapshot.packages,
+    };
+
+    clearTimeout(timeout);
+    void client
+      .evaluate(
+        "setTimeout(() => lumine.commands.dispatch(lumine.views.getView(lumine.workspace), 'application:quit'), 50), 'quitting'",
+      )
+      .catch(() => {});
+    const shutdown = new Promise((_, reject) => {
+      timeout = setTimeout(
+        () => reject(new Error(`Lumine process ${child.pid} did not exit`)),
+        20000,
+      );
+    });
+    const { error } = await Promise.race([exited, shutdown]);
+    if (error) throw error;
+    return sample;
+  } catch (error) {
+    throw signal.reason ?? error;
+  } finally {
+    clearTimeout(timeout);
+    cancelWait?.[Symbol.dispose]();
+    client?.close();
+    if (child.pid && child.exitCode == null && child.signalCode == null) child.kill("SIGKILL");
+    await exited;
+  }
 }
 
 async function benchmark({ positional, options }) {
   const runs = Number(options.runs || 5);
-  if (!Number.isInteger(runs) || runs < 1 || runs > 50) {
+  if (typeof options.runs === "boolean" || !Number.isInteger(runs) || runs < 1 || runs > 50) {
     fail("--runs must be an integer from 1 through 50");
   }
   const packageThreshold = Number(options["package-threshold"] ?? 5);
@@ -463,99 +550,87 @@ async function benchmark({ positional, options }) {
   }
 
   const port = Number(options.port || DEFAULT_PORT);
+  if (typeof options.port === "boolean" || !Number.isInteger(port) || port < 1 || port > 65535) {
+    fail("--port must be a valid TCP port");
+  }
+  const devMode = Boolean(options.dev);
+  if (devMode && (options.executable || options["no-dev"])) {
+    fail("--dev requires a source benchmark without --no-dev");
+  }
   const executable = options.executable ? path.resolve(options.executable) : require("electron");
   if (!fs.existsSync(executable)) fail(`executable does not exist: ${executable}`);
-  let home = options.home;
-  if (!home) {
+  // A portable profile takes precedence over LUMINE_HOME in the app.
+  const executableDirectory = path.dirname(fs.realpathSync(executable));
+  const portableHome = path.resolve(
+    executableDirectory,
+    process.platform === "darwin" ? "../../.." : "..",
+    ".lumine",
+  );
+  if (fs.statSync(portableHome, { throwIfNoEntry: false })?.isDirectory()) {
+    fail(`portable profile would override --home (${portableHome})`);
+  }
+
+  await requireAvailablePort(port);
+  let home;
+  if (options.home) {
+    home = path.resolve(options.home);
+    if (fs.existsSync(home) && fs.readdirSync(home).length > 0) {
+      fail(`benchmark --home must be empty (${home})`);
+    }
+  } else {
     fs.mkdirSync(SCRATCH, { recursive: true });
     home = fs.mkdtempSync(path.join(SCRATCH, `benchmark-${port}-`));
   }
-  home = path.resolve(home);
   prepareIsolatedHome(home);
   const linked = [].concat(options.link || []).map((source) => linkPackage(home, source));
   const logPath = path.join(home, "benchmark.log");
   const samples = [];
+  const argv = ["--no-sandbox", "--enable-logging", `--remote-debugging-port=${port}`];
+  if (!options.executable) argv.push(ROOT);
+  if (devMode) argv.push("--dev");
+  if (options.fresh) argv.push("--clear-window-state");
+  argv.push(...positional.map((item) => path.resolve(item)));
+  const env = {
+    ...process.env,
+    LUMINE_HOME: home,
+    LUMINE_DISABLE_WINDOW_STATE_PERSISTENCE: "1",
+    LUMINE_DISABLE_URI_HANDLER_REGISTRATION: "1",
+  };
+  delete env.CI;
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.LUMINE_DEV_MODE;
+  delete env.LUMINE_RESOURCE_PATH;
 
   for (let run = 1; run <= runs; run++) {
-    await requireAvailablePort(port);
-    const argv = ["--no-sandbox", "--enable-logging", `--remote-debugging-port=${port}`];
-    if (!options.executable) argv.push(ROOT);
-    if (!options["no-dev"]) argv.push("--dev");
-    if (options.fresh) argv.push("--clear-window-state");
-    argv.push(...positional.map((item) => path.resolve(item)));
-
-    const log = fs.openSync(logPath, "a");
-    const started = performance.now();
-    const env = {
-      ...process.env,
-      LUMINE_HOME: home,
-      LUMINE_DISABLE_WINDOW_STATE_PERSISTENCE: "1",
-    };
-    if (options.executable) {
-      delete env.LUMINE_DEV_MODE;
-      delete env.LUMINE_RESOURCE_PATH;
-    }
-    const child = spawn(executable, argv, {
-      stdio: ["ignore", log, log],
-      env,
-    });
-    child.once("exit", () => fs.closeSync(log));
-
+    if (run > 1) await requireAvailablePort(port);
     try {
-      const client = await connect({ port, timeout: 90000 });
-      await waitForReady(client);
-      const snapshot = await client.evaluate(
-        `lumine.window.whenLoaded().then(() => ({
-          windowLoadTime: lumine.window.getLoadTime(),
-          markers: lumine.window.getStartupMarkers(),
-          packages: lumine.packages.getLoadedPackages().map(pack => ({
-            name: pack.name,
-            loadTime: pack.loadTime,
-            mainModuleLoadTime: pack.mainModuleLoadTime,
-            initializeTime: pack.initializeTime,
-            activateTime: pack.activateTime,
-            settingsLoadTime: pack.settingsLoadTime,
-            grammarLoadTime: pack.grammarLoadTime
-          }))
-        }))`,
-      );
-      const sample = {
+      samples.push({
         run,
         kind: run === 1 ? "cold" : "warm",
-        wall: performance.now() - started,
-        windowLoadTime: snapshot.windowLoadTime,
-        ...startupDurations(snapshot.markers),
-        packages: snapshot.packages,
-      };
-      samples.push(sample);
-      await client
-        .evaluate(
-          "setTimeout(() => lumine.commands.dispatch(lumine.views.getView(lumine.workspace), 'application:quit'), 50), 'quitting'",
-        )
-        .catch(() => {});
-      client.close();
-      const exitCode = await waitForChildExit(child);
-      if (exitCode !== 0) throw new Error(`Lumine benchmark run ${run} exited with ${exitCode}`);
+        ...(await sampleStartup(executable, argv, env, logPath, port)),
+      });
     } catch (error) {
-      if (child.exitCode == null) child.kill();
-      throw error;
+      throw new Error(`Lumine benchmark run ${run} failed. ${error.message}\nLog: ${logPath}`, {
+        cause: error,
+      });
     }
   }
 
-  const warmSamples = samples.length > 1 ? samples.slice(1) : samples;
+  const summarySamples = samples.length > 1 ? samples.slice(1) : samples;
   const result = {
     home,
     log: logPath,
     executable,
+    devMode,
     linked,
     samples,
-    summary: summarizeStartup(warmSamples),
-    packageLoad: summarizePackages(warmSamples, "loadTime"),
-    packageMainModuleLoad: summarizePackages(warmSamples, "mainModuleLoadTime"),
-    packageInitialization: summarizePackages(warmSamples, "initializeTime"),
-    packageActivation: summarizePackages(warmSamples, "activateTime"),
-    packageSettings: summarizePackages(warmSamples, "settingsLoadTime"),
-    packageGrammars: summarizePackages(warmSamples, "grammarLoadTime"),
+    summary: summarizeStartup(summarySamples),
+    packageLoad: summarizePackages(summarySamples, "loadTime"),
+    packageMainModuleLoad: summarizePackages(summarySamples, "mainModuleLoadTime"),
+    packageInitialization: summarizePackages(summarySamples, "initializeTime"),
+    packageActivation: summarizePackages(summarySamples, "activateTime"),
+    packageSettings: summarizePackages(summarySamples, "settingsLoadTime"),
+    packageGrammars: summarizePackages(summarySamples, "grammarLoadTime"),
   };
   result.slowPackages = Object.fromEntries(
     ["packageLoad", "packageMainModuleLoad", "packageInitialization", "packageActivation"].map(
@@ -570,35 +645,45 @@ async function benchmark({ positional, options }) {
 
   console.log(`home  ${home}`);
   console.log(`log   ${logPath}`);
+  console.log(`mode  ${devMode ? "dev" : "normal"}`);
+  console.log(
+    "show request, frame opportunity and editor readiness measured from main-process:start",
+  );
+  const formatTime = (value) => value?.toFixed(1) ?? "n/a";
   for (const sample of samples) {
     console.log(
       `${String(sample.run).padStart(2)} ${sample.kind.padEnd(4)}  ` +
-        `wall ${sample.wall.toFixed(1)}  window ${sample.windowLoadTime?.toFixed(1)}  ` +
-        `total ${sample.totalToEditorReady?.toFixed(1)}  ` +
-        `require ${sample.mainRequire?.toFixed(1)}  load ${sample.packageLoad?.toFixed(1)}  ` +
-        `activate ${sample.packageActivation?.toFixed(1)} ms`,
+        `wall ${formatTime(sample.wall)}  window ${formatTime(sample.windowLoadTime)}  ` +
+        `show ${formatTime(sample.totalToWindowShow)}  ` +
+        `frame ${formatTime(sample.totalToStartupFrameOpportunity)}  ` +
+        `ready ${formatTime(sample.totalToEditorReady)}  ` +
+        `require ${formatTime(sample.mainRequire)}  load ${formatTime(sample.packageLoad)}  ` +
+        `activate ${formatTime(sample.packageActivation)} ms`,
     );
   }
-  console.log("median/min/max (ms)");
+  const summaryKind = summarySamples[0].kind;
+  console.log(`${summaryKind} median/min/max (ms)`);
   for (const [name, values] of Object.entries(result.summary)) {
-    if (!values) continue;
-    console.log(
-      `  ${name.padEnd(20)} ${values.median.toFixed(1)} / ${values.min.toFixed(1)} / ${values.max.toFixed(1)}`,
-    );
+    const stats = values
+      ? `${formatTime(values.median)} / ${formatTime(values.min)} / ${formatTime(values.max)}`
+      : "n/a";
+    console.log(`  ${name.padEnd(31)} ${stats}`);
   }
   for (const [stage, packages] of Object.entries(result.slowPackages)) {
-    console.log(`${stage} warm medians above ${packageThreshold} ms (${packages.length})`);
+    console.log(
+      `${stage} ${summaryKind} medians above ${packageThreshold} ms (${packages.length})`,
+    );
     for (const pack of packages) {
       console.log(
         `  ${pack.name.padEnd(28)} ${pack.median.toFixed(1)} (max ${pack.max.toFixed(1)})`,
       );
     }
   }
-  console.log("slowest warm package settings medians (ms)");
+  console.log(`slowest ${summaryKind} package settings medians (ms)`);
   for (const pack of result.packageSettings.slice(0, 10)) {
     console.log(`  ${pack.name.padEnd(28)} ${pack.median.toFixed(1)} (max ${pack.max.toFixed(1)})`);
   }
-  console.log("slowest warm package grammar medians (ms)");
+  console.log(`slowest ${summaryKind} package grammar medians (ms)`);
   for (const pack of result.packageGrammars.slice(0, 10)) {
     console.log(`  ${pack.name.padEnd(28)} ${pack.median.toFixed(1)} (max ${pack.max.toFixed(1)})`);
   }
