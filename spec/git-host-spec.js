@@ -44,6 +44,7 @@ async function waitForSent(child, predicate) {
 describe("GitHost transport", () => {
   let host;
   let children;
+  let fork;
   const current = () => children[children.length - 1];
   const ready = async () => {
     await conditionPromise(
@@ -59,21 +60,17 @@ describe("GitHost transport", () => {
   };
 
   beforeEach(() => {
-    GitHost.reset();
     children = [];
-    GitHost.setForkModeForTesting(true);
-    GitHost.setChildFactoryForTesting(() => {
+    fork = () => {
       const child = new FakeChild();
       children.push(child);
       return child;
-    });
-    host = GitHost.instance();
+    };
+    host = new GitHost({ fork: (...args) => fork(...args) });
   });
 
   afterEach(() => {
-    GitHost.setForkModeForTesting(null);
-    GitHost.setChildFactoryForTesting(null);
-    GitHost.reset();
+    host.terminate();
   });
 
   it("forks lazily, awaits git:ready, and correlates a reply to its request", async () => {
@@ -835,19 +832,19 @@ describe("GitHost transport", () => {
 
   it("retries startup after a synchronous fork failure", async () => {
     const forkFailure = Object.assign(new Error("temporary process limit"), { code: "EAGAIN" });
-    GitHost.setChildFactoryForTesting(() => {
+    fork = () => {
       throw forkFailure;
-    });
+    };
     await expectAsync(
       host.request("exec", { args: ["--version"], options: { readOnly: true } }),
     ).toBeRejectedWith(jasmine.objectContaining({ code: "ERR_GIT_HOST_RESTART", retriable: true }));
     expect(host.readyPromise).toBeNull();
 
-    GitHost.setChildFactoryForTesting(() => {
+    fork = () => {
       const child = new FakeChild();
       children.push(child);
       return child;
-    });
+    };
     const recovered = host.request("exec", { args: ["--version"], options: { readOnly: true } });
     await flush();
     expect(children).toHaveSize(1);

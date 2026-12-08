@@ -15,10 +15,22 @@ module.exports = class GitHostClient {
   }
 
   request(operation, payload, options) {
-    // GitHost.reset() deliberately replaces the singleton when git.path or
-    // trust settings change. Resolve it per request so repositories that were
+    // GitHost.reset() deliberately replaces the singleton when git.path
+    // changes. Resolve it per request so repositories that were
     // already open cannot revive the retired worker.
     return (this.host || GitHost.instance()).request(operation, payload, options);
+  }
+
+  discoverRepository(startPath, { signal } = {}) {
+    return this.request("discoverRepository", { startPath }, { signal });
+  }
+
+  trustRepository(startPath, expectedRepositoryPath, { trustToken, signal } = {}) {
+    return this.request(
+      "trustRepository",
+      { startPath, expectedRepositoryPath, trustToken },
+      { signal },
+    );
   }
 
   getSnapshot(descriptor, request = {}, options = {}) {

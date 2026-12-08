@@ -51,7 +51,9 @@ function requestMayMutate(operation, payload) {
   }
   if (operation === "exec") return !payload.options?.readOnly;
   if (operation === "execRepository") return !payload.options?.repositoryRead;
-  return ["initialize", "clone", "writeRepositoryCommandOutput"].includes(operation);
+  return ["initialize", "clone", "trustRepository", "writeRepositoryCommandOutput"].includes(
+    operation,
+  );
 }
 
 function requestFailure(entry, error) {
@@ -164,7 +166,8 @@ class GitHost {
     childFactoryOverride = factory;
   }
 
-  constructor() {
+  constructor({ fork } = {}) {
+    this.fork = fork;
     this.child = null;
     this.readyPromise = null;
     this.resolveReady = null;
@@ -178,17 +181,10 @@ class GitHost {
   }
 
   shouldFork() {
+    if (this.fork) return true;
     if (forkModeOverride !== null) return forkModeOverride;
     // Run in-process under the spec harness; fork in a real window.
     return !globalThis.lumine?.window?.isSpecMode?.();
-  }
-
-  // Whether to trust repositories owned by another user account
-  // (`git.trustAllRepositories`, default true). Passed to the worker via
-  // its fork environment and used directly by the in-process runner.
-  trustAllRepositories() {
-    const value = globalThis.lumine?.config?.get?.("git.trustAllRepositories");
-    return value !== false;
   }
 
   // The configured git binary path (`git.path`), passed to the worker so
@@ -203,7 +199,6 @@ class GitHost {
       ELECTRON_RUN_AS_NODE: "1",
       ELECTRON_NO_ATTACH_CONSOLE: "1",
       LUMINE_COMPILE_CACHE_PATH: compileCachePath,
-      LUMINE_GIT_TRUST_ALL: this.trustAllRepositories() ? "1" : "0",
       LUMINE_GIT_PATH: this.gitPath(),
     });
   }
@@ -215,8 +210,10 @@ class GitHost {
       try {
         const GitRunner = require("./git-runner");
         const createGitHostOps = require("./git-host-ops");
+        const { createGitExec } = require("./git-executor");
+        const { resolveGitPath } = require("./git-binary");
         this.inProcessOps = createGitHostOps(
-          new GitRunner({ trustAllRepositories: this.trustAllRepositories() }),
+          new GitRunner({ execute: createGitExec(resolveGitPath(this.gitPath())) }),
         );
         this.readyPromise = Promise.resolve();
       } catch (error) {
@@ -232,7 +229,7 @@ class GitHost {
     });
     const readyPromise = this.readyPromise;
     try {
-      const fork = childFactoryOverride || ((p, argv, opts) => ChildProcess.fork(p, argv, opts));
+      const fork = this.fork || childFactoryOverride || ChildProcess.fork;
       const child = fork(require.resolve("./git-host-bootstrap"), ["--no-deprecation"], {
         env: this.childEnv(),
         silent: true,

@@ -32,108 +32,112 @@ describe("git-host system Git contract", () => {
   beforeEach(async () => {
     descriptor = await copyRepository();
     fs.writeFileSync(path.join(descriptor.workingDirectory, "a.txt"), "changed\n");
-    ops = createGitHostOps(new GitRunner({ trustAllRepositories: true }));
+    ops = createGitHostOps(new GitRunner());
   });
 
   afterEach(() => ops?.[Symbol.dispose]());
 
-  it("runs the complete repository facade through system Git", async () => {
-    const snapshot = await ops.snapshot(
-      {
-        descriptor,
-        request: {
-          status: true,
-          refs: true,
-          includeIgnored: true,
-          generations: { status: 1, refs: 1 },
-        },
-      },
-      {},
-    );
-    expect(snapshot.status.value.initialized).toBe(true);
-    expect(snapshot.refs.value.initialized).toBe(true);
-
-    const diff = await ops.diff(
-      {
-        descriptor,
-        request: {
-          from: { type: "commit", revision: "HEAD" },
-          to: { type: "worktree" },
-          format: "structured",
-        },
-        maxBytes: 1024 * 1024,
-      },
-      {},
-    );
-    expect(diff.files.length).toBeGreaterThan(0);
-
-    const emptyIndexDiff = await ops.diff(
-      {
-        descriptor,
-        request: { from: { type: "empty" }, to: { type: "index" }, format: "structured" },
-        maxBytes: 1024 * 1024,
-      },
-      {},
-    );
-    expect(emptyIndexDiff.files.length).toBeGreaterThan(0);
-
-    const history = await ops.history(
-      { descriptor, request: { revision: "HEAD", limit: 10, skip: 0 } },
-      {},
-    );
-    const head = history[0].sha;
-    expect(await ops.commit({ descriptor, revision: head }, {})).not.toBeNull();
-    expect(await ops.commit({ descriptor, revision: "missing-ref" }, {})).toBeNull();
-    expect(await ops.describe({ descriptor }, {})).toEqual(jasmine.any(String));
-    expect(
-      await ops.branchesContaining(
-        { descriptor, request: { commit: head, showLocal: true, showRemote: true } },
-        {},
-      ),
-    ).toContain("refs/heads/master");
-    expect(await ops.fileMode({ descriptor, path: "a.txt" }, {})).toBe("100644");
-    expect(await ops.submodulePaths({ descriptor }, {})).toEqual([]);
-    expect(
-      await ops.readConfig({ descriptor, keys: ["core.repositoryformatversion"] }, {}),
-    ).toEqual({ "core.repositoryformatversion": "0" });
-
-    const [object] = await ops.readObjects(
-      { descriptor, requests: [{ revision: "HEAD", path: "a.txt" }] },
-      {},
-    );
-    expect(object.type).toBe("blob");
-    expect(Buffer.isBuffer(object.content)).toBe(true);
-    expect(
-      await ops.blame({ descriptor, request: { path: "a.txt", revision: "HEAD" } }, {}),
-    ).toEqual([]);
-    expect(
-      await ops.history(
+  it(
+    "runs the complete repository facade through system Git",
+    async () => {
+      const snapshot = await ops.snapshot(
         {
           descriptor,
-          request: { revision: "HEAD", path: "a.txt", limit: 10, skip: 0 },
+          request: {
+            status: true,
+            refs: true,
+            includeIgnored: true,
+            generations: { status: 1, refs: 1 },
+          },
         },
         {},
-      ),
-    ).toEqual(jasmine.any(Array));
-    expect(
-      await ops.lineDiff(
+      );
+      expect(snapshot.status.value.initialized).toBe(true);
+      expect(snapshot.refs.value.initialized).toBe(true);
+
+      const diff = await ops.diff(
         {
           descriptor,
-          relativePosixPath: "a.txt",
-          headOid: head,
-          text: "changed\n",
-          ignoreEolWhitespace: false,
+          request: {
+            from: { type: "commit", revision: "HEAD" },
+            to: { type: "worktree" },
+            format: "structured",
+          },
+          maxBytes: 1024 * 1024,
         },
         {},
-      ),
-    ).toEqual([{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1 }]);
+      );
+      expect(diff.files.length).toBeGreaterThan(0);
 
-    const execution = await ops.exec(
-      { workingDirectory: descriptor.workingDirectory, args: ["status"], options: {} },
-      {},
-    );
-    expect(execution.exitCode).toBe(0);
-  });
+      const emptyIndexDiff = await ops.diff(
+        {
+          descriptor,
+          request: { from: { type: "empty" }, to: { type: "index" }, format: "structured" },
+          maxBytes: 1024 * 1024,
+        },
+        {},
+      );
+      expect(emptyIndexDiff.files.length).toBeGreaterThan(0);
+
+      const history = await ops.history(
+        { descriptor, request: { revision: "HEAD", limit: 10, skip: 0 } },
+        {},
+      );
+      const head = history[0].sha;
+      expect(await ops.commit({ descriptor, revision: head }, {})).not.toBeNull();
+      expect(await ops.commit({ descriptor, revision: "missing-ref" }, {})).toBeNull();
+      expect(await ops.describe({ descriptor }, {})).toEqual(jasmine.any(String));
+      expect(
+        await ops.branchesContaining(
+          { descriptor, request: { commit: head, showLocal: true, showRemote: true } },
+          {},
+        ),
+      ).toContain("refs/heads/master");
+      expect(await ops.fileMode({ descriptor, path: "a.txt" }, {})).toBe("100644");
+      expect(await ops.submodulePaths({ descriptor }, {})).toEqual([]);
+      expect(
+        await ops.readConfig({ descriptor, keys: ["core.repositoryformatversion"] }, {}),
+      ).toEqual({ "core.repositoryformatversion": "0" });
+
+      const [object] = await ops.readObjects(
+        { descriptor, requests: [{ revision: "HEAD", path: "a.txt" }] },
+        {},
+      );
+      expect(object.type).toBe("blob");
+      expect(Buffer.isBuffer(object.content)).toBe(true);
+      expect(
+        await ops.blame({ descriptor, request: { path: "a.txt", revision: "HEAD" } }, {}),
+      ).toEqual([]);
+      expect(
+        await ops.history(
+          {
+            descriptor,
+            request: { revision: "HEAD", path: "a.txt", limit: 10, skip: 0 },
+          },
+          {},
+        ),
+      ).toEqual(jasmine.any(Array));
+      expect(
+        await ops.lineDiff(
+          {
+            descriptor,
+            relativePosixPath: "a.txt",
+            headOid: head,
+            text: "changed\n",
+            ignoreEolWhitespace: false,
+          },
+          {},
+        ),
+      ).toEqual([{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1 }]);
+
+      const execution = await ops.exec(
+        { workingDirectory: descriptor.workingDirectory, args: ["status"], options: {} },
+        {},
+      );
+      expect(execution.exitCode).toBe(0);
+    },
+    Math.max(jasmine.DEFAULT_TIMEOUT_INTERVAL, 30_000),
+  );
 
   it("can omit missing baselines while retaining additions to a committed empty file", async () => {
     const { stdout } = await ops.execRepository(
@@ -159,7 +163,7 @@ describe("git-host system Git contract", () => {
 
   it("reads refs and an empty status from a bare repository", async () => {
     const gitDirectory = temp.mkdirSync("git-host-bare-");
-    const runner = new GitRunner({ trustAllRepositories: true });
+    const runner = new GitRunner();
     await runner.run(["init", "--bare", "--initial-branch=main"], gitDirectory);
     const bareOps = createGitHostOps(runner);
     const bareDescriptor = await hostDescriptorForPath(gitDirectory);

@@ -817,13 +817,6 @@ const configSchema = {
         },
         default: [],
       },
-      trustAllRepositories: {
-        title: "Trust All Repositories",
-        description:
-          "Run Git commands with `safe.directory=*` so repositories owned by another user account — common on Windows for repositories cloned from an elevated terminal — are trusted instead of failing Git's repository ownership check. Disable to enforce the ownership check. Takes effect on the next Git command.",
-        type: "boolean",
-        default: true,
-      },
       confirmCheckoutHeadRevision: {
         title: "Confirm Checkout HEAD Revision",
         description:

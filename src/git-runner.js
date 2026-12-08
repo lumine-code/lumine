@@ -2,6 +2,7 @@ const GitOperationError = require("./git-operation-error");
 const { createGitExec } = require("./git-executor");
 const { resolveGitPath } = require("./git-binary");
 const path = require("path");
+const REPOSITORY_SAFE_DIRECTORY = Symbol("repository-safe-directory");
 
 // Lazily resolve the system git binary (honoring `git.path`, passed to the
 // worker as LUMINE_GIT_PATH) and build the shared executor once per process.
@@ -162,13 +163,9 @@ function repositoryArguments(descriptor) {
 }
 
 class GitRunner {
-  constructor({ execute, limiter = sharedGitLimiter, trustAllRepositories = false } = {}) {
+  constructor({ execute, limiter = sharedGitLimiter } = {}) {
     this.execute = execute || defaultGitExec;
     this.limiter = limiter;
-    // When set, every command runs with `-c safe.directory=*` so Git trusts
-    // repositories owned by another user account instead of refusing them with
-    // its "dubious ownership" check. Controlled by `git.trustAllRepositories`.
-    this.trustAllRepositories = trustAllRepositories;
   }
 
   async run(args, workingDirectory, options = {}) {
@@ -203,11 +200,11 @@ class GitRunner {
       }
     }
     const configArguments = [];
-    if (this.trustAllRepositories) {
-      configArguments.push("-c", "safe.directory=*");
-    }
     for (const [key, value] of Object.entries(options.config || {})) {
       configArguments.push("-c", `${key}=${value}`);
+    }
+    if (options[REPOSITORY_SAFE_DIRECTORY]) {
+      configArguments.push("-c", `safe.directory=${options[REPOSITORY_SAFE_DIRECTORY]}`);
     }
     const boundRepositoryArguments = repositoryArguments(options.repositoryDescriptor);
     const runExec = () =>
@@ -254,3 +251,4 @@ class GitRunner {
 module.exports = GitRunner;
 module.exports.GitOperationError = GitOperationError;
 module.exports.Semaphore = Semaphore;
+module.exports.REPOSITORY_SAFE_DIRECTORY = REPOSITORY_SAFE_DIRECTORY;

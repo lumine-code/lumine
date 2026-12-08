@@ -1,6 +1,5 @@
 const GitRepository = require("./git-repository");
 const path = require("path");
-const { discoverRepositoryDescriptorAsync } = require("./git-repository-descriptor");
 
 const MAX_PENDING_DESCRIPTORS = 4096;
 
@@ -114,7 +113,7 @@ module.exports = class GitRepositoryProvider {
   }
 
   async discoverRepositoryForPath(filePath, key, group, request) {
-    const descriptor = await discoverRepositoryDescriptorAsync(filePath);
+    const descriptor = await GitRepository.discoverDescriptor(filePath);
     // A newer request may have observed initialization, deletion or replacement
     // while this filesystem walk was pending. Its candidate owns this path.
     if (group.latest !== request) return this.adoptLatestDiscovery(descriptor, key, group);

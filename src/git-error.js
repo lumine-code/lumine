@@ -22,7 +22,11 @@ class LargeRepoError extends Error {
 function isRepositoryUnavailableError(error) {
   const code = error?.code;
   const gitCode = error?.gitCode;
-  return code === "ERR_GIT_REPOSITORY_UNAVAILABLE" || gitCode === "ERR_GIT_REPOSITORY_UNAVAILABLE";
+  return (
+    code === "ERR_GIT_REPOSITORY_UNAVAILABLE" ||
+    gitCode === "ERR_GIT_REPOSITORY_UNAVAILABLE" ||
+    code === "ERR_GIT_REPOSITORY_UNTRUSTED"
+  );
 }
 
 // GitRunner error codes are useful inside git-host, but packages consume the
@@ -47,6 +51,8 @@ function normalizeGitOperationError(error, { operation = null } = {}) {
     originalCode === "ERR_GIT_LINE_DIFF_TOO_LARGE" ||
     originalCode === "ERR_GIT_CREATE_BLOB" ||
     originalCode === "ERR_GIT_REPOSITORY_UNAVAILABLE" ||
+    originalCode === "ERR_GIT_REPOSITORY_UNTRUSTED" ||
+    originalCode === "ERR_GIT_REPOSITORY_TRUST_CHANGED" ||
     originalCode.startsWith("ERR_GIT_HOST_")
   ) {
     error.operation ||= operation;

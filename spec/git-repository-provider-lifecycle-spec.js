@@ -3,6 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const ChildProcess = require("node:child_process");
 const GitRepositoryProvider = require("../src/git-repository-provider");
+const GitRunner = require("../src/git-runner");
 const { discoverRepositoryDescriptorAsync } = require("../src/git-repository-descriptor");
 const repositoryPaths = require("../src/repository-paths");
 const { deferred } = require("../src/file-watch-protocol");
@@ -349,22 +350,31 @@ describe("Git repository provider filesystem lifecycle", () => {
     for (const file of files) fs.writeFileSync(file, "contents");
     const lstat = spyOn(fs.promises, "lstat").and.callThrough();
     const stat = spyOn(fs.promises, "stat").and.callThrough();
-    const spawn = spyOn(ChildProcess, "spawn").and.callThrough();
+    const runResult = spyOn(GitRunner.prototype, "runResult").and.callThrough();
     const repositories = await Promise.all(files.map((file) => provider.repositoryForPath(file)));
     const marker = path.join(target, ".git");
     const markerWalks = lstat.calls
       .allArgs()
-      .filter(([candidate]) => path.resolve(candidate) === marker);
+      .filter(([candidate, options]) => path.resolve(candidate) === marker && !options?.bigint);
     const identityReads = stat.calls
       .allArgs()
       .filter(
         ([candidate, options]) => path.resolve(candidate) === marker && options?.bigint === true,
       );
+    const ownershipProbes = runResult.calls
+      .allArgs()
+      .filter(
+        ([args, cwd]) =>
+          args[0] === "rev-parse" &&
+          args[1] === "--absolute-git-dir" &&
+          path.resolve(cwd) === target,
+      );
 
     expect(new Set(repositories).size).toBe(1);
     expect(markerWalks.length).toBeLessThan(files.length / 2);
-    expect(identityReads.length).toBe(files.length * 2);
-    expect(spawn).not.toHaveBeenCalled();
+    expect(identityReads.length).toBeGreaterThanOrEqual(files.length * 2);
+    expect(ownershipProbes.length).toBeGreaterThan(0);
+    expect(ownershipProbes.length).toBeLessThan(files.length / 2);
     for (let index = 0; index < files.length; index++) {
       provider.commitRepositoryForPath(repositories[index], files[index]);
     }

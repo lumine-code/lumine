@@ -1,4 +1,5 @@
 const { isRepositoryUnavailableError } = require("./git-error");
+const GitHostClient = require("./git-host-client");
 const RepositoryOperationManager = require("./repository-operation-manager");
 const RepositorySelection = require("./repository-selection");
 const completeCleanup = require("./complete-cleanup");
@@ -444,6 +445,8 @@ module.exports = class RepositoryRegistry {
    * * `workingDirectory` The `String` directory the context applies to, or
    *   `null` when no file-backed item is focused.
    * * `pinned` A `Boolean`, `true` while a manual selection holds.
+   * * `untrustedGitRepository` When Git refuses the focused repository, its
+   *   discovery result plus the original `startPath` used to discover it.
    *
    * @returns {Object} frozen `Object`.
    */
@@ -965,6 +968,7 @@ module.exports = class RepositoryRegistry {
   async resolveForPath(filePath, { refresh = true } = {}) {
     if (!filePath) return null;
     const { repository, revision } = await this.discoverForPathWithRevision(filePath, { refresh });
+    if (!repository) return null;
     if (this.discoveredRepositoryChanged(repository, filePath, revision)) {
       this.abandonDiscoveredRepository(repository, filePath);
       return null;
@@ -1427,6 +1431,28 @@ module.exports = class RepositoryRegistry {
    */
   async executeGit(args, workingDirectory, options) {
     return this.operationManager.executeGit(args, workingDirectory, options);
+  }
+
+  /**
+   * Discover system Git's repository for `startPath`.
+   * The returned `status` is `absent`, `present`, or `untrusted`. A discovered
+   * result includes `repositoryPath`, `gitDirectoryPath`, and the nullable
+   * `workingDirectoryPath`. An untrusted result includes a nullable `trustToken`.
+   */
+  async discoverGitRepository(startPath, options) {
+    const { descriptor: _descriptor, ...status } = await new GitHostClient().discoverRepository(
+      startPath,
+      options,
+    );
+    return status;
+  }
+
+  /**
+   * After user confirmation, revalidate the discovery and approve the exact
+   * `expectedRepositoryPath` for this Git Host using the discovery's `trustToken`.
+   */
+  trustGitRepository(startPath, expectedRepositoryPath, options) {
+    return new GitHostClient().trustRepository(startPath, expectedRepositoryPath, options);
   }
 
   /**
@@ -3408,8 +3434,9 @@ module.exports = class RepositoryRegistry {
       if (!entry.removing) this.removeEntry(entry, { destroy: false });
     });
     entry.unavailableSubscription =
-      repository.onDidBecomeUnavailable?.(() => this.removeUnavailableEntry(entry)) ||
-      new Disposable();
+      repository.onDidBecomeUnavailable?.(({ error } = {}) =>
+        this.removeUnavailableEntry(entry, error),
+      ) || new Disposable();
     entry.cachedStateSubscription =
       repository.onDidChangeCachedState?.(() => this.emitRepositoryStateChange(repository)) ||
       new Disposable();
@@ -3554,17 +3581,17 @@ module.exports = class RepositoryRegistry {
     this.removeEntry(entry, { destroy: true });
   }
 
-  removeUnavailableEntry(entry) {
+  removeUnavailableEntry(entry, error) {
     if (!entry || entry.removing || this.entriesById.get(entry.id) !== entry) return;
-    this.rememberRepositoryMoveTombstone(entry);
-    this.scheduleRepositoryMoveReconciliation();
+    if (error?.code !== "ERR_GIT_REPOSITORY_UNTRUSTED") {
+      this.rememberRepositoryMoveTombstone(entry);
+      this.scheduleRepositoryMoveReconciliation();
+    }
     entry.missing = true;
     entry.rootOwners.clear();
     entry.pendingRootReconciliation = false;
-    // Ownership keeps a valid repository alive across root changes. Once its
-    // storage itself has disappeared, every lease points at a stale descriptor,
-    // so remove it unconditionally and let normal discovery create a new entry
-    // if the checkout reappears elsewhere.
+    // A lease keeps a usable repository alive across root changes. Remove an
+    // unavailable entry and let normal discovery create a fresh one.
     this.removeEntry(entry, { destroy: true });
   }
 

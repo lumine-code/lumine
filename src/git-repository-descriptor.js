@@ -156,9 +156,9 @@ async function statOrNullAsync(candidate) {
   }
 }
 
-async function statForDiscoveryAsync(candidate, filesystem = fs.promises) {
+async function statForDiscoveryAsync(candidate, filesystem = fs.promises, options) {
   try {
-    return await filesystem.stat(candidate);
+    return await filesystem.stat(candidate, options);
   } catch (error) {
     if (isMissingPathError(error)) return null;
     throw error;
@@ -740,7 +740,7 @@ class GitRepositoryDescriptor {
 // Discover the repository for a starting path and build its descriptor, or null
 // when the path is not inside a repository.
 
-async function discoverRepositoryDescriptorAsync(startPath) {
+async function discoverRepositoryDescriptorAsync(startPath, { inspectLocation } = {}) {
   // Share only the candidate walk. Identity, config and marker construction
   // below start fresh; an earlier request must not supply their final reads.
   const resolvedStartPath = startPath
@@ -753,9 +753,45 @@ async function discoverRepositoryDescriptorAsync(startPath) {
   );
   if (!location || location.invalidMarker) return null;
 
-  const gitDir = await realpathAsync(location.gitDirectory);
+  const gitDir = trimTrailingSeparator(
+    normalizeLexicalPath(await realpathAsync(location.gitDirectory)),
+  );
   const gitDirectoryIdentity = filesystemIdentity(await fs.promises.stat(gitDir, { bigint: true }));
   const commonDirectory = await commonDirectoryLocationAsync(gitDir);
+  const foundWorkingDirectory = location.discoveredWorkingDirectory
+    ? trimTrailingSeparator(await normalizePathAsync(location.discoveredWorkingDirectory))
+    : null;
+  let foundWorkingDirectoryIdentity = null;
+  if (foundWorkingDirectory) {
+    const stats = await statForDiscoveryAsync(foundWorkingDirectory, fs.promises, { bigint: true });
+    if (!stats) return null;
+    foundWorkingDirectoryIdentity = filesystemIdentity(stats);
+  }
+  const foundMarker =
+    foundWorkingDirectory && location.worktreeGitMarker
+      ? Object.freeze({
+          path: await canonicalMarkerPathAsync(location.worktreeGitMarker.path),
+          kind: location.worktreeGitMarker.kind,
+        })
+      : null;
+
+  // The host checks ownership as soon as the physical repository is known.
+  // Local config can include files outside the repository, so defer reading it
+  // until Git accepts this location.
+  if (
+    inspectLocation &&
+    !(await inspectLocation({
+      gitDirectory: gitDir,
+      gitDirectoryIdentity,
+      commonDirectory: commonDirectory.path,
+      commonDirectoryIdentity: commonDirectory.identity,
+      workingDirectory: foundWorkingDirectory,
+      workingDirectoryIdentity: foundWorkingDirectoryIdentity,
+      worktreeGitMarker: foundMarker,
+    }))
+  )
+    return null;
+
   const rawWorkingDirectory = await computeWorkingDirectoryAsync(
     gitDir,
     location.discoveredWorkingDirectory,
@@ -763,26 +799,15 @@ async function discoverRepositoryDescriptorAsync(startPath) {
   );
   if (rawWorkingDirectory === undefined) return null;
   const workingDirectory = rawWorkingDirectory
-    ? trimTrailingSeparator(await normalizePathAsync(rawWorkingDirectory))
+    ? foundWorkingDirectory || trimTrailingSeparator(await normalizePathAsync(rawWorkingDirectory))
     : null;
-  let workingDirectoryIdentity = null;
-  if (workingDirectory) {
-    try {
-      workingDirectoryIdentity = filesystemIdentity(
-        await fs.promises.stat(workingDirectory, { bigint: true }),
-      );
-    } catch (error) {
-      if (isMissingPathError(error)) return null;
-      throw error;
-    }
+  let workingDirectoryIdentity = workingDirectory ? foundWorkingDirectoryIdentity : null;
+  if (workingDirectory && !foundWorkingDirectory) {
+    const stats = await statForDiscoveryAsync(workingDirectory, fs.promises, { bigint: true });
+    if (!stats) return null;
+    workingDirectoryIdentity = filesystemIdentity(stats);
   }
-  const worktreeGitMarker =
-    workingDirectory && location.worktreeGitMarker
-      ? Object.freeze({
-          path: await canonicalMarkerPathAsync(location.worktreeGitMarker.path),
-          kind: location.worktreeGitMarker.kind,
-        })
-      : null;
+  const worktreeGitMarker = workingDirectory ? foundMarker : null;
   const caseInsensitiveFs = await isCaseInsensitiveAsync();
   const openedWorkingDirectory = await computeOpenedWorkingDirectoryAsync(
     startPath ?? location.gitDirectory,
@@ -1350,6 +1375,7 @@ async function assertRepositoryDescriptorAvailableAsync(
 }
 
 module.exports = {
+  GitRepositoryDescriptor,
   discoverRepositoryDescriptorAsync,
   inspectRepositoryDescriptorAsync,
   assertRepositoryDescriptorAvailableAsync,

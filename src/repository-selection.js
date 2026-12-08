@@ -128,10 +128,12 @@ module.exports = class RepositorySelection {
       // location instead of showing an unrelated repository.
       const generation = ++this.#resolutionGeneration;
       const repository = this.#registry.getForPath(itemPath);
-      this.#apply(repository, {
-        workingDirectory: repository ? null : this.#workingDirectoryFor(item, itemPath),
-        pinned: false,
-      });
+      if (this.#context.untrustedGitRepository?.startPath !== itemPath) {
+        this.#apply(repository, {
+          workingDirectory: repository ? null : this.#workingDirectoryFor(item, itemPath),
+          pinned: false,
+        });
+      }
       if (!discover) return;
       this.#discoverForItem(item, itemPath, generation);
       return;
@@ -148,6 +150,7 @@ module.exports = class RepositorySelection {
     const context = this.#defaultContext();
     this.#apply(context.repository, {
       workingDirectory: context.workingDirectory,
+      untrustedGitRepository: context.untrustedGitRepository,
       pinned: false,
     });
   }
@@ -169,6 +172,13 @@ module.exports = class RepositorySelection {
   #deriveContext() {
     const item = this.#activeItem();
     const itemPath = pathForPaneItem(item);
+    if (
+      this.#context.untrustedGitRepository &&
+      item &&
+      (!itemPath || this.#context.untrustedGitRepository.startPath === itemPath)
+    ) {
+      return this.#context;
+    }
     if (itemPath) {
       const repository = this.#registry.getForPath(itemPath);
       return {
@@ -230,7 +240,7 @@ module.exports = class RepositorySelection {
     return path.dirname(itemPath);
   }
 
-  #apply(repository, { workingDirectory = null, pinned } = {}) {
+  #apply(repository, { workingDirectory = null, pinned, untrustedGitRepository } = {}) {
     const normalized = repository && !repository.isDestroyed?.() ? repository : null;
     const nextWorkingDirectory = normalized
       ? this.#registry.entryByRepository.get(normalized)?.workingDirectory ||
@@ -242,7 +252,16 @@ module.exports = class RepositorySelection {
     const workingDirectoryChanged =
       (nextWorkingDirectory ? this.#normalizePath(nextWorkingDirectory) : null) !==
       (previous.workingDirectory ? this.#normalizePath(previous.workingDirectory) : null);
-    if (!repositoryChanged && !workingDirectoryChanged && nextPinned === previous.pinned) return;
+    const trustChanged =
+      untrustedGitRepository?.trustToken !== previous.untrustedGitRepository?.trustToken ||
+      untrustedGitRepository?.startPath !== previous.untrustedGitRepository?.startPath;
+    if (
+      !repositoryChanged &&
+      !workingDirectoryChanged &&
+      !trustChanged &&
+      nextPinned === previous.pinned
+    )
+      return;
 
     const previousPin = this.#pin;
     const next = {
@@ -250,6 +269,7 @@ module.exports = class RepositorySelection {
       workingDirectory: nextWorkingDirectory,
       pinned: nextPinned,
     };
+    if (untrustedGitRepository) next.untrustedGitRepository = untrustedGitRepository;
     this.#pin =
       normalized && nextPinned ? this.#registry.retain(normalized, "active-repository") : null;
     this.#context = next;
@@ -266,34 +286,54 @@ module.exports = class RepositorySelection {
     );
   }
 
-  #discoverForItem(item, itemPath, generation) {
+  async #discoverForItem(item, itemPath, generation) {
     const registry = this.#registry;
-    registry.discoverForPath(itemPath).then(
-      (discovered) => {
-        if (
-          registry.destroyed ||
-          this.pinned ||
-          generation !== this.#resolutionGeneration ||
-          pathForPaneItem(this.#activeItem()) !== itemPath
-        ) {
-          registry.abandonDiscoveredRepository(discovered, itemPath);
+    const isCurrent = () =>
+      !registry.destroyed &&
+      !this.pinned &&
+      generation === this.#resolutionGeneration &&
+      pathForPaneItem(this.#activeItem()) === itemPath;
+
+    try {
+      const discovered = await registry.discoverForPath(itemPath);
+      if (!isCurrent()) {
+        registry.abandonDiscoveredRepository(discovered, itemPath);
+        return;
+      }
+
+      if (!discovered) {
+        // A registered ancestor can still match this path when discovery has
+        // stopped at an untrusted nested checkout.
+        const gitDiscovery = await registry.discoverGitRepository(itemPath).catch((error) => {
+          if (isCurrent()) console.error(`Unable to check Git ownership for ${itemPath}`, error);
+          return null;
+        });
+        if (!isCurrent()) return;
+        if (gitDiscovery?.status === "untrusted") {
+          this.#apply(null, {
+            workingDirectory: gitDiscovery.workingDirectoryPath || gitDiscovery.repositoryPath,
+            untrustedGitRepository: Object.freeze({ ...gitDiscovery, startPath: itemPath }),
+            pinned: false,
+          });
           return;
         }
-        registry.commitDiscoveredRepository(discovered, itemPath);
-        const registered = registry.register(discovered);
-        if (generation !== this.#resolutionGeneration) return;
-        const registeredRepository =
-          registered && registry.entriesById.get(registered.id) === registered
-            ? registered.repository
-            : null;
-        const resolved = registry.getForPath(itemPath) || registeredRepository;
-        this.#apply(resolved, {
-          workingDirectory: resolved ? null : this.#workingDirectoryFor(item, itemPath),
-          pinned: false,
-        });
-      },
-      (error) => console.error(`Unable to resolve Git repository for ${itemPath}`, error),
-    );
+      }
+
+      registry.commitDiscoveredRepository(discovered, itemPath);
+      const registered = registry.register(discovered);
+      if (!isCurrent()) return;
+      const registeredRepository =
+        registered && registry.entriesById.get(registered.id) === registered
+          ? registered.repository
+          : null;
+      const resolved = registry.getForPath(itemPath) || registeredRepository;
+      this.#apply(resolved, {
+        workingDirectory: resolved ? null : this.#workingDirectoryFor(item, itemPath),
+        pinned: false,
+      });
+    } catch (error) {
+      if (isCurrent()) console.error(`Unable to resolve Git repository for ${itemPath}`, error);
+    }
   }
 
   #activeItem() {

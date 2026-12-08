@@ -28,6 +28,8 @@ const GitHostMessageEvents = Object.freeze({
 // The single registry of operations accepted by git-host. Implementations live
 // behind the worker boundary, so renderers and packages share one stable facade.
 const GitHostOperations = Object.freeze({
+  discoverRepository: true,
+  trustRepository: true,
   snapshot: true,
   readHead: true,
   diff: true,

@@ -20,6 +20,7 @@ const { parseStatusSnapshot } = require("./repository-status-snapshot");
 const GitLineDiffWorker = require("./git-line-diff-worker-client");
 const { assertGitRevision } = require("./git-revision");
 const RepositoryResourceQueue = require("./repository-resource-queue");
+const { REPOSITORY_SAFE_DIRECTORY } = require("./git-runner");
 const {
   assertRepositoryDescriptorAvailableAsync,
   discoverRepositoryDescriptorAsync,
@@ -205,9 +206,11 @@ async function resolveLineUnsafeObjectExpression(runner, expression, workingDire
 module.exports = class SystemGitService {
   constructor({
     runner,
+    repositoryTrust,
     assertRepositoryDescriptorAvailable = assertRepositoryDescriptorAvailableAsync,
   }) {
     this.runner = runner;
+    this.repositoryTrust = repositoryTrust;
     this.writeQueue = new RepositoryResourceQueue();
     this.assertRepositoryDescriptorAvailable = assertRepositoryDescriptorAvailable;
     this.statusProvider = new GitRepositoryStatusProvider({ runner });
@@ -223,13 +226,21 @@ module.exports = class SystemGitService {
   }
 
   async validatedRepositoryOptions(descriptor, operation, options) {
-    const validatedDescriptor = await this.assertRepositoryDescriptorAvailable(descriptor, {
-      operation,
-      signal: options.signal,
-    });
+    const validatedDescriptor =
+      (await this.assertRepositoryDescriptorAvailable(descriptor, {
+        operation,
+        signal: options.signal,
+      })) || descriptor;
+    let safeDirectory;
+    try {
+      safeDirectory = await this.repositoryTrust?.assertTrusted(validatedDescriptor, options);
+    } catch (error) {
+      throw await this.repositoryFailure(error, descriptor, operation);
+    }
     return {
       ...options,
-      repositoryDescriptor: validatedDescriptor || descriptor,
+      repositoryDescriptor: validatedDescriptor,
+      [REPOSITORY_SAFE_DIRECTORY]: safeDirectory,
       [VALIDATED_REPOSITORY_DESCRIPTOR]: true,
     };
   }
@@ -237,6 +248,7 @@ module.exports = class SystemGitService {
   async repositoryFailure(error, descriptor, operation) {
     if (
       error?.code === ERR_GIT_REPOSITORY_UNAVAILABLE ||
+      error?.code === "ERR_GIT_REPOSITORY_UNTRUSTED" ||
       error?.name === "AbortError" ||
       error?.code === "ABORT_ERR"
     )
@@ -614,17 +626,28 @@ module.exports = class SystemGitService {
 
   async exec({ workingDirectory, args, options = {}, raw }, { signal } = {}) {
     if (!options.readOnly && !options[WORKER_WRITE_TURN]) {
-      const descriptor = await discoverRepositoryDescriptorAsync(workingDirectory || process.cwd());
-      return this.writeQueue.run(writeDomain(descriptor, workingDirectory), () =>
+      let location;
+      await discoverRepositoryDescriptorAsync(workingDirectory || process.cwd(), {
+        inspectLocation(candidate) {
+          location = candidate;
+          return false;
+        },
+      });
+      return this.writeQueue.run(writeDomain(location, workingDirectory), () =>
         this.exec(
           { workingDirectory, args, options: { ...options, [WORKER_WRITE_TURN]: true }, raw },
           { signal },
         ),
       );
     }
+    const safeDirectory = await this.repositoryTrust?.approvedDirectoryForPath(
+      workingDirectory || process.cwd(),
+      signal,
+    );
+    const commandOptions = { ...options, signal, [REPOSITORY_SAFE_DIRECTORY]: safeDirectory };
     return raw
-      ? this.runner.runRawResult(args, workingDirectory, { ...options, signal })
-      : this.runner.runResult(args, workingDirectory, { ...options, signal });
+      ? this.runner.runRawResult(args, workingDirectory, commandOptions)
+      : this.runner.runResult(args, workingDirectory, commandOptions);
   }
 
   execRepository({ descriptor, args, options = {}, raw = false }, context = {}) {

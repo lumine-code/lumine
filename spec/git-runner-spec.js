@@ -208,7 +208,7 @@ describe("GitRunner optional locks", () => {
   });
 });
 
-describe("GitRunner repository trust", () => {
+describe("GitRunner command configuration", () => {
   function capturingExecute() {
     const calls = [];
     const execute = (args) => {
@@ -218,33 +218,21 @@ describe("GitRunner repository trust", () => {
     return { execute, calls };
   }
 
-  it("adds -c safe.directory=* when trustAllRepositories is set", async () => {
-    const { execute, calls } = capturingExecute();
-    const runner = new GitRunner({ execute, trustAllRepositories: true });
-
-    await runner.run(["status"], "/repo");
-
-    const args = calls[0];
-    const index = args.indexOf("safe.directory=*");
-    expect(index).toBeGreaterThan(-1);
-    expect(args[index - 1]).toBe("-c");
-    // The bypass precedes the git subcommand.
-    expect(index).toBeLessThan(args.indexOf("status"));
-  });
-
-  it("does not add safe.directory when trustAllRepositories is not set", async () => {
+  it("does not grant safe.directory trust when no repository was approved", async () => {
     const { execute, calls } = capturingExecute();
     const runner = new GitRunner({ execute });
 
     await runner.run(["status"], "/repo");
+    await runner.runRawResult(["status"], "/repo");
 
-    expect(calls[0]).not.toContain("safe.directory=*");
+    for (const args of calls) {
+      expect(args.some((arg) => arg.startsWith("safe.directory="))).toBe(false);
+    }
   });
 
-  it("applies trust, config, and environment to raw results without forcing success", async () => {
+  it("applies config and environment to raw results without forcing success", async () => {
     const calls = [];
     const runner = new GitRunner({
-      trustAllRepositories: true,
       execute: async (args, cwd, options) => {
         calls.push({ args, cwd, options });
         return { exitCode: 7, stdout: "raw", stderr: "failure" };
@@ -258,7 +246,6 @@ describe("GitRunner repository trust", () => {
     });
 
     expect(result.exitCode).toBe(7);
-    expect(calls[0].args).toContain("safe.directory=*");
     expect(calls[0].args).toContain("test.value=yes");
     expect(calls[0].args).not.toContain("color.diff=false");
     expect(calls[0].options.env.TEST_ENV).toBe("present");

@@ -1,6 +1,6 @@
 const path = require("path");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
-const { discoverRepositoryDescriptorAsync } = require("./git-repository-descriptor");
+const { GitRepositoryDescriptor } = require("./git-repository-descriptor");
 const GitHostClient = require("./git-host-client");
 const { EMPTY_STATUS_SNAPSHOT } = require("./repository-status-snapshot");
 const statusPathChanges = require("./repository-status-path-changes");
@@ -178,10 +178,22 @@ module.exports = class GitRepository {
   static async open(path, options = {}) {
     if (!path) return null;
     try {
-      const descriptor = options.descriptor || (await discoverRepositoryDescriptorAsync(path));
+      const descriptor = options.descriptor || (await this.discoverDescriptor(path));
       return descriptor ? new GitRepository(descriptor, options) : null;
     } catch {
       return null;
+    }
+  }
+
+  static async discoverDescriptor(startPath) {
+    if (!startPath) return null;
+    try {
+      const { descriptor } = await new GitHostClient().discoverRepository(startPath);
+      return descriptor ? new GitRepositoryDescriptor(descriptor.gitDir, descriptor) : null;
+    } catch (error) {
+      // Git integration is optional when no executable is available.
+      if (error.code === "ERR_GIT_EXECUTABLE_NOT_FOUND") return null;
+      throw error;
     }
   }
 

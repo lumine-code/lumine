@@ -1,5 +1,6 @@
 const SystemGitService = require("./system-git-service");
 const GitBlobCache = require("./git-blob-cache");
+const GitRepositoryTrust = require("./git-repository-trust");
 const { normalizeGitOperationError } = require("./git-error");
 const { DEFER_REPOSITORY_READ_POSTFLIGHT } = SystemGitService;
 
@@ -16,7 +17,11 @@ function repositoryReadOptions(context = {}, options = {}) {
 // and result contract.
 module.exports = function createGitHostOps(
   runner,
-  { systemGitService = new SystemGitService({ runner }), blobCache = new GitBlobCache() } = {},
+  {
+    repositoryTrust = new GitRepositoryTrust(runner),
+    systemGitService = new SystemGitService({ runner, repositoryTrust }),
+    blobCache = new GitBlobCache(),
+  } = {},
 ) {
   const invoke = async (operation, callback) => {
     try {
@@ -27,7 +32,12 @@ module.exports = function createGitHostOps(
   };
 
   return {
-    [Symbol.dispose]: () => systemGitService.dispose?.(),
+    [Symbol.dispose]: () => {
+      repositoryTrust.dispose();
+      systemGitService.dispose?.();
+    },
+    discoverRepository: ({ startPath }, context) => repositoryTrust.discover(startPath, context),
+    trustRepository: (payload, context) => repositoryTrust.trust(payload, context),
     operation: (payload, context) => systemGitService.performOperation(payload, context),
     initialize: (payload, context) => systemGitService.initializeRepository(payload, context),
     clone: (payload, context) => systemGitService.cloneRepository(payload, context),

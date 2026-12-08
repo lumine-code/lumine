@@ -887,11 +887,6 @@ class Environment {
     // so restart it when they change; the next Git command lazily re-forks with
     // the new values.
     this.disposables.add(
-      this.config.onDidChange("git.trustAllRepositories", () => {
-        GitHost.reset();
-        this.gitHostWarmupComplete = false;
-        this.scheduleGitHostWarmup();
-      }),
       this.config.onDidChange("git.path", () => {
         GitHost.reset();
         this.gitHostWarmupComplete = false;
