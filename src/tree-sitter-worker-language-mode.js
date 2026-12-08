@@ -183,7 +183,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
         retry: () => {
           service.terminalError = null;
           service.recoveryAttempted = false;
-          service.grammars.setBufferGrammar(buffer, grammar);
+          service.grammars.setBufferGrammar(buffer, grammar, { workerService: service });
         },
       });
       buffer.setLanguageMode(fallback);

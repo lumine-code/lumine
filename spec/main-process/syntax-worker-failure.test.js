@@ -181,7 +181,9 @@ test(
       assert.equal(app.warnings.length, 1);
       assert.equal(app.stderr, "");
       assert.equal(fallback.retrySyntaxAnalysis(), true);
-      await large.buffer.getLanguageMode().ready;
+      const retried = large.buffer.getLanguageMode();
+      assert.equal(retried.service, app.service);
+      await retried.ready;
       assert.equal(
         (await analyze(large.buffer, processor, "summary")).text,
         large.buffer.getText(),
@@ -253,8 +255,20 @@ test(
       app.service.invalidateEnvironment();
       buffer.setText("const repaired = 2;");
       assert.equal(buffer.getLanguageMode(), fallback);
-      fallback.retrySyntaxAnalysis();
-      await buffer.getLanguageMode().ready;
+      const { config } = app.service.grammars;
+      const limit = (2 * buffer.getLength()) / (1024 * 1024);
+      config.set("core.grammarLoadLimit", limit);
+      assert.equal(fallback.retrySyntaxAnalysis(), true);
+      assert.deepEqual(buffer.getLanguageMode().syntaxAvailability, {
+        available: false,
+        reason: "size",
+      });
+      assert.equal(app.service.sessions.size, 0);
+
+      config.set("core.grammarLoadLimit", 0);
+      const retried = buffer.getLanguageMode();
+      assert.equal(retried.service, app.service);
+      await retried.ready;
       assert.equal((await analyze(buffer, processor, "summary")).text, buffer.getText());
       assert.equal(app.warnings.length, 1);
     } finally {

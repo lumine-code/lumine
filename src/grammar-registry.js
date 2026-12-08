@@ -378,8 +378,8 @@ module.exports = class GrammarRegistry {
   }
 
   /** @private */
-  setBufferGrammar(buffer, grammar) {
-    const mode = this.languageModeForGrammarAndBuffer(grammar, buffer);
+  setBufferGrammar(buffer, grammar, options) {
+    const mode = this.languageModeForGrammarAndBuffer(grammar, buffer, options);
     buffer.setLanguageMode(mode);
     if (mode instanceof SuspendedSyntaxLanguageMode && buffer.getLanguageMode() === mode)
       this.notifySyntaxSuspension(buffer, mode);
@@ -405,7 +405,7 @@ module.exports = class GrammarRegistry {
     this.selectBufferGrammar(buffer, grammar);
   }
 
-  languageModeForGrammarAndBuffer(grammar, buffer) {
+  languageModeForGrammarAndBuffer(grammar, buffer, { workerService } = {}) {
     if (grammar === NullGrammar) {
       return new NullLanguageMode({ grammar, buffer });
     }
@@ -413,21 +413,28 @@ module.exports = class GrammarRegistry {
       throw new TypeError("Language modes require a Tree-sitter grammar");
     }
     this.trackDocumentSyntax(buffer);
+    const documentSyntax = this.syntaxPoliciesByBuffer.get(buffer);
+    // A worker retry keeps its existing service, including if admission
+    // suspends the document before that service can open a new session.
+    if (workerService) documentSyntax.workerService = workerService;
+    workerService = documentSyntax.workerService;
     const allowsSnapshot = (snapshot) =>
       this.syntaxPoliciesByBuffer.get(buffer)?.policy.allows(snapshot, this.syntaxLoadLimit) ??
       true;
     if (!allowsSnapshot(buffer.getTextSnapshot()))
       return new SuspendedSyntaxLanguageMode({ grammar, buffer });
     let mode;
-    if (this.syntaxExecution === "worker") {
-      const Service = require("./syntax-worker-service");
+    if (workerService || this.syntaxExecution === "worker") {
       const Mode = require("./tree-sitter-worker-language-mode");
-      this.syntaxWorkerService ??= new Service(this);
+      if (!workerService) {
+        const Service = require("./syntax-worker-service");
+        workerService = this.syntaxWorkerService ??= new Service(this);
+      }
       const deferred = this.deferredRestoredSyntax.has(buffer);
       mode = new Mode({
         grammar,
         buffer,
-        service: this.syntaxWorkerService,
+        service: workerService,
         onDeferredStart: deferred ? () => this.deferredRestoredSyntax.delete(buffer) : null,
       });
     } else {
