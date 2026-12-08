@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { once } = require("node:events");
+const { addAbortSignal } = require("node:stream");
+const { TextDecoder } = require("node:util");
 const iconv = require("iconv-lite");
 const { diffChars, diffLines } = require("diff");
 const { PieceTree, DocumentCore, TextPatch: Patch } = require("./text-model");
@@ -13,11 +15,144 @@ const distance = (a, b) => ({
 const asText = (text) => (text instanceof PieceTree ? text : new PieceTree(text));
 const extent = (text) => text.positionAt(text.length);
 const livePatch = () => new Patch({ discardIdentityChanges: true });
+const SOURCE_CHUNK_SIZE = 64 * 1024;
+const REPLACEMENT_CHARACTER = "\uFFFD";
 
 function encodingName(value) {
   const encoding = value || "utf8";
   if (!iconv.encodingExists(encoding)) throw new Error(`Invalid encoding name: ${encoding}`);
   return encoding;
+}
+
+function canonicalEncoding(encoding) {
+  return encoding.toLowerCase().replace(/[^0-9a-z]|:\d{4}$/g, "");
+}
+
+function createUtf8SourceDecoder() {
+  const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const tail = Buffer.allocUnsafe(3);
+  const boundary = Buffer.allocUnsafe(6);
+  let pending = 0;
+  let replacementDecoder;
+  const useReplacementDecoder = () => {
+    replacementDecoder = iconv.getDecoder("utf8", { stripBOM: false });
+    if (pending) replacementDecoder.write(tail.subarray(0, pending));
+    return replacementDecoder;
+  };
+  return {
+    get hasDecodingErrors() {
+      return Boolean(replacementDecoder);
+    },
+    write(bytes) {
+      if (replacementDecoder) return replacementDecoder.write(bytes);
+      let text;
+      try {
+        text = strict.decode(bytes, { stream: true });
+      } catch (error) {
+        if (error.code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw error;
+        return useReplacementDecoder().write(bytes);
+      }
+
+      // Remember the incomplete code point held by the strict decoder. If
+      // the next read fails, replay the suffix with that read to render
+      // replacement text without decoding or copying any earlier content.
+      let input = bytes;
+      if (pending && bytes.length < 4) {
+        tail.copy(boundary, 0, 0, pending);
+        bytes.copy(boundary, pending);
+        input = boundary.subarray(0, pending + bytes.length);
+      }
+      let start = input.length - 1;
+      while (start >= 0 && (input[start] & 0xc0) === 0x80) start--;
+      const lead = input[start];
+      const length = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+      const suffix = input.length - start;
+      pending = start >= 0 && suffix < length ? suffix : 0;
+      if (pending) input.copy(tail, 0, start);
+      return text;
+    },
+    end() {
+      if (replacementDecoder) return replacementDecoder.end() || "";
+      try {
+        return strict.decode();
+      } catch (error) {
+        if (error.code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw error;
+        return useReplacementDecoder().end() || "";
+      }
+    },
+  };
+}
+
+function createSourceDecoder(encoding) {
+  encoding = encodingName(encoding);
+  const name = canonicalEncoding(encoding);
+  if (name === "utf8" || name === "unicode11utf8") return createUtf8SourceDecoder();
+
+  const decoder = iconv.getDecoder(encoding, { stripBOM: false });
+  const utf16 = ["utf16", "utf16le", "utf16be", "ucs2"].includes(name);
+  const utf32 = /^(utf32|ucs4)/.test(name);
+  const unicodeCodec = utf32 || name.startsWith("utf7") || name === "cesu8";
+  const gb18030 =
+    name === "gb18030" || name === "chinese"
+      ? new TextDecoder("gb18030", { fatal: true, ignoreBOM: true })
+      : null;
+  let gb18030Valid = true;
+  let gb18030HasReplacement = false;
+  let bytesRead = 0;
+  let utf16Units = 0;
+  let hasDecodingErrors = false;
+  return {
+    get hasDecodingErrors() {
+      return hasDecodingErrors;
+    },
+    write(bytes) {
+      // The generic UTF-16 and UTF-32 decoders retain a short prefix to
+      // choose endianness. The synchronous reader reuses its input buffer.
+      const undecided =
+        (name === "utf16" && bytesRead + bytes.length < 16) ||
+        ((name === "utf32" || name === "ucs4") && bytesRead + bytes.length < 32);
+      const input = undecided ? Buffer.from(bytes) : bytes;
+      const text = decoder.write(input);
+      bytesRead += bytes.length;
+      if (utf16) {
+        utf16Units += text.length;
+      } else if (!hasDecodingErrors) {
+        if (gb18030) {
+          // GB18030 can encode U+FFFD. Corroborate replacement detection
+          // without comparing against the encoder's preferred byte mapping.
+          try {
+            if (gb18030Valid) gb18030.decode(bytes, { stream: true });
+          } catch {
+            gb18030Valid = false;
+          }
+          gb18030HasReplacement ||= text.includes(REPLACEMENT_CHARACTER);
+          hasDecodingErrors = gb18030HasReplacement && !gb18030Valid;
+        } else if (!unicodeCodec) {
+          // Legacy tables use U+FFFD for unmapped input. Distinct valid byte
+          // sequences can decode to the same character (for example CP932).
+          hasDecodingErrors = text.includes(REPLACEMENT_CHARACTER);
+        }
+      }
+      return text;
+    },
+    end() {
+      const text = decoder.end() || "";
+      if (!hasDecodingErrors) {
+        if (utf16) hasDecodingErrors = bytesRead !== (utf16Units + text.length) * 2;
+        else if (utf32) hasDecodingErrors = bytesRead % 4 !== 0;
+        else if (gb18030 && gb18030Valid) {
+          try {
+            gb18030.decode();
+          } catch {
+            hasDecodingErrors = true;
+          }
+        } else if (!unicodeCodec) {
+          hasDecodingErrors = text.includes(REPLACEMENT_CHARACTER);
+        }
+      }
+      return text;
+    },
+  };
 }
 
 function snapshotMatcher(snapshot) {
@@ -68,23 +203,29 @@ function* decodeSourceChunk(decoder, chunk) {
   // Custom streams need not honor fs.createReadStream's default chunk size.
   // Bound each decoded string before allocating it, preserving decoder state
   // across byte boundaries inside multibyte characters.
-  for (let offset = 0; offset < bytes.length; offset += 65536)
-    yield decoder.write(bytes.subarray(offset, offset + 65536));
+  for (let offset = 0; offset < bytes.length; offset += SOURCE_CHUNK_SIZE)
+    yield decoder.write(bytes.subarray(offset, offset + SOURCE_CHUNK_SIZE));
 }
 
-async function readSource(source, encoding, reference) {
-  const decoder = iconv.getDecoder(encodingName(encoding), { stripBOM: false });
+function openSource(source) {
+  if (typeof source === "string") return fs.createReadStream(source);
+  return typeof source === "function" ? source() : source;
+}
+
+async function readSource(source, encoding, reference, signal) {
+  const decoder = createSourceDecoder(encoding);
   const accumulator = sourceAccumulator(reference);
-  const stream = typeof source === "string" ? fs.createReadStream(source) : source;
+  const stream = openSource(source);
+  if (signal) addAbortSignal(signal, stream);
   for await (const chunk of stream)
     for (const decoded of decodeSourceChunk(decoder, chunk)) accumulator.append(decoded);
   accumulator.append(decoder.end());
-  return accumulator.finish();
+  return { text: accumulator.finish(), hasDecodingErrors: decoder.hasDecodingErrors };
 }
 
 function readSourceSync(filePath, encoding, reference) {
-  const decoder = iconv.getDecoder(encodingName(encoding), { stripBOM: false });
-  const chunk = Buffer.allocUnsafe(64 * 1024);
+  const decoder = createSourceDecoder(encoding);
+  const chunk = Buffer.allocUnsafe(SOURCE_CHUNK_SIZE);
   const fd = fs.openSync(filePath, "r");
   const accumulator = sourceAccumulator(reference);
   try {
@@ -95,30 +236,31 @@ function readSourceSync(filePath, encoding, reference) {
       accumulator.append(decoded);
     }
     accumulator.append(decoder.end());
-    return accumulator.finish();
+    return { text: accumulator.finish(), hasDecodingErrors: decoder.hasDecodingErrors };
   } finally {
     fs.closeSync(fd);
   }
 }
 
-async function sourceMatchesSnapshot(source, encoding, snapshot) {
-  const decoder = iconv.getDecoder(encodingName(encoding), { stripBOM: false });
+async function sourceMatchesSnapshot(source, encoding, snapshot, onDecodingErrors) {
+  const decoder = createSourceDecoder(encoding);
   const ownsStream = typeof source === "string";
-  const stream = ownsStream ? fs.createReadStream(source) : source;
+  const stream = openSource(source);
   // Close our native stream explicitly even after an early mismatch. The
   // default async iterator requests destruction without awaiting native close.
   const chunks = ownsStream ? stream.iterator({ destroyOnReturn: false }) : stream;
   const matches = snapshotMatcher(snapshot);
   let offset = 0;
+  let matchesText = true;
   const accept = (text) => {
-    if (!matches(text, offset)) return false;
+    matchesText = matchesText && matches(text, offset);
     offset += text.length;
-    return true;
+    return matchesText || (Boolean(onDecodingErrors) && !decoder.hasDecodingErrors);
   };
   try {
     for await (const chunk of chunks)
       for (const decoded of decodeSourceChunk(decoder, chunk)) if (!accept(decoded)) return false;
-    return accept(decoder.end() || "") && offset === snapshot.length;
+    return accept(decoder.end()) && matchesText && offset === snapshot.length;
   } finally {
     if (ownsStream && !stream.closed) {
       await new Promise((resolve, reject) => {
@@ -135,11 +277,15 @@ async function sourceMatchesSnapshot(source, encoding, snapshot) {
         stream.destroy();
       });
     }
+    if (decoder.hasDecodingErrors) onDecodingErrors?.();
   }
 }
 
 function* encode(snapshot, encoding) {
-  const encoder = iconv.getEncoder(encodingName(encoding));
+  // The text already contains the BOM when one was present on input. The
+  // generic UTF-16 alias writes little-endian, like iconv's default encoder.
+  const options = canonicalEncoding(encoding) === "utf16" ? { addBOM: false } : undefined;
+  const encoder = iconv.getEncoder(encoding, options);
   let carry = "";
   for (const part of snapshot.chunks()) {
     let text = carry + part;
@@ -682,7 +828,12 @@ class TextStore {
     }
     if (!options.force && this.isModified()) return null;
     const before = this.#text;
-    const text = await readSource(source, options.encoding, this.#base);
+    const { text, hasDecodingErrors } = await readSource(
+      source,
+      options.encoding,
+      this.#base,
+      options.signal,
+    );
     if (!options.force && (this.isModified() || !this.#text.equals(before))) return null;
     const patch = options.patch === false ? null : diff(this.#text, text);
     let error;
@@ -693,12 +844,13 @@ class TextStore {
     }
     if (!options.force && !this.#text.equals(before)) return null;
     this.reset(text);
+    options.didLoad?.(hasDecodingErrors);
     if (error) throw error;
     return patch;
   }
-  loadSync(filePath, encoding = "utf8", progress) {
+  loadSync(filePath, encoding = "utf8", progress, didLoad) {
     if (this.isModified()) return undefined;
-    const text = readSourceSync(filePath, encoding, this.#base);
+    const { text, hasDecodingErrors } = readSourceSync(filePath, encoding, this.#base);
     const patch = diff(this.#text, text);
     let error;
     try {
@@ -707,12 +859,13 @@ class TextStore {
       error = caught;
     }
     this.reset(text);
+    didLoad?.(hasDecodingErrors);
     if (error) throw error;
     return patch;
   }
-  async baseTextMatchesFile(source, encoding) {
+  async baseTextMatchesFile(source, encoding, onDecodingErrors) {
     const base = this.#base;
-    return sourceMatchesSnapshot(source, encoding, base);
+    return sourceMatchesSnapshot(source, encoding, base, onDecodingErrors);
   }
   async save(destination, encoding = "utf8") {
     encoding = encodingName(encoding);

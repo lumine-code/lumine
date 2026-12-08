@@ -2000,6 +2000,8 @@ module.exports = class Pane {
         return "Interrupted system call";
       case "EIO":
         return "I/O error writing file";
+      case "ELOSSYDECODING":
+        return "Reopen the file in the correct encoding before saving";
       case "ENOSPC":
         return "No space left on device";
       case "ENOTSUP":

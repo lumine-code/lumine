@@ -224,6 +224,9 @@ class TextBuffer {
     // them, even if undo happens to return the text to its saved base.
     this.fileState = this.buffer.getLength() > 0 ? "modified" : "unmodified";
     this.fileOperationGeneration = 0;
+    this.lossyRead = null;
+    this.lossyBackingFile = null;
+    this.baseEncoding = null;
 
     // Whether a buffer has ever had a backing file, whether or not it exists
     // now.
@@ -399,6 +402,20 @@ class TextBuffer {
       buffer = new TextBuffer(params);
     }
 
+    // A recovered edit may still contain replacement text from its old
+    // backing bytes, even if a fresh read of the path now succeeds.
+    if (params.lossyRead && (!params.filePath || params.fileState !== "unmodified")) {
+      buffer.lossyRead = params.lossyRead;
+    }
+    if (params.filePath && params.fileState !== "unmodified" && params.lossyRead === null) {
+      // Recovered edits come from the serialized snapshot or patch. A new
+      // problem in the file on disk does not make those edits lossy.
+      if (buffer.lossyRead) {
+        buffer.lossyBackingFile = { ...buffer.lossyRead, file: buffer.file };
+        buffer.lossyRead = null;
+      }
+    }
+
     buffer.id = params.id;
     buffer.preferredLineEnding = params.preferredLineEnding;
     buffer.nextMarkerId = params.nextMarkerId;
@@ -498,6 +515,7 @@ class TextBuffer {
     };
     const saveConfirmation = this.getSaveConfirmation();
     if (saveConfirmation) result.saveConfirmation = saveConfirmation;
+    result.lossyRead = this.lossyRead && { ...this.lossyRead };
 
     const filePath = this.getPath();
     if (filePath) {
@@ -971,6 +989,7 @@ class TextBuffer {
 
     this.encoding = encoding;
     if (this.file) {
+      this.fileOperationGeneration++;
       if (typeof this.file.setEncoding === "function") {
         this.file.setEncoding(encoding);
       }
@@ -993,6 +1012,53 @@ class TextBuffer {
    */
   getEncoding() {
     return this.encoding || (this.file && this.file.getEncoding());
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Tell whether decoding errors prevent overwriting the backing file.
+   * If only the version on disk is affected, saving to another file is allowed.
+   * Detection covers UTF-8, UTF-16 and the legacy encodings offered in the editor.
+   *
+   * @returns {Boolean} Whether saving is blocked by decoding errors.
+   */
+  hasDecodingErrors() {
+    return (
+      this.lossyRead !== null ||
+      (this.lossyBackingFile !== null &&
+        (this.lossyBackingFile.file === this.file ||
+          sameSavePath(this.lossyBackingFile.path, this.getPath())))
+    );
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Reread the backing file with an explicitly chosen encoding. This replaces
+   * the current text and clears its edit history. Confirm discarding any local
+   * edits before calling.
+   *
+   * @param {String} encoding - Encoding to use when decoding the source.
+   *   Use `utf16le` or `utf16be` to preserve byte order on save.
+   *   The generic `utf16` choice detects byte order when reading and writes little-endian.
+   * @param {Object} [options]
+   * @param {AbortSignal} [options.signal] - Cancels an unfinished reread.
+   * @returns {Promise<TextBuffer|undefined>} Resolves to this buffer if the read commits.
+   */
+  async reopenWithEncoding(encoding, { signal } = {}) {
+    if (typeof encoding !== "string" || !encoding) throw new TypeError("An encoding is required");
+    if (!this.file || this.destroyed || this.outstandingSaveCount > 0 || signal?.aborted) return;
+    return this.reloadFromSource({
+      encoding,
+      signal,
+      textRevision: this.getTextRevision(),
+      clearHistory: true,
+      discardChanges: true,
+      mustExist: true,
+    });
   }
 
   setPreferredLineEnding(preferredLineEnding = null) {
@@ -3813,18 +3879,47 @@ class TextBuffer {
    * @public
    * @status public
    *
-   * Determine whether the current path can be saved automatically without
-   * asking for confirmation. Ordinary buffers and paths approved for this
-   * buffer's session return true; policies awaiting approval return false.
+   * Determine whether the current path can be saved automatically.
    *
    * @returns {Boolean} Whether an automatic save may proceed.
    */
   canSaveAutomatically() {
     return (
-      !this.saveConfirmation ||
-      !sameSavePath(this.saveConfirmation.path, this.getPath()) ||
-      this.saveConfirmationDecision === "always"
+      !this.hasDecodingErrors() &&
+      (!this.saveConfirmation ||
+        !sameSavePath(this.saveConfirmation.path, this.getPath()) ||
+        this.saveConfirmationDecision === "always")
     );
+  }
+
+  assertDecodingAllowsSave(file, filePath) {
+    let lossyRead = this.lossyRead;
+    const observed = this.lossyBackingFile;
+    if (!lossyRead && observed) {
+      if (
+        file === observed.file ||
+        sameSavePath(filePath, observed.path) ||
+        sameSavePath(filePath, observed.file.getPath())
+      ) {
+        lossyRead = observed;
+      } else if (file instanceof File && observed.file instanceof File) {
+        // A distinct Save As name can still refer to the protected source.
+        const options = { bigint: true, throwIfNoEntry: false };
+        const destination = fs.statSync(filePath, options);
+        const source = destination && fs.statSync(observed.file.getPath(), options);
+        if (source && source.dev === destination.dev && source.ino === destination.ino) {
+          lossyRead = observed;
+        }
+      }
+    }
+    if (lossyRead) {
+      const error = new Error(
+        "Some file bytes could not be decoded. Reopen the file in the correct encoding using Encoding Selector: Show, then save again.",
+      );
+      error.code = "ELOSSYDECODING";
+      error.path = lossyRead.path ?? filePath;
+      throw error;
+    }
   }
 
   /** @private */
@@ -3832,6 +3927,11 @@ class TextBuffer {
     if (this.destroyed) return Promise.reject(new Error("Can't save destroyed buffer"));
     if (!file) return Promise.reject(new Error("Can't save a buffer with no file"));
     const filePath = file.getPath();
+    try {
+      this.assertDecodingAllowsSave(file, filePath);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     const confirmation = this.saveConfirmation;
     if (!confirmation || !sameSavePath(confirmation.path, filePath)) {
       return this.performSave(file);
@@ -3889,6 +3989,7 @@ class TextBuffer {
     if (!file) throw new Error("Can't save a buffer with no file");
 
     const filePath = file.getPath();
+    this.assertDecodingAllowsSave(file, filePath);
 
     if (operation) operation.started = true;
     this.fileOperationGeneration++;
@@ -3906,19 +4007,19 @@ class TextBuffer {
       let releaseRecovery;
       if (this.prepareSaveRecovery) {
         releaseRecovery = await this.prepareSaveRecovery(filePath);
-        if (operation) {
-          try {
-            this.assertConfirmedSaveCurrent(operation);
-          } catch (error) {
-            await releaseRecovery?.();
-            throw error;
-          }
-        }
+      }
+      try {
+        if (operation) this.assertConfirmedSaveCurrent(operation);
+        this.assertDecodingAllowsSave(file, filePath);
+      } catch (error) {
+        await releaseRecovery?.();
+        throw error;
       }
 
+      const encoding = this.getEncoding();
       const destination = localFile ? filePath : file.createWriteStream();
       try {
-        await this.buffer.save(destination, this.getEncoding());
+        await this.buffer.save(destination, encoding);
       } catch (error) {
         if (!["EACCES", "EPERM"].includes(error.code) || !localFile) throw error;
 
@@ -3931,7 +4032,8 @@ class TextBuffer {
           try {
             await winattr.setAttributes(filePath, { hidden: false });
             try {
-              await this.buffer.save(filePath, this.getEncoding());
+              this.assertDecodingAllowsSave(file, filePath);
+              await this.buffer.save(filePath, encoding);
             } finally {
               await winattr.setAttributes(filePath, { hidden: true });
             }
@@ -3941,7 +4043,8 @@ class TextBuffer {
         } else {
           const fsAdmin = require("@lumine-code/fs-admin");
           try {
-            await this.buffer.save(fsAdmin.createWriteStream(filePath), this.getEncoding());
+            this.assertDecodingAllowsSave(file, filePath);
+            await this.buffer.save(fsAdmin.createWriteStream(filePath), encoding);
           } catch {
             throw error;
           }
@@ -3950,8 +4053,10 @@ class TextBuffer {
 
       // Keep the recovery copy if opening or writing the destination failed.
       void releaseRecovery?.();
+      this.lossyBackingFile = null;
       this.didHaveFileOnDisk = true;
       this.setFile(file);
+      this.baseEncoding = encoding;
       this.fileOperationGeneration++;
       this.digestWhenLastPersisted = this.buffer.baseTextDigest();
       this.loaded = true;
@@ -3975,9 +4080,13 @@ class TextBuffer {
    * @returns {Promise<TextBuffer|undefined>} Resolves to this buffer after loading, or undefined when a newer operation supersedes the load.
    */
   async reload() {
+    return this.reloadFromSource({ discardChanges: true });
+  }
+
+  async reloadFromSource(options) {
     this.explicitReloadDepth++;
     try {
-      return await this.load({ discardChanges: true, internal: true });
+      return await this.load({ ...options, internal: true });
     } finally {
       this.explicitReloadDepth--;
       if (this.explicitReloadDepth === 0 && this.pendingFileReconcile) {
@@ -4116,28 +4225,36 @@ class TextBuffer {
   }
 
   loadSync(options) {
-    this.fileOperationGeneration++;
+    const operationGeneration = ++this.fileOperationGeneration;
     this.updateDidHaveFileOnDisk();
     let patch;
     let checkpoint = null;
     let changesText = false;
     try {
       try {
-        patch = this.buffer.loadSync(this.getPath(), this.getEncoding(), (percentDone, patch) => {
-          if (textChangesOnlyPatch(patch)?.getChangeCount() > 0) {
-            changesText = true;
-            checkpoint = this.historyProvider.createCheckpoint({
-              markers: this.createMarkerSnapshot(),
-              isBarrier: true,
-            });
-            this.emitter.emit("will-reload");
-            this.emitWillChangeEvent();
-          }
-        });
+        const encoding = this.getEncoding();
+        const filePath = this.getPath();
+        patch = this.buffer.loadSync(
+          filePath,
+          encoding,
+          (_percent, patch) => {
+            if (textChangesOnlyPatch(patch)?.getChangeCount() > 0) {
+              changesText = true;
+              checkpoint = this.historyProvider.createCheckpoint({
+                markers: this.createMarkerSnapshot(),
+                isBarrier: true,
+              });
+              this.emitter.emit("will-reload");
+              this.emitWillChangeEvent();
+            }
+            return this.fileOperationGeneration === operationGeneration && !this.isDestroyed();
+          },
+          (decodingErrors) => {
+            if (changesText) this._textRevision++;
+            this.recordLoadedDecoding(filePath, encoding, decodingErrors);
+          },
+        );
       } finally {
-        // Native loading can commit text even when a reload observer throws.
-        // Invalidate before either finishLoading or the outer error handler.
-        if (changesText) this._textRevision++;
         this.cachedText = null;
       }
       patch = textChangesOnlyPatch(patch);
@@ -4157,25 +4274,49 @@ class TextBuffer {
     return this;
   }
 
-  async load(options) {
-    this.pendingFileLoads++;
-    this.updateDidHaveFileOnDisk();
+  recordLoadedDecoding(filePath, encoding, decodingErrors) {
+    this.lossyRead = decodingErrors ? { path: filePath, revision: this.getTextRevision() } : null;
+    this.lossyBackingFile = null;
+    this.baseEncoding = encoding;
+  }
 
+  async load(options) {
     const file = this.file;
+    const filePath = file.getPath();
+    this.updateDidHaveFileOnDisk();
+    this.pendingFileLoads++;
     const loadCount = ++this.loadCount;
     const operationGeneration = ++this.fileOperationGeneration;
+    const encoding = options?.encoding ?? this.getEncoding();
+    const isCurrent = () =>
+      this.loadCount === loadCount &&
+      this.fileOperationGeneration === operationGeneration &&
+      this.file === file &&
+      this.getPath() === filePath &&
+      !this.isDestroyed();
 
     let checkpoint = null;
     let patch;
     let guardedPatch;
+    let changesText = false;
+    let committed = false;
+    let encodingChanged = false;
     try {
-      const source = file instanceof File ? file.getPath() : file.createReadStream();
+      const source = file instanceof File ? filePath : () => file.createReadStream();
       patch = await this.buffer.load(
         source,
         {
-          encoding: this.getEncoding(),
+          encoding,
           force: options && options.discardChanges,
           patch: this.loaded,
+          signal: options?.signal,
+          didLoad: (decodingErrors) => {
+            if (changesText) this._textRevision++;
+            this.recordLoadedDecoding(filePath, encoding, decodingErrors);
+            encodingChanged = options?.encoding != null && encoding !== this.getEncoding();
+            if (encodingChanged) this.encoding = encoding;
+            committed = true;
+          },
         },
         // The text loader calls this once more before applying its patch.
         // Ignoring an obsolete result only after it resolves is too late: it
@@ -4183,15 +4324,14 @@ class TextBuffer {
         // the diff returned by the next load.
         (_percentDone, patch) => {
           const current =
-            this.loadCount === loadCount &&
-            this.fileOperationGeneration === operationGeneration &&
-            this.file === file &&
-            !this.isDestroyed();
+            isCurrent() &&
+            !options?.signal?.aborted &&
+            (options?.textRevision == null || this.getTextRevision() === options.textRevision);
           // The final guard receives the patch and returns straight into the
           // text reset; progress-only callbacks do not change the text.
           if (current && patch !== undefined) {
             guardedPatch = textChangesOnlyPatch(patch);
-            if (patch === null || guardedPatch.getChangeCount() > 0) this._textRevision++;
+            changesText = patch === null || guardedPatch.getChangeCount() > 0;
           }
           return current;
         },
@@ -4199,11 +4339,7 @@ class TextBuffer {
 
       // If this is not the most recent load of this file, then we should bow
       // out and let the newer call to `load` handle the tasks below.
-      if (
-        this.loadCount !== loadCount ||
-        this.fileOperationGeneration !== operationGeneration ||
-        this.file !== file
-      ) {
+      if (!isCurrent() || (options?.encoding != null && !committed)) {
         return;
       }
 
@@ -4215,32 +4351,46 @@ class TextBuffer {
       // encoding change, must compare the unchanged base text with the file
       // instead of treating the cancelled load as a successful reload.
       if (patch == null && this.loaded && !options?.discardChanges) {
-        await this.reconcileFileChangeAfterCancelledLoad(loadCount, operationGeneration, file);
+        await this.reconcileFileChangeAfterCancelledLoad(
+          loadCount,
+          operationGeneration,
+          file,
+          file instanceof File ? (this.baseEncoding ?? encoding) : encoding,
+        );
         return this;
       }
 
-      if (patch) {
-        if (patch.getChangeCount() > 0) {
-          checkpoint = this.historyProvider.createCheckpoint({
-            markers: this.createMarkerSnapshot(),
-            isBarrier: true,
-          });
-          this.emitter.emit("will-reload");
-          this.emitWillChangeEvent();
-        } else if (options && options.discardChanges) {
-          this.emitter.emit("will-reload");
+      if (options?.encoding != null) {
+        this.historyProvider.clearUndoStack();
+        this.historyProvider.clearRedoStack();
+      }
+
+      try {
+        if (patch) {
+          if (patch.getChangeCount() > 0) {
+            checkpoint = this.historyProvider.createCheckpoint({
+              markers: this.createMarkerSnapshot(),
+              isBarrier: true,
+            });
+            this.emitter.emit("will-reload");
+            this.emitWillChangeEvent();
+          } else if (options && options.discardChanges) {
+            this.emitter.emit("will-reload");
+          }
+        }
+        this.finishLoading(checkpoint, patch, options);
+      } finally {
+        if (encodingChanged && this.file === file && this.getEncoding() === encoding) {
+          file.setEncoding?.(encoding);
+          this.emitter.emit("did-change-encoding", encoding);
         }
       }
-      this.finishLoading(checkpoint, patch, options);
     } catch (error) {
+      if (options?.encoding != null && !committed && (!isCurrent() || options.signal?.aborted)) {
+        return;
+      }
       if ((!options || !options.mustExist) && error.code === "ENOENT") {
-        if (
-          this.loadCount !== loadCount ||
-          this.fileOperationGeneration !== operationGeneration ||
-          this.file !== file
-        ) {
-          return this;
-        }
+        if (!isCurrent()) return this;
         // An automatic read can race with deletion. It leaves the text intact,
         // so only initial loads and explicit reloads publish reload events.
         const notifyReload = !this.loaded || Boolean(options?.discardChanges);
@@ -4383,11 +4533,11 @@ class TextBuffer {
     return this;
   }
 
-  async reconcileFileChangeAfterCancelledLoad(loadCount, operationGeneration, file) {
-    const source = file instanceof File ? file.getPath() : file.createReadStream();
-    let baseTextMatchesFile;
+  async reconcileFileChangeAfterCancelledLoad(loadCount, operationGeneration, file, encoding) {
+    const source = file instanceof File ? file.getPath() : () => file.createReadStream();
+    let comparison;
     try {
-      baseTextMatchesFile = await this.compareFileWithBaseText(source);
+      comparison = await this.compareFileWithBaseText(source, encoding);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       if (
@@ -4413,7 +4563,9 @@ class TextBuffer {
       return;
     }
 
-    if (baseTextMatchesFile) {
+    this.recordComparedDecoding(file, comparison.lossyRead);
+    if (comparison.matches) {
+      if (!comparison.lossyRead) this.baseEncoding = encoding;
       this.updateFileStateFromBuffer({ resolveStickyState: true });
     } else {
       // A save prompt can open after this load starts but before its backing
@@ -4677,16 +4829,29 @@ class TextBuffer {
     this.emitter.emit("did-reload");
   }
 
-  async compareFileWithBaseText(source) {
+  async compareFileWithBaseText(source, encoding = this.baseEncoding ?? this.getEncoding()) {
+    const file = this.file;
+    const path = file.getPath();
+    const revision = this.getTextRevision();
     this.pendingFileLoads++;
     try {
-      return await this.buffer.baseTextMatchesFile(source, this.getEncoding());
+      let hasDecodingErrors = false;
+      const matches = await this.buffer.baseTextMatchesFile(source, encoding, () => {
+        hasDecodingErrors = true;
+      });
+      return { matches, lossyRead: hasDecodingErrors ? { path, revision, file } : null };
     } finally {
       this.pendingFileLoads--;
       if (this.pendingFileLoads === 0) {
         for (const resolve of this.fileLoadWaiters.splice(0)) resolve();
       }
     }
+  }
+
+  recordComparedDecoding(file, lossyRead) {
+    // A clean comparison scans to EOF. It can clear an observation about
+    // this file, while only a committed reload can clear the buffer's state.
+    if (lossyRead || this.lossyBackingFile?.file === file) this.lossyBackingFile = lossyRead;
   }
 
   async beginFileOperation() {
@@ -4754,10 +4919,10 @@ class TextBuffer {
         // `setFile`) may transform its contents on the way in and out, so its
         // raw bytes on disk are not what the base text was loaded from —
         // comparing against the path would report a conflict for every save.
-        const source = file instanceof File ? file.getPath() : file.createReadStream();
-        let baseTextMatchesFile;
+        const source = file instanceof File ? file.getPath() : () => file.createReadStream();
+        let comparison;
         try {
-          baseTextMatchesFile = await this.compareFileWithBaseText(source);
+          comparison = await this.compareFileWithBaseText(source);
         } catch (error) {
           if (error.code === "ENOENT") return onDidDelete();
           throw error;
@@ -4770,7 +4935,8 @@ class TextBuffer {
           return;
         }
 
-        if (!baseTextMatchesFile) {
+        this.recordComparedDecoding(file, comparison.lossyRead);
+        if (!comparison.matches) {
           // A confirmation can open while this read is pending and capture the
           // generation above. Invalidate it when the changed backing contents
           // are observed, before publishing conflict to save-capable observers.
