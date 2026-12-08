@@ -18,6 +18,7 @@ const {
 // more than the row does once the query machinery is warm.
 const FOLD_WINDOW_ROWS_BEHIND = 100;
 const FOLD_WINDOW_ROWS_AHEAD = 300;
+const FOLD_SCAN_WINDOW_ROWS = 256;
 const FOLD_INDEX_BLOCK = 128;
 
 // Acts like `comparePoints`, but treats starting and ending boundaries
@@ -126,15 +127,47 @@ class FoldResolver {
   // Retrieve the first valid fold range for this row in this language layer —
   // that is, the first fold range that spans more than one row.
   getFoldRangeForRow(row, { localOnly = false } = {}) {
-    const prepared = this.currentPreparedRanges();
-    if (prepared) {
-      const range = prepared[firstStartingAtOrAfter(prepared, row)];
-      return range?.start.row === row ? range : null;
-    }
-    return this.resolveWithinBudget(() => this.computeFoldRangeForRow(row, localOnly));
+    const prepared = this.preparedFoldRangeForRow(row);
+    if (prepared !== undefined) return prepared;
+
+    return this.resolveWithinBudget(() => {
+      const work = this.computeFoldRangeForRow(row, { localOnly, allowFullScan: true });
+      let step = work.next();
+      while (!step.done) {
+        checkPredicateTextLength(0);
+        step = work.next();
+      }
+      return step.value;
+    });
   }
 
-  computeFoldRangeForRow(row, localOnly) {
+  async getWorkerFoldRangeForRow(row, { signal, yieldTurn }) {
+    signal?.throwIfAborted();
+    const prepared = this.preparedFoldRangeForRow(row);
+    if (prepared !== undefined) return prepared;
+
+    const { layer } = this;
+    const tree = layer.tree;
+    const query = layer.queries.foldsQuery;
+    const epoch = layer.languageMode.getSyntaxRequestEpoch();
+    const work = this.computeFoldRangeForRow(row);
+    let step = this.resolveWithinBudget(() => work.next());
+    while (!step.done) {
+      await yieldTurn();
+      signal?.throwIfAborted();
+      if (
+        layer.destroyed ||
+        tree !== layer.tree ||
+        query !== layer.queries.foldsQuery ||
+        epoch !== layer.languageMode.getSyntaxRequestEpoch()
+      )
+        throw Object.assign(new Error("Fold scan is obsolete"), { name: "AbortError" });
+      step = this.resolveWithinBudget(() => work.next());
+    }
+    return step.value;
+  }
+
+  *computeFoldRangeForRow(row, { localOnly = false, allowFullScan = false } = {}) {
     if (!this.layer.tree || !this.layer.queries.foldsQuery) {
       return null;
     }
@@ -145,6 +178,7 @@ class FoldResolver {
     if (!tree) return null;
     // Search for folds that begin somewhere on the given row.
     let iterator = this.getOrCreateBoundariesIterator(tree.rootNode, start, end);
+    const { boundaries, boundariesRange, dividedFoldEndsByStartNodeId } = this;
 
     // More than one fold can match for a given row, so we'll stop as soon as
     // we find the fold that starts earliest on the row. (The fold itself will
@@ -164,7 +198,26 @@ class FoldResolver {
           return range;
         }
       } else if (name === "fold.start") {
-        let range = this.resolveRangeForDividedFold(capture, localOnly);
+        let matchedEnd = dividedFoldEndsByStartNodeId.get(capture.node.id);
+        if (!matchedEnd) {
+          const extent = this.layer.getExtent();
+          if (!boundariesRange.containsRange(extent)) {
+            if (localOnly) throw new QueryBudgetExceeded("fold-scan-needed");
+            if (this.foldQueryRequiresPrefix()) {
+              if (!allowFullScan) throw new QueryBudgetExceeded("fold-scan-needed");
+              this.getOrCreateBoundariesIterator(tree.rootNode, extent.start, extent.end);
+              matchedEnd = this.dividedFoldEndsByStartNodeId.get(capture.node.id);
+            } else {
+              matchedEnd = yield* this.scanForDividedFoldEnd(
+                capture,
+                boundaries,
+                boundariesRange.end,
+                extent.end,
+              );
+            }
+          }
+        }
+        let range = this.rangeForDividedFold(capture, matchedEnd);
         if (this.isValidFold(range)) {
           return range;
         }
@@ -218,7 +271,10 @@ class FoldResolver {
       if (name === "fold") {
         range = this.resolveRangeForSimpleFold(capture);
       } else if (name === "fold.start") {
-        range = this.resolveRangeForDividedFold(capture);
+        range = this.rangeForDividedFold(
+          capture,
+          this.dividedFoldEndsByStartNodeId.get(capture.node.id),
+        );
       }
       if (this.isValidFold(range)) {
         // Recognize only the first fold for each row.
@@ -285,9 +341,6 @@ class FoldResolver {
       return this.boundaries.ge(start);
     }
 
-    let scopeResolver = this.layer.scopeResolver;
-    scopeResolver.reset();
-
     // A fresh query pays the same machinery whether it reads one row or a few
     // hundred, and single-row requests arrive in runs — the gutter resolving
     // rows as they scroll in. Reading a window around the request lets those
@@ -318,23 +371,35 @@ class FoldResolver {
       queryEnd = this.buffer.positionForCharacterIndex(window.endIndex);
     }
 
+    const { boundaries, dependencies, pairs } =
+      requestedStart === requestedEnd
+        ? { boundaries: createTree(compareBoundaries), dependencies: [], pairs: new Map() }
+        : this.buildBoundaries(rootNode, queryStart, queryEnd, { pairDividedFolds: true });
+    this.boundaries = boundaries;
+    this.dividedFoldEndsByStartNodeId = pairs;
+    for (const node of dependencies) this.layer.foldNodesToInvalidateOnChange.add(node);
+    // The widened range, so the neighbors this pass read for can reuse it.
+    this.boundariesRange = new Range(queryStart, queryEnd);
+    this.boundariesTree = this.layer.tree;
+    this.boundariesEpoch = this.layer.languageMode?.getSyntaxRequestEpoch?.();
+
+    return boundaries.ge(start);
+  }
+
+  buildBoundaries(rootNode, queryStart, queryEnd, { pairDividedFolds = false } = {}) {
+    const scopeResolver = this.layer.scopeResolver;
+    scopeResolver.reset();
     // Instead of keying off of a plain buffer position, this tree also
     // considers whether the boundary is a fold start or a fold end. If one
     // boundary ends at the same point that another one starts, the ending
     // boundary will be visited first.
     let boundaries = createTree(compareBoundaries);
-    const queryResult =
-      requestedStart === requestedEnd
-        ? { complete: true, results: [] }
-        : runQuery(
-            this.layer.queries.foldsQuery,
-            rootNode,
-            {
-              startPosition: queryStart,
-              endPosition: queryEnd,
-            },
-            this.queryBudget,
-          );
+    const queryResult = runQuery(
+      this.layer.queries.foldsQuery,
+      rootNode,
+      { startPosition: queryStart, endPosition: queryEnd },
+      this.queryBudget,
+    );
     if (!queryResult.complete) throw new QueryBudgetExceeded(queryResult.reason);
     const captures = queryResult.results;
     const invalidatedNodes = [];
@@ -379,27 +444,19 @@ class FoldResolver {
               },
               capture,
             );
-          } else if (capture.name.startsWith("fold.")) {
+          } else if (capture.name === "fold.start" || capture.name === "fold.end") {
             let key = this.keyForDividedFold(capture);
             boundaries = boundaries.insert(key, capture);
           }
         }
-        return this.indexDividedFoldPairs(boundaries);
+        return pairDividedFolds ? this.indexDividedFoldPairs(boundaries) : null;
       }, this.queryBudget);
     } finally {
       scopeResolver.reset();
     }
     if (!resolved.complete) throw new QueryBudgetExceeded(resolved.reason);
 
-    this.boundaries = boundaries;
-    this.dividedFoldEndsByStartNodeId = resolved.value;
-    for (const node of invalidatedNodes) this.layer.foldNodesToInvalidateOnChange.add(node);
-    // The widened range, so the neighbors this pass read for can reuse it.
-    this.boundariesRange = new Range(queryStart, queryEnd);
-    this.boundariesTree = this.layer.tree;
-    this.boundariesEpoch = this.layer.languageMode?.getSyntaxRequestEpoch?.();
-
-    return boundaries.ge(start);
+    return { boundaries, dependencies: invalidatedNodes, pairs: resolved.value };
   }
 
   indexDividedFoldPairs(boundaries) {
@@ -420,28 +477,102 @@ class FoldResolver {
     return ends;
   }
 
-  // Given a `@fold.start` capture, queries the rest of the layer's extent to
-  // find a matching `@fold.end`.
-  resolveRangeForDividedFold(capture, localOnly = false) {
-    let { name } = capture;
-    if (name !== "fold.start") {
-      return null;
-    }
+  foldQueryRequiresPrefix() {
+    // These predicates can refer to data stored by a capture in an earlier
+    // window. Process their queries in layer order with a shared resolver.
+    const { scopeResolver, queries } = this.layer;
+    const { setProperties, assertedProperties, refutedProperties } = queries.foldsQuery;
+    const usesCaptureData = (key) =>
+      ["rangeWithData", "descendantOfNodeWithData"].includes(
+        scopeResolver.normalizeTestProperty(key),
+      );
+    return (
+      [setProperties, assertedProperties, refutedProperties].some((patterns) =>
+        patterns?.some((properties) =>
+          Object.keys(properties ?? {}).some((key) => usesCaptureData(key)),
+        ),
+      ) ||
+      setProperties?.some((properties) =>
+        Object.keys(properties ?? {}).some((key) => scopeResolver.capturePropertyIsAdjustment(key)),
+      )
+    );
+  }
 
-    let matchedEndCapture = this.dividedFoldEndsByStartNodeId.get(capture.node.id);
-    if (!matchedEndCapture) {
-      // The local gutter query usually contains both ends of a short block.
-      // Its paired boundaries are already exact; widening to the whole layer
-      // here repeats a document-wide query before every indentation request
-      // sharing this worker can run. Only an unresolved end needs that scan.
-      const extent = this.layer.getExtent();
-      if (!this.canReuseBoundaries(extent.start, extent.end)) {
-        if (localOnly) throw new QueryBudgetExceeded("fold-scan-needed");
-        this.getOrCreateBoundariesIterator(this.layer.tree.rootNode, extent.start, extent.end);
+  // Carry nesting from the gutter window into bounded forward queries. Keep
+  // their boundaries separate so the next gutter row can reuse its window.
+  *scanForDividedFoldEnd(capture, boundaries, windowEnd, extentEnd) {
+    const { buffer, layer } = this;
+    const rootNode = layer.tree.rootNode;
+    extentEnd = buffer.clipPosition(extentEnd);
+    const endIndex = buffer.characterIndexForPosition(extentEnd);
+    const source = buffer.getTextSnapshot();
+    windowEnd = Point.min(windowEnd, extentEnd);
+    let iterator = boundaries.gt(this.keyForDividedFold(capture));
+    let depth = 0;
+    let matchedEnd = null;
+    const dependencies = [];
+    let maxWidth = Math.min(this.queryBudget.maxRangeLength ?? Infinity, DEFAULTS.maxWindowLength);
+    if (maxWidth < 2) throw new QueryBudgetExceeded("range-limit");
+    for (;;) {
+      const finalWindow = windowEnd.isEqual(extentEnd);
+      while (iterator.key) {
+        checkPredicateTextLength(0);
+        const order = comparePoints(iterator.key.position, windowEnd);
+        // A boundary at the seam belongs to the next window, except at EOF.
+        if (order > 0 || (order === 0 && !finalWindow)) break;
+        const boundary = iterator.value;
+        if (boundary.name === "fold.end") {
+          if (depth === 0) {
+            matchedEnd = boundary;
+            break;
+          }
+          depth--;
+        } else if (boundary.name === "fold.start") {
+          depth++;
+        }
+        iterator.next();
       }
-      matchedEndCapture = this.dividedFoldEndsByStartNodeId.get(capture.node.id);
-    }
+      if (matchedEnd || finalWindow) break;
 
+      const start = windowEnd;
+      const startIndex = buffer.characterIndexForPosition(start);
+      const rowLimit = buffer.characterIndexForPosition(
+        new Point(start.row + FOLD_SCAN_WINDOW_ROWS, 0),
+      );
+      for (;;) {
+        yield;
+        const window = boundedQueryRange(
+          source,
+          startIndex,
+          Math.min(rowLimit, endIndex),
+          maxWidth,
+        );
+        if (window.empty) throw new QueryBudgetExceeded("range-limit");
+        windowEnd = buffer.positionForCharacterIndex(window.endIndex);
+        let queried;
+        try {
+          queried = this.buildBoundaries(rootNode, start, windowEnd);
+        } catch (error) {
+          const smaller = Math.floor((window.endIndex - startIndex) / 2);
+          if (
+            smaller < 2 ||
+            !(error instanceof QueryBudgetExceeded) ||
+            !["timeout", "match-limit", "result-limit", "capture-limit"].includes(error.reason)
+          )
+            throw error;
+          maxWidth = smaller;
+          continue;
+        }
+        for (const node of queried.dependencies) dependencies.push(node);
+        iterator = queried.boundaries.ge(start);
+        break;
+      }
+    }
+    for (const node of dependencies) layer.foldNodesToInvalidateOnChange.add(node);
+    return matchedEnd;
+  }
+
+  rangeForDividedFold(capture, matchedEndCapture) {
     // There's no guarantee that a matching `@fold.end` will even appear, so if
     // it doesn't, then this row does not contain a valid fold.
     if (!matchedEndCapture) {
@@ -464,6 +595,13 @@ class FoldResolver {
     )
       return prepared.ranges;
     return null;
+  }
+
+  preparedFoldRangeForRow(row) {
+    const prepared = this.currentPreparedRanges();
+    if (!prepared) return undefined;
+    const range = prepared[firstStartingAtOrAfter(prepared, row)];
+    return range?.start.row === row ? range : null;
   }
 
   beginRangeCollection() {

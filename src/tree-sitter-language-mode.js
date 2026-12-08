@@ -2440,8 +2440,21 @@ class TreeSitterLanguageMode {
   }
 
   async getWorkerFoldRangeForRow(row, options) {
+    if (!this.tokenized || this.publicationPending) return null;
+    const point = new Point(row, this.buffer.lineLengthForRow(row));
+    const layers = this.languageLayersAtPoint(point);
+    this.ensureQueriesForLayersSync("foldsQuery", layers);
     try {
-      return this.getFoldRangeForRow(row, 4, { localOnly: true });
+      let best = null;
+      let bestDepth = -1;
+      for (const { depth, foldResolver } of layers) {
+        const range = await foldResolver?.getWorkerFoldRangeForRow(row, options);
+        if (range && depth > bestDepth) {
+          best = range;
+          bestDepth = depth;
+        }
+      }
+      return best;
     } catch (error) {
       if (
         !FoldResolver.needsRangeCollection(error) &&
@@ -2449,8 +2462,7 @@ class TreeSitterLanguageMode {
       )
         throw error;
     }
-    const point = new Point(row, this.buffer.lineLengthForRow(row));
-    await this.prepareWorkerFoldRanges(this.languageLayersAtPoint(point), options);
+    await this.prepareWorkerFoldRanges(layers, options);
     return this.getFoldRangeForRow(row, 4, { localOnly: true });
   }
 

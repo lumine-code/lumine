@@ -64,7 +64,7 @@ test("fold rendering waits for a current tree without forcing a synchronous pars
   assert.equal(queried, true);
 });
 
-test("nested divided folds reuse exact local pairs and still search for distant ends", async (t) => {
+test("nested divided folds reuse local pairs and stop scanning after distant ends", async (t) => {
   const host = new Host();
   try {
     for (const [key, schema] of Object.entries(require("../../src/config-schema")))
@@ -107,11 +107,22 @@ test("nested divided folds reuse exact local pairs and still search for distant 
     await layer.grammar.setQueryForTest(
       "foldsQuery",
       `
-      ((identifier) @fold.start (#eq? @fold.start "outer"))
+      ((identifier) @fold.start (#match? @fold.start "^(outer|inner)$"))
       ((identifier) @fold.end (#eq? @fold.end "done"))
     `,
     );
-    const distant = "outer\n" + "value = 1\n".repeat(600) + "done\n";
+    // The nested start is at the end of the outer fold's initial local window.
+    const innerStart = 301;
+    const innerEnd = 700;
+    const outerEnd = 1100;
+    const unmatchedStart = outerEnd + 3;
+    const lines = Array(outerEnd + 1 + 2000).fill("value = 1");
+    lines[0] = "outer";
+    lines[innerStart] = "inner";
+    lines[innerEnd] = "done";
+    lines[outerEnd] = "done";
+    lines[unmatchedStart] = "inner";
+    const distant = lines.join("\n");
     await host.dispatch("edit", {
       session: 1,
       beforeRevision: 0,
@@ -119,20 +130,77 @@ test("nested divided folds reuse exact local pairs and still search for distant 
       changes: [{ startIndex: 0, oldEndIndex: text.length, text: distant }],
     });
     await host.dispatch("settle", { ...data, revision: 1 });
-    resolver.reset();
     const distantQuery = layer.queries.foldsQuery,
       distantCaptures = distantQuery.captures;
-    const ends = [];
+    windows.length = 0;
     t.mock.method(distantQuery, "captures", function (node, options) {
-      ends.push(options.endPosition.row);
+      windows.push(options);
       return distantCaptures.call(this, node, options);
     });
-    assert.ok(resolver.getFoldRangeForRow(0).end.row >= 600);
-    assert.equal(ends[0], 301);
-    assert.ok(ends.at(-1) >= 601);
+
+    resolver.reset();
+    assert.deepEqual(foldRows([resolver.getFoldRangeForRow(0)]), [[0, outerEnd - 1]]);
+    assertBoundedScan(outerEnd);
+
+    resolver.reset();
+    windows.length = 0;
+    const { value: workerFold } = await host.dispatch("builtin", {
+      ...data,
+      revision: 1,
+      method: "getFoldRangeForRow",
+      args: [innerStart, 4],
+    });
+    assert.deepEqual(foldRows([workerFold]), [[innerStart, innerEnd - 1]]);
+    assertBoundedScan(innerEnd);
+
+    resolver.reset();
+    windows.length = 0;
+    assert.equal(resolver.getFoldRangeForRow(unmatchedStart), null);
+    const lastRow = lines.length - 1;
+    assert.equal(windows.at(-1).endPosition.row, lastRow);
+    assertBoundedScan(lastRow);
+
+    function assertBoundedScan(endRow) {
+      assert.ok(windows.length > 1);
+      for (const { startPosition, endPosition } of windows) {
+        const span = endPosition.row - startPosition.row;
+        assert.ok(span <= 512, `fold scan queried a ${span}-row window`);
+        assert.ok(endPosition.row <= endRow + 512, `fold scan continued beyond row ${endRow}`);
+      }
+    }
   } finally {
     host.close();
   }
+});
+
+test("divided fold predicates can read range data from before the search window", async (t) => {
+  const text = `[\n  true,\n${"  0,\n".repeat(299)}  1,\n  2,\n  false\n]`;
+  const { mode, builtin } = await openJson(t, text);
+  const layer = mode.rootLanguageLayer;
+  await layer.grammar.setQueryForTest(
+    "foldsQuery",
+    `
+    (true) @fold.start
+    ((array (number) @_IGNORE_)
+      (#eq? @_IGNORE_ "1")
+      (#set! adjust.startAt nextNamedSibling.startPosition)
+      (#set! adjust.endAt nextNamedSibling.endPosition)
+      (#set! permitted "yes"))
+    ((number) @fold.end
+      (#eq? @fold.end "2")
+      (#is? test.rangeWithData "permitted yes"))
+    (false) @fold.end
+    `,
+  );
+  // The marker on row 301 deliberately transfers data to the mate on row 302.
+  t.mock.method(Object.getPrototypeOf(layer.scopeResolver), "warnAboutExceededRange", () => {});
+  mode.queryBudget = { now: () => 0 };
+  mode.ensureQueriesForLayersSync("foldsQuery");
+  const resolver = layer.foldResolver;
+
+  assert.deepEqual(foldRows([resolver.getFoldRangeForRow(1)]), [[1, 301]]);
+  resolver.reset();
+  assert.deepEqual(foldRows([await builtin("getFoldRangeForRow", [1, 4])]), [[1, 301]]);
 });
 
 test("worker fold commands enumerate and locate nested folds beyond the range limit", async (t) => {
@@ -192,7 +260,10 @@ test(
 );
 
 test("fold scans discard cancelled work and distinguish an exhausted budget", async (t) => {
-  const { host, mode, builtin } = await openJson(t, `[\n${"  [1],\n".repeat(400)}  [2]\n]\n`);
+  const { host, mode, builtin } = await openJson(
+    t,
+    `[\n  true,\n${"  [1],\n".repeat(700)}  false\n]`,
+  );
   mode.queryCaptureChunkRows = 1;
   const controller = new AbortController();
   const originalYield = host.yieldForInput;
@@ -214,7 +285,25 @@ test("fold scans discard cancelled work and distinguish an exhausted budget", as
     reason: "timeout",
   });
   mode.queryBudget = undefined;
-  assert.deepEqual(foldRows(await builtin("getFoldableRanges", [4])), [[0, 402]]);
+  assert.deepEqual(foldRows(await builtin("getFoldableRanges", [4])), [[0, 703]]);
   mode.invalidateSyntaxRequestEpoch();
   assert.equal(mode.rootLanguageLayer.foldResolver.currentPreparedRanges(), null);
+
+  await mode.rootLanguageLayer.grammar.setQueryForTest(
+    "foldsQuery",
+    "(true) @fold.start\n(false) @fold.end",
+  );
+  mode.queryBudget = { now: () => 0 };
+  const rowController = new AbortController();
+  let forwardYields = 0;
+  const rowMock = t.mock.method(host, "yieldForInput", (...args) => {
+    if (++forwardYields === 2) rowController.abort();
+    return originalYield.apply(host, args);
+  });
+  await assert.rejects(builtin("getFoldRangeForRow", [1, 4], { signal: rowController.signal }), {
+    name: "AbortError",
+  });
+  assert.equal(forwardYields, 2);
+  rowMock.mock.restore();
+  assert.deepEqual(foldRows([await builtin("getFoldRangeForRow", [1, 4])]), [[1, 701]]);
 });
