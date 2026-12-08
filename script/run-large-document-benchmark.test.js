@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
+const { spawnSync } = require("node:child_process");
+const { Script } = require("node:vm");
 const {
   symbolicCode,
   recoverProgress,
@@ -35,6 +37,91 @@ function report() {
 }
 const locations = [{ directory: "unused", name: "core" }];
 const sameSource = async () => ({ name: "core", revision: "abc", sourceSha256: "before" });
+
+function benchmarkPlan(...options) {
+  const env = { ...process.env };
+  delete env.CI;
+  delete env.LUMINE_LARGE_DOCUMENT_BENCHMARK_FILE;
+  const run = spawnSync(
+    process.execPath,
+    [path.join(__dirname, "run-large-document-benchmark.js"), "--plan", ...options],
+    { env, encoding: "utf8", timeout: 5000, windowsHide: true },
+  );
+  assert.ifError(run.error);
+  return run;
+}
+
+test("syntax plan reports defaults and accepts an explicit row and sample count", () => {
+  const automatic = benchmarkPlan("--syntax", "auto");
+  assert.equal(automatic.status, 0, automatic.stderr);
+  const defaults = JSON.parse(automatic.stdout);
+  assert.equal(defaults.scenario, "syntax");
+  assert.equal(defaults.syntax, "auto");
+  assert.equal(defaults.input, "generated-syntax");
+  assert.equal(defaults.generatedRows, 88000);
+  assert.equal(defaults.samplesPerLocation, 3);
+
+  const enabled = benchmarkPlan("--syntax", "enabled", "--rows", "49", "--samples", "2");
+  assert.equal(enabled.status, 0, enabled.stderr);
+  const overrides = JSON.parse(enabled.stdout);
+  assert.equal(overrides.syntax, "enabled");
+  assert.equal(overrides.generatedRows, 49);
+  assert.equal(overrides.samplesPerLocation, 2);
+});
+
+test("syntax plan accepts a reusable input without exposing paths or creating output", (t) => {
+  const directory = temporary(t);
+  const input = path.join(directory, "private-fixture.js");
+  const output = path.join(directory, "private-output");
+  fs.writeFileSync(input, "");
+  const run = benchmarkPlan(
+    "--syntax",
+    "enabled",
+    "--rows",
+    "48",
+    "--input",
+    input,
+    "--output",
+    output,
+  );
+  assert.equal(run.status, 0, run.stderr);
+  const plan = JSON.parse(run.stdout);
+  assert.equal(plan.input, "external-read-only");
+  assert.equal(plan.generatedRows, null);
+  assert.equal(plan.inputIsNeverSaved, true);
+  assert.doesNotMatch(run.stdout, /private-fixture|private-output/);
+  assert.equal(fs.existsSync(output), false);
+});
+
+test("syntax plan rejects unknown modes, too few rows and combined workflows", () => {
+  for (const options of [
+    ["--syntax", "unknown"],
+    ["--syntax", "auto", "--rows", "47"],
+    ["--syntax", "auto", "--workflows"],
+  ]) {
+    const run = benchmarkPlan(...options);
+    assert.equal(run.status, 1, options.join(" "));
+    assert.equal(run.stdout, "");
+    assert.match(run.stderr.trim(), /^[A-Z][A-Z_]+$/);
+  }
+});
+
+test("syntax fixture writes deterministic complete JavaScript blocks with LF", async (t) => {
+  const { writeSyntaxFixture } = require("../benchmark/large-document-syntax");
+  const directory = temporary(t);
+  const first = path.join(directory, "first.js");
+  const second = path.join(directory, "second.js");
+  await writeSyntaxFixture(first, 49);
+  await writeSyntaxFixture(second, 49);
+  const source = fs.readFileSync(first, "utf8");
+  assert.equal(source, fs.readFileSync(second, "utf8"));
+  assert.doesNotMatch(source, /\r/);
+  assert.ok(source.endsWith("\n"));
+  assert.equal(source.split("\n").length - 1, 64);
+  assert.doesNotThrow(() => new Script(source));
+  await assert.rejects(() => writeSyntaxFixture(first, 48), { code: "EEXIST" });
+  assert.equal(fs.readFileSync(first, "utf8"), source);
+});
 
 test("only explicitly warm workflows hash input before launch", async (t) => {
   const file = path.join(temporary(t), "input.txt");

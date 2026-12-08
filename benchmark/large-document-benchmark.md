@@ -12,6 +12,24 @@ Command durations measure synchronous command dispatch. Input-to-next-RAF latenc
 
 For a quick integration smoke in the ordinary test runner, set `LUMINE_LARGE_DOCUMENT_BENCHMARK_CONFIG` to a JSON object such as `{"inputCount":3,"intervalMs":0,"generatedRows":1000}` and run `npm run test:only -- benchmark/large-document-benchmark-spec.js`. That report identifies `specMode: true` and must not be presented as a production-renderer performance result.
 
+## Tree-sitter on a large JavaScript file
+
+Run both modes from the editor repository in separate fresh output directories. Both open the JavaScript file through `lumine.workspace.open()` in a fresh normal application. `auto` uses the default grammar admission policy. `enabled` sets `core.grammarLoadLimit` to `0` in its isolated profile so the file opens with the real JavaScript grammar in the syntax worker.
+
+```text
+node script/run-large-document-benchmark.js --syntax auto --output ../.dev/syntax-comparison/auto-1
+node script/run-large-document-benchmark.js --syntax enabled --input ../.dev/syntax-comparison/auto-1/fixture.js --output ../.dev/syntax-comparison/enabled-1
+```
+
+The runner writes `fixture.js` to the output directory when it generates the input. The deterministic fixture has 88,000 generated rows in complete 16-row blocks by default, plus the empty row after the final LF. The file exceeds 40 MiB and every 256th block contains a regular expression literal for the JavaScript grammar's regex injection. `--input` in this scenario accepts the same generated fixture for reuse across processes. `--rows` has a minimum of 48 and rounds up to complete blocks. `--samples` defaults to three edits per location. A smaller fixture can check the harness and may open with Tree-sitter in both modes.
+
+- Opening records the first frame with the expected visible text, successful worker grammar settlement through `whenGrammarSettled()`, and the first frame with the expected syntax color. Worker settlement and visible color can arrive at different times.
+- At the start, middle and end of the file, the edit samples record dispatch, text commit, visible text, visible syntax color and worker settlement. Each edit is measured in isolation. Fold commands apply the inner and outer folds in sequence and verify that unfolding the outer fold reveals the retained inner fold.
+- If the policy selects None, the report records plain-text and indentation-fold results. If the policy suspends syntax while keeping the JavaScript grammar selected, the report records plain-text results and marks the fold measurements as skipped. Check the actual grammar, syntax availability and run status when comparing reports.
+- The report includes animation-frame intervals and renderer long tasks when supported. Memory samples include renderer-process RSS, renderer isolate heap and worker statistics when available. Worker memory readings have their own scope, and WebAssembly capacity is allocated capacity rather than per-document memory.
+
+Repeat each mode in fresh processes and reuse the same fixture bytes. Compare runs with matching input and source hashes, package revisions, runtime versions and viewport settings on the same machine. The runner leaves operating-system disk caches in place. Frame timings identify when the renderer observes the expected DOM state and do not measure display hardware latency.
+
 ## Stateful correctness workflows
 
 Add `--workflows` to run selection, copy/cut/paste, native ClipboardEvent, Unicode typing, line transforms, search/replacement, read-only, split-view and undo/redo sequences in the normal application. `--rows 1000 --workflows` is a small harness check; use `--input PATH` and the desired `--link` arguments for a real document. Controlled text islands have independent expected results, and edits also verify exact undo/redo and unchanged surrounding source. The workflow checks saving and reloading a separate temporary copy inside the fresh output directory; it never saves the input file.

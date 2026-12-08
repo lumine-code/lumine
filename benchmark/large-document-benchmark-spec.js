@@ -60,18 +60,21 @@ function monitorFrames() {
   };
   handle = requestAnimationFrame(tick);
   let observer;
+  const recordLongTasks = (entries) => {
+    for (const entry of entries)
+      longTasks.push({ atMs: entry.startTime - startedAt, durationMs: entry.duration });
+  };
   try {
-    observer = new PerformanceObserver((list) => {
-      for (const entry of list.getEntries())
-        longTasks.push({ atMs: entry.startTime - startedAt, durationMs: entry.duration });
-    });
+    observer = new PerformanceObserver((list) => recordLongTasks(list.getEntries()));
     observer.observe({ type: "longtask", buffered: false });
   } catch {
+    observer = null;
     /* Long-task entries are not supported on every Chromium build. */
   }
   return () => {
     running = false;
     cancelAnimationFrame(handle);
+    if (observer) recordLongTasks(observer.takeRecords());
     observer?.disconnect();
     return {
       intervals,
@@ -538,7 +541,16 @@ async function runBenchmark(options = {}) {
   }
 }
 
-module.exports = { runBenchmark, frame, settle, snapshotDigest, inspectViewport, invariant };
+module.exports = {
+  runBenchmark,
+  frame,
+  settle,
+  monitorFrames,
+  summarize,
+  snapshotDigest,
+  inspectViewport,
+  invariant,
+};
 
 if (typeof describe === "function") {
   describe("Large document benchmark", () => {

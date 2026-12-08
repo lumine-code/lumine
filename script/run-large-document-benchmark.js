@@ -14,14 +14,15 @@ const HELP = `Usage: node script/run-large-document-benchmark.js [options]
   --output DIRECTORY    Fresh result directory (default: a new system temporary directory)
   --link DIRECTORY      Link a package checkout into the isolated profile; repeatable
   --packages NAMES      Comma-separated additional package names to activate
-  --samples NUMBER      Enter commands at each of start/middle/end (default: 30)
+  --samples NUMBER      Edits at each of start/middle/end (default: 30, or 3 for --syntax)
   --interval-ms NUMBER  Absolute input spacing (default: 33.333)
-  --rows NUMBER         Generated smoke rows when --input is absent (default: 300100, ~0.6 MiB)
+  --rows NUMBER         Generated rows without --input (default: 300100, or 88000 for --syntax)
   --sparse PATTERN      Sparse regex (default: generated fixture sentinel)
   --sparse-flags FLAGS  Sparse regex flags (default: g)
   --dense PATTERN       Dense regex (default: .)
   --dense-flags FLAGS   Dense regex flags (default: gu)
   --timeout-ms NUMBER   Overall renderer deadline (default: 600000)
+  --syntax MODE         JavaScript syntax comparison: auto or enabled
   --workflows           Run editing/selection/clipboard/search correctness sequences
   --plan                Validate arguments and report the sanitized plan without launching
   --help                Show this help
@@ -45,6 +46,7 @@ function parse(argv) {
     "dense",
     "dense-flags",
     "timeout-ms",
+    "syntax",
   ]);
   for (let index = 0; index < argv.length; index++) {
     const key = argv[index].replace(/^--/, "");
@@ -196,7 +198,7 @@ async function completesWithin(operation, milliseconds) {
 
 async function stopApplication(
   { client, child, childExit, isExited },
-  { requestMs = 1500, exitMs = 1500, killMs = 1500 } = {},
+  { requestMs = 3000, exitMs = 5000, killMs = 3000 } = {},
 ) {
   const result = { closeAcknowledged: false, forced: false, exited: isExited() };
   if (client) {
@@ -251,6 +253,8 @@ async function fingerprint(directory, name) {
   if (directory === ROOT)
     roots.push(
       "benchmark/large-document-benchmark-spec.js",
+      "benchmark/large-document-syntax.js",
+      "benchmark/syntax-system-spec.js",
       "benchmark/large-document-workflows.js",
       "script/run-large-document-benchmark.js",
     );
@@ -580,13 +584,17 @@ async function main(argv = process.argv.slice(2)) {
   const input = options.input
     ? path.resolve(options.input)
     : process.env.LUMINE_LARGE_DOCUMENT_BENCHMARK_FILE;
+  const syntax = options.syntax;
+  if (syntax && (!["auto", "enabled"].includes(syntax) || options.workflows))
+    throw new Error("INVALID_BENCHMARK_SYNTAX_MODE");
   const config = {
     inputFile: input ? path.resolve(input) : undefined,
-    inputCount: Number(options.samples ?? 30),
+    inputCount: Number(options.samples ?? (syntax ? 3 : 30)),
     intervalMs: Number(options["interval-ms"] ?? 1000 / 30),
-    generatedRows: Number(options.rows ?? 300100),
+    generatedRows: Number(options.rows ?? (syntax ? 88000 : 300100)),
     packages: (options.packages || "").split(",").filter(Boolean),
     requireProduction: true,
+    syntax,
     sparse: {
       name: "sparse",
       source: options.sparse ?? "__LUMINE_LARGE_DOCUMENT_BENCHMARK__",
@@ -602,7 +610,7 @@ async function main(argv = process.argv.slice(2)) {
     config.inputCount < 1 ||
     config.inputCount > 1000 ||
     !Number.isInteger(config.generatedRows) ||
-    config.generatedRows < 1 ||
+    config.generatedRows < (syntax ? 48 : 1) ||
     config.generatedRows > 1000000
   )
     throw new Error("INVALID_BENCHMARK_CONFIGURATION");
@@ -618,10 +626,15 @@ async function main(argv = process.argv.slice(2)) {
   if (new Set(links.map((item) => item.name)).size !== links.length)
     throw new Error("DUPLICATE_LINKED_PACKAGE_NAME");
   const plan = {
-    scenario: options.workflows ? "workflows" : "performance",
-    input: config.inputFile ? "external-read-only" : "generated-smoke",
+    scenario: syntax ? "syntax" : options.workflows ? "workflows" : "performance",
+    ...(syntax ? { syntax } : {}),
+    input: config.inputFile
+      ? "external-read-only"
+      : syntax
+        ? "generated-syntax"
+        : "generated-smoke",
     samplesPerLocation: config.inputCount,
-    inputIntervalMs: config.intervalMs,
+    inputIntervalMs: syntax ? null : config.intervalMs,
     generatedRows: config.inputFile ? null : config.generatedRows,
     linkedPackages: links.map((item) => item.name),
     activatedPackages: config.packages,
@@ -645,6 +658,11 @@ async function main(argv = process.argv.slice(2)) {
   if (fs.existsSync(resultFile)) throw new Error("BENCHMARK_RESULT_ALREADY_EXISTS");
   const home = path.join(output, "profile");
   if (fs.existsSync(home)) throw new Error("BENCHMARK_PROFILE_MUST_BE_FRESH");
+  if (syntax && !config.inputFile) {
+    config.inputFile = path.join(output, "fixture.js");
+    const { writeSyntaxFixture } = require("../benchmark/large-document-syntax");
+    await writeSyntaxFixture(config.inputFile, config.generatedRows);
+  }
   fs.mkdirSync(path.join(home, "electronUserData"), { recursive: true });
   fs.mkdirSync(path.join(home, "packages"), { recursive: true });
   for (const link of links) {
@@ -665,6 +683,7 @@ async function main(argv = process.argv.slice(2)) {
             restorePreviousState: "no",
             openEmptyEditorOnStart: false,
             warnOnLargeFileLimit: 2048,
+            ...(syntax === "enabled" ? { grammarLoadLimit: 0 } : {}),
           },
           editor: { softWrap: false, largeFileOptimizations: true },
           about: { showOnStartup: false },
@@ -725,7 +744,15 @@ async function main(argv = process.argv.slice(2)) {
     status: "running",
     plan,
     sources,
-    host: { platform: process.platform, arch: process.arch, cpuCount: os.cpus().length },
+    host: {
+      platform: process.platform,
+      release: os.release(),
+      arch: process.arch,
+      cpuModel: os.cpus()[0]?.model,
+      cpuCount: os.availableParallelism(),
+      totalMemoryBytes: os.totalmem(),
+      node: process.versions.node,
+    },
   };
   try {
     client = await connect(port, timeoutMs);
@@ -749,10 +776,22 @@ async function main(argv = process.argv.slice(2)) {
       });
       report.nativeWindowSizing = true;
     } catch {
-      report.nativeWindowSizing = false;
+      try {
+        await client.evaluate(
+          "lumine.window.setBounds({ x: screen.availLeft, y: screen.availTop, width: 1280, height: 900 })",
+        );
+        report.nativeWindowSizing = true;
+      } catch {
+        report.nativeWindowSizing = false;
+      }
     }
+    const scenarioFile = syntax
+      ? "large-document-syntax.js"
+      : options.workflows
+        ? "large-document-workflows.js"
+        : "large-document-benchmark-spec.js";
     report.measurements = await client.evaluate(
-      `require(${JSON.stringify(path.join(ROOT, "benchmark", options.workflows ? "large-document-workflows.js" : "large-document-benchmark-spec.js"))}).runBenchmark(${JSON.stringify(config)})`,
+      `require(${JSON.stringify(path.join(ROOT, "benchmark", scenarioFile))}).runBenchmark(${JSON.stringify(config)})`,
     );
     if (report.measurements.status !== "complete")
       throw Object.assign(new Error("BENCHMARK_RENDERER_VALIDATION_FAILED"), {
