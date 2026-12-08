@@ -1,6 +1,7 @@
 "use strict";
 
 const { app } = require("electron");
+const { fileURLToPath } = require("node:url");
 const parseCommandLineOptions = require("./parse-command-line-options");
 
 module.exports = function parseCommandLine(processArgs) {
@@ -78,16 +79,23 @@ module.exports = function parseCommandLine(processArgs) {
   let urlsToOpen = [];
   let devMode = args.dev;
 
-  for (const path of args._) {
-    if (typeof path !== "string") {
+  for (const argument of args._) {
+    if (typeof argument !== "string") {
       // Sometimes non-strings (such as numbers or boolean true) get into args._
       // In the next block, .startsWith() only works on strings. So, skip non-string arguments.
       continue;
     }
-    if (path.startsWith("lumine://")) {
-      urlsToOpen.push(path);
+    if (argument.startsWith("lumine://")) {
+      urlsToOpen.push(argument);
+    } else if (/^file:\//i.test(argument)) {
+      // Desktop launchers can supply local files as file: URLs through %U.
+      try {
+        pathsToOpen.push(fileURLToPath(argument));
+      } catch (error) {
+        console.error(`Cannot open ${JSON.stringify(argument)}: ${error.message}`);
+      }
     } else {
-      pathsToOpen.push(path);
+      pathsToOpen.push(argument);
     }
   }
 

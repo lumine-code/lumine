@@ -12,6 +12,14 @@ const builder = require("electron-builder");
 const displayName = "Lumine";
 const baseName = "lumine";
 const iconName = "lumine";
+const appId = `io.github.lumine-code.${baseName}`;
+const newWindowAction = "new-window";
+
+function desktopActions(launcher) {
+  return {
+    [newWindowAction]: { Name: "New Window", Exec: `${launcher} --new-window` },
+  };
+}
 
 const ICONS = {
   ico: `resources/app-icons/${iconName}.ico`,
@@ -20,7 +28,7 @@ const ICONS = {
 };
 
 let options = {
-  appId: `io.github.lumine-code.${baseName}`,
+  appId,
   nativeModules: { npmRebuild: false },
   publish: null,
   removePackageScripts: false,
@@ -197,6 +205,9 @@ let options = {
     compression: "xz",
     fpm: ["--verbose", "--rpm-digest", "sha256", "--rpm-rpmbuild-define=_build_id_links none"],
   },
+  appImage: {
+    desktop: { desktopActions: desktopActions("AppRun") },
+  },
 
   linux: {
     executableName: baseName,
@@ -207,7 +218,69 @@ let options = {
     // construction of the icon path, so we have to specify a folder containing
     // multiple icons named each with its size.
     icon: "resources/icons",
-    category: "Development",
+    category: "Utility;TextEditor;Development",
+    mimeTypes: [
+      "application/javascript",
+      "application/json",
+      "application/x-httpd-eruby",
+      "application/x-httpd-php",
+      "application/x-httpd-php3",
+      "application/x-httpd-php4",
+      "application/x-httpd-php5",
+      "application/x-ruby",
+      "application/x-bash",
+      "application/x-csh",
+      "application/x-sh",
+      "application/x-zsh",
+      "application/x-shellscript",
+      "application/x-sql",
+      "application/x-tcl",
+      "application/xhtml+xml",
+      "application/xml",
+      "application/xml-dtd",
+      "application/x-zerosize",
+      "application/xslt+xml",
+      "text/coffeescript",
+      "text/css",
+      "text/html",
+      "text/plain",
+      "text/xml",
+      "text/xml-dtd",
+      "text/x-bash",
+      "text/x-c++",
+      "text/x-c++hdr",
+      "text/x-c++src",
+      "text/x-c",
+      "text/x-chdr",
+      "text/x-csh",
+      "text/x-csrc",
+      "text/x-dsrc",
+      "text/x-diff",
+      "text/x-go",
+      "text/x-java",
+      "text/x-java-source",
+      "text/x-makefile",
+      "text/x-markdown",
+      "text/x-objc",
+      "text/x-perl",
+      "text/x-php",
+      "text/x-python",
+      "text/x-ruby",
+      "text/x-sh",
+      "text/x-zsh",
+      "text/yaml",
+      "inode/directory",
+    ],
+    desktop: {
+      entry: {
+        GenericName: "Text Editor",
+        StartupNotify: "true",
+        Actions: `${newWindowAction};`,
+      },
+      // Use the same sandbox-capable launcher for both desktop entry points.
+      // /usr/bin/lumine is the CLI and sets --no-sandbox on Linux.
+      desktopActions: desktopActions(`/opt/${displayName}/${baseName}-launcher`),
+    },
     synopsis: "A community-led hyper-hackable text editor",
     target: [{ target: "appimage" }, { target: "deb" }, { target: "rpm" }, { target: "tar.gz" }],
     fileOptions: {
@@ -332,7 +405,8 @@ let options = {
     differentialPackage: false,
   },
 
-  extraMetadata: {},
+  // Electron and the Linux targets derive the window and launcher ID from this.
+  extraMetadata: { desktopName: `${appId}.desktop` },
 
   asar: {
     unpack: [
@@ -397,7 +471,7 @@ async function main() {
         `Expected Electron ${parsedPackageJson.electronVersion}, found ${installedElectronVersion} in node_modules. Reinstall the pinned Electron package before packaging.`,
       );
     }
-    options.extraMetadata = generateMetadata(parsedPackageJson);
+    options.extraMetadata = { ...options.extraMetadata, ...generateMetadata(parsedPackageJson) };
     if (
       process.platform === "win32" &&
       options.win.target.some(({ target }) => ["nsis", "nsis-web", "portable"].includes(target))

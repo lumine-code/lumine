@@ -1,3 +1,5 @@
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const assert = require("./assert");
 const parseCommandLine = require("../../src/parse-command-line");
 
@@ -36,6 +38,33 @@ describe("parseCommandLine", () => {
       assert.isTrue(args.test);
       assert.deepEqual(args.urlsToOpen, ["lumine://test/url", "lumine://other/url"]);
       assert.deepEqual(args.pathsToOpen, ["/some/path"]);
+    });
+
+    it("opens file URLs and paths with spaces from a desktop launcher", () => {
+      const file = path.resolve("directory with spaces", "notes # 100%.txt");
+      const folder = path.resolve("other directory");
+      const plainPath = "another directory/plain path.txt";
+      const args = parseCommandLine([
+        "--new-window",
+        pathToFileURL(file).href,
+        pathToFileURL(folder).href,
+        plainPath,
+        "lumine://test/url",
+      ]);
+
+      assert.isTrue(args.newWindow);
+      assert.deepEqual(args.pathsToOpen, [file, folder, plainPath]);
+      assert.deepEqual(args.urlsToOpen, ["lumine://test/url"]);
+    });
+
+    it("reports malformed file URLs and processes the remaining arguments", () => {
+      const invalid = `${pathToFileURL(path.resolve("invalid")).href}%2Ffile`;
+      const logError = spyOn(console, "error");
+      const args = parseCommandLine([invalid, "plain path.txt"]);
+
+      assert.deepEqual(args.pathsToOpen, ["plain path.txt"]);
+      assert.strictEqual(logError.calls.count(), 1);
+      assert.include(logError.calls.mostRecent().args[0], invalid);
     });
 
     // The "underscore flag" with no "non-flag argument" after it
@@ -112,6 +141,7 @@ describe("parseCommandLine", () => {
         "--safe",
         "--test",
         "/some/path",
+        pathToFileURL(path.resolve("not a protocol target.txt")).href,
         "lumine://test/url",
         "lumine://other/url",
       ]);

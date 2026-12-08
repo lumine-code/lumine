@@ -10,6 +10,11 @@ then
 fi
 cp "$FILESOURCE" "$FILEDEST"
 
+# Refresh MIME associations declared by the installed desktop entry.
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database /usr/share/applications || true
+fi
+
 # Set correct permissions on `chrome-sandbox`; this should help avoid the need
 # for `--no-sandbox` and the like.
 
