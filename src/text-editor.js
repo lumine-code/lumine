@@ -41,6 +41,15 @@ const SERIALIZATION_VERSION = 1;
 function isPromise(value) {
   return value != null && typeof value.then === "function";
 }
+
+function isSyntaxSizeTransition(newMode, oldMode) {
+  return (
+    oldMode != null &&
+    newMode.grammar === oldMode.grammar &&
+    (newMode.syntaxAvailability?.reason === "size" || oldMode.syntaxAvailability?.reason === "size")
+  );
+}
+
 const NON_WHITESPACE_REGEXP = /\S/;
 const ZERO_WIDTH_NBSP = "\ufeff";
 let nextId = 0;
@@ -1418,8 +1427,8 @@ module.exports = class TextEditor {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChangeGrammar(callback) {
-    return this.buffer.onDidChangeLanguageMode(() => {
-      callback(this.buffer.getLanguageMode().grammar);
+    return this.buffer.onDidChangeLanguageMode((newMode, oldMode) => {
+      if (!isSyntaxSizeTransition(newMode, oldMode)) callback(newMode.grammar);
     });
   }
 
@@ -6985,8 +6994,9 @@ module.exports = class TextEditor {
    * @status extended
    *
    * Report whether syntax analysis is enabled, independently of parse readiness.
-   * A disabled language reports reason `none`; a failed analysis reports reason
-   * `failure` and a diagnostic object. The selected grammar is preserved on failure.
+   * None reports reason `none`, documents suspended by the size limit report
+   * `size`, and failed analysis reports `failure` with a diagnostic object.
+   * The selected grammar is preserved when syntax is suspended or fails.
    * An enabled restored document can report `deferred: true` until a visible
    * view or an explicit request starts its worker session. This read is passive.
    * @returns {Object} Availability with an `available` boolean and optional `deferred`, `reason` and `failure`.
@@ -7032,8 +7042,7 @@ module.exports = class TextEditor {
   //
   // * `grammar` {@link TreeSitterGrammar}
   setGrammar(grammar) {
-    const buffer = this.getBuffer();
-    buffer.setLanguageMode(lumine.grammars.languageModeForGrammarAndBuffer(grammar, buffer));
+    lumine.grammars.setBufferGrammar(this.getBuffer(), grammar);
   }
 
   /**
@@ -7056,8 +7065,8 @@ module.exports = class TextEditor {
    * transaction, including injected language layers and requested automatic
    * indentation. Indentation edits are parsed before this wait completes.
    *
-   * Returns `false` when the editor is destroyed, the grammar changes, the
-   * optional signal is aborted, or parsing the current transaction fails. A
+   * Returns `false` when the editor is destroyed, syntax is paused, the
+   * grammar changes, the optional signal is aborted, or parsing fails. A
    * parser-loading or grammar-settlement failure rejects the returned promise.
    *
    * @param {Object} [options]
@@ -7068,6 +7077,7 @@ module.exports = class TextEditor {
     if (this.isDestroyed() || signal?.aborted) return Promise.resolve(false);
 
     const languageMode = this.buffer.getLanguageMode();
+    if (languageMode.syntaxAvailability?.available === false) return Promise.resolve(false);
     const atGrammarSettlement = languageMode.atGrammarSettlement;
     const ready = languageMode.ready;
     const atTransactionEnd = languageMode.atTransactionEnd;
@@ -8549,8 +8559,9 @@ module.exports = class TextEditor {
    * @category Event Handlers
    */
 
-  handleLanguageModeChange() {
-    this.unfoldAll();
+  handleLanguageModeChange(newMode, oldMode) {
+    const sizeTransition = isSyntaxSizeTransition(newMode, oldMode);
+    if (!sizeTransition) this.unfoldAll();
     if (this.languageModeSubscription) {
       this.languageModeSubscription.dispose();
       this.disposables.remove(this.languageModeSubscription);
@@ -8566,8 +8577,9 @@ module.exports = class TextEditor {
       const scope = languageMode.grammar?.scopeName;
       if (scope) this.component.element.dataset.grammar = scope.replace(/\./g, " ");
       else delete this.component.element.dataset.grammar;
+      this.component.scheduleUpdate();
     }
-    this.emitter.emit("did-change-grammar", languageMode.grammar);
+    if (!sizeTransition) this.emitter.emit("did-change-grammar", languageMode.grammar);
   }
 
   subscribeToLanguageMode(languageMode) {

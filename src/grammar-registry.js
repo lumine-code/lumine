@@ -4,8 +4,9 @@ const TreeSitterLanguageMode = require("./tree-sitter-language-mode");
 const TreeSitterGrammar = require("./tree-sitter-grammar");
 const NullLanguageMode = require("./null-language-mode");
 const NullGrammar = require("./null-grammar");
+const DocumentSyntaxPolicy = require("./document-syntax-policy");
+const SuspendedSyntaxLanguageMode = require("./suspended-syntax-language-mode");
 const GrammarSelection = require("./grammar-selection");
-const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const { Point, Range } = require("./text-buffer");
 const {
@@ -42,8 +43,13 @@ module.exports = class GrammarRegistry {
 
   clear() {
     const failures = [];
-    for (const notification of this.largeFileNotificationsByBuffer?.values() ?? [])
-      captureLifecycleError(failures, () => notification.dismiss());
+    captureLifecycleError(failures, () => this.syntaxLoadLimitSubscription?.dispose());
+    this.syntaxLoadLimitSubscription = null;
+    for (const buffer of this.syntaxPoliciesByBuffer?.keys() ?? [])
+      captureLifecycleError(failures, () => {
+        const mode = buffer.getLanguageMode();
+        if (mode instanceof SuspendedSyntaxLanguageMode) mode.dismissNotification();
+      });
     captureLifecycleError(failures, () => this.syntaxWorkerService?.dispose());
     this.syntaxWorkerService = null;
     for (const entry of this.syntaxModules?.values() ?? [])
@@ -64,10 +70,9 @@ module.exports = class GrammarRegistry {
     this.grammarScoresByBuffer = new Map();
     this.languageModeMaintenanceByBuffer = new WeakMap();
     this.deferredRestoredSyntax = new WeakSet();
-    this.largeFileNotificationsByBuffer = new Map();
-    // Buffers already wired to release themselves, so a repeated assignment
-    // does not stack subscriptions.
-    this.releasedBuffers = new WeakSet();
+    this.syntaxPoliciesByBuffer = new Map();
+    this.syntaxLoadLimit = undefined;
+    this.observingSyntaxLoadLimit = false;
     throwLifecycleErrors(failures, "Unable to clear syntax registry");
   }
 
@@ -120,44 +125,25 @@ module.exports = class GrammarRegistry {
     maintenance = {
       tokens: new Set([maintenanceToken]),
       pathChangeSubscription: null,
-      destroySubscription: null,
     };
     this.languageModeMaintenanceByBuffer.set(buffer, maintenance);
     this.grammarScoresByBuffer.set(buffer, null);
-
-    // This method installs its own destroy handler below, so claim the buffer
-    // before assigning: otherwise `assignLanguageMode` would register a second
-    // one that deletes the same two entries.
-    this.releasedBuffers.add(buffer);
+    this.trackDocumentSyntax(buffer);
 
     maintenance.pathChangeSubscription = buffer.onDidChangePath(() => {
-      this.grammarScoresByBuffer.delete(buffer);
       if (!this.languageOverridesByBufferId.has(buffer.id)) {
         this.autoAssignLanguageMode(buffer);
       }
     });
 
-    maintenance.destroySubscription = buffer.onDidDestroy(() => {
-      if (this.languageModeMaintenanceByBuffer.get(buffer) !== maintenance) return;
-      this.grammarScoresByBuffer.delete(buffer);
-      this.languageOverridesByBufferId.delete(buffer.id);
-      this.rootLanguageRangesByBuffer.delete(buffer);
-      this.releasedBuffers.delete(buffer);
-      this.languageModeMaintenanceByBuffer.delete(buffer);
-      this.dismissLargeFileNotification(buffer);
-      maintenance.tokens.clear();
-      this.subscriptions.remove(maintenance.destroySubscription);
-      this.subscriptions.remove(maintenance.pathChangeSubscription);
-    });
-
-    this.subscriptions.add(maintenance.pathChangeSubscription, maintenance.destroySubscription);
+    this.subscriptions.add(maintenance.pathChangeSubscription);
 
     const languageOverride = this.languageOverridesByBufferId.get(buffer.id);
     if (languageOverride) {
       if (!this.assignLanguageMode(buffer, languageOverride)) {
         this.assignFallbackLanguageMode(buffer);
       }
-    } else if (!this.assignLargeFileLanguageMode(buffer)) {
+    } else {
       this.autoAssignLanguageMode(buffer);
     }
 
@@ -171,17 +157,7 @@ module.exports = class GrammarRegistry {
     maintenance.tokens.delete(maintenanceToken);
     if (maintenance.tokens.size > 0) return;
 
-    maintenance.destroySubscription.dispose();
-    maintenance.pathChangeSubscription.dispose();
-    this.subscriptions.remove(maintenance.pathChangeSubscription);
-    this.subscriptions.remove(maintenance.destroySubscription);
-    this.languageModeMaintenanceByBuffer.delete(buffer);
-    this.grammarScoresByBuffer.delete(buffer);
-    this.languageOverridesByBufferId.delete(buffer.id);
-    this.dismissLargeFileNotification(buffer);
-    // No longer claimed: a later assignment must be free to register its own
-    // one-shot release for a buffer that outlives being maintained.
-    this.releasedBuffers.delete(buffer);
+    this.untrackDocumentSyntax(buffer);
   }
 
   /** @private Select the restored grammar without starting an unused syntax session. */
@@ -207,20 +183,16 @@ module.exports = class GrammarRegistry {
 
     if (languageId == null) {
       this.autoAssignLanguageMode(buffer);
-      this.releaseBufferOnDestroy(buffer);
       return true;
     }
 
     const grammar = this.grammarForId(languageId);
     if (!grammar || !grammar.scopeName) return false;
-    this.dismissLargeFileNotification(buffer);
     this.languageOverridesByBufferId.set(buffer.id, languageId);
 
     this.grammarScoresByBuffer.set(buffer, null);
-    this.releaseBufferOnDestroy(buffer);
-    if (grammar !== buffer.getLanguageMode().grammar) {
-      buffer.setLanguageMode(this.languageModeForGrammarAndBuffer(grammar, buffer));
-    }
+    this.trackDocumentSyntax(buffer);
+    this.selectBufferGrammar(buffer, grammar);
 
     return true;
   }
@@ -300,34 +272,69 @@ module.exports = class GrammarRegistry {
   assignGrammar(buffer, grammar) {
     if (!grammar) return false;
     if (buffer.getBuffer) buffer = buffer.getBuffer();
-    this.dismissLargeFileNotification(buffer);
     this.languageOverridesByBufferId.set(buffer.id, grammar.scopeName || null);
     this.grammarScoresByBuffer.set(buffer, null);
-    this.releaseBufferOnDestroy(buffer);
-    if (grammar !== buffer.getLanguageMode().grammar) {
-      buffer.setLanguageMode(this.languageModeForGrammarAndBuffer(grammar, buffer));
-    }
+    this.trackDocumentSyntax(buffer);
+    this.selectBufferGrammar(buffer, grammar);
     return true;
   }
 
-  // `grammarScoresByBuffer` holds buffers strongly and cannot be a WeakMap —
-  // it is iterated whenever grammars are added or removed. Buffers reaching it
-  // through `maintainLanguageMode` are released when they are destroyed, but a
-  // buffer assigned a grammar directly had nothing releasing it, so every
-  // throwaway editor given a language mode — one per fenced code block that
-  // `lumine.tools.markdown.applySyntaxHighlighting` renders — stayed alive for the
-  // lifetime of the window.
-  releaseBufferOnDestroy(buffer) {
-    if (this.releasedBuffers.has(buffer)) return;
-    this.releasedBuffers.add(buffer);
-    const subscription = buffer.onDidDestroy(() => {
-      this.grammarScoresByBuffer.delete(buffer);
-      this.languageOverridesByBufferId.delete(buffer.id);
-      this.rootLanguageRangesByBuffer.delete(buffer);
-      this.releasedBuffers.delete(buffer);
-      this.subscriptions.remove(subscription);
-    });
-    this.subscriptions.add(subscription);
+  // Each document has one admission policy across grammar changes and split views.
+  trackDocumentSyntax(buffer) {
+    if (this.syntaxPoliciesByBuffer.has(buffer)) return;
+    if (!this.observingSyntaxLoadLimit) {
+      this.observingSyntaxLoadLimit = true;
+      this.syntaxLoadLimit = this.config?.get("core.grammarLoadLimit");
+      this.syntaxLoadLimitSubscription = this.config?.onDidChange?.(
+        "core.grammarLoadLimit",
+        ({ newValue }) => {
+          this.syntaxLoadLimit = newValue;
+          for (const buffer of this.syntaxPoliciesByBuffer.keys())
+            this.updateDocumentSyntax(buffer);
+        },
+      );
+    }
+
+    const policy = new DocumentSyntaxPolicy();
+    // Install this before constructing a mode so a crossing edit releases
+    // the old session before its transport listener can queue the batch.
+    const subscriptions = new CompositeDisposable(
+      buffer.onDidApplyChanges(() => this.updateDocumentSyntax(buffer)),
+      buffer.onDidDestroy(() => this.untrackDocumentSyntax(buffer)),
+    );
+    this.syntaxPoliciesByBuffer.set(buffer, { policy, subscriptions });
+    this.subscriptions.add(subscriptions);
+  }
+
+  untrackDocumentSyntax(buffer) {
+    const entry = this.syntaxPoliciesByBuffer.get(buffer);
+    if (!entry) return;
+    const maintenance = this.languageModeMaintenanceByBuffer.get(buffer);
+    if (maintenance) {
+      maintenance.tokens.clear();
+      this.languageModeMaintenanceByBuffer.delete(buffer);
+      maintenance.pathChangeSubscription.dispose();
+      this.subscriptions.remove(maintenance.pathChangeSubscription);
+    }
+    this.syntaxPoliciesByBuffer.delete(buffer);
+    this.grammarScoresByBuffer.delete(buffer);
+    this.languageOverridesByBufferId.delete(buffer.id);
+    this.subscriptions.remove(entry.subscriptions);
+    entry.subscriptions.dispose();
+    const mode = buffer.getLanguageMode();
+    if (mode instanceof SuspendedSyntaxLanguageMode) mode.dismissNotification();
+  }
+
+  updateDocumentSyntax(buffer) {
+    if (buffer.isDestroyed() || this.windowUnloading) return;
+    const policy = this.syntaxPoliciesByBuffer.get(buffer)?.policy;
+    if (!policy) return;
+    const allowed = policy.update(buffer.getTextSnapshot(), this.syntaxLoadLimit);
+    const mode = buffer.getLanguageMode();
+    if (!(mode.grammar instanceof TreeSitterGrammar)) return;
+    const wasSuspended = mode instanceof SuspendedSyntaxLanguageMode;
+    if (allowed === wasSuspended) this.setBufferGrammar(buffer, mode.grammar);
+    else if (wasSuspended && !mode.notification) this.notifySyntaxSuspension(buffer, mode);
   }
 
   /**
@@ -360,54 +367,32 @@ module.exports = class GrammarRegistry {
       getGrammarSelectionContent(buffer),
     );
     this.languageOverridesByBufferId.delete(buffer.id);
-    this.dismissLargeFileNotification(buffer);
     this.grammarScoresByBuffer.set(buffer, result.score);
-    if (result.grammar !== buffer.getLanguageMode().grammar) {
-      buffer.setLanguageMode(this.languageModeForGrammarAndBuffer(result.grammar, buffer));
-    }
+    this.trackDocumentSyntax(buffer);
+    this.selectBufferGrammar(buffer, result.grammar);
   }
 
-  // Only initial automatic selection is limited. An explicit selection, including
-  // Auto Detect, is the user's permission to enable syntax for this buffer.
-  assignLargeFileLanguageMode(buffer) {
-    const limit = this.config?.get("core.grammarLoadLimit");
-    if (!(limit > 0) || !buffer.getPath()) return false;
-    const fileSize = fs.getSizeSync(buffer.getPath());
-    if (!(fileSize >= limit * 1048576)) return false;
-
-    this.assignLanguageMode(buffer, NullGrammar.scopeName);
-    if (!this.notificationManager) return true;
-    const notification = this.notificationManager.addWarning(
-      "Large file opened without a grammar",
-      {
-        detail: `${buffer.getPath()}\nSize: ${(fileSize / 1048576).toFixed(1)} MB. Syntax analysis is disabled to reduce resource usage.`,
-        dismissable: true,
-        buttons: [
-          {
-            text: "Enable Grammar",
-            onDidClick: () => {
-              if (!buffer.isDestroyed()) {
-                const grammar = this.selectGrammar(
-                  buffer.getPath(),
-                  getGrammarSelectionContent(buffer),
-                );
-                this.assignGrammar(buffer, grammar);
-              }
-              notification.dismiss();
-            },
-          },
-        ],
-      },
-    );
-    if (buffer.isDestroyed()) notification.dismiss();
-    else this.largeFileNotificationsByBuffer.set(buffer, notification);
-    return true;
+  selectBufferGrammar(buffer, grammar) {
+    if (grammar !== buffer.getLanguageMode().grammar) this.setBufferGrammar(buffer, grammar);
+    else this.updateDocumentSyntax(buffer);
   }
 
-  dismissLargeFileNotification(buffer) {
-    const notification = this.largeFileNotificationsByBuffer.get(buffer);
-    this.largeFileNotificationsByBuffer.delete(buffer);
-    notification?.dismiss();
+  /** @private */
+  setBufferGrammar(buffer, grammar) {
+    const mode = this.languageModeForGrammarAndBuffer(grammar, buffer);
+    buffer.setLanguageMode(mode);
+    if (mode instanceof SuspendedSyntaxLanguageMode && buffer.getLanguageMode() === mode)
+      this.notifySyntaxSuspension(buffer, mode);
+  }
+
+  notifySyntaxSuspension(buffer, mode) {
+    mode.notify(this.notificationManager, () => {
+      if (buffer.isDestroyed() || buffer.getLanguageMode() !== mode) return;
+      const policy = this.syntaxPoliciesByBuffer.get(buffer)?.policy;
+      if (!policy) return;
+      policy.override = true;
+      this.updateDocumentSyntax(buffer);
+    });
   }
 
   fallbackGrammar() {
@@ -417,9 +402,7 @@ module.exports = class GrammarRegistry {
   assignFallbackLanguageMode(buffer) {
     const grammar = this.fallbackGrammar();
     this.grammarScoresByBuffer.set(buffer, null);
-    if (grammar !== buffer.getLanguageMode().grammar) {
-      buffer.setLanguageMode(this.languageModeForGrammarAndBuffer(grammar, buffer));
-    }
+    this.selectBufferGrammar(buffer, grammar);
   }
 
   languageModeForGrammarAndBuffer(grammar, buffer) {
@@ -429,24 +412,34 @@ module.exports = class GrammarRegistry {
     if (!(grammar instanceof TreeSitterGrammar)) {
       throw new TypeError("Language modes require a Tree-sitter grammar");
     }
+    this.trackDocumentSyntax(buffer);
+    const allowsSnapshot = (snapshot) =>
+      this.syntaxPoliciesByBuffer.get(buffer)?.policy.allows(snapshot, this.syntaxLoadLimit) ??
+      true;
+    if (!allowsSnapshot(buffer.getTextSnapshot()))
+      return new SuspendedSyntaxLanguageMode({ grammar, buffer });
+    let mode;
     if (this.syntaxExecution === "worker") {
       const Service = require("./syntax-worker-service");
       const Mode = require("./tree-sitter-worker-language-mode");
       this.syntaxWorkerService ??= new Service(this);
       const deferred = this.deferredRestoredSyntax.has(buffer);
-      return new Mode({
+      mode = new Mode({
         grammar,
         buffer,
         service: this.syntaxWorkerService,
         onDeferredStart: deferred ? () => this.deferredRestoredSyntax.delete(buffer) : null,
       });
+    } else {
+      mode = new TreeSitterLanguageMode({
+        grammar,
+        buffer,
+        config: this.config,
+        grammars: this,
+      });
     }
-    return new TreeSitterLanguageMode({
-      grammar,
-      buffer,
-      config: this.config,
-      grammars: this,
-    });
+    mode.allowsSyntaxForSnapshot = allowsSnapshot;
+    return mode;
   }
 
   /**
@@ -546,7 +539,7 @@ module.exports = class GrammarRegistry {
         grammar.scopeName === currentGrammar?.scopeName ||
         grammar === overriddenGrammar
       ) {
-        buffer.setLanguageMode(this.languageModeForGrammarAndBuffer(grammar, buffer));
+        this.setBufferGrammar(buffer, grammar);
         return;
       } else if (
         this.languageOverridesByBufferId.has(buffer.id) &&
@@ -571,7 +564,7 @@ module.exports = class GrammarRegistry {
           score > currentScore ||
           (score === currentScore && isPlainTextFallback)
         ) {
-          buffer.setLanguageMode(this.languageModeForGrammarAndBuffer(grammar, buffer));
+          this.setBufferGrammar(buffer, grammar);
           if (isCurrent()) this.grammarScoresByBuffer.set(buffer, score);
           return;
         }

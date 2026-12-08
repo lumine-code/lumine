@@ -161,9 +161,9 @@ const configSchema = {
         default: 40,
       },
       grammarLoadLimit: {
-        title: "Grammar Load Limit",
+        title: "Syntax Analysis Size Limit",
         description:
-          "Open files at or above this size in megabytes with the None grammar, without syntax analysis. A warning offers to enable the detected grammar. Explicit grammar choices are preserved when restoring a session. Set to 0 for no limit.",
+          "Pause syntax analysis when a document's UTF-16 text reaches this size in MiB. Keep the selected grammar and resume analysis below the limit. Set to 0 to disable the limit.",
         type: "number",
         minimum: 0,
         default: 40,

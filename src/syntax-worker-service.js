@@ -250,13 +250,13 @@ class SyntaxWorkerService {
     this.focusBuffer(globalThis.lumine?.workspace?.getActiveTextEditor?.()?.getBuffer());
     session.subscription = new CompositeDisposable(
       buffer.onDidApplyChanges((batch) => {
-        if (session.failure || session.awaitingSnapshot) return;
+        if (session.closed || session.failure || session.awaitingSnapshot) return;
         const client = session.client;
         session.chain = session.chain.then(() => this.sendEdits(client, session, batch));
         this.observeChain(session, client);
       }),
       buffer.onDidChangePath(() => {
-        if (session.failure) return;
+        if (session.closed || session.failure) return;
         session.epoch++;
         session.listener({ event: "pending" });
         const client = session.client;

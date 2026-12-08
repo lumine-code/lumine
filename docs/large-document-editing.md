@@ -1,6 +1,6 @@
 # Large document editing
 
-Large-document editing is independent of grammar selection. None disables syntax analysis; it does not replace the text model or disable text search, editing, undo, recovery or file operations. The automatic grammar threshold remains documented in [Large files and grammars](large-files-and-grammars.md).
+Large-document editing uses the same text model with every grammar. Editing, search, undo, recovery and file operations are available while syntax is paused or the grammar is None. [Large files and grammars](large-files-and-grammars.md) describes the separate syntax size limit.
 
 ## View policy
 

@@ -179,10 +179,9 @@ describe("GrammarRegistry", () => {
       const buffer = createBuffer();
       grammarRegistry.assignLanguageMode(buffer, "source.css");
       const before = grammarRegistry.subscriptions.disposables.size;
-      // maintainLanguageMode installs its own destroy handler and calls
-      // assignLanguageMode on the way, so only its own pair should be added.
+      // Maintenance adds path observation to the existing document policy.
       const disposable = grammarRegistry.maintainLanguageMode(buffer);
-      expect(grammarRegistry.subscriptions.disposables.size).toBe(before + 2);
+      expect(grammarRegistry.subscriptions.disposables.size).toBe(before + 1);
 
       // Once it stops maintaining, a later assignment may claim the buffer again.
       disposable.dispose();

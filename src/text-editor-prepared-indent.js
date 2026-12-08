@@ -364,7 +364,9 @@ async function prepare(editor, data, options, queue) {
       staged.getSelections().every((s, i) => s.getBufferRange().isEqual(selections[i].range))
     )
       return false;
-    if (ranges.length) {
+    // The prospective text can exceed the limit before a committed edit would
+    // suspend the live parser. Keep staged indentation without opening a fork.
+    if (ranges.length && mode.allowsSyntaxForSnapshot?.(draft.getTextSnapshot()) !== false) {
       let delta = 0;
       const changes = draft.getChangesSinceCheckpoint(checkpoint).map((change) => {
         const start = source.offsetAt(change.oldRange.start),
