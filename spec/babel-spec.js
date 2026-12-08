@@ -220,8 +220,11 @@ export function fail() {
       expect(original.render()).toEqual(["div", null, 1001]);
       expect(original.render({ value: 0 })).toEqual(["div", null, 2]);
       expect(stats.misses).toBe(misses + 1);
+      // The loader keys compilation by the resolved module path, which can differ
+      // from the fixture path when the temporary directory is a symlink.
+      const cachePath = Babel.getCachePath(source, require.resolve(mainPath));
       const compiled = fs.readFileSync(
-        path.join(CompileCache.getCacheDirectory(), Babel.getCachePath(source, mainPath)),
+        path.join(CompileCache.getCacheDirectory(), cachePath),
         "utf8",
       );
       for (const syntax of [
