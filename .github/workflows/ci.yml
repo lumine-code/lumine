@@ -118,7 +118,11 @@ jobs:
       - name: Test headless dependency preparation
         run: node --test script/install-headless-dependencies.test.js
       - name: Test application packaging
-        run: node --test script/check-built-app.test.js script/generate-metadata-for-builder.test.js
+        run: >-
+          node --test
+          script/check-built-app.test.js
+          script/generate-metadata-for-builder.test.js
+          script/linux-desktop-entry.test.js
       - name: Test demo capture validation
         run: node --test script/demo.test.js
       - name: Test input benchmark fixture oracles
