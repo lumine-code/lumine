@@ -246,7 +246,7 @@ describe("ServiceHub", () => {
 
       expect(() => consumer.dispose()).toThrow(cleanupError);
 
-      expect(hub.consumers).toEqual([]);
+      expect(hub.consumers.size).toBe(0);
       expect(hub.consumersByKeyPath.has("terminal")).toBe(false);
       hub.provide("terminal", "1.0.0", {});
       expect(consume).toHaveBeenCalledTimes(1);
@@ -338,8 +338,8 @@ describe("ServiceHub", () => {
       expect(error).toEqual(jasmine.any(AggregateError));
       expect(error.errors).toEqual([firstError, secondError]);
       expect(healthyDispose).toHaveBeenCalledTimes(1);
-      expect(hub.providers).toEqual([]);
-      expect(hub.consumers).toEqual([]);
+      expect(hub.providers.size).toBe(0);
+      expect(hub.consumers.size).toBe(0);
       expect(hub.consumersByKeyPath.size).toBe(0);
       const consume = jasmine.createSpy("consume");
       hub.consume("terminal", "^1.0.0", consume);
@@ -360,10 +360,167 @@ describe("ServiceHub", () => {
     });
   });
 
+  describe("synchronous reentrancy", () => {
+    it("skips a provider removed during delivery and delivers a nested provider once", () => {
+      const received = [];
+      hub.provide("terminal", "1.0.0", "first");
+      const removedProvider = hub.provide("terminal", "1.0.0", "removed");
+
+      hub.consume("terminal", "^1.0.0", (service) => {
+        received.push(service);
+        if (service === "first") {
+          removedProvider.dispose();
+          hub.provide("terminal", "1.0.0", "nested");
+        }
+      });
+
+      expect(received).toEqual(["first", "nested"]);
+    });
+
+    it("cleans up a delivery returned after its provider was removed", () => {
+      const cleanup = { dispose: jasmine.createSpy("dispose") };
+      const provider = hub.provide("terminal", "1.0.0", {});
+
+      const consumer = hub.consume("terminal", "^1.0.0", () => {
+        provider.dispose();
+        return cleanup;
+      });
+
+      expect(cleanup.dispose).toHaveBeenCalledTimes(1);
+      expect(cleanup.dispose.calls.first()?.object).toBe(cleanup);
+      expect(hub.unmatchedConsumers()).toEqual([{ keyPath: "terminal", versionRange: "^1.0.0" }]);
+      consumer.dispose();
+      hub.clear();
+      expect(cleanup.dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("cleans up when reading the returned dispose method removes the provider", () => {
+      const dispose = jasmine.createSpy("dispose");
+      dispose.call = undefined;
+      const provider = hub.provide("terminal", "1.0.0", {});
+      const cleanup = {
+        get dispose() {
+          provider.dispose();
+          return dispose;
+        },
+      };
+
+      const consumer = hub.consume("terminal", "^1.0.0", () => cleanup);
+
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(dispose.calls.first()?.object).toBe(cleanup);
+      consumer.dispose();
+      expect(dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("cleans up a delivery returned after clear and keeps new subscriptions live", () => {
+      const lateDispose = jasmine.createSpy("lateDispose");
+      const oldConsume = jasmine.createSpy("oldConsume");
+      const newConsume = jasmine.createSpy("newConsume");
+      hub.provide("outline", "1.0.0", {});
+      hub.consume("outline", "^1.0.0", () => ({
+        dispose() {
+          hub.consume("terminal", "^1.0.0", newConsume);
+          hub.provide("terminal", "1.0.0", "new");
+        },
+      }));
+      const consumer = hub.consume("terminal", "^1.0.0", () => {
+        hub.clear();
+        return { dispose: lateDispose };
+      });
+      hub.consume("terminal", "^1.0.0", oldConsume);
+
+      const provider = hub.provide("terminal", "1.0.0", "old");
+
+      expect(lateDispose).toHaveBeenCalledTimes(1);
+      expect(oldConsume).not.toHaveBeenCalled();
+      expect(newConsume).toHaveBeenCalledOnceWith("new");
+      provider.dispose();
+      consumer.dispose();
+      expect(hub.hasProvider("terminal", "^1.0.0")).toBe(true);
+      hub.provide("terminal", "1.0.0", "later");
+      expect(newConsume.calls.allArgs()).toEqual([["new"], ["later"]]);
+      hub.clear();
+      expect(lateDispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports failed late cleanup together with failed rollback cleanup", () => {
+      const lateError = new Error("late cleanup failed");
+      const rollbackError = new Error("rollback cleanup failed");
+      const rollbackDispose = jasmine.createSpy("rollbackDispose").and.throwError(rollbackError);
+      const healthyDispose = jasmine.createSpy("healthyDispose");
+      const lateDispose = jasmine.createSpy("lateDispose").and.throwError(lateError);
+      hub.consume("terminal", "^1.0.0", () => ({ dispose: rollbackDispose }));
+      hub.consume("terminal", "^1.0.0", () => ({ dispose: healthyDispose }));
+      const consumer = hub.consume("terminal", "^1.0.0", () => {
+        consumer.dispose();
+        return { dispose: lateDispose };
+      });
+
+      let thrownError;
+      try {
+        hub.provide("terminal", "1.0.0", {});
+      } catch (error) {
+        thrownError = error;
+      }
+
+      expect(thrownError).toEqual(jasmine.any(AggregateError));
+      expect(thrownError?.errors).toEqual([lateError, rollbackError]);
+      expect(thrownError?.cause).toBe(lateError);
+      expect(hub.hasProvider("terminal", "^1.0.0")).toBe(false);
+      hub.clear();
+      expect(lateDispose).toHaveBeenCalledTimes(1);
+      expect(rollbackDispose).toHaveBeenCalledTimes(1);
+      expect(healthyDispose).toHaveBeenCalledTimes(1);
+    });
+  });
+
   // A consumer callback is package activation code, so it can throw. Left
   // alone that leaves half a delivery standing: some consumers hold a service
   // nobody can take back, and the caller has no disposable to undo it with.
   describe("registration failure", () => {
+    it("preserves satisfaction from a nested provider when the outer provider rolls back", () => {
+      const failure = new Error("outer delivery failed");
+      hub.consume("terminal", "*", (service) => {
+        if (service === "outer") {
+          hub.provide("terminal", "2.0.0", "nested");
+        }
+      });
+      hub.consume("terminal", "1.0.0 || 2.0.0", (service) => {
+        if (service === "outer") {
+          throw failure;
+        }
+      });
+
+      expect(() => hub.provide("terminal", "1.0.0", "outer")).toThrow(failure);
+      expect(hub.hasProvider("terminal", "2.0.0")).toBe(true);
+      expect(hub.unmatchedConsumers()).toEqual([]);
+    });
+
+    it("rolls back delivery to a consumer added inside a failed provider's callback", () => {
+      const failure = new Error("outer delivery failed");
+      const received = [];
+      const dispose = jasmine.createSpy("dispose").and.callFake(() => {
+        expect(hub.hasProvider("terminal", "^1.0.0")).toBe(false);
+      });
+      hub.consume("terminal", "^1.0.0", () => {
+        hub.consume("terminal", "~1.0.0", (service) => {
+          received.push(service);
+          return { dispose };
+        });
+        throw failure;
+      });
+
+      expect(() => hub.provide("terminal", "1.0.0", "outer")).toThrow(failure);
+
+      expect(received).toEqual(["outer"]);
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(hub.unmatchedConsumers()).toEqual([
+        { keyPath: "terminal", versionRange: "^1.0.0" },
+        { keyPath: "terminal", versionRange: "~1.0.0" },
+      ]);
+    });
+
     it("rolls back a new provider without disturbing existing consumers", () => {
       spyOn(console, "warn");
       const existingDispose = jasmine.createSpy("existingDispose");

@@ -1,28 +1,22 @@
 const { Disposable } = require("@lumine-code/event-kit");
 const { Range, SemVer } = require("semver");
 
-// One service handed to one consumer, held by both sides.
-//
-// A provider going away means "the service is gone"; a consumer going away
-// means "the package that took it is gone". Both have to reach the disposable
-// the consumer returned, and neither may dispose it twice -- consumers hand
-// back plain `{dispose}` objects that are not required to be idempotent.
+// The provider owns the cleanup for this delivery. The consumer also indexes
+// it so either side can release it. Unlink both before invoking package code.
 class Registration {
-  constructor(provider, consumer, disposable) {
+  constructor(provider, consumer, disposable, dispose) {
     this.provider = provider;
     this.consumer = consumer;
     this.disposable = disposable;
-    this.disposed = false;
+    this.disposeCallback = dispose;
   }
 
   dispose() {
-    if (this.disposed) {
+    if (!this.provider.registrations.delete(this)) {
       return;
     }
-    this.disposed = true;
-    this.provider.registrations.delete(this);
     this.consumer.registrations.delete(this);
-    this.disposable?.dispose();
+    Reflect.apply(this.disposeCallback, this.disposable, []);
   }
 }
 
@@ -55,16 +49,17 @@ function disposeRegistrations(registrations) {
 // The original error is what the caller asked about, so it stays first and
 // becomes the `cause`; the rollback failure rides along rather than replacing
 // it.
-function rethrowAfterRollback(error, rollbackError) {
-  if (rollbackError == null) {
-    throw error;
+function rollbackRegistration(subscription, error) {
+  const errors = [error];
+  try {
+    subscription.dispose();
+  } catch (rollbackError) {
+    errors.push(rollbackError);
   }
-
-  throw new AggregateError(
-    [error, rollbackError],
-    "Service registration failed and its rollback also failed",
-    { cause: error },
-  );
+  if (errors.length === 1) throw error;
+  throw new AggregateError(errors, "Service registration failed and its rollback also failed", {
+    cause: error,
+  });
 }
 
 class Consumer {
@@ -73,18 +68,9 @@ class Consumer {
     this.callback = callback;
     this.versionRange = new Range(versionRange);
     this.registrations = new Set();
-    this.isDestroyed = false;
     // Whether any provider ever satisfied this consumer. A consumer that never
     // was is a feature that silently does not exist -- see `unmatchedConsumers`.
     this.isSatisfied = false;
-  }
-
-  destroy() {
-    if (this.isDestroyed) {
-      return;
-    }
-    this.isDestroyed = true;
-    disposeRegistrations(this.registrations);
   }
 }
 
@@ -92,6 +78,8 @@ class Provider {
   constructor(keyPath, servicesByVersion) {
     this.keyPath = keyPath;
     this.registrations = new Set();
+    // Keep diagnostic changes provisional until this provider finishes publishing.
+    this.pendingConsumers = new Set();
     this.servicesByVersion = {};
     this.versions = [];
     for (const version in servicesByVersion) {
@@ -101,8 +89,12 @@ class Provider {
     this.versions.sort((a, b) => b.compare(a));
   }
 
-  provide(consumer) {
-    if (consumer.keyPath !== this.keyPath) {
+  provide(consumer, hub) {
+    if (
+      consumer.keyPath !== this.keyPath ||
+      !hub.providers.has(this) ||
+      !hub.consumers.has(consumer)
+    ) {
       return;
     }
     let versionMatched = false;
@@ -115,16 +107,24 @@ class Provider {
       if (service == null) {
         continue;
       }
-      // Marked satisfied only once the callback has returned. A callback that
-      // throws did not take the service, and claiming otherwise would hide the
-      // consumer from `unmatchedConsumers` for the rest of the session.
       const disposable = consumer.callback.call(null, service);
-      if (typeof disposable?.dispose === "function") {
-        const registration = new Registration(this, consumer, disposable);
+      const dispose = disposable?.dispose;
+      // The callback (or the dispose getter) can remove either endpoint. At
+      // that point nobody can take ownership of its returned cleanup.
+      if (!hub.providers.has(this) || !hub.consumers.has(consumer)) {
+        if (typeof dispose === "function") Reflect.apply(dispose, disposable, []);
+        return;
+      }
+      if (typeof dispose === "function") {
+        const registration = new Registration(this, consumer, disposable, dispose);
         this.registrations.add(registration);
         consumer.registrations.add(registration);
       }
-      consumer.isSatisfied = true;
+      if (this.pendingConsumers) {
+        this.pendingConsumers.add(consumer);
+      } else {
+        consumer.isSatisfied = true;
+      }
       return;
     }
     // The name matched and the delivery still did not happen, which is never
@@ -145,20 +145,15 @@ class Provider {
       );
     }
   }
-
-  destroy() {
-    disposeRegistrations(this.registrations);
-  }
 }
 
 module.exports = class ServiceHub {
   constructor() {
-    this.consumers = [];
-    // Providers are published one package at a time during startup. Index
-    // consumers by exact key path so a provider only visits callbacks that can
-    // actually receive it; keep the global array for diagnostics.
+    // Membership determines whether an endpoint can give or receive a service.
+    this.consumers = new Set();
+    // Index consumers by exact key path so publishers only visit relevant callbacks.
     this.consumersByKeyPath = new Map();
-    this.providers = [];
+    this.providers = new Set();
   }
 
   /**
@@ -182,48 +177,30 @@ module.exports = class ServiceHub {
       servicesByVersion = version;
     }
     const provider = new Provider(keyPath, servicesByVersion);
-    // A consumer callback that throws leaves this provider half-delivered: some
-    // consumers hold the service, the rest never saw it, and the caller holds no
-    // disposable to undo either. Roll the whole registration back so a failed
-    // `provide` is a no-op, and a later provider of the same name still reaches
-    // every consumer.
-    const priorConsumerSatisfaction = new Map();
-    this.providers.push(provider);
+    const subscription = new Disposable(() => {
+      if (this.providers.delete(provider)) {
+        disposeRegistrations(provider.registrations);
+      }
+    });
+    this.providers.add(provider);
     try {
-      const matchingConsumers = this.consumersByKeyPath.get(keyPath) || [];
-      for (const consumer of matchingConsumers.slice()) {
-        if (consumer.isDestroyed) {
-          continue;
+      // A consumer added during a callback sees this provider in consume().
+      // Visit only consumers already present to deliver once per pair.
+      const matchingConsumers = this.consumersByKeyPath.get(keyPath) ?? [];
+      for (const consumer of [...matchingConsumers]) {
+        provider.provide(consumer, this);
+      }
+      if (this.providers.has(provider)) {
+        for (const consumer of provider.pendingConsumers) {
+          consumer.isSatisfied = true;
         }
-        priorConsumerSatisfaction.set(consumer, consumer.isSatisfied);
-        provider.provide(consumer);
       }
     } catch (error) {
-      let rollbackError = null;
-      try {
-        provider.destroy();
-      } catch (caughtError) {
-        rollbackError = caughtError;
-      }
-
-      const index = this.providers.indexOf(provider);
-      if (index >= 0) {
-        this.providers.splice(index, 1);
-      }
-      for (const [consumer, wasSatisfied] of priorConsumerSatisfaction) {
-        consumer.isSatisfied = wasSatisfied;
-      }
-      rethrowAfterRollback(error, rollbackError);
+      rollbackRegistration(subscription, error);
+    } finally {
+      provider.pendingConsumers = null;
     }
-
-    return new Disposable(() => {
-      // Unpublish before cleanup can throw or register another consumer.
-      const index = this.providers.indexOf(provider);
-      if (index >= 0) {
-        this.providers.splice(index, 1);
-      }
-      provider.destroy();
-    });
+    return subscription;
   }
 
   /**
@@ -240,80 +217,50 @@ module.exports = class ServiceHub {
    * @returns {Disposable} on which `.dispose()` can be called to remove the consumer. Disposing it also disposes whatever the callback returned, so a package that deactivates unregisters itself from the services it took.
    */
   consume(keyPath, versionRange, callback) {
-    // Constructing the consumer validates the range before a lazy provider is
-    // touched. The provider hook runs before the consumer is registered: a
-    // synchronously activated provider is then delivered exactly once by the
-    // ordinary loop below, rather than once from provide() and once here.
     const consumer = new Consumer(keyPath, versionRange, callback);
     // Service exchange is passive: consuming a service never activates or
     // wakes another package. Providers publish their lightweight facade during
     // their own ordinary package activation; expensive implementation work is
     // lazy inside the service methods.
-    this.consumers.push(consumer);
+    this.consumers.add(consumer);
     let consumersForKey = this.consumersByKeyPath.get(keyPath);
     if (!consumersForKey) {
-      consumersForKey = [];
+      consumersForKey = new Set();
       this.consumersByKeyPath.set(keyPath, consumersForKey);
     }
-    consumersForKey.push(consumer);
-    // The mirror of `provide`: a callback that throws on the third of five
-    // existing providers has already taken two services it can no longer be
-    // trusted to release, so the consumer is torn down and unregistered before
-    // the error reaches the caller.
+    consumersForKey.add(consumer);
+    const subscription = new Disposable(() => {
+      if (this.consumers.delete(consumer)) {
+        const matchingConsumers = this.consumersByKeyPath.get(keyPath);
+        matchingConsumers.delete(consumer);
+        if (matchingConsumers.size === 0) this.consumersByKeyPath.delete(keyPath);
+        disposeRegistrations(consumer.registrations);
+      }
+    });
     try {
-      for (const provider of this.providers.slice()) {
-        provider.provide(consumer);
+      for (const provider of [...this.providers]) {
+        provider.provide(consumer, this);
       }
     } catch (error) {
-      let rollbackError = null;
-      try {
-        consumer.destroy();
-      } catch (caughtError) {
-        rollbackError = caughtError;
-      }
-
-      const index = this.consumers.indexOf(consumer);
-      if (index >= 0) {
-        this.consumers.splice(index, 1);
-      }
-      const keyIndex = consumersForKey.indexOf(consumer);
-      if (keyIndex >= 0) consumersForKey.splice(keyIndex, 1);
-      if (
-        consumersForKey.length === 0 &&
-        this.consumersByKeyPath.get(keyPath) === consumersForKey
-      ) {
-        this.consumersByKeyPath.delete(keyPath);
-      }
-      rethrowAfterRollback(error, rollbackError);
+      rollbackRegistration(subscription, error);
     }
-
-    return new Disposable(() => {
-      const index = this.consumers.indexOf(consumer);
-      if (index >= 0) {
-        this.consumers.splice(index, 1);
-      }
-      const keyIndex = consumersForKey.indexOf(consumer);
-      if (keyIndex >= 0) consumersForKey.splice(keyIndex, 1);
-      if (
-        consumersForKey.length === 0 &&
-        this.consumersByKeyPath.get(keyPath) === consumersForKey
-      ) {
-        this.consumersByKeyPath.delete(keyPath);
-      }
-      consumer.destroy();
-    });
+    return subscription;
   }
 
   hasProvider(keyPath, versionRange) {
     const range = new Range(versionRange);
-    return this.providers.some(
-      (provider) =>
+    for (const provider of this.providers) {
+      if (
         provider.keyPath === keyPath &&
         provider.versions.some(
           (version) =>
             range.test(version) && provider.servicesByVersion[version.toString()] != null,
-        ),
-    );
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -330,8 +277,8 @@ module.exports = class ServiceHub {
    * @returns {Array<Object>} of `{keyPath, versionRange}`.
    */
   unmatchedConsumers() {
-    return this.consumers
-      .filter((consumer) => !consumer.isSatisfied && !consumer.isDestroyed)
+    return [...this.consumers]
+      .filter((consumer) => !consumer.isSatisfied)
       .map((consumer) => ({
         keyPath: consumer.keyPath,
         versionRange: consumer.versionRange.raw,
@@ -349,13 +296,13 @@ module.exports = class ServiceHub {
     const resources = [...this.providers, ...this.consumers];
     // Clear lookup first, then let every old resource finish its cleanup even
     // when a package throws. New registrations made during cleanup stay live.
-    this.providers = [];
-    this.consumers = [];
+    this.providers.clear();
+    this.consumers.clear();
     this.consumersByKeyPath.clear();
     const errors = [];
     for (const resource of resources) {
       try {
-        resource.destroy();
+        disposeRegistrations(resource.registrations);
       } catch (error) {
         errors.push(error);
       }
