@@ -202,19 +202,25 @@ async function smokeBuiltApp(archive, scratchRoot) {
         timeout: 50000,
         requireLoadedPage: true,
       });
-      const closeOnAbort = addAbortListener(run.signal, () => client.close());
+      let abortEvaluation;
+      // Closing a WebSocket can wait for the renderer. Release the test's wait
+      // independently so that timeout cleanup can terminate a stuck process.
+      const aborted = new Promise((_, reject) => {
+        abortEvaluation = addAbortListener(run.signal, () => reject(run.signal.reason));
+      });
+      const evaluate = (expression) => Promise.race([client.evaluate(expression), aborted]);
       try {
-        while (!(await client.evaluate("Boolean(window.lumine?.window && lumine.workspace)"))) {
+        while (!(await evaluate("Boolean(window.lumine?.window && lumine.workspace)"))) {
           await delay(100, undefined, { signal: run.signal });
         }
         stage = "opening, parsing and scrolling the JSON fixture";
-        const viewport = await client.evaluate(
+        const viewport = await evaluate(
           `(${checkEditor})(${JSON.stringify({ archive, home, document, row: SCROLL_ROW })})`,
         );
         console.log(`  JSON parsed and viewport moved to rows ${viewport.first}–${viewport.last}`);
 
         stage = "searching the project with ripgrep";
-        await client.evaluate(
+        await evaluate(
           `(${checkSearch})(${JSON.stringify({ file: searchFile, marker: SEARCH_TEXT })})`,
         );
         console.log("  Project search found the expected match on disk");
@@ -222,14 +228,14 @@ async function smokeBuiltApp(archive, scratchRoot) {
         stage = "requesting application quit";
         quitting = true;
         // Let CDP return its acknowledgment before the app tears down the window.
-        await client.evaluate(`
+        await evaluate(`
           setTimeout(() => lumine.commands.dispatch(
             lumine.views.getView(lumine.workspace), "application:quit"
           ), 50);
           true;
         `);
       } finally {
-        closeOnAbort[Symbol.dispose]();
+        abortEvaluation[Symbol.dispose]();
         client.close();
       }
 
