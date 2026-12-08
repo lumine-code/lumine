@@ -187,22 +187,26 @@ module.exports = class WorkspaceSearch {
       const scopes = hasLiteralUnion ? options.pathScopes : [options.pathScope];
       const targets = literalTargets(scopes, projectDirectories, ignoredNames);
       const inclusions = hasLiteralUnion ? (options.paths ?? []) : [];
-      const seen = new Set();
-      const didMatch = (result) => {
-        // An explicitly searched descendant can include files an ancestor scan ignores.
-        if (seen.has(result.filePath)) return;
-        seen.add(result.filePath);
-        if (typeof options.onPathsSearched === "function") options.onPathsSearched(seen.size);
-        iterator(result);
-      };
+      let didMatch = iterator;
+      if (targets.length > 1) {
+        const seen = new Set();
+        didMatch = (result) => {
+          // An explicitly searched descendant can include files an ancestor scan ignores.
+          if (seen.has(result.filePath)) return;
+          seen.add(result.filePath);
+          if (typeof options.onPathsSearched === "function") options.onPathsSearched(seen.size);
+          iterator(result);
+        };
+      }
       // The v1 provider contract only understands globs and can widen a literal scope.
       return searchLiteralTargets(targets, ({ directory, relativeDirectory }) =>
         this.#fallback.search([directory], regex, {
           ...searchOptions,
           inclusions,
           relativeDirectory,
-          didMatch: hasLiteralUnion ? didMatch : iterator,
-          didSearchPaths: hasLiteralUnion ? () => {} : (count) => didSearchPaths(directory, count),
+          didMatch,
+          didSearchPaths:
+            targets.length > 1 ? () => {} : (count) => didSearchPaths(directory, count),
         }),
       );
     }
