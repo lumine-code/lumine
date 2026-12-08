@@ -211,6 +211,7 @@ class TextBuffer {
     this.selectionsMarkerLayerIds = new Set();
     this.nextMarkerId = 1;
     this.outstandingSaveCount = 0;
+    this.prepareSaveRecovery = null;
     this.saveConfirmation = null;
     this.saveConfirmationDecision = "ask";
     this.pendingConfirmedSave = null;
@@ -718,7 +719,7 @@ class TextBuffer {
    *
    * Invoke the given callback before the buffer is saved to disk.
    *
-   * @param {Function} callback - to be called before the buffer is saved. If this function returns a `Promise`, then the buffer will not be saved until the promise resolves.
+   * @param {Function} callback - A hook that runs before the buffer is saved. The save waits for each hook to succeed. A thrown exception or rejected promise aborts the save.
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onWillSave(callback) {
@@ -3894,22 +3895,32 @@ class TextBuffer {
     this.outstandingSaveCount++;
 
     try {
-      let destination;
-      if (file instanceof File) {
+      const localFile = file instanceof File;
+      if (localFile) {
         await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-        destination = filePath;
-      } else {
-        destination = file.createWriteStream();
       }
 
       await this.emitter.emitAsync("will-save", { path: filePath });
       if (operation) this.assertConfirmedSaveCurrent(operation);
 
+      let releaseRecovery;
+      if (this.prepareSaveRecovery) {
+        releaseRecovery = await this.prepareSaveRecovery(filePath);
+        if (operation) {
+          try {
+            this.assertConfirmedSaveCurrent(operation);
+          } catch (error) {
+            await releaseRecovery?.();
+            throw error;
+          }
+        }
+      }
+
+      const destination = localFile ? filePath : file.createWriteStream();
       try {
         await this.buffer.save(destination, this.getEncoding());
-        this.didHaveFileOnDisk = true;
       } catch (error) {
-        if (!["EACCES", "EPERM"].includes(error.code) || destination !== filePath) throw error;
+        if (!["EACCES", "EPERM"].includes(error.code) || !localFile) throw error;
 
         const isWindows = process.platform === "win32";
         if (isWindows) {
@@ -3936,16 +3947,21 @@ class TextBuffer {
           }
         }
       }
+
+      // Keep the recovery copy if opening or writing the destination failed.
+      void releaseRecovery?.();
+      this.didHaveFileOnDisk = true;
+      this.setFile(file);
+      this.fileOperationGeneration++;
+      this.digestWhenLastPersisted = this.buffer.baseTextDigest();
+      this.loaded = true;
+      this.updateFileStateFromBuffer({ resolveStickyState: true });
     } finally {
       this.outstandingSaveCount--;
+      if (this.destroyed && this.outstandingSaveCount === 0) this.resetDestroyedText();
       if (this.pendingFileReconcile) queueMicrotask(() => void this.reconcileWatchedFile?.());
     }
 
-    this.setFile(file);
-    this.fileOperationGeneration++;
-    this.digestWhenLastPersisted = this.buffer.baseTextDigest();
-    this.loaded = true;
-    this.updateFileStateFromBuffer({ resolveStickyState: true });
     this.emitter.emit("did-save", { path: filePath });
     return this;
   }
@@ -4431,22 +4447,17 @@ class TextBuffer {
       const markerLayer = this.markerLayers[id];
       markerLayer.destroy();
     }
-    if (this.outstandingSaveCount === 0) {
-      this.buffer.reset("");
-      this._textRevision++;
-    } else {
-      var subscription = this.onDidSave(() => {
-        if (this.outstandingSaveCount === 0) {
-          this.buffer.reset("");
-          this._textRevision++;
-          subscription.dispose();
-        }
-      });
-    }
-
     this.cachedText = null;
+    if (this.outstandingSaveCount === 0) this.resetDestroyedText();
     if (typeof this.historyProvider.clear === "function") this.historyProvider.clear();
     if (typeof this.languageMode.destroy === "function") this.languageMode.destroy();
+  }
+
+  /** @private */
+  resetDestroyedText() {
+    this.buffer.reset("");
+    this.cachedText = null;
+    this._textRevision++;
   }
 
   isAlive() {

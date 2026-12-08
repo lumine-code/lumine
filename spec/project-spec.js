@@ -637,13 +637,14 @@ describe("Project", () => {
 
     it("emits save events on the main process", async () => {
       spyOn(lumine.project.applicationDelegate, "emitDidSavePath");
-      spyOn(lumine.project.applicationDelegate, "emitWillSavePath");
+      spyOn(lumine.project.applicationDelegate, "emitWillSavePath").and.resolveTo(1);
 
       await buffer.save();
 
       expect(lumine.project.applicationDelegate.emitDidSavePath.calls.count()).toBe(1);
       expect(lumine.project.applicationDelegate.emitDidSavePath).toHaveBeenCalledWith(
         buffer.getPath(),
+        1,
       );
       expect(lumine.project.applicationDelegate.emitWillSavePath.calls.count()).toBe(1);
       expect(lumine.project.applicationDelegate.emitWillSavePath).toHaveBeenCalledWith(

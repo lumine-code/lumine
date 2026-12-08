@@ -1466,8 +1466,18 @@ module.exports = class Project extends Model {
   }
 
   subscribeToBuffer(buffer) {
-    buffer.onWillSave(async ({ path }) => this.applicationDelegate.emitWillSavePath(path));
-    buffer.onDidSave(({ path }) => this.applicationDelegate.emitDidSavePath(path));
+    const delegate = this.applicationDelegate;
+    buffer.prepareSaveRecovery = async (path) => {
+      const lease = await delegate.emitWillSavePath(path);
+      if (lease == null) return;
+      return async () => {
+        try {
+          await delegate.emitDidSavePath(path, lease);
+        } catch (error) {
+          console.error(error);
+        }
+      };
+    };
     buffer.onDidDestroy(() => this.removeBuffer(buffer));
     buffer.onDidChangePath(() => {
       if (!(this.getPaths().length > 0)) {

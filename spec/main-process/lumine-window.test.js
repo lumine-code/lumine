@@ -1224,7 +1224,7 @@ describe("LumineWindow", function () {
 
       await goneWith(w, "crashed", 133);
 
-      assert.isTrue(service.didCrashWindow.calledWith(w));
+      assert.isTrue(service.didCrashWindow.calledWith(w.browserWindow));
       assert.isTrue(showMessageBox.calledOnce);
       const { message, detail } = showMessageBox.firstCall.args[1];
       assert.strictEqual(message, "The editor has crashed");

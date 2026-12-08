@@ -254,8 +254,8 @@ module.exports = class ApplicationDelegate {
     return ipcHelpers.call("will-save-path", path);
   }
 
-  emitDidSavePath(path) {
-    return ipcHelpers.call("did-save-path", path);
+  emitDidSavePath(path, lease) {
+    return ipcHelpers.call("did-save-path", path, lease);
   }
 
   resolveProxy(requestId, url) {

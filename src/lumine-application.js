@@ -1053,8 +1053,8 @@ module.exports = class LumineApplication extends EventEmitter {
     );
 
     this.disposable.add(
-      ipcHelpers.respondTo("did-save-path", (window, path) =>
-        this.fileRecoveryService.didSavePath(window, path),
+      ipcHelpers.respondTo("did-save-path", (window, path, lease) =>
+        this.fileRecoveryService.didSavePath(window, path, lease),
       ),
     );
 

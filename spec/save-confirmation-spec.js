@@ -418,6 +418,26 @@ describe("Save confirmation", () => {
     expect(fs.existsSync(newPath)).toBeFalse();
   });
 
+  it("releases the recovery copy when a confirmed save is cancelled during backup", async () => {
+    const started = Promise.withResolvers();
+    const recovery = Promise.withResolvers();
+    spyOn(lumine.applicationDelegate, "emitWillSavePath").and.callFake(() => {
+      started.resolve();
+      return recovery.promise;
+    });
+    const releaseRecovery = spyOn(lumine.applicationDelegate, "emitDidSavePath").and.resolveTo();
+    const saving = startSave(() => editor.save());
+    click(await saving.notification, "Yes");
+    await started.promise;
+
+    editor.setSaveConfirmation(null);
+    recovery.resolve(1);
+
+    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    expect(releaseRecovery).toHaveBeenCalledOnceWith(filePath, 1);
+    expectOriginalFile();
+  });
+
   it("does not let an earlier confirmation overwrite a newly changed backing file", async () => {
     const saving = startSave(() => editor.save());
     const notification = await saving.notification;

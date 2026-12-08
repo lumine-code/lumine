@@ -390,7 +390,118 @@ describe("TextBuffer IO", () => {
       done();
     });
 
+    describe("with the global event handler exception reporter installed", () => {
+      let registration, reportError;
+
+      beforeEach(() => {
+        reportError = spyOn(window, "reportError");
+        registration = lumine.installEventHandlerExceptionHandler();
+        fs.writeFileSync(filePath, "Original contents");
+      });
+
+      afterEach(() => registration.dispose());
+
+      for (const kind of ["synchronous", "asynchronous"]) {
+        it(`rejects ${kind} hook failures before writing or retaining a recovery copy`, async () => {
+          buffer.destroy();
+          buffer = await lumine.project.bufferForPath(filePath);
+          buffer.setText("Unsaved contents");
+          const retainRecovery = spyOn(
+            lumine.applicationDelegate,
+            "emitWillSavePath",
+          ).and.resolveTo(1);
+          const releaseRecovery = spyOn(
+            lumine.applicationDelegate,
+            "emitDidSavePath",
+          ).and.resolveTo();
+          const didSave = jasmine.createSpy("did-save");
+          buffer.onDidSave(didSave);
+          const failure = new Error("Save hook failed");
+          const throwFailure = () => {
+            throw failure;
+          };
+          const failedHook = buffer.onWillSave(
+            kind === "synchronous" ? throwFailure : async () => throwFailure(),
+          );
+
+          await expectAsync(buffer.save()).toBeRejectedWith(failure);
+          expect(reportError).not.toHaveBeenCalled();
+          expect(fs.readFileSync(filePath, "utf8")).toBe("Original contents");
+          expect(buffer.getFileState()).toBe("modified");
+          expect(buffer.outstandingSaveCount).toBe(0);
+          expect(retainRecovery).not.toHaveBeenCalled();
+          expect(didSave).not.toHaveBeenCalled();
+
+          failedHook.dispose();
+          buffer.onWillSave(() => buffer.append(" - sync"));
+          buffer.onWillSave(async () => {
+            await Promise.resolve();
+            buffer.append(" - async");
+          });
+
+          await buffer.save();
+          expect(fs.readFileSync(filePath, "utf8")).toBe("Unsaved contents - sync - async");
+          expect(retainRecovery).toHaveBeenCalledOnceWith(buffer.getPath());
+          expect(releaseRecovery).toHaveBeenCalledOnceWith(buffer.getPath(), 1);
+          expect(didSave).toHaveBeenCalledOnceWith({ path: buffer.getPath() });
+        });
+      }
+
+      it("opens a custom write stream only after the hooks have succeeded", async () => {
+        const file = new ReverseCaseFile(filePath);
+        buffer.setFile(file);
+        buffer.setText("Unsaved contents");
+        let stream;
+        const createWriteStream = spyOn(file, "createWriteStream").and.callFake(() => {
+          stream = fs.createWriteStream(filePath, { fd: fs.openSync(filePath, "w") });
+          return stream;
+        });
+        const hook = Promise.withResolvers();
+        const subscription = buffer.onWillSave(() => hook.promise);
+
+        try {
+          const save = buffer.save();
+          expect(createWriteStream).not.toHaveBeenCalled();
+          const failure = new Error("Save hook failed");
+          hook.reject(failure);
+          await expectAsync(save).toBeRejectedWith(failure);
+          expect(createWriteStream).not.toHaveBeenCalled();
+          expect(fs.readFileSync(filePath, "utf8")).toBe("Original contents");
+
+          stream?.destroy();
+          subscription.dispose();
+          await buffer.save();
+          expect(createWriteStream).toHaveBeenCalledTimes(1);
+          expect(fs.readFileSync(filePath, "utf8")).toBe("Unsaved contents");
+        } finally {
+          stream?.destroy();
+        }
+      });
+    });
+
     describe("when the buffer is destroyed before the save completes", () => {
+      it("releases the buffer contents when a pending hook rejects", async () => {
+        fs.writeFileSync(filePath, "Original contents");
+        buffer.setText("Unsaved contents");
+        const started = Promise.withResolvers();
+        const hook = Promise.withResolvers();
+        buffer.onWillSave(() => {
+          started.resolve();
+          return hook.promise;
+        });
+
+        const saving = buffer.save();
+        await started.promise;
+        buffer.destroy();
+        expect(buffer.getText()).toBe("Unsaved contents");
+
+        const failure = new Error("Save hook failed");
+        hook.reject(failure);
+        await expectAsync(saving).toBeRejectedWith(failure);
+        expect(buffer.getText()).toBe("");
+        expect(fs.readFileSync(filePath, "utf8")).toBe("Original contents");
+      });
+
       it("saves the current contents of the buffer to the path", (done) => {
         buffer.setText("hello\n");
         buffer.save().then(() => {

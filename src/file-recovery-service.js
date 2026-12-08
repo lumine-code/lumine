@@ -4,24 +4,31 @@ const Path = require("path");
 const fs = require("@lumine-code/fs-plus");
 
 module.exports = class FileRecoveryService {
+  #nextLease = 1;
+
   constructor(recoveryDirectory) {
     this.recoveryDirectory = recoveryDirectory;
     this.recoveryFilesByFilePath = new Map();
     this.recoveryFilesByWindow = new WeakMap();
-    this.windowsByRecoveryFile = new Map();
   }
 
   async willSavePath(window, path) {
     const stats = await tryStatFile(path);
     if (!stats) return;
 
-    const recoveryPath = Path.join(this.recoveryDirectory, RecoveryFile.fileNameForPath(path));
-    const recoveryFile =
-      this.recoveryFilesByFilePath.get(path) || new RecoveryFile(path, stats.mode, recoveryPath);
+    let recoveryFile = this.recoveryFilesByFilePath.get(path);
+    if (!recoveryFile) {
+      const recoveryPath = Path.join(this.recoveryDirectory, RecoveryFile.fileNameForPath(path));
+      recoveryFile = new RecoveryFile(path, stats.mode, recoveryPath);
+      this.recoveryFilesByFilePath.set(path, recoveryFile);
+    }
 
     try {
       await recoveryFile.retain();
     } catch (err) {
+      if (recoveryFile.isReleased() && this.recoveryFilesByFilePath.get(path) === recoveryFile) {
+        this.recoveryFilesByFilePath.delete(path);
+      }
       console.log(
         `Couldn't retain ${recoveryFile.recoveryPath}. Code: ${err.code}. Message: ${err.message}`,
       );
@@ -31,30 +38,34 @@ module.exports = class FileRecoveryService {
     if (!this.recoveryFilesByWindow.has(window)) {
       this.recoveryFilesByWindow.set(window, new Set());
     }
-    if (!this.windowsByRecoveryFile.has(recoveryFile)) {
-      this.windowsByRecoveryFile.set(recoveryFile, new Set());
+    if (!recoveryFile.leasesByWindow.has(window)) {
+      recoveryFile.leasesByWindow.set(window, new Set());
     }
 
+    const lease = this.#nextLease++;
     this.recoveryFilesByWindow.get(window).add(recoveryFile);
-    this.windowsByRecoveryFile.get(recoveryFile).add(window);
-    this.recoveryFilesByFilePath.set(path, recoveryFile);
+    recoveryFile.leasesByWindow.get(window).add(lease);
+    return lease;
   }
 
-  async didSavePath(window, path) {
+  async didSavePath(window, path, lease) {
     const recoveryFile = this.recoveryFilesByFilePath.get(path);
-    if (recoveryFile != null) {
-      try {
-        await recoveryFile.release();
-      } catch (err) {
-        console.log(
-          `Couldn't release ${recoveryFile.recoveryPath}. Code: ${
-            err.code
-          }. Message: ${err.message}`,
-        );
-      }
-      if (recoveryFile.isReleased()) this.recoveryFilesByFilePath.delete(path);
+    const leases = recoveryFile?.leasesByWindow.get(window);
+    if (!leases?.delete(lease)) return;
+
+    if (leases.size === 0) {
       this.recoveryFilesByWindow.get(window).delete(recoveryFile);
-      this.windowsByRecoveryFile.get(recoveryFile).delete(window);
+      recoveryFile.leasesByWindow.delete(window);
+    }
+
+    const removing = recoveryFile.release();
+    if (recoveryFile.isReleased()) this.recoveryFilesByFilePath.delete(path);
+    try {
+      await removing;
+    } catch (err) {
+      console.log(
+        `Couldn't release ${recoveryFile.recoveryPath}. Code: ${err.code}. Message: ${err.message}`,
+      );
     }
   }
 
@@ -84,11 +95,13 @@ module.exports = class FileRecoveryService {
             });
           })
           .then(() => {
-            for (let window of this.windowsByRecoveryFile.get(recoveryFile)) {
+            for (const window of recoveryFile.leasesByWindow.keys()) {
               this.recoveryFilesByWindow.get(window).delete(recoveryFile);
             }
-            this.windowsByRecoveryFile.delete(recoveryFile);
-            this.recoveryFilesByFilePath.delete(recoveryFile.originalPath);
+            recoveryFile.leasesByWindow.clear();
+            if (this.recoveryFilesByFilePath.get(recoveryFile.originalPath) === recoveryFile) {
+              this.recoveryFilesByFilePath.delete(recoveryFile.originalPath);
+            }
           }),
       );
     }
@@ -99,8 +112,8 @@ module.exports = class FileRecoveryService {
   didCloseWindow(window) {
     if (!this.recoveryFilesByWindow.has(window)) return;
 
-    for (let recoveryFile of this.recoveryFilesByWindow.get(window)) {
-      this.windowsByRecoveryFile.get(recoveryFile).delete(window);
+    for (const recoveryFile of this.recoveryFilesByWindow.get(window)) {
+      recoveryFile.leasesByWindow.delete(window);
     }
     this.recoveryFilesByWindow.delete(window);
   }
@@ -118,6 +131,7 @@ class RecoveryFile {
     this.originalPath = originalPath;
     this.fileMode = fileMode;
     this.recoveryPath = recoveryPath;
+    this.leasesByWindow = new Map();
     this.refCount = 0;
   }
 
@@ -139,8 +153,14 @@ class RecoveryFile {
   }
 
   async retain() {
-    if (this.isReleased()) await this.store();
+    if (this.isReleased()) this.storePromise = this.store();
     this.refCount++;
+    try {
+      await this.storePromise;
+    } catch (error) {
+      this.refCount--;
+      throw error;
+    }
   }
 
   async release() {

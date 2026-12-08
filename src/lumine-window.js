@@ -346,7 +346,7 @@ module.exports = class LumineWindow extends EventEmitter {
       void this.lumineApplication
         .releaseFileWatchSession(this)
         .catch((error) => console.error(error));
-      this.fileRecoveryService.didCloseWindow(this);
+      this.fileRecoveryService.didCloseWindow(this.browserWindow);
       this.lumineApplication.removeWindow(this);
       this.resolveClosedPromise();
     });
@@ -392,7 +392,7 @@ module.exports = class LumineWindow extends EventEmitter {
         return;
       }
 
-      await this.fileRecoveryService.didCrashWindow(this);
+      await this.fileRecoveryService.didCrashWindow(this.browserWindow);
 
       const result = await dialog.showMessageBox(this.browserWindow, {
         type: "warning",
