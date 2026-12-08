@@ -164,6 +164,7 @@ describe("git-host protocol", () => {
         "commit",
         "describe",
         "diff",
+        "discoverRepository",
         "exec",
         "execRepository",
         "fileMode",
@@ -178,10 +179,13 @@ describe("git-host protocol", () => {
         "readRemotes",
         "snapshot",
         "submodulePaths",
+        "trustRepository",
         "writeRepositoryCommandOutput",
       ].sort(),
     );
-    expect(assertKnownOperation("snapshot")).toBe("snapshot");
+    for (const operation of ["snapshot", "discoverRepository", "trustRepository"]) {
+      expect(assertKnownOperation(operation)).toBe(operation);
+    }
     expect(() => assertKnownOperation("obsolete")).toThrowError(/Unknown git-host op: obsolete/);
   });
 

@@ -153,8 +153,11 @@ describe("GitRepository", () => {
       fs.symlinkSync(bareDirectory, aliasPath, process.platform === "win32" ? "junction" : "dir");
       repo = await createGitRepository(path.join(aliasPath, "objects"));
 
+      const barePath = path.normalize(fs.realpathSync.native(bareDirectory));
+      const routingPaths = repo.getWorkingDirectoryAliases().map((alias) => path.normalize(alias));
       expect(repo.getWorkingDirectory()).toBeNull();
-      expect(repo.getWorkingDirectoryAliases()).toContain(repo.getPath());
+      expect(path.normalize(repo.getPath())).toBe(barePath);
+      expect(routingPaths).toContain(barePath);
       expect(repo.relativize(path.join(aliasPath, "objects"))).toBe("objects");
     });
   });
@@ -1169,13 +1172,13 @@ describe("GitRepository", () => {
     });
 
     it("schedules a status snapshot refresh when a buffer's path changes", async () => {
+      const buffer = editor.getBuffer();
+      const registry = lumine.repositories;
       const refresh = spyOn(repository, "scheduleStatusSnapshotRefresh");
-      const owner = lumine.repositories.bufferOwners.get(editor.getBuffer());
+      const owner = registry.bufferOwners.get(buffer);
       expect(owner.entry.repository).toBe(repository);
-      editor.getBuffer().setPath(path.join(repository.getWorkingDirectory(), "renamed-buffer.txt"));
-      for (let attempt = 0; attempt < 50 && !refresh.calls.any(); attempt++) {
-        await fs.promises.stat(repository.getWorkingDirectory());
-      }
+      buffer.setPath(path.join(repository.getWorkingDirectory(), "renamed-buffer.txt"));
+      await waitForBufferOwner(registry, buffer, repository);
       expect(owner.entry.repository).toBe(repository);
       expect(owner.resolvingGeneration).toBeNull();
       expect(owner.refreshGeneration).toBeNull();
