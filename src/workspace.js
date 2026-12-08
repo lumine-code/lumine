@@ -4825,6 +4825,7 @@ module.exports = class Workspace extends Model {
    * @param {Function} [options.onPathsSearched] - to be periodically called with number of paths searched.
    * @param {Number} options.leadingContextLineCount - default `0`; The number of lines before the matched line to include in the results object.
    * @param {Number} options.trailingContextLineCount - default `0`; The number of lines after the matched line to include in the results object.
+   * @param {Boolean} [options.prepareReplacement] - Have the built-in searcher capture file revisions and matches for `replaceSearchResults`.
    * @param {Function} iterator - callback on each file found.
    * @returns {Promise} with a `cancel()` method that will cancel all of the underlying searches that were started as part of this scan.
    */
@@ -4850,6 +4851,24 @@ module.exports = class Workspace extends Model {
    */
   replace(regex, replacementText, filePaths, iterator) {
     return this.#search.replace(regex, replacementText, filePaths, iterator);
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Replaces the exact matches from a completed `scan` with
+   * `prepareReplacement: true`. Each file is verified and published atomically.
+   * Open text buffers receive the disk edits and retain unsaved changes as with
+   * `replace`.
+   *
+   * @param {String} replacementText - A replacement string with ECMAScript substitutions.
+   * @param {Array<Object>} results - The original result objects from the scan callback.
+   * @param {Function} iterator - Called with `{filePath, replacements}` or `(null, error)` per file.
+   * @returns {Promise<void>}
+   */
+  replaceSearchResults(replacementText, results, iterator) {
+    return this.#search.replaceSearchResults(replacementText, results, iterator);
   }
 
   async checkoutHeadRevision(editor) {

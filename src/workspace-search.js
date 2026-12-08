@@ -1,6 +1,7 @@
 const path = require("path");
 const { Disposable } = require("@lumine-code/event-kit");
 const { AlwaysIgnoredNames, compile, merge } = require("./ignored-names");
+const { plans } = require("./project-search-replacements");
 const RipgrepDirectorySearcher = require("./ripgrep-directory-searcher");
 const Task = require("./task");
 
@@ -69,6 +70,7 @@ module.exports = class WorkspaceSearch {
   #fallback = new RipgrepDirectorySearcher();
   #providers = [];
   #subscription;
+  #replacementQueue = Promise.resolve();
 
   constructor({ config, project }) {
     this.#config = config;
@@ -145,6 +147,7 @@ module.exports = class WorkspaceSearch {
         leadingContextLineCount: options.leadingContextLineCount || 0,
         trailingContextLineCount: options.trailingContextLineCount || 0,
         PCRE2: options.PCRE2,
+        prepareReplacement: options.prepareReplacement,
         didMatch: iterator,
         didError: (error) => iterator(null, error),
       };
@@ -162,11 +165,43 @@ module.exports = class WorkspaceSearch {
     return cancellableSearch(searches);
   }
 
-  async replace(regex, replacementText, filePaths, iterator) {
-    const requestedPaths = [...new Set(filePaths)];
-    if (requestedPaths.length === 0) return;
+  replace(regex, replacementText, filePaths, iterator) {
+    const flags = regex.global ? regex.flags : `${regex.flags}g`;
+    const query = { source: regex.source, flags };
+    const jobs = [...new Set(filePaths)].map((filePath) => ({ filePath, regex: query }));
+    return this.#replace(jobs, replacementText, iterator);
+  }
 
-    const requestedPathSet = new Set(requestedPaths);
+  replaceSearchResults(replacementText, results, iterator) {
+    const jobs = new Map();
+    for (const result of results) {
+      const { filePath } = result;
+      if (jobs.has(filePath)) continue;
+      jobs.set(
+        filePath,
+        plans.get(result) ?? {
+          filePath,
+          error: {
+            code: "ERR_PROJECT_REPLACE_NO_PLAN",
+            message: `The project search provider did not prepare replacements for ${filePath}.`,
+          },
+        },
+      );
+    }
+    return this.#replace([...jobs.values()], replacementText, iterator);
+  }
+
+  #replace(jobs, replacementText, iterator) {
+    if (!jobs.length) return Promise.resolve();
+    const operation = this.#replacementQueue.then(() =>
+      this.#runReplacement(jobs, replacementText, iterator),
+    );
+    this.#replacementQueue = operation.catch(() => {});
+    return operation;
+  }
+
+  async #runReplacement(jobs, replacementText, iterator) {
+    const requestedPathSet = new Set(jobs.map(({ filePath }) => filePath));
     const openBuffers = this.#project
       .getBuffers()
       .filter((buffer) => requestedPathSet.has(buffer.getPath()))
@@ -180,22 +215,29 @@ module.exports = class WorkspaceSearch {
         await buffer.beginFileOperation();
       }
       await new Promise((resolve, reject) => {
-        const flags = regex.global ? regex.flags : `${regex.flags}g`;
+        let observerError;
         const task = Task.once(
           require.resolve("./replace-handler"),
-          requestedPaths,
-          regex.source,
-          flags,
+          jobs,
           replacementText,
           openBuffers.map(({ path }) => path),
-          () => resolve(),
+          () => (observerError ? reject(observerError) : resolve()),
+        );
+        const child = task.childProcess;
+        if (!child) {
+          reject(new Error("Project replacement worker could not start."));
+          return;
+        }
+        child.once("error", reject);
+        child.once("exit", () =>
+          reject(new Error("Project replacement worker ended unexpectedly.")),
         );
         const deliver = (callback) => {
           try {
             callback();
           } catch (error) {
-            task.terminate();
-            reject(error);
+            // Let the worker complete publication and temporary-file cleanup.
+            observerError ??= error;
           }
         };
         task.on("replace:path-replaced", ({ filePath, replacements, fileChanges }) =>

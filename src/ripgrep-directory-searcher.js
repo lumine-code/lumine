@@ -2,6 +2,13 @@ const { spawn } = require("child_process");
 const path = require("path");
 const { toRipgrepGlobArgs } = require("./ignored-names");
 const BoundedJsonLines = require("./bounded-json-lines");
+const {
+  plans,
+  captureLayout,
+  captureValues,
+  previewReplacement,
+  fingerprint,
+} = require("./project-search-replacements");
 const MAX_MATCHES_PER_FILE = 100000;
 
 // `ripgrep` and `scandal` have a different way of handling the trailing and leading
@@ -87,20 +94,6 @@ function cleanResultLine(resultLine) {
     .replace(/[\r\n]$/, "");
 }
 
-function getPositionFromColumn(lines, column) {
-  let currentLength = 0;
-  let currentLine = 0;
-  let previousLength = 0;
-
-  while (column >= currentLength) {
-    previousLength = currentLength;
-    currentLength += lines[currentLine].length + 1;
-    currentLine++;
-  }
-
-  return [currentLine - 1, column - previousLength];
-}
-
 function processUnicodeMatch(match) {
   const text = getText(match.lines);
 
@@ -136,36 +129,28 @@ function processUnicodeMatch(match) {
 // range. This is mostly needed for multi-line results, since the range
 // will have different start and end rows and we need to calculate these
 // based on the lines that ripgrep returns.
-function processSubmatch(submatch, lineText, offsetRow, singleLine) {
-  if (singleLine !== null && submatch.end <= singleLine.length)
+function submatchGeometry(text, firstRow) {
+  let row = firstRow;
+  let lineStart = 0;
+  let newline = text.indexOf("\n");
+  const position = (offset) => {
+    while (newline !== -1 && newline < offset) {
+      lineStart = newline + 1;
+      newline = text.indexOf("\n", lineStart);
+      row++;
+    }
+    return [row, Math.min(offset, text[newline - 1] === "\r" ? newline - 1 : offset) - lineStart];
+  };
+  return ({ start, end }) => {
+    const from = position(start);
+    const textStart = lineStart;
+    const to = position(end);
     return {
-      range: [
-        [offsetRow, submatch.start],
-        [offsetRow, submatch.end],
-      ],
-      lineText: singleLine,
+      range: [from, to],
+      lineText: cleanResultLine({
+        text: text.slice(textStart, newline < 0 ? text.length : newline),
+      }),
     };
-  const lineParts = lineText.split("\n");
-
-  const start = getPositionFromColumn(lineParts, submatch.start);
-  const end = getPositionFromColumn(lineParts, submatch.end);
-
-  // Make sure that the lineText string only contains lines that are
-  // relevant to this submatch. This means getting rid of lines above
-  // the start row and below the end row.
-  for (let i = start[0]; i > 0; i--) {
-    lineParts.shift();
-  }
-  while (end[0] < lineParts.length - 1) {
-    lineParts.pop();
-  }
-
-  start[0] += offsetRow;
-  end[0] += offsetRow;
-
-  return {
-    range: [start, end],
-    lineText: cleanResultLine({ text: lineParts.join("\n") }),
   };
 }
 
@@ -239,6 +224,8 @@ module.exports = class RipgrepDirectorySearcher {
     const regexpStr = this.prepareRegexp(regexp.source);
 
     const args = ["--json", "--regexp", regexpStr];
+    const layout = options.prepareReplacement ? captureLayout(regexp) : null;
+    if (layout) args.push("--replace", layout.template);
     if (options.leadingContextLineCount) {
       args.push("--before-context", options.leadingContextLineCount);
     }
@@ -281,7 +268,7 @@ module.exports = class RipgrepDirectorySearcher {
 
     const child = spawn(this.rgPath, args, {
       cwd: directoryPath,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
     });
     // Decode as UTF-8 so multibyte characters are never split across `data` chunk
     // boundaries (Node's StringDecoder reassembles them).
@@ -289,43 +276,31 @@ module.exports = class RipgrepDirectorySearcher {
     child.stderr.setEncoding("utf8");
 
     const didMatch = options.didMatch || (() => {});
+    const abort = new AbortController();
     let cancelled = false;
-
-    const returnedPromise = new Promise((resolve, reject) => {
+    const returnedPromise = (async () => {
       let bufferError = "";
       let pendingEvent;
+      let pendingPlan;
       let pendingLeadingContext;
       let pendingTrailingContexts;
-
-      child.on("close", (code, _signal) => {
-        // code 1 is used when no results are found.
-        if (code !== null && code > 1) {
-          reject(new Error(bufferError));
-        } else {
-          resolve();
-        }
-      });
-
-      const fail = (error) => {
-        cancelled = true;
-        child.kill();
-        reject(error);
-      };
-      child.on("error", fail);
+      let processError;
+      const exited = new Promise((resolve) => child.once("close", resolve));
+      child.on("error", (error) => (processError = error));
       child.stderr.on("data", (chunk) => {
-        if (cancelled) return;
+        if (cancelled || processError) return;
         if (bufferError.length + chunk.length > 1024 * 1024) {
-          fail(
-            Object.assign(
-              new Error(
-                "Project search produced more than 1 MiB of diagnostics; it was stopped. Results are incomplete.",
-              ),
-              { code: "ERR_PROJECT_SEARCH_DIAGNOSTIC_LIMIT" },
+          processError = Object.assign(
+            new Error(
+              "Project search produced more than 1 MiB of diagnostics; it was stopped. Results are incomplete.",
             ),
+            { code: "ERR_PROJECT_SEARCH_DIAGNOSTIC_LIMIT" },
           );
+          child.kill();
         } else bufferError += chunk;
       });
 
+      const completed = [];
       const messages = new BoundedJsonLines((message) => {
         updateTrailingContexts(message, pendingTrailingContexts, options);
 
@@ -334,11 +309,12 @@ module.exports = class RipgrepDirectorySearcher {
             filePath: path.join(directoryPath, getText(message.data.path)),
             matches: [],
           };
+          pendingPlan = options.prepareReplacement ? { matches: [], blocks: [] } : null;
           pendingLeadingContext = [];
           pendingTrailingContexts = new Set();
         } else if (message.type === "match") {
           const trailingContextLines = [];
-          pendingTrailingContexts.add(trailingContextLines);
+          if (options.trailingContextLineCount) pendingTrailingContexts.add(trailingContextLines);
 
           if (pendingEvent.matches.length + message.data.submatches.length > MAX_MATCHES_PER_FILE) {
             throw Object.assign(
@@ -348,6 +324,23 @@ module.exports = class RipgrepDirectorySearcher {
               { code: "ERR_PROJECT_SEARCH_MATCH_LIMIT" },
             );
           }
+          if (pendingPlan && !pendingPlan.error) {
+            const { absolute_offset: offset, lines, submatches } = message.data;
+            const bytes =
+              "text" in lines ? Buffer.from(lines.text) : Buffer.from(lines.bytes, "base64");
+            pendingPlan.blocks.push({ offset, bytes });
+            try {
+              for (const { start, end, replacement } of submatches) {
+                pendingPlan.matches.push([
+                  offset + start,
+                  offset + end,
+                  captureValues(layout, replacement),
+                ]);
+              }
+            } catch (error) {
+              pendingPlan = { error };
+            }
+          }
           processUnicodeMatch(message.data);
           const rawLineText = getText(message.data.lines);
           const firstNewline = rawLineText.indexOf("\n");
@@ -356,13 +349,19 @@ module.exports = class RipgrepDirectorySearcher {
               ? cleanResultLine({ text: rawLineText })
               : null;
 
+          const firstRow = message.data.line_number - 1;
+          const geometry = submatchGeometry(rawLineText, firstRow);
           for (const submatch of message.data.submatches) {
-            const { lineText, range } = processSubmatch(
-              submatch,
-              rawLineText,
-              message.data.line_number - 1,
-              singleLine,
-            );
+            const { lineText, range } =
+              singleLine !== null && submatch.end <= singleLine.length
+                ? {
+                    lineText: singleLine,
+                    range: [
+                      [firstRow, submatch.start],
+                      [firstRow, submatch.end],
+                    ],
+                  }
+                : geometry(submatch);
 
             pendingEvent.matches.push({
               matchText: getText(submatch.match),
@@ -374,26 +373,68 @@ module.exports = class RipgrepDirectorySearcher {
             });
           }
         } else if (message.type === "end") {
-          options.didSearchPaths(++numPathsFound.num);
-          didMatch(pendingEvent);
+          completed.push({ result: pendingEvent, plan: pendingPlan, end: message.data });
           pendingEvent = null;
         }
 
         updateLeadingContext(message, pendingLeadingContext, options);
       });
-      child.stdout.on("data", (chunk) => {
-        if (cancelled) return;
-        try {
+      try {
+        for await (const chunk of child.stdout) {
+          if (cancelled || processError) break;
           messages.write(chunk);
-        } catch (error) {
-          fail(error);
+          for (const { result, plan, end } of completed) {
+            if (plan && result.matches.length) {
+              const { filePath } = result;
+              try {
+                if (plan.error) throw plan.error;
+                if (end.binary_offset !== null) {
+                  throw Object.assign(new Error(`Project replacement requires text: ${filePath}`), {
+                    code: "ERR_PROJECT_REPLACE_ENCODING",
+                  });
+                }
+                const snapshot = await fingerprint(
+                  filePath,
+                  plan.blocks,
+                  end.stats.bytes_searched,
+                  abort.signal,
+                );
+                plans.set(result, {
+                  filePath,
+                  snapshot,
+                  matches: plan.matches,
+                  names: layout?.names,
+                });
+                result.previewReplacement = previewReplacement;
+              } catch (error) {
+                plans.set(result, {
+                  filePath,
+                  error: { code: error.code, message: error.message },
+                });
+              }
+            }
+            if (cancelled || processError) break;
+            options.didSearchPaths(++numPathsFound.num);
+            didMatch(result);
+          }
+          completed.length = 0;
         }
-      });
-    });
+        const code = await exited;
+        // Code 1 means no results. A signal is expected only on cancellation.
+        if (!cancelled && (processError || (code !== 0 && code !== 1))) {
+          throw processError ?? new Error(bufferError || "Project search ended unexpectedly.");
+        }
+      } catch (error) {
+        child.kill();
+        await exited;
+        if (!cancelled) throw error;
+      }
+    })();
 
     returnedPromise.cancel = () => {
-      child.kill();
       cancelled = true;
+      child.kill();
+      abort.abort();
     };
 
     return returnedPromise;
