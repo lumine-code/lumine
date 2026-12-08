@@ -37,6 +37,8 @@ async function writeSyntaxFixture(file, rows) {
 
 function mountedLine(editor, row) {
   const screenRow = editor.screenPositionForBufferPosition([row, 0]).row;
+  const [first, last] = editor.getVisibleRowRange();
+  if (screenRow < first || screenRow > last) return;
   return editor
     .getElement()
     .querySelector(`.line[data-screen-row="${screenRow}"]:not([data-off-screen])`);
@@ -51,7 +53,6 @@ async function runBenchmark(config) {
     monitorFrames,
     summarize,
     snapshotDigest,
-    inspectViewport,
     invariant,
   } = require("./large-document-benchmark-spec");
   const WorkerMode = require("../src/tree-sitter-worker-language-mode");
@@ -345,7 +346,6 @@ async function runBenchmark(config) {
         height: component.getScrollContainerClientHeight(),
       },
     });
-    report.open.viewport = inspectViewport(editor, component);
     const original = buffer.getTextSnapshot();
     for (const [name, index] of [
       ["start", 0],

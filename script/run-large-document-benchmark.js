@@ -778,7 +778,7 @@ async function main(argv = process.argv.slice(2)) {
     } catch {
       try {
         await client.evaluate(
-          "lumine.window.setBounds({ x: screen.availLeft, y: screen.availTop, width: 1280, height: 900 })",
+          "lumine.window.unmaximize().then(() => lumine.window.setSize(1280, 900))",
         );
         report.nativeWindowSizing = true;
       } catch {
