@@ -56,7 +56,7 @@ const USAGE = `Usage: node script/drive.js <command> [options]
 
 Commands:
   launch [paths...]      Start an isolated instance with CDP enabled, wait until ready
-  benchmark [paths...]   Measure window show, frame opportunity and editor readiness
+  benchmark [paths...]   Measure window show and editor readiness
   eval <expression>      Evaluate in the renderer, print the result as JSON
   eval -f <file>         Evaluate a file's contents instead
   lsp -f <manifest>      Run a real-window language-server conformance matrix
@@ -93,7 +93,7 @@ Options:
   --throttle <n>         any command: throttle the renderer while it runs (8 = eight times slower)
 
 Benchmark times use the main-process startup marker as the origin. Window show is the
-display request. The startup chrome's frame opportunity may come from its fallback timer.
+display request.
 `;
 
 const BOOLEAN = new Set(["--fresh", "--dev", "--no-dev", "--raw", "--json", "--help", "-h"]);
@@ -389,11 +389,6 @@ const STARTUP_STAGES = [
     end: "window:environment:start-editor-window:display-window",
   },
   {
-    name: "totalToStartupFrameOpportunity",
-    start: "main-process:start",
-    end: "window:startup-chrome:frame-opportunity",
-  },
-  {
     name: "totalToEditorReady",
     start: "main-process:start",
     end: "window:environment:start-editor-window:end",
@@ -646,16 +641,13 @@ async function benchmark({ positional, options }) {
   console.log(`home  ${home}`);
   console.log(`log   ${logPath}`);
   console.log(`mode  ${devMode ? "dev" : "normal"}`);
-  console.log(
-    "show request, frame opportunity and editor readiness measured from main-process:start",
-  );
+  console.log("show request and editor readiness measured from main-process:start");
   const formatTime = (value) => value?.toFixed(1) ?? "n/a";
   for (const sample of samples) {
     console.log(
       `${String(sample.run).padStart(2)} ${sample.kind.padEnd(4)}  ` +
         `wall ${formatTime(sample.wall)}  window ${formatTime(sample.windowLoadTime)}  ` +
         `show ${formatTime(sample.totalToWindowShow)}  ` +
-        `frame ${formatTime(sample.totalToStartupFrameOpportunity)}  ` +
         `ready ${formatTime(sample.totalToEditorReady)}  ` +
         `require ${formatTime(sample.mainRequire)}  load ${formatTime(sample.packageLoad)}  ` +
         `activate ${formatTime(sample.packageActivation)} ms`,

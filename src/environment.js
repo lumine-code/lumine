@@ -1172,7 +1172,7 @@ class Environment {
   }
 
   // Call this method when establishing a real application window.
-  async startEditorWindow({ startupWindow } = {}) {
+  async startEditorWindow() {
     StartupTime.addMarker("window:environment:start-editor-window:start");
 
     this.disposables.add(
@@ -1192,10 +1192,9 @@ class Environment {
     await this.#storageReady;
 
     const updateProcessEnvPromise = this.updateProcessEnvAndTriggerHooks();
-    const prepareToUnload = this.prepareToUnloadEditorWindow.bind(this);
 
     const loadStatePromise = this.loadState().then(async (state) => {
-      if (!startupWindow && !this.window.isHeadless()) {
+      if (!this.window.isHeadless()) {
         StartupTime.addMarker("window:environment:start-editor-window:display-window");
         await this.displayWindow();
       }
@@ -1221,9 +1220,9 @@ class Environment {
       this.disposables.add(
         this.applicationDelegate.onURIMessage(this.dispatchURIMessage.bind(this)),
       );
-      if (!startupWindow) {
-        this.disposables.add(this.applicationDelegate.onDidRequestUnload(prepareToUnload));
-      }
+      this.disposables.add(
+        this.applicationDelegate.onDidRequestUnload(this.prepareToUnloadEditorWindow.bind(this)),
+      );
 
       this.registerDefaultTargetForKeymaps();
 
@@ -1356,10 +1355,6 @@ class Environment {
     ]);
 
     StartupTime.addMarker("window:environment:start-editor-window:end");
-    if (startupWindow) {
-      this.disposables.add(this.applicationDelegate.onDidRequestUnload(prepareToUnload));
-      await startupWindow.finish(prepareToUnload);
-    }
 
     return output;
   }

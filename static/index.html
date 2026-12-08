@@ -8,23 +8,7 @@
     />
     <!-- file:// CSS font requests use same-origin credentials in Electron. -->
     <link rel="preload" href="icons/octicons.woff" as="font" type="font/woff" />
-    <link rel="stylesheet" href="startup-window.css" />
     <script src="index.js"></script>
   </head>
-  <body tabindex="-1">
-    <template id="startup-window-template">
-      <div id="startup-window">
-        <header>
-          <img alt="" width="24" height="24" />
-          <div class="startup-title"></div>
-          <div class="startup-controls">
-            <button type="button" class="startup-minimize" aria-label="Minimize window"></button>
-            <button type="button" class="startup-maximize" aria-label="Maximize window"></button>
-            <button type="button" class="startup-close" aria-label="Close window"></button>
-          </div>
-        </header>
-        <p class="startup-status" role="status">Opening workspace…</p>
-      </div>
-    </template>
-  </body>
+  <body tabindex="-1"></body>
 </html>
