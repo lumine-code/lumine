@@ -1,146 +1,167 @@
-const luminePaths = require("../src/lumine-paths");
-const fs = require("@lumine-code/fs-plus");
-const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
+const fs = require("node:fs");
+const path = require("node:path");
+const temp = require("@lumine-code/fs-temp");
+const { configureProfile } = require("../src/lumine-paths");
 
-const appPathValues = new Map([
-  ["home", lumine.application.getPath("home")],
-  ["userData", lumine.application.getPath("userData")],
-]);
-const app = {
-  getPath(name) {
-    return appPathValues.get(name);
-  },
-  setPath(name, value) {
-    appPathValues.set(name, value);
-  },
-};
-
-describe("LuminePaths", () => {
-  let appDirectory;
+describe("Lumine profile paths", () => {
+  let root, appDirectory, legacyHome, portableHome, normalHome, defaultUserData, app, options;
   let originalLumineHome;
-  let portableLumineHomePath;
 
   beforeEach(() => {
     originalLumineHome = process.env.LUMINE_HOME;
-    const appRoot = temp.mkdirSync("lumine-paths-spec-app");
-    appDirectory = path.join(appRoot, "app");
+    delete process.env.LUMINE_HOME;
+
+    root = temp.mkdirSync("lumine-profile-spec");
+    appDirectory = path.join(root, "app");
     fs.mkdirSync(appDirectory);
-    portableLumineHomePath = path.join(appRoot, ".lumine");
+    legacyHome = path.join(root, ".lumine");
+    portableHome = path.join(appDirectory, ".lumine");
+    const userHome = path.join(root, "user");
+    normalHome = path.join(userHome, ".lumine");
+    defaultUserData = path.join(userHome, "app-data");
+    const paths = { home: userHome, userData: defaultUserData, sessionData: defaultUserData };
+    app = {
+      getPath: (name) => paths[name],
+      setPath: (name, value) => (paths[name] = value),
+    };
+    const resourcePath = path.join(root, "resources");
+    const template = path.join(resourcePath, "dot-lumine");
+    fs.mkdirSync(path.join(template, "packages"), { recursive: true });
+    fs.writeFileSync(path.join(template, "init.js"), "// defaults");
+    fs.writeFileSync(path.join(template, "packages", "README.md"), "Package defaults");
+    options = { resourcePath };
   });
 
   afterEach(() => {
     if (originalLumineHome === undefined) delete process.env.LUMINE_HOME;
     else process.env.LUMINE_HOME = originalLumineHome;
+    fs.rmSync(root, { recursive: true });
   });
 
-  describe("SetLumineHomePath", () => {
-    describe("when a portable .lumine folder exists", () => {
-      beforeEach(() => {
-        delete process.env.LUMINE_HOME;
-        if (!fs.existsSync(portableLumineHomePath)) {
-          fs.mkdirSync(portableLumineHomePath);
-        }
-      });
+  function expectProfile(home, userData = path.join(home, "electronUserData")) {
+    expect(process.env.LUMINE_HOME).toBe(home);
+    expect(app.getPath("userData")).toBe(userData);
+    expect(app.getPath("sessionData")).toBe(userData);
+  }
 
-      afterEach(() => {
-        delete process.env.LUMINE_HOME;
-        fs.removeSync(portableLumineHomePath);
-      });
+  function markPortable() {
+    fs.writeFileSync(path.join(appDirectory, ".lumine-portable"), "");
+  }
 
-      it("sets LUMINE_HOME to the portable .lumine folder if it has permission", () => {
-        luminePaths.setLumineHome(app.getPath("home"), appDirectory);
-        expect(process.env.LUMINE_HOME).toEqual(portableLumineHomePath);
-      });
-
-      if (process.platform !== "win32") {
-        it("uses LUMINE_HOME if no write access to portable .lumine folder", () => {
-          const readOnlyPath = temp.mkdirSync("lumine-path-spec-no-write-access");
-          process.env.LUMINE_HOME = readOnlyPath;
-          fs.chmodSync(portableLumineHomePath, 0o444);
-          luminePaths.setLumineHome(app.getPath("home"), appDirectory);
-          expect(process.env.LUMINE_HOME).toEqual(readOnlyPath);
-        });
-      }
-    });
-
-    describe("when a portable folder does not exist", () => {
-      beforeEach(() => {
-        delete process.env.LUMINE_HOME;
-        fs.removeSync(portableLumineHomePath);
-      });
-
-      afterEach(() => {
-        delete process.env.LUMINE_HOME;
-      });
-
-      it("leaves LUMINE_HOME unmodified if it was already set", () => {
-        const temporaryHome = temp.mkdirSync("lumine-spec-setluminehomepath");
-        process.env.LUMINE_HOME = temporaryHome;
-        luminePaths.setLumineHome(app.getPath("home"), appDirectory);
-        expect(process.env.LUMINE_HOME).toEqual(temporaryHome);
-      });
-
-      it("sets LUMINE_HOME to a default location if not yet set", () => {
-        const expectedPath = path.join(app.getPath("home"), ".lumine");
-        luminePaths.setLumineHome(app.getPath("home"), appDirectory);
-        expect(process.env.LUMINE_HOME).toEqual(expectedPath);
-      });
-    });
+  it("creates and seeds a portable profile on the first launch from a marked archive", () => {
+    markPortable();
+    configureProfile(app, options, appDirectory);
+    expectProfile(portableHome);
+    expect(fs.readdirSync(portableHome).sort()).toEqual([
+      "electronUserData",
+      "init.js",
+      "packages",
+    ]);
+    expect(fs.readFileSync(path.join(portableHome, "init.js"), "utf8")).toBe("// defaults");
+    expect(fs.existsSync(normalHome)).toBeFalse();
   });
 
-  describe("setUserData", () => {
-    let tempLumineConfigPath = null;
-    let tempLumineHomePath = null;
-    let electronUserDataPath = null;
-    let defaultElectronUserDataPath = null;
+  it("selects portable paths for package CLI before any window is created", () => {
+    markPortable();
+    configureProfile(app, { ...options, packageCommand: { name: "list" } }, appDirectory);
+    expectProfile(portableHome);
+    expect(fs.existsSync(path.join(portableHome, "packages", "README.md"))).toBeTrue();
+  });
 
-    beforeEach(() => {
-      defaultElectronUserDataPath = app.getPath("userData");
-      delete process.env.LUMINE_HOME;
-      tempLumineHomePath = temp.mkdirSync("lumine-paths-specs-userdata-home");
-      tempLumineConfigPath = path.join(tempLumineHomePath, ".lumine");
-      fs.mkdirSync(tempLumineConfigPath);
-      electronUserDataPath = path.join(tempLumineConfigPath, "electronUserData");
-      luminePaths.setLumineHome(tempLumineHomePath, appDirectory);
-    });
+  it("preserves existing probe names and user files in a manual portable profile", () => {
+    const userData = path.join(legacyHome, "electronUserData");
+    fs.mkdirSync(userData, { recursive: true });
+    fs.writeFileSync(path.join(legacyHome, "write.test"), "user file");
+    fs.writeFileSync(path.join(userData, "write.test"), "Electron file");
+    fs.writeFileSync(path.join(legacyHome, "init.js"), "// user config");
 
-    afterEach(() => {
-      delete process.env.LUMINE_HOME;
-      fs.removeSync(electronUserDataPath);
+    configureProfile(app, options, appDirectory);
+    expectProfile(legacyHome, userData);
+    expect(fs.readFileSync(path.join(legacyHome, "write.test"), "utf8")).toBe("user file");
+    expect(fs.readFileSync(path.join(userData, "write.test"), "utf8")).toBe("Electron file");
+    expect(fs.readFileSync(path.join(legacyHome, "init.js"), "utf8")).toBe("// user config");
+    expect(fs.readdirSync(legacyHome).sort()).toEqual([
+      "electronUserData",
+      "init.js",
+      "write.test",
+    ]);
+    expect(fs.readdirSync(userData)).toEqual(["write.test"]);
+  });
+
+  it("leaves unmarked installs on the normal profile", () => {
+    configureProfile(app, options, appDirectory);
+    expectProfile(normalHome, defaultUserData);
+    expect(fs.existsSync(portableHome)).toBeFalse();
+  });
+
+  it("keeps using an existing local Electron directory under the normal home", () => {
+    fs.mkdirSync(path.join(normalHome, "electronUserData"), { recursive: true });
+    configureProfile(app, options, appDirectory);
+    expectProfile(normalHome);
+  });
+
+  it("keeps a normal profile when the app sits directly under the user's home", () => {
+    fs.mkdirSync(normalHome, { recursive: true });
+    const installedApp = path.join(app.getPath("home"), "lumine");
+    fs.mkdirSync(installedApp);
+    configureProfile(app, options, installedApp);
+    expectProfile(normalHome, defaultUserData);
+    expect(fs.readdirSync(normalHome)).toEqual([]);
+  });
+
+  it("falls back with both paths if an Electron directory blocks the portable profile", () => {
+    markPortable();
+    fs.mkdirSync(portableHome);
+    const collision = path.join(portableHome, "electronUserData");
+    fs.writeFileSync(collision, "keep");
+    configureProfile(app, options, appDirectory);
+    expectProfile(normalHome, defaultUserData);
+    expect(fs.readdirSync(portableHome)).toEqual(["electronUserData"]);
+    expect(fs.readFileSync(collision, "utf8")).toBe("keep");
+  });
+
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    it("falls back with both paths when the portable home is read-only", () => {
+      markPortable();
+      fs.mkdirSync(portableHome, { mode: 0o555 });
       try {
-        temp.cleanupSync();
-      } catch {
-        // Ignore
-      }
-      app.setPath("userData", defaultElectronUserDataPath);
-    });
-
-    describe("when an electronUserData folder exists", () => {
-      it("sets userData path to the folder if it has permission", () => {
-        fs.mkdirSync(electronUserDataPath);
-        luminePaths.setUserData(app);
-        expect(app.getPath("userData")).toEqual(electronUserDataPath);
-      });
-
-      if (process.platform !== "win32") {
-        it("leaves userData unchanged if no write access to electronUserData folder", () => {
-          fs.mkdirSync(electronUserDataPath);
-          // Octal modes: the decimal literals used previously produced modes
-          // without owner write/execute, so the folder could never be cleaned up.
-          fs.chmodSync(electronUserDataPath, 0o444);
-          luminePaths.setUserData(app);
-          fs.chmodSync(electronUserDataPath, 0o755);
-          expect(app.getPath("userData")).toEqual(defaultElectronUserDataPath);
-        });
+        configureProfile(app, options, appDirectory);
+        expectProfile(normalHome, defaultUserData);
+        expect(fs.readdirSync(portableHome)).toEqual([]);
+      } finally {
+        fs.chmodSync(portableHome, 0o755);
       }
     });
+  }
 
-    describe("when an electronUserDataPath folder does not exist", () => {
-      it("leaves userData app path unchanged", () => {
-        luminePaths.setUserData(app);
-        expect(app.getPath("userData")).toEqual(defaultElectronUserDataPath);
-      });
-    });
+  it("uses an explicit Lumine home and creates its own Electron profile", () => {
+    markPortable();
+    const home = path.join(root, "explicit");
+    process.env.LUMINE_HOME = home;
+    configureProfile(app, options, appDirectory);
+    expectProfile(home);
+    expect(fs.existsSync(path.join(home, "init.js"))).toBeTrue();
+    expect(fs.existsSync(portableHome)).toBeFalse();
+  });
+
+  it("honors an explicit Electron override alongside a portable Lumine home", () => {
+    markPortable();
+    const userDataDir = path.join(root, "explicit-electron");
+    configureProfile(app, { ...options, userDataDir }, appDirectory);
+    expectProfile(portableHome, userDataDir);
+    expect(fs.statSync(userDataDir).isDirectory()).toBeTrue();
+    expect(fs.existsSync(path.join(portableHome, "electronUserData"))).toBeFalse();
+  });
+
+  it("honors both explicit paths without activating a marked portable profile", () => {
+    markPortable();
+    const home = path.join(root, "explicit");
+    const userDataDir = path.join(home, "browser-profile");
+    process.env.LUMINE_HOME = home;
+    configureProfile(app, { ...options, userDataDir }, appDirectory);
+    expectProfile(home, userDataDir);
+    expect(fs.existsSync(path.join(home, "init.js"))).toBeTrue();
+    expect(fs.existsSync(path.join(home, "electronUserData"))).toBeFalse();
+    expect(fs.existsSync(portableHome)).toBeFalse();
   });
 });

@@ -1,85 +1,118 @@
-const fs = require("@lumine-code/fs-plus");
-const path = require("path");
+const { randomUUID } = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 
-const hasWriteAccess = (dir) => {
-  const testFilePath = path.join(dir, "write.test");
+function assertWritable(directory) {
+  const probe = path.join(directory, `.lumine-write-${randomUUID()}`);
+  // An exclusive open must succeed before we can remove our probe.
+  const fd = fs.openSync(probe, "wx", 0o600);
   try {
-    fs.writeFileSync(testFilePath, new Date().toISOString(), { flag: "w+" });
-    fs.unlinkSync(testFilePath);
-    return true;
-  } catch {
-    return false;
+    fs.closeSync(fd);
+  } finally {
+    fs.unlinkSync(probe);
   }
-};
+}
 
-const getAppDirectory = () => {
-  switch (process.platform) {
-    case "darwin":
-      return process.execPath.substring(0, process.execPath.indexOf(".app") + 4);
-    case "linux":
-    case "win32":
-      return path.join(process.execPath, "..");
+function prepareDirectory(directory) {
+  const created = fs.mkdirSync(directory, { recursive: true }) !== undefined;
+  assertWritable(directory);
+  return created;
+}
+
+function getAppDirectory() {
+  if (process.platform === "darwin") {
+    const app = process.execPath.match(/^.*?\.app(?=[/\\])/);
+    if (app) return app[0];
   }
-};
+  return path.dirname(process.execPath);
+}
 
-module.exports = {
-  setLumineHome: (homePath, appDirectory = getAppDirectory()) => {
-    // When a read-writeable `.lumine` folder exists above the app directory,
-    // use that. The portability means that we don't have to use a different
-    // name to distinguish the release channel.
-    const portableHomePath = path.join(appDirectory, "..", ".lumine");
-    if (fs.existsSync(portableHomePath)) {
-      if (hasWriteAccess(portableHomePath)) {
-        process.env.LUMINE_HOME = portableHomePath;
-      } else {
-        // A path exists so it was intended to be used but we didn't have rights, so warn.
-        console.log(`Insufficient permission to portable Lumine home "${portableHomePath}".`);
+function preparePortableProfile(appDirectory, normalHome, userDataOverride) {
+  const marked = fs.existsSync(path.join(appDirectory, ".lumine-portable"));
+  const home = path.resolve(appDirectory, marked ? "." : "..", ".lumine");
+  if (path.relative(normalHome, home) === "") return;
+  if (!marked && !fs.existsSync(home)) return;
+
+  const userData = userDataOverride ?? path.join(home, "electronUserData");
+  try {
+    const created = prepareDirectory(home);
+    if (!userDataOverride) prepareDirectory(userData);
+    return { home, userData, created };
+  } catch (error) {
+    console.warn(`Cannot use portable Lumine profile "${home}": ${error.message}`);
+  }
+}
+
+function copyConfigDirectory(source, destination) {
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(destination, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(to, { recursive: true });
+      copyConfigDirectory(from, to);
+    } else {
+      try {
+        fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
       }
     }
+  }
+}
 
-    // Check the `LUMINE_HOME` environment variable next.
-    if (process.env.LUMINE_HOME !== undefined) {
-      return;
-    }
+function copyDefaultConfig(resourcePath, home) {
+  const template = path.join(resourcePath, "dot-lumine");
+  if (fs.existsSync(template)) copyConfigDirectory(template, home);
+}
 
-    // We fall back to a `.lumine` folder in the user's home folder.
-    //
-    // On macOS and Linux, `LUMINE_HOME` gets set in `lumine.sh`, so we'd only get
-    // this far if the user launched via a non-shell method. On Windows, we
-    // don’t try to set `LUMINE_HOME` in `lumine.cmd`, so we'll always get this
-    // far.
-    //
-    process.env.LUMINE_HOME = path.join(homePath, ".lumine");
-  },
+function seedUserConfig(resourcePath, home = process.env.LUMINE_HOME) {
+  if (fs.mkdirSync(home, { recursive: true }) !== undefined) {
+    copyDefaultConfig(resourcePath, home);
+  }
+}
 
-  setUserData: (app) => {
-    const electronUserDataPath = path.join(process.env.LUMINE_HOME, "electronUserData");
-    if (fs.existsSync(electronUserDataPath)) {
-      if (hasWriteAccess(electronUserDataPath)) {
-        app.setPath("userData", electronUserDataPath);
-      } else {
-        // A path exists so it was intended to be used but we didn't have rights, so warn.
-        console.log(`Insufficient permission to Electron user data "${electronUserDataPath}".`);
+function configureProfile(
+  app,
+  { resourcePath, userDataDir, packageCommand },
+  appDirectory = getAppDirectory(),
+) {
+  const homeOverride = process.env.LUMINE_HOME;
+  const userDataOverride = userDataDir == null ? undefined : path.resolve(userDataDir);
+  const normalHome = path.join(app.getPath("home"), ".lumine");
+  const portable = homeOverride
+    ? undefined
+    : preparePortableProfile(appDirectory, normalHome, userDataOverride);
+  const home = portable?.home ?? (homeOverride ? path.resolve(homeOverride) : normalHome);
+  let userData = portable?.userData ?? userDataOverride;
+
+  if (portable?.created || (homeOverride && prepareDirectory(home))) {
+    copyDefaultConfig(resourcePath, home);
+  } else if (!portable && !homeOverride && (!packageCommand || userDataOverride)) {
+    seedUserConfig(resourcePath, home);
+  }
+
+  if (userDataOverride) {
+    prepareDirectory(userDataOverride);
+  } else if (!portable) {
+    const localUserData = path.join(home, "electronUserData");
+    if (homeOverride) {
+      prepareDirectory(localUserData);
+      userData = localUserData;
+    } else if (fs.existsSync(localUserData)) {
+      try {
+        assertWritable(localUserData);
+        userData = localUserData;
+      } catch (error) {
+        console.warn(`Cannot use Electron user data "${localUserData}": ${error.message}`);
       }
     }
-  },
+  }
 
-  // Seed a brand-new `LUMINE_HOME` with the bundled default config (`dot-lumine`:
-  // init script, keymap, snippets, styles, packages README). This must run
-  // before anything else — the compile cache and crash reporter both create
-  // `LUMINE_HOME` as a side effect, which would otherwise defeat the "does the
-  // config folder exist yet?" check and leave a fresh install unseeded.
-  seedUserConfig: (resourcePath) => {
-    const configDirPath = process.env.LUMINE_HOME;
-    if (fs.existsSync(configDirPath)) {
-      return;
-    }
+  if (userData) {
+    app.setPath("userData", userData);
+    app.setPath("sessionData", userData);
+  }
+  process.env.LUMINE_HOME = home;
+}
 
-    const templateConfigDirPath = fs.resolve(resourcePath, "dot-lumine");
-    if (templateConfigDirPath) {
-      fs.copySync(templateConfigDirPath, configDirPath);
-    }
-  },
-
-  getAppDirectory,
-};
+module.exports = { configureProfile, seedUserConfig };

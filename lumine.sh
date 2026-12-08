@@ -30,10 +30,6 @@ fi
 
 if [ -n "${REDIRECT_STDERR:-}" ]; then exec 2>/dev/null; fi
 
-# Core owns creation and default config seeding, including on a first launch.
-if [ -z "${LUMINE_HOME:-}" ]; then LUMINE_HOME="$HOME/.${LUMINE_BASE_NAME}"; fi
-export LUMINE_HOME
-
 SCRIPT=$(realpath "$0") || exit 1
 
 if [ "$OS" == Mac ]; then

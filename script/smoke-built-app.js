@@ -121,15 +121,7 @@ function printLogTail(logFile) {
 async function smokeBuiltApp(archive, scratchRoot) {
   const platform = platformForArchive(archive);
   const executable = executableForArchive(archive, platform);
-  const appDirectory = path.resolve(
-    path.dirname(executable),
-    platform === "darwin" ? "../.." : ".",
-  );
   assert.ok(fs.existsSync(executable), `Missing packaged executable: ${executable}`);
-  assert.ok(
-    !fs.existsSync(path.resolve(appDirectory, "..", ".lumine")),
-    "A portable .lumine directory beside the packaged application overrides the smoke profile",
-  );
 
   const scratch = fs.mkdtempSync(path.join(scratchRoot, "lumine-release-smoke-"));
   const logFile = path.join(scratch, "electron.log");

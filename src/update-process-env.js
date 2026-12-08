@@ -1,4 +1,3 @@
-const fs = require("fs");
 const childProcess = require("child_process");
 
 const ENVIRONMENT_VARIABLES_TO_PRESERVE = new Set([
@@ -29,19 +28,19 @@ async function updateProcessEnv(launchEnv, platform = process.platform) {
 
   if (envToAssign) {
     for (let key in process.env) {
-      if (!ENVIRONMENT_VARIABLES_TO_PRESERVE.has(key)) {
+      if (!ENVIRONMENT_VARIABLES_TO_PRESERVE.has(platform === "win32" ? key.toUpperCase() : key)) {
         delete process.env[key];
       }
     }
 
     for (let key in envToAssign) {
-      if (!ENVIRONMENT_VARIABLES_TO_PRESERVE.has(key) || (!process.env[key] && envToAssign[key])) {
+      const canonicalKey = platform === "win32" ? key.toUpperCase() : key;
+      if (
+        !ENVIRONMENT_VARIABLES_TO_PRESERVE.has(canonicalKey) ||
+        (!process.env[canonicalKey] && envToAssign[key])
+      ) {
         process.env[key] = envToAssign[key];
       }
-    }
-
-    if (envToAssign.LUMINE_HOME && fs.existsSync(envToAssign.LUMINE_HOME)) {
-      process.env.LUMINE_HOME = envToAssign.LUMINE_HOME;
     }
   }
 }

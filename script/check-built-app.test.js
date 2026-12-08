@@ -8,6 +8,7 @@ const { createRequire } = require("node:module");
 const test = require("node:test");
 const asar = require("@electron/asar");
 const { FileMatcher, getNodeModuleFileMatcher } = require("app-builder-lib/internal");
+const { Platform } = require("electron-builder");
 const { whatToBuild } = require("./electron-builder");
 const {
   checkBuiltApp,
@@ -302,6 +303,36 @@ test("packages the same shared launcher for every target platform", () => {
     ].filter((entry) => entry.to === helper.to);
     assert.deepEqual(helpers, [helper]);
   }
+});
+
+test("adds the portable marker only to the Windows ZIP artifact", async () => {
+  const addMarker = whatToBuild().artifactBuildCompleted;
+  const file = path.join(os.tmpdir(), "Lumine windows.zip");
+  const windowsZip = { file, packager: { platform: Platform.WINDOWS }, target: { name: "zip" } };
+  const unexpected = () => assert.fail("only the Windows ZIP should invoke the archive tool");
+  await addMarker({ ...windowsZip, target: { name: "nsis" } }, unexpected);
+  await addMarker({ ...windowsZip, target: null }, unexpected);
+  await addMarker({ ...windowsZip, packager: { platform: Platform.MAC } }, unexpected);
+
+  let temporaryDirectory;
+  await addMarker(windowsZip, (args, cwd) => {
+    temporaryDirectory = cwd;
+    assert.deepEqual(args.slice(-2), [file, ".lumine-portable"]);
+    assert.deepEqual(fs.readdirSync(cwd), [".lumine-portable"]);
+    assert.equal(fs.statSync(path.join(cwd, ".lumine-portable")).size, 0);
+  });
+  assert.ok(temporaryDirectory);
+  assert.equal(fs.existsSync(temporaryDirectory), false);
+
+  const error = new Error("archive write failed");
+  await assert.rejects(
+    addMarker(windowsZip, (_args, cwd) => {
+      temporaryDirectory = cwd;
+      throw error;
+    }),
+    error,
+  );
+  assert.equal(fs.existsSync(temporaryDirectory), false);
 });
 
 test("preserves legal Markdown and notices in the actual dependency filter", () => {

@@ -86,8 +86,22 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
 
   const releaseChannel = getReleaseChannel(app.getVersion());
   process.env.LUMINE_CHANNEL ??= releaseChannel;
-  luminePaths.setLumineHome(app.getPath("home"));
-  luminePaths.setUserData(app);
+  // Set Electron's final profile before the single-instance lock, the crash
+  // reporter and ready. Seed new Lumine homes before any of them create files.
+  try {
+    if (args.userDataDir != null) {
+      args.userDataDir = path.resolve(args.executedFrom, args.userDataDir);
+    }
+    luminePaths.configureProfile(app, {
+      resourcePath: args.resourcePath,
+      packageCommand: args.packageCommand,
+      userDataDir: args.userDataDir ?? (args.test ? temp.mkdirSync("lumine-test-data") : undefined),
+    });
+  } catch (error) {
+    console.error(`Cannot initialize the Lumine profile: ${error.message}`);
+    app.exit(1);
+    return;
+  }
 
   // Headless package-management commands (--install, --uninstall, --list,
   // --link, --unlink). Run the command and exit without opening a window.
@@ -96,12 +110,6 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     runPackageCommand(args.packageCommand).then((code) => process.exit(code));
     return;
   }
-
-  // Seed a fresh `LUMINE_HOME` from the bundled default config template. This has
-  // to happen before the compile cache and crash reporter below, since both
-  // create `LUMINE_HOME` as a side effect and would otherwise leave a new install
-  // unseeded.
-  luminePaths.seedUserConfig(args.resourcePath);
 
   // Persist V8 bytecode of compiled modules across launches to speed up startup.
   require("module").enableCompileCache?.(
@@ -152,7 +160,6 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     // when it wins the runner dies with Chromium's exit code and no report.
     // Subscribing makes closing the last window a non-event.
     app.on("window-all-closed", () => {});
-    app.setPath("userData", temp.mkdirSync("lumine-user-data-dir-for-main-process-tests"));
     app.on("ready", function () {
       const testRunner = require(
         path.join(args.resourcePath, "spec/main-process/jasmine-test-runner"),
@@ -214,12 +221,6 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
 
   app.on("open-file", addPathToOpen);
   app.on("open-url", addUrlToOpen);
-
-  if (args.userDataDir != null) {
-    app.setPath("userData", args.userDataDir);
-  } else if (args.test) {
-    app.setPath("userData", temp.mkdirSync("lumine-test-data"));
-  }
 
   StartupTime.addMarker("main-process:electron-onready:start");
   app.on("ready", function () {

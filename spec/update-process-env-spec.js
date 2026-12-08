@@ -139,7 +139,7 @@ describe("updateProcessEnv(launchEnv)", function () {
       expect(process.env).toBe(initialProcessEnv);
     });
 
-    it("allows LUMINE_HOME to be overwritten only if the new value is a valid path", async function () {
+    it("preserves the selected profile when the incoming LUMINE_HOME exists", async function () {
       let newLumineHomePath = temp.mkdirSync("lumine-home");
 
       process.env = {
@@ -184,8 +184,14 @@ describe("updateProcessEnv(launchEnv)", function () {
         PWD: "/the/dir",
         NODE_ENV: "the-node-env",
         NODE_PATH: "/the/node/path",
-        LUMINE_HOME: newLumineHomePath,
+        LUMINE_HOME: "/the/lumine/home",
       });
+    });
+
+    it("preserves the selected profile when a Windows launcher spells it in lowercase", async function () {
+      process.env.LUMINE_HOME = "C:\\portable\\.lumine";
+      await updateProcessEnv({ PROMPT: "$P$G", lumine_home: "C:\\normal\\.lumine" }, "win32");
+      expect(process.env).toEqual({ PROMPT: "$P$G", LUMINE_HOME: "C:\\portable\\.lumine" });
     });
 
     it("allows LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT to be preserved if set", async function () {

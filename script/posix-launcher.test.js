@@ -252,7 +252,8 @@ function fixture(t, platform = "Linux") {
 const path = require("node:path");
 const argv = process.argv.slice(2);
 const options = require(process.env.LUMINE_TEST_PARSER)(argv);
-const homeExisted = fs.existsSync(process.env.LUMINE_HOME);
+const home = process.env.LUMINE_HOME ?? null;
+const homeExisted = home !== null && fs.existsSync(home);
 let input = null;
 let inputHex = null;
 if (process.env.LUMINE_TEST_READ_STDIN) {
@@ -274,8 +275,8 @@ if (process.env.LUMINE_TEST_RELEASE || process.env.LUMINE_TEST_KEEPALIVE) {
   });
 }
 if (process.env.LUMINE_TEST_PROBE_EXITED) process.on("exit", () => fs.writeFileSync(process.env.LUMINE_TEST_PROBE_EXITED, "exited\\n"));
-const report = { pid: process.pid, parentPid: process.ppid, waiterPid: options.wait ? options.pid : null, argv, input, inputHex, home: process.env.LUMINE_HOME, homeExisted,
-  seeded: fs.existsSync(path.join(process.env.LUMINE_HOME, "init.js")), nodeMode: process.env.ELECTRON_RUN_AS_NODE ?? null,
+const report = { pid: process.pid, parentPid: process.ppid, waiterPid: options.wait ? options.pid : null, argv, input, inputHex, home, homeExisted,
+  seeded: home !== null && fs.existsSync(path.join(home, "init.js")), nodeMode: process.env.ELECTRON_RUN_AS_NODE ?? null,
   shellEnvironment: process.env.LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT,
   resourcePath: process.env.LUMINE_RESOURCE_PATH, devMode: process.env.LUMINE_DEV_MODE, logging: process.env.ELECTRON_ENABLE_LOGGING };
 fs.writeFileSync(process.env.LUMINE_TEST_REPORT + ".tmp", JSON.stringify(report));
@@ -473,16 +474,17 @@ for (const platform of ["Linux", "Darwin"]) {
     const result = f.launch(["project"]);
     assert.equal(result.status, 0, result.stderr);
     const report = await f.report();
+    assert.equal(shellPath(report.home), shellPath(f.env.LUMINE_HOME));
     assert.equal(report.homeExisted, false);
     assert.equal(report.seeded, true);
   });
 
-  test(`${platform} derives default home from a script path with spaces`, async (t) => {
+  test(`${platform} leaves profile selection to the app when LUMINE_HOME is unset`, async (t) => {
     const f = fixture(t, platform);
     delete f.env.LUMINE_HOME;
     const result = f.launch(["-f"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(shellPath((await f.report()).home), `${shellPath(f.directory)}/.lumine`);
+    assert.equal((await f.report()).home, null);
   });
 
   for (const input of ["launcher input\n", "żółć λ 日本語\n", "\uFEFFintentional input BOM\n"]) {

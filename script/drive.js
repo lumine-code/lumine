@@ -554,16 +554,6 @@ async function benchmark({ positional, options }) {
   }
   const executable = options.executable ? path.resolve(options.executable) : require("electron");
   if (!fs.existsSync(executable)) fail(`executable does not exist: ${executable}`);
-  // A portable profile takes precedence over LUMINE_HOME in the app.
-  const executableDirectory = path.dirname(fs.realpathSync(executable));
-  const portableHome = path.resolve(
-    executableDirectory,
-    process.platform === "darwin" ? "../../.." : "..",
-    ".lumine",
-  );
-  if (fs.statSync(portableHome, { throwIfNoEntry: false })?.isDirectory()) {
-    fail(`portable profile would override --home (${portableHome})`);
-  }
 
   await requireAvailablePort(port);
   let home;

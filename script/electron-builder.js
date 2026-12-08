@@ -1,8 +1,10 @@
 const Path = require("path");
 const FS = require("fs/promises");
 const { existsSync } = require("fs");
+const { execFile } = require("node:child_process");
+const { createRequire } = require("node:module");
 const { tmpdir } = require("node:os");
-const { parseArgs } = require("node:util");
+const { parseArgs, promisify } = require("node:util");
 const generateMetadata = require("./generate-metadata-for-builder");
 const macBundleDocumentTypes = require("./mac-bundle-document-types.js");
 const { prepareWindowsNsis } = require("./windows-nsis-toolset.js");
@@ -14,6 +16,30 @@ const baseName = "lumine";
 const iconName = "lumine";
 const appId = `io.github.lumine-code.${baseName}`;
 const newWindowAction = "new-window";
+const execFileAsync = promisify(execFile);
+
+async function runArchiveTool(args, cwd) {
+  // Use the same 7-Zip resolved by the pinned electron-builder version.
+  const requireBuilder = createRequire(require.resolve("electron-builder"));
+  const builderDir = Path.dirname(requireBuilder.resolve("app-builder-lib"));
+  const { getPath7za } = requireBuilder(Path.join(builderDir, "toolsets", "7zip.js"));
+  await execFileAsync(await getPath7za(), args, { cwd, windowsHide: true });
+}
+
+async function addPortableZipMarker({ file, packager, target }, run7zip = runArchiveTool) {
+  if (packager.platform !== builder.Platform.WINDOWS || target?.name !== "zip") return;
+
+  // ZIP and NSIS share the unpacked executable tree. Update the completed ZIP
+  // from a separate staging directory so the installer never sees the marker.
+  const marker = ".lumine-portable";
+  const stage = await FS.mkdtemp(Path.join(tmpdir(), "lumine-portable-"));
+  try {
+    await FS.writeFile(Path.join(stage, marker), "", { flag: "wx" });
+    await run7zip(["a", "-bd", "-tzip", "-mx=0", Path.resolve(file), marker], stage);
+  } finally {
+    await FS.rm(stage, { recursive: true, force: true });
+  }
+}
 
 function desktopActions(launcher) {
   return {
@@ -31,6 +57,7 @@ let options = {
   appId,
   nativeModules: { npmRebuild: false },
   publish: null,
+  artifactBuildCompleted: addPortableZipMarker,
   removePackageScripts: false,
   removePackageKeywords: false,
   fileOptions: {

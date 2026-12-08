@@ -186,6 +186,7 @@ Package management:
 Environment variables:
   LUMINE_RESOURCE_PATH  Source tree used in development mode.
   LUMINE_DEV_MODE       Set to 1 to force development mode.
-  LUMINE_HOME           Configuration root; defaults to ~/.lumine.
+  LUMINE_HOME           Override the configuration root and its bundled Electron profile.
+                        Otherwise, use the portable profile when available, or ~/.lumine.
 `);
 }
