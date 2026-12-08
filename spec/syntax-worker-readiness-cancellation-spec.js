@@ -4,26 +4,27 @@ const WorkerMode = require("../src/tree-sitter-worker-language-mode");
 const path = require("node:path");
 
 describe("Syntax requests waiting for readiness", () => {
+  let service;
+
+  beforeEach(() => {
+    service = new Service(lumine.grammars);
+  });
+
+  afterEach(() => service.dispose());
+
   for (const cancelled of [false, true]) {
     it(`handles a readiness failure after cancellation ${cancelled}`, async () => {
-      let fail;
+      const { promise: environment, reject: fail } = Promise.withResolvers();
       const error = new Error("Environment unavailable");
       const controller = new AbortController();
-      const service = {
-        syntaxEpoch: 1,
-        ensureEnvironment: () =>
-          new Promise((_, reject) => {
-            fail = reject;
-          }),
-      };
+      spyOn(service, "ensureEnvironment").and.returnValue(environment);
       const session = {
         controller: new AbortController(),
         epoch: 1,
         buffer: { getTextRevision: () => 1 },
       };
-      Object.setPrototypeOf(service, Service.prototype);
-      const pending = Service.prototype.request
-        .call(service, session, "analyze", {}, { signal: controller.signal })
+      const pending = service
+        .request(session, "analyze", {}, { signal: controller.signal })
         .catch((error) => error);
       if (cancelled) {
         controller.abort();
@@ -51,24 +52,21 @@ describe("Syntax requests waiting for readiness", () => {
         });
         const first = session();
         const second = cancellation === "caller" ? first : session();
-        const service = {
-          syntaxEpoch: 1,
-          ensureEnvironment: () => (phase === "environment" ? gate : Promise.resolve()),
-          client: {
-            request: jasmine
-              .createSpy("request")
-              .and.resolveTo({ revision: 7, generation: 2, value: "ready" }),
-          },
+        spyOn(service, "ensureEnvironment").and.returnValue(
+          phase === "environment" ? gate : Promise.resolve(),
+        );
+        service.client = {
+          request: jasmine
+            .createSpy("request")
+            .and.resolveTo({ revision: 7, generation: 2, value: "ready" }),
+          close() {},
         };
         const controller = new AbortController();
-        Object.setPrototypeOf(service, Service.prototype);
-        const pending = Service.prototype.request
-          .call(service, first, "analyze", {}, { signal: controller.signal })
-          .then(
-            () => "unexpected success",
-            (error) => error.name,
-          );
-        const surviving = Service.prototype.request.call(service, second, "analyze");
+        const pending = service.request(first, "analyze", {}, { signal: controller.signal }).then(
+          () => "unexpected success",
+          (error) => error.name,
+        );
+        const surviving = service.request(second, "analyze");
         await Promise.resolve();
         if (cancellation === "caller") controller.abort();
         else first.controller.abort();

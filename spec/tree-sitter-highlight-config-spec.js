@@ -214,13 +214,13 @@ describe("Tree-sitter configuration-dependent highlighting", () => {
   it("disposes a destroyed mode's listener while another mode stays subscribed", async () => {
     const { mode } = await setUp();
     const { mode: remainingMode } = await setUp();
-    spyOn(mode, "highlightConfigurationChanged").and.callThrough();
+    const changed = spyOn(mode, "configurationChanged").and.callThrough();
     config.set("syntax.enabled", false);
-    expect(mode.highlightConfigurationChanged).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(1);
     expect(scopesAt(remainingMode)).toContain("variable.other.test");
     mode.destroy();
     config.set("syntax.enabled", true);
-    expect(mode.highlightConfigurationChanged).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(1);
     expect(scopesAt(remainingMode)).toContain("constant.other.test");
   });
 

@@ -98,10 +98,22 @@ describe("Inline syntax request epochs", () => {
     expect(mode.getSyntaxRequestEpoch()).toBeGreaterThan(before);
   });
 
-  it("invalidates requests when highlight configuration changes", () => {
+  it("invalidates requests when a highlight predicate's configuration changes", async () => {
+    const setting = "editor.showInvisibles";
+    await grammar.setQueryForTest(
+      "highlightsQuery",
+      `((identifier) @variable.test (#is? test.config "${setting}"))`,
+    );
+    await mode.atGrammarSettlement();
     const before = mode.getSyntaxRequestEpoch();
-    mode.highlightConfigurationChanged();
-    expect(mode.getSyntaxRequestEpoch()).toBeGreaterThan(before);
+    const { config } = registry;
+    const options = { local: true, scopeSelector: `.${scope}` };
+    try {
+      config.set(setting, !config.get(setting, { scope: [scope] }), options);
+      expect(mode.getSyntaxRequestEpoch()).toBeGreaterThan(before);
+    } finally {
+      config.unset(setting, options);
+    }
   });
 
   it("invalidates requests when a query is replaced", async () => {

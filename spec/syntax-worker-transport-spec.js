@@ -57,23 +57,33 @@ describe("Syntax worker transport", () => {
 
   it("does not roll the worker generation back when an obsolete fold notification arrives", () => {
     const listener = jasmine.createSpy("listener");
-    const session = { generation: 3, buffer: { getTextRevision: () => 9 }, listener };
-    const service = { sessions: new Map([[1, session]]) };
-    Service.prototype.receive.call(service, {
-      event: "paint-folds",
-      session: 1,
-      generation: 2,
-      revision: 9,
-    });
-    expect(session.generation).toBe(3);
-    expect(listener).not.toHaveBeenCalled();
-    Service.prototype.receive.call(service, {
+    const service = new Service(lumine.grammars);
+    const session = {
+      generation: 3,
+      epoch: 0,
+      buffer: { getTextRevision: () => 9 },
+      controller: new AbortController(),
+      listener,
+    };
+    service.sessions.set(1, session);
+    const current = {
       event: "paint-folds",
       session: 1,
       generation: 3,
-      revision: 8,
-    });
-    expect(listener).not.toHaveBeenCalled();
+      revision: 9,
+    };
+    try {
+      service.receive({ ...current, generation: 2 });
+      expect(session.generation).toBe(3);
+      expect(listener).not.toHaveBeenCalled();
+      service.receive({ ...current, revision: 8 });
+      expect(listener).not.toHaveBeenCalled();
+      service.receive(current);
+      expect(listener).toHaveBeenCalledOnceWith(current);
+    } finally {
+      service.sessions.delete(1);
+      service.dispose();
+    }
   });
   it("reclaims the active document's larger paint budget on focus loss", () => {
     const mode = {
