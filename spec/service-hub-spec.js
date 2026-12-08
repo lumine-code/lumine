@@ -146,6 +146,85 @@ describe("ServiceHub", () => {
       expect(consume).toHaveBeenCalledWith("v1.2");
     });
 
+    it("uses the first matching callback for the highest version when ranges overlap", () => {
+      const broadFirst = jasmine.createSpy("broadFirst");
+      const narrowFirst = jasmine.createSpy("narrowFirst");
+      const skipped = jasmine.createSpy("skipped");
+      hub.consume("example.service", { ">=1.0.0": broadFirst, "^2.0.0": skipped });
+      hub.consume("example.service", { "^2.0.0": narrowFirst, ">=1.0.0": skipped });
+
+      hub.provide("example.service", { "1.0.0": "v1", "2.9.0": "v2.9", "2.10.0": "v2.10" });
+
+      expect(broadFirst).toHaveBeenCalledOnceWith("v2.10");
+      expect(narrowFirst).toHaveBeenCalledOnceWith("v2.10");
+      expect(skipped).not.toHaveBeenCalled();
+    });
+
+    it("chooses among available service objects and accepts version aliases", () => {
+      const older = jasmine.createSpy("older");
+      const newer = jasmine.createSpy("newer");
+      hub.provide("example.service", {
+        "1.0.0": "v1",
+        "v2.0.0+build.7": "v2",
+        "2.1.0": null,
+        "3.0.0": "v3",
+      });
+
+      hub.consume("example.service", { "^1.0.0": older, "^2.0.0": newer });
+
+      expect(hub.hasProvider("example.service", "^2.0.0")).toBeTrue();
+      expect(newer).toHaveBeenCalledOnceWith("v2");
+      expect(older).not.toHaveBeenCalled();
+    });
+
+    it("resolves each provider independently and cleans up only the selected connection", () => {
+      const disposeRemoved = jasmine.createSpy("disposeRemoved");
+      const disposeSurviving = jasmine.createSpy("disposeSurviving");
+      const disposeReplacement = jasmine.createSpy("disposeReplacement");
+      const older = jasmine
+        .createSpy("older")
+        .and.returnValues({ dispose: disposeSurviving }, { dispose: disposeReplacement });
+      const newer = jasmine.createSpy("newer").and.returnValue({ dispose: disposeRemoved });
+      const subscription = hub.consume("example.service", { "^1.0.0": older, "^2.0.0": newer });
+      const removed = hub.provide("example.service", { "1.0.0": "unused v1", "2.0.0": "v2" });
+      const surviving = hub.provide("example.service", "1.0.0", "surviving v1");
+
+      expect(newer).toHaveBeenCalledOnceWith("v2");
+      expect(older).toHaveBeenCalledOnceWith("surviving v1");
+      removed.dispose();
+      expect(disposeRemoved).toHaveBeenCalledTimes(1);
+      expect(disposeSurviving).not.toHaveBeenCalled();
+
+      const replacement = hub.provide("example.service", "1.0.0", "replacement v1");
+      expect(older.calls.allArgs()).toEqual([["surviving v1"], ["replacement v1"]]);
+      expect(newer).toHaveBeenCalledTimes(1);
+
+      subscription.dispose();
+      surviving.dispose();
+      replacement.dispose();
+      expect(disposeRemoved).toHaveBeenCalledTimes(1);
+      expect(disposeSurviving).toHaveBeenCalledTimes(1);
+      expect(disposeReplacement).toHaveBeenCalledTimes(1);
+    });
+
+    it("validates a grouped consumer before connecting any provider", () => {
+      const consume = jasmine.createSpy("consume");
+      hub.provide("example.service", "1.0.0", "existing");
+
+      expect(() =>
+        hub.consume("example.service", { "^1.0.0": consume, invalid: consume }),
+      ).toThrowError(TypeError);
+      expect(() =>
+        hub.consume("example.service", { "^1.0.0": consume, "^2.0.0": undefined }),
+      ).toThrowError(TypeError, /requires a callback/);
+      expect(() => hub.consume("example.service", {})).toThrowError(TypeError, /at least one/);
+      hub.provide("example.service", "1.0.0", "later");
+      hub.provide("example.service", "2.0.0", "later v2");
+
+      expect(consume).not.toHaveBeenCalled();
+      expect(hub.unmatchedConsumers()).toEqual([]);
+    });
+
     it("does not deliver when no version satisfies the range", () => {
       const consume = jasmine.createSpy("consume");
       spyOn(console, "warn");
@@ -657,6 +736,20 @@ describe("ServiceHub", () => {
   });
 
   describe("unmatchedConsumers", () => {
+    it("reports all version alternatives as a single unmet request", () => {
+      const consume = jasmine.createSpy("consume");
+      spyOn(console, "warn");
+      hub.consume("outline", { "^1.0.0": consume, "^2.0.0": consume });
+      hub.provide("outline", "3.0.0", {});
+
+      expect(consume).not.toHaveBeenCalled();
+      expect(console.warn).toHaveBeenCalledTimes(1);
+      expect(console.warn.calls.argsFor(0)[0]).toContain("^1.0.0 || ^2.0.0");
+      expect(hub.unmatchedConsumers()).toEqual([
+        { keyPath: "outline", versionRange: "^1.0.0 || ^2.0.0" },
+      ]);
+    });
+
     it("reports a consumer no provider has satisfied", () => {
       hub.consume("outline", "^1.0.0", () => {});
 

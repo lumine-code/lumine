@@ -177,7 +177,7 @@ describe("PackageManager", () => {
     const cleanup = jasmine.createSpy("cleanup").and.callFake(() => {
       throw primary;
     });
-    spyOn(consumer.mainModule, "consumeFirstServiceV3").and.callFake(() => new Disposable(cleanup));
+    spyOn(consumer.mainModule, "consumeFirstServiceV4").and.callFake(() => new Disposable(cleanup));
     await lumine.packages.activatePackage(consumer.name);
     spyOn(provider.mainModule, "deactivate").and.callThrough();
     spyOn(consumer.mainModule, "deactivate").and.callThrough();
@@ -1558,53 +1558,49 @@ describe("PackageManager", () => {
         subscription.dispose();
       });
 
-      it("registers the package's provided and consumed services", async () => {
-        const consumerModule = require("./fixtures/packages/package-with-consumed-services");
-        const consume = spyOn(lumine.packages.serviceHub, "consume").and.callThrough();
+      for (const first of ["provider", "consumer"]) {
+        it(`registers the highest compatible service version with the ${first} activated first`, async () => {
+          const providerName = "package-with-provided-services";
+          const consumerName = "package-with-consumed-services";
+          const consumer = lumine.packages.loadPackage(consumerName);
+          consumer.requireMainModule();
+          const disposeFirst = jasmine.createSpy("disposeFirst");
+          const disposeSecond = jasmine.createSpy("disposeSecond");
+          const consumeV3 = spyOn(consumer.mainModule, "consumeFirstServiceV3");
+          const consumeV4 = spyOn(consumer.mainModule, "consumeFirstServiceV4").and.returnValue({
+            dispose: disposeFirst,
+          });
+          const consumeSecond = spyOn(consumer.mainModule, "consumeSecondService").and.returnValue({
+            dispose: disposeSecond,
+          });
 
-        let firstServiceV3Disposed = false;
-        let firstServiceV4Disposed = false;
-        let secondServiceDisposed = false;
-        spyOn(consumerModule, "consumeFirstServiceV3").and.returnValue(
-          new Disposable(() => {
-            firstServiceV3Disposed = true;
-          }),
-        );
-        spyOn(consumerModule, "consumeFirstServiceV4").and.returnValue(
-          new Disposable(() => {
-            firstServiceV4Disposed = true;
-          }),
-        );
-        spyOn(consumerModule, "consumeSecondService").and.returnValue(
-          new Disposable(() => {
-            secondServiceDisposed = true;
-          }),
-        );
+          const activationOrder =
+            first === "provider" ? [providerName, consumerName] : [consumerName, providerName];
+          await lumine.packages.activatePackage(activationOrder[0]);
+          expect(consumeV3).not.toHaveBeenCalled();
+          expect(consumeV4).not.toHaveBeenCalled();
+          expect(consumeSecond).not.toHaveBeenCalled();
+          if (first === "consumer") {
+            expect(lumine.packages.isPackageActive(providerName)).toBeFalse();
+          }
+          await lumine.packages.activatePackage(activationOrder[1]);
+          expect(consumeV3).not.toHaveBeenCalled();
+          expect(consumeV4).toHaveBeenCalledOnceWith("first-service-v4");
+          expect(consumeSecond).toHaveBeenCalledOnceWith("second-service");
 
-        await lumine.packages.activatePackage("package-with-consumed-services");
-        await lumine.packages.activatePackage("package-with-provided-services");
-        expect(consumerModule.consumeFirstServiceV3.calls.count()).toBe(1);
-        expect(consumerModule.consumeFirstServiceV3).toHaveBeenCalledWith("first-service-v3");
-        expect(consumerModule.consumeFirstServiceV4).toHaveBeenCalledWith("first-service-v4");
-        expect(consumerModule.consumeSecondService).toHaveBeenCalledWith("second-service");
-        const service2Call = consume.calls.allArgs().find(([name]) => name === "service-2");
-        expect(service2Call.length).toBe(3);
+          await lumine.packages.deactivatePackage(providerName);
+          expect(disposeFirst).toHaveBeenCalledTimes(1);
+          expect(disposeSecond).toHaveBeenCalledTimes(1);
 
-        consumerModule.consumeFirstServiceV3.calls.reset();
-        consumerModule.consumeFirstServiceV4.calls.reset();
-        consumerModule.consumeSecondService.calls.reset();
-
-        await lumine.packages.deactivatePackage("package-with-provided-services");
-        expect(firstServiceV3Disposed).toBe(true);
-        expect(firstServiceV4Disposed).toBe(true);
-        expect(secondServiceDisposed).toBe(true);
-
-        await lumine.packages.deactivatePackage("package-with-consumed-services");
-        await lumine.packages.activatePackage("package-with-provided-services");
-        expect(consumerModule.consumeFirstServiceV3).not.toHaveBeenCalled();
-        expect(consumerModule.consumeFirstServiceV4).not.toHaveBeenCalled();
-        expect(consumerModule.consumeSecondService).not.toHaveBeenCalled();
-      });
+          await lumine.packages.deactivatePackage(consumerName);
+          await lumine.packages.activatePackage(providerName);
+          expect(consumeV3).not.toHaveBeenCalled();
+          expect(consumeV4).toHaveBeenCalledTimes(1);
+          expect(consumeSecond).toHaveBeenCalledTimes(1);
+          expect(disposeFirst).toHaveBeenCalledTimes(1);
+          expect(disposeSecond).toHaveBeenCalledTimes(1);
+        });
+      }
 
       it("tears services down again after a deactivate/reactivate cycle", async () => {
         const consumerModule = require("./fixtures/packages/package-with-consumed-services");
@@ -1612,10 +1608,9 @@ describe("PackageManager", () => {
         // A fresh disposable per consume: the same object would dispose once
         // and silently absorb the second cycle this spec exists to pin.
         let disposalCount = 0;
-        spyOn(consumerModule, "consumeFirstServiceV3").and.callFake(
+        spyOn(consumerModule, "consumeFirstServiceV4").and.callFake(
           () => new Disposable(() => disposalCount++),
         );
-        spyOn(consumerModule, "consumeFirstServiceV4");
         spyOn(consumerModule, "consumeSecondService");
 
         await lumine.packages.activatePackage("package-with-consumed-services");

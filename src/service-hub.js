@@ -65,8 +65,18 @@ function rollbackRegistration(subscription, error) {
 class Consumer {
   constructor(keyPath, versionRange, callback) {
     this.keyPath = keyPath;
-    this.callback = callback;
-    this.versionRange = new Range(versionRange);
+    const entries =
+      typeof versionRange === "string" ? [[versionRange, callback]] : Object.entries(versionRange);
+    if (entries.length === 0) {
+      throw new TypeError(`Service "${keyPath}" requires at least one consumer range`);
+    }
+    this.handlers = entries.map(([range, handler]) => {
+      if (typeof handler !== "function") {
+        throw new TypeError(`Service "${keyPath}" requires a callback for range "${range}"`);
+      }
+      return { range: new Range(range), handler };
+    });
+    this.versionRange = entries.map(([range]) => range).join(" || ");
     this.registrations = new Set();
     // Whether any provider ever satisfied this consumer. A consumer that never
     // was is a feature that silently does not exist -- see `unmatchedConsumers`.
@@ -80,13 +90,9 @@ class Provider {
     this.registrations = new Set();
     // Keep diagnostic changes provisional until this provider finishes publishing.
     this.pendingConsumers = new Set();
-    this.servicesByVersion = {};
-    this.versions = [];
-    for (const version in servicesByVersion) {
-      this.servicesByVersion[version] = servicesByVersion[version];
-      this.versions.push(new SemVer(version));
-    }
-    this.versions.sort((a, b) => b.compare(a));
+    this.services = Object.entries(servicesByVersion ?? {})
+      .map(([version, service]) => ({ version: new SemVer(version), service }))
+      .sort((a, b) => b.version.compare(a.version));
   }
 
   provide(consumer, hub) {
@@ -98,16 +104,16 @@ class Provider {
       return;
     }
     let versionMatched = false;
-    for (const version of this.versions) {
-      if (!consumer.versionRange.test(version)) {
+    for (const { version, service } of this.services) {
+      const match = consumer.handlers.find(({ range }) => range.test(version));
+      if (!match) {
         continue;
       }
       versionMatched = true;
-      const service = this.servicesByVersion[version.toString()];
       if (service == null) {
         continue;
       }
-      const disposable = consumer.callback.call(null, service);
+      const disposable = match.handler.call(null, service);
       const dispose = disposable?.dispose;
       // The callback (or the dispose getter) can remove either endpoint. At
       // that point nobody can take ownership of its returned cleanup.
@@ -135,13 +141,13 @@ class Provider {
     // cannot repeat itself into noise.
     if (versionMatched) {
       console.warn(
-        `Service "${this.keyPath}" matched ${consumer.versionRange.raw} but its provider ` +
+        `Service "${this.keyPath}" matched ${consumer.versionRange} but its provider ` +
           `supplied no service object; nothing was delivered`,
       );
     } else {
       console.warn(
-        `Service "${this.keyPath}" is provided at ${this.versions.join(", ")} ` +
-          `but consumed at ${consumer.versionRange.raw}; nothing was delivered`,
+        `Service "${this.keyPath}" is provided at ${this.services.map(({ version }) => version).join(", ")} ` +
+          `but consumed at ${consumer.versionRange}; nothing was delivered`,
       );
     }
   }
@@ -169,13 +175,7 @@ module.exports = class ServiceHub {
    * @returns {Disposable} on which `.dispose()` can be called to remove the provided service.
    */
   provide(keyPath, version, service) {
-    let servicesByVersion;
-    if (service != null) {
-      servicesByVersion = {};
-      servicesByVersion[version] = service;
-    } else {
-      servicesByVersion = version;
-    }
+    const servicesByVersion = typeof version === "string" ? { [version]: service } : version;
     const provider = new Provider(keyPath, servicesByVersion);
     const subscription = new Disposable(() => {
       if (this.providers.delete(provider)) {
@@ -207,13 +207,13 @@ module.exports = class ServiceHub {
    * @public
    * @status public
    *
-   * Consume a service by invoking the given callback for all current
-   * and future provided services matching the given service name and version
-   * range.
+   * Consume the highest available version that satisfies any requested range,
+   * once per current or future provider of the given service name. If several
+   * ranges match that version, the first matching key in object order wins.
    *
    * @param {String} keyPath - A `String` naming the service. Names are matched exactly; see {@link #provide}.
-   * @param {String} versionRange - A `String` containing a [semantic version range](https://www.npmjs.org/doc/misc/semver.html) that any provided services for the given service name must satisfy.
-   * @param {Function} callback - A `Function` to be called with current and future matching services.
+   * @param {String|Object} versionRange - A [semantic version range](https://www.npmjs.org/doc/misc/semver.html) or a non-empty object mapping ranges to callbacks.
+   * @param {Function} [callback] - Called with the selected service when passing a single range.
    * @returns {Disposable} on which `.dispose()` can be called to remove the consumer. Disposing it also disposes whatever the callback returned, so a package that deactivates unregisters itself from the services it took.
    */
   consume(keyPath, versionRange, callback) {
@@ -252,10 +252,7 @@ module.exports = class ServiceHub {
     for (const provider of this.providers) {
       if (
         provider.keyPath === keyPath &&
-        provider.versions.some(
-          (version) =>
-            range.test(version) && provider.servicesByVersion[version.toString()] != null,
-        )
+        provider.services.some(({ version, service }) => service != null && range.test(version))
       ) {
         return true;
       }
@@ -274,14 +271,14 @@ module.exports = class ServiceHub {
    * a moment the caller chooses -- a diagnostic command, `timecop` -- rather
    * than a warning this class can time correctly.
    *
-   * @returns {Array<Object>} of `{keyPath, versionRange}`.
+   * @returns {Array<Object>} of `{keyPath, versionRange}` with alternatives joined by ` || `.
    */
   unmatchedConsumers() {
     return [...this.consumers]
       .filter((consumer) => !consumer.isSatisfied)
       .map((consumer) => ({
         keyPath: consumer.keyPath,
-        versionRange: consumer.versionRange.raw,
+        versionRange: consumer.versionRange,
       }));
   }
 

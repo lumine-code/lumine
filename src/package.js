@@ -690,27 +690,23 @@ module.exports = class Package {
   }
 
   activateConsumedServices() {
-    let methodName, name, version, versions;
-    // Connect a package's dependencies before publishing anything that may use
-    // them. Providing is synchronous and can immediately invoke consumers in
-    // other packages, so doing it first exposes a half-wired main module.
-    for (name in this.metadata.consumedServices || {}) {
-      ({ versions } = this.metadata.consumedServices[name]);
-      for (version in versions) {
-        methodName = versions[version];
-        if (typeof this.mainModule[methodName] === "function") {
-          this.activationDisposables.add(
-            this.packageManager.serviceHub.consume(
-              name,
-              version,
-              this.mainModule[methodName].bind(this.mainModule),
-            ),
-          );
+    // Wire dependencies before publishing services that may use them.
+    for (const [name, { versions }] of Object.entries(this.metadata.consumedServices ?? {})) {
+      const callbacksByRange = Object.create(null);
+      for (const [range, methodName] of Object.entries(versions ?? {})) {
+        const method = this.mainModule[methodName];
+        if (typeof method === "function") {
+          callbacksByRange[range] = method.bind(this.mainModule);
         } else {
           console.warn(
-            `Package ${this.name} declares it consumes ${name}@${version} but it doesn't expose a function in ${methodName}`,
+            `Package ${this.name} declares it consumes ${name}@${range} but it doesn't expose a function in ${methodName}`,
           );
         }
+      }
+      if (Object.keys(callbacksByRange).length > 0) {
+        this.activationDisposables.add(
+          this.packageManager.serviceHub.consume(name, callbacksByRange),
+        );
       }
     }
   }

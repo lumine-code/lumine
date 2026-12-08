@@ -57,7 +57,7 @@ module.exports = {
 
 Title-bar and status-bar contributions default to the main window. An explicit `windows: "all"` factory creates independent DOM and subscriptions in every current and future `EditorWindow`, while the package activates once. A contribution's disposal removes all of its instances. Use `context.editorContainer` for local activity and `context.window` for native window actions; shared document services remain workspace-owned. See the [title-bar contract](https://github.com/lumine-code/title-bar/blob/master/docs/title-bar.md) and [status-bar contract](https://github.com/lumine-code/status-bar/blob/master/docs/status-bar.md).
 
-Return a `Disposable` from a consumer method and Lumine calls it when the provider goes away, so a package can cleanly drop a service it is no longer being offered.
+Return a `Disposable` from a consumer method to release the connection. Lumine disposes it when either the provider or the consumer goes away.
 
 Order does not matter. Lumine connects providers and consumers whichever activates first, and connects late arrivals as they load.
 
@@ -72,6 +72,8 @@ A service name is an opaque string. The `.` in `linter.provider` groups related 
 ### Versions
 
 Service versions follow semver. A provider declares exact versions and a consumer requests the range it implements; use `^1.0.0`, `^1.1.0`, `^2.0.0`, or another range according to the service's canonical contract. Add compatible capabilities in a minor release and use a new major version for an incompatible shape; rename the service only when its meaning or ownership changes.
+
+A consumer can list several ranges for the same service. For each provider independently, Lumine chooses the highest available version that satisfies any declared range and calls one consumer method. If several ranges match that version, the first matching key in JavaScript's enumeration order for the `versions` object determines the method.
 
 ## Naming
 
