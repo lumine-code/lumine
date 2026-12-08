@@ -1175,6 +1175,15 @@ class Environment {
   async startEditorWindow() {
     StartupTime.addMarker("window:environment:start-editor-window:start");
 
+    this.disposables.add(
+      this.applicationDelegate.onDidChangeUserSettings((settings) =>
+        this.config.resetUserSettings(settings),
+      ),
+      this.applicationDelegate.onDidFailToReadUserSettings(({ message, ...options }) =>
+        this.notifications.addError(message, options),
+      ),
+    );
+
     if (this.#getLoadSettings().clearWindowState) {
       await Promise.all([this.stateStore.clear(), this.projectStateIndex.clear()]);
     }
@@ -1192,17 +1201,6 @@ class Environment {
       this.#commandInstaller.installLumineCommand(false, (error) => {
         if (error) console.warn(error.message);
       });
-
-      this.disposables.add(
-        this.applicationDelegate.onDidChangeUserSettings((settings) =>
-          this.config.resetUserSettings(settings),
-        ),
-      );
-      this.disposables.add(
-        this.applicationDelegate.onDidFailToReadUserSettings(({ message, ...options }) =>
-          this.notifications.addError(message, options),
-        ),
-      );
 
       this.disposables.add(
         this.applicationDelegate.onDidOpenLocations(this.openLocations.bind(this)),

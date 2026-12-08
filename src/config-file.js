@@ -77,12 +77,25 @@ module.exports = class ConfigFile {
     });
   }
 
-  async watch() {
+  #ensureFile() {
     if (!fs.existsSync(this.path)) {
       fs.makeTreeSync(Path.dirname(this.path));
-      CSON.writeFileSync(this.path, {}, { flag: "wx" });
+      try {
+        CSON.writeFileSync(this.path, {}, { flag: "wx" });
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
     }
+  }
 
+  async loadInitial() {
+    this.#ensureFile();
+    await this.reload();
+  }
+
+  async watch({ lifetime } = {}) {
+    if (lifetime?.disposed) return new Disposable();
+    this.#ensureFile();
     let subscriptions;
     try {
       const watcher = this.fileWatchClient.watchFile(this.path);
@@ -90,18 +103,25 @@ module.exports = class ConfigFile {
         watcher,
         watcher.onDidChange(() => this.requestLoad()),
         watcher.onDidInvalidate(() => this.requestLoad()),
-        watcher.onDidError((error) =>
+        watcher.onDidError((error) => {
+          if (error.code === "ABORT_ERR") return;
           this.emitter.emit("did-error", {
             message: "Unable to watch user settings",
             detail: `Path: ${this.path}\n${error.message}`,
-          }),
-        ),
+          });
+        }),
       );
+      lifetime?.add(subscriptions);
       await watcher.ready;
-      await this.reload();
+      // Reconcile edits made since the initial read, including edits that
+      // happened before the underlying observation was armed.
+      if (!subscriptions.disposed) await this.reload();
       return subscriptions;
     } catch (error) {
+      if (lifetime?.disposed) return new Disposable();
+      if (subscriptions) lifetime?.remove(subscriptions);
       subscriptions?.dispose();
+      if (error.code === "ABORT_ERR") return new Disposable();
       await this.reload();
       this.emitter.emit("did-error", {
         message: "Unable to watch user settings",

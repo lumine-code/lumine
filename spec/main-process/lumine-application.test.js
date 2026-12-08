@@ -64,6 +64,45 @@ describe("LumineApplication", function () {
     }
   });
 
+  it("shares the initial settings read across launches without waiting for file observation", async function () {
+    const app = scenario.addApplication();
+    const settings = { "*": { core: { zoomFactor: 1.25 } } };
+    fs.writeFileSync(app.configFile.path, JSON.stringify(settings));
+
+    const initialRead = Promise.withResolvers();
+    const observation = Promise.withResolvers();
+    const loadInitial = app.configFile.loadInitial.bind(app.configFile);
+    const load = sinon.stub(app.configFile, "loadInitial").callsFake(async () => {
+      await initialRead.promise;
+      await loadInitial();
+    });
+    const watch = sinon.stub(app.configFile, "watch").returns(observation.promise);
+    const open = app.openWithOptions.bind(app);
+    const windowZoomFactors = [];
+    sinon.stub(app, "openWithOptions").callsFake((options) => {
+      windowZoomFactors.push(app.config.get("core.zoomFactor"));
+      return open(options);
+    });
+
+    const first = scenario.launch({ app, newWindow: true });
+    const second = scenario.launch({ app, newWindow: true });
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.isTrue(load.calledOnce);
+      assert.isFalse(watch.called);
+      assert.deepEqual(windowZoomFactors, []);
+
+      initialRead.resolve();
+      await Promise.all([first, second]);
+      assert.isTrue(watch.calledOnce);
+      assert.deepEqual(windowZoomFactors, [1.25, 1.25]);
+    } finally {
+      initialRead.resolve();
+      observation.resolve({ dispose() {} });
+      await Promise.allSettled([first, second]);
+    }
+  });
+
   describe("routing while windows are closing", function () {
     it("opens a file in a fresh window instead of the closing focused project", async function () {
       const [closing] = await scenario.launch(parseCommandLine(["a"]));

@@ -10,6 +10,10 @@ const delegateSource = fs.readFileSync(
   path.join(__dirname, "../../src/application-delegate.js"),
   "utf8",
 );
+const loadSettingsSource = fs.readFileSync(
+  path.join(__dirname, "../../src/get-window-load-settings.js"),
+  "utf8",
+);
 
 function createTransport() {
   const ipcRenderer = new EventEmitter();
@@ -40,8 +44,13 @@ function createTransport() {
     },
   };
   vm.runInNewContext(helperSource, context, { filename: "ipc-helpers.js" });
+  const loadSettingsContext = { module: { exports: {} } };
+  vm.runInNewContext(loadSettingsSource, loadSettingsContext, {
+    filename: "get-window-load-settings.js",
+  });
   return {
     helpers: context.exports,
+    getWindowLoadSettings: loadSettingsContext.module.exports,
     ipcRenderer,
     ipcMain,
     browserWindow,
@@ -51,14 +60,14 @@ function createTransport() {
   };
 }
 
-function createDelegate({ helpers, ipcRenderer }) {
+function createDelegate({ helpers, ipcRenderer, getWindowLoadSettings }) {
   const context = {
     module: { exports: {} },
     require: (name) => {
       if (name === "electron") return { ipcRenderer };
       if (name === "./ipc-helpers") return helpers;
       if (name === "@lumine-code/event-kit") return { Disposable, Emitter };
-      if (name === "./get-window-load-settings") return () => ({});
+      if (name === "./get-window-load-settings") return getWindowLoadSettings;
       throw new Error(`Unexpected dependency: ${name}`);
     },
   };
@@ -67,6 +76,32 @@ function createDelegate({ helpers, ipcRenderer }) {
 }
 
 describe("IPC request responses", () => {
+  it("keeps the newest user settings when a change races the window bootstrap response", () => {
+    const transport = createTransport();
+    const { getWindowLoadSettings, ipcRenderer } = transport;
+    const updates = [];
+    const current = { editor: { tabLength: 4 } };
+    const newer = { editor: { tabLength: 6 } };
+
+    getWindowLoadSettings.updateUserSettings(newer, 3);
+    getWindowLoadSettings.updateUserSettings(current, 2);
+    getWindowLoadSettings.set({ userSettingsRevision: 1, userSettings: current });
+    assert.strictEqual(getWindowLoadSettings().userSettings, newer);
+
+    const delegate = createDelegate(transport);
+    delegate.onDidChangeUserSettings((settings) => updates.push(settings));
+    delegate.onDidChangeUserSettings((settings) => updates.push(settings));
+    ipcRenderer.emit("message", {}, "did-change-user-settings", current, 2);
+    ipcRenderer.emit("message", {}, "did-change-user-settings", current, 4);
+    assert.deepEqual(updates, [current, current]);
+    assert.strictEqual(getWindowLoadSettings().userSettings, current);
+
+    getWindowLoadSettings.reset();
+    getWindowLoadSettings.updateUserSettings(newer, 3);
+    getWindowLoadSettings.set({ userSettingsRevision: 4, userSettings: current });
+    assert.strictEqual(getWindowLoadSettings().userSettings, current);
+  });
+
   it("delivers settings read failures from the main process", () => {
     const transport = createTransport();
     const delegate = createDelegate(transport);
@@ -98,7 +133,7 @@ describe("IPC request responses", () => {
     const first = delegate.setUserSettings({ first: true });
     const second = delegate.setUserSettings({ second: true });
     assert.equal(delegate.pendingSettingsUpdateCount, 2);
-    ipcRenderer.emit("message", {}, "did-change-user-settings", {});
+    ipcRenderer.emit("message", {}, "did-change-user-settings", {}, 1);
     assert.equal(notifications, 0);
     rejections[0](new Error("first write failed"));
     await assert.rejects(first, { message: "first write failed" });
@@ -106,7 +141,7 @@ describe("IPC request responses", () => {
     rejections[1](new Error("second write failed"));
     await assert.rejects(second, { message: "second write failed" });
     assert.equal(delegate.pendingSettingsUpdateCount, 0);
-    ipcRenderer.emit("message", {}, "did-change-user-settings", {});
+    ipcRenderer.emit("message", {}, "did-change-user-settings", {}, 2);
     assert.equal(notifications, 1);
   });
 

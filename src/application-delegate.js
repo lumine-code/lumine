@@ -14,7 +14,12 @@ module.exports = class ApplicationDelegate {
   ipcMessageEmitter() {
     if (!this._ipcMessageEmitter) {
       this._ipcMessageEmitter = new Emitter();
-      ipcRenderer.on("message", (event, message, detail) => {
+      ipcRenderer.on("message", (_event, message, detail, revision) => {
+        if (
+          message === "did-change-user-settings" &&
+          !getWindowLoadSettings.updateUserSettings(detail, revision)
+        )
+          return;
         this._ipcMessageEmitter.emit(message, detail);
       });
     }

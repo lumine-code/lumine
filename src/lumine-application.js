@@ -295,6 +295,7 @@ module.exports = class LumineApplication extends EventEmitter {
       const MacApplicationMenu = require("./application-menu");
       this.applicationMenu = new MacApplicationMenu(this.version);
     }
+    const configFilePromise = this.loadInitialConfig();
     let socketServerPromise;
     if (options.test) {
       socketServerPromise = Promise.resolve();
@@ -302,7 +303,7 @@ module.exports = class LumineApplication extends EventEmitter {
       socketServerPromise = this.listenForArgumentsFromNewProcess();
     }
 
-    await socketServerPromise;
+    await Promise.all([socketServerPromise, configFilePromise]);
     this.setupDockMenu();
 
     const result = await this.launch(options);
@@ -338,15 +339,22 @@ module.exports = class LumineApplication extends EventEmitter {
     await Promise.all([...owners].map((owner) => this.fileWatchService.closeOwner(owner)));
   }
 
-  async launch(options) {
-    if (!this.configFilePromise) {
-      this.configFilePromise = this.configFile.watch().then((disposable) => {
-        this.disposable.add(disposable);
-        this.config.onDidChange("core.colorProfile", () => this.promptForRestart());
-        this.config.onDidChange("core.allowWindowTransparency", () => this.promptForRestart());
+  loadInitialConfig() {
+    this.configFilePromise ??= this.configFile.loadInitial().then(() => {
+      if (this.disposable.disposed) return;
+      this.disposable.add(
+        this.config.onDidChange("core.colorProfile", () => this.promptForRestart()),
+        this.config.onDidChange("core.allowWindowTransparency", () => this.promptForRestart()),
+      );
+      void this.configFile.watch({ lifetime: this.disposable }).catch((error) => {
+        console.error("Unable to start configuration observation", error);
       });
-      await this.configFilePromise;
-    }
+    });
+    return this.configFilePromise;
+  }
+
+  async launch(options) {
+    await (this.configFilePromise ?? this.loadInitialConfig());
 
     let optionsForWindowsToOpen = [];
     let shouldReopenPreviousWindows = false;
@@ -619,13 +627,20 @@ module.exports = class LumineApplication extends EventEmitter {
       connection.on("data", (chunk) => {
         data += chunk;
       });
-      connection.on("end", () => {
+      connection.on("end", async () => {
+        let options;
         try {
-          const options = decryptOptions(data, this.socketSecret);
-          this.openWithOptions(options);
+          options = decryptOptions(data, this.socketSecret);
         } catch {
           // Error while parsing/decrypting the options passed by the client.
           // We cannot trust the client, aborting.
+          return;
+        }
+        try {
+          await (this.configFilePromise ?? this.loadInitialConfig());
+          await this.openWithOptions(options);
+        } catch (error) {
+          console.error("Unable to open locations from another Lumine instance", error);
         }
       });
     });
@@ -781,29 +796,25 @@ module.exports = class LumineApplication extends EventEmitter {
     this.openPathOnEvent("application:open-license", legalPath("LICENSE"));
     this.openPathOnEvent("application:open-third-party-notices", legalPath("THIRD_PARTY_NOTICES"));
 
-    this.configFile.onDidChange((settings) => {
-      for (let window of this.getAllWindows()) {
-        window.didChangeUserSettings(settings);
-      }
-      this.config.resetUserSettings(settings);
-    });
-
     this.disposable.add(
+      this.configFile.onDidChange((settings) => {
+        for (const window of this.getAllWindows()) {
+          window.didChangeUserSettings(settings);
+        }
+        this.config.resetUserSettings(settings);
+      }),
       this.config.onDidChange("core.zoomFactor", ({ newValue }) => {
         for (const window of this.getAllWindows()) {
           if (!window.isSpec) window.applyDefaultZoomFactor(newValue);
         }
       }),
-    );
-
-    this.configFile.onDidError((notification) => {
-      const window = this.focusedWindow() || this.getLastFocusedWindow();
-      if (window) {
-        window.didFailToReadUserSettings(notification);
-      } else {
+      this.configFile.onDidError((notification) => {
+        // A window can exist before its renderer can receive notifications.
         console.error(notification.message, notification.detail);
-      }
-    });
+        const window = this.focusedWindow() || this.getLastFocusedWindow();
+        window?.didFailToReadUserSettings(notification);
+      }),
+    );
 
     this.disposable.add(
       ipcHelpers.on(app, "before-quit", async (event) => {

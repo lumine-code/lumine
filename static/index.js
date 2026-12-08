@@ -33,6 +33,12 @@
   const entryPointDirPath = __dirname;
   let blobStore = null;
 
+  // Configuration may be reconciled while the renderer is still booting.
+  const captureUserSettings = (_event, message, settings, revision) => {
+    if (message === "did-change-user-settings")
+      getWindowLoadSettings.updateUserSettings(settings, revision);
+  };
+  electron.ipcRenderer.on("message", captureUserSettings);
   const bootstrapPromise = electron.ipcRenderer.invoke("lumine:window-bootstrap").then((data) => {
     getWindowLoadSettings.set(data.loadSettings);
     if (data.startupMarkers) StartupTime.importData(data.startupMarkers);
@@ -108,6 +114,8 @@
     const initialize = require(initScriptPath);
 
     StartupTime.addMarker("window:initialize:start");
+    // The delegate takes over synchronously when the editor initializes.
+    electron.ipcRenderer.removeListener("message", captureUserSettings);
 
     return initialize({ blobStore: blobStore }).then(async function () {
       StartupTime.addMarker("window:initialize:end");

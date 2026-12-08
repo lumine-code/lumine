@@ -1,7 +1,9 @@
 const assert = require("node:assert/strict");
 const sinon = require("sinon");
 const CSON = require("@lumine-code/season");
+const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const ConfigFile = require("../../src/config-file");
+const FileWatchClient = require("../../src/file-watch-client");
 const fs = require("@lumine-code/fs-plus");
 
 describe("ConfigFile updates", function () {
@@ -51,6 +53,65 @@ describe("ConfigFile updates", function () {
       ? Promise.resolve(reads[index])
       : new Promise((resolve) => readWaiters.set(index, resolve));
   }
+
+  describe("startup observation", function () {
+    let subscription, lifetime, request;
+
+    beforeEach(function () {
+      sandbox.stub(fs, "existsSync").returns(true);
+      subscription = Promise.withResolvers();
+      lifetime = new CompositeDisposable();
+      request = sandbox.spy(({ type }) => {
+        if (type === "subscribe") return subscription.promise;
+      });
+      file.fileWatchClient = new FileWatchClient({ request, onEvent: () => new Disposable() });
+    });
+
+    afterEach(function () {
+      lifetime.dispose();
+      subscription.resolve();
+      return file.fileWatchClient.close();
+    });
+
+    it("loads settings immediately and reconciles changes made before the watch is ready", async function () {
+      const loading = file.loadInitial();
+      (await whenRead(0))(null, { value: "initial" });
+      await loading;
+      assert.deepEqual(file.get(), { value: "initial" });
+
+      const watching = file.watch({ lifetime });
+      assert.equal(request.firstCall.args[0].type, "subscribe");
+      assert.equal(reads.length, 1);
+      subscription.resolve();
+      (await whenRead(1))(null, { value: "changed before ready" });
+      await watching;
+
+      assert.deepEqual(file.get(), { value: "changed before ready" });
+      assert.deepEqual(changes, [{ value: "initial" }, { value: "changed before ready" }]);
+    });
+
+    it("releases a pending observation without reporting a failure on shutdown", async function () {
+      const watching = file.watch({ lifetime });
+      lifetime.dispose();
+      await watching;
+
+      assert.deepEqual(
+        request.args.map(([{ type }]) => type),
+        ["subscribe", "unsubscribe"],
+      );
+      assert.deepEqual(reads, []);
+      assert.deepEqual(errors, []);
+    });
+
+    it("does not report a startup failure when the file watch service cancels observation", async function () {
+      const watching = file.watch({ lifetime });
+      subscription.reject(Object.assign(new Error("Observation cancelled"), { code: "ABORT_ERR" }));
+      await watching;
+
+      assert.deepEqual(reads, []);
+      assert.deepEqual(errors, []);
+    });
+  });
 
   it("keeps watcher startup diagnostics separate from authored troubleshooting links", async function () {
     file.path = "C:\\Projects\\[settings]\\config`local.json";

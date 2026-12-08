@@ -52,6 +52,7 @@ module.exports = class LumineWindow extends EventEmitter {
       ? settings.windowGeometryId
       : this.windowStateId;
     this.lumineApplication = lumineApplication;
+    this.userSettingsRevision = 0;
     this.fileRecoveryService = fileRecoveryService;
     this.isSpec = settings.isSpec;
     this.headless = settings.headless;
@@ -285,6 +286,7 @@ module.exports = class LumineWindow extends EventEmitter {
       {
         configFilePath: this.lumineApplication.configFile.path,
         userSettings: !this.isSpec ? this.lumineApplication.configFile.get() : null,
+        userSettingsRevision: this.userSettingsRevision,
       },
       this.loadSettings,
     );
@@ -568,7 +570,12 @@ module.exports = class LumineWindow extends EventEmitter {
   }
 
   didChangeUserSettings(settings) {
-    this.sendMessage("did-change-user-settings", settings);
+    this.sendToRenderer(
+      "message",
+      "did-change-user-settings",
+      settings,
+      ++this.userSettingsRevision,
+    );
   }
 
   didFailToReadUserSettings(notification) {
