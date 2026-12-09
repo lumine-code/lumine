@@ -71,22 +71,32 @@ describe("Panel", () => {
       expect(spy).toHaveBeenCalledWith(false);
     });
 
-    it("initially renders panel created with visible: false", () => {
+    it("marks and hides a panel created with visible: false", () => {
       const panel = new Panel({ visible: false, item: new TestPanelItem() }, lumine.views);
       const element = panel.getElement();
-      expect(element.style.display).toBe("none");
+      jasmine.attachToDOM(element);
+
+      expect(element.hasAttribute("data-panel-hidden")).toBe(true);
+      expect(getComputedStyle(element).display).toBe("none");
     });
 
-    it("hides and shows the panel element when Panel::hide() and Panel::show() are called", () => {
+    it("keeps the visibility attribute in sync when a panel is hidden, shown or destroyed", () => {
       const panel = new Panel({ item: new TestPanelItem() }, lumine.views);
       const element = panel.getElement();
-      expect(element.style.display).not.toBe("none");
+      jasmine.attachToDOM(element);
+      expect(element.hasAttribute("data-panel-hidden")).toBe(false);
+      expect(getComputedStyle(element).display).not.toBe("none");
 
       panel.hide();
-      expect(element.style.display).toBe("none");
+      expect(element.hasAttribute("data-panel-hidden")).toBe(true);
+      expect(getComputedStyle(element).display).toBe("none");
 
       panel.show();
-      expect(element.style.display).not.toBe("none");
+      expect(element.hasAttribute("data-panel-hidden")).toBe(false);
+      expect(getComputedStyle(element).display).not.toBe("none");
+
+      panel.destroy();
+      expect(element.hasAttribute("data-panel-hidden")).toBe(true);
     });
   });
 

@@ -746,11 +746,27 @@ describe("Dock", () => {
         item: document.createElement("div"),
         visible: false,
       });
+      const lastPanel = workspace.addBottomPanel({
+        item: document.createElement("div"),
+        priority: 50,
+        visible: false,
+      });
+      const panelElement = panel.getElement();
+      const lastPanelElement = lastPanel.getElement();
+      panelElement.style.setProperty("--dock-spec-text", '"display: none"');
+
       expect(bottomBorder(lower)).toBe("0px");
       panel.show();
-      expect(bottomBorder(panel.getElement())).toBe("0px");
+      expect(bottomBorder(panelElement)).toBe("0px");
       expect(bottomBorder(lower)).toBe("1px");
       expect(bottomBorder(lowerRight)).toBe("1px");
+
+      lastPanel.show();
+      expect(bottomBorder(panelElement)).toBe("1px");
+      expect(bottomBorder(lastPanelElement)).toBe("0px");
+      lastPanel.hide();
+      expect(bottomBorder(panelElement)).toBe("0px");
+
       panel.hide();
       expect(bottomBorder(lower)).toBe("0px");
       expect(bottomBorder(lowerRight)).toBe("0px");

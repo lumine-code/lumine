@@ -340,13 +340,13 @@ lumine-dock lumine-pane > .item-views > lumine-panel[data-active-pane-item] {
 /* The open bottom dock supplies the divider. Drop the facing border of the
    last visible tool panel, or of the center panes that meet it directly. */
 lumine-panel-container.bottom:has(> lumine-dock > .lumine-dock-open)
-  > lumine-panel:nth-last-child(1 of lumine-panel:not([style*="display: none"])) {
+  > lumine-panel:nth-last-child(1 of lumine-panel:not([data-panel-hidden])) {
   border-bottom-width: 0;
 }
 
 lumine-workspace-axis.vertical:has(
     > lumine-panel-container.bottom > lumine-dock > .lumine-dock-open
-  ):not(:has(> lumine-panel-container.bottom > lumine-panel:not([style*="display: none"])))
+  ):not(:has(> lumine-panel-container.bottom > lumine-panel:not([data-panel-hidden])))
   > lumine-pane-container
   lumine-pane:not(
     lumine-pane-axis.vertical > :not(:last-child),

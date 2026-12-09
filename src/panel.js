@@ -59,11 +59,18 @@ module.exports = class Panel {
   getElement() {
     if (!this.element) {
       this.element = document.createElement("lumine-panel");
-      if (!this.visible) this.element.style.display = "none";
+      this.syncElementVisibility();
       if (this.className) this.element.classList.add(...this.className.split(" "));
       this.element.appendChild(this.viewRegistry.getView(this.item));
     }
     return this.element;
+  }
+
+  /** @private */
+  syncElementVisibility() {
+    if (!this.element) return;
+    this.element.toggleAttribute("data-panel-hidden", !this.visible);
+    this.element.style.display = this.visible ? "" : "none";
   }
 
   /**
@@ -181,7 +188,7 @@ module.exports = class Panel {
     let wasVisible = this.visible;
     if (wasVisible) this.emitter.emit("will-hide", this);
     this.visible = false;
-    if (this.element) this.element.style.display = "none";
+    this.syncElementVisibility();
     if (wasVisible) this.emitter.emit("did-change-visible", this.visible);
   }
 
@@ -216,7 +223,7 @@ module.exports = class Panel {
     let wasVisible = this.visible;
     if (!wasVisible) this.emitter.emit("will-show", this);
     this.visible = true;
-    if (this.element) this.element.style.display = null;
+    this.syncElementVisibility();
     if (!wasVisible) this.emitter.emit("did-change-visible", this.visible);
   }
 };
