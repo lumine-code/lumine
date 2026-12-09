@@ -41,7 +41,12 @@ let FindParentDir = null;
 const ConfigSchema = require("./config-schema");
 
 const LocationSuffixRegExp = /(:\d+)(:\d+)?$/;
-const shellInvoker = new XdgShellInvoker(shell);
+const shellInvoker = new XdgShellInvoker(shell, {
+  openPath:
+    process.platform === "win32"
+      ? require("./windows-shell-worker").createWindowsPathOpener(app, shell)
+      : undefined,
+});
 const FIND_TEXT_MIME_TYPE = "electron application/findtext";
 
 // Increment this when changing the serialization format of `${LUMINE_HOME}/storage/application.json` used by

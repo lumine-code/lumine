@@ -8,6 +8,7 @@ class XdgShellInvoker {
       platform = process.platform,
       timeout = 60_000,
       accessPath = (target) => fs.access(target),
+      openPath = (target) => shell.openPath(target),
     } = {},
   ) {
     this.shell = shell;
@@ -15,6 +16,7 @@ class XdgShellInvoker {
     this.platform = platform;
     this.timeout = timeout;
     this.accessPath = accessPath;
+    this.openPath = openPath;
     this.pendingXdgInvocation = Promise.resolve();
   }
 
@@ -36,24 +38,27 @@ class XdgShellInvoker {
   }
 
   async invokeOpen(action, target) {
-    let timedOut = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let timer;
     const deadline = new Promise((_, reject) => {
       timer = setTimeout(() => {
-        timedOut = true;
         const error = new Error(
           "Timed out waiting for the system to open the target; the operation may still complete.",
         );
         error.code = "ETIMEDOUT";
         reject(error);
+        controller.abort(error);
       }, this.timeout);
     });
     const operation = async () => {
       // Missing paths can make Windows display a modal error before returning.
       // An asynchronous preflight also leaves the deadline effective for slow disks.
       if (action === "openPath") await this.accessPath(target);
-      if (timedOut) return;
-      const message = await this.shell[action](target);
+      signal.throwIfAborted();
+      const message = await (action === "openPath"
+        ? this.openPath(target, signal)
+        : this.shell[action](target));
       if (action === "openPath" && message) {
         const error = new Error(message);
         error.code = "EOPENFAILED";
