@@ -9,7 +9,7 @@ const FileRecoveryService = require("./file-recovery-service");
 const ProjectStateCoordinator = require("./project-state-coordinator");
 const SessionStateMaintenance = require("./session-state-maintenance");
 const TaskProgressManager = require("./task-progress-manager");
-const XdgShellInvoker = require("./xdg-shell-invoker");
+const ShellInvoker = require("./shell-invoker");
 const StartupTime = require("./startup-time");
 const ipcHelpers = require("./ipc-helpers");
 const registerApplicationIpc = require("./application-ipc");
@@ -41,7 +41,7 @@ let FindParentDir = null;
 const ConfigSchema = require("./config-schema");
 
 const LocationSuffixRegExp = /(:\d+)(:\d+)?$/;
-const shellInvoker = new XdgShellInvoker(shell);
+const shellInvoker = new ShellInvoker(shell);
 const FIND_TEXT_MIME_TYPE = "electron application/findtext";
 
 // Increment this when changing the serialization format of `${LUMINE_HOME}/storage/application.json` used by
