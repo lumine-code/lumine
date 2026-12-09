@@ -387,6 +387,67 @@ describe("Path openers", () => {
     expect(pane.getItems()).toEqual([]);
   });
 
+  it("opens a file in a viewer while its external opener is still pending", async () => {
+    const entered = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const { descriptor } = register({
+      id: "external",
+      destinations: ["current"],
+      sideEffect: true,
+      handlesItem: undefined,
+      open: jasmine.createSpy("open externally").and.callFake(() => {
+        entered.resolve();
+        return finish.promise;
+      }),
+    });
+    register();
+    expect(workspace.getAvailablePathOpeners(filePath)[0].sideEffect).toBe(true);
+    const external = workspace.open(filePath, { pane, opener: "external" });
+    await entered.promise;
+    const secondExternal = workspace.open(filePath, { pane, opener: "external" });
+    const viewer = workspace.open(filePath, { pane, opener: "test-viewer" });
+
+    try {
+      await flushMicrotasks();
+      expect(pane.getItems().map((item) => item.type)).toEqual(["viewer"]);
+      expect(descriptor.open).toHaveBeenCalledTimes(1);
+    } finally {
+      finish.resolve("");
+      await Promise.all([external, secondExternal, viewer]);
+    }
+    expect(descriptor.open).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a pending text opening when an external action starts for the same file", async () => {
+    const entered = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const editor = workspace.buildTextEditor();
+    spyOn(workspace, "openTextFile").and.callFake(() => {
+      entered.resolve();
+      return finish.promise;
+    });
+    const { descriptor } = register({
+      id: "external",
+      destinations: ["current"],
+      sideEffect: true,
+      handlesItem: undefined,
+      open: jasmine.createSpy("open externally").and.returnValue(""),
+    });
+    const text = workspace.open(filePath, { pane, opener: "text-editor", pending: true });
+    await entered.promise;
+    const external = workspace.open(filePath, { pane, opener: "external", pending: true });
+
+    try {
+      await flushMicrotasks();
+      expect(descriptor.open).toHaveBeenCalledTimes(1);
+    } finally {
+      finish.resolve(editor);
+    }
+    expect(await external).toBeUndefined();
+    expect(await text).toBe(editor);
+    expect(pane.getPendingItem()).toBe(editor);
+  });
+
   it("lists directory openers with Project Folder and never offers Text Editor", async () => {
     const directory = path.dirname(filePath);
     const filePredicate = jasmine.createSpy("file applicability").and.returnValue(true);

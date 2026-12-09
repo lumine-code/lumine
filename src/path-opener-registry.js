@@ -214,11 +214,12 @@ class PathOpenerRegistry {
     const fallback = this.#builtinPathOpener(uri, options);
     return [defaultOpener, ...available, fallback]
       .filter((entry, index, entries) => entries.indexOf(entry) === index)
-      .map(({ id, label, destinations }) => ({
+      .map(({ id, label, destinations, sideEffect }) => ({
         id,
         label,
         isDefault: id === defaultOpener.id,
         destinations: [...destinations],
+        ...(sideEffect === true ? { sideEffect } : {}),
       }));
   }
 

@@ -2514,7 +2514,7 @@ module.exports = class Workspace extends Model {
     if (signal?.aborted) abortOpening();
     else signal?.addEventListener("abort", abortOpening, { once: true });
     const providedItem = typeof itemOrURI === "string" ? undefined : itemOrURI;
-    let uri, item, reuseRequest, incomingPromise, pathOpener;
+    let uri, item, reuseRequest, incomingPromise, pathOpener, sideEffectOpener;
     let resolveItem = () => {};
     let openFailure;
     let failed = false;
@@ -2570,12 +2570,13 @@ module.exports = class Workspace extends Model {
       openRequest.uri = uri;
       if (!item && uri) pathOpener = this.resolvePathOpener(uri, options);
       openRequest.pathOpener = pathOpener;
+      if (pathOpener?.sideEffect === true) sideEffectOpener = pathOpener;
 
       // Prepare a possible destination without cancelling work there: an opener
       // can still choose a different default location. The request is registered
       // only when an opener accepts reuse or the new item's destination is known.
       let preferredLocation = options.location;
-      if (!options.split) {
+      if (!options.split && !sideEffectOpener) {
         const searchPane =
           (pathOpener &&
             options.searchAllPanes &&
@@ -2621,16 +2622,22 @@ module.exports = class Workspace extends Model {
         if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
       }
       if (uri) {
-        // Every waiter must acquire its own slot after the prior open settles.
-        // Otherwise several waiters can race to construct the same missing URI.
-        while (this.incoming.has(uri)) {
-          await waitForOpen(this.incoming.get(uri));
+        // Item openings share a URI slot to preserve pane presentation order.
+        // An external action can wait independently of that slot.
+        let pending = this.incoming.get(uri);
+        while (pending?.has(sideEffectOpener)) {
+          await waitForOpen(pending.get(sideEffectOpener));
           if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+          pending = this.incoming.get(uri);
+        }
+        if (!pending) {
+          pending = new Map();
+          this.incoming.set(uri, pending);
         }
         incomingPromise = new Promise((resolve) => {
           resolveItem = resolve;
         });
-        this.incoming.set(uri, incomingPromise);
+        pending.set(sideEffectOpener, incomingPromise);
       }
 
       if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
@@ -2950,8 +2957,11 @@ module.exports = class Workspace extends Model {
             })
           : error;
       } finally {
-        if (incomingPromise && this.incoming.get(uri) === incomingPromise)
-          this.incoming.delete(uri);
+        const pending = this.incoming.get(uri);
+        if (incomingPromise && pending?.get(sideEffectOpener) === incomingPromise) {
+          pending.delete(sideEffectOpener);
+          if (pending.size === 0) this.incoming.delete(uri);
+        }
         resolveItem();
       }
     }
@@ -3795,6 +3805,7 @@ module.exports = class Workspace extends Model {
    * @param {String} descriptor.label - The name shown in Launcher Open.
    * @param {Function} descriptor.canOpen - Synchronously return a boolean for `(uri, options)` without side effects.
    * @param {Function} descriptor.open - Create an item for `(uri, options)`, or perform an action and return an empty string. May return a Promise.
+   * @param {Boolean} [descriptor.sideEffect=false] - Declare an action that performs work without creating a pane item. It can complete independently of an item opening for the same path.
    * @param {Array<String>} [descriptor.pathKinds=['file']] - Supported local path kinds: 'file' and/or 'directory'.
    * @param {Array<String>} [descriptor.destinations=['current','new-window','detached-window']] - Supported opening destinations. Side-effect actions declare only 'current'.
    * @param {Function} [descriptor.isDefaultEligible] - Synchronously return whether this opener participates in automatic opening; defaults to true. Explicit selection bypasses this preference.
@@ -3820,7 +3831,7 @@ module.exports = class Workspace extends Model {
    * @param {String} uri - The local file or directory path, or file URI.
    * @param {Object} [options] - Opening context supplied to the predicates.
    * @param {String} [options.pathKind] - An already known 'file' or 'directory' kind; otherwise detected from the filesystem.
-   * @returns {Array<Object>} Descriptors containing `id`, `label`, `isDefault` and `destinations`.
+   * @returns {Array<Object>} Descriptors containing `id`, `label`, `isDefault` and `destinations`. Declared side-effect openers additionally include `sideEffect: true`.
    * @category Opening
    */
   getAvailablePathOpeners(uri, options = {}) {
