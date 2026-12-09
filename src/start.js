@@ -13,12 +13,6 @@ const StartupTime = require("./startup-time");
 StartupTime.setStartTime();
 
 module.exports = function start(resourcePath, devResourcePath, startTime) {
-  if (process.platform === "win32" && process.env.LUMINE_WINDOWS_SHELL_WORKER === "1") {
-    if (process.connected) require("./windows-shell-worker").runWindowsShellWorker(app);
-    else app.exit(1);
-    return;
-  }
-
   global.shellStartTime = startTime;
   StartupTime.addMarker("main-process:start");
 

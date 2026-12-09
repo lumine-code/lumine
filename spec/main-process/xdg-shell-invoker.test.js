@@ -1,7 +1,6 @@
 const assert = require("./assert");
 const sinon = require("sinon");
 const XdgShellInvoker = require("../../src/xdg-shell-invoker");
-const { createWindowsPathOpener } = require("../../src/windows-shell-worker");
 
 describe("XdgShellInvoker", () => {
   it("uses the original Linux desktop for open operations and restores the environment", async () => {
@@ -140,112 +139,6 @@ describe("XdgShellInvoker", () => {
       code: "EOPENFAILED",
     });
   });
-
-  it("opens a second Windows path independently while the native opener is pending", async () => {
-    const first = Promise.withResolvers();
-    const shell = { openPath: sinon.stub().resolves("") };
-    shell.openPath.onFirstCall().returns(first.promise);
-    const isolated = sinon.stub().resolves("");
-    const invoker = new XdgShellInvoker(shell, {
-      platform: "win32",
-      accessPath: async () => {},
-      openPath: createWindowsPathOpener({}, shell, isolated),
-    });
-
-    const slowOpening = invoker.invoke("openPath", "slow.dwg");
-    await invoker.invoke("openPath", "fast.jpg");
-
-    assert.deepEqual(shell.openPath.args, [["slow.dwg"]]);
-    assert.strictEqual(isolated.callCount, 1);
-    assert.strictEqual(isolated.firstCall.args[1], "fast.jpg");
-    first.resolve("");
-    await slowOpening;
-
-    await invoker.invoke("openPath", "later.jpg");
-    assert.deepEqual(shell.openPath.args, [["slow.dwg"], ["later.jpg"]]);
-  });
-
-  it("keeps isolating new Windows path opens after a pending native request times out", async () => {
-    const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const first = Promise.withResolvers();
-    const shell = { openPath: sinon.stub().returns(first.promise) };
-    const isolated = sinon.stub().callsFake((_app, _target, signal) => {
-      return new Promise((_, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
-    });
-    const invoker = new XdgShellInvoker(shell, {
-      platform: "win32",
-      timeout: 100,
-      accessPath: async () => {},
-      openPath: createWindowsPathOpener({}, shell, isolated),
-    });
-
-    try {
-      const slowOpening = assert.rejects(invoker.invoke("openPath", "slow.dwg"), {
-        code: "ETIMEDOUT",
-      });
-      await clock.tickAsync(100);
-      await slowOpening;
-
-      const isolatedOpening = assert.rejects(invoker.invoke("openPath", "other.jpg"), {
-        code: "ETIMEDOUT",
-      });
-      await clock.tickAsync(100);
-      await isolatedOpening;
-      assert.deepEqual(shell.openPath.args, [["slow.dwg"]]);
-      assert.strictEqual(isolated.firstCall.args[1], "other.jpg");
-      assert.isTrue(isolated.firstCall.args[2].aborted);
-    } finally {
-      first.resolve("");
-      clock.restore();
-    }
-  });
-
-  it("reuses an available handoff slot while the first Windows path is still pending", async () => {
-    const native = Promise.withResolvers();
-    const firstWorker = Promise.withResolvers();
-    const secondWorker = Promise.withResolvers();
-    const shell = { openPath: sinon.stub().returns(native.promise) };
-    const isolated = sinon.stub().resolves("");
-    isolated.onFirstCall().returns(firstWorker.promise);
-    isolated.onSecondCall().returns(secondWorker.promise);
-    const openPath = createWindowsPathOpener({}, shell, isolated);
-
-    const slowOpening = openPath("slow.dwg");
-    const first = openPath("first.jpg");
-    const second = openPath("second.jpg");
-    const third = openPath("third.jpg");
-    assert.strictEqual(isolated.callCount, 2);
-
-    firstWorker.resolve("");
-    await third;
-    assert.strictEqual(isolated.thirdCall.args[1], "third.jpg");
-
-    native.resolve("");
-    secondWorker.resolve("");
-    await Promise.all([slowOpening, first, second]);
-  });
-
-  if (process.platform === "win32" && process.versions.electron) {
-    it("gets a reply from an isolated Windows shell worker", async () => {
-      const { app } = require("electron");
-      const first = Promise.withResolvers();
-      const openPath = createWindowsPathOpener(app, { openPath: () => first.promise });
-      const slowOpening = openPath("slow.dwg");
-
-      try {
-        // An invalid target is rejected by the real worker without launching an app.
-        assert.strictEqual(
-          await openPath("", AbortSignal.timeout(10_000)),
-          "The Windows shell worker requires a file path.",
-        );
-      } finally {
-        first.resolve("");
-        await slowOpening;
-      }
-    }, 15_000);
-  }
 
   for (const action of ["openPath", "openExternal"]) {
     it(`bounds a pending ${action} and consumes a late failure`, async () => {
