@@ -121,7 +121,10 @@ module.exports = class DialogActionCommands {
     // Availability and presentation share one lookup per action.
     // Nested queries restore their caller's cache when they finish.
     const previous = this.#presentations;
-    const presentations = new Map();
+    const presentations = {
+      actions: new Map(),
+      readCommand: this.#dialog.services.commandRegistry.createCommandPresentationReader(),
+    };
     this.#presentations = presentations;
     try {
       return this.#dialog.dialogActions
@@ -133,8 +136,9 @@ module.exports = class DialogActionCommands {
   }
 
   cachedAvailability(command) {
-    if (!this.#presentations?.has(command)) return;
-    return this.#presentations.get(command)?.enabled === true;
+    const actions = this.#presentations?.actions;
+    if (!actions?.has(command)) return;
+    return actions.get(command)?.enabled === true;
   }
 
   #commandTarget(action, context) {
@@ -153,15 +157,13 @@ module.exports = class DialogActionCommands {
     this.#evaluating = action.command;
     try {
       if (this.#presentations) {
-        const presentation = this.#dialog.services.commandRegistry.getCommandPresentation(
-          action.command,
-          {
-            target,
-            bindingTarget: this.#dialog.queryEditor.getElement(),
-            detail: context,
-          },
-        );
-        this.#presentations.set(action.command, presentation);
+        const { actions, readCommand } = this.#presentations;
+        const presentation = readCommand(action.command, {
+          target,
+          bindingTarget: this.#dialog.queryEditor.getElement(),
+          detail: context,
+        });
+        actions.set(action.command, presentation);
         return presentation?.enabled === true;
       }
       return this.#dialog.services.commandRegistry.canDispatch(target, action.command, context);
@@ -170,12 +172,12 @@ module.exports = class DialogActionCommands {
     }
   }
 
-  #describeAction(action, context, presentations) {
+  #describeAction(action, context, { actions, readCommand }) {
     const target = this.#commandTarget(action, context);
     const bindingTarget = this.#dialog.queryEditor.getElement();
-    const descriptor = presentations?.has(action.command)
-      ? presentations.get(action.command)
-      : this.#dialog.services.commandRegistry.getCommandPresentation(action.command, {
+    const descriptor = actions.has(action.command)
+      ? actions.get(action.command)
+      : readCommand(action.command, {
           target,
           bindingTarget,
           detail: context,
@@ -188,7 +190,7 @@ module.exports = class DialogActionCommands {
       const presentation =
         command === action.command
           ? descriptor
-          : this.#dialog.services.commandRegistry.getCommandPresentation(command, {
+          : readCommand(command, {
               target: bindingTarget,
               bindingTarget,
               detail: context,

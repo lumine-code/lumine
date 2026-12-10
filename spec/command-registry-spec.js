@@ -351,6 +351,9 @@ describe("CommandRegistry", () => {
       expect(registry.canDispatch(target, "test:foreign-window")).toBe(true);
       expect(registry.canDispatch(childWindow.document, "test:foreign-window")).toBe(true);
       expect(registry.canDispatch(childWindow, "test:foreign-window")).toBe(true);
+      target.remove();
+      expect(registry.getCommandPresentation("test:main-window", { target })).toBeNull();
+      expect(registry.getCommandPresentation("test:foreign-window", { target }).enabled).toBeTrue();
       frame.remove();
     });
 
@@ -609,6 +612,54 @@ describe("CommandRegistry", () => {
   });
 
   describe("::getCommandPresentation(commandName, {target})", () => {
+    it("only matches the requested registrations and preserves scoped labels and current state", () => {
+      const command = "namespace:scoped";
+      const detail = { enabled: false };
+      const metadata = (displayName) => ({
+        displayName,
+        isAvailable: (query) => query.detail.enabled,
+        didDispatch() {},
+      });
+      registry.add(".parent", command, metadata("Ancestor"));
+      registry.add(".grandchild", command, metadata("First selector"));
+      registry.add(".parent .grandchild", command, metadata("Specific selector"));
+      const firstInline = registry.add(grandchild, command, metadata("First inline"));
+      const latestInline = registry.add(grandchild, command, {
+        ...metadata("Latest inline"),
+        checked: (query) => query.detail.enabled,
+      });
+      registry.add(".unrelated", "namespace:unrelated", () => {});
+      const [unrelated] = registry.selectorBasedListenersByCommandName["namespace:unrelated"];
+      const match = spyOn(unrelated, "matchesTarget").and.callThrough();
+      const catalogue = spyOn(registry, "findCommands").and.callThrough();
+      const presentation = () =>
+        registry.getCommandPresentation(command, { target: grandchild, detail });
+
+      expect(presentation()).toEqual(
+        jasmine.objectContaining({
+          displayName: "First inline",
+          type: "checkbox",
+          checked: false,
+          enabled: false,
+        }),
+      );
+      detail.enabled = true;
+      expect(presentation()).toEqual(
+        jasmine.objectContaining({
+          displayName: "First inline",
+          type: "checkbox",
+          checked: true,
+          enabled: true,
+        }),
+      );
+      firstInline.dispose();
+      expect(presentation().displayName).toBe("Latest inline");
+      latestInline.dispose();
+      expect(presentation().displayName).toBe("First selector");
+      expect(match).not.toHaveBeenCalled();
+      expect(catalogue).not.toHaveBeenCalled();
+    });
+
     it("combines command metadata with deduplicated effective keybindings", () => {
       keymapManager = new KeymapManager();
       keymapManager.add("presentation", {

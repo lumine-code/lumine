@@ -1107,6 +1107,67 @@ describe("InputDialog", () => {
       registration.dispose();
     });
 
+    it("resolves the query editor's keymap once for local, opener, and confirmation actions", () => {
+      const opener = document.createElement("button");
+      const openerCommand = lumine.commands.add(opener, "spec:opener-action", {
+        description: "Act on the opener.",
+        didDispatch() {},
+      });
+      view = createInputDialog({
+        commands: {
+          "spec:local-action": {
+            displayName: "Use value",
+            isAvailable: ({ detail }) => detail.query === "ready",
+            didDispatch() {},
+          },
+        },
+        actions: [
+          { command: "spec:local-action", context: "dialog", disposition: "stay", primary: true },
+          {
+            command: "spec:opener-action",
+            context: "dialog",
+            disposition: "stay",
+            dispatch: "opener",
+          },
+        ],
+      });
+      view.getElement();
+      view.getQueryEditor().getElement().classList.add("dialog-presentation-query");
+      const keymaps = lumine.keymaps.add("dialog-presentation-spec", {
+        ".dialog-presentation-query": {
+          "ctrl-alt-shift-f7": "spec:local-action",
+          "ctrl-alt-shift-f8": "spec:opener-action",
+          "ctrl-alt-shift-f9": "core:confirm",
+        },
+      });
+      try {
+        view.setQuery("ready");
+        const keymapReads = spyOn(lumine.keymaps, "findKeyBindings").and.callThrough();
+        const readActions = () => view.getAvailableActions({ ...view.getActionContext(), opener });
+        const [local, external] = readActions();
+
+        expect(keymapReads).toHaveBeenCalledOnceWith();
+        expect(local.displayName).toBe("Use value");
+        expect(local.enabled).toBeTrue();
+        expect(local.commandKeystrokes).toEqual(["ctrl-alt-shift-f7"]);
+        expect(local.keystrokes).toContain("ctrl-alt-shift-f9");
+        expect(external.description).toBe("Act on the opener.");
+        expect(external.commandKeystrokes).toEqual(["ctrl-alt-shift-f8"]);
+
+        view.setQuery("waiting");
+        keymaps.dispose();
+        keymapReads.calls.reset();
+        const [updated, updatedExternal] = readActions();
+        expect(keymapReads).toHaveBeenCalledOnceWith();
+        expect(updated.enabled).toBeFalse();
+        expect(updated.commandKeystrokes).toEqual([]);
+        expect(updatedExternal.commandKeystrokes).toEqual([]);
+      } finally {
+        keymaps.dispose();
+        openerCommand.dispose();
+      }
+    });
+
     it("uses the workspace action service without exposing a nested list", async () => {
       const dispatches = [];
       createHostedInputDialog(

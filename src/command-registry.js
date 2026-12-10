@@ -355,6 +355,26 @@ module.exports = class CommandRegistry {
     return commands;
   }
 
+  #findCommandDescriptor(commandName, target) {
+    const inline = Object.hasOwn(this.inlineListenersByCommandName, commandName)
+      ? this.inlineListenersByCommandName[commandName]
+      : null;
+    const selectors = Object.hasOwn(this.selectorBasedListenersByCommandName, commandName)
+      ? this.selectorBasedListenersByCommandName[commandName]
+      : null;
+    if (!inline && !selectors?.length) return null;
+
+    // Match the catalogue's nearest registration, preferring the first inline
+    // descriptor at that level and then the first matching selector.
+    for (const currentTarget of commandTargetPath(target)) {
+      const listener =
+        inline?.get(currentTarget)?.[0] ??
+        selectors?.find((candidate) => candidate.matchesTarget(currentTarget));
+      if (listener) return listener.descriptor;
+    }
+    return null;
+  }
+
   /**
    * @public
    * @status experimental
@@ -443,13 +463,40 @@ module.exports = class CommandRegistry {
    * @param {*} [options.detail] - Arguments used to evaluate the command's availability.
    * @returns {Object|null} The scoped command descriptor with `keystrokes` and Boolean `enabled`, or null when no registration matches the scope.
    */
-  getCommandPresentation(commandName, { target, bindingTarget = target, detail }) {
-    const descriptor = this.findCommands({ target }).find(({ name }) => name === commandName);
+  getCommandPresentation(commandName, options) {
+    return this.#getCommandPresentation(commandName, options);
+  }
+
+  // Keep the keymap snapshot local to one presentation pass. Command state
+  // and availability still use the current target and detail on every read.
+  createCommandPresentationReader() {
+    const keystrokesByTarget = new Map();
+    return (commandName, options) =>
+      this.#getCommandPresentation(commandName, options, keystrokesByTarget);
+  }
+
+  #getCommandPresentation(
+    commandName,
+    { target, bindingTarget = target, detail },
+    keystrokesByTarget,
+  ) {
+    if (!target || typeof commandName !== "string") return null;
+    const descriptor = this.#findCommandDescriptor(commandName, target);
     if (!descriptor) return null;
 
-    const keystrokes = keyBindingsForTarget(this.keymapManager, bindingTarget)
-      .filter((binding) => binding.command === commandName)
-      .map((binding) => binding.keystrokes);
+    let keystrokes;
+    if (keystrokesByTarget) {
+      let byCommand = keystrokesByTarget.get(bindingTarget);
+      if (!byCommand) {
+        byCommand = commandKeystrokesForTarget(this.keymapManager, bindingTarget);
+        keystrokesByTarget.set(bindingTarget, byCommand);
+      }
+      keystrokes = byCommand.get(commandName) ?? [];
+    } else {
+      keystrokes = keyBindingsForTarget(this.keymapManager, bindingTarget)
+        .filter((binding) => binding.command === commandName)
+        .map((binding) => binding.keystrokes);
+    }
     return Object.freeze({
       ...presentationMetadata(descriptor),
       ...this.getCommandState(commandName, { target, detail }),
@@ -473,13 +520,7 @@ module.exports = class CommandRegistry {
    * @returns {Array<Object>} One frozen descriptor per scoped command, each with Boolean `enabled` and frozen `keystrokes`.
    */
   getCommandPresentations({ target, bindingTarget = target }) {
-    const keystrokesByCommand = new Map();
-    for (const binding of keyBindingsForTarget(this.keymapManager, bindingTarget)) {
-      const keystrokes = keystrokesByCommand.get(binding.command) ?? [];
-      keystrokes.push(binding.keystrokes);
-      keystrokesByCommand.set(binding.command, keystrokes);
-    }
-
+    const keystrokesByCommand = commandKeystrokesForTarget(this.keymapManager, bindingTarget);
     const seenCommands = new Set();
     const presentations = [];
     for (const descriptor of this.findCommands({ target })) {
@@ -762,6 +803,16 @@ module.exports = class CommandRegistry {
     }
   }
 };
+
+function commandKeystrokesForTarget(keymapManager, bindingTarget) {
+  const byCommand = new Map();
+  for (const { command, keystrokes } of keyBindingsForTarget(keymapManager, bindingTarget)) {
+    const bindings = byCommand.get(command);
+    if (bindings) bindings.push(keystrokes);
+    else byCommand.set(command, [keystrokes]);
+  }
+  return byCommand;
+}
 
 // Commands bubble through the target's document, then its own window. Detached
 // targets follow the same route without crossing into the registry's window.
