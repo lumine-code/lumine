@@ -12,6 +12,7 @@ const RowSequence = require("./row-sequence");
 const ScreenLineCache = require("./screen-line-cache");
 const { MAX_BUILT_IN_SCOPE_ID, SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE } = require("./constants");
 const { MAX_UNITS: PAINT_WINDOW_UNITS } = require("./syntax-paint-window");
+const SCREEN_LINE_WINDOW_THRESHOLD = 10000;
 const { isWrapBoundary: defaultIsWrapBoundary } = require("./text-utils");
 const completeCleanup = require("./complete-cleanup");
 const bufferPositionAfterChange = require("./buffer-position-after-change");
@@ -1145,8 +1146,23 @@ class DisplayLayer {
 
   requiresScreenLineWindow(screenRow) {
     if (this.softWrapColumn !== Infinity) return false;
+    // An unfolded row can expand by at most one tab stop per source unit.
+    // A pending edit may still be publishing its row projection.
+    if (
+      !this.buffer.transactCallDepth &&
+      !this.buffer.atomicEditContext &&
+      !this.emittingChanges &&
+      !this.pendingProjection &&
+      this.foldsMarkerLayer.getMarkerCount() === 0 &&
+      this.buffer.getTextSnapshot().maxLineSpan * Math.max(1, this.tabLength) <=
+        SCREEN_LINE_WINDOW_THRESHOLD
+    )
+      return false;
     const length = this.lineLengthForScreenRow(screenRow);
-    return length > 10000 || this.layoutState.unwrappedRows.get(screenRow)?.longSourceLine === true;
+    return (
+      length > SCREEN_LINE_WINDOW_THRESHOLD ||
+      this.layoutState.unwrappedRows.get(screenRow)?.longSourceLine === true
+    );
   }
 
   getUnwrappedRow(screenRow) {
@@ -2720,7 +2736,8 @@ function measureUnwrappedRow(state, screenRow) {
   const runs = [];
   let longSourceLine = false;
   const append = (from, to) => {
-    if (state.buffer.lineLengthForRow(from.row) > 10000) longSourceLine = true;
+    if (state.buffer.lineLengthForRow(from.row) > SCREEN_LINE_WINDOW_THRESHOLD)
+      longSourceLine = true;
     const offset = source.lineStart(from.row) + from.column;
     const end = source.lineStart(to.row) + to.column;
     if (offset === end) return;

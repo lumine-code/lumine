@@ -40,6 +40,59 @@ describe("Bounded tokens for auxiliary renderers", () => {
     expect(tokens.map((token) => token.text).join("")).toBe("x".repeat(120));
   });
 
+  it("skips width probes only after a short unfolded row finishes its edit", () => {
+    editor.setText("x".repeat(12000) + "\r\nnext");
+    editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity });
+    const layer = editor.displayLayer;
+    const buffer = editor.getBuffer();
+    const width = spyOn(layer, "lineLengthForScreenRow").and.callThrough();
+    expect(layer.requiresScreenLineWindow(0)).toBeTrue();
+
+    buffer.transact(() => {
+      buffer.delete([
+        [0, 4],
+        [0, 12000],
+      ]);
+      width.calls.reset();
+      expect(layer.requiresScreenLineWindow(0)).toBeFalse();
+      expect(width).toHaveBeenCalledOnceWith(0);
+    });
+
+    width.calls.reset();
+    expect(layer.requiresScreenLineWindow(0)).toBeFalse();
+    expect(width).not.toHaveBeenCalled();
+    expect(
+      editor
+        .tokensForScreenRow(0, { maxColumns: 80 })
+        .map(({ text }) => text)
+        .join(""),
+    ).toBe("xxxx");
+    buffer.undo();
+    expect(layer.requiresScreenLineWindow(0)).toBeTrue();
+    buffer.redo();
+    expect(layer.requiresScreenLineWindow(0)).toBeFalse();
+  });
+
+  it("still measures short source rows that can exceed the window limit after tabs or folds", () => {
+    editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity, tabLength: 4 });
+    const layer = editor.displayLayer;
+    const width = spyOn(layer, "lineLengthForScreenRow").and.callThrough();
+    editor.setText("\t".repeat(3000) + "\r\nnext");
+    width.calls.reset();
+    expect(layer.requiresScreenLineWindow(0)).toBeTrue();
+    expect(width).toHaveBeenCalledOnceWith(0);
+
+    editor.setText(("x".repeat(2001) + "\r\n").repeat(6));
+    for (let row = 0; row < 5; row++)
+      editor.foldBufferRange([
+        [row, 2000],
+        [row + 1, 0],
+      ]);
+    width.calls.reset();
+    expect(layer.requiresScreenLineWindow(0)).toBeTrue();
+    expect(width).toHaveBeenCalledOnceWith(0);
+  });
+
   it("clips token prefixes without splitting a surrogate pair or borrowing another row", () => {
     editor.setText("a🦉b\nnext");
     expect(
