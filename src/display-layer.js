@@ -6,6 +6,7 @@ const Range = require("./range");
 const DisplayMarkerLayer = require("./display-marker-layer");
 const { traverse, traversal, compare, max, isEqual } = require("./point-helpers");
 const isCharacterPair = require("./is-character-pair");
+const { canEndCharacterPair } = isCharacterPair;
 const ScreenLineBuilder = require("./screen-line-builder");
 const RowSequence = require("./row-sequence");
 const ScreenLineCache = require("./screen-line-cache");
@@ -901,12 +902,10 @@ class DisplayLayer {
 
     // Treat paired unicode characters as atomic...
     const character = this.buffer.getCharacterAtPosition(bufferPosition);
-    const previousCharacter = this.buffer.getCharacterAtPosition([row, column - 1]);
-    if (previousCharacter && character && isCharacterPair(previousCharacter, character)) {
-      if (clipDirection === "closest" || clipDirection === "backward") {
-        return -1;
-      } else {
-        return 1;
+    if (character && canEndCharacterPair(character)) {
+      const previousCharacter = this.buffer.getCharacterAtPosition([row, column - 1]);
+      if (previousCharacter && isCharacterPair(previousCharacter, character)) {
+        return clipDirection === "closest" || clipDirection === "backward" ? -1 : 1;
       }
     }
 

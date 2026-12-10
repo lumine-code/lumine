@@ -8,6 +8,11 @@ module.exports = function (character1, character2) {
   );
 };
 
+module.exports.canEndCharacterPair = function (character) {
+  const code = character.charCodeAt(0);
+  return isLowSurrogate(code) || isVariationSelector(code) || isCombiningCharacter(code);
+};
+
 function isCombinedCharacter(charCodeA, charCodeB) {
   return !isCombiningCharacter(charCodeA) && isCombiningCharacter(charCodeB);
 }

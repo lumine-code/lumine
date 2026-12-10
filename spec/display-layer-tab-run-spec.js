@@ -18,6 +18,36 @@ describe("DisplayLayer tab translation across text runs", () => {
     return layer;
   }
 
+  it("only reads the preceding unit for a possible character pair", () => {
+    const text = "    e\u0301 a\ufe0e\ufe0f🦉x\udc00e\u0301\u0302\r\n";
+    const layer = buildLayer(text, { atomicSoftTabs: true, tabLength: 4 });
+    const read = spyOn(layer.buffer, "getCharacterAtPosition").and.callThrough();
+    for (const [column, delta] of [
+      [2, -2],
+      [text.indexOf("x"), 0],
+      [layer.buffer.lineLengthForRow(0), 0],
+    ]) {
+      read.calls.reset();
+      expect(layer.getClipColumnDelta(Point(0, column), "closest")).toBe(delta);
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+
+    for (const column of [text.indexOf("\u0301"), text.indexOf("\ufe0e"), text.indexOf("🦉") + 1]) {
+      read.calls.reset();
+      expect(layer.getClipColumnDelta(Point(0, column), "backward")).toBe(-1);
+      expect(layer.getClipColumnDelta(Point(0, column), "forward")).toBe(1);
+      expect(read).toHaveBeenCalledTimes(4);
+    }
+
+    // These can occur after a valid first unit, so inspect their actual
+    // predecessor before deciding whether the position splits a pair.
+    for (const column of [text.indexOf("\ufe0f"), text.indexOf("\udc00"), text.indexOf("\u0302")]) {
+      read.calls.reset();
+      expect(layer.getClipColumnDelta(Point(0, column), "closest")).toBe(0);
+      expect(read).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("preserves tab stops and clipping before, inside and after distant tabs", () => {
     const layer = buildLayer(`${"x".repeat(128)}\t${"y".repeat(129)}\tEND`, {
       tabLength: 8,

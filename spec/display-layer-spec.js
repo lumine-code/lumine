@@ -327,7 +327,7 @@ describe("DisplayLayer", () => {
       expect(displayLayer.translateBufferPosition([0, 79], { clipDirection: "closest" })).toEqual([
         0, 80,
       ]);
-      expect(characterReads.calls.count()).toBe(2);
+      expect(characterReads.calls.count()).toBe(1);
     });
   });
 
