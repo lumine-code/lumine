@@ -13,6 +13,14 @@ describe("Config", () => {
     };
   });
 
+  it("makes reusing open files across panes an opt-in core setting", () => {
+    expect(lumine.config.get("core.reuseOpenFilesAcrossPanes")).toBe(false);
+    lumine.config.set("core.reuseOpenFilesAcrossPanes", true);
+    expect(lumine.config.get("core.reuseOpenFilesAcrossPanes")).toBe(true);
+    lumine.config.unset("core.reuseOpenFilesAcrossPanes");
+    expect(lumine.config.get("core.reuseOpenFilesAcrossPanes")).toBe(false);
+  });
+
   describe("window-local user settings", () => {
     let config;
 

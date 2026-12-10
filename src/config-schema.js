@@ -154,6 +154,13 @@ const configSchema = {
         type: "boolean",
         default: true,
       },
+      reuseOpenFilesAcrossPanes: {
+        title: "Reuse Open Files Across Panes",
+        description:
+          "When opening a file from Launcher or Tree View, prefer an existing tab in any pane. Explicit window and split destinations still open where requested.",
+        type: "boolean",
+        default: false,
+      },
       warnOnLargeFileLimit: {
         title: "Warn On Large File Limit",
         description: "Warn before opening files larger than this number of megabytes.",
