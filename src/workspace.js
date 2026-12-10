@@ -3809,6 +3809,8 @@ module.exports = class Workspace extends Model {
    * @param {Array<String>} [descriptor.pathKinds=['file']] - Supported local path kinds: 'file' and/or 'directory'.
    * @param {Array<String>} [descriptor.destinations=['current','new-window','detached-window']] - Supported opening destinations. Side-effect actions declare only 'current'.
    * @param {Function} [descriptor.isDefaultEligible] - Synchronously return whether this opener participates in automatic opening; defaults to true. Explicit selection bypasses this preference.
+   * @param {String} [descriptor.defaultRole] - A shared role this opener takes for automatic opening when available and default-eligible.
+   * @param {String} [descriptor.fallbackFor] - Participate in automatic opening only when no available, default-eligible opener declares this role. Remaining candidates keep registration order. Explicit selection bypasses the fallback rule. Declare either defaultRole or fallbackFor.
    * @param {Function} [descriptor.handlesItem] - Recognize an existing or restored item for `(item, uri, options)`, including this opener's type and any fragment-specific identity.
    * @param {Function} [descriptor.canReusePendingItem] - Check whether an unmodified pending item can be reused.
    * @param {Function} [descriptor.reusePendingItem] - Replace a pending document with `(item, uri, options, {signal})`.

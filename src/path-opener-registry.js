@@ -150,6 +150,14 @@ class PathOpenerRegistry {
         throw new TypeError(`Path opener ${key} must be a function`);
       }
     }
+    for (const key of ["defaultRole", "fallbackFor"]) {
+      if (descriptor[key] != null && (typeof descriptor[key] !== "string" || !descriptor[key])) {
+        throw new TypeError(`Path opener ${key} must be a non-empty string`);
+      }
+    }
+    if (descriptor.defaultRole && descriptor.fallbackFor) {
+      throw new TypeError("A path opener can declare either defaultRole or fallbackFor");
+    }
     const pathKinds = descriptor.pathKinds ?? ["file"];
     const destinations = descriptor.destinations ?? OPEN_DESTINATIONS;
     for (const [key, values, allowed] of [
@@ -178,18 +186,22 @@ class PathOpenerRegistry {
       return item;
     };
     record.opener = (uri, options = {}) => {
-      if (
-        !this.#pathOpeners.includes(record) ||
-        !isPathURI(uri) ||
-        !this.#pathOpenerAvailable(record, uri, options)
-      )
-        return;
-      if (
-        options.opener !== record.id &&
-        record.isDefaultEligible &&
-        !pathOpenerPredicate(record.isDefaultEligible, uri, this.#pathOpenerOptions(uri, options))
-      )
-        return;
+      if (!this.#pathOpeners.includes(record) || !isPathURI(uri)) return;
+      const predicateOptions = this.#pathOpenerOptions(uri, options);
+      if (!this.#pathOpenerAvailable(record, uri, predicateOptions)) return;
+      if (options.opener !== record.id) {
+        if (!this.#isDefaultEligible(record, uri, predicateOptions)) return;
+        if (
+          this.#hasPreferredDefault(
+            record,
+            this.#pathOpeners,
+            (entry) =>
+              this.#pathOpenerAvailable(entry, uri, predicateOptions) &&
+              this.#isDefaultEligible(entry, uri, predicateOptions),
+          )
+        )
+          return;
+      }
       const item = record.open(uri, options);
       return item?.then ? item.then(remember) : remember(item);
     };
@@ -250,12 +262,30 @@ class PathOpenerRegistry {
     );
   }
 
+  #isDefaultEligible(entry, uri, options) {
+    return !entry.isDefaultEligible || pathOpenerPredicate(entry.isDefaultEligible, uri, options);
+  }
+
+  #hasPreferredDefault(entry, candidates, isEligible) {
+    return (
+      entry.fallbackFor != null &&
+      candidates.some(
+        (candidate) => candidate.defaultRole === entry.fallbackFor && isEligible(candidate),
+      )
+    );
+  }
+
   #defaultPathOpener(available, uri, options) {
+    const eligibility = new Map();
+    const isEligible = (entry) => {
+      if (!eligibility.has(entry)) {
+        eligibility.set(entry, this.#isDefaultEligible(entry, uri, options));
+      }
+      return eligibility.get(entry);
+    };
     return (
       available.find(
-        (entry) =>
-          !entry.isDefaultEligible ||
-          pathOpenerPredicate(entry.isDefaultEligible, uri, this.#pathOpenerOptions(uri, options)),
+        (entry) => isEligible(entry) && !this.#hasPreferredDefault(entry, available, isEligible),
       ) ?? this.#builtinPathOpener(uri, options)
     );
   }

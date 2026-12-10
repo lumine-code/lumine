@@ -249,6 +249,71 @@ describe("Path openers", () => {
     expect(viewer).not.toBe(text);
   });
 
+  it("resolves role fallbacks from current availability, preferences and registrations", async () => {
+    let available = true;
+    let automatic = true;
+    const { descriptor: fallback } = register({
+      id: "source-import",
+      fallbackFor: "test-role",
+      open: jasmine.createSpy("import source").and.returnValue(""),
+    });
+    const { descriptor: preferred, lease } = register({
+      defaultRole: "test-role",
+      canOpen: (uri) => available && uri === filePath,
+      isDefaultEligible: () => automatic,
+    });
+
+    expect(
+      workspace.getAvailablePathOpeners(filePath).map(({ id, isDefault }) => [id, isDefault]),
+    ).toEqual([
+      ["test-viewer", true],
+      ["source-import", false],
+      ["text-editor", false],
+    ]);
+    const viewer = await workspace.open(filePath);
+    expect(preferred.open).toHaveBeenCalledTimes(1);
+    expect(fallback.open).not.toHaveBeenCalled();
+    await pane.destroyItem(viewer, true);
+    await workspace.open(filePath, { opener: "source-import" });
+    expect(fallback.open).toHaveBeenCalledTimes(1);
+
+    automatic = false;
+    expect(workspace.resolvePathOpener(filePath).id).toBe("source-import");
+    automatic = true;
+    available = false;
+    expect(workspace.resolvePathOpener(filePath).id).toBe("source-import");
+    available = true;
+    lease.dispose();
+    expect(workspace.getAvailablePathOpeners(filePath).map(({ id }) => id)).toEqual([
+      "source-import",
+      "text-editor",
+    ]);
+    await workspace.open(filePath);
+    expect(fallback.open).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps registration order between a role and unrelated automatic openers", () => {
+    let automatic = true;
+    register({ id: "source-import", fallbackFor: "test-role" });
+    register({ id: "other-viewer" });
+    register({ defaultRole: "test-role", isDefaultEligible: () => automatic });
+
+    const choices = () => workspace.getAvailablePathOpeners(filePath).map(({ id }) => id);
+    expect(choices()).toEqual(["other-viewer", "source-import", "test-viewer", "text-editor"]);
+    expect(workspace.resolvePathOpener(filePath).id).toBe("other-viewer");
+    automatic = false;
+    expect(choices()).toEqual(["source-import", "other-viewer", "test-viewer", "text-editor"]);
+    expect(workspace.resolvePathOpener(filePath).id).toBe("source-import");
+  });
+
+  it("rejects malformed or conflicting default role declarations", () => {
+    expect(() => register({ defaultRole: "" })).toThrowError(/defaultRole/);
+    expect(() => register({ fallbackFor: true })).toThrowError(/fallbackFor/);
+    expect(() => register({ defaultRole: "first", fallbackFor: "second" })).toThrowError(
+      /defaultRole.*fallbackFor/,
+    );
+  });
+
   it("uses the first eligible opener for both discovery and ordinary opening", async () => {
     const first = register({ isDefaultEligible: () => false });
     const second = register({
