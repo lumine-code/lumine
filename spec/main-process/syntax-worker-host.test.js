@@ -590,6 +590,61 @@ test("an edit cancels in-flight analyses before they can publish an older revisi
   }
 });
 
+test("cancelling the last settlement request leaves the document parse running", async () => {
+  const { host, data } = await setup();
+  const gate = Promise.withResolvers();
+  try {
+    await host.dispatch("settle", data);
+    const { mode } = host.sessions.get(data.session);
+    const waitForRootUpdate = mode.waitForRootUpdate;
+    mode.waitForRootUpdate = () => gate.promise;
+    const edited = { ...data, revision: 1 };
+    await host.dispatch("edit", {
+      ...edited,
+      beforeRevision: 0,
+      changes: [{ startIndex: 6, oldEndIndex: 11, text: "answer" }],
+    });
+    const parse = mode.atTransactionEnd();
+    assert.equal(mode.publicationPending, true);
+
+    const entered = Promise.withResolvers();
+    const original = mode.atGrammarSettlement.bind(mode);
+    let settlement;
+    mode.atGrammarSettlement = (signal) => {
+      settlement = original(signal);
+      entered.resolve();
+      return settlement;
+    };
+    await assert.rejects(host.dispatch("settle", edited, { signal: AbortSignal.abort() }), {
+      name: "AbortError",
+    });
+    assert.equal(settlement, undefined);
+
+    const controller = new AbortController();
+    const retired = assert.rejects(host.dispatch("settle", edited, { signal: controller.signal }), {
+      name: "AbortError",
+    });
+    await entered.promise;
+    controller.abort();
+    await retired;
+    assert.equal(mode.publicationPending, true);
+    assert.equal(host.sessions.get(data.session).jobs.size, 0);
+
+    const cancelled = assert.rejects(settlement, { name: "AbortError" });
+    mode.waitForRootUpdate = waitForRootUpdate;
+    gate.resolve();
+    await cancelled;
+    assert.ok(!(await parse).parseError);
+    assert.equal(mode.rootLanguageLayer.tree.revision, mode.buffer.getTextRevision());
+    assert.equal(mode.rootLanguageLayer.tree.rootNode.text, "const answer = 3;\r\n");
+    const current = await host.dispatch("settle", edited);
+    assert.equal(current.value.syntaxReady, true);
+  } finally {
+    host.close();
+    gate.resolve();
+  }
+});
+
 test("applied TextBuffer batches, undo and redo replay exactly in the parser owner", async () => {
   const text = "first\r\nsecond 🦉\r\nthird\r\n".repeat(80);
   const buffer = new TextBuffer({ text });

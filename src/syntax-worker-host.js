@@ -1001,10 +1001,15 @@ class SyntaxWorkerHost {
           mode.publicationPending
             ? paintTile(buffer, ...data.ranges[0])
             : null;
-        const settlement =
-          operation !== "view"
-            ? mode.atGrammarSettlement()
-            : first && this.waitForViewSyntax(session, new Range(first.start, first.end), combined);
+        let settlement;
+        if (operation === "settle") {
+          combined.throwIfAborted();
+          settlement = mode.atGrammarSettlement(combined);
+        } else if (operation !== "view") {
+          settlement = mode.atGrammarSettlement();
+        } else if (first) {
+          settlement = this.waitForViewSyntax(session, new Range(first.start, first.end), combined);
+        }
         if (first) {
           // Give the exact small-edit path its ordinary fast turn before
           // spending anything on a private, explicitly provisional preview.

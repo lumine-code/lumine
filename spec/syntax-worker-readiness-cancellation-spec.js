@@ -92,6 +92,58 @@ describe("Syntax requests waiting for readiness", () => {
 });
 
 describe("Syntax analysis shared by split editors", () => {
+  it("cancels the worker grammar wait owned by a closed view and preserves the other view", async () => {
+    jasmine.useRealClock();
+    await lumine.packages.activatePackage("language-javascript");
+    const service = new Service(lumine.grammars);
+    const first = lumine.workspace.buildTextEditor();
+    first.setText("const value = 1;\n");
+    const buffer = first.getBuffer();
+    const mode = new WorkerMode({
+      buffer,
+      grammar: lumine.grammars.grammarForScopeName("source.js"),
+      service,
+    });
+    buffer.setLanguageMode(mode);
+    const second = first.copy();
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    let retired, surviving;
+    try {
+      expect(await first.whenGrammarSettled()).toBeTrue();
+      await mode.refresh();
+      const current = mode.session.chain;
+      mode.session.chain = gate.promise.then(() => current);
+      const settle = service.settle.bind(service);
+      const signals = [];
+      spyOn(service, "settle").and.callFake((session, signal) => {
+        if (signal) {
+          signals.push(signal);
+          if (signals.length === 2) entered.resolve();
+        }
+        return settle(session, signal);
+      });
+
+      retired = first.whenGrammarSettled();
+      surviving = second.whenGrammarSettled();
+      await entered.promise;
+      first.destroy();
+      expect(await retired).toBeFalse();
+      expect(signals[0].aborted).toBeTrue();
+      expect(signals[1].aborted).toBeFalse();
+      expect(mode.session.closed).toBeFalse();
+      gate.resolve();
+      expect(await surviving).toBeTrue();
+      expect(second.scopeDescriptorForBufferPosition([0, 0]).getScopesArray()[0]).toBe("source.js");
+    } finally {
+      gate.resolve();
+      first.destroy();
+      second.destroy();
+      await service.dispose();
+      await Promise.allSettled([retired, surviving]);
+    }
+  });
+
   for (const phase of ["environment", "document edits"]) {
     it(`closes one view while ${phase} is pending and keeps the other view usable`, async () => {
       jasmine.useRealClock();

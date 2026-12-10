@@ -11045,13 +11045,28 @@ describe("TextEditor advanced behavior", () => {
 
     it("resolves false when aborted while waiting", async () => {
       const readyForAbort = defer();
-      languageMode.ready = readyForAbort.promise;
+      const settlement = spyOn(languageMode, "atGrammarSettlement").and.returnValue(
+        readyForAbort.promise,
+      );
       const controller = new AbortController();
       const abortedResult = editor.whenGrammarSettled({ signal: controller.signal });
       controller.abort();
       expect(await abortedResult).toBe(false);
+      expect(settlement.calls.mostRecent().args[0].aborted).toBeTrue();
       readyForAbort.resolve();
       await readyForAbort.promise;
+    });
+
+    it("cancels a settlement hook that replaces its mode before returning", async () => {
+      const pending = defer();
+      const settlement = spyOn(languageMode, "atGrammarSettlement").and.callFake(() => {
+        buffer.setLanguageMode(null);
+        return pending.promise;
+      });
+
+      expect(await editor.whenGrammarSettled()).toBeFalse();
+      expect(settlement.calls.mostRecent().args[0].aborted).toBeTrue();
+      pending.reject(new Error("Retired grammar"));
     });
 
     it("resolves false for a transaction parse error", async () => {

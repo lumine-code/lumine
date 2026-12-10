@@ -1298,12 +1298,15 @@ class TreeSitterLanguageMode {
   // requests the query it needs rather than forcing background compiles before
   // the first paint. Awaiting a batch may create another layer or schedule
   // another reload, so rescan until no unseen in-flight work remains.
-  async atGrammarSettlement() {
+  async atGrammarSettlement(signal) {
+    signal?.throwIfAborted();
     await this.ready;
+    signal?.throwIfAborted();
     let transaction = await this.atTransactionEnd();
     const awaitedPromises = new Set();
 
     while (!this.destroyed && !transaction.parseError) {
+      signal?.throwIfAborted();
       const pending = new Set();
       for (const layer of this.getAllLanguageLayers()) {
         for (const promise of [
@@ -1321,18 +1324,22 @@ class TreeSitterLanguageMode {
 
       for (const promise of pending) awaitedPromises.add(promise);
       await Promise.all(pending);
+      signal?.throwIfAborted();
       if (this.destroyed) break;
       transaction = await this.atTransactionEnd();
     }
 
+    signal?.throwIfAborted();
     if (!this.destroyed && !transaction.parseError) {
       this.publishCurrentLayers();
       while (!this.destroyed) {
+        signal?.throwIfAborted();
         const pending = this.presentation.flush();
         if (!pending) break;
         await pending;
       }
     }
+    signal?.throwIfAborted();
     return transaction;
   }
 
@@ -1345,7 +1352,7 @@ class TreeSitterLanguageMode {
     if (!this.publicationPending && this.publishedSyntaxEpoch === this.syntaxRequestEpoch)
       return this.transactionMetadata();
     if (optional || !this.highlightRangeWaiters || !this.publicationPending)
-      return this.atGrammarSettlement();
+      return this.atGrammarSettlement(signal);
     if (ranges.every((range) => this.highlightRangeIsReady(range)))
       return this.transactionMetadata();
     return new Promise((resolve, reject) => {

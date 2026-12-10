@@ -475,6 +475,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
 
   async settle(signal) {
     const result = await this.service.settle(this.session, signal);
+    signal?.throwIfAborted();
     if (this.destroyed) return { parseError: true };
     this.publicationPending = false;
     this.receiveMetadata(result);
@@ -485,9 +486,11 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     };
   }
 
-  async atGrammarSettlement() {
+  async atGrammarSettlement(signal) {
+    signal?.throwIfAborted();
     await this.ready;
-    return this.settle();
+    signal?.throwIfAborted();
+    return this.settle(signal);
   }
 
   atTransactionEnd() {

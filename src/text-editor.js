@@ -7085,7 +7085,7 @@ module.exports = class TextEditor {
     const languageMode = this.buffer.getLanguageMode();
     if (languageMode.syntaxAvailability?.available === false) return Promise.resolve(false);
     const atGrammarSettlement = languageMode.atGrammarSettlement;
-    const ready = languageMode.ready;
+    const ready = typeof atGrammarSettlement === "function" ? null : languageMode.ready;
     const atTransactionEnd = languageMode.atTransactionEnd;
     if (
       typeof atGrammarSettlement !== "function" &&
@@ -7099,6 +7099,7 @@ module.exports = class TextEditor {
 
     return new Promise((resolve, reject) => {
       let completed = false;
+      const controller = new AbortController();
       const subscriptions = new CompositeDisposable();
 
       const cleanup = () => {
@@ -7113,9 +7114,15 @@ module.exports = class TextEditor {
       };
       const complete = (value) => finish(() => resolve(value));
       const fail = (error) => finish(() => reject(error));
-      const cancel = () => complete(false);
+      const cancel = () => {
+        complete(false);
+        controller.abort();
+      };
       const isCurrent = () =>
-        !this.isDestroyed() && !signal?.aborted && this.buffer.getLanguageMode() === languageMode;
+        !completed &&
+        !this.isDestroyed() &&
+        !signal?.aborted &&
+        this.buffer.getLanguageMode() === languageMode;
 
       subscriptions.add(this.onDidDestroy(cancel));
       subscriptions.add(
@@ -7131,12 +7138,11 @@ module.exports = class TextEditor {
 
       (async () => {
         try {
-          if (typeof atGrammarSettlement !== "function" && typeof ready?.then === "function")
-            await ready;
+          if (typeof ready?.then === "function") await ready;
           while (isCurrent()) {
             const transaction =
               typeof atGrammarSettlement === "function"
-                ? await atGrammarSettlement.call(languageMode)
+                ? await atGrammarSettlement.call(languageMode, controller.signal)
                 : typeof atTransactionEnd === "function"
                   ? await atTransactionEnd.call(languageMode)
                   : null;
