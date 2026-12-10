@@ -782,6 +782,7 @@ module.exports = class Pane {
    * @param {*} item - The item to activate
    * @param {Object} [options]
    * @param {Boolean} [options.pending] - indicating that the item should be added in a pending state if it does not yet exist in the pane. Existing pending items in a pane are replaced with new pending items when they are opened.
+   * @param {Boolean} [options.preservePending] - Keep an existing pending item when adding a non-pending item.
    * @param {Boolean} [options.activatePane] - `true` also activates and focuses this pane after selecting the item, notifying workspace observers of the final selection once.
    */
   activateItem(item, options = {}) {
@@ -811,6 +812,7 @@ module.exports = class Pane {
    * @param {Object} [options]
    * @param {Number} [options.index] - indicating the index at which to add the item. If omitted, the item is added after the current active item.
    * @param {Boolean} [options.pending] - indicating that the item should be added in a pending state. Existing pending items in a pane are replaced with new pending items when they are opened.
+   * @param {Boolean} [options.preservePending] - Keep an existing pending item when adding a non-pending item.
    * @param {Boolean} [options.transferred] - Mark a newly staged cross-window item, preserving its requested placement instead of treating it as a regular open.
    * @returns {*} added item.
    */
@@ -870,7 +872,11 @@ module.exports = class Pane {
 
     this.items.splice(index, 0, item);
     const lastPendingItem = this.getPendingItem();
-    const replacingPendingItem = lastPendingItem != null && !moved && !options.copied;
+    const replacingPendingItem =
+      lastPendingItem != null &&
+      !moved &&
+      !options.copied &&
+      (pending || options.preservePending !== true);
     if (replacingPendingItem) this.pendingItem = null;
     if (pending) this.setPendingItem(item);
 

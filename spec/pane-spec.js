@@ -302,6 +302,48 @@ describe("Pane", () => {
       expect(itemB.isDestroyed()).toBe(true);
     });
 
+    it("keeps the existing pending item unselected when adding a permanent tab in the background", () => {
+      const active = new Item("active");
+      const preview = new Item("preview");
+      const background = new Item("background");
+      const pane = new Pane(paneParams({ items: [active] }));
+      pane.addItem(preview, { pending: true });
+      const terminated = jasmine.createSpy("preview terminated");
+      const activeChanged = jasmine.createSpy("active item changed");
+      pane.onItemDidTerminatePendingState(terminated);
+      pane.onDidChangeActiveItem(activeChanged);
+
+      pane.addItem(background, { preservePending: true });
+
+      expect(pane.getItems()).toEqual([active, background, preview]);
+      expect(pane.getActiveItem()).toBe(active);
+      expect(pane.getPendingItem()).toBe(preview);
+      expect(preview.isDestroyed()).toBeFalse();
+      expect(terminated).not.toHaveBeenCalled();
+      expect(activeChanged).not.toHaveBeenCalled();
+
+      const foreground = new Item("foreground");
+      pane.activateItem(foreground, { preservePending: true });
+      expect(pane.getActiveItem()).toBe(foreground);
+      expect(pane.getPendingItem()).toBe(preview);
+      pane.activateItem(preview, { preservePending: true });
+      expect(pane.getActiveItem()).toBe(preview);
+      expect(pane.getPendingItem()).toBe(preview);
+    });
+
+    it("still replaces the preview when the incoming item is pending", () => {
+      const pane = new Pane(paneParams({ items: [] }));
+      const previous = new Item("old preview");
+      const next = new Item("new preview");
+      pane.addItem(previous, { pending: true });
+
+      pane.addItem(next, { pending: true, preservePending: true });
+
+      expect(pane.getItems()).toEqual([next]);
+      expect(pane.getPendingItem()).toBe(next);
+      expect(previous.isDestroyed()).toBeTrue();
+    });
+
     it("adds the new item before destroying any existing pending item", () => {
       const eventOrder = [];
 

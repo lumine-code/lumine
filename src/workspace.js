@@ -741,6 +741,62 @@ module.exports = class Workspace extends Model {
    * @public
    * @status public
    *
+   * Capture whether a pane can still take focus after an asynchronous action.
+   * The capture expires when another pane or tab becomes active, or when the source's presentation changes.
+   * @param {Pane} pane - The pane active when the action was invoked.
+   * @param {Object} [options]
+   * @param {Function} [options.acceptsItem] - Also allow selection of an item expected from this action.
+   * @returns {Object} An activation capture with `isCurrent()` and `dispose()` methods. Dispose after the action.
+   * @category Command Context
+   */
+  capturePaneActivation(pane, { acceptsItem } = {}) {
+    const subscriptions = new CompositeDisposable();
+    const dispose = () => subscriptions.dispose();
+    const container = pane?.getContainer();
+    const window = container?.getWindow();
+    if (
+      !window ||
+      window.isDestroyed() ||
+      pane.isDestroyed() ||
+      container.getActivePane() !== pane
+    ) {
+      dispose();
+      return { isCurrent: () => false, dispose };
+    }
+
+    const activeItem = pane.getActiveItem();
+    const focusedWindow = this.getFocusedWindow();
+    const document = window.getDocument();
+    const focusedElement = document?.activeElement;
+    const matchesItem = (item) => item === activeItem || acceptsItem?.(item) === true;
+    subscriptions.add(
+      pane.onWillDestroy(dispose),
+      pane.onDidChangeWindow(dispose),
+      window.onWillDestroy(dispose),
+      container.onDidChangeActivePane((activePane) => {
+        if (activePane !== pane) dispose();
+      }),
+      pane.onDidChangeActiveItem((item) => {
+        if (!matchesItem(item)) dispose();
+      }),
+    );
+
+    const isCurrent = () =>
+      !subscriptions.disposed &&
+      pane.getContainer() === container &&
+      container.getWindow() === window &&
+      container.getActivePane() === pane &&
+      matchesItem(pane.getActiveItem()) &&
+      this.getFocusedWindow() === focusedWindow &&
+      window.getDocument() === document &&
+      document?.activeElement === focusedElement;
+    return { isCurrent, dispose };
+  }
+
+  /**
+   * @public
+   * @status public
+   *
    * Close an auxiliary presentation after its document panes accept closing. For the main window, forward the native close request; its save prompts run through the native window lifecycle.
    * @param {EditorWindow} editorWindow - A window belonging to this workspace.
    * @returns {Promise<Boolean>} Whether the auxiliary window closed or the main-window close request was sent. False means the window was unavailable, busy, or refused closing.
@@ -2556,16 +2612,35 @@ module.exports = class Workspace extends Model {
    * @param {Boolean} [options.activatePane=true] - A `Boolean` indicating whether to call {@link Pane#activate} on containing pane. Defaults to `true`.
    * @param {Boolean} [options.activateItem=true] - A `Boolean` indicating whether to call {@link Pane#activateItem} on containing pane. Defaults to `true`.
    * @param {Boolean} [options.pending] - A `Boolean` indicating whether or not the item should be opened in a pending state. Existing pending items in a pane are replaced with new pending items when they are opened.
+   * @param {Boolean} [options.preservePending=false] - Keep an existing preview when opening a permanent item. With both activation options disabled, opening also leaves the pane's pending request in progress.
    * @param {Boolean} [options.transferred=false] - A `Boolean` marking a staged cross-window item whose requested placement should be preserved by tab surfaces.
    * @param {Pane} [options.pane] - A {@link Pane} in which to open the item. File openings with searchAllPanes reuse a matching item before using this pane as their destination. When combined with `split`, the new pane is created directly beside this pane after the item is ready.
-   * @param {Boolean} [options.searchAllPanes=false] - A `Boolean`. If `true`, the workspace will attempt to activate an existing item for the given URI on any pane. If `false`, only the active pane will be searched for an existing item for the same URI. Defaults to `false`.
+   * @param {Boolean|String} [options.searchAllPanes=false] - `true` finds an existing item on any pane. `false` searches the selected pane. `"window"` requires an explicit pane and confines opening and reuse to its editor window.
+   * @param {Boolean} [options.reuseSplitSibling=false] - With an explicit pane and split direction, use an existing directional sibling when available. Window-local search first reuses a compatible item in the window. An explicit split with this option disabled creates a new pane beside the anchor.
    * @param {String} [options.location] - A `String` containing the name of the location in which this item should be opened (one of "left", "right", "bottom", or "center"). If omitted, Lumine will fall back to the last location in which a user has placed an item with the same URI or, if this is a new URI, the default location specified by the item. NOTE: This option should almost always be omitted to honor user preference.
    * @returns {Promise<Object|undefined>} that resolves to the opened item, or `undefined` when cancelled or refused.
    */
   async open(itemOrURI, options = {}) {
+    let openingWindow;
+    if (options.searchAllPanes === "window") {
+      const { pane } = options;
+      if (!pane) throw new TypeError("Window-local opening requires an explicit pane.");
+      if (pane.isDestroyed?.()) return;
+      const container = pane.getContainer?.();
+      openingWindow = container?.getWindow?.();
+      if (!this.editorWindows.has(openingWindow) || !container.getPanes().includes(pane)) {
+        throw new TypeError("Window-local opening requires a pane in this workspace.");
+      }
+    }
     const openRequest = this.#itemOpenRequests.begin({ pane: options.pane });
     const signal = options.signal;
     const abortOpening = () => openRequest.controller.abort();
+    const isInOpeningWindow = (pane) =>
+      !openingWindow ||
+      (!openingWindow.isDestroyed() &&
+        options.pane.getContainer()?.getWindow() === openingWindow &&
+        pane?.getContainer()?.getWindow() === openingWindow &&
+        !pane.isDestroyed());
     if (signal?.aborted) abortOpening();
     else signal?.addEventListener("abort", abortOpening, { once: true });
     const providedItem = typeof itemOrURI === "string" ? undefined : itemOrURI;
@@ -2622,13 +2697,24 @@ module.exports = class Workspace extends Model {
         item = itemOrURI;
         if (typeof item.getURI === "function") uri = item.getURI();
       }
+      const preservePending = options.preservePending === true && !options.pending;
+      const preservePendingInBackground =
+        preservePending && options.activateItem === false && options.activatePane === false;
       openRequest.uri = uri;
       if (!item && uri) pathOpener = this.resolvePathOpener(uri, options);
       openRequest.pathOpener = pathOpener;
       if (pathOpener?.sideEffect === true) sideEffectOpener = pathOpener;
+      const splitRelativeToPane = options.pane && DOCK_SPLIT_METHODS.has(options.split);
+      const reuseSibling = splitRelativeToPane && options.reuseSplitSibling;
+      const scopedDestination = openingWindow || reuseSibling;
       const findPathDestination =
-        pathOpener && !options.split && !sideEffectOpener
-          ? () => this.#findPathOpenerDestination(uri, pathOpener, options, openingPaneFor)
+        !sideEffectOpener && (scopedDestination || (pathOpener && !options.split))
+          ? () =>
+              this.#findPathOpenerDestination(uri, pathOpener, options, openingPaneFor, {
+                openingWindow,
+                reuseSibling,
+                providedItem,
+              })
           : null;
 
       // Prepare a possible destination without cancelling work there: an opener
@@ -2637,10 +2723,11 @@ module.exports = class Workspace extends Model {
       let preferredLocation = options.location;
       let preparedPathItem = false;
       let waitedForDestination = false;
-      if (!options.split && !sideEffectOpener) {
+      if ((!options.split || reuseSibling) && !sideEffectOpener) {
         let searchPane, existingItem;
-        if (findPathDestination) {
-          ({ pane: searchPane, item: existingItem } = findPathDestination());
+        const destination = findPathDestination?.();
+        if (destination) {
+          ({ pane: searchPane, item: existingItem } = destination);
           preparedPathItem = existingItem != null;
         } else {
           searchPane =
@@ -2666,22 +2753,28 @@ module.exports = class Workspace extends Model {
           waitedForDestination = true;
           if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
         }
-        const destinationPane = existingItem
-          ? searchPane
-          : options.pane ||
-            openingPaneFor(this.paneContainers[preferredLocation] || this.getCenter());
-        reuseRequest = openRequest;
-        this.#itemOpenRequests.prepare(
-          reuseRequest,
-          destinationPane,
-          options.pending &&
-            options.activateItem !== false &&
-            this.config.get("core.allowPendingPaneItems"),
-        );
-        const incomingReuse = this.#itemOpenRequests.getForPane(destinationPane);
-        if (existingItem || incomingReuse?.uri === uri)
-          this.#itemOpenRequests.activate(reuseRequest);
-        if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+        const destinationPane =
+          existingItem || scopedDestination
+            ? searchPane
+            : options.pane ||
+              openingPaneFor(this.paneContainers[preferredLocation] || this.getCenter());
+        if (!destination?.pendingSplit) {
+          reuseRequest = openRequest;
+          this.#itemOpenRequests.prepare(
+            reuseRequest,
+            destinationPane,
+            options.pending &&
+              options.activateItem !== false &&
+              this.config.get("core.allowPendingPaneItems"),
+          );
+          const incomingReuse = this.#itemOpenRequests.getForPane(destinationPane);
+          if (existingItem || incomingReuse?.uri === uri) {
+            if (preservePendingInBackground)
+              this.#itemOpenRequests.bindPane(reuseRequest, destinationPane);
+            else this.#itemOpenRequests.activate(reuseRequest);
+          }
+          if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+        }
       }
       if (uri) {
         // Item openings share a URI slot to preserve pane presentation order.
@@ -2715,8 +2808,6 @@ module.exports = class Workspace extends Model {
       }
 
       let pane, itemExistsInWorkspace, pendingSplit;
-      const splitRelativeToPane =
-        options.pane && ["left", "right", "up", "down"].includes(options.split);
 
       if (findPathDestination) {
         // Keep reuse asynchronous, with the final lookup after the yield so a
@@ -2728,13 +2819,14 @@ module.exports = class Workspace extends Model {
         }
         // Activation can also run abort handlers synchronously, so even without
         // an intervening wait the prepared destination can be stale.
-        ({ pane, item } = findPathDestination());
+        ({ pane, item, pendingSplit } = findPathDestination());
         if (item && !waitedForDestination) {
           await Promise.resolve();
           if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
-          ({ pane, item } = findPathDestination());
+          ({ pane, item, pendingSplit } = findPathDestination());
         }
         itemExistsInWorkspace = item != null;
+        item ??= providedItem;
       } else if (item || uri) {
         const existingFilePane =
           pathOpener && options.searchAllPanes && !options.split
@@ -2789,11 +2881,15 @@ module.exports = class Workspace extends Model {
       // is consistently asynchronous.
       if (item && !findPathDestination) await Promise.resolve();
       if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+      if (!isInOpeningWindow(pane)) {
+        abortOpening();
+        return;
+      }
 
       if (!itemExistsInWorkspace) {
         const itemWasProvided = item != null;
         if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
-        if (!item && !options.split) {
+        if (!item && (!options.split || (reuseSibling && !pendingSplit))) {
           if (reuseRequest && options.pending && options.activateItem !== false) {
             const destinationPane = reuseRequest.pane;
             const candidate = destinationPane.getPendingItem();
@@ -2801,6 +2897,7 @@ module.exports = class Workspace extends Model {
             const defaultLocation = defaultLocationForItem(candidate);
             if (
               candidate &&
+              (!scopedDestination || pane === destinationPane) &&
               (!preferredLocation || preferredLocation === location) &&
               (options.pane || preferredLocation || defaultLocation === location) &&
               allowedLocationsForItem(candidate).includes(location) &&
@@ -2834,12 +2931,13 @@ module.exports = class Workspace extends Model {
         const existingPane = this.paneForItem(item);
         if (existingPane) {
           pane = existingPane;
-        } else if (options.pane) {
+          pendingSplit = undefined;
+        } else if (options.pane && !(findPathDestination && scopedDestination)) {
           pane = options.pane;
           if (splitRelativeToPane) {
             pendingSplit = { pane, direction: options.split };
           }
-        } else {
+        } else if (!options.pane) {
           let location = preferredLocation;
           const defaultLocation = defaultLocationForItem(item);
           if (!location) location = defaultLocation;
@@ -2899,9 +2997,23 @@ module.exports = class Workspace extends Model {
         }
       }
 
-      if (options.split) this.#itemOpenRequests.bindPane(openRequest, pane);
+      const isDestinationCurrent = () => {
+        if (
+          !isInOpeningWindow(pane) ||
+          (openingWindow && this.#paneItemRegistry.hasItem(item) && !pane.hasItem(item))
+        )
+          abortOpening();
+        return this.#itemOpenRequests.isCurrent(openRequest);
+      };
+      if (!isDestinationCurrent()) {
+        discardUnpresentedItem();
+        return;
+      }
+
+      if (preservePendingInBackground || (options.split && (!reuseSibling || pendingSplit)))
+        this.#itemOpenRequests.bindPane(openRequest, pane);
       else this.#itemOpenRequests.activate(openRequest, pane);
-      if (!this.#itemOpenRequests.isCurrent(openRequest)) {
+      if (!isDestinationCurrent()) {
         discardUnpresentedItem();
         return;
       }
@@ -2909,6 +3021,10 @@ module.exports = class Workspace extends Model {
       // Presentation can clear or replace pending state. Stop observing before
       // our own successful open changes it, so only external changes cancel us.
       this.#itemOpenRequests.stopTracking(openRequest);
+      if (!isDestinationCurrent()) {
+        discardUnpresentedItem();
+        return;
+      }
 
       // A split is a presentation detail, so materialize it only after the
       // opener has produced an item and every refusal path has passed. Passing
@@ -2920,37 +3036,39 @@ module.exports = class Workspace extends Model {
           items: [item],
           activate: options.activatePane !== false,
         });
-        if (!this.#itemOpenRequests.isCurrent(openRequest)) {
+        if (!isDestinationCurrent()) {
           discardUnpresentedItem();
           return;
         }
         this.#itemOpenRequests.bindPane(openRequest, pane);
-        if (!this.#itemOpenRequests.isCurrent(openRequest)) {
+        if (!isDestinationCurrent()) {
           discardUnpresentedItem();
           return;
         }
         if (options.pending) pane.setPendingItem(item);
       }
 
-      if (!options.pending && pane.getPendingItem() === item) {
+      if (!options.pending && !preservePending && pane.getPendingItem() === item) {
         pane.clearPendingItem();
       }
-      if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+      if (!isDestinationCurrent()) return;
 
       this.itemOpened(item);
-      if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+      if (!isDestinationCurrent()) return;
 
-      if (options.activateItem === false) {
-        pane.addItem(item, { pending: options.pending, transferred: options.transferred });
-      } else {
-        pane.activateItem(item, { pending: options.pending, transferred: options.transferred });
-      }
-      if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+      const paneOptions = {
+        pending: options.pending,
+        transferred: options.transferred,
+        ...(preservePending && { preservePending }),
+      };
+      if (options.activateItem === false) pane.addItem(item, paneOptions);
+      else pane.activateItem(item, paneOptions);
+      if (!isDestinationCurrent()) return;
 
       if (options.activatePane !== false) {
         pane.activate();
       }
-      if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+      if (!isDestinationCurrent()) return;
 
       const hasInitialLine =
         typeof options.initialLine === "number" &&
@@ -2967,22 +3085,22 @@ module.exports = class Workspace extends Model {
         if (typeof item.setCursorBufferPosition === "function") {
           item.setCursorBufferPosition([initialLine, initialColumn], { autoscroll: false });
         }
-        if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+        if (!isDestinationCurrent()) return;
         if (typeof item.unfoldBufferRow === "function") {
           item.unfoldBufferRow(initialLine);
         }
-        if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+        if (!isDestinationCurrent()) return;
         if (typeof item.scrollToBufferPosition === "function") {
           item.scrollToBufferPosition([initialLine, initialColumn], {
             mode: "zone",
           });
         }
-        if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+        if (!isDestinationCurrent()) return;
       }
 
       const index = pane.getActiveItemIndex();
       this.emitter.emit("did-open", { uri, pane, item, index });
-      if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+      if (!isDestinationCurrent()) return;
 
       // After emitting the open event, notify package-owned lazy features.
       let hookItem;
@@ -3005,11 +3123,11 @@ module.exports = class Workspace extends Model {
         }
       }
 
-      if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+      if (!isDestinationCurrent()) return;
       if (hookName?.length > 1 && hookItem?.length > 1) {
         this.packageManager.hooks.trigger(`${hookItem}:${hookName}`);
       }
-      opened = true;
+      opened = isDestinationCurrent();
     };
     let cleanupFailure;
     try {
@@ -3972,8 +4090,50 @@ module.exports = class Workspace extends Model {
     return this.#openerRegistry.itemForPathOpener(pane, uri, opener, options);
   }
 
-  #findPathOpenerDestination(uri, opener, options, openingPaneFor) {
+  #findPathOpenerDestination(
+    uri,
+    opener,
+    options,
+    openingPaneFor,
+    { openingWindow, reuseSibling, providedItem },
+  ) {
     const { pane: requestedPane, searchAllPanes } = options;
+    if (openingWindow || reuseSibling) {
+      const split = DOCK_SPLIT_METHODS.get(options.split);
+      const findItem = (pane) => {
+        if (
+          pane.isDestroyed() ||
+          (openingWindow && pane.getContainer()?.getWindow() !== openingWindow)
+        )
+          return;
+        if (providedItem) return pane.hasItem(providedItem) ? providedItem : undefined;
+        return uri ? this.itemForPathOpener(pane, uri, opener, options) : undefined;
+      };
+      const searchWindow = openingWindow && (!split || reuseSibling);
+      if (searchWindow) {
+        const item = findItem(requestedPane);
+        if (item) return { pane: requestedPane, item };
+        const containers = [openingWindow.getEditorContainer()];
+        if (openingWindow.isMain())
+          containers.push(
+            this.paneContainers.left,
+            this.paneContainers.right,
+            this.paneContainers.bottom,
+          );
+        for (const container of containers) {
+          for (const pane of container.getPanes()) {
+            if (pane === requestedPane) continue;
+            const item = findItem(pane);
+            if (item) return { pane, item };
+          }
+        }
+      }
+
+      const pane = reuseSibling ? requestedPane[split[0]]() : requestedPane;
+      if (split && pane === requestedPane)
+        return { pane, pendingSplit: { pane, direction: options.split } };
+      return { pane, item: searchWindow ? undefined : findItem(pane) };
+    }
     if (requestedPane && !searchAllPanes) {
       return {
         pane: requestedPane,
