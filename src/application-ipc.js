@@ -161,7 +161,8 @@ const handlePackageCatalogCache = (event, request) => {
     const root = path.join(app.getPath("userData"), "Cache");
     const filename = "package-catalog-v2.json";
     cache = new PackageCatalogCache({
-      cachePath: path.join(root, "package-catalog", filename),
+      cachePath: path.join(root, "package-catalog", "index-v2.json"),
+      previousCachePath: path.join(root, "package-catalog", filename),
       legacyCachePath: path.join(root, "settings-view", filename),
     });
     packageCatalogCaches.set(application, cache);

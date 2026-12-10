@@ -1,11 +1,14 @@
-const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const {
+  DOCUMENT_SECTIONS,
+  DocumentCache,
+  discardUnreferencedFiles,
+  readJson,
+  writeIndex,
+} = require("./package-catalog-cache-storage");
 
 const SCHEMA_VERSION = 2;
 const MAX_PACKAGES = 2000;
-const DOCUMENT_CACHE_ENTRIES = 50;
-const DOCUMENT_SECTIONS = new Set(["readmes", "licenses"]);
 const ENTRY_SECTIONS = new Set([...DOCUMENT_SECTIONS, "manifests", "packages"]);
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -15,7 +18,6 @@ function emptyCache() {
     lastFetch: null,
     catalogSources: [],
     manifests: {},
-    readmes: {},
     packages: {},
   };
 }
@@ -68,40 +70,28 @@ function catalogPackages(value) {
   );
 }
 
-async function readFile(filePath) {
-  let serialized;
-  try {
-    serialized = await fs.promises.readFile(filePath, "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-  try {
-    const cache = JSON.parse(serialized);
-    if (isRecord(cache) && cache.schemaVersion === SCHEMA_VERSION) {
-      cache.catalogSources = catalogSources(cache.catalogSources);
-      cache.packages = catalogPackages(cache.packages);
-      return cache;
-    }
-  } catch {
-    // A malformed cache can be replaced by the next successful fetch.
-  }
-  return null;
+async function readCache(filePath) {
+  const cache = await readJson(filePath);
+  if (cache === undefined) return undefined;
+  return isRecord(cache) && cache.schemaVersion === SCHEMA_VERSION ? cache : null;
 }
 
 module.exports = class PackageCatalogCache {
   #cache;
-  #queue = Promise.resolve();
+  #documents;
+  #queues = { catalog: Promise.resolve(), documents: Promise.resolve() };
   #owners = new Map();
   #ownerEpochs = new WeakMap();
   #started = 0;
   #published = 0;
   #catalogRevision = 0;
 
-  constructor({ cachePath, legacyCachePath, now = Date.now }) {
+  constructor({ cachePath, previousCachePath, legacyCachePath, now = Date.now }) {
     this.cachePath = cachePath;
+    this.previousCachePath = previousCachePath;
     this.legacyCachePath = legacyCachePath;
     this.now = now;
+    this.#documents = new DocumentCache(path.join(path.dirname(cachePath), "documents"), now);
   }
 
   dispatch(owner, request, isLive = () => true) {
@@ -111,7 +101,7 @@ module.exports = class PackageCatalogCache {
     const { type, id } = request;
     switch (type) {
       case "read":
-        return this.#run(() => (canUse() ? this.#read(request) : null));
+        return this.#read(request, canUse);
       case "begin":
         return canUse() && this.#begin(owner, id, request.sources, canUse);
       case "cancel": {
@@ -142,55 +132,84 @@ module.exports = class PackageCatalogCache {
     this.#owners.delete(owner);
   }
 
-  #run(work) {
-    const result = this.#queue.then(work);
-    this.#queue = result.catch(() => {});
+  #run(queue, work) {
+    const result = this.#queues[queue].then(work);
+    this.#queues[queue] = result.then(
+      () => {},
+      () => {},
+    );
     return result;
   }
 
-  async #load() {
+  async #loadCatalog() {
     if (this.#cache !== undefined) return this.#cache;
-    let cache = await readFile(this.cachePath);
-    if (cache === undefined && this.legacyCachePath) {
-      // The legacy file is optional. Its read or import can fail while the
-      // current cache path is writable, so try it only on first access.
-      cache = await readFile(this.legacyCachePath).catch(() => null);
-      if (cache) await this.#persist(cache).catch(() => {});
+    const stored = await readCache(this.cachePath);
+    const cache = catalogView(stored === undefined ? await this.#readLegacy() : stored);
+    if (cache) {
+      cache.catalogSources = catalogSources(cache.catalogSources);
+      cache.packages = catalogPackages(cache.packages);
+      if (stored === undefined) await this.#persist(cache).catch(() => {});
     }
-    return (this.#cache = cache ?? null);
+    await discardUnreferencedFiles(this.cachePath);
+    return (this.#cache = cache);
   }
 
-  async #read({ catalogOnly, section, key, withRevision }) {
-    const cache = await this.#load();
+  async #readLegacy() {
+    for (const filePath of [this.previousCachePath, this.legacyCachePath]) {
+      if (!filePath) continue;
+      const cache = await readCache(filePath).catch(() => null);
+      if (cache) return cache;
+    }
+    return null;
+  }
+
+  async #read({ catalogOnly, section, key, withRevision }, canUse) {
     if (section !== undefined) {
       if (!ENTRY_SECTIONS.has(section))
         throw new TypeError("Invalid package catalog cache section");
       assertKey(key);
-      const entries = cache?.[section];
-      const entry = entries && Object.hasOwn(entries, key) ? entries[key] : null;
-      if (withRevision && section === "packages") return { entry, revision: this.#catalogRevision };
-      return entry;
+      if (DOCUMENT_SECTIONS.has(section)) {
+        return this.#withDocuments(canUse, (snapshot) =>
+          this.#documents.read(snapshot, section, key),
+        );
+      }
+      return this.#run("catalog", async () => {
+        if (!canUse()) return null;
+        const cache = await this.#loadCatalog();
+        const entries = cache?.[section];
+        const entry = entries && Object.hasOwn(entries, key) ? entries[key] : null;
+        if (withRevision && section === "packages")
+          return { entry, revision: this.#catalogRevision };
+        return entry;
+      });
     }
-    return catalogOnly ? catalogView(cache) : cache;
+    const catalog = this.#run("catalog", () => (canUse() ? this.#loadCatalog() : null));
+    if (catalogOnly) return catalog;
+
+    // Queue both snapshots at the request's position. Neither store waits
+    // for the other to load or write its files.
+    const documents = this.#withDocuments(canUse, (snapshot) =>
+      this.#documents.hasSnapshot ? this.#documents.readAll(snapshot) : null,
+    );
+    const [cache, details] = await Promise.all([catalog, documents]);
+    if (!canUse()) return null;
+    return cache || details
+      ? { ...(cache ?? emptyCache()), ...(details ?? { readmes: {} }) }
+      : null;
+  }
+
+  #withDocuments(canUse, work) {
+    return this.#run("documents", async () => {
+      if (!canUse()) return null;
+      const snapshot = await this.#documents.load(() => this.#readLegacy());
+      return canUse() ? work(snapshot) : null;
+    });
   }
 
   async #persist(cache, canPublish = () => true) {
-    await fs.promises.mkdir(path.dirname(this.cachePath), { recursive: true });
-    if (!canPublish()) return false;
-    const temporary = `${this.cachePath}.${randomUUID()}.next`;
-    let published = false;
-    try {
-      await fs.promises.writeFile(temporary, JSON.stringify(cache), { flag: "wx" });
-      if (!canPublish()) return false;
-      // Check the lease and publish in the same main-process turn. Starting an
-      // asynchronous rename would leave a window for cancellation to win here.
-      fs.renameSync(temporary, this.cachePath);
-      published = true;
-      this.#cache = cache;
-      return true;
-    } finally {
-      if (!published) await fs.promises.unlink(temporary).catch(() => {});
-    }
+    if (!(await writeIndex(this.cachePath, cache, canPublish))) return false;
+    this.#cache = cache;
+    return true;
   }
 
   #begin(owner, id, sources, isLive) {
@@ -229,7 +248,7 @@ module.exports = class PackageCatalogCache {
 
   #commit(owner, { id, cancelled, packages, catalogErrors = [], manifests = {}, lastFetch }) {
     const lease = this.#lease(owner, id);
-    return this.#run(async () => {
+    return this.#run("catalog", async () => {
       const isOwned = () => lease && this.#lease(owner, id) === lease && lease.isLive();
       const isSuperseded = () => Boolean(lease && lease.ordinal < this.#published);
       const reject = () => ({
@@ -240,7 +259,7 @@ module.exports = class PackageCatalogCache {
       let keepLease = false;
       try {
         if (!isOwned() || isSuperseded()) return reject();
-        const current = await this.#load();
+        const current = await this.#loadCatalog();
         if (!isOwned() || isSuperseded()) return reject();
         if (typeof cancelled !== "boolean")
           throw new TypeError("Expected catalog cancellation status");
@@ -306,17 +325,13 @@ module.exports = class PackageCatalogCache {
   }
 
   #mutate(canUse, update) {
-    return this.#run(async () => {
+    return this.#run("catalog", async () => {
       if (!canUse()) return null;
-      const current = (await this.#load()) ?? emptyCache();
+      const current = (await this.#loadCatalog()) ?? emptyCache();
       if (!canUse()) return null;
       const change = update(current);
       if (!change) return null;
-      if (change.inMemory) {
-        this.#cache = change.cache;
-      } else if (!(await this.#persist(change.cache, canUse))) {
-        return null;
-      }
+      if (!(await this.#persist(change.cache, canUse))) return null;
       if (change.packagesChanged) this.#catalogRevision++;
       return change.value;
     });
@@ -329,18 +344,9 @@ module.exports = class PackageCatalogCache {
     if (!touch && (!isRecord(entry) || typeof entry.body !== "string")) {
       throw new TypeError("Invalid package catalog document entry");
     }
-    return this.#mutate(canUse, (current) => {
-      const entries = { ...current[section] };
-      const value = touch ? Object.hasOwn(entries, key) && entries[key] : entry;
-      if (!value) return null;
-      const updated = { ...value, accessedAt: this.now() };
-      entries[key] = updated;
-      const keys = Object.keys(entries).sort(
-        (a, b) => entries[b]?.accessedAt - entries[a]?.accessedAt,
-      );
-      for (const expired of keys.slice(DOCUMENT_CACHE_ENTRIES)) delete entries[expired];
-      return { cache: { ...current, [section]: entries }, value: updated, inMemory: touch };
-    });
+    return this.#withDocuments(canUse, (snapshot) =>
+      this.#documents.update(snapshot, section, key, entry, touch, canUse),
+    );
   }
 
   #updateManifest({ key, value }, canUse) {
