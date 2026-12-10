@@ -76,6 +76,7 @@ const platformMenu = require("../package.json").lumineMetadata?.menu?.menu;
  */
 module.exports = class MenuManager {
   #nativeMenu;
+  #packageMenusNeedSort = false;
 
   constructor({
     resourcePath,
@@ -339,6 +340,7 @@ module.exports = class MenuManager {
 
   clear() {
     this.template = [];
+    this.#packageMenusNeedSort = false;
     return this.update();
   }
 
@@ -412,10 +414,12 @@ module.exports = class MenuManager {
   // Merges an item in a submenu aware way such that new items are always
   // appended to the bottom of existing menus where possible.
   merge(menu, item) {
+    this.#packageMenusNeedSort = true;
     MenuHelpers.merge(menu, item);
   }
 
   unmerge(menu, item) {
+    this.#packageMenusNeedSort = true;
     MenuHelpers.unmerge(menu, item, this.structuralIds);
   }
 
@@ -433,12 +437,16 @@ module.exports = class MenuManager {
   }
 
   sortPackagesMenu() {
+    if (this.#sortPackagesMenu()) return this.update();
+  }
+
+  #sortPackagesMenu() {
     const packagesMenu = _.find(
       this.template,
       ({ id }) => MenuHelpers.normalizeLabel(id) === "Packages",
     );
     if (!(packagesMenu && packagesMenu.submenu != null)) {
-      return;
+      return false;
     }
     // The platform file declares its own items and ends them with a separator;
     // everything past that separator is a package's contribution and is the
@@ -456,11 +464,15 @@ module.exports = class MenuManager {
         ),
       );
     packagesMenu.submenu.splice(start, sorted.length, ...sorted);
-    return this.update();
+    return true;
   }
 
   sortPackageMenus() {
-    this.sortPackagesMenu();
+    // Grammars and command-only packages activate too. Only changes to the
+    // menu registry can leave these shared lists out of order.
+    if (!this.#packageMenusNeedSort) return;
+    this.#packageMenusNeedSort = false;
+    this.#sortPackagesMenu();
     const viewMenu = this.template.find(({ id }) => id === "View");
     for (const id of ["Toggle View", "Open or Focus View", "Editor"]) {
       const section = viewMenu?.submenu?.find((item) => item.id === id);

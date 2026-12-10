@@ -304,6 +304,8 @@ describe("MenuManager::sortPackagesMenu", function () {
     ];
   });
 
+  afterEach(() => menu.destroy());
+
   const labels = () => menu.template[0].submenu.map((item) => item.label || item.type);
 
   it("sorts only the items after the platform file's separator", function () {
@@ -330,6 +332,51 @@ describe("MenuManager::sortPackagesMenu", function () {
     menu.add([{ label: "Packages", submenu: [{ label: "Alpha", command: "a" }] }]);
     lumine.packages.emitter.emit("did-activate-package", {});
     expect(labels()).toEqual(["Open Package Manager", "separator", "Alpha", "Zulu"]);
+  });
+
+  it("publishes both sorted lists once and skips activations without menu changes", () => {
+    const contribution = menu.add([
+      {
+        label: "Packages",
+        submenu: [
+          { label: "Zulu", command: "fixture:z" },
+          { label: "Alpha", command: "fixture:a" },
+        ],
+      },
+      {
+        label: "View",
+        submenu: [
+          {
+            label: "Toggle View",
+            submenu: [
+              { label: "Zulu", command: "fixture:z" },
+              { label: "Alpha", command: "fixture:a" },
+            ],
+          },
+        ],
+      },
+    ]);
+    const changed = jasmine.createSpy("changed");
+    menu.onDidChange(changed);
+    const activate = () => lumine.packages.emitter.emit("did-activate-package", {});
+
+    activate();
+    expect(changed).toHaveBeenCalledOnceWith(menu.getTemplate());
+    const [packages, view] = changed.calls.mostRecent().args[0];
+    expect(packages.submenu.map(({ label }) => label)).toEqual([
+      "Open Package Manager",
+      undefined,
+      "Alpha",
+      "Zulu",
+    ]);
+    expect(view.submenu[0].submenu.map(({ label }) => label)).toEqual(["Alpha", "Zulu"]);
+
+    activate();
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    contribution.dispose();
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(changed.calls.mostRecent().args[0])).not.toContain("fixture:");
   });
 
   it("sorts shared View lists while preserving the action order inside packages", function () {
