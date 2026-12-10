@@ -113,6 +113,7 @@ function cloneMenuItem(item) {
     item,
     "type",
     "label",
+    "mnemonic",
     "id",
     "enabled",
     "checked",

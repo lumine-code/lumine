@@ -170,7 +170,7 @@ module.exports = class MenuManager {
       }
     };
     restoreCoreLayout(template);
-    return menuLayout(template);
+    return menuLayout(template, { platform: this.platform });
   }
 
   ensureContextViewManager(document = globalThis.document) {
@@ -295,6 +295,7 @@ module.exports = class MenuManager {
    *
    * @param {Array<Object>} items - An `Array` of menu item `Objects` containing the keys:
    * @param {String} items.label - The `String` menu label.
+   * @param {String} items.mnemonic - Optional ASCII letter in the base label. Windows and Linux mark its first occurrence, ignoring case. The base label still identifies the item.
    * @param {String} items.type - Use `checkbox` for an independent option, `radio` for an exclusive option, or `separator` for a divider. Ordinary actions need no choice type.
    * @param {Boolean|String|Function} items.checked - Explicit persistent state, or a synchronous `({target, detail})` callback. A checkbox may use `mixed`; otherwise return a Boolean. Omit to inherit the command's scoped state.
    * @param {Array} items.submenu - An optional `Array` of sub menu items.

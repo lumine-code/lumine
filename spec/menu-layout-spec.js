@@ -70,6 +70,19 @@ describe("named menu groups", () => {
     expect(JSON.stringify(input)).toBe(before);
   });
 
+  it("keeps labels without a usable mnemonic and preserves existing markers", () => {
+    const items = [
+      { label: "Find All", mnemonic: "X" },
+      { label: "Find Next", mnemonic: "Next" },
+      { label: "Find &Previous", mnemonic: "F" },
+    ];
+    expect(menuLayout(items, { platform: "win32" })).toEqual([
+      { label: "Find All" },
+      { label: "Find Next" },
+      { label: "Find &Previous" },
+    ]);
+  });
+
   it("keeps recent projects and package action sequences in authored order", () => {
     const recent = [
       { label: "Zulu", command: "reopen", commandDetail: { path: "z" } },

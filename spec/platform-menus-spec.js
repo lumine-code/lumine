@@ -39,7 +39,7 @@ const ALLOWED_NODE_DIVERGENCES = [
 // Menu commands this repository does not register itself. Everything else must
 // resolve, which is what keeps a menu item from outliving its command — the way
 // `application:install-update` did after its main-process handler went away.
-const EXTERNALLY_PROVIDED = [/^settings-view:/, /^search-panel:/, /^launcher:/];
+const EXTERNALLY_PROVIDED = [/^settings-view:/, /^launcher:/];
 
 // Not every core command is registered in the renderer a spec runs in: the
 // `window:*` family lives in WindowEventHandler, `application:*` is handled in
@@ -97,6 +97,31 @@ describe("platform menus", function () {
 
   beforeEach(function () {
     for (const platform of PLATFORMS) menus[platform] = readMenu(platform);
+  });
+
+  it("reserves the Selection occurrence group for package contributions", function () {
+    for (const platform of PLATFORMS) {
+      const selection = menus[platform].menu.find((item) => strip(item.label) === "Selection");
+      const occurrencesIndex = selection.groupOrder.indexOf("occurrences");
+      expect(occurrencesIndex).toBeGreaterThan(0);
+      expect(selection.groupOrder.slice(occurrencesIndex - 1, occurrencesIndex + 2)).toEqual([
+        "cursors",
+        "occurrences",
+        "units",
+      ]);
+      expect(selection.submenu.some((item) => item.command?.startsWith("search-panel:"))).toBe(
+        false,
+      );
+    }
+  });
+
+  it("declares the Search groups for package contributions on every platform", function () {
+    for (const platform of PLATFORMS) {
+      const search = menus[platform].menu.find((item) => strip(item.label) === "Search");
+      expect(search.label).toBe(platform === "darwin" ? "Search" : "Sea&rch");
+      expect(search.groupOrder).toEqual(["buffer", "project", "results", "extensions", "history"]);
+      expect(search.submenu).toEqual([]);
+    }
   });
 
   it("declares the shared View sections in the same position on every platform", function () {

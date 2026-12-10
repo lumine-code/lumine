@@ -588,30 +588,6 @@
           "order": 20
         },
         {
-          "label": "Add Next Occurrence",
-          "command": "search-panel:select-next",
-          "group": "occurrences",
-          "order": 10
-        },
-        {
-          "label": "Select All Occurrences",
-          "command": "search-panel:select-all",
-          "group": "occurrences",
-          "order": 20
-        },
-        {
-          "label": "Undo Last Occurrence",
-          "command": "search-panel:select-undo",
-          "group": "occurrences",
-          "order": 30
-        },
-        {
-          "label": "Skip Occurrence",
-          "command": "search-panel:select-skip",
-          "group": "occurrences",
-          "order": 40
-        },
-        {
           "label": "Extend Selection",
           "submenu": [
             {
@@ -852,71 +828,7 @@
     },
     {
       "label": "Sea&rch",
-      "submenu": [
-        {
-          "label": "&Find in Buffer",
-          "command": "search-panel:show",
-          "group": "buffer",
-          "order": 10
-        },
-        {
-          "label": "&Replace in Buffer",
-          "command": "search-panel:show-replace",
-          "group": "buffer",
-          "order": 20
-        },
-        {
-          "type": "separator"
-        },
-        {
-          "label": "Find in &Project",
-          "command": "search-panel:project-show",
-          "group": "project",
-          "order": 10
-        },
-        {
-          "type": "separator"
-        },
-        {
-          "label": "Find A&ll",
-          "command": "search-panel:find-all",
-          "group": "results",
-          "order": 10
-        },
-        {
-          "label": "Find Ne&xt",
-          "command": "search-panel:find-next",
-          "group": "results",
-          "order": 20
-        },
-        {
-          "label": "Find Pre&vious",
-          "command": "search-panel:find-previous",
-          "group": "results",
-          "order": 30
-        },
-        {
-          "label": "R&eplace Next",
-          "command": "search-panel:replace-next",
-          "group": "results",
-          "order": 40
-        },
-        {
-          "label": "Repla&ce All",
-          "command": "search-panel:replace-all",
-          "group": "results",
-          "order": 50
-        },
-        {
-          "type": "separator"
-        },
-        {
-          "label": "Clear &History",
-          "command": "search-panel:clear-history",
-          "group": "history",
-          "order": 100
-        }
-      ],
+      "submenu": [],
       "groupOrder": ["buffer", "project", "results", "extensions", "history"]
     },
     {

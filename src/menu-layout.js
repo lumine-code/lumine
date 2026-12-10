@@ -1,14 +1,38 @@
+function labelWithMnemonic(label, mnemonic) {
+  if (
+    typeof label !== "string" ||
+    label.includes("&") ||
+    typeof mnemonic !== "string" ||
+    !/^[a-z]$/i.test(mnemonic)
+  ) {
+    return label;
+  }
+  return label.replace(new RegExp(mnemonic, "i"), (letter) => `&${letter}`);
+}
+
 // The registry retains each contribution as authored. Separators belong to
 // this presentation pass, so a disappearing package cannot leave an empty
 // group or a separator behind in the next menu snapshot.
-function menuLayout(items, { groupOrder, sortBy, sortItems, preserveUngrouped = false } = {}) {
+function menuLayout(
+  items,
+  { groupOrder, sortBy, sortItems, preserveUngrouped = false, platform } = {},
+) {
   let rendered = items
     .filter((item) => item.visible !== false)
     .map((item) => {
       const copy = { ...item };
       if (Array.isArray(item.submenu)) {
-        copy.submenu = menuLayout(item.submenu, { ...item, sortItems, preserveUngrouped });
+        copy.submenu = menuLayout(item.submenu, {
+          ...item,
+          sortItems,
+          preserveUngrouped,
+          platform,
+        });
       }
+      if (item.mnemonic != null && (platform === "win32" || platform === "linux")) {
+        copy.label = labelWithMnemonic(item.label, item.mnemonic);
+      }
+      delete copy.mnemonic;
       delete copy.groupOrder;
       delete copy.sortBy;
       delete copy.group;
@@ -20,9 +44,9 @@ function menuLayout(items, { groupOrder, sortBy, sortItems, preserveUngrouped = 
     const leftOrder = Number.isFinite(left.source.order) ? left.source.order : Infinity;
     const rightOrder = Number.isFinite(right.source.order) ? right.source.order : Infinity;
     if (leftOrder !== rightOrder) return leftOrder < rightOrder ? -1 : 1;
-    return (left.item.label || "")
+    return (left.source.label || "")
       .replace(/&/g, "")
-      .localeCompare((right.item.label || "").replace(/&/g, ""));
+      .localeCompare((right.source.label || "").replace(/&/g, ""));
   };
 
   if (Array.isArray(groupOrder) && groupOrder.length > 0) {

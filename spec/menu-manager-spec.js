@@ -104,6 +104,26 @@ describe("MenuManager", function () {
   });
 
   describe("::add(items)", function () {
+    it("renders a contributed mnemonic without changing the registered item identity", function () {
+      const item = { label: "Find All", mnemonic: "L", command: "fixture:find-all" };
+      const contribution = menu.add([{ label: "Actions", submenu: [item] }]);
+      for (const [platform, expectedLabel] of [
+        ["win32", "Find A&ll"],
+        ["linux", "Find A&ll"],
+        ["darwin", "Find All"],
+      ]) {
+        menu.platform = platform;
+        const [row] = menu.getTemplate()[0].submenu;
+        expect(row).toEqual({ label: expectedLabel, id: "Find All", command: "fixture:find-all" });
+        const [nativeRow] = menu.prepareNativeTemplate(document.body)[0].submenu;
+        expect(nativeRow.label).toBe(expectedLabel);
+        expect(nativeRow.id).toBe("Find All");
+      }
+      expect(item).toEqual({ label: "Find All", mnemonic: "L", command: "fixture:find-all" });
+      contribution.dispose();
+      expect(menu.getTemplate()).toEqual([]);
+    });
+
     it("shares package configuration files under App on every platform", function () {
       for (const platform of ["win32", "linux", "darwin"]) {
         menu.clear();

@@ -25,6 +25,8 @@ A submenu without `groupOrder` or `sortBy` preserves its authored action sequenc
 
 Declare contributions under `menu` in `menus/main.json`, or pass the same array to `lumine.menu.add()`. Shared parent items merge by `id`, which defaults to their normalized label. Keep the core parent names and classify only the rows your package contributes. Core retains the layout and position of its own paths, including its Settings and preference-file entries; a package cannot replace that policy by redeclaring the parent.
 
+Set `mnemonic` to an ASCII letter from an application-menu item's base label to mark its first occurrence on Windows and Linux. For example, `"label": "Find Next", "mnemonic": "x"` renders as `Find Ne&xt` on those platforms and as `Find Next` on macOS. The base label still determines the default identity and sort order. Use either `mnemonic` or an explicit `&` marker in the label.
+
 This is the `fuzzy-files` menu: the headline action joins the `Go` group `files`, while the package keeps both commands under `Packages`.
 
 ```json
