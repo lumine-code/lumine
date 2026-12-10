@@ -2546,6 +2546,7 @@ module.exports = class Workspace extends Model {
    * @param {String|Object} [itemOrURI] - An item to open or a `String` containing a URI.
    * @param {Object} [options]
    * @param {String} [options.opener] - The registered path opener ID to use, 'text-editor' for files, or 'project-folder' for directories. An explicit choice bypasses automatic opener preferences and only reuses an item of that opener's type.
+   * @param {Boolean} [options.fallbackToTextEditor=true] - Be willing to open an unhandled URI or path as text. Set to `false` for internal URIs that require a registered opener. An explicit `text-editor` opener is still honored.
    * @param {String} [options.destination='current'] - The requested destination; a detached opening uses 'detached-window' and supplies its pane.
    * @param {String} [options.uriFragment] - The fragment of a local file URL, forwarded to the selected path opener after its path is normalized.
    * @param {AbortSignal} [options.signal] - Cancels an unfinished opening and disposes an unpresented opener-owned result.
@@ -3426,6 +3427,8 @@ module.exports = class Workspace extends Model {
     // An explicit or default file handler owns this attempt. A refusal or
     // cancellation must not silently open the same file through another type.
     if (!this.#openerRegistry.canOpenAsText(pathOpener)) return;
+    if (uri != null && options.fallbackToTextEditor === false && options.opener !== "text-editor")
+      return;
 
     // The fallback is a center text editor, so its destination no longer
     // depends on an opener's default location.

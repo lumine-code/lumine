@@ -1171,6 +1171,33 @@ describe("Workspace", () => {
       });
     });
 
+    it("skips implicit text fallback when requested and still opens handled URIs", async () => {
+      const uri = "lumine://workspace-opener-spec/settings";
+      const openTextFile = spyOn(workspace, "openTextFile").and.resolveTo();
+      expect(await workspace.open(uri, { fallbackToTextEditor: false })).toBeUndefined();
+      expect(openTextFile).not.toHaveBeenCalled();
+
+      await workspace.open(uri);
+      expect(openTextFile).toHaveBeenCalledTimes(1);
+
+      const filePath = path.join(__dirname, "fixtures", "explicit-text-editor.txt");
+      await workspace.open(filePath, { fallbackToTextEditor: false });
+      expect(openTextFile).toHaveBeenCalledTimes(1);
+      await workspace.open(filePath, { opener: "text-editor", fallbackToTextEditor: false });
+      expect(openTextFile).toHaveBeenCalledTimes(2);
+
+      const item = document.createElement("div");
+      item.getURI = () => uri;
+      const opener = workspace.addOpener((candidate) => (candidate === uri ? item : undefined));
+      try {
+        expect(await workspace.open(uri, { fallbackToTextEditor: false })).toBe(item);
+        expect(openTextFile).toHaveBeenCalledTimes(2);
+      } finally {
+        opener.dispose();
+        await workspace.paneForItem(item)?.destroyItem(item);
+      }
+    });
+
     if (process.platform === "darwin") {
       it("adds the file to the application's recent documents list", async () => {
         spyOn(lumine.applicationDelegate, "addRecentDocument");
