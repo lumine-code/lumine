@@ -2475,6 +2475,44 @@ describe("Workspace", () => {
     });
   });
 
+  describe("::getPaneItemForTarget()", () => {
+    it("resolves a registered control without changing the active command context", async () => {
+      jasmine.attachToDOM(workspace.getElement());
+      const representedItem = await workspace.open();
+      const activeItem = await workspace.open();
+      const pane = workspace.paneForItem(representedItem);
+      const control = document.createElement("div");
+      const descendant = document.createElement("span");
+      const frame = document.createElement("iframe");
+      control.append(descendant, frame);
+      pane.getElement().append(control);
+      const registration = workspace.addPaneItemTarget(control, representedItem);
+
+      try {
+        expect(workspace.getPaneItemForTarget(descendant)).toBe(representedItem);
+        const context = workspace.resolveCommandContext(descendant);
+        expect(context.pane).toBe(pane);
+        expect(context.item).toBe(activeItem);
+        expect(context.documentItem).toBe(activeItem);
+        expect(context.fileEditor).toBe(activeItem);
+
+        const frameTarget = frame.contentDocument.body;
+        expect(workspace.getPaneItemForTarget(frameTarget)).toBeUndefined();
+        const frameContext = workspace.resolveCommandContext(frameTarget);
+        expect(frameContext.window).toBe(context.window);
+        expect(frameContext.pane).toBe(pane);
+        expect(frameContext.documentItem).toBe(activeItem);
+
+        registration.dispose();
+        expect(workspace.getPaneItemForTarget(descendant)).toBeUndefined();
+        expect(workspace.paneForItem(representedItem)).toBe(pane);
+      } finally {
+        registration.dispose();
+        control.remove();
+      }
+    });
+  });
+
   describe("::getFocusedTextEditor()", () => {
     it("resolves DOM focus without materializing other registered editors", () => {
       const unrelated = workspace.buildTextEditor();

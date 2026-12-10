@@ -305,6 +305,7 @@ module.exports = class Workspace extends Model {
   #resettingItemOpens = 0;
   #layoutGeneration = 0;
   #paneItemRegistry = new ItemRegistry();
+  #paneItemTargets = new WeakMap();
   #windowLifecycleChanging = false;
   #windowCleanupDepth = 0;
   #pendingWindowOpens = new Set();
@@ -647,6 +648,45 @@ module.exports = class Workspace extends Model {
       }
     }
     return null;
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Associate a pane item's tab or other control with the item it represents.
+   * @param {Element} element - The root of the control.
+   * @param {Object} item - The pane item represented by the control.
+   * @returns {Disposable} Dispose when releasing the control.
+   * @category Command Context
+   */
+  addPaneItemTarget(element, item) {
+    const registration = { item };
+    this.#paneItemTargets.set(element, registration);
+    return new Disposable(() => {
+      if (this.#paneItemTargets.get(element) === registration) {
+        this.#paneItemTargets.delete(element);
+      }
+    });
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Find the nearest registered control in the target's document that represents an open pane item.
+   * @param {Node} target - The original DOM target.
+   * @returns {Object|undefined} The registered item if it belongs to a workspace pane.
+   * @category Command Context
+   */
+  getPaneItemForTarget(target) {
+    let element = target?.nodeType === 1 ? target : target?.parentElement;
+    for (; element; element = element.parentElement) {
+      const registration = this.#paneItemTargets.get(element);
+      if (registration && this.#paneItemRegistry.hasItem(registration.item)) {
+        return registration.item;
+      }
+    }
   }
 
   /**
