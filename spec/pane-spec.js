@@ -1867,6 +1867,21 @@ describe("Pane", () => {
     });
   });
 
+  describe("::saveItem", () => {
+    it("keeps the generic item save arguments when a caller marks the save as automatic", async () => {
+      const item = new Item("Custom item", "test:custom-item");
+      item.save = jasmine.createSpy("save");
+      const pane = lumine.workspace.getActivePane();
+      pane.addItem(item);
+      const nextAction = jasmine.createSpy("next action");
+
+      await pane.saveItem(item, nextAction, { autoSave: true });
+
+      expect(item.save).toHaveBeenCalledOnceWith();
+      expect(nextAction).toHaveBeenCalledOnceWith();
+    });
+  });
+
   describe("::saveItems", () => {
     let editor1, editor2, bufferSubscription, pane;
 

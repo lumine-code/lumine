@@ -121,6 +121,8 @@ Call `editor.setSaveConfirmation({ message, detail })` to flag a file whose orig
 
 The warning offers "Yes, remember", "Yes" and "No". "Yes, remember" allows saving this buffer for the rest of its session, including automatic saves; "Yes" approves only the current save, and "No" cancels it. Shared editor views use the same choice. Session approval is not serialized, so restoring the buffer asks again. `editor.canSaveAutomatically()` and `buffer.canSaveAutomatically()` let background writers skip flagged buffers until session approval without opening a notification.
 
+After those checks, a background writer can pass `{ autoSave: true }` to `editor.save()`, `buffer.save()` or their `saveAs(path, options)` methods. For a text editor in a pane, `pane.saveItem(editor, undefined, { autoSave: true })` preserves the pane's usual save handling. A successful save emits `onDidSave` with `path` and, when marked as automatic, `autoSave: true`. Coalesced saves report the flag from the request that created the pending save. The flag is event metadata. Existing checks and confirmation still apply.
+
 A package with asynchronous snapshot work implements `prepareToSerialize(options)`. Core awaits this hook before synchronous `serializeSessionState()` when saving the workspace, switching projects or capturing document recovery before package unload. Prepare pending edits, file writes and encodings there; `serializeSessionState()` returns JSON-compatible state immediately and propagates failures. If content changes after preparation, throw an error with `code: "STATE_SNAPSHOT_CHANGED"` to request a fresh capture. A failed durable capture keeps the closing window open.
 
 ## Implementing copy

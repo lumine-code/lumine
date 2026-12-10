@@ -157,15 +157,20 @@ describe("Save confirmation", () => {
     expect(independentBuffer.canSaveAutomatically()).toBeFalse();
 
     const added = jasmine.createSpy("added");
-    subscriptions.push(lumine.notifications.onDidAddNotification(added));
+    const saved = jasmine.createSpy("saved");
+    subscriptions.push(lumine.notifications.onDidAddNotification(added), editor.onDidSave(saved));
     copy.setSaveConfirmation({ ...confirmation });
     expect(editor.canSaveAutomatically()).toBeTrue();
     copy.setText("print('saved by the shared editor')\n");
-    await copy.save();
+    await copy.save({ autoSave: true });
     expect(fs.readFileSync(filePath, "utf8")).toBe("print('saved by the shared editor')\n");
     buffer.setText("print('saved directly by the buffer')\n");
     await buffer.save();
     expect(fs.readFileSync(filePath, "utf8")).toBe("print('saved directly by the buffer')\n");
+    expect(saved.calls.allArgs()).toEqual([
+      [{ path: filePath, autoSave: true }],
+      [{ path: filePath }],
+    ]);
     expect(added).not.toHaveBeenCalled();
 
     const detail = "The example warning has changed.";
@@ -304,7 +309,7 @@ describe("Save confirmation", () => {
 
     const first = startSave(() => editor.save());
     const notification = await first.notification;
-    const second = copy.save();
+    const second = copy.save({ autoSave: true });
     const third = buffer.save();
     second.catch(() => {});
     third.catch(() => {});
@@ -314,8 +319,31 @@ describe("Save confirmation", () => {
     expectOriginalFile();
     click(notification, "Yes");
     await Promise.all([first.operation, second, third]);
-    expect(saved).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveBeenCalledOnceWith({ path: filePath });
     expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
+  });
+
+  it("reports a shared save as manual when it joins an automatic save already writing", async () => {
+    const saving = startSave(() => editor.save());
+    click(await saving.notification, "Yes, remember");
+    await saving.operation;
+    expect(editor.canSaveAutomatically()).toBeTrue();
+    editor.setText("updated after confirmation");
+
+    const saved = jasmine.createSpy("saved");
+    const manualSaves = [];
+    subscriptions.push(
+      buffer.onDidSave(saved),
+      buffer.onWillSave(() => {
+        manualSaves.push(editor.save());
+      }),
+    );
+
+    await editor.save({ autoSave: true });
+    expect(manualSaves).toHaveSize(1);
+    await Promise.all(manualSaves);
+    expect(saved).toHaveBeenCalledOnceWith({ path: filePath });
+    expect(fs.readFileSync(filePath, "utf8")).toBe("updated after confirmation");
   });
 
   it("preserves protection after serializing and restoring the buffer and editor", async () => {
@@ -381,10 +409,12 @@ describe("Save confirmation", () => {
   it("saves a separate copy without confirmation and clears protection after success", async () => {
     const copyPath = path.join(directory, "my-example.py");
     const added = jasmine.createSpy("added");
-    subscriptions.push(lumine.notifications.onDidAddNotification(added));
-    await editor.saveAs(copyPath);
+    const saved = jasmine.createSpy("saved");
+    subscriptions.push(lumine.notifications.onDidAddNotification(added), buffer.onDidSave(saved));
+    await editor.saveAs(copyPath, { autoSave: true });
     expectOriginalFile();
     expect(fs.readFileSync(copyPath, "utf8")).toBe(changedText);
+    expect(saved).toHaveBeenCalledOnceWith({ path: copyPath, autoSave: true });
     expect(editor.getPath()).toBe(copyPath);
     expect(editor.getSaveConfirmation()).toBeNull();
     expect(editor.canSaveAutomatically()).toBeTrue();

@@ -1569,6 +1569,7 @@ module.exports = class TextEditor {
    * @param {Function} callback - to be called after the buffer is saved.
    * @param {Object} callback.event - with the following keys:
    * @param {String} callback.event.path - The path to which the buffer was saved.
+   * @param {Boolean} [callback.event.autoSave] - Present and `true` when the save was marked as automatic.
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidSave(callback) {
@@ -2245,11 +2246,14 @@ module.exports = class TextEditor {
    * Saves the editor's text buffer.
    *
    * See {@link TextBuffer#save} for more details.
+   *
+   * @param {Object} [options]
+   * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
    * @returns {Promise<TextBuffer>} Resolves to the saved text buffer, or rejects with SaveCancelledError when save confirmation is cancelled.
    */
-  save() {
+  save(options = {}) {
     const window = globalThis.lumine?.workspace?.paneForItem(this)?.getContainer()?.getWindow();
-    return this.buffer.save({ window });
+    return this.buffer.save({ window, autoSave: options?.autoSave });
   }
 
   /**
@@ -2261,11 +2265,13 @@ module.exports = class TextEditor {
    * See {@link TextBuffer#saveAs} for more details.
    *
    * @param {String} filePath - A `String` path.
+   * @param {Object} [options]
+   * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
    * @returns {Promise<TextBuffer>} Resolves to the saved text buffer, or rejects with SaveCancelledError when save confirmation is cancelled.
    */
-  saveAs(filePath) {
+  saveAs(filePath, options = {}) {
     const window = globalThis.lumine?.workspace?.paneForItem(this)?.getContainer()?.getWindow();
-    return this.buffer.saveAs(filePath, { window });
+    return this.buffer.saveAs(filePath, { window, autoSave: options?.autoSave });
   }
 
   /**

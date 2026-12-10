@@ -753,6 +753,7 @@ class TextBuffer {
    * @param {Function} callback - to be called after the buffer is saved.
    * @param {Object} callback.event - with the following keys:
    * @param {String} callback.event.path - The path to which the buffer was saved.
+   * @param {Boolean} [callback.event.autoSave] - Present and `true` when the save was marked as automatic.
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidSave(callback) {
@@ -3782,6 +3783,7 @@ class TextBuffer {
    *
    * @param {Object} [options]
    * @param {EditorWindow} [options.window] - Window that owns a save-confirmation notification; defaults to the focused window.
+   * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
    * @returns {Promise<TextBuffer>} Resolves to the saved buffer, or rejects with SaveCancelledError when confirmation is cancelled.
    */
   save(options = {}) {
@@ -3797,6 +3799,7 @@ class TextBuffer {
    * @param {String} filePath - The path to save at.
    * @param {Object} [options]
    * @param {EditorWindow} [options.window] - Window that owns a save-confirmation notification; defaults to the focused window.
+   * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
    * @returns {Promise<TextBuffer>} Resolves to the saved buffer, or rejects with SaveCancelledError when confirmation is cancelled. A successful save to another path clears the confirmation policy.
    */
   saveAs(filePath, options = {}) {
@@ -3933,16 +3936,19 @@ class TextBuffer {
       return Promise.reject(error);
     }
     const confirmation = this.saveConfirmation;
+    const autoSave = options?.autoSave === true;
     if (!confirmation || !sameSavePath(confirmation.path, filePath)) {
-      return this.performSave(file);
+      return this.performSave(file, { autoSave });
     }
     const pending = this.pendingConfirmedSave;
     if (pending && sameSavePath(pending.path, filePath) && !pending.cancelled) {
+      pending.autoSave &&= autoSave;
       return pending.promise;
     }
     const operation = {
       path: filePath,
       confirmation,
+      autoSave,
       fileOperationGeneration: this.fileOperationGeneration,
       started: false,
       cancelled: false,
@@ -3962,7 +3968,7 @@ class TextBuffer {
       .then((decision) => {
         this.assertConfirmedSaveCurrent(operation);
         if (decision === "always") this.saveConfirmationDecision = "always";
-        return this.performSave(file, operation);
+        return this.performSave(file, { operation });
       })
       .finally(() => {
         if (this.pendingConfirmedSave === operation) this.pendingConfirmedSave = null;
@@ -3984,7 +3990,7 @@ class TextBuffer {
   }
 
   /** @private */
-  async performSave(file, operation) {
+  async performSave(file, { autoSave, operation }) {
     if (this.destroyed) throw new Error("Can't save destroyed buffer");
     if (!file) throw new Error("Can't save a buffer with no file");
 
@@ -4067,7 +4073,9 @@ class TextBuffer {
       if (this.pendingFileReconcile) queueMicrotask(() => void this.reconcileWatchedFile?.());
     }
 
-    this.emitter.emit("did-save", { path: filePath });
+    const event = { path: filePath };
+    if (operation?.autoSave ?? autoSave) event.autoSave = true;
+    this.emitter.emit("did-save", event);
     return this;
   }
 

@@ -1455,10 +1455,12 @@ module.exports = class Pane {
    *
    * @param {*} item - The item to save.
    * @param {Function} [nextAction] - which will be called with no argument after the item is successfully saved, or with the error if it failed. The callback return value is used only when saving through saveItemAs.
+   * @param {Object} [options]
+   * @param {Boolean} [options.autoSave] - Mark the completed save of a text editor with an existing URI as automatic.
    * @returns {Promise<*>|undefined} Settles after the save attempt; an unsaveable item can return undefined. Save-as results follow saveItemAs. Save cancellation may reject, while other write errors are reported to nextAction or notifications.
    * @category Saving Items
    */
-  saveItem(item, nextAction) {
+  saveItem(item, nextAction, options = {}) {
     if (!item) return Promise.resolve();
 
     if (getItemURI(item) != null) {
@@ -1467,13 +1469,15 @@ module.exports = class Pane {
           if (usesSavePreflight(item)) {
             return item.saveWithPreflight(() => this.promptOnSaveConflictedFile(item));
           }
+          const autoSave = item instanceof TextEditor && options?.autoSave === true;
+          const save = () => (autoSave ? item.save({ autoSave: true }) : item.save());
           if (
             item.getFileState?.() === "conflicted" &&
             lumine.config.get("core.promptOnSaveConflictedFile")
           ) {
-            return this.promptOnSaveConflictedFile(item).then(() => item.save());
+            return this.promptOnSaveConflictedFile(item).then(save);
           }
-          return item.save();
+          return save();
         });
       } else if (nextAction) {
         // Don't check if this item is in conflict; if it can't be saved,
