@@ -38,6 +38,7 @@ const { confirmSave, sameSavePath } = require("./save-confirmation");
 const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
 const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
 const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
+const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
 
 function textExtent(text) {
   if (text instanceof PieceTree) return Point.fromObject(text.positionAt(text.length));
@@ -1674,11 +1675,13 @@ class TextBuffer {
     }
     const source = this.getTextSnapshot();
     const changes = planned.filter(({ range, text }) => {
-      const previous = source.subtext(source.offsetAt(range.start), source.offsetAt(range.end));
-      return (
-        previous.length !== text.length ||
-        !previous.equals(text instanceof PieceTree ? text : new PieceTree(text))
-      );
+      const start = source.offsetAt(range.start);
+      const end = source.offsetAt(range.end);
+      if (end - start !== text.length) return true;
+      if (typeof text === "string" && text.length <= MAX_EDIT_COMPARISON_STRING_UNITS)
+        return source.slice(start, end) !== text;
+      const previous = source.subtext(start, end);
+      return !previous.equals(text instanceof PieceTree ? text : new PieceTree(text));
     });
     if (!changes.length) return false;
     return this.transact(() => {

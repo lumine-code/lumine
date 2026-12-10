@@ -1,4 +1,5 @@
 const TextBuffer = require("../src/text-buffer");
+const { PieceTree } = require("../src/text-model");
 
 describe("Independent edit batches", () => {
   const buffers = [];
@@ -286,6 +287,90 @@ describe("Independent edit batches", () => {
     buffer.undo();
     expect(buffer.buffer.isModified()).toBe(false);
     expect(buffer.getText()).toBe("row\n".repeat(1000));
+  });
+
+  it("compares short identities across piece and CRLF boundaries without creating subtrees", () => {
+    const text = "x".repeat(32767) + "🦉\r\nnext";
+    const buffer = new TextBuffer(text);
+    buffers.push(buffer);
+    const subtext = spyOn(PieceTree.prototype, "subtext").and.callThrough();
+    const applied = jasmine.createSpy("edits applied");
+    buffer.onDidApplyChanges(applied);
+    const revision = buffer.getTextRevision();
+
+    expect(
+      buffer.setTextInIndependentRanges(
+        [
+          {
+            range: [
+              [0, 32767],
+              [0, 32769],
+            ],
+            text: "🦉",
+          },
+          {
+            range: [
+              [0, 32769],
+              [1, 0],
+            ],
+            text: "\n",
+          },
+        ],
+        { normalizeLineEndings: true },
+      ),
+    ).toBe(false);
+    expect(subtext).not.toHaveBeenCalled();
+    expect(applied).not.toHaveBeenCalled();
+    expect(buffer.getTextRevision()).toBe(revision);
+    expect(buffer.getText()).toBe(text);
+  });
+
+  it("keeps the snapshot comparison for long text and publishes only actual edits", () => {
+    const longLine = "z".repeat(9000);
+    const text = `🦉\r\nwhole\r\n${longLine}\r\n`;
+    const buffer = new TextBuffer(text);
+    buffers.push(buffer);
+    const start = buffer.getTextSnapshot().lineStart(2);
+    const subtext = spyOn(PieceTree.prototype, "subtext").and.callThrough();
+    const applied = [];
+    buffer.onDidApplyChanges(({ changes }) => {
+      applied.push(changes.map(({ oldText, newText }) => [oldText, newText]));
+    });
+
+    expect(
+      buffer.setTextInIndependentRanges([
+        {
+          range: [
+            [0, 0],
+            [0, 2],
+          ],
+          text: "🦉",
+        },
+        {
+          range: [
+            [1, 0],
+            [1, 2],
+          ],
+          text: new PieceTree("💡"),
+        },
+        {
+          range: [
+            [2, 0],
+            [2, longLine.length],
+          ],
+          text: longLine,
+        },
+      ]),
+    ).toBe(true);
+
+    const edited = `🦉\r\n💡ole\r\n${longLine}\r\n`;
+    expect(subtext).toHaveBeenCalledWith(start, start + longLine.length);
+    expect(applied).toEqual([[["wh", "💡"]]]);
+    expect(buffer.getText()).toBe(edited);
+    buffer.undo();
+    expect(buffer.getText()).toBe(text);
+    buffer.redo();
+    expect(buffer.getText()).toBe(edited);
   });
 
   it("batches multiple disjoint changes per row without moving markers in untouched gaps", () => {
