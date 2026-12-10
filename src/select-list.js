@@ -1631,9 +1631,13 @@ class SelectList extends InputDialog {
   }
 
   cancelQueryWork(preserveProgress = false) {
-    this.queryWork?.controller.abort();
+    const work = this.queryWork;
+    work?.controller.abort();
     this.queryWork = null;
-    if (!preserveProgress) this.stopFilteringProgress();
+    if (!preserveProgress) {
+      if (work) this.matching.clearUnusedWorker(this.props.search?.prepareOnIdle);
+      this.stopFilteringProgress();
+    }
   }
 
   finishQueryWork(work) {

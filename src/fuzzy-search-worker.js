@@ -2,6 +2,8 @@
 // The local require shim contains only the installed JS matcher and its tables.
 const { Matcher } = require("./main");
 let matcher;
+let candidateBatches;
+let nextCandidateOffset;
 const requests = new Map();
 
 self.onmessage = async ({ data }) => {
@@ -17,11 +19,35 @@ self.onmessage = async ({ data }) => {
     let transfer = [];
     if (type === "init") {
       matcher = new Matcher([], [], { ignoreDiacritics: data.ignoreDiacritics });
+      candidateBatches = data.compareCandidateBatches ? new Map() : null;
+      nextCandidateOffset = 0;
     } else if (type === "add") {
       matcher.addCandidates(
         data.values.map((_, i) => data.offset + i),
         data.values,
       );
+      // The matcher keeps the same input strings. Only retain the batch arrays.
+      if (candidateBatches && data.offset === nextCandidateOffset) {
+        candidateBatches.set(data.offset, data.values);
+        nextCandidateOffset += data.values.length;
+      } else {
+        candidateBatches = null;
+      }
+    } else if (type === "compare") {
+      const previous = candidateBatches?.get(data.offset);
+      result =
+        previous?.length === data.values.length &&
+        previous.every((value, i) => value === data.values[i]);
+    } else if (type === "truncate") {
+      if (!candidateBatches?.has(data.offset))
+        throw new Error("Expected a candidate batch boundary");
+      matcher.removeCandidates(
+        Array.from({ length: nextCandidateOffset - data.offset }, (_, i) => data.offset + i),
+      );
+      for (const offset of candidateBatches.keys()) {
+        if (offset >= data.offset) candidateBatches.delete(offset);
+      }
+      nextCandidateOffset = data.offset;
     } else if (type === "scan") {
       const job = await matcher.scanAsync(data.query, data.options, { signal: controller.signal });
       const scores = job.raw.slice();

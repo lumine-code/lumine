@@ -1,6 +1,6 @@
 # Select-list search
 
-Built-in fuzzy matching uses one Chromium worker per SelectList by default, for both flat and sectioned lists. There is no size threshold or user backend setting. The worker starts with the first nonempty query and reuses prepared text and normalization across query refinements. A source replacement can reuse a ready worker when the search configuration and candidate text at each position still match, for lists up to 1,024 entries and 65,536 UTF-16 code units of search text. The list recalculates ranking and selection against the new records. Other source or search configuration changes retire the worker, as does destroying the list. Empty sources need no worker.
+Built-in fuzzy matching uses one Chromium worker per SelectList by default, for both flat and sectioned lists of any size. The worker starts with the first nonempty query and reuses prepared text and normalization across query refinements. On a filtered source replacement with the same search configuration and candidate count, the renderer can compare up to 1,024 entries and 65,536 UTF-16 code units of search text locally. From 1,025 through 50,000 entries, the worker compares text at each source position in bounded batches that reference strings already held by its matcher. If the first different batch begins at or after the midpoint, the worker keeps the prepared prefix and rebuilds the suffix. The list recalculates ranking and selection against the new records. Other source or search configuration changes retire the worker, as does destroying the list. Empty sources need no worker.
 
 A package whose list is always small can explicitly disable the worker:
 
@@ -13,7 +13,7 @@ const list = lumine.workspace.buildSelectList({
 
 The opt-out prepares candidates on demand and matches synchronously, reusing prepared text across queries. It does not start a worker or schedule background preparation. There are exactly two built-in execution paths: worker and synchronous.
 
-Leave the default enabled for lists that can grow with a project, document, installed packages or user data. The file finders, bibliography entries and similar collections need no explicit opt-in. For worker lists, `search.prepareOnIdle: true` can prepare candidates before the first query when `getFilterText` is pure; this moves preparation earlier rather than eliminating its cost. This option has no effect with `worker: false`.
+Leave the default enabled for lists that can grow with a project, document, installed packages or user data. The file finders, bibliography entries and similar collections use it automatically. Clearing the query stops unfinished preparation unless the list requests idle preparation. For worker lists, `search.prepareOnIdle: true` can prepare candidates for the current source before a query when `getFilterText` is pure. Synchronous lists prepare when queried.
 
 ## Completion and presentation
 

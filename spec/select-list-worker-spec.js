@@ -387,19 +387,103 @@ describe("SelectList worker search", () => {
     expect(list.getMatchIndices(final)).toEqual([0, 1, 2, 3, 4]);
   });
 
-  for (const [description, labels] of [
-    ["multiple upload batches", values],
-    ["oversized candidate text", [`alpha ${"x".repeat(64 * 1024)}`]],
-  ]) {
-    it(`retires the worker after a same-text replacement with ${description}`, async () => {
-      list = lumine.workspace.buildSelectList({ items: labels });
-      await list.setQuery("a");
-      const { client } = list.workerPreparation;
+  it("reuses multiple identical batches and replaces only the changed suffix", async () => {
+    const items = values.slice(0, 2049).map((text, id) => ({ id, text, enabled: true }));
+    list = lumine.workspace.buildSelectList({ ...options(), items, getItemId: (item) => item.id });
+    await list.setQuery("zolc");
+    await list.selectItemById(2048);
+    const order = list.getFilteredItems().map(({ id }) => id);
+    const indexes = list.getMatchIndices(items[2048]);
+    const { client } = list.workerPreparation;
+    const requests = spyOn(client, "request").and.callThrough();
+    const replacement = items.map((item) => ({ ...item, enabled: false }));
 
-      await list.setItems([...labels]);
+    await list.setItems(replacement);
+
+    expect(list.workerPreparation.client).toBe(client);
+    expect(requests.calls.allArgs().map(([type]) => type)).toEqual([
+      "compare",
+      "compare",
+      "compare",
+      "rank",
+    ]);
+    expect(
+      requests.calls
+        .allArgs()
+        .slice(0, 3)
+        .map(([, data]) => [data.offset, data.values.length]),
+    ).toEqual([
+      [0, 1024],
+      [1024, 1024],
+      [2048, 1],
+    ]);
+    expect(list.getFilteredItems().map(({ id }) => id)).toEqual(order);
+    expect(list.getSelectedItem()).toBe(replacement[2048]);
+    expect(list.getMatchIndices(replacement[2048])).toEqual(indexes);
+    expect(indexes.length).toBeGreaterThan(0);
+
+    requests.calls.reset();
+    const changed = [...replacement];
+    changed[2048] = { ...changed[2048], text: "different" };
+    await list.setItems(changed);
+
+    expect(requests.calls.allArgs().map(([type]) => type)).toEqual([
+      "compare",
+      "compare",
+      "compare",
+      "truncate",
+      "add",
+      "rank",
+    ]);
+    expect(requests.calls.argsFor(3)[1]).toEqual({ offset: 2048 });
+    expect(requests.calls.argsFor(4)[1]).toEqual({ offset: 2048, values: ["different"] });
+    expect(list.workerPreparation.client).toBe(client);
+    expect(list.getFilteredItems().map(({ id }) => id)).toEqual(order.filter((id) => id !== 2048));
+  });
+
+  it("retires the worker after a same-text replacement with oversized candidate text", async () => {
+    const labels = [`alpha ${"x".repeat(64 * 1024)}`];
+    list = lumine.workspace.buildSelectList({ items: labels });
+    await list.setQuery("a");
+    const { client } = list.workerPreparation;
+
+    await list.setItems([...labels]);
+
+    expect(client.closed).toBe(true);
+    expect(list.getFilteredItems().length).toBe(labels.length);
+  });
+
+  for (const phase of ["add", "compare", "truncate"]) {
+    it(`stops sending candidate batches when the query is superseded during ${phase}`, async () => {
+      const Client = require("../src/fuzzy-search-worker-client");
+      list = lumine.workspace.buildSelectList(options({ prepareOnIdle: phase !== "add" }));
+      if (phase !== "add") await list.setQuery("sample");
+      const started = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const request = Client.prototype.request;
+      const requests = spyOn(Client.prototype, "request").and.callFake(function (...args) {
+        const result = request.apply(this, args);
+        if (args[0] !== phase) return result;
+        started.resolve();
+        return result.then(async (value) => {
+          await release.promise;
+          return value;
+        });
+      });
+
+      const replacement = [...values];
+      if (phase === "truncate") replacement[replacement.length - 1] = "different";
+      const pending = phase === "add" ? list.setQuery("sample") : list.setItems(replacement);
+      await started.promise;
+      const { client } = list.workerPreparation;
+      const next = list.setQuery(phase === "truncate" ? "different" : "");
+      release.resolve();
+      await Promise.all([pending, next]);
 
       expect(client.closed).toBe(true);
-      expect(list.getFilteredItems().length).toBe(labels.length);
+      expect(client.pending.size).toBe(0);
+      expect(requests.calls.allArgs().filter(([type]) => type === phase).length).toBe(1);
+      expect(list.getFilteredItems()).toEqual(phase === "truncate" ? ["different"] : replacement);
     });
   }
 

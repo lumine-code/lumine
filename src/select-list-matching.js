@@ -7,6 +7,7 @@ const MAX_CACHED_RANKING_BYTES = 8 * 1024 * 1024;
 const MAX_CACHED_QUERY_LENGTH = 256;
 const WORKER_BATCH_SIZE = 1024;
 const MAX_REUSABLE_TEXT_LENGTH = 64 * 1024;
+const MAX_COMPARED_CANDIDATES = 50_000;
 
 function copyHighlights(highlights) {
   return highlights.map(({ id, indexes }) => ({ id, indexes: indexes?.slice() ?? null }));
@@ -46,7 +47,11 @@ module.exports = class SelectListMatching {
   clearOutdatedWorker(generation, compareCandidates = false) {
     const preparation = this.#worker;
     if (!preparation || preparation.generation === generation) return;
-    if (!compareCandidates || !preparation.reusableTexts || preparation.client.closed) {
+    if (
+      !compareCandidates ||
+      preparation.client.closed ||
+      !(preparation.reusableTexts || preparation.canCompareBatches)
+    ) {
       this.clearWorker();
       return;
     }
@@ -123,6 +128,32 @@ module.exports = class SelectListMatching {
     this.#worker = null;
   }
 
+  clearUnusedWorker(prepareOnIdle) {
+    const preparation = this.#worker;
+    if (
+      preparation &&
+      (!preparation.records || (!prepareOnIdle && preparation.next < preparation.records.length))
+    ) {
+      this.clearWorker();
+    }
+  }
+
+  #readCandidateBatch(records, offset, signal) {
+    const end = Math.min(offset + WORKER_BATCH_SIZE, records.length);
+    const values = [];
+    for (let i = offset; i < end; i++) {
+      signal.throwIfAborted();
+      values.push(this.#getFilterText(records[i].item));
+    }
+    return values;
+  }
+
+  async #addCandidateBatch(preparation, values, signal) {
+    await preparation.client.request("add", { offset: preparation.next, values }, { signal });
+    signal.throwIfAborted();
+    preparation.next += values.length;
+  }
+
   prepareWorker(records, generation, options) {
     let preparation = this.#worker;
     if (
@@ -135,13 +166,15 @@ module.exports = class SelectListMatching {
       this.#local = null;
       const WorkerClient = require("./fuzzy-search-worker-client");
       const ignoreDiacritics = !!options.ignoreDiacritics;
+      const compareCandidateBatches =
+        records.length > WORKER_BATCH_SIZE && records.length <= MAX_COMPARED_CANDIDATES;
       preparation = this.#worker = {
         generation,
         records,
         ignoreDiacritics,
         next: 0,
         controller: new AbortController(),
-        client: new WorkerClient({ ignoreDiacritics }),
+        client: new WorkerClient({ ignoreDiacritics, compareCandidateBatches }),
         rankings: new Map(),
         rankingBytes: 0,
       };
@@ -149,22 +182,18 @@ module.exports = class SelectListMatching {
       preparation.promise = (async () => {
         await client.ready;
         while (preparation.next < records.length) {
-          controller.signal.throwIfAborted();
           const offset = preparation.next;
-          const end = Math.min(offset + WORKER_BATCH_SIZE, records.length);
-          const values = [];
-          for (let i = offset; i < end; i++) values.push(this.#getFilterText(records[i].item));
-          await client.request("add", { offset, values }, { signal: controller.signal });
-          preparation.next = end;
+          const values = this.#readCandidateBatch(records, offset, controller.signal);
+          await this.#addCandidateBatch(preparation, values, controller.signal);
           // Retain at most one small, fully uploaded candidate snapshot.
           if (
-            offset === 0 &&
-            end === records.length &&
+            values.length === records.length &&
             values.reduce((length, text) => length + text.length, 0) <= MAX_REUSABLE_TEXT_LENGTH
           ) {
             preparation.reusableTexts = values;
           }
         }
+        preparation.canCompareBatches = compareCandidateBatches;
         return client;
       })();
       // Idle preparation is speculative. Query requests observe the rejection;
@@ -174,21 +203,35 @@ module.exports = class SelectListMatching {
     return preparation;
   }
 
-  #reusePreparedWorker(records, generation, options, signal) {
+  async #reusePreparedWorker(records, generation, options, signal) {
     const preparation = this.#worker;
     if (
       !preparation ||
       preparation.records !== null ||
       preparation.client.closed ||
       preparation.ignoreDiacritics !== !!options.ignoreDiacritics ||
-      preparation.reusableTexts?.length !== records.length
+      !(preparation.reusableTexts || preparation.canCompareBatches) ||
+      preparation.next !== records.length
     )
       return null;
 
-    for (let i = 0; i < records.length; i++) {
-      const text = this.#getFilterText(records[i].item);
-      signal.throwIfAborted();
-      if (text !== preparation.reusableTexts[i]) return null;
+    if (preparation.reusableTexts) {
+      for (let i = 0; i < records.length; i++) {
+        const text = this.#getFilterText(records[i].item);
+        signal.throwIfAborted();
+        if (text !== preparation.reusableTexts[i]) return null;
+      }
+    } else {
+      for (let offset = 0; offset < records.length; offset += WORKER_BATCH_SIZE) {
+        const values = this.#readCandidateBatch(records, offset, signal);
+        const matches = await preparation.client.request("compare", { offset, values }, { signal });
+        signal.throwIfAborted();
+        if (matches) continue;
+        if (offset < records.length / 2) return null;
+        await this.#replaceCandidateSuffix(preparation, records, offset, values, signal);
+        signal.throwIfAborted();
+        break;
+      }
     }
 
     // The worker's candidate IDs still refer to the same source positions.
@@ -197,11 +240,34 @@ module.exports = class SelectListMatching {
     return preparation;
   }
 
+  async #replaceCandidateSuffix(preparation, records, offset, values, signal) {
+    // Until the complete suffix is uploaded, a superseding query must start
+    // from a fresh worker. The matched prefix keeps its prepared text.
+    preparation.canCompareBatches = false;
+    try {
+      await preparation.client.request("truncate", { offset }, { signal });
+      signal.throwIfAborted();
+      preparation.next = offset;
+      await this.#addCandidateBatch(preparation, values, signal);
+      while (preparation.next < records.length) {
+        const batch = this.#readCandidateBatch(records, preparation.next, signal);
+        await this.#addCandidateBatch(preparation, batch, signal);
+      }
+      preparation.canCompareBatches = true;
+    } catch (error) {
+      if (this.#worker === preparation) this.clearWorker();
+      throw error;
+    }
+  }
+
   async matchInWorker(records, generation, query, options, signal) {
     signal.throwIfAborted();
-    const preparation =
-      this.#reusePreparedWorker(records, generation, options, signal) ??
-      this.prepareWorker(records, generation, options);
+    let preparation;
+    if (this.#worker?.records === null) {
+      preparation = await this.#reusePreparedWorker(records, generation, options, signal);
+      signal.throwIfAborted();
+    }
+    preparation ??= this.prepareWorker(records, generation, options);
     const client = await new Promise((resolve, reject) => {
       const abort = () => {
         signal.removeEventListener("abort", abort);
