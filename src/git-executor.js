@@ -99,6 +99,18 @@ function createGitExec(gitPath) {
       let aborted = false;
       let terminating = false;
       let killTimer = null;
+      let terminatingGroup = null;
+
+      const finishGroupTermination = () => {
+        if (terminatingGroup === null) return;
+        const group = terminatingGroup;
+        terminatingGroup = null;
+        try {
+          process.kill(-group, "SIGKILL");
+        } catch {
+          /* group already gone */
+        }
+      };
 
       const terminateTree = () => {
         if (terminating) return;
@@ -116,14 +128,8 @@ function createGitExec(gitPath) {
           try {
             process.kill(-child.pid, killSignal);
             if (killSignal !== "SIGKILL") {
-              killTimer = setTimeout(() => {
-                if (settled) return;
-                try {
-                  process.kill(-child.pid, "SIGKILL");
-                } catch {
-                  /* group already gone */
-                }
-              }, 1000);
+              terminatingGroup = child.pid;
+              killTimer = setTimeout(finishGroupTermination, 1000);
               killTimer.unref?.();
             }
             return;
@@ -144,6 +150,8 @@ function createGitExec(gitPath) {
       }
       const cleanup = () => {
         if (killTimer) clearTimeout(killTimer);
+        // A descendant can outlive the leader without holding Git's pipes open.
+        finishGroupTermination();
         if (options.signal) options.signal.removeEventListener("abort", onAbort);
       };
 

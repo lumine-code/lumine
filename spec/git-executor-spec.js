@@ -1,6 +1,8 @@
 const { resolveGitPath, which } = require("../src/git-binary");
 const { createGitExec } = require("../src/git-executor");
 const path = require("path");
+const fs = require("node:fs");
+const { setTimeout: delay } = require("node:timers/promises");
 const temp = require("@lumine-code/fs-temp").track();
 
 describe("git binary resolution", () => {
@@ -145,4 +147,53 @@ describe("git executor", () => {
     // A cancelled process must release its resources for later commands.
     expect((await exec(["--version"], process.cwd())).exitCode).toBe(0);
   });
+
+  if (process.platform !== "win32") {
+    it("stops a cancelled group even when a descendant does not hold Git's pipes open", async () => {
+      jasmine.useRealClock();
+      const directory = temp.mkdirSync("git-detached-descendant-");
+      const ready = path.join(directory, "ready");
+      const trigger = path.join(directory, "trigger");
+      const leaked = path.join(directory, "leaked");
+      const stop = path.join(directory, "stop");
+      const descendant = `
+        const fs = require("node:fs");
+        const [ready, trigger, leaked, stop] = process.argv.slice(1);
+        process.on("SIGTERM", () => {});
+        fs.writeFileSync(ready, "ready");
+        setInterval(() => {
+          if (fs.existsSync(stop)) process.exit(0);
+          if (fs.existsSync(trigger)) fs.writeFileSync(leaked, "still running");
+        }, 10);
+        setTimeout(() => process.exit(0), 4000);
+      `;
+      const leader = `
+        const { spawn } = require("node:child_process");
+        process.on("SIGTERM", () => process.exit(0));
+        spawn(process.execPath, ["-e", ...process.argv.slice(1)], { stdio: "ignore" });
+        setInterval(() => {}, 30);
+      `;
+      const controller = new AbortController();
+      const pending = createGitExec(process.execPath)(
+        ["-e", leader, descendant, ready, trigger, leaked, stop],
+        directory,
+        {
+          env: { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1" },
+          signal: controller.signal,
+        },
+      ).catch((error) => error);
+      try {
+        await conditionPromise(() => fs.existsSync(ready), "the TERM-ignoring descendant");
+        controller.abort();
+        expect((await pending).code).toBe("ABORT_ERR");
+        fs.writeFileSync(trigger, "check");
+        await delay(250);
+        expect(fs.existsSync(leaked)).toBe(false);
+      } finally {
+        fs.writeFileSync(stop, "release");
+        controller.abort();
+        await pending;
+      }
+    });
+  }
 });
