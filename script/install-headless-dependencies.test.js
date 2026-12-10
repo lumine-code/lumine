@@ -166,20 +166,76 @@ test("refuses explicitly unauthenticated source options", () => {
     /verification/,
   );
 });
-test("requires an actual official Ubuntu source", () =>
+const affectedRunner = {
+  architecture: "x64",
+  runnerEnvironment: "github-hosted",
+  readRelease: () => 'ID=ubuntu\nVERSION_ID="26.04"\n',
+};
+test("requires an official Ubuntu source outside the affected hosted runner", (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-test-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const thirdParty = [files[1]];
   assert.throws(
     () =>
-      p.selectSources(
-        [
-          {
-            name: "third.list",
-            text: "deb https://third.example.test/repo stable main",
-          },
-        ],
-        "unused",
-      ),
+      p.prepareSources(thirdParty, "", workspace, {
+        ...affectedRunner,
+        runnerEnvironment: "self-hosted",
+      }),
     /No official/,
-  ));
+  );
+});
+test("recovers a missing or empty ubuntu.sources using isolated signed Ubuntu metadata", (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-test-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const packages = ["xvfb", "libx11-dev", "libxkbfile-dev", "libsecret-1-dev"];
+  for (const input of [[files[1]], [files[1], { name: "ubuntu.sources", text: "" }]]) {
+    const [layout, ...remaining] = p.prepareSources(input, "", workspace, affectedRunner);
+    assert.equal(layout.name, "missing-ubuntu-sources");
+    assert.deepEqual(remaining, []);
+    assert.equal(fs.readFileSync(layout.list, "utf8"), "");
+    const sources = fs
+      .readFileSync(path.join(layout.parts, "ubuntu.sources"), "utf8")
+      .trim()
+      .split("\n\n");
+    assert.equal(sources.length, 2);
+    assert(sources[0].includes("URIs: https://archive.ubuntu.com/ubuntu\n"));
+    assert(sources[0].includes("Suites: resolute resolute-updates resolute-backports\n"));
+    assert(sources[1].includes("URIs: https://security.ubuntu.com/ubuntu\n"));
+    assert(sources[1].includes("Suites: resolute-security\n"));
+    for (const stanza of sources) {
+      assert.match(stanza, /Components: main restricted universe multiverse/);
+      assert(stanza.endsWith("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"));
+      assert.doesNotMatch(stanza, /Architectures:|Trusted:|microsoft/);
+    }
+    const e = execute([0, 0, 0], [layout], packages);
+    assert.deepEqual(e.invoke(), { source: "missing-ubuntu-sources", packages });
+    for (const { args } of e.calls) {
+      assert(args.includes(`Dir::Etc::sourceparts=${layout.parts}`));
+      assert(args.includes(`Dir::State::lists=${layout.lists}`));
+      assert(args.includes("APT::Update::Error-Mode=any"));
+      assert(args.includes("APT::Get::AllowUnauthenticated=false"));
+    }
+    assert(e.calls[0].args.includes("update"));
+    assert(e.calls[1].args.includes("--download-only"));
+    assert(e.calls[2].args.includes("--no-download"));
+    for (const { args } of e.calls.slice(1))
+      assert.deepEqual(args.slice(-packages.length), packages);
+  }
+});
+test("does not recover other releases, architectures, or nonempty Ubuntu source files", (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-test-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  for (const [input, overrides] of [
+    [[files[1]], { readRelease: () => 'ID=ubuntu\nVERSION_ID="24.04"\n' }],
+    [[files[1]], { readRelease: () => 'ID=debian\nVERSION_ID="26.04"\n' }],
+    [[files[1]], { architecture: "arm64" }],
+    [[{ ...files[1], name: "ubuntu.sources" }], {}],
+  ])
+    assert.throws(
+      () => p.prepareSources(input, "", workspace, { ...affectedRunner, ...overrides }),
+      /No official/,
+    );
+});
 test("runner mirror list preserves priorities and refuses unrelated or nested transports", () => {
   assert.equal(p.mirrorList(mirrors), mirrors);
   for (const bad of ["https://untrusted.example.test/ubuntu", "mirror+file:/tmp/nested.list", ""])
@@ -227,14 +283,17 @@ const layouts = [
     sourceCache: "/owned/fallback-source.bin",
   },
 ];
-function execute(codes) {
+function execute(codes, sourceLayouts = layouts, packages) {
   const calls = [];
   let at = 0;
   const run = (args, budget) => {
     calls.push({ args, budget });
     return { code: codes[at++] ?? 0 };
   };
-  return { calls, invoke: () => p.installHeadless(layouts, run, () => {}) };
+  return {
+    calls,
+    invoke: () => p.installHeadless(sourceLayouts, { run, log: () => {}, packages }),
+  };
 }
 test("ordinary path authenticates metadata, downloads fully, then installs without network", () => {
   const e = execute([0, 0, 0]);
@@ -275,10 +334,29 @@ test("both failed mirrors fail setup and never install", () => {
   assert.throws(e.invoke, /APT download failed/);
   assert(!e.calls.some((c) => c.args.includes("--no-download")));
 });
+test("a failed recovered source stops the run before dpkg", () => {
+  const recovery = [{ ...layouts[1], name: "missing-ubuntu-sources" }];
+  for (const [codes, calls] of [
+    [[100], 1],
+    [[0, 100], 2],
+  ]) {
+    const e = execute(codes, recovery);
+    assert.throws(e.invoke, /APT download failed on missing-ubuntu-sources/);
+    assert.equal(e.calls.length, calls);
+    assert(!e.calls.some((c) => c.args.includes("--no-download")));
+  }
+});
 test("installation failure is fatal and does not retry interrupted dpkg", () => {
   const e = execute([0, 0, 124]);
   assert.throws(e.invoke, /no installation retry/);
   assert.equal(e.calls.length, 3);
+});
+test("refuses apt flags and package action suffixes before running apt", () => {
+  for (const packages of [[], ["--allow-unauthenticated"], ["xvfb-"], ["xvfb+"]]) {
+    const e = execute([], layouts, packages);
+    assert.throws(e.invoke, /APT package names/);
+    assert.deepEqual(e.calls, []);
+  }
 });
 test("every authenticated package name survives both download/install command plans", () => {
   const e = execute([0, 0, 0]);

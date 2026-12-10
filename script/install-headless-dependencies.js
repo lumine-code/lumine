@@ -145,8 +145,10 @@ function selectSources(files, privateMirrorUri, fallback = false) {
         lists.push(match[1] + mappedUri(match[2], fallback, privateMirrorUri) + match[3]);
       }
   }
-  requireValue(lists.length + blocks.length > 0, "No official Ubuntu source available");
-  return { list: lists.join("\n") + "\n", sources: blocks.join("\n\n") + "\n" };
+  return {
+    list: lists.length ? lists.join("\n") + "\n" : "",
+    sources: blocks.length ? blocks.join("\n\n") + "\n" : "",
+  };
 }
 function systemSources(root = "/etc/apt") {
   const result = [],
@@ -163,16 +165,65 @@ function systemSources(root = "/etc/apt") {
         });
   return result;
 }
-function prepareSources(files, mirrors, workspace) {
+function recoverUbuntuSources(files, readRelease, architecture, runnerEnvironment) {
+  // Some Ubuntu 26.04 x64 hosted runners boot with an empty ubuntu.sources.
+  // https://github.com/actions/runner-images/issues/15501
+  const missing = !files.some((file) => file.name === "ubuntu.sources" && file.text.trim());
+  requireValue(
+    missing && architecture === "x64" && runnerEnvironment === "github-hosted",
+    "No official Ubuntu source available",
+  );
+  const release = readRelease();
+  requireValue(
+    /^ID=(?:ubuntu|"ubuntu"|'ubuntu')\r?$/m.test(release) &&
+      /^VERSION_ID=(?:26\.04|"26\.04"|'26\.04')\r?$/m.test(release),
+    "No official Ubuntu source available",
+  );
+  // Leave native and variant architectures to the runner's APT configuration.
+  const stanzas = [
+    ["https://archive.ubuntu.com/ubuntu", "resolute resolute-updates resolute-backports"],
+    ["https://security.ubuntu.com/ubuntu", "resolute-security"],
+  ].map(([uri, suites]) =>
+    [
+      "Types: deb",
+      `URIs: ${uri}`,
+      `Suites: ${suites}`,
+      "Components: main restricted universe multiverse",
+      "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg",
+    ].join("\n"),
+  );
+  return { list: "", sources: stanzas.join("\n\n") + "\n" };
+}
+function prepareSources(
+  files,
+  mirrors,
+  workspace,
+  {
+    readRelease = () => fs.readFileSync("/etc/os-release", "utf8"),
+    architecture = process.arch,
+    runnerEnvironment = process.env.RUNNER_ENVIRONMENT,
+  } = {},
+) {
   const privateMirror = path.join(workspace, "ubuntu-mirrors.txt");
+  const mirrorUri = "mirror+" + pathToFileURL(privateMirror).href;
+  const configured = selectSources(files, mirrorUri);
+  const plans =
+    configured.list || configured.sources
+      ? [
+          ["configured", configured],
+          ["official-fallback", selectSources(files, mirrorUri, true)],
+        ]
+      : [
+          [
+            "missing-ubuntu-sources",
+            recoverUbuntuSources(files, readRelease, architecture, runnerEnvironment),
+          ],
+        ];
   fs.chmodSync(workspace, 0o755);
   if (usesRunnerMirrorList(files))
     fs.writeFileSync(privateMirror, mirrorList(mirrors), { mode: 0o644 });
   const result = [];
-  for (const [name, fallback] of [
-    ["configured", false],
-    ["official-fallback", true],
-  ]) {
+  for (const [name, selected] of plans) {
     const directory = path.join(workspace, name),
       parts = path.join(directory, "sources.list.d"),
       lists = path.join(directory, "lists");
@@ -180,8 +231,7 @@ function prepareSources(files, mirrors, workspace) {
       fs.mkdirSync(file, { recursive: true, mode: 0o755 });
       fs.chmodSync(file, 0o755);
     }
-    const selected = selectSources(files, "mirror+" + pathToFileURL(privateMirror).href, fallback),
-      list = path.join(directory, "sources.list");
+    const list = path.join(directory, "sources.list");
     fs.writeFileSync(list, selected.list, { mode: 0o644 });
     fs.writeFileSync(path.join(parts, "ubuntu.sources"), selected.sources, {
       mode: 0o644,
@@ -252,48 +302,53 @@ function runApt(args, budget) {
     });
   return { code: result.status ?? 1, error: result.error?.message };
 }
-function installHeadless(layouts, run = runApt, log = console.log) {
-  for (const layout of layouts) {
+function installHeadless(layouts, { packages = PACKAGES, run = runApt, log = console.log } = {}) {
+  requireValue(
+    packages.length && packages.every((name) => /^[a-z0-9][a-z0-9+.-]*[a-z0-9]$/.test(name)),
+    "APT package names must be plain names without action suffixes.",
+  );
+  for (const [index, layout] of layouts.entries()) {
     const options = aptOptions(layout);
+    const next = layouts[index + 1];
     log(`APT metadata: ${layout.name}; wall budget ${BUDGETS.update}s`);
     const updated = run([...options, "update"], BUDGETS.update);
     if (updated.code !== 0) {
-      log(`::warning::APT metadata failed on ${layout.name}; trying next official source.`);
+      if (next) log(`::warning::APT metadata failed on ${layout.name}; trying ${next.name}.`);
       continue;
     }
     // A timed-out download cannot interrupt dpkg: installation begins only
     // after an entire authenticated download has completed successfully.
     log(`APT download: ${layout.name}; wall budget ${BUDGETS.download}s`);
     const fetched = run(
-      [...options, "--download-only", "install", "-y", ...PACKAGES],
+      [...options, "--download-only", "install", "-y", ...packages],
       BUDGETS.download,
     );
     if (fetched.code !== 0) {
-      log(`::warning::APT download failed on ${layout.name}; trying next official source.`);
+      if (next) log(`::warning::APT download failed on ${layout.name}; trying ${next.name}.`);
       continue;
     }
     log(`APT cached install; wall budget ${BUDGETS.install}s`);
     const installed = run(
-      [...options, "--no-download", "install", "-y", ...PACKAGES],
+      [...options, "--no-download", "install", "-y", ...packages],
       BUDGETS.install,
     );
     requireValue(
       installed.code === 0,
       "Authenticated cached installation failed; no installation retry is attempted.",
     );
-    return { source: layout.name, packages: [...PACKAGES] };
+    return { source: layout.name, packages: [...packages] };
   }
-  throw new Error("APT download failed on configured and official fallback sources.");
+  throw new Error(`APT download failed on ${layouts.map((layout) => layout.name).join(", ")}.`);
 }
 function main() {
   requireValue(process.platform === "linux", "This dependency preparation runs only on Linux.");
-  requireValue(process.argv.length === 2, "No arguments are accepted.");
-  const files = systemSources(),
+  const packages = process.argv.length > 2 ? process.argv.slice(2) : PACKAGES,
+    files = systemSources(),
     mirrors = usesRunnerMirrorList(files)
       ? fs.readFileSync("/etc/apt/apt-mirrors.txt", "utf8")
       : "",
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-"));
-  installHeadless(prepareSources(files, mirrors, workspace));
+  installHeadless(prepareSources(files, mirrors, workspace), { packages });
 }
 module.exports = {
   PACKAGES,
