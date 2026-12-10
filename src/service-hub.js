@@ -74,7 +74,7 @@ class Consumer {
       if (typeof handler !== "function") {
         throw new TypeError(`Service "${keyPath}" requires a callback for range "${range}"`);
       }
-      return { range: new Range(range), handler };
+      return { range: new Range(range), handler, withDelivery: handler.length >= 2 };
     });
     this.versionRange = entries.map(([range]) => range).join(" || ");
     this.registrations = new Set();
@@ -114,7 +114,9 @@ class Provider {
       if (service == null) {
         continue;
       }
-      const disposable = match.handler.call(null, service);
+      const disposable = match.withDelivery
+        ? match.handler.call(null, service, this.createDelivery(consumer, hub))
+        : match.handler.call(null, service);
       const dispose = disposable?.dispose;
       // The callback (or the dispose getter) can remove either endpoint. At
       // that point nobody can take ownership of its returned cleanup.
@@ -159,6 +161,15 @@ class Provider {
           `but consumed at ${consumer.versionRange}; nothing was delivered`,
       );
     }
+  }
+
+  createDelivery(consumer, hub) {
+    const provider = this;
+    return Object.freeze({
+      get live() {
+        return provider.isLive(hub) && hub.consumers.has(consumer);
+      },
+    });
   }
 }
 
@@ -241,6 +252,10 @@ module.exports = class ServiceHub {
    * Consume the highest available version that satisfies any requested range,
    * once per current or future provider of the given service name. If several
    * ranges match that version, the first matching key in object order wins.
+   *
+   * Handlers declaring a second parameter before any default or rest
+   * parameter receive a frozen delivery object. Its `live` getter becomes
+   * false when either endpoint retires, before consumer cleanup runs.
    *
    * @param {String} keyPath - A `String` naming the service. Names are matched exactly; see {@link #provide}.
    * @param {String|Object} versionRange - A [semantic version range](https://www.npmjs.org/doc/misc/semver.html) or a non-empty object mapping ranges to callbacks.

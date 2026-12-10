@@ -39,6 +39,48 @@ describe("ServiceHub", () => {
     });
   });
 
+  describe("delivery lifetime", () => {
+    it("distinguishes deliveries of the same value and retires either endpoint independently", () => {
+      const service = {};
+      const deliveries = [];
+      const consumer = hub.consume("example", {
+        "^1.0.0": (value, delivery) => {
+          expect(value).toBe(service);
+          expect(delivery.live).toBeTrue();
+          deliveries.push(delivery);
+        },
+      });
+      const first = hub.provide("example", "1.0.0", service);
+      const second = hub.provide("example", "1.0.0", service);
+
+      expect(deliveries.length).toBe(2);
+      expect(deliveries[0]).not.toBe(deliveries[1]);
+      expect(Object.isFrozen(deliveries[0])).toBeTrue();
+      first.dispose();
+      expect(deliveries[0].live).toBeFalse();
+      expect(deliveries[1].live).toBeTrue();
+      consumer.dispose();
+      expect(deliveries[1].live).toBeFalse();
+      expect(hub.hasProvider("example", "^1.0.0")).toBeTrue();
+      second.dispose();
+    });
+
+    it("marks an in-progress delivery stale when its activation retires", () => {
+      const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+      const publications = { registrations: new CompositeDisposable() };
+      const released = jasmine.createSpy("released");
+      hub.consume("example", "^1.0.0", (_value, delivery) => {
+        expect(delivery.live).toBeTrue();
+        publications.registrations.dispose();
+        expect(delivery.live).toBeFalse();
+        return new Disposable(released);
+      });
+
+      hub.provideForActivation("example", { "1.0.0": {} }, publications);
+      expect(released).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("name matching", () => {
     it("delivers a service to a consumer of the same name", () => {
       const service = { name: "the-service" };

@@ -20,7 +20,11 @@ module.exports = class ServiceSelection {
    * The most recently added live service, or `undefined` when empty.
    */
   get current() {
-    return this.#entries.at(-1)?.service;
+    for (let index = this.#entries.length - 1; index >= 0; index--) {
+      const { service, delivery } = this.#entries[index];
+      if (!delivery || delivery.live) return service;
+    }
+    return undefined;
   }
 
   /**
@@ -29,11 +33,12 @@ module.exports = class ServiceSelection {
    *
    * Retain a service for the lifetime of this registration.
    * @param {*} service - The service delivered to the consumer.
+   * @param {Object} [delivery] - The optional second argument from ServiceHub. When it retires, the selection skips this registration immediately.
    * @returns {Disposable} Removes this registration, including when another registration holds the same service.
    */
-  add(service) {
-    if (this.#disposed) return new Disposable();
-    const entry = { service };
+  add(service, delivery) {
+    if (this.#disposed || (delivery && !delivery.live)) return new Disposable();
+    const entry = { service, delivery };
     this.#entries.push(entry);
     return new Disposable(() => {
       const index = this.#entries.indexOf(entry);
