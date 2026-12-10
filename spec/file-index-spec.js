@@ -469,11 +469,75 @@ describe("FileIndex", () => {
       expect(index.getPaths()).toEqual([]);
     });
 
-    it("cancels the crawl of a removed root", () => {
+    it("reports idle when the last root is removed during an empty crawl", async () => {
       index.attachProject(project);
       const crawl = project.crawlFor(ROOT);
+      const changes = [];
+      index.observe((change) => changes.push(change));
+
       project.setRoots([]);
       expect(crawl.isCancelled()).toBe(true);
+      expect(index.isIndexing()).toBe(false);
+      expect(changes).toEqual([{ added: [], removed: [], indexing: true }]);
+
+      crawl.didFindPaths([under("cancelled.js")]);
+      crawl.resolve();
+      await Promise.resolve();
+      advanceClock(200);
+      expect(changes).toEqual([
+        { added: [], removed: [], indexing: true },
+        { added: [], removed: [], indexing: false },
+      ]);
+    });
+
+    it("keeps the existing delivery window and deltas when cancelling the final crawl", () => {
+      index.attachProject(project);
+      const crawl = project.crawlFor(ROOT);
+      const changes = [];
+      index.observe((change) => changes.push(change));
+      const old = under("published.js");
+      crawl.didFindPaths([old]);
+      advanceClock(100);
+
+      crawl.didFindPaths([under("not-yet-published.js")]);
+      advanceClock(60);
+      project.setRoots([]);
+      expect(changes.length).toBe(2);
+
+      advanceClock(40);
+      expect(changes).toEqual([
+        { added: [], removed: [], indexing: true },
+        { added: [old], removed: [], indexing: true },
+        { added: [], removed: [old], indexing: false },
+      ]);
+    });
+
+    it("keeps observers indexing when another crawl replaces the cancelled one", async () => {
+      index.attachProject(project);
+      const changes = [];
+      index.observe((change) => changes.push(change));
+      project.setRoots([under("replacement")]);
+      project.setRoots([]);
+      project.setRoots([ROOT]);
+      advanceClock(200);
+
+      expect(changes).toEqual([{ added: [], removed: [], indexing: true }]);
+      await completeCrawl([]);
+      expect(changes).toEqual([
+        { added: [], removed: [], indexing: true },
+        { added: [], removed: [], indexing: false },
+      ]);
+    });
+
+    it("drops a queued idle notification when the index is destroyed", () => {
+      index.attachProject(project);
+      const changes = [];
+      index.observe((change) => changes.push(change));
+      project.setRoots([]);
+      index.destroy();
+      advanceClock(200);
+
+      expect(changes).toEqual([{ added: [], removed: [], indexing: true }]);
     });
 
     it("re-reads the project's directories rather than trusting the event argument", () => {

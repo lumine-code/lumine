@@ -221,13 +221,15 @@ module.exports = class FileIndex {
       }
     }
 
+    let cancelledCrawl = false;
     for (const [rootPath, entry] of Array.from(this.entries)) {
       if (seen.has(rootPath)) continue;
+      cancelledCrawl ||= entry.crawl != null;
       this.dropEntry(entry);
       this.entries.delete(rootPath);
     }
 
-    this.scheduleEmit();
+    this.scheduleEmit(cancelledCrawl && !this.isIndexing());
   }
 
   // A root that is not a local absolute directory cannot be crawled. Both tests
@@ -1035,12 +1037,12 @@ module.exports = class FileIndex {
     this.pendingRemoved.add(filePath);
   }
 
-  scheduleEmit() {
+  scheduleEmit(indexingEnded = false) {
     if (this.emitTimer != null) return;
-    if (this.pendingAdded.size === 0 && this.pendingRemoved.size === 0) return;
+    if (!indexingEnded && this.pendingAdded.size === 0 && this.pendingRemoved.size === 0) return;
     this.emitTimer = setTimeout(() => {
       this.emitTimer = null;
-      this.emitNow();
+      this.emitNow(indexingEnded);
     }, EmitDebounceMs);
   }
 
@@ -1055,14 +1057,19 @@ module.exports = class FileIndex {
     this.emitTimer = null;
   }
 
-  emitNow() {
+  emitNow(indexingEnded = false) {
     if (this.destroyed) return;
+    const indexing = this.isIndexing();
+    // A replacement crawl can start before a queued idle notification. Any
+    // path changes still belong in this window alongside the current state.
+    if (indexingEnded && indexing && this.pendingAdded.size === 0 && this.pendingRemoved.size === 0)
+      return;
     const added = Array.from(this.pendingAdded);
     const removed = Array.from(this.pendingRemoved);
     this.pendingAdded.clear();
     this.pendingRemoved.clear();
     // Every mutation is already applied, so a handler that calls back into the
     // index — to refresh it, or to read it — sees a consistent one.
-    this.emitter.emit("did-change", { added, removed, indexing: this.isIndexing() });
+    this.emitter.emit("did-change", { added, removed, indexing });
   }
 };
