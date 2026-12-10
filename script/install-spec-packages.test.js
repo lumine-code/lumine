@@ -68,7 +68,13 @@ function fixture(t, specPackages) {
     );
   }
 
-  return { home, envFile, makeRemote, git, provision };
+  function writeLock(entries) {
+    const lockFile = path.join(root, "spec package pins.json");
+    fs.writeFileSync(lockFile, JSON.stringify(entries));
+    return lockFile;
+  }
+
+  return { home, envFile, makeRemote, git, provision, writeLock };
 }
 
 test("exact provisioning checks out each requested commit independently of the default branch", (t) => {
@@ -101,6 +107,79 @@ test("exact provisioning rejects an incomplete request before creating the profi
   assert.match(result.stderr, /missing --sha for.*other/i);
   assert.equal(fs.existsSync(home), false);
   assert.equal(fs.existsSync(envFile), false);
+});
+
+test("a shared lock installs only requested peers at their exact commits", (t) => {
+  const { home, envFile, makeRemote, git, provision, writeLock } = fixture(t, ["peer"]);
+  const remote = makeRemote("peer");
+  const revision = git(remote, "rev-parse", "HEAD");
+  git(remote, "commit", "--quiet", "--allow-empty", "-m", "Advance master");
+  const lock = writeLock({ peer: revision.toUpperCase(), "other-suite-peer": "f".repeat(40) });
+
+  const installed = provision(["--lock", lock]);
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.deepEqual(fs.readdirSync(path.join(home, "packages")), ["peer"]);
+  assert.equal(git(path.join(home, "packages", "peer"), "rev-parse", "HEAD"), revision);
+  assert.equal(
+    fs.readFileSync(envFile, "utf8"),
+    `LUMINE_HOME=${home}\nLUMINE_TEST_PACKAGES=peer\n`,
+  );
+
+  const second = provision(["--lock", lock], home);
+  assert.equal(second.status, 0, second.stderr);
+});
+
+test("lock validation fails before creating a profile or exporting its environment", (t) => {
+  const { home, envFile, provision, writeLock } = fixture(t, ["peer", "other"]);
+  const sha = "a".repeat(40);
+  for (const [pins, expected] of [
+    [{ peer: sha }, /spec package lock missing other/i],
+    [[], /spec package lock must be an object/i],
+    [{ peer: sha, other: [sha] }, /invalid spec package lock entry for "other"/i],
+    [{ peer: sha, other: sha, "../injected": sha }, /invalid spec package lock entry/i],
+  ]) {
+    const result = provision(["--lock", writeLock(pins)]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, expected);
+    assert.equal(fs.existsSync(home), false);
+    assert.equal(fs.existsSync(envFile), false);
+  }
+
+  const lock = writeLock({ peer: sha, other: sha });
+  fs.unlinkSync(lock);
+  const missing = provision(["--lock", lock]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /read spec package lock.*ENOENT/i);
+});
+
+test("the lock flag is singular and cannot be combined with a branch or individual pins", (t) => {
+  const { provision, writeLock } = fixture(t, ["peer"]);
+  const sha = "a".repeat(40);
+  const lock = writeLock({ peer: sha });
+  for (const [args, expected] of [
+    [["--lock"], /missing value for --lock/i],
+    [["--lock", lock, "--lock", lock], /duplicate --lock/i],
+    [["--ref", "master", "--lock", lock], /--lock cannot be used with --ref or --sha/i],
+    [["--lock", lock, "--sha", `peer=${sha}`], /--lock cannot be used with --ref or --sha/i],
+  ]) {
+    const result = provision(args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, expected);
+  }
+});
+
+test("core CI and file-watch diagnostics use the checked-out lock for integration packages", () => {
+  for (const [file, count] of [
+    ["ci.yml", 2],
+    ["file-watch-diagnostics.yml", 1],
+  ]) {
+    const workflow = fs.readFileSync(path.join(__dirname, "../.github/workflows", file), "utf8");
+    const installs = workflow.match(/node script\/install-spec-packages\.js[^\r\n]*/g);
+    assert.equal(installs?.length, count, file);
+    for (const command of installs) {
+      assert.match(command, /--lock script\/spec-packages\.lock\.json/, file);
+    }
+  }
 });
 
 test("exact provisioning rejects wrong or modified linked worktrees and accepts a clean match", (t) => {

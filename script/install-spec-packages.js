@@ -2,7 +2,7 @@
 // bundles.
 //
 //   node script/install-spec-packages.js --package <dir> --home <dir>
-//                       [--ref master | --sha <name>=<full-sha> ...]
+//                       [--ref master | --sha <name>=<full-sha> ... | --lock <json>]
 //                       [--github-env <path>]
 //
 // A package names its spec-time neighbours in a top-level `specPackages` array
@@ -13,9 +13,10 @@
 // (spec/helpers/build-environment.js) links each named package from
 // $LUMINE_HOME/packages into the scratch config dir it builds per run.
 //
-// Repeat --sha once per declared spec package to pin the whole profile to
-// exact commits. Existing checkouts and links must already be clean and at
-// the requested revisions. Missing packages are fetched from GitHub by SHA.
+// Repeat --sha once per declared spec package, or use --lock with a JSON
+// object mapping package names to full commit SHAs. A lock may cover multiple
+// suites. Existing checkouts and links must already be clean and at the
+// requested revisions. Missing packages are fetched from GitHub by SHA.
 //
 // A package without the field is a strict no-op, so any CI can run this
 // unconditionally. With --github-env (a GITHUB_ENV-format file; the flag is
@@ -43,6 +44,7 @@ const FLAGS = {
   "--package": "package",
   "--home": "home",
   "--ref": "ref",
+  "--lock": "lock",
   "--github-env": "envFile",
 };
 
@@ -62,6 +64,7 @@ function parseArguments(argv) {
       if (options.shas.has(name)) throw new Error(`duplicate --sha for ${name}`);
       options.shas.set(name, sha.toLowerCase());
     } else if (Object.hasOwn(FLAGS, flag)) {
+      if (flag === "--lock" && options.lock !== undefined) throw new Error("duplicate --lock");
       options[FLAGS[flag]] = value;
     } else {
       throw new Error(`unknown argument ${flag}`);
@@ -69,6 +72,9 @@ function parseArguments(argv) {
   }
   if (!options.package || !options.home) {
     throw new Error("--package and --home are required");
+  }
+  if (options.lock !== undefined && (options.ref !== undefined || options.shas.size)) {
+    throw new Error("--lock cannot be used with --ref or --sha");
   }
   if (options.shas.size && options.ref !== undefined) {
     throw new Error("use either --ref or --sha");
@@ -84,6 +90,32 @@ function validateShas(names, shas) {
   if (unexpected.length)
     errors.push(`--sha supplied for undeclared packages: ${unexpected.join(", ")}`);
   if (errors.length) throw new Error(errors.join(". "));
+}
+
+function readLock(lockFile, names) {
+  const file = path.resolve(lockFile);
+  let pins;
+  try {
+    pins = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`read spec package lock ${file}: ${error.message}`, { cause: error });
+  }
+  if (pins === null || typeof pins !== "object" || Array.isArray(pins)) {
+    throw new Error(
+      "spec package lock must be an object mapping package names to full commit SHAs",
+    );
+  }
+
+  const shas = new Map();
+  for (const [name, sha] of Object.entries(pins)) {
+    if (!NAME.test(name) || typeof sha !== "string" || !SHA.test(sha)) {
+      throw new Error(`invalid spec package lock entry for ${JSON.stringify(name)}`);
+    }
+    shas.set(name, sha.toLowerCase());
+  }
+  const missing = names.filter((name) => !shas.has(name));
+  if (missing.length) throw new Error(`spec package lock missing ${missing.join(", ")}`);
+  return shas;
 }
 
 function withAttempts(label, action) {
@@ -140,8 +172,10 @@ function readSpecPackageManifest(name, directory) {
 
 function verifySpecPackage(name, sha, target) {
   try {
-    const checkout = fs.realpathSync(target);
-    const root = fs.realpathSync(git(checkout, "rev-parse", "--show-toplevel"));
+    // Git reports expanded Windows paths even when the profile was requested
+    // through a short-name alias. Compare native paths on both sides.
+    const checkout = fs.realpathSync.native(target);
+    const root = fs.realpathSync.native(git(checkout, "rev-parse", "--show-toplevel"));
     if (path.relative(checkout, root)) throw new Error("expected a Git worktree root");
 
     const head = git(checkout, "rev-parse", "--verify", "HEAD");
@@ -267,10 +301,11 @@ function main() {
     return;
   }
 
+  const shas = options.lock === undefined ? options.shas : readLock(options.lock, uniqueNames);
   const packagesDirectory = path.join(home, "packages");
   fs.mkdirSync(packagesDirectory, { recursive: true });
-  if (options.shas.size) {
-    provisionExact(uniqueNames, options.shas, packagesDirectory);
+  if (shas.size) {
+    provisionExact(uniqueNames, shas, packagesDirectory);
   } else {
     provisionByRef(uniqueNames, options.ref ?? "master", packagesDirectory);
   }

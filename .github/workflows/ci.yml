@@ -230,7 +230,7 @@ jobs:
         run: npm run build -- --types prod,optional
       - name: Install core integration spec packages
         shell: bash
-        run: node script/install-spec-packages.js --package . --home "${{ runner.temp }}/lumine-core-specs" --github-env "$GITHUB_ENV"
+        run: node script/install-spec-packages.js --package . --home "${{ runner.temp }}/lumine-core-specs" --lock script/spec-packages.lock.json --github-env "$GITHUB_ENV"
       - name: Test native window lifecycle services
         shell: bash
         run: |
@@ -377,7 +377,7 @@ jobs:
             ' "$package_dir")
             spec_home="$RUNNER_TEMP/lumine-bundled-specs/$pkg"
             if [ -n "$spec_packages" ]; then
-              if ! node script/install-spec-packages.js --package "$package_dir" --home "$spec_home"; then
+              if ! node script/install-spec-packages.js --package "$package_dir" --home "$spec_home" --lock script/spec-packages.lock.json; then
                 echo "::error::Spec package installation failed: $pkg"
                 failed="$failed $pkg"
                 status=1
