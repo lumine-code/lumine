@@ -3,6 +3,7 @@ const FileRecoveryService = require("../../src/file-recovery-service");
 const fs = require("@lumine-code/fs-plus");
 const fsreal = require("fs");
 const EventEmitter = require("events").EventEmitter;
+const { Readable } = require("node:stream");
 const assert = require("./assert");
 const sinon = require("sinon");
 const { escapeRegExp } = require("@lumine-code/underscore-plus");
@@ -67,7 +68,169 @@ describe("FileRecoveryService", function () {
     });
   });
 
+  describe("when a window closes", () => {
+    it("keeps the abandoned backup for manual recovery and snapshots a later save separately", async () => {
+      const closingWindow = {};
+      const nextWindow = {};
+      const filePath = temp.path();
+      fs.writeFileSync(filePath, "before the failed save");
+      await recoveryService.willSavePath(closingWindow, filePath);
+      fs.writeFileSync(filePath, "partial first write");
+      const [abandonedCopy] = fs.listTreeSync(recoveryDirectory);
+      recoveryService.didCloseWindow(closingWindow);
+
+      fs.writeFileSync(filePath, "later complete content");
+      await recoveryService.willSavePath(nextWindow, filePath);
+      const beforeCrash = fs.listTreeSync(recoveryDirectory);
+      fs.writeFileSync(filePath, "partial second write");
+      await recoveryService.didCrashWindow(nextWindow);
+
+      assert.equal(fs.readFileSync(filePath, "utf8"), "later complete content");
+      assert.equal(beforeCrash.length, 2);
+      assert.deepEqual(fs.listTreeSync(recoveryDirectory), [abandonedCopy]);
+      assert.equal(fs.readFileSync(abandonedCopy, "utf8"), "before the failed save");
+    });
+
+    it("leaves the shared backup active only for windows that still hold leases", async () => {
+      const closingWindow = {};
+      const activeWindow = {};
+      const filePath = temp.path();
+      fs.writeFileSync(filePath, "original");
+      const [first, second, third, fourth] = await Promise.all([
+        recoveryService.willSavePath(closingWindow, filePath),
+        recoveryService.willSavePath(closingWindow, filePath),
+        recoveryService.willSavePath(activeWindow, filePath),
+        recoveryService.willSavePath(activeWindow, filePath),
+      ]);
+      recoveryService.didCloseWindow(closingWindow);
+      recoveryService.didCloseWindow(closingWindow);
+      await recoveryService.didSavePath(closingWindow, filePath, first);
+      await recoveryService.didSavePath(closingWindow, filePath, second);
+
+      await recoveryService.didSavePath(activeWindow, filePath, third);
+      assert.equal(fs.listTreeSync(recoveryDirectory).length, 1);
+      await recoveryService.didSavePath(activeWindow, filePath, fourth);
+      assert.deepEqual(fs.listTreeSync(recoveryDirectory), []);
+    });
+
+    it("does not start a copy when the window closes before stat returns", async () => {
+      const window = {};
+      const filePath = temp.path();
+      fs.writeFileSync(filePath, "original");
+      const started = Promise.withResolvers();
+      const stat = fs.stat;
+      spies
+        .stub(fs, "stat")
+        .callThrough()
+        .withArgs(filePath)
+        .callsFake((target, callback) => started.resolve(() => stat(target, callback)));
+
+      const lease = recoveryService.willSavePath(window, filePath);
+      const resume = await started.promise;
+      recoveryService.didCloseWindow(window);
+      resume();
+
+      assert.isUndefined(await lease);
+      assert.deepEqual(fs.listTreeSync(recoveryDirectory), []);
+    });
+
+    it("retires an unshared copy immediately when its window closes during copying", async () => {
+      const closingWindow = {};
+      const nextWindow = {};
+      const filePath = temp.path();
+      fs.writeFileSync(filePath, "old content");
+      const copyStarted = pauseNextBackup(spies, filePath);
+      const closingLease = recoveryService.willSavePath(closingWindow, filePath);
+      const resumeCopy = await copyStarted;
+      recoveryService.didCloseWindow(closingWindow);
+
+      fs.writeFileSync(filePath, "new content");
+      const admission = observeNextStat(spies, filePath);
+      const nextLease = recoveryService.willSavePath(nextWindow, filePath);
+      await admission;
+      resumeCopy();
+      const [abandoned, live] = await Promise.all([closingLease, nextLease]);
+
+      assert.ok(Number.isInteger(live));
+      fs.writeFileSync(filePath, "partial write");
+      await recoveryService.didCrashWindow(nextWindow);
+      assert.equal(fs.readFileSync(filePath, "utf8"), "new content");
+      assert.isUndefined(abandoned);
+    });
+
+    it("finishes a pending shared copy for a window that remains open", async () => {
+      const closingWindow = {};
+      const activeWindow = {};
+      const filePath = temp.path();
+      fs.writeFileSync(filePath, "original");
+      const copyStarted = pauseNextBackup(spies, filePath);
+      const closingLease = recoveryService.willSavePath(closingWindow, filePath);
+      const resumeCopy = await copyStarted;
+      const admission = observeNextStat(spies, filePath);
+      const activeLease = recoveryService.willSavePath(activeWindow, filePath);
+      await admission;
+      recoveryService.didCloseWindow(closingWindow);
+      resumeCopy();
+      const [abandoned, live] = await Promise.all([closingLease, activeLease]);
+
+      assert.isUndefined(abandoned);
+      assert.ok(Number.isInteger(live));
+      assert.equal(fs.listTreeSync(recoveryDirectory).length, 1);
+      await recoveryService.didSavePath(activeWindow, filePath, live);
+      assert.deepEqual(fs.listTreeSync(recoveryDirectory), []);
+    });
+
+    it("waits for an in-progress restore before taking a new copy after close", async () => {
+      const closingWindow = {};
+      const nextWindow = {};
+      const filePath = temp.path();
+      fs.writeFileSync(filePath, "original");
+      await recoveryService.willSavePath(closingWindow, filePath);
+      fs.writeFileSync(filePath, "partial write");
+
+      const restoreStarted = pauseNextRestore(spies, filePath);
+      const restoring = recoveryService.didCrashWindow(closingWindow);
+      const resumeRestore = await restoreStarted;
+      recoveryService.didCloseWindow(closingWindow);
+
+      const stat = fs.statSync(filePath);
+      spies.stub(fs, "stat").callThrough().withArgs(filePath).yields(null, stat);
+      const backupMkdir = spies.spy(fs, "mkdir").withArgs(recoveryDirectory);
+      const nextLease = recoveryService.willSavePath(nextWindow, filePath);
+      await new Promise((resolve) => setImmediate(resolve));
+      const backupStartedDuringRestore = backupMkdir.called;
+      resumeRestore();
+      const [lease] = await Promise.all([nextLease, restoring]);
+
+      assert.isFalse(backupStartedDuringRestore);
+      assert.ok(Number.isInteger(lease));
+      fs.writeFileSync(filePath, "another partial write");
+      await recoveryService.didCrashWindow(nextWindow);
+      assert.equal(fs.readFileSync(filePath, "utf8"), "original");
+    });
+  });
+
   describe("when a crash happens during a save", () => {
+    it("does not restore a pending copy and accepts saves from the reloaded window", async () => {
+      const window = {};
+      const filePath = temp.path();
+      fs.writeFileSync(filePath, "old content");
+      const copyStarted = pauseNextBackup(spies, filePath);
+      const pendingLease = recoveryService.willSavePath(window, filePath);
+      const resumeCopy = await copyStarted;
+      fs.writeFileSync(filePath, "new content");
+
+      await recoveryService.didCrashWindow(window);
+      resumeCopy();
+      assert.isUndefined(await pendingLease);
+      assert.equal(fs.readFileSync(filePath, "utf8"), "new content");
+
+      assert.ok(Number.isInteger(await recoveryService.willSavePath(window, filePath)));
+      fs.writeFileSync(filePath, "partial write");
+      await recoveryService.didCrashWindow(window);
+      assert.equal(fs.readFileSync(filePath, "utf8"), "new content");
+    });
+
     it("keeps recovery for an overlapping save in the same window after the first lease is released", async () => {
       const window = {};
       const filePath = temp.path();
@@ -184,3 +347,58 @@ describe("FileRecoveryService", function () {
     assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
   });
 });
+
+function pauseNextBackup(spies, filePath) {
+  const started = Promise.withResolvers();
+  spies
+    .stub(fsreal, "createReadStream")
+    .callThrough()
+    .withArgs(filePath)
+    .onFirstCall()
+    .callsFake(() => {
+      const source = Readable.from([fs.readFileSync(filePath)]);
+      started.resolve(() => source.emit("open"));
+      return source;
+    });
+  return started.promise;
+}
+
+function observeNextStat(spies, filePath) {
+  const statReturned = Promise.withResolvers();
+  const stat = fs.stat;
+  spies
+    .stub(fs, "stat")
+    .callThrough()
+    .withArgs(filePath)
+    .onFirstCall()
+    .callsFake((target, callback) =>
+      stat(target, (...args) => {
+        callback(...args);
+        setImmediate(statReturned.resolve);
+      }),
+    );
+  return statReturned.promise;
+}
+
+function pauseNextRestore(spies, filePath) {
+  const started = Promise.withResolvers();
+  const createWriteStream = fsreal.createWriteStream;
+  spies
+    .stub(fsreal, "createWriteStream")
+    .callThrough()
+    .withArgs(filePath)
+    .onFirstCall()
+    .callsFake((target, options) => {
+      const stream = createWriteStream(target, options);
+      const emit = stream.emit;
+      stream.emit = function (event, ...args) {
+        if (event !== "open") return emit.call(this, event, ...args);
+        stream.emit = emit;
+        // The target has been opened and truncated. Delay piping the backup.
+        started.resolve(() => emit.call(this, event, ...args));
+        return true;
+      };
+      return stream;
+    });
+  return started.promise;
+}
