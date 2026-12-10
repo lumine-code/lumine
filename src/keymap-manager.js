@@ -1091,17 +1091,25 @@ module.exports = KeymapManager = (function () {
       const pendingKeyupMatchCandidates = [];
       const disabledBindingSet = new Set(disabledBindings);
 
-      for (var binding of Array.from(this.keyBindings)) {
-        if (!disabledBindingSet.has(binding)) {
-          var doesMatch = binding.matchesKeystrokes(keystrokeArray);
-          if (doesMatch === MATCH_TYPES.EXACT) {
-            exactMatchCandidates.push(binding);
-          } else if (doesMatch === MATCH_TYPES.PARTIAL) {
-            partialMatchCandidates.push(binding);
-          } else if (doesMatch === MATCH_TYPES.PENDING_KEYUP) {
-            partialMatchCandidates.push(binding);
-            pendingKeyupMatchCandidates.push(binding);
-          }
+      // The matcher can skip an unmatched release before a later stroke,
+      // but it cannot skip the first press or match a lone unrelated release.
+      const firstKeystroke =
+        keystrokeArray.length > 1 && isKeyup(keystrokeArray[0]) ? undefined : keystrokeArray[0];
+      for (const binding of Array.from(this.keyBindings)) {
+        if (
+          (firstKeystroke !== undefined && binding.keystrokeArray[0] !== firstKeystroke) ||
+          disabledBindingSet.has(binding)
+        )
+          continue;
+
+        const match = binding.matchesKeystrokes(keystrokeArray);
+        if (match === MATCH_TYPES.EXACT) {
+          exactMatchCandidates.push(binding);
+        } else if (match === MATCH_TYPES.PARTIAL) {
+          partialMatchCandidates.push(binding);
+        } else if (match === MATCH_TYPES.PENDING_KEYUP) {
+          partialMatchCandidates.push(binding);
+          pendingKeyupMatchCandidates.push(binding);
         }
       }
       return { partialMatchCandidates, pendingKeyupMatchCandidates, exactMatchCandidates };

@@ -62,6 +62,35 @@ describe("KeymapManager", function () {
   afterEach(function () {
     return keymapManager.destroy();
   });
+
+  it("screens unrelated first strokes and preserves matching past a leading release", () => {
+    keymapManager.add("first-stroke-test", {
+      "*": {
+        a: "fixture:press",
+        "a b": "fixture:chord",
+        "a ^a": "fixture:pending-release",
+        b: "fixture:unrelated",
+        "^x": "fixture:release",
+      },
+    });
+    const [press, chord, pendingRelease, unrelated, release] = keymapManager.getKeyBindings();
+    const matchUnrelated = spyOn(unrelated, "matchesKeystrokes").and.callThrough();
+
+    expect(keymapManager.findMatchCandidates(["a"], [chord])).toEqual({
+      exactMatchCandidates: [press],
+      partialMatchCandidates: [pendingRelease],
+      pendingKeyupMatchCandidates: [pendingRelease],
+    });
+    expect(keymapManager.findMatchCandidates(["^x"]).exactMatchCandidates).toEqual([release]);
+    expect(matchUnrelated).not.toHaveBeenCalled();
+
+    expect(keymapManager.findMatchCandidates(["^x", "a"])).toEqual({
+      exactMatchCandidates: [press],
+      partialMatchCandidates: [chord, pendingRelease],
+      pendingKeyupMatchCandidates: [pendingRelease],
+    });
+  });
+
   describe("pending keyboard relay query", () => {
     let target, other;
     beforeEach(() => {
