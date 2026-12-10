@@ -18,6 +18,15 @@ function spawnLoginShell() {
   return child;
 }
 
+function spawnHeldLoginShell() {
+  const child = new EventEmitter();
+  child.pid = 4321;
+  child.stdout = new PassThrough();
+  child.kill = jasmine.createSpy("kill login shell");
+  child.unref = jasmine.createSpy("unref login shell");
+  return child;
+}
+
 describe("updateProcessEnv(launchEnv)", function () {
   let originalProcessEnv, originalProcessPlatform, spawn;
 
@@ -319,6 +328,51 @@ describe("updateProcessEnv(launchEnv)", function () {
 
         // Doesn't error
         await updateProcessEnv(null, "linux");
+      });
+
+      it("stops the detached group and finishes if a descendant holds stdout open", async function () {
+        const child = spawnHeldLoginShell();
+        spawn.and.returnValue(child);
+        const signal = spyOn(process, "kill").and.returnValue(true);
+        process.env = { LUMINE_HOME: "/kept", REPLACED: "old" };
+        const exitListeners = process.listenerCount("exit");
+        const reading = updateProcessEnv({ SHELL: "/my/custom/bash" }, "linux");
+        child.stdout.write("FOO=complete\0INCOMPLETE=truncated");
+        child.exitCode = 0;
+        child.emit("exit", 0, null);
+
+        window.advanceClock(4999);
+        expect(signal).not.toHaveBeenCalled();
+        window.advanceClock(1);
+        expect(signal).toHaveBeenCalledOnceWith(-child.pid, "SIGKILL");
+        expect(child.kill).not.toHaveBeenCalled();
+        expect(child.stdout.destroyed).toBe(false);
+
+        window.advanceClock(250);
+        await reading;
+        expect(child.stdout.destroyed).toBe(true);
+        expect(child.unref).toHaveBeenCalledTimes(1);
+        expect(process.listenerCount("exit")).toBe(exitListeners);
+        expect(process.env).toEqual({ LUMINE_HOME: "/kept", FOO: "complete" });
+      });
+
+      it("falls back to the shell handle and retains existing environment without complete records", async function () {
+        const child = spawnHeldLoginShell();
+        spawn.and.returnValue(child);
+        spyOn(process, "kill").and.throwError(
+          Object.assign(new Error("denied"), { code: "EPERM" }),
+        );
+        child.kill.and.callFake(() => child.emit("close", null, "SIGKILL"));
+        process.env = { KEEP: "old" };
+        const reading = updateProcessEnv({ SHELL: "/my/custom/bash" }, "linux");
+        child.stdout.write("INCOMPLETE=truncated");
+
+        window.advanceClock(5000);
+        await reading;
+        expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
+        expect(process.env).toEqual({ KEEP: "old" });
+        window.advanceClock(250);
+        expect(child.unref).not.toHaveBeenCalled();
       });
     });
 

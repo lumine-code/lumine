@@ -10,6 +10,8 @@ const ENVIRONMENT_VARIABLES_TO_PRESERVE = new Set([
 ]);
 
 const PLATFORMS_KNOWN_TO_WORK = new Set(["darwin", "linux"]);
+const SHELL_TIMEOUT_MS = 5000;
+const SHELL_CLOSE_GRACE_MS = 250;
 
 // Shell command that returns env var=value lines separated by \0s so that
 // newlines are handled properly. Note: need to use %c to inject the \0s
@@ -66,43 +68,61 @@ function shouldGetEnvFromShell(env, platform = process.platform) {
 }
 
 async function getEnvFromShell(env) {
-  let { stdout, error } = await new Promise((resolve) => {
-    let child;
-    let error;
-    let stdout = "";
-    let done = false;
-    const cleanup = () => {
-      if (!done && child) {
-        child.kill();
-        done = true;
-      }
-    };
-    process.once("exit", cleanup);
-    setTimeout(() => {
-      cleanup();
-    }, 5000);
-    child = childProcess.spawn(env.SHELL, ["-ilc", ENV_COMMAND], {
+  const { stdout, error, timedOut } = await new Promise((resolve) => {
+    const child = childProcess.spawn(env.SHELL, ["-ilc", ENV_COMMAND], {
       encoding: "utf8",
       detached: true,
       stdio: ["ignore", "pipe", process.stderr],
     });
     const buffers = [];
-    child.on("error", (e) => {
-      done = true;
-      error = e;
-    });
-    child.stdout.on("data", (data) => {
-      buffers.push(data);
-    });
-    child.on("close", (_code, _signal) => {
-      done = true;
-      process.removeListener("exit", cleanup);
-      if (buffers.length) {
-        stdout = Buffer.concat(buffers).toString("utf8");
+    let error;
+    let timedOut = false;
+    let done = false;
+    let closeTimer;
+    const terminate = () => {
+      if (Number.isSafeInteger(child.pid) && child.pid > 0) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+          return;
+        } catch (error) {
+          if (error.code === "ESRCH") return;
+        }
       }
-
-      resolve({ stdout, error });
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // The shell can exit while being signalled.
+      }
+    };
+    const collect = (data) => buffers.push(data);
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearTimeout(closeTimer);
+      process.removeListener("exit", terminate);
+      child.removeListener("close", finish);
+      child.stdout?.removeListener("data", collect);
+      const output = Buffer.concat(buffers);
+      const complete = timedOut ? output.subarray(0, output.lastIndexOf(0) + 1) : output;
+      resolve({ stdout: complete.toString("utf8"), error, timedOut });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      // A child outside the shell's process group may still hold stdout open.
+      closeTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.unref();
+        finish();
+      }, SHELL_CLOSE_GRACE_MS);
+      terminate();
+    }, SHELL_TIMEOUT_MS);
+    process.once("exit", terminate);
+    child.on("error", (spawnError) => {
+      error = spawnError;
     });
+    child.stdout?.on("data", collect);
+    child.once("close", finish);
   });
 
   if (error) {
@@ -134,7 +154,7 @@ async function getEnvFromShell(env) {
       result[key] = value;
     }
   }
-  return result;
+  return timedOut && Object.keys(result).length === 0 ? null : result;
 }
 
 module.exports = { updateProcessEnv, shouldGetEnvFromShell };
