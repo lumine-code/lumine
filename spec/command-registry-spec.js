@@ -639,7 +639,7 @@ describe("CommandRegistry", () => {
       });
       expect(Object.isFrozen(presentation)).toBe(true);
       expect(Object.isFrozen(presentation.keystrokes)).toBe(true);
-      expect(keymapManager.findKeyBindings).toHaveBeenCalledOnceWith({ target: child });
+      expect(keymapManager.findKeyBindings).toHaveBeenCalledOnceWith();
       expect(
         registry.getCommandPresentation("namespace:missing", { target: grandchild }),
       ).toBeNull();
@@ -673,7 +673,7 @@ describe("CommandRegistry", () => {
         { name: "namespace:second", displayName: "Second", enabled: true, keystrokes: ["alt-y"] },
       ]);
       expect(registry.findCommands).toHaveBeenCalledTimes(1);
-      expect(keymapManager.findKeyBindings).toHaveBeenCalledOnceWith({ target: child });
+      expect(keymapManager.findKeyBindings).toHaveBeenCalledOnceWith();
       expect(Object.isFrozen(presentations)).toBe(true);
       expect(presentations.every(Object.isFrozen)).toBe(true);
       expect(presentations.every(({ keystrokes }) => Object.isFrozen(keystrokes))).toBe(true);

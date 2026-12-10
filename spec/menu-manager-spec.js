@@ -509,7 +509,7 @@ describe("MenuManager", function () {
       ]);
       const find = spyOn(lumine.keymaps, "findKeyBindings").and.callThrough();
       menu.prepareNativeTemplate(target);
-      expect(find).toHaveBeenCalledOnceWith({ target });
+      expect(find).toHaveBeenCalledOnceWith();
     });
 
     it("resolves explicit shortcut targets before sending serializable row state", () => {

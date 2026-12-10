@@ -377,6 +377,7 @@ module.exports = class CommandRegistry {
     const selectors = Object.hasOwn(this.selectorBasedListenersByCommandName, commandName)
       ? this.selectorBasedListenersByCommandName[commandName]
       : null;
+    if (!inline && !selectors?.some(({ descriptor }) => descriptor.checked != null)) return null;
     for (const currentTarget of commandTargetPath(target)) {
       let listener = inline?.get(currentTarget)?.at(-1);
       if (!listener) {

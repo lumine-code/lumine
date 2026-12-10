@@ -6,15 +6,28 @@ const _ = require("@lumine-code/underscore-plus");
 // while native and abort rules block the keystroke through the ancestor chain.
 function keyBindingsForTarget(keymapManager, target) {
   if (!keymapManager || typeof target?.webkitMatchesSelector !== "function") return [];
-  const candidates = keymapManager.findKeyBindings({ target });
-  const resolved = new Map();
+  const bindings = keymapManager.findKeyBindings();
+  const selectors = new Set(bindings.map((binding) => binding.selector));
+  const matchingSelectorsByElement = [];
+  const scopedBindings = [];
   const document = target.ownerDocument ?? globalThis.document;
   for (let element = target; element && element !== document; element = element.parentElement) {
-    const matching = candidates
-      .filter((binding) => element.webkitMatchesSelector?.(binding.selector))
-      .sort((left, right) => left.compare(right));
+    const matchingSelectors = new Set();
+    for (const selector of selectors) {
+      if (element.webkitMatchesSelector?.(selector)) matchingSelectors.add(selector);
+    }
+    if (matchingSelectors.size === 0) continue;
+    matchingSelectorsByElement.push(matchingSelectors);
+    for (const binding of sortedMatchingBindings(bindings, matchingSelectors)) {
+      scopedBindings.push(binding);
+    }
+  }
+
+  // The flattened order of scoped matches breaks ties in the resolver's sort.
+  const resolved = new Map();
+  for (const matchingSelectors of matchingSelectorsByElement) {
     const seenHere = new Set();
-    for (const binding of matching) {
+    for (const binding of sortedMatchingBindings(scopedBindings, matchingSelectors)) {
       if (resolved.has(binding.keystrokes) || seenHere.has(binding.keystrokes)) continue;
       seenHere.add(binding.keystrokes);
       if (binding.command !== "unset!") resolved.set(binding.keystrokes, binding);
@@ -30,6 +43,12 @@ function keyBindingsForTarget(keymapManager, target) {
     }
     return true;
   });
+}
+
+function sortedMatchingBindings(bindings, selectors) {
+  return bindings
+    .filter((binding) => selectors.has(binding.selector))
+    .sort((left, right) => left.compare(right));
 }
 
 // Unscoped tooltip callers retain their catalogue lookup. Targeted hints use

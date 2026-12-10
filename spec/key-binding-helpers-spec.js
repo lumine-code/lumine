@@ -53,6 +53,27 @@ describe("targeted key binding hints", () => {
     expect(mappings()).toEqual([{ keystrokes: "ctrl-x", command: "hint:priority" }]);
   });
 
+  it("keeps interleaved selector bindings in order when their priorities compare as NaN", () => {
+    keymaps.add("first", { ".hint-editor": { "ctrl-y": "hint:first" } }, NaN);
+    keymaps.add("second", { ".hint-workspace .hint-editor": { "ctrl-x": "hint:second" } }, NaN);
+    keymaps.add("third", { ".hint-editor": { "ctrl-x": "hint:third" } }, NaN);
+
+    expect(mappings()).toEqual([
+      { keystrokes: "ctrl-y", command: "hint:first" },
+      { keystrokes: "ctrl-x", command: "hint:second" },
+    ]);
+  });
+
+  it("preserves scoped candidate order when a tied unset also matches an ancestor", () => {
+    workspace.classList.add("hint-shared");
+    editor.classList.add("hint-shared");
+    keymaps.add("ancestor", { ".hint-workspace": { "ctrl-x": "hint:ancestor" } });
+    keymaps.add("shared", { ".hint-shared": { "ctrl-x": "unset!" } });
+    for (const binding of keymaps.getKeyBindings()) spyOn(binding, "compare").and.returnValue(0);
+
+    expect(mappings()).toEqual([]);
+  });
+
   it("lets unset skip local bindings and reveal the ancestor's binding", () => {
     keymaps.add("default", {
       ".hint-workspace": { "ctrl-x": "hint:ancestor" },
@@ -89,17 +110,29 @@ describe("targeted key binding hints", () => {
     expect(mappings()).toEqual([{ keystrokes: "ctrl-k ctrl-x", command: "hint:chord" }]);
   });
 
-  it("scans bindings once without dispatching or changing the pending keyboard sequence", () => {
-    keymaps.add("default", { ".hint-editor": { "ctrl-k ctrl-x": "hint:chord" } });
+  it("matches each selector once per element without disturbing the pending sequence", () => {
+    keymaps.add("default", {
+      ".hint-editor": {
+        "ctrl-k ctrl-x": "hint:chord",
+        "ctrl-k ctrl-y": "hint:alternate",
+      },
+    });
     const find = spyOn(keymaps, "findKeyBindings").and.callThrough();
+    const matchesEditor = spyOn(editor, "webkitMatchesSelector").and.callThrough();
+    const matchesWorkspace = spyOn(workspace, "webkitMatchesSelector").and.callThrough();
     const dispatch = spyOn(keymaps, "dispatchCommandEvent");
     const queued = ["ctrl-k"];
     const pending = [];
     keymaps.queuedKeystrokes = queued;
     keymaps.pendingPartialMatches = pending;
 
-    expect(mappings()).toEqual([{ keystrokes: "ctrl-k ctrl-x", command: "hint:chord" }]);
-    expect(find).toHaveBeenCalledOnceWith({ target: editor });
+    expect(mappings()).toEqual([
+      { keystrokes: "ctrl-k ctrl-y", command: "hint:alternate" },
+      { keystrokes: "ctrl-k ctrl-x", command: "hint:chord" },
+    ]);
+    expect(find).toHaveBeenCalledOnceWith();
+    expect(matchesEditor).toHaveBeenCalledOnceWith(".hint-editor");
+    expect(matchesWorkspace).toHaveBeenCalledOnceWith(".hint-editor");
     expect(dispatch).not.toHaveBeenCalled();
     expect(keymaps.queuedKeystrokes).toBe(queued);
     expect(keymaps.pendingPartialMatches).toBe(pending);

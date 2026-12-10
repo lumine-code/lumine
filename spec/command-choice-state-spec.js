@@ -124,6 +124,28 @@ describe("Command choice state", () => {
     expect(registry.getCommandState("toString", { target })).toBeNull();
   });
 
+  it("skips scope matching only while no selector registration can supply choice state", () => {
+    const name = "choice-state:optional";
+    registry.add(".choice-state-child", name, () => {});
+    const matches = spyOn(target, "webkitMatchesSelector").and.callThrough();
+
+    expect(registry.getCommandState(name, { target })).toBeNull();
+    expect(matches).not.toHaveBeenCalled();
+
+    const choice = registry.add(".choice-state-target", name, {
+      type: "radio",
+      checked: true,
+      didDispatch() {},
+    });
+    expect(registry.getCommandState(name, { target })).toEqual({ type: "radio", checked: true });
+    expect(matches).toHaveBeenCalled();
+
+    choice.dispose();
+    matches.calls.reset();
+    expect(registry.getCommandState(name, { target })).toBeNull();
+    expect(matches).not.toHaveBeenCalled();
+  });
+
   it("evaluates state in shared command presentations without leaking its callback", () => {
     registry.add(".choice-state-child", "choice-state:mixed", {
       checked: () => "mixed",
