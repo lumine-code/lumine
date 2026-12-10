@@ -292,6 +292,54 @@ describe("Tree-sitter static injections", () => {
     expect(layers(mode).map((layer) => layer.grammar.scopeName)).toEqual(["source.static-later"]);
   });
 
+  it("skips a fixed query until its target alias is registered", async () => {
+    await root.setQueryForTest(
+      "injectionsQuery",
+      `
+      ((call arguments: (argument_list (integer) @injection.content)) @injection.owner
+       (#set! injection.language "  LaTe-AlIaS  "))
+      `,
+    );
+    const query = await root.getQuery("injectionsQuery");
+    const matches = spyOn(query, "matches").and.callThrough();
+    const { buffer, mode } = await start("call(10, 20)");
+    await replace(buffer, mode, "20", "21");
+    expect(matches).not.toHaveBeenCalled();
+    expect(layers(mode).length).toBe(0);
+
+    const target = grammar("source.static-later", ["late-alias"]);
+    mode.updateInjectionsForGrammar(target);
+    await mode.atGrammarSettlement();
+    expect(matches).toHaveBeenCalled();
+    expect(layers(mode).map((layer) => layer.grammar)).toEqual([target]);
+    expect(layers(mode).map(contents)).toEqual([["10", "21"]]);
+
+    matches.calls.reset();
+    registry.removeGrammar(target);
+    mode.repopulateInjections();
+    await mode.atGrammarSettlement();
+    expect(matches).not.toHaveBeenCalled();
+    expect(layers(mode).length).toBe(0);
+
+    registry.addGrammar(target);
+    mode.updateInjectionsForGrammar(target);
+    await mode.atGrammarSettlement();
+    expect(layers(mode).map(contents)).toEqual([["10", "21"]]);
+  });
+
+  it("still scans a query mixing an unavailable fixed target and a language capture", async () => {
+    await root.setQueryForTest(
+      "injectionsQuery",
+      `
+      ((integer) @injection.owner @injection.content (#set! injection.language "missing"))
+      ${callQuery}
+      `,
+    );
+    const { mode } = await start("one(10)");
+    expect(layers(mode).map((layer) => layer.grammar.scopeName)).toEqual(["source.static-one"]);
+    expect(layers(mode).map(contents)).toEqual([["10"]]);
+  });
+
   it("bounds combined layers and reuses untouched groups on local edits", async () => {
     await root.setQueryForTest(
       "injectionsQuery",

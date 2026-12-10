@@ -3917,6 +3917,12 @@ class LanguageLayer {
     for (const lang of this.recognizedLanguageStrings) {
       if (matches(lang, grammar, cache)) return true;
     }
+    // A fixed query can skip discovery while its targets are absent. Consult
+    // its declared names so registration can discover matches in existing text.
+    for (const { languageName } of this.queries.injectionsQuery?.injectionDescriptors?.values() ??
+      []) {
+      if (languageName && matches(languageName, grammar, cache)) return true;
+    }
     return false;
   }
 
@@ -5665,16 +5671,16 @@ class LanguageLayer {
   _collectStaticInjectionCandidates(tree, range, injectionPointVersion, state = null) {
     const query = this.queries.injectionsQuery;
     if (!query) return [];
+    // Fixed rules can produce a layer only when their target is registered.
+    // Private indentation also omits targets that cannot affect indentation.
     if (
-      this.languageMode.indentationOnly &&
+      (!state || this.languageMode.indentationOnly) &&
       query.injectionDescriptors &&
-      [...query.injectionDescriptors.values()].every(
-        ({ languageName }) =>
-          languageName &&
-          !this.languageMode.injectionCanAffectIndentation(
-            this.languageMode.grammarForLanguageString(languageName),
-          ),
-      )
+      [...query.injectionDescriptors.values()].every(({ languageName }) => {
+        if (!languageName) return false;
+        const grammar = this.languageMode.grammarForLanguageString(languageName);
+        return !grammar || !this.languageMode.injectionCanAffectIndentation(grammar);
+      })
     )
       return [];
     const indentationRanges = this.languageMode.indentationRanges;
