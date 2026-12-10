@@ -470,7 +470,7 @@ module.exports = class PaneContainer {
   }
 
   paneForItem(item) {
-    return find(this.getPanes(), (pane) => pane.getItems().includes(item));
+    return find(this.getPanes(), (pane) => pane.hasItem(item));
   }
 
   saveAll() {
@@ -545,12 +545,12 @@ module.exports = class PaneContainer {
       this.emitter.emit("did-add-pane", event);
       return;
     }
-    const items = [...event.pane.getItems()];
+    const items = event.pane.getItems();
     for (const item of items) this.registerItem(item);
     this.emitter.emit("did-add-pane", event);
     for (let i = 0, length = items.length; i < length; i++) {
       const item = items[i];
-      if (event.pane.getItems().includes(item) && this.itemRegistry.hasItem(item))
+      if (event.pane.hasItem(item) && this.itemRegistry.hasItem(item))
         this.didAddPaneItem(item, event.pane, i);
     }
   }
@@ -612,9 +612,7 @@ module.exports = class PaneContainer {
     if (this.itemRegistry.hasItem(item) || this.globalItemRegistry?.hasItem(item)) {
       throw new Error("The workspace can only contain one instance of a pane item.");
     }
-    if (
-      this.workspace?.getPanes().some((owner) => owner !== pane && owner.getItems().includes(item))
-    ) {
+    if (this.workspace?.getPanes().some((owner) => owner !== pane && owner.hasItem(item))) {
       throw new Error("The workspace can only contain one instance of a pane item.");
     }
   }
@@ -625,7 +623,7 @@ module.exports = class PaneContainer {
   }
 
   didAddPaneItem(item, pane, index, options = {}) {
-    if (!this.itemRegistry.hasItem(item) || !pane.getItems().includes(item)) return;
+    if (!this.itemRegistry.hasItem(item) || !pane.hasItem(item)) return;
     this.emitter.emit("did-add-pane-item", {
       item,
       pane,

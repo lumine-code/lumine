@@ -16,6 +16,35 @@ describe("PaneContainer", () => {
     };
   });
 
+  describe("::paneForItem()", () => {
+    it("finds live membership without copying item lists", () => {
+      const container = new PaneContainer(params);
+      try {
+        const source = container.getActivePane();
+        source.addItem({});
+        const item = {};
+        const destination = source.splitRight({ items: [item], activate: false });
+        const absent = {};
+        const snapshot = destination.getItems();
+        snapshot.splice(0, 1, absent);
+
+        const sourceReads = spyOn(source, "getItems").and.callThrough();
+        const destinationReads = spyOn(destination, "getItems").and.callThrough();
+        expect(container.paneForItem(item)).toBe(destination);
+        expect(container.paneForItem(absent)).toBeUndefined();
+        expect(sourceReads).not.toHaveBeenCalled();
+        expect(destinationReads).not.toHaveBeenCalled();
+
+        destination.moveItemToPane(item, source, undefined, { preserveSourcePane: true });
+        expect(container.paneForItem(item)).toBe(source);
+        source.removeItem(item);
+        expect(container.paneForItem(item)).toBeUndefined();
+      } finally {
+        container.destroy();
+      }
+    });
+  });
+
   describe("serialization", () => {
     let containerA, pane1A, pane2A, pane3A;
 

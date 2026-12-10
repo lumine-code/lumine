@@ -547,6 +547,11 @@ module.exports = class Pane {
     return this.items.slice();
   }
 
+  /** @private */
+  hasItem(item) {
+    return this.items.includes(item);
+  }
+
   /**
    * @public
    * @status public
@@ -1103,7 +1108,7 @@ module.exports = class Pane {
     };
     const owner = () =>
       this.container?.workspace?.paneForItem(item) ||
-      (this.items.includes(item) ? this : pane.getItems().includes(item) ? pane : null);
+      (this.hasItem(item) ? this : pane.hasItem(item) ? pane : null);
     let accepted = false;
     const previousMovingItem = this.movingItem;
     this.movingItem = item;
