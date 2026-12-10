@@ -1,5 +1,6 @@
 const { spawn } = require("child_process");
 const fs = require("fs");
+const { terminateWindowsProcessTree } = require("./process-tree");
 
 // Runs the system git binary via child_process for GitRunner. The exec contract
 // keeps the rest of the git stack unchanged: `exec(args, workingDirectory,
@@ -103,24 +104,14 @@ function createGitExec(gitPath) {
         if (terminating) return;
         terminating = true;
         if (process.platform === "win32" && child.pid) {
-          try {
-            const sweep = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-              windowsHide: true,
-              stdio: "ignore",
-            });
-            const finish = () => {
-              try {
-                child.kill(killSignal);
-              } catch {
-                /* already exited */
-              }
-            };
-            sweep.once("close", finish);
-            sweep.once("error", finish);
-            return;
-          } catch {
-            /* fall back to the owned parent */
-          }
+          terminateWindowsProcessTree(child.pid, () => {
+            try {
+              child.kill(killSignal);
+            } catch {
+              /* already exited */
+            }
+          });
+          return;
         } else if (child.pid) {
           try {
             process.kill(-child.pid, killSignal);

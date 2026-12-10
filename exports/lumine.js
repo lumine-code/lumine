@@ -13,6 +13,7 @@ const { watchDirectory, watchFile } = require("../src/file-watch");
 const { Icon } = require("../src/icon-descriptor");
 const { isSaveCancellationError } = require("../src/save-errors");
 const { updateRecentItemIds } = require("../src/select-list-recents");
+const { terminateWindowsProcessTree } = require("../src/process-tree");
 
 const lumineExport = {
   BufferedNodeProcess,
@@ -32,6 +33,7 @@ const lumineExport = {
   CompositeDisposable,
   isSaveCancellationError,
   updateRecentItemIds,
+  terminateWindowsProcessTree,
   watchDirectory,
   watchFile,
   // The factories an `icons.provider` builds its answers with. `Icon.none()` in

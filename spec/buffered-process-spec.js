@@ -3,6 +3,44 @@ const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const BufferedProcess = require("../src/buffered-process");
 const { EventEmitter } = require("events");
+const { terminateWindowsProcessTree } = require("lumine");
+
+if (process.platform === "win32") {
+  describe("terminateWindowsProcessTree", () => {
+    it("reports an asynchronous launch error once even when close follows", () => {
+      const helper = new EventEmitter();
+      const spawn = spyOn(ChildProcess, "spawn").and.returnValue(helper);
+      const complete = jasmine.createSpy("complete");
+      const error = new Error("taskkill could not start");
+
+      expect(terminateWindowsProcessTree(321, complete)).toBe(helper);
+      expect(spawn.calls.argsFor(0)).toEqual([
+        "taskkill",
+        ["/PID", "321", "/T", "/F"],
+        { windowsHide: true, stdio: "ignore" },
+      ]);
+      expect(complete).not.toHaveBeenCalled();
+      helper.emit("error", error);
+      helper.emit("close", 0, null);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(complete.calls.argsFor(0)[0].error).toBe(error);
+    });
+
+    it("reports synchronous spawn failures and rejects invalid root IDs before spawning", () => {
+      const error = new Error("spawn failed");
+      const spawn = spyOn(ChildProcess, "spawn").and.callFake(() => {
+        throw error;
+      });
+      const complete = jasmine.createSpy("complete");
+
+      expect(terminateWindowsProcessTree(321, complete)).toBeNull();
+      expect(complete.calls.argsFor(0)[0].error).toBe(error);
+      expect(terminateWindowsProcessTree(-1, complete)).toBeNull();
+      expect(complete.calls.argsFor(1)[0].error.message).toBe("Expected a positive process ID.");
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+  });
+}
 
 describe("BufferedProcess", function () {
   describe("when a bad command is specified", function () {
