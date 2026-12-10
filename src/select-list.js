@@ -16,6 +16,7 @@ const $ = etch.dom;
 // matcher knob.
 const DEFAULT_MAX_RESULTS = SelectListModel.DEFAULT_PAGE_SIZE;
 const FILTER_PROGRESS_DELAY = 250;
+const PRESERVE_POSITION = Object.freeze({ mode: "preserve-position" });
 
 // The component's own last row when matches exceed the cap. Never handed to the
 // consumer's callbacks: confirming it grows the list, selecting it reads as
@@ -261,7 +262,12 @@ class SelectList extends InputDialog {
     if (initial === undefined) {
       return { allowEmpty: selection.allowEmpty === true, initial: undefined };
     }
-    if (!initial || typeof initial !== "object" || Array.isArray(initial)) {
+    if (
+      !initial ||
+      typeof initial !== "object" ||
+      Array.isArray(initial) ||
+      initial.mode === PRESERVE_POSITION.mode
+    ) {
       throw new TypeError("selection.initial must be {mode: 'first'|'none'} or {id}.");
     }
     return { allowEmpty: selection.allowEmpty === true, initial };
@@ -617,6 +623,11 @@ class SelectList extends InputDialog {
     void this.updateComponent();
   }
 
+  endSession() {
+    super.endSession();
+    if (this.queryWork?.selection.previous) this.cancelQueryWork();
+  }
+
   initialSelectionForSession() {
     const selection = this.normalizeSelection(this.props.selection);
     return selection.initial ?? { mode: selection.allowEmpty ? "none" : "first" };
@@ -798,6 +809,7 @@ class SelectList extends InputDialog {
 
     const searchInWorker = this.shouldSearchInWorker(this.props, query);
     const selection = searchInWorker ? this.selectionForSearch({ query }, previousSelection) : null;
+    const previousPublication = this.queryWork?.selection.previous;
     this.model._applyUpdate({ query }, false, searchInWorker ? [] : undefined);
     this.cancelQueryWork(searchInWorker);
     if (!searchInWorker) this.clearQueryFailure();
@@ -805,7 +817,9 @@ class SelectList extends InputDialog {
     this.resetRenderedItems();
     this.syncModelState();
     if (searchInWorker) this.startQueryWork(selection);
-    this.publishSelectionChange(previousSelection, "source");
+    if (!selection?.previous) {
+      this.publishSelectionChange(previousPublication ?? previousSelection, "source");
+    }
     const updatePromise = this.updateComponent();
     const completion = Promise.all([sourcePromise, updatePromise, this.queryWork?.promise]).then(
       () => undefined,
@@ -1050,16 +1064,38 @@ class SelectList extends InputDialog {
       "recentIds" in modelChanges;
     const searchInWorker =
       changesModel && !recentsOnly && this.shouldSearchInWorker(nextProps, modelChanges.query);
-    const querySelection = searchInWorker
-      ? this.selectionForSearch(modelChanges, previousSelection)
-      : null;
+    const preservePosition = modelChanges.initialSelection?.mode === PRESERVE_POSITION.mode;
+    const replacesPending = changesModel && !recentsOnly && this.queryWork?.selection.previous;
+    const querySelection =
+      searchInWorker || preservePosition || replacesPending
+        ? this.selectionForSearch(
+            modelChanges,
+            previousSelection,
+            (preservePosition || replacesPending) &&
+              "query" in props &&
+              (!this.getQueryStatus().available || String(props.query ?? "") !== this.getQuery()),
+          )
+        : null;
     if (changesModel) {
-      if (searchInWorker && querySelection.initial)
+      let selectionAnchor;
+      if (searchInWorker && querySelection.initial) {
         modelChanges.initialSelection = { mode: "none" };
+      } else if (!searchInWorker && preservePosition) {
+        selectionAnchor = querySelection.anchor ?? { id: null, index: -1 };
+      } else if (
+        !searchInWorker &&
+        querySelection?.retainId != null &&
+        !modelChanges.initialSelection
+      ) {
+        modelChanges.initialSelection = PRESERVE_POSITION;
+        selectionAnchor = { id: querySelection.retainId, index: -1 };
+      }
       this.model._applyUpdate(
         modelChanges,
         false,
         recentsOnly ? this.model._filteredRecords : searchInWorker ? [] : undefined,
+        undefined,
+        selectionAnchor,
       );
       if (!recentsOnly) this.cancelQueryWork(searchInWorker);
       this.matching.clearOutdatedWorker(this.model.getGeneration());
@@ -1098,7 +1134,6 @@ class SelectList extends InputDialog {
     for (const key of listProps) {
       if (key in props) this.props[key] = props[key];
     }
-    if (!this.supportsKeepOpen()) this.changeKeepOpenState(false);
     if ("items" in props) delete this.props.sections;
     if ("sections" in props) this.props.sections = props.sections;
     if (itemsChanged) this.props.items = this.model._getItemsReference();
@@ -1109,11 +1144,22 @@ class SelectList extends InputDialog {
     this.modelGetItemId = nextGetItemId;
     this.modelSearch = nextSearch;
 
-    this.suppressModelQueryUpdate = true;
+    // A reentrant observer must inherit a deferred selection notification
+    // even if it replaces the query before the worker gets its first turn.
+    const startsBeforeObservers = searchInWorker && querySelection.previous != null;
+    if (startsBeforeObservers) this.startQueryWork(querySelection);
+    const wasSuppressingModelQueryUpdate = this.suppressModelQueryUpdate;
     try {
+      if (!this.supportsKeepOpen()) this.changeKeepOpenState(false);
+      this.suppressModelQueryUpdate = true;
       super.updateProps(props);
+    } catch (error) {
+      if (startsBeforeObservers && this.queryWork?.selection === querySelection) {
+        this.cancelQueryWork();
+      }
+      throw error;
     } finally {
-      this.suppressModelQueryUpdate = false;
+      this.suppressModelQueryUpdate = wasSuppressingModelQueryUpdate;
     }
     if (this.destroyed) return;
     if (changesModel && !searchInWorker && !recentsOnly) this.clearQueryFailure();
@@ -1131,6 +1177,7 @@ class SelectList extends InputDialog {
       this.resetRenderedItems();
       this.syncModelState();
       if (
+        !startsBeforeObservers &&
         pendingSearch &&
         !this.queryWork &&
         pendingSearch.query === this.model.getQuery() &&
@@ -1138,7 +1185,12 @@ class SelectList extends InputDialog {
         pendingSearch.records === this.model._records
       )
         this.startQueryWork(querySelection);
-      this.publishSelectionChange(previousSelection, itemsChanged ? "items" : "update");
+      if (!searchInWorker || !querySelection.previous) {
+        this.publishSelectionChange(
+          querySelection?.previous ?? previousSelection,
+          itemsChanged ? "items" : "update",
+        );
+      }
     }
 
     if (itemsChanged) {
@@ -1322,7 +1374,7 @@ class SelectList extends InputDialog {
    * Replace a flat item source while preserving selection by default.
    * @param {Array<*>} items - Replacement source.
    * @param {Object} [options] - Selection behavior for this update.
-   * @param {Object} [options.selection] - Override selection with {mode: "first"}, {mode: "none"}, or {id}. Otherwise preserve selection by stable ID when possible.
+   * @param {Object} [options.selection] - Override selection with {mode: "first"}, {mode: "none"}, {mode: "preserve-position"}, or {id}. Preserve-position keeps the selected stable ID or selects its prior filtered index, capped at the last result.
    * @returns {Promise<void>}
    */
   setItems(items, options = {}) {
@@ -1336,7 +1388,7 @@ class SelectList extends InputDialog {
    * Replace the source with explicitly grouped sections.
    * @param {Array<Object>} sections - Section records with a required non-null primitive id and items array; additional section metadata is retained.
    * @param {Object} [options] - Selection behavior for this update.
-   * @param {Object} [options.selection] - Override selection with {mode: "first"}, {mode: "none"}, or {id}. Otherwise preserve selection by stable ID when possible.
+   * @param {Object} [options.selection] - Selection options accepted by setItems.
    * @returns {Promise<void>}
    */
   setSections(sections, options = {}) {
@@ -1370,7 +1422,11 @@ class SelectList extends InputDialog {
   refreshScores() {
     this.matching.refreshScores();
     if (!this.getQueryStatus().available) return this.updateComponent();
-    return this.update({ query: this.getQuery() });
+    const selection = this.queryWork?.selection.initial;
+    return this.update({
+      query: this.getQuery(),
+      ...(selection?.mode === PRESERVE_POSITION.mode ? { itemUpdateOptions: { selection } } : {}),
+    });
   }
 
   /**
@@ -1491,11 +1547,13 @@ class SelectList extends InputDialog {
 
   didChangeQuery() {
     if (!this.getQueryStatus().available) {
+      const previousPublication = this.queryWork?.selection.previous;
       this.cancelQueryWork(false);
       if (this.model) {
         this.model._applyUpdate({ query: "" }, false, []);
         this.syncModelState();
         this.resetRenderedItems();
+        if (previousPublication) this.publishSelectionChange(previousPublication, "query");
       }
       super.didChangeQuery();
       return;
@@ -1508,7 +1566,12 @@ class SelectList extends InputDialog {
         ...(this.overflowSectionsActive ? { items: this.props.items } : {}),
       };
       const searchInWorker = this.shouldSearchInWorker(this.props, changes.query);
-      const selection = searchInWorker ? this.selectionForSearch(changes, previousSelection) : null;
+      const selection = searchInWorker
+        ? this.selectionForSearch(changes, previousSelection, true)
+        : null;
+      previousSelection = selection?.previous
+        ? null
+        : (this.queryWork?.selection.previous ?? previousSelection);
       this.model._applyUpdate(changes, false, searchInWorker ? [] : undefined);
       this.cancelQueryWork(searchInWorker);
       this.overflowSectionsActive = false;
@@ -1586,12 +1649,32 @@ class SelectList extends InputDialog {
     this.queryFailureStatus = null;
   }
 
-  selectionForSearch(changes, previous) {
-    if ("initialSelection" in changes)
-      return { initial: SelectListModel.normalizeInitialSelection(changes.initialSelection) };
-    if (changes.query === undefined || changes.query === this.model.getQuery())
-      return this.queryWork?.selection ?? { retainId: previous.id };
-    return {};
+  selectionForSearch(changes, previous, rawQueryChanged = false) {
+    const sameQuery = changes.query === undefined || changes.query === this.model.getQuery();
+    const pending = this.queryWork?.selection;
+    const previousPublication = pending?.previous;
+    // Keep the notification baseline even after a new query invalidates its
+    // right to restore the previous row or position.
+    const anchor =
+      sameQuery && !rawQueryChanged ? (previousPublication ? pending.anchor : previous) : null;
+    if ("initialSelection" in changes) {
+      const initial = SelectListModel.normalizeInitialSelection(changes.initialSelection);
+      const publication =
+        initial.mode === PRESERVE_POSITION.mode
+          ? (previousPublication ?? previous)
+          : previousPublication;
+      return { initial, previous: publication, anchor };
+    }
+    // An ordinary update may retain the prior ID, but the explicit positional
+    // fallback belongs only to the source publication that requested it.
+    const initial =
+      sameQuery && pending?.initial?.mode !== PRESERVE_POSITION.mode ? pending?.initial : undefined;
+    const retainId = previousPublication
+      ? anchor?.id
+      : sameQuery
+        ? (pending?.retainId ?? previous.id)
+        : undefined;
+    return { initial, retainId, previous: previousPublication, anchor };
   }
 
   startQueryWork(selection = {}) {
@@ -1624,13 +1707,9 @@ class SelectList extends InputDialog {
       );
       let results = new Array(ids.length);
       const preparedIndex = this.model._prepareResultIndex(results);
-      const selection = work.selection;
-      const preferred = this.model._recordById.get(selection.retainId);
-      let retained = false;
       let deadline = performance.now() + 6;
       for (let i = 0; i < ids.length; i++) {
         const record = records[ids[i]];
-        if (record === preferred) retained = true;
         // Queries flatten declared sections, preserving their source provenance
         // exactly as SelectListModel's synchronous derivation does.
         results[i] =
@@ -1653,19 +1732,16 @@ class SelectList extends InputDialog {
       check();
       results = this.model._sortPreparedRecords(results);
       check();
-      const previousSelection = this.selectionSnapshot();
+      const selection = work.selection;
+      const previousSelection = selection.previous ?? this.selectionSnapshot();
       this.model._applyUpdate(
-        {
-          query,
-          initialSelection:
-            selection.initial ??
-            (retained
-              ? { id: selection.retainId }
-              : { mode: this.model._allowEmptySelection ? "none" : "first" }),
-        },
+        { query, initialSelection: selection.initial ?? PRESERVE_POSITION },
         false,
         results,
         preparedIndex,
+        selection.initial?.mode === PRESERVE_POSITION.mode && selection.anchor
+          ? selection.anchor
+          : { id: selection.retainId, index: -1 },
       );
       this.showMoreSelected = false;
       this.resetRenderedItems();
@@ -1684,10 +1760,12 @@ class SelectList extends InputDialog {
     })()
       .catch((error) => {
         if (controller.signal.aborted) return;
+        const previousSelection = this.queryWork === work ? work.selection.previous : null;
         this.finishQueryWork(work);
         this.clearWorkerMatcher();
         this.queryFailureStatus = { type: "error", message: error?.message ?? String(error) };
         void this.setStatus(this.queryFailureStatus);
+        if (previousSelection) this.publishSelectionChange(previousSelection, "query");
         throw error;
       })
       .finally(() => {

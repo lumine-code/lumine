@@ -87,14 +87,16 @@ function assertStableId(id, description) {
 
 function normalizeInitialSelection(value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new TypeError("initialSelection must be {mode: 'first'|'none'} or {id}.");
+    throw new TypeError(
+      "initialSelection must be {mode: 'first'|'none'|'preserve-position'} or {id}.",
+    );
   const hasMode = hasOwn(value, "mode");
   const hasId = hasOwn(value, "id");
   if (hasMode === hasId)
     throw new TypeError("initialSelection must declare exactly one of mode or id.");
   if (hasMode) {
-    if (value.mode !== "first" && value.mode !== "none")
-      throw new TypeError("initialSelection mode must be 'first' or 'none'.");
+    if (value.mode !== "first" && value.mode !== "none" && value.mode !== "preserve-position")
+      throw new TypeError("initialSelection mode must be 'first', 'none', or 'preserve-position'.");
     return { mode: value.mode };
   }
   return { id: assertStableId(value.id, "Initial selection ID") };
@@ -455,7 +457,7 @@ module.exports = class SelectListModel {
     return this._applyUpdate(changes, false);
   }
 
-  _applyUpdate(changes, initial, preparedResults, preparedIndex) {
+  _applyUpdate(changes, initial, preparedResults, preparedIndex, selectionAnchor) {
     if (hasOwn(changes, "items") && hasOwn(changes, "sections")) {
       throw new TypeError("items and sections are alternative list sources");
     }
@@ -550,6 +552,18 @@ module.exports = class SelectListModel {
         selectedId = NO_SELECTION;
       } else if (requestedSelection.mode === "first") {
         selectedId = filteredRecords[0]?.id ?? NO_SELECTION;
+      } else if (requestedSelection.mode === "preserve-position") {
+        const { id, index } = selectionAnchor ?? {
+          id: this.getSelectedId(),
+          index: this.getSelectedIndex(),
+        };
+        if (filteredIndexById.has(id)) {
+          selectedId = id;
+        } else if (index >= 0 && filteredRecords.length > 0) {
+          selectedId = filteredRecords[Math.min(index, filteredRecords.length - 1)].id;
+        } else {
+          selectedId = this._defaultSelectionId(filteredRecords, allowEmptySelection);
+        }
       } else {
         const requestedId = requestedSelection.id;
         if (!filteredIndexById.has(requestedId)) {

@@ -590,6 +590,48 @@ describe("SelectListModel", () => {
       expect(empty.getSelectedItem()).toBeNull();
     });
 
+    it("prefers the surviving ID even when it moves to a different position", () => {
+      const model = new SelectListModel({ items: ["alpha", "beta", "gamma"] });
+      model.selectId("beta");
+
+      model.update({
+        items: ["beta", "alpha", "gamma"],
+        initialSelection: { mode: "preserve-position" },
+      });
+
+      expect(model.getSelectedId()).toBe("beta");
+      expect(model.getSelectedIndex()).toBe(0);
+    });
+
+    it("uses the previous filtered index when the selection is removed", () => {
+      const model = new SelectListModel({
+        items: ["hidden", "alpha", "beta", "gamma"],
+        query: "a",
+      });
+      model.selectId("beta");
+      const initialSelection = { mode: "preserve-position" };
+
+      model.update({ items: ["hidden", "alpha", "gamma"], initialSelection });
+      expect(model.getSelectedId()).toBe("gamma");
+
+      model.update({ items: ["hidden", "alpha"], initialSelection });
+      expect(model.getSelectedId()).toBe("alpha");
+
+      model.update({ items: ["hidden"], initialSelection });
+      expect(model.getSelectedId()).toBeNull();
+    });
+
+    it("uses the ordinary empty-selection policy when there is no position to keep", () => {
+      const model = new SelectListModel({ items: ["alpha"], allowEmptySelection: true });
+      const initialSelection = { mode: "preserve-position" };
+
+      model.update({ items: ["beta"], initialSelection });
+      expect(model.getSelectedId()).toBeNull();
+
+      model.update({ items: ["gamma"], initialSelection, allowEmptySelection: false });
+      expect(model.getSelectedId()).toBe("gamma");
+    });
+
     it("supports strict index, ID, item, first, last, and none selection", () => {
       const model = new SelectListModel({ items: ["alpha", "beta", "gamma"] });
 

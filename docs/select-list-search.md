@@ -27,6 +27,12 @@ Query and selection observers may synchronously issue another update. The newer 
 
 Query-driven sources retain their previous rows while a changed query or replacement source loads, but those rows cannot be navigated or confirmed until the current source publishes item data. Status-only publications do not make old results actionable. Progressive item publications enable the current results immediately, even if the loader continues. Source loading keeps its loading message rather than using the local filtering spinner.
 
+## Selection after source updates
+
+Use `await list.setItems(items, { selection: { mode: "preserve-position" } })` to keep the selection near its previous position after removing a row. The selected stable ID wins if it is still a match. Otherwise the list selects the previous filtered index, capped at the last result. An empty result has no selection. When there was no selected row, the normal first-row or empty-selection policy applies. The same selection option works with `setSections()` and `refresh()`.
+
+The list publishes the selected row together with the updated results. Overlapping refreshes for the same query use the last published selection until the current result is ready. Changing the query or ending the host session retires the outstanding selection request.
+
 ## Immutable source snapshots
 
 A frozen `items` array opts into immutable snapshot semantics: its entries, item IDs and searchable fields must remain unchanged. Publishing that same array again reuses the source records and worker preparation. Publish a new array and new objects for changed entries when the data changes. Ordinary mutable arrays retain replacement semantics, including callers that mutate an array before submitting it again. Public `getItems()` always returns an independent array.

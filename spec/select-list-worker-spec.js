@@ -60,6 +60,21 @@ describe("SelectList worker search", () => {
       },
     };
   }
+
+  function pauseNextMatch() {
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const match = list.matchInWorker;
+    let paused = false;
+    spyOn(list, "matchInWorker").and.callFake(async function (...args) {
+      if (paused) return match.apply(this, args);
+      paused = true;
+      started.resolve();
+      await release.promise;
+      return { order: [] };
+    });
+    return { started: started.promise, release: release.resolve };
+  }
   for (const worker of [true, false]) {
     it(`invalidates external filter text on explicit refresh with worker=${worker}`, async () => {
       let descriptions = false;
@@ -457,6 +472,194 @@ describe("SelectList worker search", () => {
     expect(list.getSelectedItem()).toBeNull();
     await list.update({ selection: { initial: { id: chosen } } });
     expect(list.getSelectedItem()).toBe(chosen);
+  });
+
+  for (const worker of [true, false]) {
+    it(`publishes the replacement row and its selection together with worker=${worker}`, async () => {
+      const items = ["match-a", "match-b", "match-c"];
+      list = lumine.workspace.buildSelectList({ items, search: { worker } });
+      await list.setQuery("match");
+      await list.selectItem("match-b");
+      const selections = [];
+      list.onDidChangeSelection(({ item, previousItem }) => {
+        selections.push({ item, previousItem, results: list.getFilteredItems() });
+      });
+
+      await list.setItems(["match-a", "match-c"], { selection: { mode: "preserve-position" } });
+
+      expect(selections).toEqual([
+        { item: "match-c", previousItem: "match-b", results: ["match-a", "match-c"] },
+      ]);
+    });
+  }
+
+  it("retains the published position when the same query receives overlapping refreshes", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
+    await list.setQuery("match");
+    await list.selectItem("match-b");
+    const selections = [];
+    list.onDidChangeSelection(({ item }) => selections.push(item));
+    const { started, release } = pauseNextMatch();
+    const options = { selection: { mode: "preserve-position" } };
+    const older = list.setItems(["match-a", "match-x"], options);
+    try {
+      await started;
+      expect(list.canConfirm()).toBe(false);
+      expect(selections).toEqual([]);
+      await list.setItems(["match-a", "match-c"], options);
+      expect(list.getSelectedItem()).toBe("match-c");
+    } finally {
+      release();
+      await older;
+    }
+    expect(list.getFilteredItems()).toEqual(["match-a", "match-c"]);
+    expect(selections).toEqual(["match-c"]);
+  });
+
+  it("discards position preservation when the query changes and returns to the same text", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
+    await list.setQuery("match");
+    await list.selectItem("match-b");
+
+    const refresh = list.setItems(["match-a", "match-c"], {
+      selection: { mode: "preserve-position" },
+    });
+    const changed = list.setQuery("different");
+    await Promise.all([refresh, changed, list.setQuery("match")]);
+
+    expect(list.getSelectedItem()).toBe("match-a");
+  });
+
+  it("publishes a cleared selection when a query with no matches supersedes a refresh", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
+    await list.setQuery("match");
+    await list.selectItem("match-b");
+    const selections = [];
+    list.onDidChangeSelection(({ item, previousItem }) => selections.push([previousItem, item]));
+    const { started, release } = pauseNextMatch();
+    const pending = list.setItems(["match-a", "match-c"], {
+      selection: { mode: "preserve-position" },
+    });
+    try {
+      await started;
+      await list.setQuery("different");
+      expect(list.getMatchCount()).toBe(0);
+      expect(selections).toEqual([["match-b", null]]);
+    } finally {
+      release();
+      await pending;
+    }
+    expect(selections).toEqual([["match-b", null]]);
+  });
+
+  it("keeps the selection notification when a query observer redirects a pending refresh", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
+    await list.setQuery("match");
+    await list.selectItem("match-b");
+    const selections = [];
+    list.onDidChangeSelection(({ item, previousItem }) => selections.push([previousItem, item]));
+    let redirected;
+    list.onDidChangeQuery(({ query }) => {
+      if (query === "intermediate") redirected = list.setQuery("different");
+    });
+
+    const pending = list.setItems(["match-a", "match-c"], {
+      selection: { mode: "preserve-position" },
+    });
+    await list.setQuery("intermediate");
+    await Promise.all([pending, redirected]);
+
+    expect(list.getQuery()).toBe("different");
+    expect(list.getMatchCount()).toBe(0);
+    expect(selections).toEqual([["match-b", null]]);
+  });
+
+  for (const { items, selection, selected, changes } of [
+    { items: ["match-b", "match-c"], selected: "match-b", changes: [] },
+    { items: ["match-a", "match-c"], selected: "match-a", changes: [["match-b", "match-a"]] },
+    {
+      items: ["match-b", "match-c"],
+      selection: { initial: { mode: "none" } },
+      selected: null,
+      changes: [["match-b", null]],
+    },
+  ]) {
+    it(`publishes ${selected} after switching an unfinished refresh to synchronous search`, async () => {
+      list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
+      await list.setQuery("match");
+      await list.selectItem("match-b");
+      const selections = [];
+      list.onDidChangeSelection(({ item, previousItem }) => selections.push([previousItem, item]));
+      const { started, release } = pauseNextMatch();
+      const pending = list.setItems(items, { selection: { mode: "preserve-position" } });
+      try {
+        await started;
+        await list.update({ search: { worker: false }, ...(selection ? { selection } : {}) });
+        expect(list.getSelectedItem()).toBe(selected);
+      } finally {
+        release();
+        await pending;
+      }
+      expect(selections).toEqual(changes);
+    });
+  }
+
+  it("preserves the position when the same source is reranked during a refresh", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
+    await list.setQuery("match");
+    await list.selectItem("match-b");
+    const selections = [];
+    list.onDidChangeSelection(({ item }) => selections.push(item));
+    const { started, release } = pauseNextMatch();
+    const pending = list.setItems(["match-a", "match-c"], {
+      selection: { mode: "preserve-position" },
+    });
+    try {
+      await started;
+      await list.refreshScores();
+      expect(list.getSelectedItem()).toBe("match-c");
+    } finally {
+      release();
+      await pending;
+    }
+    expect(selections).toEqual(["match-c"]);
+  });
+
+  it("publishes a cleared selection when the current position-preserving match fails", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
+    await list.setQuery("match");
+    await list.selectItem("match-b");
+    const selections = [];
+    list.onDidChangeSelection(({ item, previousItem }) => selections.push([previousItem, item]));
+    spyOn(list, "matchInWorker").and.rejectWith(new Error("ranking failed"));
+
+    await expectAsync(
+      list.setItems(["match-a", "match-c"], { selection: { mode: "preserve-position" } }),
+    ).toBeRejectedWithError("ranking failed");
+
+    expect(list.getSelectedItem()).toBeNull();
+    expect(selections).toEqual([["match-b", null]]);
+  });
+
+  it("retires an unfinished position update when the host reopens with the same query", async () => {
+    host = lumine.workspace.addSelectList({ items: ["match-a", "match-b", "match-c"] });
+    list = host.getModel();
+    await host.show({ query: "match" });
+    await list.selectItem("match-b");
+    const { started, release } = pauseNextMatch();
+    const older = list.setItems(["match-a", "match-c"], {
+      selection: { mode: "preserve-position" },
+    });
+    try {
+      await started;
+      host.hide();
+      await host.show({ query: "match" });
+      expect(list.getSelectedItem()).toBe("match-a");
+    } finally {
+      release();
+      await older;
+    }
+    expect(list.getSelectedItem()).toBe("match-a");
   });
 
   it("cancels local filtering when a query source takes ownership", async () => {
