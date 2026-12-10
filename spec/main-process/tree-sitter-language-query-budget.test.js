@@ -242,6 +242,46 @@ test("large static and dynamic injection scans yield even when synchronous parsi
   }
 });
 
+test("absent fixed targets can skip population while raw scans retain their descriptors", async () => {
+  const f = await fixture();
+  try {
+    const query = f.query(
+      "injectionsQuery",
+      '((number) @injection.owner @injection.content (#set! injection.language "numbers"))',
+    );
+    const range = f.buffer.getRange();
+    const matches = query.matches;
+    let calls = 0;
+    query.matches = function (...args) {
+      calls++;
+      return matches.apply(this, args);
+    };
+    const records = await f.layer._collectStaticInjectionCandidates(
+      f.layer.tree,
+      range,
+      f.layer.injectionPointVersion,
+    );
+    const nodes = f.layer.tree.rootNode.descendantsOfType("number");
+    const descriptor = query.injectionDescriptors.get(0);
+    assert.deepEqual(
+      records.map(({ node, injectionPoint, languageName, contentNodes }) => {
+        assert.equal(injectionPoint, descriptor);
+        assert.equal(languageName, "numbers");
+        return [node.id, contentNodes.map((content) => content.id)];
+      }),
+      nodes.map(({ id }) => [id, [id]]),
+    );
+    assert.ok(calls > 0);
+
+    calls = 0;
+    await f.layer._performPopulateInjections(range);
+    assert.equal(calls, 0);
+    assert.equal(f.layer.childLayerMarkers.size, 0);
+  } finally {
+    f.close();
+  }
+});
+
 test("unknown dynamic types retain matching nodes through a bounded cursor fallback", async () => {
   const f = await fixture();
   try {

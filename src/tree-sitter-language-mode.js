@@ -5535,7 +5535,10 @@ class LanguageLayer {
     );
     let staticCandidates;
     try {
-      staticCandidates = this._collectStaticInjectionCandidates(tree, range, injectionPointVersion);
+      staticCandidates =
+        nodes?.length === 0 && this._canOmitStaticInjections()
+          ? []
+          : this._collectStaticInjectionCandidates(tree, range, injectionPointVersion);
     } catch (error) {
       // A dynamic window may already be yielding for its bounded retry. Its
       // rejection still needs an owner if static discovery fails synchronously
@@ -5668,19 +5671,41 @@ class LanguageLayer {
     return collectChunks();
   }
 
+  _canOmitStaticInjections() {
+    if (this.languageMode.indentationOnly) return false;
+    const { injectionDescriptors, textPredicates } = this.queries.injectionsQuery ?? {};
+    if (
+      !injectionDescriptors?.size ||
+      !Array.isArray(textPredicates) ||
+      textPredicates.length !== injectionDescriptors.size
+    )
+      return false;
+    // Missing fixed targets cannot contribute topology. Preserve the query
+    // budget for text predicates, even when their targets are unavailable.
+    for (const [pattern, { languageName }] of injectionDescriptors) {
+      if (
+        !languageName ||
+        textPredicates[pattern]?.length !== 0 ||
+        this.languageMode.grammarForLanguageString(languageName)
+      )
+        return false;
+    }
+    return true;
+  }
+
   _collectStaticInjectionCandidates(tree, range, injectionPointVersion, state = null) {
     const query = this.queries.injectionsQuery;
     if (!query) return [];
-    // Fixed rules can produce a layer only when their target is registered.
-    // Private indentation also omits targets that cannot affect indentation.
     if (
-      (!state || this.languageMode.indentationOnly) &&
+      this.languageMode.indentationOnly &&
       query.injectionDescriptors &&
-      [...query.injectionDescriptors.values()].every(({ languageName }) => {
-        if (!languageName) return false;
-        const grammar = this.languageMode.grammarForLanguageString(languageName);
-        return !grammar || !this.languageMode.injectionCanAffectIndentation(grammar);
-      })
+      [...query.injectionDescriptors.values()].every(
+        ({ languageName }) =>
+          languageName &&
+          !this.languageMode.injectionCanAffectIndentation(
+            this.languageMode.grammarForLanguageString(languageName),
+          ),
+      )
     )
       return [];
     const indentationRanges = this.languageMode.indentationRanges;
