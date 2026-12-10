@@ -1,0 +1,142 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const { pathToFileURL } = require("node:url");
+
+function fixture(t, specPackages) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-spec-packages-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const subject = path.join(root, "subject");
+  const remotes = path.join(root, "remotes");
+  const home = path.join(root, "profile");
+  const envFile = path.join(root, "github-env");
+  fs.mkdirSync(subject);
+  fs.writeFileSync(path.join(subject, "package.json"), JSON.stringify({ specPackages }));
+
+  const env = {
+    ...process.env,
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${pathToFileURL(remotes + path.sep).href}.insteadOf`,
+    GIT_CONFIG_VALUE_0: "https://github.com/lumine-code/",
+  };
+  delete env.CI;
+
+  function git(directory, ...args) {
+    const result = spawnSync("git", args, { cwd: directory, env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    return result.stdout.trim();
+  }
+
+  function makeRemote(name) {
+    const directory = path.join(remotes, `${name}.git`);
+    fs.mkdirSync(directory, { recursive: true });
+    git(directory, "init", "--quiet", "--initial-branch=master", "--object-format=sha1");
+    git(directory, "config", "user.name", "Lumine Test");
+    git(directory, "config", "user.email", "test@example.invalid");
+    fs.writeFileSync(
+      path.join(directory, "package.json"),
+      JSON.stringify({ name, engines: { lumine: "^1.0.0" } }),
+    );
+    fs.writeFileSync(path.join(directory, ".gitignore"), "node_modules/\n");
+    git(directory, "add", ".");
+    git(directory, "commit", "--quiet", "-m", "Add package");
+    return directory;
+  }
+
+  function provision(args = [], profile = home) {
+    return spawnSync(
+      process.execPath,
+      [
+        path.join(__dirname, "install-spec-packages.js"),
+        "--package",
+        subject,
+        "--home",
+        profile,
+        "--github-env",
+        envFile,
+        ...args,
+      ],
+      { env, encoding: "utf8" },
+    );
+  }
+
+  return { home, envFile, makeRemote, git, provision };
+}
+
+test("exact provisioning checks out each requested commit independently of the default branch", (t) => {
+  const exact = fixture(t, ["peer", "other"]);
+  const remote = exact.makeRemote("peer");
+  const previous = exact.git(remote, "rev-parse", "HEAD");
+  exact.git(remote, "commit", "--quiet", "--allow-empty", "-m", "Advance master");
+  const latest = exact.git(remote, "rev-parse", "HEAD");
+  const other = exact.git(exact.makeRemote("other"), "rev-parse", "HEAD");
+
+  const pinned = exact.provision(["--sha", `other=${other}`, "--sha", `peer=${previous}`]);
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.equal(exact.git(path.join(exact.home, "packages", "peer"), "rev-parse", "HEAD"), previous);
+  assert.equal(exact.git(path.join(exact.home, "packages", "other"), "rev-parse", "HEAD"), other);
+  assert.equal(
+    fs.readFileSync(exact.envFile, "utf8"),
+    `LUMINE_HOME=${exact.home}\nLUMINE_TEST_PACKAGES=peer other\n`,
+  );
+
+  const legacyHome = `${exact.home}-legacy`;
+  const legacy = exact.provision([], legacyHome);
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(exact.git(path.join(legacyHome, "packages", "peer"), "rev-parse", "HEAD"), latest);
+});
+
+test("exact provisioning rejects an incomplete request before creating the profile", (t) => {
+  const { home, envFile, provision } = fixture(t, ["peer", "other"]);
+  const result = provision(["--sha", `peer=${"a".repeat(40)}`]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /missing --sha for.*other/i);
+  assert.equal(fs.existsSync(home), false);
+  assert.equal(fs.existsSync(envFile), false);
+});
+
+test("exact provisioning rejects wrong or modified linked worktrees and accepts a clean match", (t) => {
+  const { home, envFile, makeRemote, git, provision } = fixture(t, ["peer"]);
+  const remote = makeRemote("peer");
+  const revision = git(remote, "rev-parse", "HEAD");
+  const target = path.join(home, "packages", "peer");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.symlinkSync(remote, target, "junction");
+
+  const wrongRevision = "0".repeat(40);
+  const wrong = provision(["--sha", `peer=${wrongRevision}`]);
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, new RegExp(`expected ${wrongRevision}, found ${revision}`));
+  assert.equal(fs.existsSync(envFile), false);
+
+  const localFile = path.join(remote, "local.js");
+  fs.writeFileSync(localFile, "// Local code\n");
+  const dirty = provision(["--sha", `peer=${revision}`]);
+  assert.equal(dirty.status, 1);
+  assert.match(dirty.stderr, /peer.*local changes/i);
+  assert.equal(fs.existsSync(envFile), false);
+  assert.equal(fs.readFileSync(localFile, "utf8"), "// Local code\n");
+
+  git(remote, "add", "local.js");
+  const staged = provision(["--sha", `peer=${revision}`]);
+  assert.equal(staged.status, 1);
+  assert.match(staged.stderr, /peer.*local changes/i);
+  assert.equal(fs.existsSync(envFile), false);
+
+  git(remote, "restore", "--staged", "local.js");
+  fs.unlinkSync(localFile);
+  fs.mkdirSync(path.join(remote, "node_modules"));
+  fs.writeFileSync(path.join(remote, "node_modules", "ignored.js"), "");
+  const clean = provision(["--sha", `peer=${revision}`]);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(git(remote, "rev-parse", "HEAD"), revision);
+  assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+});
