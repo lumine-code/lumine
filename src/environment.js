@@ -1232,7 +1232,8 @@ class Environment {
       await this.packages.storage.switchProject(
         state?.project?.paths ?? this.#getLoadSettings().initialProjectRoots ?? [],
       );
-      this.packages.documentStates = cloneSessionSnapshot(state?.documentStates ?? {});
+      if (state) this.packages.restoreDocumentStates(state.documentStates ?? {});
+      else this.packages.documentStates = {};
       this.packages.loadPackages({ initialize: true });
       StartupTime.addMarker("window:environment:start-editor-window:load-packages:end");
 
@@ -1290,7 +1291,10 @@ class Environment {
 
         const startTime = Date.now();
         StartupTime.addMarker("window:environment:start-editor-window:deserialize-state");
-        const readiness = await Promise.allSettled([shellReady, this.deserialize(state)]);
+        const readiness = await Promise.allSettled([
+          shellReady,
+          this.deserialize(state, { documentStatesStaged: true }),
+        ]);
         for (const result of readiness) if (result.status === "rejected") throw result.reason;
         this.deserializeTimings.lumine = Date.now() - startTime;
         // Saved project paths can omit roots requested for this launch. Restore
@@ -1852,7 +1856,8 @@ class Environment {
   }
 
   // * `options` An optional `Object` passed on to {@link Workspace#deserialize},
-  //   which reads `locations` from it.
+  //   which reads `locations` from it. Startup already staged package state
+  //   before initialization so the package can derive runtime state from it.
   async deserialize(state, options = {}, assertCurrent = () => {}) {
     assertCurrent();
     if (!state) return Promise.resolve();
@@ -1861,7 +1866,8 @@ class Environment {
     assertCurrent();
     await this.packages.storage.switchProject(state.project?.paths ?? this.project.getPaths());
     assertCurrent();
-    this.packages.restoreDocumentStates(state.documentStates ?? {});
+    if (!options.documentStatesStaged)
+      this.packages.restoreDocumentStates(state.documentStates ?? {});
     if (this.packages.hasLoadedInitialPackages()) this.packages.initializePackages();
     assertCurrent();
     this.uriHandlers.deserialize(state.uriHistory);

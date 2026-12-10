@@ -2478,6 +2478,43 @@ describe("Environment", () => {
 
     afterEach(() => environment?.destroy());
 
+    for (const alreadyInitialized of [false, true]) {
+      const initialization = alreadyInitialized ? "already initialized" : "initialized at startup";
+      it(`restores a package ${initialization} once before activation`, async () => {
+        const name = "package-with-serialization";
+        const recovered = { someNumber: 40 };
+        const env = buildEnvironment({
+          initialProjectRoots: [],
+          state: { documentStates: { [name]: recovered } },
+        });
+        const pack = env.packages.loadPackage(path.join(__dirname, "fixtures", "packages", name));
+        pack.requireMainModule();
+        const main = (pack.mainModule = {
+          ...pack.mainModule,
+          activate() {
+            expect(this.someNumber).toBe(40);
+            this.someNumber += 2;
+          },
+        });
+        if (alreadyInitialized) pack.initializeForExternalUse("preloaded package");
+        const restore = spyOn(main, "restoreSessionState").and.callThrough();
+        env.packages.loadPackages.and.callFake(() =>
+          pack.initializeForExternalUse("initial package bootstrap"),
+        );
+
+        await env.startEditorWindow();
+
+        expect(restore).toHaveBeenCalledOnceWith(recovered);
+        expect(restore.calls.first().args[0]).not.toBe(recovered);
+        expect(main.someNumber).toBe(42);
+
+        restore.calls.reset();
+        await env.deserialize({ documentStates: { [name]: { someNumber: 17 } } });
+        expect(restore).toHaveBeenCalledOnceWith({ someNumber: 17 });
+        expect(main.someNumber).toBe(17);
+      });
+    }
+
     it("adds launch roots before packages activate and does not announce them twice", async () => {
       const projectRoot = temp.mkdirSync("startup-project-");
       const env = buildEnvironment({ initialProjectRoots: [projectRoot] });
