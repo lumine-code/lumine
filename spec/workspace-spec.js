@@ -2553,6 +2553,65 @@ describe("Workspace", () => {
 
       expect(observed).toEqual(workspace.getTextEditors());
     });
+
+    it("observes reentrant additions once and still observes a later reopening", async () => {
+      const pane = workspace.getCenter().getActivePane();
+      const first = workspace.buildTextEditor();
+      const second = workspace.buildTextEditor();
+      const added = workspace.buildTextEditor();
+      pane.addItem(first);
+      pane.addItem(second);
+
+      const observed = [];
+      const subscription = workspace.observeTextEditors((editor) => {
+        observed.push(editor);
+        if (editor === first) {
+          pane.removeItem(second, false);
+          pane.addItem(second);
+          pane.addItem(added);
+        }
+      });
+      try {
+        expect(observed).toEqual([first, second, added]);
+
+        pane.removeItem(added, false);
+        pane.addItem(added);
+        expect(observed).toEqual([first, second, added, added]);
+
+        await workspace.movePaneItem(added, { sourcePane: pane, splitDirection: "right" });
+        expect(observed).toEqual([first, second, added, added]);
+      } finally {
+        subscription.dispose();
+      }
+    });
+
+    it("unsubscribes if an initial callback throws", () => {
+      const pane = workspace.getCenter().getActivePane();
+      const first = workspace.buildTextEditor();
+      pane.addItem(first);
+      const failure = new Error("Editor observation failed");
+      const observe = jasmine.createSpy("observe").and.throwError(failure);
+
+      expect(() => workspace.observeTextEditors(observe)).toThrow(failure);
+      pane.addItem(workspace.buildTextEditor());
+
+      expect(observe.calls.allArgs()).toEqual([[first]]);
+    });
+
+    it("ignores a live notification copied before the observer is disposed", () => {
+      const pane = workspace.getCenter().getActivePane();
+      const observe = jasmine.createSpy("observe");
+      let observation;
+      const stopBeforeDelivery = workspace.onDidAddTextEditor(() => observation.dispose());
+      try {
+        observation = workspace.observeTextEditors(observe);
+        pane.addItem(workspace.buildTextEditor());
+        expect(observe).not.toHaveBeenCalled();
+      } finally {
+        stopBeforeDelivery.dispose();
+        observation?.dispose();
+      }
+    });
   });
 
   describe("::observeActiveTextEditor()", () => {

@@ -2099,10 +2099,24 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeTextEditors(callback) {
-    for (let textEditor of this.getTextEditors()) {
+    // An initial callback can synchronously add an editor that isn't in the
+    // snapshot. Deduplicate the snapshot and live events only during setup.
+    let seen = new Set();
+    const notify = (textEditor) => {
+      if (subscription.disposed || seen?.has(textEditor)) return;
+      seen?.add(textEditor);
       callback(textEditor);
+    };
+    const subscription = this.onDidAddTextEditor(({ textEditor }) => notify(textEditor));
+    try {
+      for (const textEditor of this.getTextEditors()) notify(textEditor);
+    } catch (error) {
+      subscription.dispose();
+      throw error;
+    } finally {
+      seen = null;
     }
-    return this.onDidAddTextEditor(({ textEditor }) => callback(textEditor));
+    return subscription;
   }
 
   /**
