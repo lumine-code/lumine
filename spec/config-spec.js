@@ -994,6 +994,39 @@ describe("Config", () => {
       expect(lumine.config.get("a.c")).toBeUndefined();
     });
 
+    it("removes defaults from a merged setting when their source is unset", () => {
+      const { config } = lumine;
+      const scopeSelector = ".source.js";
+      const scope = ["source.js"];
+      config.set(
+        "format",
+        { whitespace: { indent: 2, trim: true } },
+        {
+          scopeSelector,
+          source: "format-defaults",
+        },
+      );
+      config.set(
+        "format",
+        { whitespace: { indent: 4 } },
+        {
+          scopeSelector,
+          source: "format-language",
+        },
+      );
+      config.set("format", { wrap: true }, { scopeSelector });
+
+      expect(config.get("format", { scope })).toEqual({
+        whitespace: { indent: 4, trim: true },
+        wrap: true,
+      });
+      config.unset(null, { source: "format-defaults" });
+      expect(config.get("format", { scope })).toEqual({ whitespace: { indent: 4 }, wrap: true });
+      expect(config.get("format", { scope, sources: ["format-language"] })).toEqual({
+        whitespace: { indent: 4 },
+      });
+    });
+
     it("calls ::save()", () => {
       lumine.config.setDefaults("a", { b: 3 });
       lumine.config.set("a.b", 4);
