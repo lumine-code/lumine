@@ -41,6 +41,7 @@ function protocolForURI(uri) {
 }
 
 const STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY = 100;
+const OPEN_INTERRUPTED = Symbol("open interrupted");
 const ALL_LOCATIONS = ["center", "left", "right", "bottom"];
 const DOCK_SPLIT_METHODS = new Map([
   ["left", ["findLeftmostSibling", "splitLeft"]],
@@ -2614,6 +2615,8 @@ module.exports = class Workspace extends Model {
    * pane, cancels an unfinished open and resolves it to `undefined`. A late
    * opener-owned item is disposed if it remains unattached; an item supplied
    * by the caller stays caller-owned.
+   * Item openings return on cancellation while the provider still settles.
+   * An external action already started by an opener keeps its own lifetime.
    *
    * @param {String|Object} [itemOrURI] - An item to open or a `String` containing a URI.
    * @param {Object} [options]
@@ -2678,23 +2681,28 @@ module.exports = class Workspace extends Model {
       }
       resolve();
     };
-    const waitForIncoming = async (promise) => {
-      if (requestSignal.aborted) return;
-      const { promise: aborted, resolve } = Promise.withResolvers();
-      requestSignal.addEventListener("abort", resolve, { once: true });
-      try {
-        await Promise.race([promise, aborted]);
-      } finally {
-        requestSignal.removeEventListener("abort", resolve);
-      }
-    };
     let openFailure;
     let failed = false;
     let opened = false;
     let discardedItem, itemDisposalFailure;
-    const waitForOpen = async (operation) => {
+    const waitForOpen = async (operation, { createsItem = false } = {}) => {
+      let abort;
       try {
-        return await operation;
+        // An external action already started by a provider owns its slot
+        // until it finishes. All other waits can be interrupted.
+        if (createsItem && sideEffectOpener) return await operation;
+        const cancellation = Promise.withResolvers();
+        abort = () => cancellation.resolve(OPEN_INTERRUPTED);
+        if (requestSignal.aborted) abort();
+        else requestSignal.addEventListener("abort", abort, { once: true });
+        const result = await Promise.race([operation, cancellation.promise]);
+        if (result !== OPEN_INTERRUPTED) return result;
+
+        if (createsItem) {
+          const discard = this.#discardRetiredOpenResult.bind(this, uri, layoutGeneration);
+          void Promise.resolve(operation).then(discard, () => {});
+        }
+        if (openRequest.synchronousFailure) throw openRequest.synchronousFailure.error;
       } catch (error) {
         const synchronousFailure = openRequest.synchronousFailure;
         if (
@@ -2704,6 +2712,8 @@ module.exports = class Workspace extends Model {
           return;
         }
         throw error;
+      } finally {
+        if (abort) requestSignal.removeEventListener("abort", abort);
       }
     };
     const discardUnpresentedItem = () => {
@@ -2823,7 +2833,7 @@ module.exports = class Workspace extends Model {
         // An external action can wait independently of that slot.
         let pending = this.incoming.get(uri);
         while (pending?.has(sideEffectOpener)) {
-          await waitForIncoming(pending.get(sideEffectOpener));
+          await waitForOpen(pending.get(sideEffectOpener));
           waitedForDestination = true;
           if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
           pending = this.incoming.get(uri);
@@ -2956,22 +2966,14 @@ module.exports = class Workspace extends Model {
         }
         item =
           item ||
-          (await waitForOpen(this.createItemForURI(uri, options, reuseRequest, openRequest)));
+          (await waitForOpen(this.createItemForURI(uri, options, reuseRequest, openRequest), {
+            createsItem: true,
+          }));
         if (!this.#itemOpenRequests.isCurrent(openRequest)) {
-          // An overlapping retry can receive the same memoized item. Let it
-          // finish publishing before deciding whether the old result is orphaned
-          // within the same workspace generation.
-          if (item && requestSignal.aborted && !sideEffectOpener) {
-            let replacement;
-            while (
-              this.#layoutGeneration === layoutGeneration &&
-              (replacement = this.incoming.get(uri)?.get(sideEffectOpener))
-            ) {
-              if (replacement === incoming?.promise || this.paneForItem(item)) break;
-              await replacement;
-            }
-          }
-          discardUnpresentedItem();
+          if (item && item !== providedItem && requestSignal.aborted && !sideEffectOpener) {
+            void this.#discardRetiredOpenResult(uri, layoutGeneration, item);
+            item = undefined;
+          } else discardUnpresentedItem();
           return;
         }
         if (!item) return;
@@ -3236,6 +3238,25 @@ module.exports = class Workspace extends Model {
     if (failed) throw openFailure;
     if (!opened || this.#itemOpenRequests.isCancelled(openRequest)) return;
     return item;
+  }
+
+  async #discardRetiredOpenResult(uri, layoutGeneration, item) {
+    if (!item) return;
+    try {
+      // An overlapping retry can receive the same memoized model. Wait for
+      // publication before reclaiming it within the same workspace generation.
+      let replacement;
+      while (
+        this.#layoutGeneration === layoutGeneration &&
+        (replacement = this.incoming.get(uri)?.get(undefined))
+      ) {
+        if (item.isDestroyed?.() || this.paneForItem(item)) return;
+        await replacement;
+      }
+      if (!item.isDestroyed?.() && !this.paneForItem(item)) await item.destroy?.();
+    } catch (error) {
+      console.error("Unable to dispose a cancelled workspace opener's result.", error);
+    }
   }
 
   recordReusedPendingItemURI(request) {

@@ -650,7 +650,7 @@ describe("Pending pane item reuse", () => {
     expect(customOpener.calls.count()).toBe(2);
     oldResult.resolve(oldItem);
     expect(await previous).toBeUndefined();
-    expect(oldItem.isDestroyed()).toBe(true);
+    await conditionPromise(() => oldItem.isDestroyed(), "the old generation's item to be disposed");
     const duplicate = workspace.open(uri, { pending: false, pane });
     await flushMicrotasks();
     expect(customOpener.calls.count()).toBe(2);

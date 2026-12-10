@@ -147,12 +147,54 @@ describe("Workspace pane activation captures", () => {
 
       gate.resolve(obsolete);
       expect(await opening).toBeUndefined();
-      expect(obsolete.isDestroyed()).toBeTrue();
+      await conditionPromise(() => obsolete.isDestroyed(), "the obsolete item to be disposed");
       expect(target.isDestroyed()).toBeFalse();
     } finally {
       activation.dispose();
       gate.resolve(obsolete);
       await Promise.all([opening, retry]);
+      opener.dispose();
+    }
+  });
+
+  it("releases the request and its pane observer while the cancelled opener is still pending", async () => {
+    const uri = "lumine-test://activation-release";
+    const entered = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const target = workspace.buildTextEditor();
+    const controller = new AbortController();
+    const observe = pane.onWillDestroy.bind(pane);
+    const disposals = [];
+    spyOn(pane, "onWillDestroy").and.callFake((callback) => {
+      const subscription = observe(callback);
+      disposals.push(spyOn(subscription, "dispose").and.callThrough());
+      return subscription;
+    });
+    const opener = workspace.addOpener((requestedURI) => {
+      if (requestedURI !== uri) return;
+      entered.resolve();
+      return gate.promise;
+    });
+    let settled = false;
+    const opening = workspace.open(uri, { pane, signal: controller.signal }).then((result) => {
+      settled = true;
+      return result;
+    });
+    try {
+      await entered.promise;
+      controller.abort();
+      await conditionPromise(() => settled, "the cancelled opener's caller to finish");
+      expect(await opening).toBeUndefined();
+      expect(workspace.incoming.size).toBe(0);
+      expect(disposals.length).toBeGreaterThan(0);
+      for (const dispose of disposals) expect(dispose).toHaveBeenCalledTimes(1);
+      expect(target.isDestroyed()).toBeFalse();
+
+      gate.resolve(target);
+      await conditionPromise(() => target.isDestroyed(), "the retired result to be disposed");
+    } finally {
+      gate.resolve(target);
+      await opening;
       opener.dispose();
     }
   });
