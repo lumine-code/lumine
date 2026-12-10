@@ -55,11 +55,14 @@ function execute(command, args, options = {}) {
 
 const nsisVersion = "1.2.1";
 const nsisArchive = "nsis-bundle-3.12.tar.gz";
-const nsisURL = `https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis@${nsisVersion}/${nsisArchive}`;
+const nsisReleaseURL = (version, archive) =>
+  `https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis@${version}/${archive}`;
+const nsisURL = nsisReleaseURL(nsisVersion, nsisArchive);
 const nsisAPI = "https://api.github.com/repos/electron-userland/electron-builder-binaries/releases";
 const fixtureArchive = Buffer.from("isolated transport test bytes");
 
-function nsisRecoveryFixture(t, options = {}) {
+function nsisRecoveryFixture(t, { version = nsisVersion, archive = nsisArchive, ...options } = {}) {
+  const downloadURL = nsisReleaseURL(version, archive);
   const temporaryBase = fs.realpathSync.native(os.tmpdir());
   const directory = fs.realpathSync.native(
     fs.mkdtempSync(path.join(temporaryBase, "lumine-nsis-transport-")),
@@ -70,20 +73,22 @@ function nsisRecoveryFixture(t, options = {}) {
     assert.equal(fs.realpathSync.native(directory), directory);
     fs.rmSync(directory, { recursive: true, force: true });
   });
-  const error = Object.assign(new Error(`Response code 504 (Gateway Time-out) for ${nsisURL}`), {
-    name: "HTTPError",
-  });
+  const error = Object.assign(
+    new Error(`Response code 504 (Gateway Time-out) for ${downloadURL}`),
+    { name: "HTTPError" },
+  );
   const compiler = { path: "verified compiler" };
   const calls = [];
   const requests = [];
+  const waits = [];
   const metadata = {
-    tag_name: `nsis@${nsisVersion}`,
+    tag_name: `nsis@${version}`,
     assets: [
       {
         id: 123,
-        name: nsisArchive,
+        name: archive,
         size: fixtureArchive.length,
-        browser_download_url: nsisURL.replace("nsis@", "nsis%40"),
+        browser_download_url: downloadURL.replace("nsis@", "nsis%40"),
       },
     ],
   };
@@ -91,10 +96,10 @@ function nsisRecoveryFixture(t, options = {}) {
     resourcesDirectory: path.join(root, "resources"),
     directory,
     env: {},
-    nsisChecksums: { [nsisVersion]: { [nsisArchive]: hash(fixtureArchive) } },
+    nsisChecksums: { [version]: { [archive]: hash(fixtureArchive) } },
     getMakeNsisPath: async (...args) => {
       calls.push(args);
-      if (args[0]?.url === `file://${path.join(directory, nsisArchive)}`) return compiler;
+      if (args[0]?.url === `file://${path.join(directory, archive)}`) return compiler;
       if (calls.length === 1) throw error;
       assert.equal(calls.length, 2, "one recovery, never retry native assertions");
       return compiler;
@@ -105,9 +110,12 @@ function nsisRecoveryFixture(t, options = {}) {
       assert.equal(requests.length, 2, "one exact official asset request");
       return new Response(fixtureArchive);
     },
+    wait: async (milliseconds, _, { signal }) => {
+      waits.push({ milliseconds, signal });
+    },
     ...options,
   };
-  return { settings, error, compiler, calls, requests, metadata, directory };
+  return { settings, error, compiler, calls, requests, waits, metadata, directory };
 }
 
 test("NSIS recovery keeps the pinned archive and delegates extraction to the builder", async (t) => {
@@ -171,6 +179,131 @@ test("an NSIS signed asset redirect has no credential and still needs the pinned
   assert.equal(fixture.calls.length, 1);
 });
 
+test("NSIS retries temporary metadata and signed storage failures through the official API", async (t) => {
+  const version = "2.0.4";
+  const archive = "nsis-bundle-3.13.tar.gz";
+  const signal = new AbortController().signal;
+  const fixture = nsisRecoveryFixture(t, {
+    version,
+    archive,
+    signal,
+    env: { GITHUB_TOKEN: "fixture-token" },
+  });
+  const metadataURL = `${nsisAPI}/tags/nsis%40${version}`;
+  const assetURL = `${nsisAPI}/assets/123`;
+  const signedURL = "https://release-assets.githubusercontent.com/isolated-fixture?signature=first";
+  const renewedURL =
+    "https://release-assets.githubusercontent.com/isolated-fixture?signature=second";
+  let cancelled = false;
+  const responses = [
+    () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error(), { code: "ECONNRESET" }),
+      });
+    },
+    () => Response.json(fixture.metadata),
+    () => new Response(null, { status: 302, headers: { Location: signedURL } }),
+    () =>
+      new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { status: 503 },
+      ),
+    () => {
+      assert.equal(cancelled, true, "discard the failed storage body before another request");
+      return new Response(null, { status: 302, headers: { Location: renewedURL } });
+    },
+    () => new Response(fixtureArchive),
+  ];
+  fixture.settings.fetch = async (url, request) => {
+    fixture.requests.push({ url, request });
+    const respond = responses.shift();
+    assert.ok(respond, "no more requests after the verified archive");
+    return respond();
+  };
+
+  assert.equal(await fixtureNsisCompiler(fixture.settings), fixture.compiler);
+  const archivePath = path.join(fixture.directory, archive);
+  assert.deepEqual(fs.readFileSync(archivePath), fixtureArchive);
+  assert.deepEqual(fixture.calls, [
+    [undefined, fixture.settings.resourcesDirectory],
+    [
+      { url: `file://${archivePath}`, checksum: hash(fixtureArchive), version },
+      fixture.settings.resourcesDirectory,
+    ],
+  ]);
+  assert.deepEqual(fixture.waits, [
+    { milliseconds: 2000, signal },
+    { milliseconds: 2000, signal },
+  ]);
+  const authorization = "Bearer fixture-token";
+  const metadataRequest = {
+    headers: { Accept: "application/vnd.github+json", Authorization: authorization },
+    signal,
+    redirect: "error",
+  };
+  const assetRequest = {
+    headers: { Accept: "application/octet-stream", Authorization: authorization },
+    signal,
+    redirect: "manual",
+  };
+  assert.deepEqual(fixture.requests, [
+    { url: metadataURL, request: metadataRequest },
+    { url: metadataURL, request: metadataRequest },
+    { url: assetURL, request: assetRequest },
+    { url: signedURL, request: { signal, redirect: "error" } },
+    { url: assetURL, request: assetRequest },
+    { url: renewedURL, request: { signal, redirect: "error" } },
+  ]);
+});
+
+test("NSIS stops after three temporary archive failures and reports the final status", async (t) => {
+  const fixture = nsisRecoveryFixture(t, { env: { GITHUB_TOKEN: "fixture-token" } });
+  const statuses = [408, 429, 503];
+  const cancelled = [];
+  fixture.settings.fetch = async (url, request) => {
+    fixture.requests.push({ url, request });
+    if (fixture.requests.length === 1) return Response.json(fixture.metadata);
+    const status = statuses.shift();
+    assert.ok(status, "no request past the retry limit");
+    return new Response(new ReadableStream({ cancel: () => cancelled.push(status) }), { status });
+  };
+
+  await assert.rejects(fixtureNsisCompiler(fixture.settings), /archive HTTP 503/);
+  assert.equal(fixture.requests.length, 4);
+  assert.deepEqual(
+    fixture.waits.map(({ milliseconds }) => milliseconds),
+    [2000, 4000],
+  );
+  assert.deepEqual(cancelled, [408, 429, 503]);
+  assert.deepEqual(fixture.calls, []);
+  assert.deepEqual(fs.readdirSync(fixture.directory), []);
+});
+
+test("NSIS cancellation while discarding a temporary response prevents another request", async (t) => {
+  const controller = new AbortController();
+  const reason = new Error("fixture cancelled");
+  const fixture = nsisRecoveryFixture(t, {
+    env: { GITHUB_TOKEN: "fixture-token" },
+    signal: controller.signal,
+  });
+  fixture.settings.fetch = async (url, request) => {
+    fixture.requests.push({ url, request });
+    return new Response(new ReadableStream({ cancel: () => controller.abort(reason) }), {
+      status: 503,
+    });
+  };
+
+  await assert.rejects(fixtureNsisCompiler(fixture.settings), (error) => error === reason);
+  assert.equal(fixture.requests.length, 1);
+  assert.deepEqual(fixture.waits, []);
+  assert.deepEqual(fixture.calls, []);
+  assert.deepEqual(fs.readdirSync(fixture.directory), []);
+});
+
 test("an NSIS asset API rate limit remains a failure without a transport retry", async (t) => {
   const fixture = nsisRecoveryFixture(t, { env: { GITHUB_TOKEN: "fixture-token" } });
   fixture.settings.fetch = async (url, request) => {
@@ -182,6 +315,23 @@ test("an NSIS asset API rate limit remains a failure without a transport retry",
   await assert.rejects(fixtureNsisCompiler(fixture.settings), /archive HTTP 403/);
   assert.equal(fixture.calls.length, 0);
   assert.equal(fixture.requests.length, 2);
+  assert.deepEqual(fs.readdirSync(fixture.directory), []);
+});
+
+test("an NSIS TLS certificate failure propagates without another request", async (t) => {
+  const fixture = nsisRecoveryFixture(t, { env: { GITHUB_TOKEN: "fixture-token" } });
+  const failure = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("expired test certificate"), { code: "CERT_HAS_EXPIRED" }),
+  });
+  fixture.settings.fetch = async (url, request) => {
+    fixture.requests.push({ url, request });
+    throw failure;
+  };
+
+  await assert.rejects(fixtureNsisCompiler(fixture.settings), (error) => error === failure);
+  assert.equal(fixture.requests.length, 1);
+  assert.deepEqual(fixture.waits, []);
+  assert.deepEqual(fixture.calls, []);
   assert.deepEqual(fs.readdirSync(fixture.directory), []);
 });
 
@@ -322,14 +472,23 @@ for (const change of [
   });
 }
 
-test("corrupt NSIS bytes fail before the builder receives a custom toolset", async (t) => {
-  const fixture = nsisRecoveryFixture(t);
-  fixture.settings.nsisChecksums[nsisVersion][nsisArchive] = "0".repeat(64);
-  await assert.rejects(fixtureNsisCompiler(fixture.settings), /pinned builder checksum/);
-  assert.equal(fixture.calls.length, 1);
-  assert.equal(fixture.requests.length, 2);
-  assert.deepEqual(fs.readdirSync(fixture.directory), []);
-});
+for (const [label, change] of [
+  [
+    "checksum",
+    ({ settings }) => (settings.nsisChecksums[nsisVersion][nsisArchive] = "0".repeat(64)),
+  ],
+  ["size", ({ metadata }) => metadata.assets[0].size++],
+]) {
+  test(`an NSIS ${label} mismatch fails before the builder receives a custom toolset`, async (t) => {
+    const fixture = nsisRecoveryFixture(t);
+    change(fixture);
+    await assert.rejects(fixtureNsisCompiler(fixture.settings), /pinned builder checksum and size/);
+    assert.equal(fixture.calls.length, 1);
+    assert.equal(fixture.requests.length, 2);
+    assert.deepEqual(fixture.waits, []);
+    assert.deepEqual(fs.readdirSync(fixture.directory), []);
+  });
+}
 
 test("NSIS recovery does not overwrite an existing owned archive", async (t) => {
   const fixture = nsisRecoveryFixture(t);

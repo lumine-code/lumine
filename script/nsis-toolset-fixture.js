@@ -3,12 +3,60 @@
 const { createHash } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { githubReleaseRequest } = require("./github-release-request");
 
 const releases =
   "https://api.github.com/repos/electron-userland/electron-builder-binaries/releases";
 const maximumArchiveSize = 256 * 1024 * 1024;
+const requestAttempts = 3;
+const transientNetworkCodes = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+async function requestNsisRelease(fetch, url, kind, { wait, report, ...options }) {
+  const { signal } = options;
+  for (let attempt = 1; ; attempt++) {
+    signal?.throwIfAborted();
+    let response;
+    let failure;
+    try {
+      // Start again at the API on retry so storage gets a fresh signed URL.
+      response = await githubReleaseRequest(fetch, url, options);
+    } catch (error) {
+      signal?.throwIfAborted();
+      const code = error?.cause?.code ?? error?.code;
+      if (attempt === requestAttempts || !transientNetworkCodes.has(code)) throw error;
+      failure = code;
+    }
+
+    if (response) {
+      if (response.ok && !signal?.aborted) return response;
+      // An already failed body can reject cancellation. Preserve the HTTP status.
+      await response.body?.cancel().catch(() => {});
+      signal?.throwIfAborted();
+      const { status } = response;
+      failure = `HTTP ${status}`;
+      const transient = status === 408 || status === 429 || (status >= 500 && status <= 599);
+      if (attempt === requestAttempts || !transient) {
+        throw new Error(`Official NSIS release ${kind} ${failure}`);
+      }
+    }
+
+    const backoff = 2000 * attempt;
+    report(
+      `Retrying the official NSIS release ${kind} request in ${backoff / 1000}s (${attempt + 1}/${requestAttempts}) after ${failure}.`,
+    );
+    await wait(backoff, undefined, { signal });
+  }
+}
 
 // Keep the builder's version, checksum and extraction. An explicit API token
 // avoids a slow browser download for its one reviewed default bundle; anonymous
@@ -23,6 +71,7 @@ async function fixtureNsisCompiler({
   fetch = globalThis.fetch,
   env = process.env,
   report = () => {},
+  wait = delay,
 }) {
   // The builder may be using an explicitly configured HTTPS proxy. Native
   // fetch does not share that transport, so never bypass it with a direct API.
@@ -91,16 +140,16 @@ async function fixtureNsisCompiler({
     throw new Error("NSIS recovery requires the owned fixture's real directory");
   }
   const tag = `nsis@${version}`;
-  const metadata = await githubReleaseRequest(
+  const requestOptions = { token: env.GITHUB_TOKEN, signal, report, wait };
+  const metadata = await requestNsisRelease(
     fetch,
     `${releases}/tags/${encodeURIComponent(tag)}`,
+    "metadata",
     {
+      ...requestOptions,
       accept: "application/vnd.github+json",
-      token: env.GITHUB_TOKEN,
-      signal,
     },
   );
-  if (!metadata.ok) throw new Error(`Official NSIS release metadata HTTP ${metadata.status}`);
   const release = await metadata.json();
   const assets = release.assets?.filter((asset) => asset.name === filename);
   if (release.tag_name !== tag || assets?.length !== 1) {
@@ -125,12 +174,10 @@ async function fixtureNsisCompiler({
   }
   signal?.throwIfAborted();
   report(`Downloading ${filename} through the official GitHub release asset API.`);
-  const response = await githubReleaseRequest(fetch, `${releases}/assets/${asset.id}`, {
+  const response = await requestNsisRelease(fetch, `${releases}/assets/${asset.id}`, "archive", {
+    ...requestOptions,
     accept: "application/octet-stream",
-    token: env.GITHUB_TOKEN,
-    signal,
   });
-  if (!response.ok) throw new Error(`Official NSIS release archive HTTP ${response.status}`);
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
