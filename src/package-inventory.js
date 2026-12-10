@@ -300,7 +300,7 @@ module.exports = class PackageInventory {
   // Read a package manifest for the scan: the parsed metadata, the name it
   // declares (if any), and the error that stopped it from parsing (if any).
   // Results are memoized per path until `refreshPackageIndex()`.
-  #readPackageManifest(packagePath, isBundled) {
+  #readPackageManifest(packagePath, isBundled, sourceMetadata) {
     let manifest = this.#packageManifestCache.get(packagePath);
     if (manifest != null) return manifest;
 
@@ -309,10 +309,12 @@ module.exports = class PackageInventory {
     if (isBundled && this.packagesCache[cacheName] != null) {
       manifest.metadata = this.packagesCache[cacheName].metadata || {};
     } else {
-      const metadataPath = fs.resolve(packagePath, "package", ["json", "jsonc"]);
-      if (metadataPath) {
+      const metadataPath = sourceMetadata
+        ? null
+        : fs.resolve(packagePath, "package", ["json", "jsonc"]);
+      if (sourceMetadata || metadataPath) {
         try {
-          manifest.metadata = CSON.readFileSync(metadataPath) || {};
+          manifest.metadata = sourceMetadata || CSON.readFileSync(metadataPath) || {};
           this.#normalizePackageMetadata(manifest.metadata);
         } catch (error) {
           manifest.error = error;
@@ -340,7 +342,11 @@ module.exports = class PackageInventory {
     if (this.#bundledPackageNames == null) {
       const baked = Object.keys(this.packagesCache);
       this.#bundledPackageNames = new Set(
-        baked.length > 0 ? baked : scanBundledPackageNames(this.resourcePath),
+        baked.length > 0
+          ? baked
+          : scanBundledPackageNames(this.resourcePath, (packagePath, metadata) =>
+              this.#readPackageManifest(packagePath, false, metadata),
+            ),
       );
     }
     return this.#bundledPackageNames;

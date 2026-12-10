@@ -1,4 +1,7 @@
+const fs = require("node:fs");
 const path = require("path");
+const temp = require("@lumine-code/fs-temp").track();
+const PackageInventory = require("../src/package-inventory");
 const {
   isLuminePackageDir,
   scanBundledPackageNames,
@@ -71,5 +74,47 @@ describe("bundled-packages", function () {
     const second = scanBundledPackageNames(repoRoot);
     expect(second).not.toBe(first);
     expect(second).toEqual(first);
+  });
+
+  it("reuses the source manifest from the bundled scan until its inventory entry is refreshed", () => {
+    const root = fs.realpathSync(temp.mkdirSync("lumine-bundled-manifest-"));
+    const sourcePath = path.join(root, "node_modules", "source-package");
+    const manifestPath = path.join(sourcePath, "package.json");
+    fs.mkdirSync(sourcePath, { recursive: true });
+    fs.writeFileSync(path.join(root, "package.json"), '{"dependencies":{"source-package":"*"}}');
+    const writeManifest = (description) =>
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          name: "source-package",
+          version: "1.0.0",
+          description,
+          engines: { lumine: "^1.0.0" },
+          repository: "git+https://example.test/fixture/source-package.git",
+        }),
+      );
+    writeManifest("Initial description.");
+
+    const readFile = spyOn(fs, "readFileSync").and.callThrough();
+    const countManifestReads = () =>
+      readFile.calls.allArgs().filter(([file]) => file === manifestPath).length;
+    const inventory = new PackageInventory({});
+    inventory.initialize({ resourcePath: root, safeMode: true });
+
+    const original = inventory.getAvailablePackage("source-package");
+    expect(original.metadata.description).toBe("Initial description.");
+    expect(original.metadata.repository).toEqual({
+      type: "git",
+      url: "https://example.test/fixture/source-package",
+    });
+    expect(countManifestReads()).toBe(1);
+
+    writeManifest("Updated description.");
+    inventory.refreshPackageIndex(sourcePath);
+    expect(inventory.getAvailablePackage("source-package").metadata.description).toBe(
+      "Updated description.",
+    );
+    expect(original.metadata.description).toBe("Initial description.");
+    expect(countManifestReads()).toBe(2);
   });
 });

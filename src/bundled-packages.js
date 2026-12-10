@@ -17,22 +17,32 @@ function readManifest(dir) {
   }
 }
 
+function hasLumineEngine(manifest) {
+  return manifest?.engines?.lumine != null;
+}
+
 // Is this directory a Lumine package?
 function isLuminePackageDir(dir) {
-  const manifest = readManifest(dir);
-  return manifest != null && manifest.engines != null && manifest.engines.lumine != null;
+  return hasLumineEngine(readManifest(dir));
 }
 
 // Names of the bundled packages: the keys of rootDir/package.json
 // "dependencies" whose installed copy under rootDir/node_modules declares
 // engines.lumine. Memoized per root — the bundled set cannot change at
-// runtime.
-function scanBundledPackageNames(rootDir) {
+// runtime. A caller that also needs package metadata can retain the parsed
+// manifests on the first scan, without adding them to the shared name cache.
+function scanBundledPackageNames(rootDir, onManifest) {
   const key = path.resolve(rootDir);
   if (scanCache.has(key)) return scanCache.get(key);
   const root = readManifest(key);
   const names = Object.keys((root && root.dependencies) || {})
-    .filter((name) => isLuminePackageDir(path.join(key, "node_modules", name)))
+    .filter((name) => {
+      const directory = path.join(key, "node_modules", name);
+      const manifest = readManifest(directory);
+      if (!hasLumineEngine(manifest)) return false;
+      onManifest?.(directory, manifest);
+      return true;
+    })
     .sort();
   scanCache.set(key, names);
   return names;
