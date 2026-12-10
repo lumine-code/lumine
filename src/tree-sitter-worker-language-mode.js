@@ -335,7 +335,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     };
   }
 
-  bufferDidChange(change) {
+  bufferDidChange(change, dirtyRanges) {
     if (!this.session) return;
     this.typingContext =
       this.typingContextRevision === this.buffer.getTextRevision() - 1 &&
@@ -351,14 +351,24 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     this.warmupPaused = false;
     this.presentationVersion++;
     this.paintRetries.clear();
-    this.refreshController?.abort();
+    const refresh = this.refreshController;
+    if (dirtyRanges?.length && refresh && !refresh.signal.aborted) {
+      // Aborting a live refresh can synchronously re-enter the mode.
+      // Publish the completed prefix before those listeners run.
+      this.dirtyRanges.addAll(dirtyRanges);
+      dirtyRanges.length = 0;
+    }
+    refresh?.abort();
     if (!this.publicationPending) this.transactionIndentRequests = 0;
     this.publicationPending = true;
     this.cache.edit(change, { extendScopes: this.scopesForInsertion(change) });
     const first = Math.max(0, change.newRange.start.row - 1);
-    this.dirtyRanges.add(
-      new Range([first, 0], this.buffer.clipPosition([change.newRange.end.row + 2, 0])),
+    const dirtyRange = new Range(
+      [first, 0],
+      this.buffer.clipPosition([change.newRange.end.row + 2, 0]),
     );
+    if (dirtyRanges) dirtyRanges.push(dirtyRange);
+    else this.dirtyRanges.add(dirtyRange);
     if (change.oldRange.end.row !== change.newRange.end.row)
       this.dirtyFromRow = Math.min(this.dirtyFromRow ?? Infinity, first);
     this.folds.clear();
@@ -464,7 +474,12 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
 
   bufferDidChangeBatch(change, count, changes) {
     if (!changes) return this.bufferDidChange(change);
-    for (const edit of changes) this.bufferDidChange(edit);
+    const dirtyRanges = [];
+    try {
+      for (const edit of changes) this.bufferDidChange(edit, dirtyRanges);
+    } finally {
+      this.dirtyRanges.addAll(dirtyRanges);
+    }
   }
 
   bufferDidFinishTransaction() {

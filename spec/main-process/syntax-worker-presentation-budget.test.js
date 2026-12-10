@@ -99,6 +99,100 @@ function fixture({ maxBytes = 1600, events = () => 4, provisional = false } = {}
   };
 }
 
+function replacementAtRow(row) {
+  const range = new Range([row, 1], [row, 2]);
+  return { oldRange: range, newRange: range, newText: "y" };
+}
+
+test("a syntax edit batch merges its dirty rows with earlier intervals once", () => {
+  const control = fixture();
+  const batched = fixture();
+  try {
+    const regions = [new Range([2, 0], [13, 0]), new Range([40, 0], [62, 0])];
+    control.mode.dirtyRanges.addAll(regions);
+    batched.mode.dirtyRanges.addAll(regions);
+    const changes = Array.from({ length: 128 }, (_, index) => replacementAtRow(4 * index + 10));
+    const merge = batched.mode.dirtyRanges.addAll.bind(batched.mode.dirtyRanges);
+    let merges = 0;
+    batched.mode.dirtyRanges.addAll = (ranges) => {
+      merges++;
+      return merge(ranges);
+    };
+
+    for (const change of changes) control.mode.bufferDidChange(change);
+    batched.mode.bufferDidChangeBatch(changes[0], changes.length, changes);
+
+    assert.equal(merges, 1);
+    assert.deepEqual(batched.mode.dirtyRanges.ranges, control.mode.dirtyRanges.ranges);
+    assert.deepEqual(batched.mode.cache.edits, control.mode.cache.edits);
+    assert.equal(batched.mode.presentationVersion, control.mode.presentationVersion);
+  } finally {
+    control.dispose();
+    batched.dispose();
+  }
+});
+
+test("a reentrant paint abort sees the completed edit prefix, even if a later edit fails", () => {
+  const { mode, dispose } = fixture();
+  try {
+    mode.dirtyRanges.add(new Range([0, 0], [3, 0]));
+    const [first, second, third] = [10, 30, 50].map(replacementAtRow);
+    const refresh = new AbortController();
+    let captured;
+    refresh.signal.addEventListener("abort", () => {
+      captured = mode.dirtyRanges.ranges.map((range) => range.serialize());
+      mode.bufferDidChange(replacementAtRow(70));
+    });
+    const edit = mode.cache.edit.bind(mode.cache);
+    const failure = new Error("Cannot advance paint");
+    mode.cache.edit = (change, options) => {
+      if (change === third) throw failure;
+      edit(change, options);
+      if (change === first) mode.refreshController = refresh;
+    };
+
+    assert.throws(
+      () => mode.bufferDidChangeBatch(first, 3, [first, second, third]),
+      (error) => error === failure,
+    );
+    assert.deepEqual(captured, [
+      [
+        [0, 0],
+        [3, 0],
+      ],
+      [
+        [9, 0],
+        [12, 0],
+      ],
+    ]);
+    assert.deepEqual(
+      mode.dirtyRanges.ranges.map((range) => range.serialize()),
+      [
+        [
+          [0, 0],
+          [3, 0],
+        ],
+        [
+          [9, 0],
+          [12, 0],
+        ],
+        [
+          [29, 0],
+          [32, 0],
+        ],
+        [
+          [69, 0],
+          [72, 0],
+        ],
+      ],
+    );
+    assert.equal(mode.presentationVersion, 4);
+    assert.equal(mode.cache.edits.length, 3);
+  } finally {
+    dispose();
+  }
+});
+
 test("focus loss reclaims cold paint fragments within the inactive document allowance", () => {
   const state = fixture();
   try {
