@@ -382,6 +382,65 @@ describe("Path openers", () => {
     expect(destination.getItems()).toContain(text);
   });
 
+  it("finds the viewer in another pane after waiting for its opening", async () => {
+    const entered = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const { descriptor } = register({
+      open: jasmine.createSpy("open viewer").and.callFake(async (uri) => {
+        entered.resolve();
+        await finish.promise;
+        return makeItem(uri);
+      }),
+    });
+    const destination = pane.splitRight({ activate: false });
+    const opening = workspace.open(filePath, { pane, opener: "test-viewer" });
+    await entered.promise;
+
+    const duplicate = workspace.open(filePath, {
+      pane: destination,
+      opener: "test-viewer",
+      searchAllPanes: true,
+    });
+    finish.resolve();
+
+    const viewer = await opening;
+    expect(await duplicate).toBe(viewer);
+    expect(pane.getItems()).toEqual([viewer]);
+    expect(destination.getItems()).toEqual([]);
+    expect(descriptor.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses a text editor that moves to another pane before reopening resumes", async () => {
+    const destination = pane.splitRight({ activate: false });
+    const editor = await workspace.open(filePath, { pane, opener: "text-editor" });
+
+    const reopening = workspace.open(filePath, { opener: "text-editor", searchAllPanes: true });
+    pane.moveItemToPane(editor, destination, undefined, { preserveSourcePane: true });
+
+    expect(await reopening).toBe(editor);
+    expect(pane.getItems()).toEqual([]);
+    expect(destination.getItems()).toEqual([editor]);
+  });
+
+  it("finds a viewer added during the persisted location lookup", async () => {
+    const { descriptor } = register();
+    const destination = pane.splitRight({ activate: false });
+    const location = Promise.withResolvers();
+    workspace.enablePersistence = true;
+    const load = spyOn(workspace.itemLocationStore, "load").and.returnValue(location.promise);
+
+    const opening = workspace.open(filePath, { opener: "test-viewer", searchAllPanes: true });
+    expect(load).toHaveBeenCalledOnceWith(filePath);
+    const viewer = makeItem(filePath);
+    destination.addItem(viewer);
+    location.resolve("right");
+
+    expect(await opening).toBe(viewer);
+    expect(destination.getItems()).toEqual([viewer]);
+    expect(workspace.getRightDock().getPaneItems()).toEqual([]);
+    expect(descriptor.open).not.toHaveBeenCalled();
+  });
+
   it("opens concurrent choices as distinct types for the same file", async () => {
     const { descriptor } = register();
     const [viewer, text] = await Promise.all([

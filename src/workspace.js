@@ -2611,28 +2611,34 @@ module.exports = class Workspace extends Model {
       if (!item && uri) pathOpener = this.resolvePathOpener(uri, options);
       openRequest.pathOpener = pathOpener;
       if (pathOpener?.sideEffect === true) sideEffectOpener = pathOpener;
+      const findPathDestination =
+        pathOpener && !options.split && !sideEffectOpener
+          ? () => this.#findPathOpenerDestination(uri, pathOpener, options, openingPaneFor)
+          : null;
 
       // Prepare a possible destination without cancelling work there: an opener
       // can still choose a different default location. The request is registered
       // only when an opener accepts reuse or the new item's destination is known.
       let preferredLocation = options.location;
+      let preparedPathItem = false;
+      let waitedForDestination = false;
       if (!options.split && !sideEffectOpener) {
-        const searchPane =
-          (pathOpener &&
-            options.searchAllPanes &&
-            this.paneForPathOpener(uri, pathOpener, options)) ||
-          options.pane ||
-          (options.searchAllPanes
-            ? item
-              ? this.paneForItem(item)
-              : this.paneForPathOpener(uri, pathOpener, options)
-            : openingPaneFor(
-                this.paneContainerForPathOpener(uri, pathOpener, options) ||
-                  this.getActivePaneContainer(),
-              ));
-        const existingItem = item
-          ? searchPane?.getItems().includes(item)
-          : uri && this.itemForPathOpener(searchPane, uri, pathOpener, options);
+        let searchPane, existingItem;
+        if (findPathDestination) {
+          ({ pane: searchPane, item: existingItem } = findPathDestination());
+          preparedPathItem = existingItem != null;
+        } else {
+          searchPane =
+            options.pane ||
+            (options.searchAllPanes
+              ? item
+                ? this.paneForItem(item)
+                : this.paneForURI(uri)
+              : openingPaneFor(this.paneContainerForURI(uri) || this.getActivePaneContainer()));
+          existingItem = item
+            ? searchPane?.getItems().includes(item)
+            : uri && this.itemForPathOpener(searchPane, uri, pathOpener, options);
+        }
         if (
           !existingItem &&
           !item &&
@@ -2642,6 +2648,7 @@ module.exports = class Workspace extends Model {
           this.enablePersistence
         ) {
           preferredLocation = await waitForOpen(this.itemLocationStore.load(uri));
+          waitedForDestination = true;
           if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
         }
         const destinationPane = existingItem
@@ -2667,6 +2674,7 @@ module.exports = class Workspace extends Model {
         let pending = this.incoming.get(uri);
         while (pending?.has(sideEffectOpener)) {
           await waitForOpen(pending.get(sideEffectOpener));
+          waitedForDestination = true;
           if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
           pending = this.incoming.get(uri);
         }
@@ -2695,8 +2703,24 @@ module.exports = class Workspace extends Model {
       const splitRelativeToPane =
         options.pane && ["left", "right", "up", "down"].includes(options.split);
 
-      // Try to find an existing item in the workspace.
-      if (item || uri) {
+      if (findPathDestination) {
+        // Keep reuse asynchronous, with the final lookup after the yield so a
+        // move or URI change in the meantime is reflected in the destination.
+        if (preparedPathItem && !waitedForDestination) {
+          await Promise.resolve();
+          if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+          waitedForDestination = true;
+        }
+        // Activation can also run abort handlers synchronously, so even without
+        // an intervening wait the prepared destination can be stale.
+        ({ pane, item } = findPathDestination());
+        if (item && !waitedForDestination) {
+          await Promise.resolve();
+          if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+          ({ pane, item } = findPathDestination());
+        }
+        itemExistsInWorkspace = item != null;
+      } else if (item || uri) {
         const existingFilePane =
           pathOpener && options.searchAllPanes && !options.split
             ? this.paneForPathOpener(uri, pathOpener, options)
@@ -2748,7 +2772,7 @@ module.exports = class Workspace extends Model {
       // If we already have an item at this stage, we won't need to do an async
       // lookup of the URI, so we yield the event loop to ensure this method
       // is consistently asynchronous.
-      if (item) await Promise.resolve();
+      if (item && !findPathDestination) await Promise.resolve();
       if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
 
       if (!itemExistsInWorkspace) {
@@ -3929,6 +3953,39 @@ module.exports = class Workspace extends Model {
 
   itemForPathOpener(pane, uri, opener, options = {}) {
     return this.#openerRegistry.itemForPathOpener(pane, uri, opener, options);
+  }
+
+  #findPathOpenerDestination(uri, opener, options, openingPaneFor) {
+    const { pane: requestedPane, searchAllPanes } = options;
+    if (requestedPane && !searchAllPanes) {
+      return {
+        pane: requestedPane,
+        item: this.itemForPathOpener(requestedPane, uri, opener, options),
+      };
+    }
+
+    const panes = this.getPanes();
+    for (const pane of panes) {
+      const item = this.itemForPathOpener(pane, uri, opener, options);
+      if (!item) continue;
+      if (searchAllPanes) return { pane, item };
+
+      const target = openingPaneFor(pane.getContainer());
+      return {
+        pane: target,
+        item: target === pane ? item : this.itemForPathOpener(target, uri, opener, options),
+      };
+    }
+
+    const pane =
+      requestedPane || (searchAllPanes ? undefined : openingPaneFor(this.getActivePaneContainer()));
+    return {
+      pane,
+      item:
+        pane && !panes.includes(pane)
+          ? this.itemForPathOpener(pane, uri, opener, options)
+          : undefined,
+    };
   }
 
   paneForPathOpener(uri, opener, options) {
