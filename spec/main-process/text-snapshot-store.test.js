@@ -3,7 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const childProcess = require("node:child_process");
+const { spawnSync } = childProcess;
+const { once } = require("node:events");
 const { constants } = require("node:buffer");
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
@@ -13,6 +15,7 @@ const TextStore = require("../../src/text-store");
 const SQL = require("../../src/sql");
 const { cloneSessionSnapshot } = require("../../src/serialized-text");
 const { pruneUnreferencedText } = require("../../src/text-snapshot-store");
+const TextSnapshotWriter = require("../../src/text-snapshot-writer");
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-text-snapshots-"));
@@ -23,6 +26,27 @@ function fixture(t) {
     fs.rmSync(directory, { recursive: true, force: true });
   });
   return { store, directory };
+}
+
+function captureSnapshotWriter(t, setup) {
+  const started = Promise.withResolvers();
+  t.mock.method(childProcess, "fork", (entry, args, options) => {
+    const child = childProcess.spawn(
+      process.execPath,
+      ["-e", `${setup}\nrequire(process.argv[1]);`, entry, ...args],
+      { ...options, stdio: ["ignore", "pipe", "pipe", "ipc"] },
+    );
+    started.resolve(child);
+    return child;
+  });
+  return started.promise;
+}
+
+async function stopFixtureWriter(child) {
+  if (child.exitCode != null || child.signalCode != null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGKILL");
+  await exited;
 }
 
 function hugeTree() {
@@ -271,6 +295,71 @@ test("cancellation after asynchronous node preparation prevents session publicat
   assert.equal((await store.load("state")).text.toString(), "previous");
   assert.ok(pruneUnreferencedText(store.db).removedTextNodes > 0);
 });
+
+test(
+  "a writer that acknowledges close but stays alive cannot block or publish the session",
+  { timeout: 10_000 },
+  async (t) => {
+    const { store } = fixture(t);
+    await store.save("state", { text: new PieceTree("previous") });
+    const childStarted = captureSnapshotWriter(t, "setTimeout(() => {}, 15_000);");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const failed = assert.rejects(
+      store.save("state", { text: new PieceTree("late".repeat(400000)) }),
+      /Text snapshot writer exceeded its time limit/,
+    );
+    const child = await childStarted;
+    try {
+      const exited = once(child, "exit");
+      await once(child, "disconnect");
+      assert.equal(child.exitCode, null);
+      assert.equal(child.signalCode, null);
+      t.mock.timers.tick(60_000);
+
+      await failed;
+      await exited;
+      assert.equal((await store.load("state")).text.toString(), "previous");
+      assert.equal(store.db.prepare("SELECT count(*) AS n FROM TextSnapshotWriters1").get().n, 0);
+      assert.ok(pruneUnreferencedText(store.db).removedTextNodes > 0);
+    } finally {
+      await stopFixtureWriter(child);
+    }
+  },
+);
+
+test(
+  "unexpected IPC disconnection rejects an active writer and prevents subsequent work",
+  { timeout: 10_000 },
+  async (t) => {
+    const { directory } = fixture(t);
+    const childStarted = captureSnapshotWriter(
+      t,
+      `const on = process.on.bind(process);
+    process.on = (event, listener) => event === "message"
+      ? on(event, (message) => {
+          if (message.type !== "write") return listener(message);
+          setTimeout(() => {}, 15_000);
+          process.disconnect();
+        })
+      : on(event, listener);`,
+    );
+    const writer = new TextSnapshotWriter(path.join(directory, "session-store.db"));
+    const child = await childStarted;
+    try {
+      const exited = once(child, "exit");
+      await writer.ready;
+      const failure = await writer
+        .write([["root", Buffer.from("text"), null, null]])
+        .catch((error) => error);
+      assert.match(failure?.message ?? "", /Text snapshot writer disconnected/);
+      await assert.rejects(writer.close(), (error) => error === failure);
+      await assert.rejects(writer.write([]), (error) => error === failure);
+      await exited;
+    } finally {
+      await stopFixtureWriter(child);
+    }
+  },
+);
 
 test("closing a store during preparation retires live-process leases and preserves the previous session", async (t) => {
   const { store, directory } = fixture(t);
