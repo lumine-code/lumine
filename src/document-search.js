@@ -711,20 +711,51 @@ class DocumentSearch {
     let previous,
       previousIndex = -1,
       index = ordinal;
-    for await (const batch of this.batches(resume)) {
-      for (const match of batch) {
-        const matchIndex = index < 0 ? -1 : index++;
-        if (backwards) {
-          if (match.end < offset || (inclusive && match.end === offset)) {
-            previous = match;
-            previousIndex = matchIndex;
-          } else return finish(previous, previousIndex);
-        } else if (
-          (intersecting && match.end >= offset) ||
-          match.start > offset ||
-          (inclusive && match.start === offset)
-        )
-          return finish(match, matchIndex);
+    const select = (match) => {
+      const matchIndex = index < 0 ? -1 : index++;
+      if (backwards) {
+        if (match.end < offset || (inclusive && match.end === offset)) {
+          previous = match;
+          previousIndex = matchIndex;
+        } else return finish(previous, previousIndex);
+      } else if (
+        (intersecting && match.end >= offset) ||
+        match.start > offset ||
+        (inclusive && match.start === offset)
+      )
+        return finish(match, matchIndex);
+    };
+
+    if (this.width !== null) {
+      // Stop at the deciding match instead of preparing a whole batch.
+      // Check the cooperative deadline at the same match and window bounds.
+      await yieldTurn();
+      let checked = 0;
+      let deadline = performance.now() + 4;
+      for (const match of this.scan(resume)) {
+        if (match) {
+          const result = select(match);
+          if (result !== undefined) {
+            this.check();
+            return result;
+          }
+        }
+        if (!match || ++checked === 512) {
+          checked = 0;
+          if (performance.now() >= deadline) {
+            await yieldTurn();
+            this.check();
+            deadline = performance.now() + 4;
+          }
+        }
+      }
+      this.check();
+    } else {
+      for await (const batch of this.batches(resume)) {
+        for (const match of batch) {
+          const result = select(match);
+          if (result !== undefined) return result;
+        }
       }
     }
     return finish(previous, previousIndex);

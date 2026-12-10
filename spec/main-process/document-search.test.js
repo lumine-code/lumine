@@ -114,6 +114,54 @@ test("exact count and sparse navigation do not retain every match or presentatio
   assert.equal((await session.findNear(36000)).index, 9001);
 });
 
+test("finite navigation stops at its deciding match in either direction", async () => {
+  const session = new DocumentSearch(new PieceTree("a".repeat(4096)), /a/g);
+  const scan = session.scan.bind(session);
+  let scanned = 0;
+  session.scan = function* (...args) {
+    for (const match of scan(...args)) {
+      if (match) scanned++;
+      yield match;
+    }
+  };
+
+  assert.deepEqual(await session.findNear(0, { inclusive: true }), await session.matchAt(0));
+  // matchAt uses the general batch iterator and is deliberately separate.
+  scanned = 0;
+  assert.equal((await session.findNear(0)).index, 1);
+  assert.equal(scanned, 2);
+
+  scanned = 0;
+  const previous = await session.findNear(4, { backwards: true });
+  assert.equal(scanned, 4);
+  assert.deepEqual(previous, await session.matchAt(2));
+});
+
+test("finite navigation rejects cancellation and staleness at its deciding match", async () => {
+  for (const cancelled of [false, true]) {
+    const controller = new AbortController();
+    let current = true;
+    const session = new DocumentSearch(new PieceTree("aa"), /a/g, null, {
+      signal: controller.signal,
+      isCurrent: () => current,
+    });
+    const scan = session.scan.bind(session);
+    session.scan = function* (...args) {
+      for (const match of scan(...args)) {
+        if (match) {
+          if (cancelled) controller.abort();
+          else current = false;
+        }
+        yield match;
+      }
+    };
+    await assert.rejects(
+      session.findNear(0, { inclusive: true }),
+      cancelled ? { name: "AbortError" } : { code: "ERR_STALE_SEARCH" },
+    );
+  }
+});
+
 test("single-line literals beyond V8's string limit never flatten the document", async () => {
   let snapshot = new PieceTree("x".repeat(32768));
   for (let i = 0; i < 14; i++)
