@@ -435,6 +435,70 @@ test("a crash during startup sends the full environment before reopening the doc
   }
 });
 
+test("startup fills bounded packets while preserving split surrogate pairs and CRLF", async (t) => {
+  const { service } = setup();
+  const packetSize = 64 * 1024;
+  const text = "x".repeat(packetSize - 1) + "🦉" + "y".repeat(packetSize - 2) + "\r\nend";
+  const buffer = new TextBuffer({ text });
+  const client = service.connect();
+  const request = client.request.bind(client);
+  const packets = [];
+  client.request = (operation, data, options) => {
+    if (operation === "append") packets.push(data.text);
+    return request(operation, data, options);
+  };
+  const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+  t.after(() => {
+    service.dispose();
+    buffer.destroy();
+  });
+
+  await session.chain;
+  assert.deepEqual(
+    packets.map((packet) => packet.length),
+    [packetSize, packetSize, 4],
+  );
+  assert.equal(packets[0].at(-1), "🦉"[0]);
+  assert.equal(packets[1][0], "🦉"[1]);
+  assert.equal(packets[1].at(-1), "\r");
+  assert.equal(packets[2][0], "\n");
+  assert.equal(packets.join(""), text);
+  assert.equal(client.operations.at(-1), "initialize");
+});
+
+test("closing a starting document retires its snapshot before packing the next slice", async (t) => {
+  const { service } = setup();
+  const buffer = new TextBuffer({ text: "x".repeat(150000) });
+  const client = service.connect();
+  const request = client.request.bind(client);
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  client.request = (operation, data, options) => {
+    const reply = request(operation, data, options);
+    if (operation !== "append") return reply;
+    entered.resolve();
+    return gate.promise.then(() => reply);
+  };
+  const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+  t.after(() => {
+    gate.resolve();
+    service.dispose();
+    buffer.destroy();
+  });
+
+  await entered.promise;
+  const retired = assert.rejects(session.chain, { name: "AbortError" });
+  service.release(session);
+  gate.resolve();
+  await retired;
+  assert.deepEqual(client.operations, ["environment", "open", "append"]);
+  assert.deepEqual(client.controls.at(-1), {
+    type: "control",
+    operation: "release",
+    session: session.id,
+  });
+});
+
 test("disposing during an environment yield does not send to the retired worker", async () => {
   const { service, clients } = setup();
   const pending = service.ensureEnvironment();

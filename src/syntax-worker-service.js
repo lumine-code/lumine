@@ -462,14 +462,16 @@ class SyntaxWorkerService {
         options,
       );
       // Only bounded strings cross the boundary. Capturing this immutable root
-      // does not flatten the document or hold up the first input event.
-      for (const text of snapshot.chunks()) {
-        for (let offset = 0; offset < text.length; offset += 64 * 1024)
-          await client.request(
-            "append",
-            { session: session.id, text: text.slice(offset, offset + 64 * 1024) },
-            options,
-          );
+      // does not flatten the document. Fill each packet across piece boundaries.
+      const packetSize = 64 * 1024;
+      for (let offset = 0; offset < snapshot.length; offset += packetSize) {
+        options.signal.throwIfAborted();
+        if (session.client !== client) throw Client.abortError("Syntax worker was replaced");
+        await client.request(
+          "append",
+          { session: session.id, text: snapshot.slice(offset, offset + packetSize) },
+          options,
+        );
       }
       await client.request("initialize", { session: session.id }, options);
     })();
