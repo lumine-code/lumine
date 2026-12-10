@@ -263,9 +263,13 @@ class DisplayLayer {
     this.languageModeDisposable = this.buffer.languageMode.onDidChangeHighlighting(
       (bufferRange) => {
         bufferRange = Range.fromObject(bufferRange);
-        this.populateSpatialIndexIfNeeded(bufferRange.end.row + 1, Infinity);
+        // Rows outside the spatial index will use current highlighting when built.
+        const indexedBufferRowCount = this.indexedBufferRowCount;
+        if (bufferRange.start.row >= indexedBufferRowCount) return;
         const startBufferRow = this.findBoundaryPrecedingBufferRow(bufferRange.start.row);
-        const endBufferRow = this.findBoundaryFollowingBufferRow(bufferRange.end.row + 1);
+        const endBufferRow = this.findBoundaryFollowingBufferRow(
+          Math.min(bufferRange.end.row + 1, indexedBufferRowCount),
+        );
         const startRow = this.translateBufferPositionWithSpatialIndex(
           Point(startBufferRow, 0),
           "backward",

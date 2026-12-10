@@ -2187,6 +2187,39 @@ describe("DisplayLayer", () => {
       ]);
     });
 
+    for (const folded of [false, true]) {
+      it(`only invalidates indexed highlighting in a wrapped buffer (folded=${folded})`, () => {
+        const buffer = new TextBuffer({ text: "aaaa\nbbbb\ncccc\ndddd\neeee\nffff\ngggg" });
+        const layer = buffer.addDisplayLayer({ softWrapColumn: 2 });
+        if (folded) layer.foldBufferRange(Range(Point(1, 1), Point(2, 1)));
+        const mode = new TestLanguageMode([]);
+        buffer.setLanguageMode(mode);
+        layer.populateSpatialIndexIfNeeded(3, Infinity);
+        expect(layer.indexedBufferRowCount).toBe(3);
+
+        const firstChangedRow = layer.translateBufferPosition(Point(1, 0)).row;
+        const indexedScreenRows = layer.screenLineLengths.length;
+        const ids = () => layer.getScreenLines(0, indexedScreenRows).map((line) => line.id);
+        const before = ids();
+        const changes = [];
+        layer.onDidChange((updates) => changes.push(...updates));
+
+        mode.emitHighlightingChangeEvent(Range(Point(5, 0), Point(6, 1)));
+        expect(layer.indexedBufferRowCount).toBe(3);
+        expect(changes).toEqual([]);
+        expect(ids()).toEqual(before);
+
+        mode.emitHighlightingChangeEvent(Range(Point(1, 0), Point(6, 1)));
+        expect(layer.indexedBufferRowCount).toBe(3);
+        const affected = Range(Point(firstChangedRow, 0), Point(indexedScreenRows, 0));
+        expect(changes).toEqual([{ oldRange: affected, newRange: affected, origin: "highlight" }]);
+        const after = ids();
+        expect(after.slice(0, firstChangedRow)).toEqual(before.slice(0, firstChangedRow));
+        expect(after.slice(firstChangedRow)).not.toEqual(before.slice(firstChangedRow));
+        buffer.destroy();
+      });
+    }
+
     it("gracefully handles the text decoration iterator reporting decoration boundaries beyond the end of a line", () => {
       const buffer = new TextBuffer({
         text: "abc\ndef",
