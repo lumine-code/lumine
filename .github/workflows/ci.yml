@@ -117,6 +117,8 @@ jobs:
         run: node --test script/install-electron.test.js
       - name: Test headless dependency preparation
         run: node --test script/install-headless-dependencies.test.js
+      - name: Test exact spec package provisioning
+        run: node --test script/install-spec-packages.test.js
       - name: Test application packaging
         run: >-
           node --test
