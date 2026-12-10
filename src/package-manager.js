@@ -24,6 +24,7 @@ const {
   throwLifecycleErrors,
 } = require("./package-lifecycle-errors");
 const ThemePackage = require("./theme-package");
+const { cloneSessionSnapshot } = require("./serialized-text");
 const packageJSON = require("../package.json");
 
 // Resolves true if `promise` settles within `ms`, false if it is still pending
@@ -714,7 +715,7 @@ module.exports = class PackageManager {
    * @private
    */
   restoreDocumentStates(documentStates = {}) {
-    this.documentStates = structuredClone(documentStates);
+    this.documentStates = cloneSessionSnapshot(documentStates);
     for (const pack of this.getLoadedPackages()) {
       if (this.getLoadedPackage(pack.name) !== pack || !pack.mainInitialized) continue;
       pack.restoreSessionState(this.documentStates[pack.name] ?? {});
@@ -1516,13 +1517,13 @@ module.exports = class PackageManager {
     for (const pack of this.getLoadedPackages()) {
       if (pack.mainInitialized) this.serializePackageSessionState(pack);
     }
-    return structuredClone(this.documentStates);
+    return cloneSessionSnapshot(this.documentStates);
   }
 
   serializePackageSessionState(pack) {
     if (typeof pack.serializeSessionState === "function") {
       const state = pack.serializeSessionState();
-      if (state !== undefined) this.setDocumentState(pack.name, structuredClone(state));
+      if (state !== undefined) this.setDocumentState(pack.name, cloneSessionSnapshot(state));
     }
   }
 

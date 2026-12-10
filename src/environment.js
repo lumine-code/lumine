@@ -1232,7 +1232,7 @@ class Environment {
       await this.packages.storage.switchProject(
         state?.project?.paths ?? this.#getLoadSettings().initialProjectRoots ?? [],
       );
-      this.packages.documentStates = structuredClone(state?.documentStates ?? {});
+      this.packages.documentStates = cloneSessionSnapshot(state?.documentStates ?? {});
       this.packages.loadPackages({ initialize: true });
       StartupTime.addMarker("window:environment:start-editor-window:load-packages:end");
 

@@ -7,6 +7,8 @@ const { Disposable } = require("lumine");
 const { buildKeydownEvent } = require("../src/keymap-extensions");
 const { mockLocalStorage } = require("./helpers/mock-local-storage");
 const ModuleCache = require("../src/module-cache");
+const { PieceTree } = require("../src/text-model");
+const { portableSessionSnapshot } = require("../src/serialized-text");
 
 describe("PackageManager", () => {
   function createTestElement(className) {
@@ -1855,6 +1857,30 @@ describe("PackageManager", () => {
       expect(outgoing[pack.name]).toEqual({ someNumber: 7 });
       expect(outgoing.unloaded).toEqual({ nested: ["saved"] });
       expect(outgoing).not.toBe(lumine.packages.documentStates);
+    });
+
+    it("keeps package document text roots through capture and portable restoration", () => {
+      const pack = lumine.packages.loadPackage("package-with-serialization");
+      pack.initializeForExternalUse("spec");
+      const content = "unsaved notebook source\r\n".repeat(2000);
+      const text = new PieceTree(content);
+      const state = { cells: [{ sourceSnapshot: text }] };
+      spyOn(pack, "serializeSessionState").and.returnValue(state);
+
+      const outgoing = lumine.packages.serializeSessionState();
+      expect(outgoing[pack.name]).not.toBe(state);
+      expect(outgoing[pack.name].cells[0].sourceSnapshot).toBe(text);
+
+      const portable = JSON.parse(JSON.stringify(portableSessionSnapshot(outgoing)));
+      expect(portable[pack.name].cells[0].sourceSnapshot.type).toBe("LumineText");
+      const restore = spyOn(pack, "restoreSessionState");
+      lumine.packages.restoreDocumentStates(portable);
+
+      const [restored] = restore.calls.argsFor(0);
+      const restoredText = restored.cells[0].sourceSnapshot;
+      expect(restoredText instanceof PieceTree).toBe(true);
+      expect(restoredText.toString()).toBe(content);
+      expect(lumine.packages.getDocumentState(pack.name)).toBe(restored);
     });
   });
 
