@@ -331,24 +331,22 @@ module.exports = class CommandRegistry {
     const commandNames = new Set();
     const commands = [];
     for (const currentTarget of commandTargetPath(target)) {
-      let listeners;
       for (const name in this.inlineListenersByCommandName) {
-        listeners = this.inlineListenersByCommandName[name];
-        if (listeners.has(currentTarget) && !commandNames.has(name)) {
+        if (commandNames.has(name)) continue;
+        const listeners = this.inlineListenersByCommandName[name].get(currentTarget);
+        if (listeners) {
           commandNames.add(name);
-          const targetListeners = listeners.get(currentTarget);
-          commands.push(...targetListeners.map((listener) => listener.descriptor));
+          for (const listener of listeners) commands.push(listener.descriptor);
         }
       }
 
-      for (const commandName in this.selectorBasedListenersByCommandName) {
-        listeners = this.selectorBasedListenersByCommandName[commandName];
-        for (const listener of listeners) {
+      for (const name in this.selectorBasedListenersByCommandName) {
+        if (commandNames.has(name)) continue;
+        for (const listener of this.selectorBasedListenersByCommandName[name]) {
           if (listener.matchesTarget(currentTarget)) {
-            if (!commandNames.has(commandName)) {
-              commandNames.add(commandName);
-              commands.push(listener.descriptor);
-            }
+            commandNames.add(name);
+            commands.push(listener.descriptor);
+            break;
           }
         }
       }

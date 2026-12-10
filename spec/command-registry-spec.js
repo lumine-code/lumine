@@ -38,12 +38,13 @@ describe("CommandRegistry", () => {
     const main = jasmine.createSpy("main");
     registry.add(childWindow, "test:auxiliary", local);
     registry.add(window, "test:auxiliary", main);
+    registry.add(window, "test:main-window", main);
     await registry.dispatch(root, "test:auxiliary");
     expect(local).toHaveBeenCalledTimes(1);
     expect(main).not.toHaveBeenCalled();
-    expect(registry.findCommands({ target: root }).map(({ name }) => name)).toContain(
+    expect(registry.findCommands({ target: root }).map(({ name }) => name)).toEqual([
       "test:auxiliary",
-    );
+    ]);
     observation.dispose();
     root.dispatchEvent(new CustomEvent("test:auxiliary", { bubbles: true }));
     expect(local).toHaveBeenCalledTimes(1);
@@ -457,6 +458,10 @@ describe("CommandRegistry", () => {
   });
 
   describe("::findCommands({target})", () => {
+    function listenerWithLabel(displayName) {
+      return { displayName, didDispatch() {} };
+    }
+
     it("returns command descriptors that can be invoked on the target or its ancestors", () => {
       registry.add(".parent", "namespace:command-1", () => {});
       registry.add(".child", "namespace:command-2", () => {});
@@ -480,6 +485,58 @@ describe("CommandRegistry", () => {
         },
         { name: "namespace:command-2", displayName: "Namespace: Command 2" },
         { name: "namespace:command-1", displayName: "Namespace: Command 1" },
+      ]);
+    });
+
+    it("stops matching a command after the first selector match on the closest element", () => {
+      const name = "namespace:command";
+      registry.add(".parent", name, listenerWithLabel("Ancestor"));
+      registry.add(".grandchild", name, listenerWithLabel("First match"));
+      registry.add(".parent .grandchild", name, listenerWithLabel("More specific match"));
+      const matches = spyOn(grandchild, "webkitMatchesSelector").and.callThrough();
+      const matchesAncestor = spyOn(parent, "webkitMatchesSelector").and.callThrough();
+
+      expect(registry.findCommands({ target: grandchild })).toEqual([
+        { name, displayName: "First match" },
+      ]);
+      expect(matches.calls.allArgs()).toEqual([[".parent"], [".grandchild"]]);
+      expect(matchesAncestor).not.toHaveBeenCalled();
+
+      grandchild.classList.remove("grandchild");
+      expect(registry.findCommands({ target: grandchild })).toEqual([
+        { name, displayName: "Ancestor" },
+      ]);
+    });
+
+    it("keeps all inline descriptors at the winning scope in registration order", () => {
+      const shared = "namespace:shared";
+      const local = "namespace:local";
+      const scoped = "namespace:scoped";
+      registry.add(parent, shared, listenerWithLabel("Ancestor inline"));
+      registry.add(parent, scoped, listenerWithLabel("Farther inline"));
+      registry.add(grandchild, local, listenerWithLabel("Local inline"));
+      const first = registry.add(grandchild, shared, listenerWithLabel("First inline"));
+      const second = registry.add(grandchild, shared, listenerWithLabel("Second inline"));
+      registry.add(".grandchild", shared, listenerWithLabel("Same-scope selector"));
+      registry.add(".child", scoped, listenerWithLabel("Nearer selector"));
+
+      expect(registry.findCommands({ target: grandchild })).toEqual([
+        { name: shared, displayName: "First inline" },
+        { name: shared, displayName: "Second inline" },
+        { name: local, displayName: "Local inline" },
+        { name: scoped, displayName: "Nearer selector" },
+      ]);
+
+      first.dispose();
+      expect(registry.findCommands({ target: grandchild })[0]).toEqual({
+        name: shared,
+        displayName: "Second inline",
+      });
+      second.dispose();
+      expect(registry.findCommands({ target: grandchild })).toEqual([
+        { name: local, displayName: "Local inline" },
+        { name: shared, displayName: "Same-scope selector" },
+        { name: scoped, displayName: "Nearer selector" },
       ]);
     });
 
