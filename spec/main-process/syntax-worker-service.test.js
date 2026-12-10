@@ -65,6 +65,152 @@ async function enterEnvironmentYield() {
   await Promise.resolve();
 }
 
+function trackSettlementRequests(client) {
+  const request = client.request.bind(client);
+  const settlements = [];
+  client.request = (operation, data, options) => {
+    if (operation !== "settle") return request(operation, data, options);
+    const pending = Promise.withResolvers();
+    const { signal } = options;
+    const abort = () => pending.reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    settlements.push({
+      session: data.session,
+      revision: data.revision,
+      signal,
+      resolve: (value, generation = 0) =>
+        pending.resolve({ revision: data.revision, generation, value, syntaxReady: true }),
+    });
+    return pending.promise.finally(() => signal.removeEventListener("abort", abort));
+  };
+  return settlements;
+}
+
+const nextTurn = () => new Promise(setImmediate);
+
+test("concurrent settlement shares only the in-flight response for the same document session", async (t) => {
+  const { service, clients } = setup();
+  const buffer = new TextBuffer("source");
+  const grammar = { scopeName: "source.js" };
+  const session = service.acquire(buffer, grammar, () => {});
+  const otherSession = service.acquire(buffer, grammar, () => {});
+  t.after(() => {
+    service.dispose();
+    buffer.destroy();
+  });
+  await Promise.all([session.chain, otherSession.chain]);
+  const settlements = trackSettlementRequests(clients[0]);
+  const caller = new AbortController();
+  const reason = new Error("This caller stopped waiting");
+  const cancelled = assert.rejects(
+    service.settle(session, caller.signal),
+    (error) => error === reason,
+  );
+  const same = Array.from({ length: 3 }, () => service.settle(session));
+  const other = service.settle(otherSession);
+  await nextTurn();
+  assert.deepEqual(
+    settlements.map(({ session }) => session),
+    [session.id, otherSession.id],
+  );
+  caller.abort(reason);
+  await cancelled;
+  assert.equal(settlements[0].signal.aborted, false);
+
+  const value = {
+    range: [
+      [0, 0],
+      [0, 6],
+    ],
+    parseError: null,
+  };
+  settlements[0].resolve(value);
+  settlements[1].resolve(null);
+  assert.deepEqual(await Promise.all(same), [value, value, value]);
+  assert.equal(await other, null);
+
+  const later = service.settle(session);
+  await nextTurn();
+  assert.equal(settlements.length, 3);
+  settlements[2].resolve("new response");
+  assert.equal(await later, "new response");
+});
+
+test("a settlement request is cancelled when all callers stop waiting", async (t) => {
+  const { service, clients } = setup();
+  const buffer = new TextBuffer("source");
+  const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+  t.after(() => {
+    service.dispose();
+    buffer.destroy();
+  });
+  await session.chain;
+  const settlements = trackSettlementRequests(clients[0]);
+  const callers = [new AbortController(), new AbortController()];
+  const cancelled = callers.map(({ signal }) =>
+    assert.rejects(service.settle(session, signal), { name: "AbortError" }),
+  );
+  await nextTurn();
+  assert.equal(settlements.length, 1);
+  for (const caller of callers) caller.abort();
+  await Promise.all(cancelled);
+  assert.equal(settlements[0].signal.aborted, true);
+
+  const current = service.settle(session);
+  await nextTurn();
+  assert.equal(settlements.length, 2);
+  settlements[1].resolve("new request");
+  assert.equal(await current, "new request");
+});
+
+for (const invalidate of [
+  "text",
+  "configuration",
+  "generation",
+  "session",
+  "environment",
+  "worker",
+])
+  test(`settlement rejoins current work after ${invalidate} invalidation`, async (t) => {
+    const { service, clients, changeConfiguration } = setup();
+    const buffer = new TextBuffer("source");
+    const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+    t.after(() => {
+      service.dispose();
+      buffer.destroy();
+    });
+    await session.chain;
+    const original = trackSettlementRequests(clients[0]);
+    const old = service.settle(session);
+    await nextTurn();
+    assert.equal(original.length, 1);
+
+    if (invalidate === "text") buffer.append(" changed");
+    if (invalidate === "configuration")
+      changeConfiguration([{ keyPath: "editor.tabLength", source: "user" }]);
+    if (invalidate === "generation")
+      service.receive({ event: "invalidate", session: session.id, generation: 1 });
+    if (invalidate === "session") service.updateRootRanges(session);
+    if (invalidate === "environment") service.invalidateEnvironment();
+    if (invalidate === "worker") clients[0].close();
+    await service.ensureEnvironment();
+    await session.chain;
+
+    const active = invalidate === "worker" ? trackSettlementRequests(clients[1]) : original;
+    const currentCount = active === original ? 2 : 1;
+    const current = service.settle(session);
+    await nextTurn();
+    assert.equal(active.length, currentCount);
+    assert.equal(active.at(-1).revision, buffer.getTextRevision());
+
+    original[0].resolve("obsolete response");
+    await nextTurn();
+    assert.equal(active.length, currentCount);
+    active.at(-1).resolve("current response", session.generation);
+    assert.deepEqual(await Promise.all([old, current]), ["current response", "current response"]);
+  });
+
 test("a fatal fault without an owner disables all affected sessions without replaying them", async () => {
   const { service, clients } = setup();
   const buffers = [new TextBuffer("one"), new TextBuffer("two")];

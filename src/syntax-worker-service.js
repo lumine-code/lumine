@@ -27,6 +27,7 @@ function waitForReadiness(promise, signal) {
 class SyntaxWorkerService {
   #connection;
   #configurationEpoch = 0;
+  #settleRequests = new WeakMap();
 
   constructor(grammars, { clientFactory = () => new Client() } = {}) {
     this.grammars = grammars;
@@ -743,26 +744,35 @@ class SyntaxWorkerService {
           sessionEpoch !== session.epoch ||
           revision !== session.buffer.getTextRevision() ||
           generation !== session.generation ||
-          // A package processor may read arbitrary configuration.
-          (operation === "analyze" && configurationEpoch !== this.#configurationEpoch)
+          // A package processor may read arbitrary configuration, and a
+          // shared settlement belongs to the configuration it was sent for.
+          ((operation === "analyze" || operation === "settle") &&
+            configurationEpoch !== this.#configurationEpoch)
         )
           throw Client.abortError("Syntax response is obsolete");
       };
       check();
-      const result = await client.request(
-        operation,
-        { ...data, session: session.id, revision },
-        {
-          signal: combined,
-          onChunk:
-            onChunk &&
-            ((packet) =>
-              this.#afterConfiguration(combined, () => {
-                check();
-                return onChunk(packet);
-              })),
-        },
-      );
+      const result =
+        operation === "settle"
+          ? await this.#requestSettlement(
+              session,
+              { client, syntaxEpoch, sessionEpoch, revision, generation, configurationEpoch },
+              combined,
+            )
+          : await client.request(
+              operation,
+              { ...data, session: session.id, revision },
+              {
+                signal: combined,
+                onChunk:
+                  onChunk &&
+                  ((packet) =>
+                    this.#afterConfiguration(combined, () => {
+                      check();
+                      return onChunk(packet);
+                    })),
+              },
+            );
       return this.#afterConfiguration(combined, () => {
         check();
         if (result.revision !== revision || result.generation !== generation)
@@ -771,6 +781,43 @@ class SyntaxWorkerService {
         return result.value;
       });
     });
+  }
+
+  async #requestSettlement(session, stamp, signal) {
+    let flight = this.#settleRequests.get(session);
+    if (
+      !flight ||
+      flight.client !== stamp.client ||
+      flight.syntaxEpoch !== stamp.syntaxEpoch ||
+      flight.sessionEpoch !== stamp.sessionEpoch ||
+      flight.revision !== stamp.revision ||
+      flight.generation !== stamp.generation ||
+      flight.configurationEpoch !== stamp.configurationEpoch
+    ) {
+      const controller = new AbortController();
+      const pending = { ...stamp, controller, waiters: 0, settled: false };
+      pending.promise = stamp.client
+        .request(
+          "settle",
+          { session: session.id, revision: stamp.revision },
+          { signal: AbortSignal.any([controller.signal, session.controller.signal]) },
+        )
+        .finally(() => {
+          pending.settled = true;
+          if (this.#settleRequests.get(session) === pending) this.#settleRequests.delete(session);
+        });
+      this.#settleRequests.set(session, pending);
+      flight = pending;
+    }
+    flight.waiters++;
+    try {
+      return await waitForReadiness(flight.promise, signal);
+    } finally {
+      if (--flight.waiters === 0 && !flight.settled) {
+        if (this.#settleRequests.get(session) === flight) this.#settleRequests.delete(session);
+        flight.controller.abort(Client.abortError());
+      }
+    }
   }
 
   async settle(session, signal) {
