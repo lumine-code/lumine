@@ -55,9 +55,7 @@ jobs:
           npm test
       - name: Install Linux build and headless-display dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update || true
-          sudo apt-get install -y xvfb libx11-dev libxkbfile-dev libsecret-1-dev fonts-noto-cjk
+        run: node script/install-headless-dependencies.js xvfb libx11-dev libxkbfile-dev libsecret-1-dev fonts-noto-cjk
       - name: Use HTTPS for git dependencies
         shell: bash
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
