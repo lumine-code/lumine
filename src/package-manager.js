@@ -96,7 +96,6 @@ module.exports = class PackageManager {
     this.themePackRegistrationsByPackageName = new Map();
     this.virtualThemeNamesByPackageName = new Map();
     this.virtualThemeOwnerByName = new Map();
-    this.serviceProviders = new Map();
     this.serviceHub = new ServiceHub();
     // Public, sticky window hooks used by package-owned lazy features. This
     // registry is independent of package activation and is populated only by
@@ -161,7 +160,6 @@ module.exports = class PackageManager {
     this.virtualThemeNamesByPackageName.clear();
     this.virtualThemeOwnerByName.clear();
     captureLifecycleError(failures, () => this.hooks.clear());
-    this.serviceProviders.clear();
     this.activatePromise = null;
     captureLifecycleError(failures, () => this.emitter.dispose());
     this.emitter = new Emitter();
@@ -808,7 +806,6 @@ module.exports = class PackageManager {
         this.loadAvailablePackage(pack, disabledPackageNames);
       }
     });
-    this.rebuildServiceProviders();
     this.initialPackagesLoaded = true;
     // Bootstrap before announcing the load when the real window requests the
     // new lifecycle. Unit callers can still load metadata/resources alone and
@@ -1006,9 +1003,6 @@ module.exports = class PackageManager {
     this.loadedPackages[pack.name] = pack;
     this.registerPackageLifecycle(pack);
     this.registerThemePacksFromPackage(pack);
-    if (this.initialPackagesLoaded) {
-      this.rebuildServiceProviders();
-    }
     this.emitter.emit("did-load-package", pack);
     return pack;
   }
@@ -1333,7 +1327,6 @@ module.exports = class PackageManager {
       record.generation++;
       this.setPackageLifecycleState(record, "unloaded");
     });
-    captureLifecycleError(failures, () => this.rebuildServiceProviders());
     captureLifecycleError(failures, () => this.emitter.emit("did-unload-package", pack));
     throwLifecycleErrors(failures, `Package '${pack.name}' failed to unload cleanly`);
     return pack;
@@ -1373,24 +1366,6 @@ module.exports = class PackageManager {
 
   registerURIHandlerForPackage(packageName, handler) {
     return this.uriHandlerRegistry.registerHostHandler(packageName, handler);
-  }
-
-  rebuildServiceProviders() {
-    this.serviceProviders.clear();
-    for (const pack of this.getLoadedPackages()) {
-      if (pack.getType() !== "lumine") continue;
-      const providedServices = pack.metadata && pack.metadata.providedServices;
-      if (!providedServices || typeof providedServices !== "object") continue;
-      for (const [keyPath, descriptor] of Object.entries(providedServices)) {
-        if (!descriptor) continue;
-        const versions = Object.keys(descriptor.versions || {});
-        const provider = { pack, versions };
-        if (!this.serviceProviders.has(keyPath)) {
-          this.serviceProviders.set(keyPath, []);
-        }
-        this.serviceProviders.get(keyPath).push(provider);
-      }
-    }
   }
 
   /**
