@@ -60,7 +60,8 @@ concurrency:
         inputs.macos_runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-latest'
       ) || ''
     }}
-  cancel-in-progress: true
+  # Let a running master validation reach a result as commits accumulate.
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/master' }}
 
 env:
   # Print one line per spec instead of dots; CI logs stay readable and a hang
