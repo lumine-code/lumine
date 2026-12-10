@@ -338,6 +338,38 @@ function execute(codes, sourceLayouts = layouts, packages) {
     invoke: () => p.installHeadless(sourceLayouts, { run, log: () => {}, packages }),
   };
 }
+test("official mode starts on the signed archive without using runner mirrors", (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-test-"));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const official = p.prepareSources(files, "", workspace, { officialOnly: true });
+  assert.deepEqual(
+    official.map((layout) => layout.name),
+    ["official"],
+  );
+  const [layout] = official;
+  assert(!fs.existsSync(path.join(workspace, "ubuntu-mirrors.txt")));
+  assert.equal(fs.readFileSync(layout.list, "utf8"), "");
+  assert.equal(
+    fs.readFileSync(path.join(layout.parts, "ubuntu.sources"), "utf8"),
+    source.replace("mirror+file:/etc/apt/apt-mirrors.txt", "https://archive.ubuntu.com/ubuntu") +
+      "\n",
+  );
+  const packages = ["xvfb", "libx11-dev", "libxkbfile-dev", "libsecret-1-dev"];
+  const success = execute([0, 0, 0], official, packages);
+  assert.deepEqual(success.invoke(), { source: "official", packages });
+  assert(success.calls[0].args.includes("update"));
+  assert(success.calls[1].args.includes("--download-only"));
+  assert(success.calls[2].args.includes("--no-download"));
+  for (const { args } of success.calls) {
+    assert(args.includes(`Dir::State::lists=${layout.lists}`));
+    assert(args.includes("APT::Get::AllowUnauthenticated=false"));
+  }
+  for (const { args } of success.calls.slice(1))
+    assert.deepEqual(args.slice(-packages.length), packages);
+  const failed = execute([100], official, packages);
+  assert.throws(failed.invoke, /APT download failed on official/);
+  assert.equal(failed.calls.length, 1);
+});
 test("ordinary path authenticates metadata, downloads fully, then installs without network", () => {
   const e = execute([0, 0, 0]);
   assert.equal(e.invoke().source, "configured");

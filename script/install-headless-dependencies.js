@@ -59,10 +59,10 @@ function officialUri(uri) {
     return "ports";
   return null;
 }
-function mappedUri(uri, fallback, privateMirrorUri) {
+function mappedUri(uri, canonical, privateMirrorUri) {
   const kind = officialUri(uri);
   requireValue(kind, "Unsupported Ubuntu archive URI");
-  if (!fallback) return kind === "mirrorlist" ? privateMirrorUri : uri;
+  if (!canonical) return kind === "mirrorlist" ? privateMirrorUri : uri;
   return kind === "ports"
     ? "https://ports.ubuntu.com/ubuntu-ports"
     : kind === "security"
@@ -102,7 +102,7 @@ function usesRunnerMirrorList(files) {
   );
 }
 
-function selectSources(files, privateMirrorUri, fallback = false) {
+function selectSources(files, privateMirrorUri, canonical = false) {
   const lists = [],
     blocks = [];
   for (const file of files) {
@@ -131,7 +131,7 @@ function selectSources(files, privateMirrorUri, fallback = false) {
         lines.splice(
           at,
           last - at,
-          "URIs: " + uris.map((uri) => mappedUri(uri, fallback, privateMirrorUri)).join(" "),
+          "URIs: " + uris.map((uri) => mappedUri(uri, canonical, privateMirrorUri)).join(" "),
           ...lines.slice(at + 1, last).filter((line) => /^#/.test(line)),
         );
         blocks.push(lines.join("\n"));
@@ -141,7 +141,7 @@ function selectSources(files, privateMirrorUri, fallback = false) {
         const match = /^(\s*deb(?:-src)?\s+(?:\[[^\]]*\]\s+)?)(\S+)(\s+.+)$/.exec(line);
         if (!match || !officialUri(match[2])) continue;
         rejectTrustBypass(line);
-        lists.push(match[1] + mappedUri(match[2], fallback, privateMirrorUri) + match[3]);
+        lists.push(match[1] + mappedUri(match[2], canonical, privateMirrorUri) + match[3]);
       }
   }
   return {
@@ -203,25 +203,25 @@ function prepareSources(
     readRelease = () => fs.readFileSync("/etc/os-release", "utf8"),
     architecture = process.arch,
     runnerEnvironment = process.env.RUNNER_ENVIRONMENT,
+    officialOnly = false,
   } = {},
 ) {
   const privateMirror = path.join(workspace, "ubuntu-mirrors.txt");
   const mirrorUri = "mirror+" + pathToFileURL(privateMirror).href;
-  const configured = selectSources(files, mirrorUri);
-  const plans =
-    configured.list || configured.sources
-      ? [
-          ["configured", configured],
-          ["official-fallback", selectSources(files, mirrorUri, true)],
-        ]
-      : [
-          [
-            "missing-ubuntu-sources",
-            recoverUbuntuSources(files, readRelease, architecture, runnerEnvironment),
-          ],
-        ];
+  const initial = selectSources(files, mirrorUri, officialOnly);
+  const hasSources = initial.list || initial.sources;
+  const plans = hasSources
+    ? [[officialOnly ? "official" : "configured", initial]]
+    : [
+        [
+          "missing-ubuntu-sources",
+          recoverUbuntuSources(files, readRelease, architecture, runnerEnvironment),
+        ],
+      ];
+  if (hasSources && !officialOnly)
+    plans.push(["official-fallback", selectSources(files, mirrorUri, true)]);
   fs.chmodSync(workspace, 0o755);
-  if (usesRunnerMirrorList(files)) {
+  if (!officialOnly && usesRunnerMirrorList(files)) {
     fs.writeFileSync(privateMirror, mirrorList(mirrors), { mode: 0o644 });
     fs.chmodSync(privateMirror, 0o644);
   }
@@ -345,12 +345,16 @@ function installHeadless(layouts, { packages = PACKAGES, run = runApt, log = con
 }
 function main() {
   requireValue(process.platform === "linux", "This dependency preparation runs only on Linux.");
-  const packages = process.argv.length > 2 ? process.argv.slice(2) : PACKAGES,
-    files = systemSources(),
-    mirrors = usesRunnerMirrorList(files)
+  const officialOnly = process.argv[2] === "--official";
+  const packages = process.argv.slice(officialOnly ? 3 : 2);
+  const files = systemSources();
+  const mirrors =
+    !officialOnly && usesRunnerMirrorList(files)
       ? fs.readFileSync("/etc/apt/apt-mirrors.txt", "utf8")
       : "";
-  installHeadless(prepareSources(files, mirrors), { packages });
+  installHeadless(prepareSources(files, mirrors, undefined, { officialOnly }), {
+    packages: packages.length ? packages : PACKAGES,
+  });
 }
 module.exports = {
   PACKAGES,
