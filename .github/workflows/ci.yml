@@ -50,19 +50,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  # Normal pushes and pull requests keep their existing concurrency group.
-  # Selected source/platform/runner combinations validate independently.
-  group: >-
-    ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{
-      inputs.platform && format('{0}-{1}-{2}', inputs.source_ref || github.sha,
-        inputs.platform == 'macos' && 'macos' || 'all',
-        inputs.macos_runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-latest'
-      ) || ''
-    }}
-  # Let a running master validation reach a result as commits accumulate.
-  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/master' }}
-
 env:
   # Print one line per spec instead of dots; CI logs stay readable and a hang
   # points at the exact spec.
@@ -80,6 +67,16 @@ jobs:
     # fail the run on any new lint error, warning, or formatting drift.
     name: Lint and format
     runs-on: ubuntu-latest
+    concurrency:
+      # Lint has its own queue and keeps the newest revision of each selection.
+      group: >-
+        ${{ github.workflow }}-lint-${{ github.ref }}-${{ github.event_name }}-${{
+          inputs.platform && format('{0}-{1}-{2}', inputs.source_ref || github.sha,
+            inputs.platform == 'macos' && 'macos' || 'all',
+            inputs.macos_runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-latest'
+          ) || ''
+        }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -169,6 +166,17 @@ jobs:
     # pushes to master, pull requests, manual dispatch, and reusable calls.
     if: github.event_name != 'push' || github.ref == 'refs/heads/master'
     runs-on: ${{ matrix.os }}
+    concurrency:
+      # Each operating system advances independently. Active master tests
+      # can finish while the newest pending revision waits for that runner.
+      group: >-
+        ${{ github.workflow }}-test-${{ matrix.os }}-${{ github.ref }}-${{ github.event_name }}-${{
+          inputs.platform && format('{0}-{1}-{2}', inputs.source_ref || github.sha,
+            inputs.platform == 'macos' && 'macos' || 'all',
+            inputs.macos_runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-latest'
+          ) || ''
+        }}
+      cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/master' }}
     # Native rebuild plus the full editor and package suites are slow, so give
     # the job a generous ceiling; the individual spec steps have their own
     # tighter timeouts. Spec steps run once and are never retried.
