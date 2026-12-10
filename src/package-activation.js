@@ -151,6 +151,7 @@ function rollbackFailedActivation(manager, record, error) {
   );
   const rollback = (async () => {
     const cleanupFailures = [];
+    captureLifecycleError(cleanupFailures, () => pack.disposeProvidedServices());
     captureLifecycleError(cleanupFailures, () => pack.disposeActivationEntryPoints());
     captureLifecycleError(cleanupFailures, () => record.abortController?.abort());
     await awaitLifecycleCleanup(cleanupFailures, () => pack.deactivate());
@@ -234,6 +235,11 @@ async function deactivatePackage(manager, name, { serialize = true } = {}) {
   } = beginDeactivation(manager, record);
   const prepareState =
     serialize && wasActive && typeof pack.mainModule?.prepareToSerialize === "function";
+  // Withdraw the package from service lookup before running its serializer.
+  // Its consumed services are still available until resource teardown.
+  captureLifecycleError(failures, () =>
+    pack.disposeProvidedServices((error) => appendLifecycleError(failures, error)),
+  );
   if (serialize && wasActive && !prepareState) {
     captureLifecycleError(failures, () => manager.serializePackageSessionState(pack));
   }

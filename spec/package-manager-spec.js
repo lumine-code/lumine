@@ -1510,6 +1510,101 @@ describe("PackageManager", () => {
     });
 
     describe("service registration", () => {
+      it("withdraws published services while preparing state and keeps consumed services until teardown", async () => {
+        const manager = lumine.packages;
+        const hub = manager.serviceHub;
+        const dependency = hub.provide("service-1", "0.4.1", "dependency");
+        const pack = manager.loadPackage("package-with-service-dependency");
+        pack.requireMainModule();
+        const releaseConsumed = jasmine.createSpy("releaseConsumed");
+        spyOn(pack.mainModule, "consumeDependency").and.callFake(
+          () => new Disposable(releaseConsumed),
+        );
+        spyOn(pack.mainModule, "provideDependentService").and.returnValue("facade");
+        const preparing = Promise.withResolvers();
+        const preparation = Promise.withResolvers();
+        pack.mainModule.prepareToSerialize = () => {
+          preparing.resolve();
+          return preparation.promise;
+        };
+
+        const disposalError = new Error("Published service cleanup failed");
+        const preparationError = new Error("Preparing package state failed");
+        const releasePublished = jasmine
+          .createSpy("releasePublished")
+          .and.throwError(disposalError);
+        const subscriber = hub.consume(
+          "dependent-service",
+          "^1.0.0",
+          () => new Disposable(releasePublished),
+        );
+        await manager.activatePackage(pack.name);
+        expect(await manager.requestService("dependent-service", "^1.0.0")).toBeTrue();
+
+        const stopping = manager.deactivatePackage(pack.name).catch((error) => error);
+        await preparing.promise;
+        expect(manager.getPackageLifecycleState(pack.name)).toBe("deactivating");
+        expect(releasePublished).toHaveBeenCalledTimes(1);
+        expect(releaseConsumed).not.toHaveBeenCalled();
+        expect(await manager.requestService("dependent-service", "^1.0.0")).toBeFalse();
+        const lateDelivery = jasmine.createSpy("lateDelivery");
+        const lateSubscriber = hub.consume("dependent-service", "^1.0.0", lateDelivery);
+        expect(lateDelivery).not.toHaveBeenCalled();
+
+        preparation.reject(preparationError);
+        const failure = await stopping;
+        expect(failure.errors).toEqual([disposalError, preparationError]);
+        expect(releaseConsumed).toHaveBeenCalledTimes(1);
+        expect(manager.getPackageLifecycleState(pack.name)).toBe("loaded");
+
+        releasePublished.and.stub();
+        await manager.activatePackage(pack.name);
+        expect(lateDelivery).toHaveBeenCalledOnceWith("facade");
+        await manager.unloadPackage(pack.name, { serialize: false });
+        expect(releasePublished).toHaveBeenCalledTimes(2);
+        expect(releaseConsumed).toHaveBeenCalledTimes(2);
+        subscriber.dispose();
+        lateSubscriber.dispose();
+        dependency.dispose();
+      });
+
+      it("stops publishing on reentrant cancellation and reports late cleanup failures during deactivation", async () => {
+        const manager = lumine.packages;
+        const hub = manager.serviceHub;
+        const pack = manager.loadPackage("package-with-provided-services");
+        pack.requireMainModule();
+        const provideSecond = spyOn(pack.mainModule, "provideSecondService").and.callThrough();
+        const releaseError = new Error("Failed reentrant release");
+        const release = jasmine.createSpy("release").and.throwError(releaseError);
+        const lateDelivery = jasmine.createSpy("lateDelivery");
+        let stopping, lateSubscriber, stillPublished;
+        const first = hub.consume("service-1", "^0.4.1", () => {
+          stopping = manager
+            .deactivatePackage(pack.name, { serialize: false })
+            .catch((error) => error);
+          stillPublished = hub.hasProvider("service-1", "^0.4.1");
+          lateSubscriber = hub.consume("service-1", "^0.4.1", lateDelivery);
+          return new Disposable(release);
+        });
+        const subsequentDelivery = jasmine.createSpy("subsequentDelivery");
+        const subsequent = hub.consume("service-1", "^0.4.1", subsequentDelivery);
+
+        await expectAsync(manager.activatePackage(pack.name)).toBeRejectedWith(
+          jasmine.objectContaining({ code: "PACKAGE_ACTIVATION_CANCELLED" }),
+        );
+        expect(await stopping).toBe(releaseError);
+
+        expect(stillPublished).toBeFalse();
+        expect(lateDelivery).not.toHaveBeenCalled();
+        expect(subsequentDelivery).not.toHaveBeenCalled();
+        expect(provideSecond).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(manager.getPackageLifecycleState(pack.name)).toBe("loaded");
+        first.dispose();
+        subsequent.dispose();
+        lateSubscriber.dispose();
+      });
+
       it("unpublishes its own services and finishes unload when a consumed service disposer throws", async () => {
         const dependency = lumine.packages.serviceHub.provide("service-1", "0.4.1", "dependency");
         const pack = lumine.packages.loadPackage("package-with-service-dependency");
@@ -2028,6 +2123,7 @@ describe("PackageManager", () => {
       const pack = {
         name: "replaced-package",
         mainInitialized: true,
+        disposeProvidedServices() {},
         disposeActivationEntryPoints() {},
         deactivate: () => new Promise((resolve) => (finishTeardown = resolve)),
         finishDeactivation: jasmine.createSpy("finishDeactivation"),

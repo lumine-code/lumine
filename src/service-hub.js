@@ -85,8 +85,9 @@ class Consumer {
 }
 
 class Provider {
-  constructor(keyPath, servicesByVersion) {
+  constructor(keyPath, servicesByVersion, publications) {
     this.keyPath = keyPath;
+    this.publications = publications;
     this.registrations = new Set();
     // Keep diagnostic changes provisional until this provider finishes publishing.
     this.pendingConsumers = new Set();
@@ -95,12 +96,12 @@ class Provider {
       .sort((a, b) => b.version.compare(a.version));
   }
 
+  isLive(hub) {
+    return !this.publications?.registrations.disposed && hub.providers.has(this);
+  }
+
   provide(consumer, hub) {
-    if (
-      consumer.keyPath !== this.keyPath ||
-      !hub.providers.has(this) ||
-      !hub.consumers.has(consumer)
-    ) {
+    if (consumer.keyPath !== this.keyPath || !this.isLive(hub) || !hub.consumers.has(consumer)) {
       return;
     }
     let versionMatched = false;
@@ -117,8 +118,16 @@ class Provider {
       const dispose = disposable?.dispose;
       // The callback (or the dispose getter) can remove either endpoint. At
       // that point nobody can take ownership of its returned cleanup.
-      if (!hub.providers.has(this) || !hub.consumers.has(consumer)) {
-        if (typeof dispose === "function") Reflect.apply(dispose, disposable, []);
+      if (!this.isLive(hub) || !hub.consumers.has(consumer)) {
+        try {
+          if (typeof dispose === "function") Reflect.apply(dispose, disposable, []);
+        } catch (error) {
+          // A package can begin deactivating inside the delivery callback.
+          // Its transaction owns errors from releasing this late cleanup.
+          const report = this.publications?.reportLateDisposalError;
+          if (!report) throw error;
+          report(error);
+        }
         return;
       }
       if (typeof dispose === "function") {
@@ -176,7 +185,19 @@ module.exports = class ServiceHub {
    */
   provide(keyPath, version, service) {
     const servicesByVersion = typeof version === "string" ? { [version]: service } : version;
-    const provider = new Provider(keyPath, servicesByVersion);
+    return this.#provide(keyPath, servicesByVersion);
+  }
+
+  // Take ownership before delivery, which can synchronously stop the package
+  // that publishes the service. Disposing the scope hides all its providers
+  // together before any of their consumer callbacks are cleaned up.
+  provideForActivation(keyPath, servicesByVersion, publications) {
+    if (!publications.registrations.disposed)
+      this.#provide(keyPath, servicesByVersion, publications);
+  }
+
+  #provide(keyPath, servicesByVersion, publications) {
+    const provider = new Provider(keyPath, servicesByVersion, publications);
     const subscription = new Disposable(() => {
       if (this.providers.delete(provider)) {
         const matchingProviders = this.providersByKeyPath.get(keyPath);
@@ -185,6 +206,7 @@ module.exports = class ServiceHub {
         disposeRegistrations(provider.registrations);
       }
     });
+    publications?.registrations.add(subscription);
     this.providers.add(provider);
     let providersForKey = this.providersByKeyPath.get(keyPath);
     if (!providersForKey) {
@@ -199,7 +221,7 @@ module.exports = class ServiceHub {
       for (const consumer of [...matchingConsumers]) {
         provider.provide(consumer, this);
       }
-      if (this.providers.has(provider)) {
+      if (provider.isLive(this)) {
         for (const consumer of provider.pendingConsumers) {
           consumer.isSatisfied = true;
         }
@@ -264,6 +286,7 @@ module.exports = class ServiceHub {
     for (const provider of matchingProviders) {
       if (
         provider.keyPath === keyPath &&
+        provider.isLive(this) &&
         provider.services.some(({ version, service }) => service != null && range.test(version))
       ) {
         return true;

@@ -268,6 +268,7 @@ module.exports = class Package {
     this.moduleCacheRegistered = false;
     const failures = [];
     const cleanup = [
+      () => this.disposeProvidedServices(),
       () => this.disposeActivationEntryPoints(),
       () => this.deactivateResources(),
       () => this.disposeInitializationScope(),
@@ -508,7 +509,7 @@ module.exports = class Package {
         // methods remain lazy and may return promises themselves.
         this.activateConsumedServices();
         this.mainActivated = true;
-        this.activateProvidedServices();
+        if (!signal?.aborted) this.activateProvidedServices();
       }
     } catch (error) {
       this.activateTime = Math.round(window.performance.now() - activationStartTime);
@@ -712,23 +713,28 @@ module.exports = class Package {
   }
 
   activateProvidedServices() {
-    let methodName, name, version, versions;
-    for (name in this.metadata.providedServices || {}) {
-      ({ versions } = this.metadata.providedServices[name]);
+    const declarations = Object.entries(this.metadata.providedServices ?? {});
+    if (declarations.length === 0) return;
+    const publications = {
+      registrations: new CompositeDisposable(),
+      reportLateDisposalError: null,
+    };
+    this.servicePublications = publications;
+    for (const [name, { versions }] of declarations) {
+      if (publications.registrations.disposed) break;
       const servicesByVersion = {};
-      for (version in versions) {
-        methodName = versions[version];
-        if (typeof this.mainModule[methodName] === "function") {
-          servicesByVersion[version] = this.mainModule[methodName]();
+      for (const [version, methodName] of Object.entries(versions ?? {})) {
+        if (publications.registrations.disposed) break;
+        const method = this.mainModule[methodName];
+        if (typeof method === "function") {
+          servicesByVersion[version] = method.call(this.mainModule);
         } else {
           console.warn(
             `Package ${this.name} declares it provides ${name}@${version} but it doesn't expose a function in ${methodName}`,
           );
         }
       }
-      this.activationDisposables.add(
-        this.packageManager.serviceHub.provide(name, servicesByVersion),
-      );
+      this.packageManager.serviceHub.provideForActivation(name, servicesByVersion, publications);
     }
   }
 
@@ -1120,6 +1126,7 @@ module.exports = class Package {
     const wasInitialized = this.mainInitialized;
     const activationStarted = this.mainActivationStarted;
     const failures = [];
+    captureLifecycleError(failures, () => this.disposeProvidedServices());
     captureLifecycleError(failures, () => this.disposeActivationEntryPoints());
     captureLifecycleError(failures, () => this.deactivateResources());
     captureLifecycleError(failures, () => this.deactivateKeymaps());
@@ -1147,6 +1154,14 @@ module.exports = class Package {
     this.hooks = null;
     this.lifecycleContext = null;
     subscriptions?.dispose();
+  }
+
+  disposeProvidedServices(reportLateDisposalError) {
+    const publications = this.servicePublications;
+    this.servicePublications = null;
+    if (!publications) return;
+    publications.reportLateDisposalError = reportLateDisposalError;
+    publications.registrations.dispose();
   }
 
   disposeActivationEntryPoints() {
