@@ -41,25 +41,19 @@ module.exports = class TextEditorFactory {
     this.fileWatchClient = fileWatchClient;
     this.grammarRegistry = grammarRegistry;
     this.destroyed = false;
-    this.subscriptions = new CompositeDisposable();
-    this.scopesWithConfigSubscriptions = new Set();
+    this.scopeObservations = new Map();
     this.managedEditors = new Map();
   }
 
   clear() {
     if (this.destroyed) return;
     for (const entry of [...this.managedEditors.values()]) this.removeEntry(entry);
-    this.subscriptions.dispose();
-    this.subscriptions = new CompositeDisposable();
-    this.scopesWithConfigSubscriptions = new Set();
-    this.managedEditors = new Map();
   }
 
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
     for (const entry of [...this.managedEditors.values()]) this.removeEntry(entry);
-    this.subscriptions.dispose();
   }
 
   build(params) {
@@ -97,6 +91,7 @@ module.exports = class TextEditorFactory {
         editor,
         leases: new Set(),
         subscriptions: new CompositeDisposable(),
+        scopeObservation: null,
       };
       this.managedEditors.set(editor, entry);
       entry.subscriptions.add(editor.onDidDestroy(() => this.removeEntry(entry)));
@@ -136,6 +131,7 @@ module.exports = class TextEditorFactory {
     if (this.managedEditors.get(entry.editor) !== entry) return false;
     this.managedEditors.delete(entry.editor);
     entry.leases.clear();
+    this.releaseSettingsScope(entry);
     entry.subscriptions.dispose();
     return true;
   }
@@ -144,7 +140,7 @@ module.exports = class TextEditorFactory {
     await this.packageManager.getActivatePromise();
     if (this.managedEditors.get(entry.editor) !== entry) return;
     this.updateEditorSettingsForLanguageMode(entry.editor, oldLanguageMode);
-    this.subscribeToSettingsForEditorScope(entry.editor);
+    if (this.managedEditors.get(entry.editor) === entry) this.monitorSettingsScope(entry);
   }
 
   updateEditorSettingsForLanguageMode(editor, oldLanguageMode) {
@@ -181,29 +177,42 @@ module.exports = class TextEditorFactory {
     console.error("Unable to finish an editor settings update.", error);
   }
 
-  subscribeToSettingsForEditorScope(editor) {
-    const scopeDescriptor = editor.getRootScopeDescriptor();
+  monitorSettingsScope(entry) {
+    const scopeDescriptor = entry.editor.getRootScopeDescriptor();
     const scopeChain = scopeDescriptor.getScopeChain();
-    if (this.scopesWithConfigSubscriptions.has(scopeChain)) return;
+    if (entry.scopeObservation?.scopeChain === scopeChain) return;
 
-    this.scopesWithConfigSubscriptions.add(scopeChain);
-    const configOptions = { scope: scopeDescriptor };
-    for (const [settingKey, paramName] of EDITOR_PARAMS_BY_SETTING_KEY) {
-      this.subscriptions.add(
-        this.config.onDidChange(settingKey, configOptions, ({ newValue }) => {
-          for (const maintainedEditor of this.managedEditors.keys()) {
-            if (maintainedEditor.getRootScopeDescriptor().isEqual(scopeDescriptor)) {
-              this.updateEditorSettings(maintainedEditor, { [paramName]: newValue });
-            }
-          }
-        }),
-      );
+    this.releaseSettingsScope(entry);
+    let observation = this.scopeObservations.get(scopeChain);
+    if (!observation) {
+      const subscriptions = this.subscribeToSettingsForScope(scopeDescriptor);
+      observation = { scopeChain, subscriptions, users: 0 };
+      this.scopeObservations.set(scopeChain, observation);
     }
+    observation.users++;
+    entry.scopeObservation = observation;
+  }
+
+  releaseSettingsScope(entry) {
+    const observation = entry.scopeObservation;
+    if (!observation) return;
+    entry.scopeObservation = null;
+    if (--observation.users === 0) {
+      this.scopeObservations.delete(observation.scopeChain);
+      observation.subscriptions.dispose();
+    }
+  }
+
+  subscribeToSettingsForScope(scopeDescriptor) {
+    const subscriptions = new CompositeDisposable();
+    const configOptions = { scope: scopeDescriptor };
 
     const updateTabTypes = () => {
+      if (subscriptions.disposed) return;
       const tabType = this.config.get("editor.tabType", configOptions);
       const softTabs = this.config.get("editor.softTabs", configOptions);
       for (const maintainedEditor of this.managedEditors.keys()) {
+        if (subscriptions.disposed) return;
         if (maintainedEditor.getRootScopeDescriptor().isEqual(scopeDescriptor)) {
           maintainedEditor.setSoftTabs(
             shouldEditorUseSoftTabs(maintainedEditor, tabType, softTabs),
@@ -211,10 +220,26 @@ module.exports = class TextEditorFactory {
         }
       }
     };
-    this.subscriptions.add(
-      this.config.onDidChange("editor.tabType", configOptions, updateTabTypes),
-      this.config.onDidChange("editor.softTabs", configOptions, updateTabTypes),
-    );
+    try {
+      for (const [settingKey, paramName] of EDITOR_PARAMS_BY_SETTING_KEY) {
+        subscriptions.add(
+          this.config.onDidChange(settingKey, configOptions, ({ newValue }) => {
+            for (const maintainedEditor of this.managedEditors.keys()) {
+              if (subscriptions.disposed) return;
+              if (maintainedEditor.getRootScopeDescriptor().isEqual(scopeDescriptor)) {
+                this.updateEditorSettings(maintainedEditor, { [paramName]: newValue });
+              }
+            }
+          }),
+        );
+      }
+      subscriptions.add(this.config.onDidChange("editor.tabType", configOptions, updateTabTypes));
+      subscriptions.add(this.config.onDidChange("editor.softTabs", configOptions, updateTabTypes));
+      return subscriptions;
+    } catch (error) {
+      subscriptions.dispose();
+      throw error;
+    }
   }
 
   textEditorParamsForScope(scopeDescriptor) {

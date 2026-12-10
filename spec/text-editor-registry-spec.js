@@ -196,6 +196,8 @@ describe("TextEditorRegistry", function () {
   });
 
   describe("TextEditorFactory.maintainConfig(editor)", function () {
+    const configObservers = () => lumine.config.emitter.listenerCountForEventName("did-change");
+
     it("observes rejected editor render completions while configuring settings", async () => {
       const failure = new Error("Editor rendering failed");
       spyOn(editor, "update").and.callFake(() => Promise.reject(failure));
@@ -224,6 +226,69 @@ describe("TextEditorRegistry", function () {
       stale.dispose();
       expect(factory.managedEditors.has(editor)).toBe(true);
       current.dispose();
+    });
+
+    it("keeps a scope observed through its active editors and reacquires it after retirement", async () => {
+      const before = configObservers();
+      const firstLease = factory.maintainConfig(editor);
+      const secondLease = factory.maintainConfig(editor);
+      await initialPackageActivation;
+      const shared = configObservers();
+      expect(shared).toBeGreaterThan(before);
+
+      const other = new TextEditor();
+      expect(lumine.grammars.assignLanguageMode(other, "text.plain.null-grammar")).toBe(true);
+      factory.maintainConfig(other);
+      await initialPackageActivation;
+      expect(configObservers()).toBe(shared);
+
+      other.destroy();
+      firstLease.dispose();
+      expect(configObservers()).toBe(shared);
+      secondLease.dispose();
+      expect(configObservers()).toBe(before);
+
+      lumine.config.set("editor.preferredLineLength", 101);
+      const reopened = factory.maintainConfig(editor);
+      await initialPackageActivation;
+      expect(configObservers()).toBe(shared);
+      expect(editor.getPreferredLineLength()).toBe(101);
+      lumine.config.set("editor.preferredLineLength", 103);
+      expect(editor.getPreferredLineLength()).toBe(103);
+      reopened.dispose();
+      expect(configObservers()).toBe(before);
+    });
+
+    it("releases the previous scope when the editor changes grammar", async () => {
+      await lumine.packages.activatePackage("language-javascript");
+      const before = configObservers();
+      const lease = factory.maintainConfig(editor);
+      await initialPackageActivation;
+      const oneScope = configObservers();
+      expect(oneScope).toBeGreaterThan(before);
+
+      lumine.grammars.assignLanguageMode(editor, "source.js");
+      await initialPackageActivation;
+      expect(configObservers()).toBe(oneScope);
+      lumine.config.set("editor.preferredLineLength", 105, { scopeSelector: ".source.js" });
+      expect(editor.getPreferredLineLength()).toBe(105);
+
+      lumine.grammars.assignLanguageMode(editor, "text.plain.null-grammar");
+      await initialPackageActivation;
+      expect(configObservers()).toBe(oneScope);
+      lumine.config.set("editor.preferredLineLength", 107);
+      expect(editor.getPreferredLineLength()).toBe(107);
+      lease.dispose();
+      expect(configObservers()).toBe(before);
+    });
+
+    it("does not subscribe a scope after editor settings synchronously retire its owner", async () => {
+      const before = configObservers();
+      spyOn(editor, "update").and.callFake(() => editor.destroy());
+      factory.maintainConfig(editor);
+      await initialPackageActivation;
+      expect(editor.isDestroyed()).toBe(true);
+      expect(configObservers()).toBe(before);
     });
 
     it("does not update the editor when config settings change for unrelated scope selectors", async function () {
