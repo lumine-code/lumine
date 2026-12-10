@@ -307,6 +307,7 @@ describe("ServiceHub", () => {
 
       expect(healthyDispose).toHaveBeenCalledTimes(1);
       expect(hub.hasProvider("terminal", "^1.0.0")).toBe(false);
+      expect(hub.providersByKeyPath.has("terminal")).toBeFalse();
       hub.consume("terminal", "^1.0.0", lateConsume);
       expect(lateConsume).not.toHaveBeenCalled();
       provider.dispose();
@@ -388,6 +389,24 @@ describe("ServiceHub", () => {
       expect(consume.calls.count()).toBe(1);
     });
 
+    it("clear() disposes providers in registration order across names", () => {
+      const disposed = [];
+      const consume = (service) => ({
+        dispose() {
+          disposed.push(service);
+        },
+      });
+      hub.provide("terminal", "1.0.0", "first");
+      hub.provide("outline", "1.0.0", "second");
+      hub.provide("terminal", "1.0.0", "third");
+      hub.consume("terminal", "^1.0.0", consume);
+      hub.consume("outline", "^1.0.0", consume);
+
+      hub.clear();
+
+      expect(disposed).toEqual(["first", "second", "third"]);
+    });
+
     it("clear() removes every resource and finishes cleanup before reporting failures", () => {
       const firstError = new Error("first cleanup failed");
       const secondError = new Error("second cleanup failed");
@@ -418,6 +437,7 @@ describe("ServiceHub", () => {
       expect(error.errors).toEqual([firstError, secondError]);
       expect(healthyDispose).toHaveBeenCalledTimes(1);
       expect(hub.providers.size).toBe(0);
+      expect(hub.providersByKeyPath.size).toBe(0);
       expect(hub.consumers.size).toBe(0);
       expect(hub.consumersByKeyPath.size).toBe(0);
       const consume = jasmine.createSpy("consume");
@@ -499,6 +519,8 @@ describe("ServiceHub", () => {
       hub.provide("outline", "1.0.0", {});
       hub.consume("outline", "^1.0.0", () => ({
         dispose() {
+          expect(hub.hasProvider("outline", "^1.0.0")).toBeFalse();
+          expect(hub.hasProvider("terminal", "^1.0.0")).toBeFalse();
           hub.consume("terminal", "^1.0.0", newConsume);
           hub.provide("terminal", "1.0.0", "new");
         },
@@ -517,6 +539,9 @@ describe("ServiceHub", () => {
       provider.dispose();
       consumer.dispose();
       expect(hub.hasProvider("terminal", "^1.0.0")).toBe(true);
+      const lateConsume = jasmine.createSpy("lateConsume");
+      hub.consume("terminal", "^1.0.0", lateConsume);
+      expect(lateConsume).toHaveBeenCalledOnceWith("new");
       hub.provide("terminal", "1.0.0", "later");
       expect(newConsume.calls.allArgs()).toEqual([["new"], ["later"]]);
       hub.clear();

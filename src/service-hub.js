@@ -155,11 +155,11 @@ class Provider {
 
 module.exports = class ServiceHub {
   constructor() {
-    // Membership determines whether an endpoint can give or receive a service.
+    // The global sets track live endpoints and preserve teardown order.
     this.consumers = new Set();
-    // Index consumers by exact key path so publishers only visit relevant callbacks.
-    this.consumersByKeyPath = new Map();
     this.providers = new Set();
+    this.consumersByKeyPath = new Map();
+    this.providersByKeyPath = new Map();
   }
 
   /**
@@ -179,10 +179,19 @@ module.exports = class ServiceHub {
     const provider = new Provider(keyPath, servicesByVersion);
     const subscription = new Disposable(() => {
       if (this.providers.delete(provider)) {
+        const matchingProviders = this.providersByKeyPath.get(keyPath);
+        matchingProviders.delete(provider);
+        if (matchingProviders.size === 0) this.providersByKeyPath.delete(keyPath);
         disposeRegistrations(provider.registrations);
       }
     });
     this.providers.add(provider);
+    let providersForKey = this.providersByKeyPath.get(keyPath);
+    if (!providersForKey) {
+      providersForKey = new Set();
+      this.providersByKeyPath.set(keyPath, providersForKey);
+    }
+    providersForKey.add(provider);
     try {
       // A consumer added during a callback sees this provider in consume().
       // Visit only consumers already present to deliver once per pair.
@@ -238,7 +247,9 @@ module.exports = class ServiceHub {
       }
     });
     try {
-      for (const provider of [...this.providers]) {
+      // Providers added during delivery reach this consumer through provide().
+      const matchingProviders = this.providersByKeyPath.get(keyPath) ?? [];
+      for (const provider of [...matchingProviders]) {
         provider.provide(consumer, this);
       }
     } catch (error) {
@@ -249,7 +260,8 @@ module.exports = class ServiceHub {
 
   hasProvider(keyPath, versionRange) {
     const range = new Range(versionRange);
-    for (const provider of this.providers) {
+    const matchingProviders = this.providersByKeyPath.get(keyPath) ?? [];
+    for (const provider of matchingProviders) {
       if (
         provider.keyPath === keyPath &&
         provider.services.some(({ version, service }) => service != null && range.test(version))
@@ -295,6 +307,7 @@ module.exports = class ServiceHub {
     // when a package throws. New registrations made during cleanup stay live.
     this.providers.clear();
     this.consumers.clear();
+    this.providersByKeyPath.clear();
     this.consumersByKeyPath.clear();
     const errors = [];
     for (const resource of resources) {
