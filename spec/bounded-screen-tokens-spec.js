@@ -69,6 +69,35 @@ describe("Bounded tokens for auxiliary renderers", () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
+  it("skips short-row probes until the current snapshot can contain a long row", () => {
+    const buffer = editor.getBuffer();
+    editor.setText("source line\r\n".repeat(32));
+    editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity });
+    const mode = buffer.getLanguageMode();
+    mode.asynchronousSyntax = true;
+    mode.requestHighlighting = jasmine.createSpy("prepare").and.returnValue(false);
+    const layer = editor.displayLayer;
+    const owner = {};
+    layer.getScreenLineCount();
+    const lineLength = spyOn(buffer, "lineLengthForRow").and.callThrough();
+
+    layer.prepareHighlightingForScreenRows(0, 20, owner);
+    expect(lineLength).not.toHaveBeenCalledWith(11);
+    expect(mode.requestHighlighting.calls.mostRecent().args[1]).toEqual([[0, 19]]);
+    expect(mode.requestHighlighting.calls.mostRecent().args[3].windows).toBeUndefined();
+
+    buffer.insert([11, 0], "x".repeat(11000));
+    layer.prepareHighlightingForScreenRows(0, 20, owner);
+    expect(mode.requestHighlighting.calls.mostRecent().args[3].windows.length).toBeGreaterThan(0);
+
+    buffer.undo();
+    layer.getScreenLineCount();
+    lineLength.calls.reset();
+    layer.prepareHighlightingForScreenRows(0, 20, owner);
+    expect(lineLength).not.toHaveBeenCalledWith(11);
+    expect(mode.requestHighlighting.calls.mostRecent().args[3].windows).toBeUndefined();
+  });
+
   it("column preparation does not query a folded interior between two long visible fragments", () => {
     editor.setText("x".repeat(20000) + "\n" + "hidden\n".repeat(1000) + "y".repeat(20000));
     editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity });

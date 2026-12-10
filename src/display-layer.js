@@ -1182,7 +1182,10 @@ class DisplayLayer {
     }
     if (row <= endBufferRow) ranges.push([row, endBufferRow]);
     let windows = null;
-    if (languageMode.asynchronousSyntax) {
+    if (
+      languageMode.asynchronousSyntax &&
+      this.buffer.getTextSnapshot().maxLineSpan > PAINT_WINDOW_UNITS
+    ) {
       let longRow = false;
       for (const [first, last] of ranges) {
         for (let row = first; row <= last; row++)
