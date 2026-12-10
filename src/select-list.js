@@ -1098,7 +1098,10 @@ class SelectList extends InputDialog {
         selectionAnchor,
       );
       if (!recentsOnly) this.cancelQueryWork(searchInWorker);
-      this.matching.clearOutdatedWorker(this.model.getGeneration());
+      this.matching.clearOutdatedWorker(
+        this.model.getGeneration(),
+        searchInWorker && itemsChanged && !identityChanged && !searchChanged,
+      );
     }
     if (resetOverflow) this.overflowSectionsActive = false;
     if (itemsChanged && nextProps.source?.mode === "query") {

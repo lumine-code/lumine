@@ -5,6 +5,8 @@ const fuzzyMatcher = require("./fuzzy-matcher");
 const MAX_CACHED_RANKINGS = 8;
 const MAX_CACHED_RANKING_BYTES = 8 * 1024 * 1024;
 const MAX_CACHED_QUERY_LENGTH = 256;
+const WORKER_BATCH_SIZE = 1024;
+const MAX_REUSABLE_TEXT_LENGTH = 64 * 1024;
 
 function copyHighlights(highlights) {
   return highlights.map(({ id, indexes }) => ({ id, indexes: indexes?.slice() ?? null }));
@@ -41,8 +43,19 @@ module.exports = class SelectListMatching {
     this.#local = null;
   }
 
-  clearOutdatedWorker(generation) {
-    if (this.#worker && this.#worker.generation !== generation) this.clearWorker();
+  clearOutdatedWorker(generation, compareCandidates = false) {
+    const preparation = this.#worker;
+    if (!preparation || preparation.generation === generation) return;
+    if (!compareCandidates || !preparation.reusableTexts || preparation.client.closed) {
+      this.clearWorker();
+      return;
+    }
+
+    // Keep uploaded text for comparison, releasing old records and any
+    // rankings that may depend on their metadata.
+    preparation.records = null;
+    preparation.rankings.clear();
+    preparation.rankingBytes = 0;
   }
 
   refreshScores() {
@@ -121,12 +134,14 @@ module.exports = class SelectListMatching {
       this.clearWorker();
       this.#local = null;
       const WorkerClient = require("./fuzzy-search-worker-client");
+      const ignoreDiacritics = !!options.ignoreDiacritics;
       preparation = this.#worker = {
         generation,
         records,
+        ignoreDiacritics,
         next: 0,
         controller: new AbortController(),
-        client: new WorkerClient({ ignoreDiacritics: !!options.ignoreDiacritics }),
+        client: new WorkerClient({ ignoreDiacritics }),
         rankings: new Map(),
         rankingBytes: 0,
       };
@@ -136,11 +151,19 @@ module.exports = class SelectListMatching {
         while (preparation.next < records.length) {
           controller.signal.throwIfAborted();
           const offset = preparation.next;
-          const end = Math.min(offset + 1024, records.length);
+          const end = Math.min(offset + WORKER_BATCH_SIZE, records.length);
           const values = [];
           for (let i = offset; i < end; i++) values.push(this.#getFilterText(records[i].item));
           await client.request("add", { offset, values }, { signal: controller.signal });
           preparation.next = end;
+          // Retain at most one small, fully uploaded candidate snapshot.
+          if (
+            offset === 0 &&
+            end === records.length &&
+            values.reduce((length, text) => length + text.length, 0) <= MAX_REUSABLE_TEXT_LENGTH
+          ) {
+            preparation.reusableTexts = values;
+          }
         }
         return client;
       })();
@@ -151,9 +174,34 @@ module.exports = class SelectListMatching {
     return preparation;
   }
 
+  #reusePreparedWorker(records, generation, options, signal) {
+    const preparation = this.#worker;
+    if (
+      !preparation ||
+      preparation.records !== null ||
+      preparation.client.closed ||
+      preparation.ignoreDiacritics !== !!options.ignoreDiacritics ||
+      preparation.reusableTexts?.length !== records.length
+    )
+      return null;
+
+    for (let i = 0; i < records.length; i++) {
+      const text = this.#getFilterText(records[i].item);
+      signal.throwIfAborted();
+      if (text !== preparation.reusableTexts[i]) return null;
+    }
+
+    // The worker's candidate IDs still refer to the same source positions.
+    preparation.records = records;
+    preparation.generation = generation;
+    return preparation;
+  }
+
   async matchInWorker(records, generation, query, options, signal) {
     signal.throwIfAborted();
-    const preparation = this.prepareWorker(records, generation, options);
+    const preparation =
+      this.#reusePreparedWorker(records, generation, options, signal) ??
+      this.prepareWorker(records, generation, options);
     const client = await new Promise((resolve, reject) => {
       const abort = () => {
         signal.removeEventListener("abort", abort);

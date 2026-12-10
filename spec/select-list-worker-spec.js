@@ -317,6 +317,92 @@ describe("SelectList worker search", () => {
     expect(currentClient.pending.size).toBe(0);
   });
 
+  it("reuses prepared candidate text while ranking and selecting reordered records", async () => {
+    const items = [
+      { id: "server", name: "Server", description: "Alpha service", weight: 1 },
+      { id: "settings", name: "Server", description: "Alpha service", weight: 0.5 },
+    ];
+    list = lumine.workspace.buildSelectList({
+      items,
+      getItemId: (item) => item.id,
+      search: {
+        getFilterText: (item) => `${item.name} ${item.description}`,
+        scoreModifier: (_score, item) => item.weight,
+      },
+    });
+    await list.setQuery("alpha");
+    await list.selectItemById("server");
+    expect(list.getFilteredItems()).toEqual(items);
+    const { client } = list.workerPreparation;
+    const requests = spyOn(client, "request").and.callThrough();
+    const replacement = [
+      { ...items[1], weight: 0.25 },
+      { ...items[0], weight: 2 },
+    ];
+
+    const refresh = list.setItems(replacement);
+    expect(list.workerPreparation.records).toBeNull();
+    await refresh;
+
+    expect(list.workerPreparation.client).toBe(client);
+    expect(requests.calls.allArgs().map(([type]) => type)).toEqual(["scan", "rank"]);
+    expect(list.getFilteredItems()).toEqual([replacement[1], replacement[0]]);
+    expect(list.getSelectedItem()).toBe(replacement[1]);
+    expect(list.getMatchIndices(replacement[1])).toEqual([7, 8, 9, 10, 11]);
+
+    await list.setItems([{ ...replacement[0], description: "Beta service" }, replacement[1]]);
+    expect(client.closed).toBe(true);
+    expect(list.getFilteredItems()).toEqual([replacement[1]]);
+  });
+
+  it("lets a reentrant source replacement supersede candidate text comparison", async () => {
+    const initial = { id: "initial", label: "Alpha original" };
+    const final = { id: "final", label: "Alpha final" };
+    let replaceOnRead = false;
+    let redirected;
+    list = lumine.workspace.buildSelectList({
+      items: [initial],
+      getItemId: (item) => item.id,
+      search: {
+        getFilterText(item) {
+          if (replaceOnRead) {
+            replaceOnRead = false;
+            redirected = list.setItems([final]);
+          }
+          return item.label;
+        },
+      },
+    });
+    await list.setQuery("alpha");
+    const { client } = list.workerPreparation;
+    const requests = spyOn(client, "request").and.callThrough();
+
+    replaceOnRead = true;
+    await list.setItems([{ ...initial }]);
+    await redirected;
+
+    expect(requests).not.toHaveBeenCalled();
+    expect(client.closed).toBe(true);
+    expect(list.getFilteredItems()).toEqual([final]);
+    expect(list.getMatchIndices(final)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  for (const [description, labels] of [
+    ["multiple upload batches", values],
+    ["oversized candidate text", [`alpha ${"x".repeat(64 * 1024)}`]],
+  ]) {
+    it(`retires the worker after a same-text replacement with ${description}`, async () => {
+      list = lumine.workspace.buildSelectList({ items: labels });
+      await list.setQuery("a");
+      const { client } = list.workerPreparation;
+
+      await list.setItems([...labels]);
+
+      expect(client.closed).toBe(true);
+      expect(list.getFilteredItems().length).toBe(labels.length);
+    });
+  }
+
   it("prepares idle data once and ignores a cancelled transport response", async () => {
     const extract = jasmine.createSpy("extract").and.callFake((value) => value);
     list = lumine.workspace.buildSelectList(

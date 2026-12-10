@@ -1,6 +1,6 @@
 # Select-list search
 
-Built-in fuzzy matching uses one Chromium worker per SelectList by default, for both flat and sectioned lists. There is no size threshold or user backend setting. The worker starts with the first nonempty query, is reused for subsequent queries, and is terminated when the source or search configuration changes or the list is destroyed. Empty sources need no worker. Prepared text and normalization are reused across query refinements.
+Built-in fuzzy matching uses one Chromium worker per SelectList by default, for both flat and sectioned lists. There is no size threshold or user backend setting. The worker starts with the first nonempty query and reuses prepared text and normalization across query refinements. A source replacement can reuse a ready worker when the search configuration and candidate text at each position still match, for lists up to 1,024 entries and 65,536 UTF-16 code units of search text. The list recalculates ranking and selection against the new records. Other source or search configuration changes retire the worker, as does destroying the list. Empty sources need no worker.
 
 A package whose list is always small can explicitly disable the worker:
 
