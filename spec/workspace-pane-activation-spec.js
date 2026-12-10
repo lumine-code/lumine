@@ -120,6 +120,111 @@ describe("Workspace pane activation captures", () => {
     }
   });
 
+  it("opens the same URI again before an obsolete opener finishes", async () => {
+    const uri = "lumine-test://activation-retry";
+    const started = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const obsolete = workspace.buildTextEditor();
+    const target = workspace.buildTextEditor();
+    const sibling = pane.splitRight({ activate: false });
+    const activation = workspace.capturePaneActivation(pane);
+    let attempts = 0;
+    const opener = workspace.addOpener((requestedURI) => {
+      if (requestedURI !== uri) return;
+      if (++attempts !== 1) return target;
+      started.resolve();
+      return gate.promise;
+    });
+    const opening = workspace.open(uri, { pane, activation });
+    let retry;
+    try {
+      await started.promise;
+      sibling.activate();
+      retry = workspace.open(uri, { pane: sibling });
+      await conditionPromise(() => attempts === 2, "the retry to reach the opener");
+      expect(await retry).toBe(target);
+      expect(workspace.paneForItem(target)).toBe(sibling);
+
+      gate.resolve(obsolete);
+      expect(await opening).toBeUndefined();
+      expect(obsolete.isDestroyed()).toBeTrue();
+      expect(target.isDestroyed()).toBeFalse();
+    } finally {
+      activation.dispose();
+      gate.resolve(obsolete);
+      await Promise.all([opening, retry]);
+      opener.dispose();
+    }
+  });
+
+  it("keeps a shared opener result that the retry still needs", async () => {
+    const uri = "lumine-test://activation-retry-shared";
+    const entered = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const target = workspace.buildTextEditor();
+    const controller = new AbortController();
+    let attempts = 0;
+    const opener = workspace.addOpener((requestedURI) => {
+      if (requestedURI !== uri) return;
+      if (++attempts === 1) entered.resolve();
+      return gate.promise;
+    });
+    const opening = workspace.open(uri, { pane, signal: controller.signal });
+    let retry;
+    try {
+      await entered.promise;
+      controller.abort();
+      retry = workspace.open(uri, { pane });
+      await conditionPromise(() => attempts === 2, "the retry to join the shared opener");
+      gate.resolve(target);
+
+      expect(await opening).toBeUndefined();
+      expect(await retry).toBe(target);
+      expect(workspace.paneForItem(target)).toBe(pane);
+      expect(target.isDestroyed()).toBeFalse();
+    } finally {
+      gate.resolve(target);
+      await Promise.all([opening, retry]);
+      opener.dispose();
+    }
+  });
+
+  it("stops a cancelled request waiting for an active same-URI opening", async () => {
+    const uri = "lumine-test://cancel-queued-open";
+    const entered = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const target = workspace.buildTextEditor();
+    const controller = new AbortController();
+    const opener = jasmine.createSpy("open item").and.callFake((requestedURI) => {
+      if (requestedURI !== uri) return;
+      entered.resolve();
+      return gate.promise;
+    });
+    const registration = workspace.addOpener(opener);
+    const opening = workspace.open(uri, { pane });
+    let queued;
+    try {
+      await entered.promise;
+      let settled = false;
+      queued = workspace.open(uri, { pane, signal: controller.signal }).then((result) => {
+        settled = true;
+        return result;
+      });
+      controller.abort();
+      await conditionPromise(() => settled, "the cancelled queue wait to finish");
+      expect(await queued).toBeUndefined();
+      expect(opener).toHaveBeenCalledTimes(1);
+      expect(workspace.incoming.size).toBe(1);
+
+      gate.resolve(target);
+      expect(await opening).toBe(target);
+    } finally {
+      gate.resolve(target);
+      await Promise.all([opening, queued]);
+      registration.dispose();
+    }
+  });
+
   it("aborts a pending item's async reuse before its provider replaces the document", async () => {
     lumine.config.set("core.allowPendingPaneItems", true);
     pane.setPendingItem(source);

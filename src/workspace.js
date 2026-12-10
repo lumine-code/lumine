@@ -2638,6 +2638,7 @@ module.exports = class Workspace extends Model {
    * @returns {Promise<Object|undefined>} that resolves to the opened item, or `undefined` when cancelled or refused.
    */
   async open(itemOrURI, options = {}) {
+    const layoutGeneration = this.#layoutGeneration;
     let openingWindow;
     if (options.searchAllPanes === "window") {
       const { pane } = options;
@@ -2654,6 +2655,7 @@ module.exports = class Workspace extends Model {
       activation: options.activation,
     });
     const signal = options.signal;
+    const requestSignal = openRequest.controller.signal;
     const abortOpening = () => openRequest.controller.abort();
     const isInOpeningWindow = (pane) =>
       !openingWindow ||
@@ -2664,8 +2666,28 @@ module.exports = class Workspace extends Model {
     if (signal?.aborted) abortOpening();
     else signal?.addEventListener("abort", abortOpening, { once: true });
     const providedItem = typeof itemOrURI === "string" ? undefined : itemOrURI;
-    let uri, item, reuseRequest, incomingPromise, pathOpener, sideEffectOpener;
-    let resolveItem = () => {};
+    let uri, item, reuseRequest, incoming, pathOpener, sideEffectOpener;
+    const releaseIncoming = () => {
+      if (!incoming) return;
+      const { promise, resolve } = incoming;
+      incoming = null;
+      const pending = this.incoming.get(uri);
+      if (pending?.get(sideEffectOpener) === promise) {
+        pending.delete(sideEffectOpener);
+        if (pending.size === 0) this.incoming.delete(uri);
+      }
+      resolve();
+    };
+    const waitForIncoming = async (promise) => {
+      if (requestSignal.aborted) return;
+      const { promise: aborted, resolve } = Promise.withResolvers();
+      requestSignal.addEventListener("abort", resolve, { once: true });
+      try {
+        await Promise.race([promise, aborted]);
+      } finally {
+        requestSignal.removeEventListener("abort", resolve);
+      }
+    };
     let openFailure;
     let failed = false;
     let opened = false;
@@ -2801,7 +2823,7 @@ module.exports = class Workspace extends Model {
         // An external action can wait independently of that slot.
         let pending = this.incoming.get(uri);
         while (pending?.has(sideEffectOpener)) {
-          await waitForOpen(pending.get(sideEffectOpener));
+          await waitForIncoming(pending.get(sideEffectOpener));
           waitedForDestination = true;
           if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
           pending = this.incoming.get(uri);
@@ -2810,10 +2832,12 @@ module.exports = class Workspace extends Model {
           pending = new Map();
           this.incoming.set(uri, pending);
         }
-        incomingPromise = new Promise((resolve) => {
-          resolveItem = resolve;
-        });
-        pending.set(sideEffectOpener, incomingPromise);
+        incoming = Promise.withResolvers();
+        pending.set(sideEffectOpener, incoming.promise);
+        // A retired item can still settle and be disposed later. It must not
+        // hold up the next opening. An external action may already have run.
+        if (!sideEffectOpener)
+          requestSignal.addEventListener("abort", releaseIncoming, { once: true });
       }
 
       if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
@@ -2934,6 +2958,19 @@ module.exports = class Workspace extends Model {
           item ||
           (await waitForOpen(this.createItemForURI(uri, options, reuseRequest, openRequest)));
         if (!this.#itemOpenRequests.isCurrent(openRequest)) {
+          // An overlapping retry can receive the same memoized item. Let it
+          // finish publishing before deciding whether the old result is orphaned
+          // within the same workspace generation.
+          if (item && requestSignal.aborted && !sideEffectOpener) {
+            let replacement;
+            while (
+              this.#layoutGeneration === layoutGeneration &&
+              (replacement = this.incoming.get(uri)?.get(sideEffectOpener))
+            ) {
+              if (replacement === incoming?.promise || this.paneForItem(item)) break;
+              await replacement;
+            }
+          }
           discardUnpresentedItem();
           return;
         }
@@ -3182,12 +3219,8 @@ module.exports = class Workspace extends Model {
             })
           : error;
       } finally {
-        const pending = this.incoming.get(uri);
-        if (incomingPromise && pending?.get(sideEffectOpener) === incomingPromise) {
-          pending.delete(sideEffectOpener);
-          if (pending.size === 0) this.incoming.delete(uri);
-        }
-        resolveItem();
+        requestSignal.removeEventListener("abort", releaseIncoming);
+        releaseIncoming();
       }
     }
     if (cleanupFailure) {
