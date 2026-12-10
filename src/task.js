@@ -185,15 +185,15 @@ module.exports = class Task {
   send(message) {
     if (this.childProcess != null && !this.isChildRunning()) {
       // The child exited or its channel closed without a deliberate
-      // terminate(); sending would emit an uncaught `error` event instead of
-      // throwing. Clean up and fail the documented way.
+      // terminate(). Clean up and fail the documented way.
       this.terminate();
     }
-    if (this.childProcess != null) {
-      this.childProcess.send(message);
-    } else {
-      throw new Error("Cannot send message to terminated process");
-    }
+    const child = this.childProcess;
+    if (!child) throw new Error("Cannot send message to terminated process");
+    child.send(message, (error) => {
+      // A late send error must not reach a child whose listeners were removed.
+      if (error && this.childProcess === child) child.emit("error", error);
+    });
     return undefined;
   }
 

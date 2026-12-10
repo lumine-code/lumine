@@ -1,3 +1,5 @@
+const ChildProcess = require("node:child_process");
+const { once } = require("node:events");
 const Task = require("../src/task");
 const Grim = require("@lumine-code/grim");
 
@@ -94,6 +96,87 @@ describe("Task", function () {
     const task = new Task(require.resolve("./fixtures/task-spec-handler"));
     expect(() => task.start()).not.toThrow();
     expect(() => task.terminate()).not.toThrow();
+  });
+
+  describe("when IPC closes during a send", function () {
+    function disconnectAtSend(child) {
+      const send = child.send.bind(child);
+      spyOn(child, "send").and.callFake((...args) => {
+        child.disconnect();
+        return send(...args);
+      });
+    }
+
+    it("keeps native error observers informed while the task still owns the child", async function () {
+      const task = new Task(require.resolve("./fixtures/task-spec-handler"));
+      const child = task.childProcess;
+      const failed = once(child, "error");
+      const kill = spyOn(child, "kill").and.callThrough();
+      disconnectAtSend(child);
+
+      task.send("message");
+
+      const [error] = await failed;
+      expect(error.code).toBe("ERR_IPC_CHANNEL_CLOSED");
+      expect(task.childProcess).toBeNull();
+      expect(kill).toHaveBeenCalledTimes(1);
+    });
+
+    it("absorbs a native send error that arrives after explicit termination", async function () {
+      const task = new Task(require.resolve("./fixtures/task-spec-handler"));
+      const child = task.childProcess;
+      const kill = spyOn(child, "kill").and.callThrough();
+      disconnectAtSend(child);
+
+      task.send("message");
+      expect(task.terminate()).toBe(true);
+      await new Promise((resolve) => process.nextTick(resolve));
+
+      expect(task.childProcess).toBeNull();
+      expect(kill).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("when the task handler is invalid at startup", function () {
+    async function expectStartupFailure(handlerPath, message) {
+      const task = new Task(handlerPath);
+      const diagnostic = jasmine.createSpy("startup diagnostic");
+      const completed = jasmine.createSpy("completed task");
+      const reported = new Promise((resolve) => {
+        task.on("task:error", (...args) => {
+          diagnostic(...args);
+          resolve();
+        });
+      });
+      try {
+        task.start(completed);
+        const [[code, signal]] = await Promise.all([once(task.childProcess, "exit"), reported]);
+        expect(code).toBe(1);
+        expect(signal).toBeNull();
+        expect(diagnostic).toHaveBeenCalledTimes(1);
+        const [diagnosticMessage, stack] = diagnostic.calls.argsFor(0);
+        expect(diagnosticMessage).toMatch(message);
+        expect(typeof stack).toBe("string");
+        expect(completed).not.toHaveBeenCalled();
+      } finally {
+        task.terminate();
+      }
+    }
+
+    it("reports an import failure and exits even though the parent resolved a module", async function () {
+      const fork = ChildProcess.fork;
+      spyOn(ChildProcess, "fork").and.callFake((entry, [cachePath, handlerPath], options) =>
+        fork(entry, [cachePath, handlerPath + ".missing"], options),
+      );
+      await expectStartupFailure(
+        require.resolve("./fixtures/task-spec-handler"),
+        /Cannot find module/,
+      );
+    });
+
+    it("reports a non-function export and exits without completing the task", async function () {
+      await expectStartupFailure(require.resolve("../package.json"), /must export a function/);
+    });
   });
 
   describe("when the child process dies without terminate()", function () {

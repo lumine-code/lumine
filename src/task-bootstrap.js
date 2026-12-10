@@ -47,16 +47,16 @@ const setupGlobals = function () {
     },
   };
 
-  // A send on a closed channel emits an uncaught `error` event; the parent
-  // window may go away at any time, so drop messages once disconnected.
+  // The window can close before or during a send. There is no receiver left
+  // to notify if the send fails.
   global.emit = (event, ...args) => {
-    if (process.connected) process.send({ event, args });
+    if (process.connected) process.send({ event, args }, () => {});
   };
   global.navigator = { userAgent };
   return (global.window = global);
 };
 
-const handleEvents = function () {
+const handleEvents = function (handler) {
   process.on("uncaughtException", (error) => console.error(error.message, error.stack));
 
   // The uncaughtException handler above keeps this process alive; without
@@ -90,6 +90,21 @@ const setupDeprecations = function () {
 };
 
 setupGlobals();
-handleEvents();
-setupDeprecations();
-const handler = require("./module-utils").requireModule(taskPath);
+try {
+  setupDeprecations();
+  const handler = require("./module-utils").requireModule(taskPath);
+  if (typeof handler !== "function") throw new TypeError("Task handler must export a function.");
+  handleEvents(handler);
+} catch (error) {
+  // Deliver the normal diagnostic before exiting. A partly loaded module may
+  // already own resources, so letting the event loop drain can leave it alive.
+  const exit = () => process.exit(1);
+  if (process.connected) {
+    process.send(
+      { event: "task:error", args: [error?.message ?? String(error), error?.stack] },
+      exit,
+    );
+  } else {
+    exit();
+  }
+}
