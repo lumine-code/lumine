@@ -1,5 +1,6 @@
 const ChildProcess = require("node:child_process");
-const { once } = require("node:events");
+const { EventEmitter, once } = require("node:events");
+const { setImmediate } = require("node:timers/promises");
 const Task = require("../src/task");
 const Grim = require("@lumine-code/grim");
 
@@ -12,11 +13,12 @@ describe("Task", function () {
     expect(result).toEqual({ name: "task", position: [2, 3] });
   });
 
-  describe("@once(taskPath, args..., callback)", () =>
+  describe("@once(taskPath, args..., callback)", () => {
     it("terminates the process after it completes", async function () {
       let handlerResult = null;
       let task;
       let processErroredCallbak = jasmine.createSpy();
+      const taskFailed = jasmine.createSpy("task failed");
       let childProcess;
 
       await new Promise((resolve) => {
@@ -28,12 +30,49 @@ describe("Task", function () {
         childProcess = task.childProcess;
         spyOn(childProcess, "kill").and.callThrough();
         task.childProcess.on("error", processErroredCallbak);
+        task.on("task:failed", taskFailed);
       });
 
       expect(handlerResult).toBe("hello");
       expect(childProcess.kill).toHaveBeenCalled();
       expect(processErroredCallbak).not.toHaveBeenCalled();
-    }));
+      expect(taskFailed).not.toHaveBeenCalled();
+    });
+
+    it("stops the worker when the initial IPC payload cannot be serialized", async () => {
+      const fork = ChildProcess.fork;
+      let child, exited;
+      spyOn(ChildProcess, "fork").and.callFake((...args) => {
+        child = fork(...args);
+        exited = once(child, "exit");
+        return child;
+      });
+      const argument = {};
+      argument.self = argument;
+
+      expect(() =>
+        Task.once(require.resolve("./fixtures/task-spec-handler"), argument),
+      ).toThrowError(TypeError, /circular structure/i);
+      expect(child?.killed).toBeTrue();
+      if (child && !child.killed) child.kill("SIGKILL");
+      const [, signal] = await exited;
+      expect(signal).toBe("SIGKILL");
+    });
+
+    it("preserves the start error when retiring the unreturned child throws", () => {
+      const startError = new Error("Unable to send the request");
+      const child = new EventEmitter();
+      child.send = () => {
+        throw startError;
+      };
+      child.kill = () => {
+        throw new Error("Cleanup failed");
+      };
+      spyOn(ChildProcess, "fork").and.returnValue(child);
+
+      expect(() => Task.once(require.resolve("./fixtures/task-spec-handler"))).toThrow(startError);
+    });
+  });
 
   it("calls listeners registered with ::on when events are emitted in the task", async function () {
     const task = new Task(require.resolve("./fixtures/task-spec-handler"));
@@ -111,13 +150,16 @@ describe("Task", function () {
       const task = new Task(require.resolve("./fixtures/task-spec-handler"));
       const child = task.childProcess;
       const failed = once(child, "error");
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      const taskFailed = new Promise((resolve) => task.on("task:failed", resolve));
       const kill = spyOn(child, "kill").and.callThrough();
       disconnectAtSend(child);
 
       task.send("message");
 
-      const [error] = await failed;
+      const [[error], terminalFailure] = await Promise.all([failed, taskFailed, exited]);
       expect(error.code).toBe("ERR_IPC_CHANNEL_CLOSED");
+      expect(terminalFailure).toBe(error);
       expect(task.childProcess).toBeNull();
       expect(kill).toHaveBeenCalledTimes(1);
     });
@@ -126,6 +168,8 @@ describe("Task", function () {
       const task = new Task(require.resolve("./fixtures/task-spec-handler"));
       const child = task.childProcess;
       const kill = spyOn(child, "kill").and.callThrough();
+      const failed = jasmine.createSpy("task failed");
+      task.on("task:failed", failed);
       disconnectAtSend(child);
 
       task.send("message");
@@ -134,6 +178,7 @@ describe("Task", function () {
 
       expect(task.childProcess).toBeNull();
       expect(kill).toHaveBeenCalledTimes(1);
+      expect(failed).not.toHaveBeenCalled();
     });
   });
 
@@ -180,18 +225,110 @@ describe("Task", function () {
   });
 
   describe("when the child process dies without terminate()", function () {
+    function fakeChildProcess() {
+      const child = new EventEmitter();
+      child.connected = true;
+      child.send = jasmine.createSpy("send native IPC");
+      child.kill = jasmine.createSpy("kill native process");
+      spyOn(ChildProcess, "fork").and.returnValue(child);
+      return child;
+    }
+
+    it("reports native failure once even when stopping the child throws", () => {
+      const child = fakeChildProcess();
+      const task = new Task(require.resolve("./fixtures/task-spec-handler"));
+      const nativeError = Object.assign(new Error("Task IPC failed"), { code: "EPIPE" });
+      const cleanupError = new Error("Stopping the child failed");
+      child.kill.and.callFake(() => {
+        throw cleanupError;
+      });
+      const failed = jasmine.createSpy("task failed");
+      const observed = jasmine.createSpy("raw error");
+      task.on("task:failed", failed);
+      child.on("error", observed);
+
+      expect(() => child.emit("error", nativeError)).not.toThrow();
+      child.emit("exit", 1, null);
+
+      expect(task.childProcess).toBeNull();
+      expect(observed).toHaveBeenCalledOnceWith(nativeError);
+      expect(failed).toHaveBeenCalledTimes(1);
+      const [failure] = failed.calls.argsFor(0);
+      expect(failure.cause).toBe(nativeError);
+      expect(failure.code).toBe("EPIPE");
+      expect(failure.errors).toEqual([nativeError, cleanupError]);
+    });
+
+    it("reports an exit after disconnect exactly once and retires before notifying", async function () {
+      const child = fakeChildProcess();
+      const task = new Task(require.resolve("./fixtures/task-spec-handler"));
+      const failed = jasmine.createSpy("task failed").and.callFake(() => {
+        expect(task.childProcess).toBeNull();
+      });
+      const rawExit = jasmine.createSpy("raw exit");
+      const completed = jasmine.createSpy("completed");
+      task.on("task:failed", failed);
+      child.on("exit", rawExit);
+      task.start(completed);
+
+      child.emit("message", { event: "task:failed", args: [new Error("worker message")] });
+      expect(task.childProcess).toBe(child);
+      expect(failed).not.toHaveBeenCalled();
+      child.connected = false;
+      child.emit("disconnect");
+      child.emit("exit", 23, null);
+      child.emit("error", new Error("late native failure"));
+      child.emit("message", { event: "task:completed" });
+      await setImmediate();
+
+      expect(failed).toHaveBeenCalledTimes(1);
+      const [failure] = failed.calls.argsFor(0);
+      expect(failure instanceof Error).toBeTrue();
+      expect(failure.code).toBe("ERR_TASK_EXIT");
+      expect(failure.exitCode).toBe(23);
+      expect(rawExit).toHaveBeenCalledOnceWith(23, null);
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(completed).not.toHaveBeenCalled();
+    });
+
+    it("stops a disconnected child that remains alive and preserves its raw exit observer", async function () {
+      const child = fakeChildProcess();
+      const task = new Task(require.resolve("./fixtures/task-spec-handler"));
+      const failed = jasmine.createSpy("task failed");
+      const rawExit = jasmine.createSpy("raw exit");
+      task.on("task:failed", failed);
+      const report = new Promise((resolve) => task.on("task:failed", resolve));
+      child.on("exit", rawExit);
+      child.connected = false;
+      child.emit("disconnect");
+      await report;
+
+      expect(task.childProcess).toBeNull();
+      expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
+      expect(failed).toHaveBeenCalledTimes(1);
+      expect(failed.calls.argsFor(0)[0].code).toBe("ERR_IPC_CHANNEL_CLOSED");
+      child.emit("exit", null, "SIGKILL");
+      expect(rawExit).toHaveBeenCalledOnceWith(null, "SIGKILL");
+      expect(failed).toHaveBeenCalledTimes(1);
+    });
+
     it("cleans up and throws the documented error on send instead of emitting an uncaught error", async function () {
       const task = new Task(require.resolve("./fixtures/task-spec-handler"));
+      const failed = jasmine.createSpy("task failed");
+      task.on("task:failed", failed);
       const exited = new Promise((resolve) => task.childProcess.on("exit", resolve));
       task.childProcess.kill("SIGKILL");
       await exited;
 
       expect(() => task.send("hi")).toThrowError("Cannot send message to terminated process");
       expect(task.childProcess).toBe(null);
+      expect(failed).toHaveBeenCalledTimes(1);
     });
 
     it("does not wait for the IPC channel to notice, which outlives the process on Linux", function () {
       const task = new Task(require.resolve("./fixtures/task-spec-handler"));
+      const failed = jasmine.createSpy("task failed");
+      task.on("task:failed", failed);
       // The stdio streams of a killed child close after its `exit` event, so
       // `connected` still reads true in that window.
       task.childProcess.signalCode = "SIGKILL";
@@ -199,6 +336,7 @@ describe("Task", function () {
 
       expect(() => task.send("hi")).toThrowError("Cannot send message to terminated process");
       expect(task.childProcess).toBe(null);
+      expect(failed).not.toHaveBeenCalled();
     });
   });
 
@@ -209,10 +347,13 @@ describe("Task", function () {
       task.on("task:cancelled", cancelledEventSpy);
       const completedEventSpy = jasmine.createSpy("eventSpy");
       task.on("task:completed", completedEventSpy);
+      const failed = jasmine.createSpy("task failed");
+      task.on("task:failed", failed);
 
       expect(task.cancel()).toBe(true);
       expect(cancelledEventSpy).toHaveBeenCalled();
       expect(completedEventSpy).not.toHaveBeenCalled();
+      expect(failed).not.toHaveBeenCalled();
     });
 
     it("does not dispatch 'task:cancelled' when invoked on an inactive task", async function () {

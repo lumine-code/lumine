@@ -311,15 +311,11 @@ module.exports = class WorkspaceSearch {
           openBuffers.map(({ path }) => path),
           () => (observerError ? reject(observerError) : resolve()),
         );
-        const child = task.childProcess;
-        if (!child) {
+        if (!task.childProcess) {
           reject(new Error("Project replacement worker could not start."));
           return;
         }
-        child.once("error", reject);
-        child.once("exit", () =>
-          reject(new Error("Project replacement worker ended unexpectedly.")),
-        );
+        task.on("task:failed", reject);
         const deliver = (callback) => {
           try {
             callback();

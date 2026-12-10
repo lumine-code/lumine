@@ -1,7 +1,28 @@
 const _ = require("@lumine-code/underscore-plus");
 const ChildProcess = require("child_process");
+const { clearTimeout, setTimeout } = require("node:timers");
 const { Emitter } = require("@lumine-code/event-kit");
 const Grim = require("@lumine-code/grim");
+
+const DISCONNECT_EXIT_GRACE_MS = 25;
+
+function exitFailure(exitCode, signal) {
+  const status = signal ? `signal ${signal}` : `code ${exitCode}`;
+  return Object.assign(new Error(`Task process exited unexpectedly (${status}).`), {
+    code: "ERR_TASK_EXIT",
+    exitCode,
+    signal,
+  });
+}
+
+function disconnectFailure() {
+  return Object.assign(new Error("Task process disconnected unexpectedly."), {
+    code: "ERR_IPC_CHANNEL_CLOSED",
+  });
+}
+
+// Node can emit another native error after the task has retired this child.
+function ignoreRetiredChildError() {}
 
 /**
  * @public
@@ -44,6 +65,8 @@ const Grim = require("@lumine-code/grim");
  * ```
  */
 module.exports = class Task {
+  #detachChildEvents;
+
   /** @category Construction */
 
   /**
@@ -61,7 +84,17 @@ module.exports = class Task {
   static once(taskPath, ...args) {
     const task = new Task(taskPath);
     task.once("task:completed", () => task.terminate());
-    task.start(...args);
+    try {
+      task.start(...args);
+    } catch (error) {
+      const child = task.childProcess;
+      try {
+        if (child) task.#retireChild(child);
+      } catch {
+        // The caller needs the original start error even if cleanup failed.
+      }
+      throw error;
+    }
     return task;
   }
 
@@ -116,26 +149,61 @@ module.exports = class Task {
 
   // Routes messages from the child to the appropriate event.
   handleEvents() {
-    if (!this.childProcess) return;
-    this.childProcess.removeAllListeners();
-    this.childProcess.on("message", ({ event, args }) => {
-      if (this.childProcess != null) {
-        this.emitter.emit(event, args);
-      }
-    });
-    // A dying IPC channel emits `error` on the child object; without a
-    // listener that becomes an uncaught "Channel closed" exception in the
-    // renderer. Clean up as if the task had been terminated.
-    this.childProcess.on("error", () => this.terminate());
+    const child = this.childProcess;
+    if (!child) return;
+    this.#detachChildEvents?.();
+    let disconnectCheck;
+    const onMessage = ({ event, args }) => {
+      if (this.childProcess === child && event !== "task:failed") this.emitter.emit(event, args);
+    };
+    const onError = (error) => this.#retireChild(child, error);
+    const onExit = (code, signal) => this.#retireChild(child, exitFailure(code, signal), false);
+    const onDisconnect = () => {
+      // The IPC channel can report disconnect before Windows reports exit.
+      // Give a native send error or exit time to supply the more specific failure.
+      disconnectCheck = setTimeout(() => {
+        if (child.exitCode != null || child.signalCode != null)
+          onExit(child.exitCode, child.signalCode);
+        else onError(disconnectFailure());
+      }, DISCONNECT_EXIT_GRACE_MS);
+    };
     // Catch the errors that happened before task-bootstrap.
-    if (this.childProcess.stdout != null) {
-      this.childProcess.stdout.removeAllListeners();
-      this.childProcess.stdout.on("data", (data) => console.log(data.toString()));
+    const onStdout = (data) => console.log(data.toString());
+    const onStderr = (data) => console.error(data.toString());
+    child.on("message", onMessage);
+    child.on("error", onError);
+    child.once("exit", onExit);
+    child.once("disconnect", onDisconnect);
+    child.stdout?.on("data", onStdout);
+    child.stderr?.on("data", onStderr);
+    this.#detachChildEvents = () => {
+      clearTimeout(disconnectCheck);
+      child.removeListener("message", onMessage);
+      child.removeListener("error", onError);
+      child.removeListener("exit", onExit);
+      child.removeListener("disconnect", onDisconnect);
+      child.stdout?.removeListener("data", onStdout);
+      child.stderr?.removeListener("data", onStderr);
+    };
+  }
+
+  #retireChild(child, error, kill = true) {
+    if (this.childProcess !== child) return;
+    this.childProcess = null;
+    this.callback = null;
+    this.#detachChildEvents?.();
+    this.#detachChildEvents = null;
+    child.on("error", ignoreRetiredChildError);
+    try {
+      if (kill) child.kill("SIGKILL");
+    } catch (cleanupError) {
+      if (!error) throw cleanupError;
+      error = Object.assign(
+        new AggregateError([error, cleanupError], error.message, { cause: error }),
+        { code: error.code },
+      );
     }
-    if (this.childProcess.stderr != null) {
-      this.childProcess.stderr.removeAllListeners();
-      this.childProcess.stderr.on("data", (data) => console.error(data.toString()));
-    }
+    if (error) this.emitter.emit("task:failed", [error]);
   }
 
   /** @category Task Execution */
@@ -159,7 +227,6 @@ module.exports = class Task {
     if (this.childProcess == null) {
       throw new Error("Cannot start terminated process");
     }
-    this.handleEvents();
     if (_.isFunction(callback)) {
       this.callback = callback;
     } else {
@@ -183,13 +250,12 @@ module.exports = class Task {
    * @param {*} message - A value serializable by the child-process IPC channel.
    */
   send(message) {
-    if (this.childProcess != null && !this.isChildRunning()) {
-      // The child exited or its channel closed without a deliberate
-      // terminate(). Clean up and fail the documented way.
-      this.terminate();
-    }
     const child = this.childProcess;
     if (!child) throw new Error("Cannot send message to terminated process");
+    if (!this.isChildRunning()) {
+      this.#retireChild(child);
+      throw new Error("Cannot send message to terminated process");
+    }
     child.send(message, (error) => {
       // A late send error must not reach a child whose listeners were removed.
       if (error && this.childProcess === child) child.emit("error", error);
@@ -212,6 +278,10 @@ module.exports = class Task {
    * @status public
    *
    * Subscribe to an event emitted by the task process.
+   *
+   * The local `task:failed` event receives an Error when the child process or
+   * its connection stops unexpectedly. The task has already retired that
+   * child when the callback runs.
    *
    * @param {String} eventName - The `String` name of the event to handle.
    * @param {Function} callback - The `Function` to call when the event is emitted.
@@ -244,6 +314,8 @@ module.exports = class Task {
     if (this.childProcess == null) {
       return false;
     }
+    this.#detachChildEvents?.();
+    this.#detachChildEvents = null;
     this.childProcess.removeAllListeners();
     this.childProcess.stdout?.removeAllListeners();
     this.childProcess.stderr?.removeAllListeners();
