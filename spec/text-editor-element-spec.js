@@ -24,25 +24,114 @@ describe("TextEditorElement", () => {
     const element = buildTextEditorElement({ attach: false });
     element.style.cssText = "width:600px;height:300px";
     const observed = jasmine.createSpy("visibility");
-    const subscription = element.onDidChangeVisibility(observed);
+    const geometryChanged = jasmine.createSpy("scroll geometry");
+    const subscriptions = [
+      element.onDidChangeVisibility(observed),
+      element.onDidChangeScrollGeometry(geometryChanged),
+    ];
     try {
       expect(element.isVisible()).toBeFalse();
       jasmine.attachToDOM(element);
       expect(element.isVisible()).toBeTrue();
+      expect(geometryChanged).toHaveBeenCalled();
+      geometryChanged.calls.reset();
 
       const component = element.getComponent();
-      element.style.display = "none";
-      component.didHide();
-      expect(element.isVisible()).toBeFalse();
-      element.style.removeProperty("display");
-      component.didShow();
-      expect(element.isVisible()).toBeTrue();
+      for (let cycle = 0; cycle < 2; cycle++) {
+        element.style.display = "none";
+        component.didHide();
+        expect(element.isVisible()).toBeFalse();
+        element.style.removeProperty("display");
+        component.didShow();
+        expect(element.isVisible()).toBeTrue();
+      }
 
-      expect(observed.calls.allArgs()).toEqual([[true], [false], [true]]);
+      expect(observed.calls.allArgs()).toEqual([[true], [false], [true], [false], [true]]);
+      expect(geometryChanged).not.toHaveBeenCalled();
     } finally {
-      subscription.dispose();
+      for (const subscription of subscriptions) subscription.dispose();
       element.getModel().destroy();
       element.remove();
+    }
+  });
+
+  it("reports the measured viewport on reveal after moving between window documents", async () => {
+    const extra = await lumine.workspace.openEditorWindow({ show: false });
+    const destination = extra.getDocument();
+    const element = buildTextEditorElement({ attach: false });
+    const editor = element.getModel();
+    editor.update({ autoHeight: false });
+    editor.setText("text\n".repeat(300));
+    element.style.cssText = "width:600px;height:180px";
+
+    const NativeIntersectionObserver = window.IntersectionObserver;
+    const queuedEntries = new WeakMap();
+    spyOn(window, "IntersectionObserver").and.callFake(function (callback, options) {
+      const observer = new NativeIntersectionObserver(callback, options);
+      queuedEntries.set(observer, callback);
+      return observer;
+    });
+
+    let geometry;
+    const events = [];
+    const reveals = [];
+    const subscriptions = [
+      element.onDidChangeScrollGeometry((snapshot) => (geometry = snapshot)),
+      element.onDidAttach(() => events.push("attached")),
+      element.onDidDetach(() => events.push("detached")),
+      element.onDidChangeVisibility((visible) => {
+        events.push(visible ? "shown" : "hidden");
+        if (visible) {
+          reveals.push({
+            document: element.ownerDocument,
+            visible: element.isVisible(),
+            viewportHeight: geometry?.viewportHeight,
+            rows: element.getVisibleRowRange(),
+          });
+        }
+      }),
+    ];
+    try {
+      jasmine.attachToDOM(element);
+      const retiredObserver = element.getComponent().intersectionObserver;
+      element.remove();
+      expect(element.isVisible()).toBeFalse();
+      element.style.height = "360px";
+      destination.body.appendChild(element);
+      element.remove();
+      element.style.height = "180px";
+      jasmine.attachToDOM(element);
+
+      queuedEntries.get(retiredObserver)(
+        [{ target: element, intersectionRect: { width: 0, height: 0 } }],
+        retiredObserver,
+      );
+
+      expect(element.isVisible()).toBeTrue();
+      expect(events).toEqual([
+        "shown",
+        "attached",
+        "detached",
+        "hidden",
+        "shown",
+        "attached",
+        "detached",
+        "hidden",
+        "shown",
+        "attached",
+      ]);
+      expect(reveals.map((reveal) => reveal.document)).toEqual([document, destination, document]);
+      expect(reveals.every((reveal) => reveal.visible)).toBeTrue();
+      const [original, moved, returned] = reveals;
+      expect(original.viewportHeight).toBeGreaterThan(0);
+      expect(moved.viewportHeight).toBeGreaterThan(original.viewportHeight);
+      expect(moved.rows[1]).toBeGreaterThan(original.rows[1]);
+      expect(returned).toEqual(original);
+    } finally {
+      for (const subscription of subscriptions) subscription.dispose();
+      editor.destroy();
+      element.remove();
+      await lumine.workspace.discardEditorWindows();
     }
   });
 
