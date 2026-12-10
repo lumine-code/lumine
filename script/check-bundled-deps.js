@@ -19,6 +19,7 @@
 const fs = require("fs");
 const path = require("path");
 const semver = require("semver");
+const { electronVersion, devDependencies } = require("../package.json");
 const { scanBundledPackageNames, resolveBundledPackageDir } = require("../src/bundled-packages");
 
 const ROOT = path.join(__dirname, "..");
@@ -45,6 +46,12 @@ function main() {
   const names = scanBundledPackageNames(ROOT);
   const errors = [];
   let resolved = 0;
+
+  if (electronVersion !== devDependencies.electron) {
+    errors.push(
+      `electronVersion ${electronVersion} must match the pinned Electron ${devDependencies.electron}`,
+    );
+  }
 
   for (const name of names) {
     const dir = resolveBundledPackageDir(ROOT, name);
