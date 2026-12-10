@@ -2550,6 +2550,33 @@ describe("Workspace", () => {
     });
   });
 
+  describe("::resolveCommandContext()", () => {
+    it("checks pane ownership without enumerating the workspace layout", () => {
+      const active = workspace.getCenter().getActivePane();
+      const split = active.splitRight({ activate: false });
+      const splitElement = split.getElement();
+      const parent = split.getParent();
+      const unregisteredCenter = workspace.createCenter();
+      const unregistered = unregisteredCenter.getActivePane().getElement();
+      const enumerate = spyOn(workspace, "getPanes").and.callThrough();
+
+      try {
+        expect(workspace.resolveCommandContext(splitElement).pane).toBe(split);
+        expect(workspace.resolveCommandContext(unregistered).pane).toBe(active);
+        expect(enumerate).not.toHaveBeenCalled();
+
+        split.destroy();
+        expect(split.getParent()).toBe(parent);
+        enumerate.calls.reset();
+        expect(workspace.resolveCommandContext(splitElement).pane).toBe(active);
+        expect(enumerate).not.toHaveBeenCalled();
+      } finally {
+        if (!split.isDestroyed()) split.destroy();
+        unregisteredCenter.destroy();
+      }
+    });
+  });
+
   describe("::getFocusedTextEditor()", () => {
     it("resolves DOM focus without materializing other registered editors", () => {
       const unrelated = workspace.buildTextEditor();

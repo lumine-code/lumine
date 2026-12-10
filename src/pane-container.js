@@ -244,6 +244,19 @@ module.exports = class PaneContainer {
     }
   }
 
+  /** @private Check the current layout without flattening its pane tree. */
+  hasPane(pane) {
+    if (!this.alive || !(pane instanceof Pane) || pane.getContainer() !== this) return false;
+    let node = pane;
+    while (node !== this.root) {
+      const parent = node.getParent();
+      // Removed or replaced children can still point at their former parent.
+      if (!parent?.hasChild?.(node)) return false;
+      node = parent;
+    }
+    return true;
+  }
+
   /**
    * @public
    * @status extended

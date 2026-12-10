@@ -95,6 +95,11 @@ module.exports = class WorkspaceCenter {
     return [...this.containers.keys()];
   }
 
+  /** @private Check whether the document container is still registered. */
+  hasPaneContainer(container) {
+    return this.containers.has(container);
+  }
+
   /**
    * @public
    * @status public

@@ -707,7 +707,7 @@ module.exports = class Workspace extends Model {
     let pane = null;
     while (element) {
       const candidate = element.closest?.("lumine-pane")?.getModel?.();
-      if (candidate && this.getPanes().includes(candidate)) {
+      if (this.#ownsPane(candidate)) {
         pane = candidate;
         break;
       }
@@ -736,6 +736,17 @@ module.exports = class Workspace extends Model {
       documentPane,
       documentItem,
     });
+  }
+
+  #ownsPane(pane) {
+    const container = pane?.getContainer?.();
+    if (!container) return false;
+    const location = container.getLocation();
+    const registered =
+      location === "center"
+        ? this.getCenter().hasPaneContainer(container)
+        : this.paneContainers[location]?.paneContainer === container;
+    return registered && container.hasPane(pane);
   }
 
   /**

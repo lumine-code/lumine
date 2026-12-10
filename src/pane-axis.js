@@ -81,6 +81,10 @@ class PaneAxis extends Model {
     return this.children.slice();
   }
 
+  hasChild(child) {
+    return this.children.includes(child);
+  }
+
   getPanes() {
     return flatten(this.children.map((child) => child.getPanes()));
   }
