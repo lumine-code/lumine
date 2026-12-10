@@ -177,6 +177,16 @@ describe("Workspace", () => {
   });
 
   describe("serialization", () => {
+    it("only treats pane roots with saved items as holding a restorable layout", () => {
+      const state = {
+        paneContainers: { center: { main: { root: { deserializer: "Pane", items: [null] } } } },
+      };
+      expect(workspace.hasPaneItemsToRestore(state)).toBe(false);
+
+      state.paneContainers.center.main.root.items.push({ deserializer: "TextEditor" });
+      expect(workspace.hasPaneItemsToRestore(state)).toBe(true);
+    });
+
     describe("when the workspace contains text editors", () => {
       it("registers every restored pane editor exactly once", async () => {
         await workspace.open("a");

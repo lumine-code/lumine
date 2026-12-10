@@ -51,7 +51,7 @@ const DOCK_SPLIT_METHODS = new Map([
 
 function hasPaneItemsToDeserialize(root) {
   if (!root) return false;
-  if (root.deserializer === "Pane") return Boolean(root.items?.length);
+  if (root.deserializer === "Pane") return root.items?.some((item) => item != null) ?? false;
   if (root.deserializer === "PaneAxis") return root.children.some(hasPaneItemsToDeserialize);
   // A custom deserializer can create an editor even without serialized items.
   return true;
@@ -1387,7 +1387,7 @@ module.exports = class Workspace extends Model {
           const incoming = saved.container.root;
           const root = center.main.root;
           center.main.root =
-            root?.deserializer === "Pane" && !root.items.length
+            root?.deserializer === "Pane" && !hasPaneItemsToDeserialize(root)
               ? incoming
               : {
                   deserializer: "PaneAxis",

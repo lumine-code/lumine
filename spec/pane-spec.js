@@ -1804,6 +1804,27 @@ describe("Pane", () => {
       expect(restored.itemStack.map((item) => item.name)).toEqual(["C", "B"]);
     });
 
+    it("only indexes tabs whose serializers return state", () => {
+      const [first, second, third] = pane.getItems();
+      const omitted = new Item("Omitted", "omitted");
+      pane.addItem(omitted, { index: 1 });
+      pane.activateItem(second);
+      pane.itemStack = [third, first, omitted, second];
+      spyOn(first, "serialize").and.returnValue(null);
+      spyOn(omitted, "serialize").and.returnValue(undefined);
+      spyOn(second, "serialize").and.callThrough();
+
+      const state = pane.serialize();
+
+      expect(second.serialize.calls.count()).toBe(1);
+      expect(state.items.map((item) => item.name)).toEqual(["B", "C"]);
+      expect(state.activeItemIndex).toBe(0);
+      expect(state.itemStackIndices).toEqual([1, 0]);
+      const restored = Pane.deserialize(state, lumine);
+      expect(restored.getActiveItem().name).toBe("B");
+      expect(restored.itemStack.map((item) => item.name)).toEqual(["C", "B"]);
+    });
+
     it("restores the active item when it doesn't implement getURI()", () => {
       pane.items[1].getURI = null;
       pane.activateItemAtIndex(1);

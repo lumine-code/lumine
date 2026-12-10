@@ -121,25 +121,30 @@ module.exports = class Pane {
   }
 
   serialize() {
-    const itemsToBeSerialized = this.items.filter(
-      (item) => item && typeof item.serialize === "function",
-    );
-
-    const itemStackIndices = [];
-    for (const item of this.itemStack) {
-      if (typeof item.serialize === "function") {
-        itemStackIndices.push(itemsToBeSerialized.indexOf(item));
-      }
+    const activeItem = this.activeItem;
+    const itemStack = this.itemStack.slice();
+    const items = [];
+    const savedIndices = new Map();
+    for (const item of this.items.slice()) {
+      if (typeof item?.serialize !== "function") continue;
+      const state = item.serialize();
+      if (state == null) continue;
+      savedIndices.set(item, items.length);
+      items.push(state);
     }
 
-    const activeItemIndex = itemsToBeSerialized.indexOf(this.activeItem);
+    const itemStackIndices = [];
+    for (const item of itemStack) {
+      const savedIndex = savedIndices.get(item);
+      if (savedIndex !== undefined) itemStackIndices.push(savedIndex);
+    }
 
     return {
       deserializer: "Pane",
       id: this.id,
-      items: itemsToBeSerialized.map((item) => item.serialize()),
+      items,
       itemStackIndices,
-      activeItemIndex,
+      activeItemIndex: savedIndices.get(activeItem) ?? -1,
       focused: this.focused,
       flexScale: this.flexScale,
     };
