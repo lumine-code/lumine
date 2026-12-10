@@ -6,6 +6,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { getAccentColor } = require("./accent-color");
 const applicationLauncher = require("./application-launcher");
 const { normalizeExternalUrl } = require("./external-url");
+const PackageCatalogCache = require("./package-catalog-cache");
 const windowZoom = require("./window-zoom");
 
 const WINDOW_EVENT_CHANNEL = "window-event";
@@ -27,6 +28,8 @@ const APP_PATH_NAMES = [
   "logs",
   "crashDumps",
 ];
+const packageCatalogCaches = new WeakMap();
+const packageCatalogOwners = new WeakMap();
 
 function currentApplication() {
   const application = global.lumineApplication;
@@ -89,19 +92,21 @@ function appPaths() {
 }
 
 const handleWindowBootstrap = (event) => {
-  const lumineWindow = currentLumineWindow(event);
+  const application = currentApplication();
+  const lumineWindow = application.lumineWindowForSender(event.sender);
   assertWorkspaceFrame(event);
   const loadSettings = JSON.parse(JSON.stringify(lumineWindow.getLoadSettingsForRenderer()));
   // Startup transfers are consumed by one renderer generation only.
   delete lumineWindow.loadSettings.paneItemTransfer;
-  return {
+  const result = {
     loadSettings: Object.assign(loadSettings, {
       windowId: lumineWindow.id,
       windowStateId: lumineWindow.windowStateId,
       appPaths: appPaths(),
       appLocale: app.getLocale(),
-      fileWatchSession: currentApplication().createFileWatchSession(lumineWindow),
-      taskProgressGeneration: currentApplication().taskProgress.beginGeneration(lumineWindow),
+      fileWatchSession: application.createFileWatchSession(lumineWindow),
+      taskProgressGeneration: application.taskProgress.beginGeneration(lumineWindow),
+      packageCatalogCacheVersion: 1,
       packageResourceGeneration: lumineWindow.resourceProtocol?.beginGeneration({
         resourcePath: lumineWindow.resourcePath,
         safeMode: lumineWindow.safeMode,
@@ -109,6 +114,59 @@ const handleWindowBootstrap = (event) => {
     }),
     startupMarkers: lumineWindow.consumeStartupMarkers(),
   };
+  bindPackageCatalogOwner(application, event.sender, event.senderFrame);
+  return result;
+};
+
+function bindPackageCatalogOwner(application, sender, frame) {
+  let generation = packageCatalogOwners.get(sender);
+  if (!generation) {
+    generation = { frame: null };
+    const end = () => {
+      generation.frame = null;
+      packageCatalogCaches.get(application)?.endOwner(sender);
+    };
+    const navigate = (details, _url, inPlace, isMainFrame) => {
+      if ((isMainFrame ?? details?.isMainFrame) && !(inPlace ?? details?.isSameDocument)) end();
+    };
+    packageCatalogOwners.set(sender, generation);
+    sender.on("did-start-navigation", navigate);
+    sender.on("render-process-gone", end);
+    sender.once("destroyed", () => {
+      end();
+      sender.removeListener("did-start-navigation", navigate);
+      sender.removeListener("render-process-gone", end);
+      packageCatalogOwners.delete(sender);
+    });
+  }
+  generation.frame = frame;
+}
+
+const handlePackageCatalogCache = (event, request) => {
+  const application = currentApplication();
+  const { sender, senderFrame } = event;
+  const window = application.lumineWindowForSender(sender);
+  assertWorkspaceFrame(event);
+  const isLive = () =>
+    packageCatalogOwners.get(sender)?.frame === senderFrame &&
+    window.browserWindow.webContents === sender &&
+    !sender.isDestroyed?.() &&
+    !senderFrame.isDestroyed() &&
+    sender.mainFrame === senderFrame &&
+    !window.unloadRequest?.committed;
+  if (!isLive()) throw new Error("The package catalog cache renderer generation is inactive");
+
+  let cache = packageCatalogCaches.get(application);
+  if (!cache) {
+    const root = path.join(app.getPath("userData"), "Cache");
+    const filename = "package-catalog-v2.json";
+    cache = new PackageCatalogCache({
+      cachePath: path.join(root, "package-catalog", filename),
+      legacyCachePath: path.join(root, "settings-view", filename),
+    });
+    packageCatalogCaches.set(application, cache);
+  }
+  return cache.dispatch(sender, request, isLive);
 };
 
 const handlePackageResource = (event, request) => {
@@ -784,6 +842,7 @@ module.exports = function registerApplicationIpc(shellInvoker) {
   const appAction = handleAppAction.bind(null, shellInvoker);
 
   ipcMain.handle("lumine:window-bootstrap", handleWindowBootstrap);
+  ipcMain.handle("lumine:package-catalog-cache", handlePackageCatalogCache);
   ipcMain.on("lumine:package-resource", handlePackageResourceUpdate);
   ipcMain.handle("lumine:file-watch", handleFileWatch);
   ipcMain.handle("lumine:window", handleWindowAction);
@@ -799,6 +858,7 @@ module.exports = function registerApplicationIpc(shellInvoker) {
 
   return {
     handlePackageResource,
+    handlePackageCatalogCache,
     handleAppAction: appAction,
     handleSafeStorageAction,
     handleWindowAction,
