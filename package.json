@@ -105,7 +105,7 @@
     "picomatch": "^4.0.7",
     "search-panel": "github:lumine-code/search-panel#80b42ececaa47094bd5ecaa5c109fc881483b73b",
     "semver": "7.8.6",
-    "settings-view": "github:lumine-code/settings-view#80459232892c5e5a097e2b5a5fbb28ccf2beb9f9",
+    "settings-view": "github:lumine-code/settings-view#b086765890b40bfc115631f6e64d0a3a1c8f248a",
     "snippets": "github:lumine-code/snippets#ac363983224527a5980bb27eba7f0129308a90ac",
     "source-map-support": "^0.5.21",
     "status-bar": "github:lumine-code/status-bar#49caf11cee760893f237ab1ef72f14fe82d32397",
