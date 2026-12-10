@@ -853,14 +853,23 @@ class DisplayMarker {
       this.cachedScreenPositionGeneration === this.layer.screenPositionGeneration;
     let newHeadScreenPosition, newTailScreenPosition;
     if (!deferScreenChange) {
-      newHeadScreenPosition =
-        canReuseScreenPosition && newHeadBufferPosition.isEqual(this.oldHeadBufferPosition)
-          ? this.oldHeadScreenPosition
-          : this.layer.translateBufferPosition(newHeadBufferPosition);
-      newTailScreenPosition =
-        canReuseScreenPosition && newTailBufferPosition.isEqual(this.oldTailBufferPosition)
-          ? this.oldTailScreenPosition
-          : this.layer.translateBufferPosition(newTailBufferPosition);
+      const reuseHead =
+        canReuseScreenPosition && newHeadBufferPosition.isEqual(this.oldHeadBufferPosition);
+      newHeadScreenPosition = reuseHead
+        ? this.oldHeadScreenPosition
+        : this.layer.translateBufferPosition(newHeadBufferPosition);
+      if (canReuseScreenPosition && newTailBufferPosition.isEqual(this.oldTailBufferPosition)) {
+        newTailScreenPosition = this.oldTailScreenPosition;
+      } else if (!reuseHead && newTailBufferPosition.isEqual(newHeadBufferPosition)) {
+        // Both endpoints need the same projection. Keep the two event
+        // positions distinct and preserve the identity projection when used.
+        newTailScreenPosition =
+          newHeadScreenPosition === newHeadBufferPosition
+            ? newTailBufferPosition
+            : newHeadScreenPosition.copy();
+      } else {
+        newTailScreenPosition = this.layer.translateBufferPosition(newTailBufferPosition);
+      }
     }
     const isValid = this.isValid();
     const hasTail = this.hasTail();

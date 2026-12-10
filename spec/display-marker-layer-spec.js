@@ -382,6 +382,69 @@ describe("DisplayMarkerLayer", function () {
     ]);
   });
 
+  it("translates collapsed endpoints once in each observed display layer", function () {
+    const buffer = new TextBuffer({ text: "abcdefghijkl\r\nmore\r\nend" });
+    const markerLayer = buffer.addMarkerLayer();
+    const marker = markerLayer.markPosition([0, 2]);
+    const wrapped = buffer.addDisplayLayer({ softWrapColumn: 5 });
+    const plain = buffer.addDisplayLayer();
+    const watched = [wrapped, plain].map((layer) => {
+      const displayMarker = layer.getMarkerLayer(markerLayer.id).getMarker(marker.id);
+      const changed = jasmine.createSpy("marker changed");
+      displayMarker.onDidChange(changed);
+      const translate = spyOn(layer, "translateBufferPosition").and.callThrough();
+      return { changed, translate };
+    });
+
+    marker.setHeadPosition([0, 7]);
+    for (const [{ changed, translate }, expected] of [
+      [watched[0], [1, 2]],
+      [watched[1], [0, 7]],
+    ]) {
+      expect(translate).toHaveBeenCalledTimes(1);
+      expect(changed).toHaveBeenCalledTimes(1);
+      const event = changed.calls.mostRecent().args[0];
+      expect(event.newHeadScreenPosition).toEqual(expected);
+      expect(event.newTailScreenPosition).toEqual(expected);
+      expect(event.newHeadScreenPosition).not.toBe(event.newTailScreenPosition);
+      expect(event.newHeadBufferPosition).toEqual([0, 7]);
+      expect(event.newTailBufferPosition).toEqual([0, 7]);
+    }
+    const plainEvent = watched[1].changed.calls.mostRecent().args[0];
+    expect(plainEvent.newTailScreenPosition).toBe(plainEvent.newTailBufferPosition);
+
+    buffer.transact(() => buffer.insert([0, 0], "x"));
+    expect(watched[0].changed.calls.mostRecent().args[0].newTailScreenPosition).toEqual([1, 3]);
+    expect(watched[1].changed.calls.mostRecent().args[0].newTailScreenPosition).toEqual([0, 8]);
+    buffer.destroy();
+  });
+
+  it("translates both endpoints when a reversed range moves to two distinct positions", function () {
+    const buffer = new TextBuffer({ text: "abcdefghijkl" });
+    const displayLayer = buffer.addDisplayLayer({ softWrapColumn: 5 });
+    const marker = displayLayer.addMarkerLayer().markBufferRange(
+      [
+        [0, 1],
+        [0, 6],
+      ],
+      { reversed: true },
+    );
+    const changed = jasmine.createSpy("range changed");
+    marker.onDidChange(changed);
+    const translate = spyOn(displayLayer, "translateBufferPosition").and.callThrough();
+
+    marker.setBufferRange([
+      [0, 2],
+      [0, 7],
+    ]);
+
+    expect(translate).toHaveBeenCalledTimes(2);
+    const event = changed.calls.mostRecent().args[0];
+    expect(event.newHeadScreenPosition).toEqual([0, 2]);
+    expect(event.newTailScreenPosition).toEqual([1, 2]);
+    buffer.destroy();
+  });
+
   it("keeps every display marker current after a reentrant buffer-marker change", function () {
     const buffer = new TextBuffer({ text: "abcdef" });
     const bufferMarkerLayer = buffer.addMarkerLayer();
