@@ -746,12 +746,17 @@ module.exports = class Workspace extends Model {
    * @param {Pane} pane - The pane active when the action was invoked.
    * @param {Object} [options]
    * @param {Function} [options.acceptsItem] - Also allow selection of an item expected from this action.
-   * @returns {Object} An activation capture with `isCurrent()` and `dispose()` methods. Dispose after the action.
+   * @returns {Object} An activation capture with a `signal`, `isCurrent()` and `dispose()`. Dispose after the action.
    * @category Command Context
    */
   capturePaneActivation(pane, { acceptsItem } = {}) {
     const subscriptions = new CompositeDisposable();
-    const dispose = () => subscriptions.dispose();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const dispose = () => {
+      subscriptions.dispose();
+      controller.abort();
+    };
     const container = pane?.getContainer();
     const window = container?.getWindow();
     if (
@@ -761,13 +766,14 @@ module.exports = class Workspace extends Model {
       container.getActivePane() !== pane
     ) {
       dispose();
-      return { isCurrent: () => false, dispose };
+      return { signal, isCurrent: () => false, dispose };
     }
 
     const activeItem = pane.getActiveItem();
     const focusedWindow = this.getFocusedWindow();
     const document = window.getDocument();
-    const focusedElement = document?.activeElement;
+    const focusDocument = focusedWindow?.getDocument() ?? document;
+    const focusedElement = focusDocument?.activeElement;
     const matchesItem = (item) => item === activeItem || acceptsItem?.(item) === true;
     subscriptions.add(
       pane.onWillDestroy(dispose),
@@ -780,17 +786,27 @@ module.exports = class Workspace extends Model {
         if (!matchesItem(item)) dispose();
       }),
     );
+    if (focusedWindow) subscriptions.add(focusedWindow.onDidBlur(dispose));
+    if (focusDocument) {
+      const onFocusIn = () => {
+        if (focusDocument.activeElement !== focusedElement) dispose();
+      };
+      focusDocument.addEventListener("focusin", onFocusIn, true);
+      subscriptions.add(
+        new Disposable(() => focusDocument.removeEventListener("focusin", onFocusIn, true)),
+      );
+    }
 
     const isCurrent = () =>
-      !subscriptions.disposed &&
+      !signal.aborted &&
       pane.getContainer() === container &&
       container.getWindow() === window &&
       container.getActivePane() === pane &&
       matchesItem(pane.getActiveItem()) &&
       this.getFocusedWindow() === focusedWindow &&
       window.getDocument() === document &&
-      document?.activeElement === focusedElement;
-    return { isCurrent, dispose };
+      focusDocument?.activeElement === focusedElement;
+    return { signal, isCurrent, dispose };
   }
 
   /**
@@ -2606,6 +2622,7 @@ module.exports = class Workspace extends Model {
    * @param {String} [options.destination='current'] - The requested destination; a detached opening uses 'detached-window' and supplies its pane.
    * @param {String} [options.uriFragment] - The fragment of a local file URL, forwarded to the selected path opener after its path is normalized.
    * @param {AbortSignal} [options.signal] - Cancels an unfinished opening and disposes an unpresented opener-owned result.
+   * @param {Object} [options.activation] - A caller-owned {@link Workspace#capturePaneActivation} capture. Losing it before presentation cancels the open without changing the selection or pending tab.
    * @param {Number} [options.initialLine=0] - A `Number` indicating which row to move the cursor to initially. Defaults to `0`.
    * @param {Number} [options.initialColumn=0] - A `Number` indicating which column to move the cursor to initially. Defaults to `0`.
    * @param {String} [options.split] - Either 'left', 'right', 'up' or 'down'. If 'left', the item will be opened in leftmost pane of the current active pane's row. If 'right', the item will be opened in the rightmost pane of the current active pane's row. If only one pane exists in the row, a new pane will be created. If 'up', the item will be opened in topmost pane of the current active pane's column. If 'down', the item will be opened in the bottommost pane of the current active pane's column. If only one pane exists in the column, a new pane will be created.
@@ -2632,7 +2649,10 @@ module.exports = class Workspace extends Model {
         throw new TypeError("Window-local opening requires a pane in this workspace.");
       }
     }
-    const openRequest = this.#itemOpenRequests.begin({ pane: options.pane });
+    const openRequest = this.#itemOpenRequests.begin({
+      pane: options.pane,
+      activation: options.activation,
+    });
     const signal = options.signal;
     const abortOpening = () => openRequest.controller.abort();
     const isInOpeningWindow = (pane) =>
@@ -3005,6 +3025,8 @@ module.exports = class Workspace extends Model {
           abortOpening();
         return this.#itemOpenRequests.isCurrent(openRequest);
       };
+      const allowPresentation = () =>
+        !options.activation || this.#itemOpenRequests.allowPresentation(openRequest);
       if (!isDestinationCurrent()) {
         discardUnpresentedItem();
         return;
@@ -3031,6 +3053,7 @@ module.exports = class Workspace extends Model {
       // the item into Pane's constructor means the pane enters the DOM already
       // populated; the empty-pane logo can never occupy an intermediate frame.
       if (pendingSplit) {
+        if (!allowPresentation()) return;
         const method = `split${pendingSplit.direction[0].toUpperCase()}${pendingSplit.direction.slice(1)}`;
         pane = pendingSplit.pane[method]({
           items: [item],
@@ -3049,23 +3072,28 @@ module.exports = class Workspace extends Model {
       }
 
       if (!options.pending && !preservePending && pane.getPendingItem() === item) {
+        if (!allowPresentation()) return;
         pane.clearPendingItem();
       }
       if (!isDestinationCurrent()) return;
 
       this.itemOpened(item);
       if (!isDestinationCurrent()) return;
+      if (!allowPresentation()) return;
 
+      const activateWithItem =
+        options.activation && options.activateItem !== false && options.activatePane !== false;
       const paneOptions = {
         pending: options.pending,
         transferred: options.transferred,
         ...(preservePending && { preservePending }),
+        ...(activateWithItem && { activatePane: true }),
       };
       if (options.activateItem === false) pane.addItem(item, paneOptions);
       else pane.activateItem(item, paneOptions);
       if (!isDestinationCurrent()) return;
 
-      if (options.activatePane !== false) {
+      if (options.activatePane !== false && !activateWithItem) {
         pane.activate();
       }
       if (!isDestinationCurrent()) return;

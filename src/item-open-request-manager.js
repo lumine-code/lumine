@@ -61,7 +61,7 @@ module.exports = class ItemOpenRequestManager {
     this.#isAvailable = isAvailable;
   }
 
-  begin({ uri, pane } = {}) {
+  begin({ uri, pane, activation } = {}) {
     const request = {
       uri,
       pane,
@@ -75,6 +75,8 @@ module.exports = class ItemOpenRequestManager {
       generation: this.#generation,
       inFlight: this.#inFlight,
       previews: this.#previews,
+      activation,
+      activationSubscription: null,
       anchorPane: pane,
       anchorSubscription: null,
       lifetimePane: null,
@@ -84,11 +86,20 @@ module.exports = class ItemOpenRequestManager {
       finished: false,
     };
     this.#states.set(request, state);
-    if (this.#destroyed || !this.#isAvailable()) {
+    if (this.isCancelled(request)) {
       request.controller.abort();
       return request;
     }
     this.#inFlight.add(request);
+    const activationSignal = activation?.signal;
+    if (activationSignal) {
+      const abort = () => request.controller.abort();
+      if (activationSignal.aborted) abort();
+      else {
+        activationSignal.addEventListener("abort", abort, { once: true });
+        state.activationSubscription = () => activationSignal.removeEventListener("abort", abort);
+      }
+    }
     if (pane) {
       if (!paneIsAlive(pane)) {
         request.controller.abort();
@@ -118,8 +129,24 @@ module.exports = class ItemOpenRequestManager {
       this.#destroyed ||
       !this.#isAvailable() ||
       state.generation !== this.#generation ||
-      request.controller.signal.aborted
+      request.controller.signal.aborted ||
+      state.activation?.isCurrent() === false
     );
+  }
+
+  // From here, selecting the accepted item may itself retire the source
+  // activation. Keep all other lifetime and cancellation checks in place.
+  allowPresentation(request) {
+    if (!this.isCurrent(request)) return false;
+    this.#releaseActivation(this.#states.get(request));
+    return true;
+  }
+
+  #releaseActivation(state) {
+    state.activation = null;
+    const unsubscribe = state.activationSubscription;
+    state.activationSubscription = null;
+    unsubscribe?.();
   }
 
   prepare(request, pane, track) {
@@ -264,6 +291,7 @@ module.exports = class ItemOpenRequestManager {
     state.lifetimePane = null;
     const failures = [];
     for (const dispose of [
+      () => this.#releaseActivation(state),
       () => this.stopTracking(request),
       () => anchorSubscription?.dispose(),
       () => lifetimeSubscription?.dispose(),
