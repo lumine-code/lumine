@@ -3,6 +3,8 @@ const Client = require("./syntax-worker-client");
 const SyntaxWorkerConnection = require("./syntax-worker-connection");
 const { canInlineIndentation, canPrepareInputIndentation } = require("./syntax-worker-protocol");
 const insertedSource = (change) => change.newTextSource ?? change.inserted ?? change.newText;
+const MAX_EDIT_PACKET_CHANGES = 128;
+const MAX_EDIT_PACKET_TEXT_UNITS = 64 * 1024;
 
 // Readiness belongs to the shared service/document. Cancel only this waiter,
 // and observe late failures even after its caller has stopped waiting.
@@ -312,13 +314,14 @@ class SyntaxWorkerService {
     const changes = batch.changes,
       options = { signal: session.controller.signal };
     options.signal.throwIfAborted();
+    const changeCountFits = changes.length <= MAX_EDIT_PACKET_CHANGES;
     let size = 0;
-    if (changes.length < 128)
+    if (changeCountFits)
       for (const change of changes) {
         size += insertedSource(change).length;
-        if (size > 64 * 1024) break;
+        if (size > MAX_EDIT_PACKET_TEXT_UNITS) break;
       }
-    if (changes.length < 128 && size <= 64 * 1024)
+    if (changeCountFits && size <= MAX_EDIT_PACKET_TEXT_UNITS)
       return client.request(
         "edit",
         {
@@ -361,7 +364,7 @@ class SyntaxWorkerService {
         options.signal.throwIfAborted();
         const source = insertedSource(change);
         const length = source.length;
-        if (length > 64 * 1024) {
+        if (length > MAX_EDIT_PACKET_TEXT_UNITS) {
           await flush();
           await client.request(
             "edit-text-begin",
@@ -376,18 +379,25 @@ class SyntaxWorkerService {
           options.signal.throwIfAborted();
           const chunks = typeof source === "string" ? [source] : source.chunks();
           for (const chunk of chunks)
-            for (let offset = 0; offset < chunk.length; offset += 64 * 1024) {
+            for (let offset = 0; offset < chunk.length; offset += MAX_EDIT_PACKET_TEXT_UNITS) {
               options.signal.throwIfAborted();
               await client.request(
                 "edit-text-chunk",
-                { session: session.id, text: chunk.slice(offset, offset + 64 * 1024) },
+                {
+                  session: session.id,
+                  text: chunk.slice(offset, offset + MAX_EDIT_PACKET_TEXT_UNITS),
+                },
                 options,
               );
               options.signal.throwIfAborted();
             }
           await client.request("edit-text-end", { session: session.id }, options);
         } else {
-          if (packet.length >= 128 || units + length > 64 * 1024) await flush();
+          if (
+            packet.length >= MAX_EDIT_PACKET_CHANGES ||
+            units + length > MAX_EDIT_PACKET_TEXT_UNITS
+          )
+            await flush();
           packet.push({
             startIndex: change.startIndex,
             oldEndIndex: change.oldEndIndex,

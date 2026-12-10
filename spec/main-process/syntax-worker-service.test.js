@@ -354,6 +354,7 @@ async function mirrorSourceEdits(initial, edit) {
   const session = { id: 1, controller: new AbortController() };
   const client = {
     request(operation, data, options) {
+      assert.equal(options.signal, session.controller.signal);
       requests.push({ operation, data });
       if (operation === "edit-text-chunk") assert.ok(data.text.length <= 65536);
       if (operation === "edit" || operation === "edit-chunk") {
@@ -404,26 +405,70 @@ test("small real source-backed applied edits send bounded text without touching 
   assert.equal(requests[0].data.changes.length, 2);
 });
 
-test("multipart batches of source-backed independent edits replay exactly", async () => {
-  const requests = await mirrorSourceEdits("row;\n".repeat(260), (buffer) => {
+function mirrorIndependentEdits(count, textForRow) {
+  return mirrorSourceEdits("row;\n".repeat(count), (buffer) =>
     buffer.setTextInIndependentRanges(
-      Array.from({ length: 260 }, (_, row) => ({
+      Array.from({ length: count }, (_, row) => ({
         range: [
           [row, 0],
           [row, 0],
         ],
-        text: new PieceTree("🦉_"),
+        text: new PieceTree(textForRow(row)),
       })),
-    );
-  });
-  assert.equal(requests[0].operation, "edit-begin");
-  assert.deepEqual(
-    requests
-      .filter(({ operation }) => operation === "edit-chunk")
-      .map(({ data }) => data.changes.length),
-    [128, 128, 4],
+    ),
   );
-  assert.equal(requests.at(-1).operation, "edit-commit");
+}
+
+test("128 source-backed edits at the UTF-16 packet limit use one compact edit", async () => {
+  const text = "🦉".repeat(256);
+  const requests = await mirrorIndependentEdits(128, () => text);
+  assert.deepEqual(
+    requests.map(({ operation }) => operation),
+    ["edit"],
+  );
+  assert.equal(requests[0].data.changes.length, 128);
+  assert.equal(
+    requests[0].data.changes.reduce((units, change) => units + change.text.length, 0),
+    65536,
+  );
+});
+
+test("128 edits with one UTF-16 unit over budget still stream", async () => {
+  const text = "🦉".repeat(256);
+  const requests = await mirrorIndependentEdits(128, (row) => (row === 127 ? text + "x" : text));
+  assert.deepEqual(
+    requests.map(({ operation }) => operation),
+    ["edit-begin", "edit-chunk", "edit-chunk", "edit-commit"],
+  );
+});
+
+for (const [count, packetSizes] of [
+  [129, [128, 1]],
+  [260, [128, 128, 4]],
+]) {
+  test(`multipart batches of ${count} source-backed independent edits replay exactly`, async () => {
+    const requests = await mirrorIndependentEdits(count, () => "🦉_");
+    assert.equal(requests[0].operation, "edit-begin");
+    assert.deepEqual(
+      requests
+        .filter(({ operation }) => operation === "edit-chunk")
+        .map(({ data }) => data.changes.length),
+      packetSizes,
+    );
+    assert.equal(requests.at(-1).operation, "edit-commit");
+  });
+}
+
+test("a cancelled batch at the compact change limit sends no worker request", async () => {
+  const session = { id: 1, controller: new AbortController() };
+  const client = { request: () => assert.fail("cancelled edit reached the worker") };
+  session.controller.abort();
+  await assert.rejects(
+    Service.prototype.sendEdits.call(Object.create(Service.prototype), client, session, {
+      changes: Array.from({ length: 128 }, () => ({})),
+    }),
+    { name: "AbortError" },
+  );
 });
 
 test("combined source-backed text exceeding one packet splits otherwise small changes", async () => {
