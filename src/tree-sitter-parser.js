@@ -7,6 +7,10 @@ const ownTree = require("./tree-sitter-tree");
 
 const metadata = new WeakMap();
 const BULK_EDIT_LIMIT = 128;
+const LOCAL_INJECTION_EDIT_LIMIT = 512;
+const LOCAL_INJECTION_EDIT_UNITS = 4096;
+const LOCAL_INJECTION_EDIT_SPAN = 16 * 1024;
+const LOCAL_INJECTION_MIN_UNITS = 64 * 1024;
 const ASYNC_SLICE_MS = 4;
 const PARSE_INPUT_UNITS = 4096;
 const NODE_TEXT_UNITS = 32768;
@@ -89,6 +93,96 @@ function rangeCoverage(ranges, text) {
   return result;
 }
 
+function hasSingleExplicitRange(ranges) {
+  const range = ranges?.length === 1 ? ranges[0] : null;
+  // The binding preserves earlier ranges if it rejects a new range. It
+  // converts these UTF-16 indices to unsigned 32-bit byte offsets.
+  return Boolean(
+    range &&
+    Number.isSafeInteger(range.startIndex) &&
+    Number.isSafeInteger(range.endIndex) &&
+    range.startIndex >= 0 &&
+    range.endIndex >= range.startIndex &&
+    range.endIndex <= 0x7fffffff,
+  );
+}
+
+function prepareLocalInjectionTree(previous, text, edits, includedRanges, deadline, signal) {
+  const canContinue = () => {
+    signal?.throwIfAborted();
+    return performance.now() < deadline;
+  };
+  if (!canContinue() || previous.rootNode.hasError) return null;
+  const before = previous.getIncludedRanges();
+  const [range] = includedRanges;
+  if (
+    before.length !== 1 ||
+    before[0].endIndex > sourceOf(previous).length ||
+    before[0].endIndex - before[0].startIndex < LOCAL_INJECTION_MIN_UNITS ||
+    range.startIndex !== before[0].startIndex ||
+    range.endIndex > text.length
+  )
+    return null;
+
+  let end = before[0].endIndex;
+  let first = Infinity;
+  let last = -Infinity;
+  let changed = 0;
+  for (const edit of edits) {
+    if (!canContinue()) return null;
+    const { startIndex, oldEndIndex, newEndIndex, startPosition, oldEndPosition, newEndPosition } =
+      edit;
+    if (
+      !startPosition ||
+      !oldEndPosition ||
+      !newEndPosition ||
+      !Number.isSafeInteger(startIndex) ||
+      !Number.isSafeInteger(oldEndIndex) ||
+      !Number.isSafeInteger(newEndIndex) ||
+      startIndex <= range.startIndex ||
+      oldEndIndex >= end ||
+      oldEndIndex < startIndex ||
+      newEndIndex < startIndex
+    )
+      return null;
+    end += newEndIndex - oldEndIndex;
+    first = Math.min(first, startIndex);
+    last = Math.max(last, oldEndIndex, newEndIndex);
+    changed += oldEndIndex - startIndex + newEndIndex - startIndex;
+    if (changed > LOCAL_INJECTION_EDIT_UNITS || last - first > LOCAL_INJECTION_EDIT_SPAN)
+      return null;
+  }
+  if (end !== range.endIndex || !canContinue()) return null;
+
+  // Verify that native edit replay preserved the one explicit ownership range.
+  const tree = previous.copy();
+  let matches = false;
+  try {
+    for (const edit of edits) {
+      if (!canContinue()) return null;
+      tree.edit(edit);
+    }
+    if (!canContinue()) return null;
+    tree.textCallback = nodeTextInput(text);
+    const shifted = tree.getIncludedRanges();
+    matches =
+      canContinue() &&
+      shifted.length === 1 &&
+      shifted[0].startIndex === range.startIndex &&
+      shifted[0].endIndex === range.endIndex &&
+      shifted[0].startPosition.row === range.startPosition.row &&
+      shifted[0].startPosition.column === range.startPosition.column &&
+      shifted[0].endPosition.row === range.endPosition.row &&
+      shifted[0].endPosition.column === range.endPosition.column;
+    return matches ? tree : null;
+  } catch (error) {
+    runtime.observe(error);
+    throw error;
+  } finally {
+    if (!matches && !runtime.failure) tree.delete();
+  }
+}
+
 function applyEdits(tree, previous, text, edits) {
   let source = sourceOf(previous);
   const replay = edits.some((edit) => !edit.startPosition);
@@ -132,12 +226,13 @@ function publish(
   text,
   revision,
   incremental,
+  singleExplicitRange,
   changedRanges = [],
   changedRangesBaseRevision = null,
 ) {
   tree = ownTree(tree);
   tree.textCallback = nodeTextInput(text);
-  metadata.set(tree, { text, revision });
+  metadata.set(tree, { text, revision, singleExplicitRange });
   Object.defineProperties(tree, {
     // Legacy consumers explicitly requesting the complete input still receive
     // a string. Parsing, node text and incremental preparation use the source
@@ -180,7 +275,13 @@ class TreeSitterParser {
   // Speculative documents own a new tree handle and revision while sharing the
   // immutable text backing. Parsing still copies this handle before editing it.
   static copySnapshot(tree, revision) {
-    return publish(tree.copy(), sourceOf(tree), revision, false);
+    return publish(
+      tree.copy(),
+      sourceOf(tree),
+      revision,
+      false,
+      metadata.get(tree)?.singleExplicitRange,
+    );
   }
 
   static get bulkEditLimit() {
@@ -261,7 +362,7 @@ class TreeSitterParser {
       tree.delete();
       return null;
     }
-    return publish(tree, text, revision, true, [], previous.revision);
+    return publish(tree, text, revision, true, shifted.length === 1, [], previous.revision);
   }
 
   begin(text, options) {
@@ -271,7 +372,14 @@ class TreeSitterParser {
   beginCurrent(text, options) {
     runtime.assertHealthy();
     if (this.closed) throw new Error("Parser is closed");
-    const { previous = null, edits = [], revision = 0, includedRanges, comparison } = options;
+    const {
+      previous = null,
+      edits = [],
+      revision = 0,
+      includedRanges,
+      comparison,
+      allowLocalInjectionReuse = false,
+    } = options;
     if (this.pending) {
       const job = this.pending;
       if (
@@ -280,7 +388,8 @@ class TreeSitterParser {
         (job.edits === edits || (!job.edits.length && !edits.length)) &&
         job.revision === revision &&
         job.includedRanges === includedRanges &&
-        job.comparison === comparison
+        job.comparison === comparison &&
+        job.allowLocalInjectionReuse === allowLocalInjectionReuse
       )
         return job;
       this.resetPending();
@@ -291,10 +400,8 @@ class TreeSitterParser {
     ) {
       throw new TypeError("Comparison requires a published tree of the parser's language");
     }
-    const incremental =
-      previous?.language === this.language &&
-      metadata.has(previous) &&
-      !isBulkChange(previous, edits);
+    const reusable = previous?.language === this.language && metadata.has(previous);
+    const incremental = reusable && !isBulkChange(previous, edits);
     const oldTree = incremental ? TreeSitterParser.prepareTree(previous, text, { edits }) : null;
     return (this.pending = {
       text,
@@ -304,6 +411,15 @@ class TreeSitterParser {
       revision,
       includedRanges,
       comparison,
+      allowLocalInjectionReuse,
+      prepareLocalInjection:
+        reusable &&
+        !incremental &&
+        allowLocalInjectionReuse &&
+        edits.length >= BULK_EDIT_LIMIT &&
+        edits.length <= LOCAL_INJECTION_EDIT_LIMIT &&
+        includedRanges?.length === 1 &&
+        metadata.get(previous)?.singleExplicitRange === true,
       oldTree,
       incremental,
       runtimeContext: options.runtimeContext,
@@ -316,6 +432,24 @@ class TreeSitterParser {
 
   stepCurrent(job, deadline, signal) {
     signal?.throwIfAborted();
+    if (job.prepareLocalInjection) {
+      if (performance.now() >= deadline) return null;
+      // Attempt the optional seed only once, within the admitted slice. A
+      // synchronous full parse can still fall back immediately if it expires.
+      job.prepareLocalInjection = false;
+      const seedDeadline =
+        deadline === Infinity ? scheduler.deadline(ASYNC_SLICE_MS * 1000) : deadline;
+      job.oldTree = prepareLocalInjectionTree(
+        job.previous,
+        job.text,
+        job.edits,
+        job.includedRanges,
+        seedDeadline,
+        signal,
+      );
+      signal?.throwIfAborted();
+      if (performance.now() >= deadline) return null;
+    }
     let tree = job.parsedTree;
     if (!tree) {
       // Resumption keeps the same input callback, but it owns the source only
@@ -334,12 +468,16 @@ class TreeSitterParser {
       this.executing = true;
       try {
         if (this.logger) this.parser.setLogger(callbacks.log);
+        const singleExplicitRange = hasSingleExplicitRange(job.includedRanges);
         tree = this.parser.parse(callbacks.input, job.oldTree, {
           includedRanges: job.includedRanges,
           progressCallback: callbacks.progress,
         });
         runtime.endParseSlice(slice, { throwOnLimit: !this.closed && !signal?.aborted });
-        if (tree) tree.textCallback = nodeTextInput(job.text);
+        if (tree) {
+          job.singleExplicitRange = singleExplicitRange;
+          tree.textCallback = nodeTextInput(job.text);
+        }
       } catch (error) {
         runtime.endParseSlice(slice, { throwOnLimit: false });
         runtime.observe(error);
@@ -419,7 +557,9 @@ class TreeSitterParser {
       // Prepare a separate presentation base only after parsing completes.
       // Cancelled jobs never copy it, and resumption retains the same choice.
       let baseRevision = null;
-      if (job.oldTree && job.comparison !== null) {
+      // Local bulk reuse reduces parsing work. The mode still applies its
+      // full bulk invalidation without a changed-range comparison.
+      if (job.incremental && job.comparison !== null) {
         comparisonTree =
           job.comparison === undefined
             ? job.oldTree
@@ -427,7 +567,15 @@ class TreeSitterParser {
         baseRevision = (job.comparison?.previous ?? job.previous).revision;
       }
       const changed = comparisonTree ? comparisonTree.getChangedRanges(tree) : [];
-      return publish(tree, job.text, job.revision, job.incremental, changed, baseRevision);
+      return publish(
+        tree,
+        job.text,
+        job.revision,
+        job.incremental,
+        job.singleExplicitRange,
+        changed,
+        baseRevision,
+      );
     } catch (error) {
       runtime.observe(error);
       if (!runtime.failure) tree.delete();

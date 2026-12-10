@@ -7,6 +7,7 @@ const DocumentParser = require("../../src/tree-sitter-parser");
 const PieceTree = require("../../src/piece-tree");
 const { DocumentCore } = require("../../src/document-core");
 const TreeSitterDocument = require("../../src/tree-sitter-document");
+const scheduler = require("../../src/tree-sitter-scheduler");
 let language;
 before(async () => {
   await Parser.init();
@@ -504,6 +505,340 @@ test("disjoint journals retain the bulk fallback instead of widening one edit ac
     parser.close();
   }
 });
+
+function localInjectionDocument({ error = false } = {}) {
+  const prefix = "parent text\r\n";
+  const suffix = "more parent text\r\n";
+  const bodyPrefix = error ? "const ???;\r\n" : "";
+  const line = "let café = '😀'; // 😀\r\n";
+  const source = prefix + bodyPrefix + line.repeat(3000) + suffix;
+  const document = new DocumentCore(source);
+  const reader = new TreeSitterDocument(document);
+  const range = (text, startIndex = prefix.length, endIndex = text.length - suffix.length) => ({
+    startIndex,
+    endIndex,
+    startPosition: text.positionAt(startIndex),
+    endPosition: text.positionAt(endIndex),
+  });
+  const replace = ({ count = 128, stride = 1, inserted = "🦉x", touchStart = false } = {}) => {
+    let delta = 0;
+    document.transact((draft) => {
+      for (let edit = 0; edit < count; edit++) {
+        const index =
+          prefix.length +
+          bodyPrefix.length +
+          line.lastIndexOf("😀") +
+          edit * stride * line.length +
+          delta;
+        draft.replace(index, index + 2, inserted);
+        delta += inserted.length - 2;
+      }
+      if (touchStart) draft.replace(prefix.length, prefix.length, " ");
+    });
+  };
+  return { source, reader, range, replace, rowUnits: line.length };
+}
+
+function observeLocalInjectionReplay(t, onFirstEdit) {
+  const { Tree } = require("web-tree-sitter");
+  const parser = new DocumentParser(language);
+  const fresh = new DocumentParser(language);
+  const { source, reader, range, replace } = localInjectionDocument();
+  t.after(() => {
+    reader.close();
+    parser.close();
+    fresh.close();
+  });
+  const { text } = reader.capture();
+  const previous = parser.parseSync(text, { includedRanges: [range(text)] });
+  replace({ count: 512 });
+  const snapshot = reader.capture(previous);
+  assert.equal(snapshot.edits.length, 512);
+  const includedRanges = [range(snapshot.text)];
+  const expected = fresh.parseSync(snapshot.text, { includedRanges });
+  const options = { ...snapshot, includedRanges, allowLocalInjectionReuse: true };
+  const edited = [];
+  const deleted = [];
+  const seeds = [];
+  const edit = Tree.prototype.edit;
+  const dispose = Tree.prototype.delete;
+  t.mock.method(Tree.prototype, "edit", function (change) {
+    edit.call(this, change);
+    edited.push(this);
+    if (edited.length === 1) onFirstEdit();
+  });
+  t.mock.method(Tree.prototype, "delete", function () {
+    deleted.push(this);
+    return dispose.call(this);
+  });
+  const parse = parser.parser.parse.bind(parser.parser);
+  t.mock.method(parser.parser, "parse", (input, oldTree, config) => {
+    seeds.push(oldTree);
+    return parse(input, oldTree, config);
+  });
+  return { parser, previous, source, options, expected, edited, deleted, seeds };
+}
+
+function assertPartialReplayDiscarded({ edited, deleted, seeds, previous }) {
+  assert.equal(edited.length, 1, "the remaining 511 native edits must not run");
+  assert.notEqual(edited[0], previous, "only the private copy may be edited");
+  assert.deepEqual(deleted, edited, "the partially edited copy must be deleted exactly once");
+  assert.deepEqual(seeds, [], "native parsing must wait while the slice is exhausted");
+}
+
+function assertFreshLocalInjection(
+  { source, previous, options, expected, edited, deleted, seeds },
+  actual,
+) {
+  assert.equal(edited.length, 1);
+  assert.deepEqual(deleted, edited);
+  assert.deepEqual(seeds, [null], "the fallback must start a fresh native parse");
+  assert.equal(actual.revision, options.revision);
+  assert.equal(actual.incremental, false);
+  assert.deepEqual(actual.getIncludedRanges(), expected.getIncludedRanges());
+  assert.equal(actual.rootNode.toString(), expected.rootNode.toString());
+  assert.equal(previous.input, source);
+}
+
+test("local injection replay stops at the supplied sync deadline and resumes with a fresh parse", async (t) => {
+  let now = 0;
+  const replay = observeLocalInjectionReplay(t, () => {
+    now = 20;
+  });
+  const { parser, options } = replay;
+  t.mock.method(performance, "now", () => now);
+  assert.equal(
+    parser.tryParseSync(options.text, { ...options, deadline: 10, timeoutMicros: 1_000_000 }),
+    null,
+  );
+  assertPartialReplayDiscarded(replay);
+  assertFreshLocalInjection(replay, await parser.parse(options.text, options));
+});
+
+test("local injection replay starts on scheduler admission and respects the effective slice deadline", async (t) => {
+  let now = 0;
+  let callerDeadline = 10;
+  const replay = observeLocalInjectionReplay(t, () => {
+    now = 20;
+  });
+  const { parser, options } = replay;
+  const { signal } = new AbortController();
+  const priority = () => -100;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(scheduler, "runSlices", async (operation, request) => {
+    await Promise.resolve();
+    assert.equal(request.signal, signal);
+    assert.equal(request.priority, priority);
+    assert.equal(replay.edited.length, 0, "bulk replay must wait for scheduler admission");
+    assert.equal(operation(0).done, false);
+    assert.equal(replay.edited.length, 0, "an exhausted scheduler allowance must not edit a tree");
+    assert.equal(operation(100).done, false);
+    assertPartialReplayDiscarded(replay);
+    callerDeadline = 100;
+    const result = operation(30);
+    assert.equal(result.done, true);
+    return result.value;
+  });
+  const next = await parser.parse(options.text, {
+    ...options,
+    deadlineForSlice: () => callerDeadline,
+    signal,
+    priority,
+  });
+  assertFreshLocalInjection(replay, next);
+});
+
+test("plain synchronous parsing falls back when local injection replay exhausts the shared deadline", (t) => {
+  let now = 0;
+  const replay = observeLocalInjectionReplay(t, () => {
+    now = 20;
+  });
+  const { parser, options } = replay;
+  t.mock.method(performance, "now", () => now);
+  const allowance = t.mock.method(scheduler, "deadline", () => 10);
+  const next = parser.parseSync(options.text, options);
+  assert.equal(allowance.mock.callCount(), 1);
+  assertFreshLocalInjection(replay, next);
+});
+
+test("cancelling local injection replay deletes its private copy and never invokes the parser", (t) => {
+  const controller = new AbortController();
+  const replay = observeLocalInjectionReplay(t, () => controller.abort());
+  const { parser, options } = replay;
+  t.mock.method(performance, "now", () => 0);
+  assert.throws(
+    () =>
+      parser.tryParseSync(options.text, { ...options, deadline: 10, signal: controller.signal }),
+    { name: "AbortError" },
+  );
+  assertPartialReplayDiscarded(replay);
+  assert.equal(parser.pending, null);
+  const next = parser.parseSync(options.text, { ...options, allowLocalInjectionReuse: false });
+  assertFreshLocalInjection(replay, next);
+});
+
+for (const count of [128, 512]) {
+  test(`one stable injection reuses a local ${count}-splice journal with full invalidation`, async (t) => {
+    const parser = new DocumentParser(language);
+    const fresh = new DocumentParser(language);
+    const { source, reader, range, replace } = localInjectionDocument();
+    try {
+      const { text } = reader.capture();
+      const previous = parser.parseSync(text, { includedRanges: [range(text)] });
+      assert.equal(previous.rootNode.hasError, false);
+      replace({ count });
+      const snapshot = reader.capture(previous);
+      assert.equal(snapshot.edits.length, count);
+      const includedRanges = [range(snapshot.text)];
+      const seeds = [];
+      const parse = parser.parser.parse.bind(parser.parser);
+      let interrupted = false;
+      t.mock.method(parser.parser, "parse", (input, oldTree, options) => {
+        seeds.push(oldTree);
+        return parse(input, oldTree, {
+          ...options,
+          progressCallback() {
+            if (count === 512 && !interrupted) {
+              interrupted = true;
+              return true;
+            }
+            return false;
+          },
+        });
+      });
+      const clock = t.mock.method(performance, "now", () => 0);
+      let next;
+      try {
+        next = await parser.parse(snapshot.text, {
+          ...snapshot,
+          includedRanges,
+          allowLocalInjectionReuse: true,
+        });
+      } finally {
+        clock.mock.restore();
+      }
+      assert.ok(seeds[0], "the binding must receive a private old tree");
+      assert.ok(seeds.every((seed) => seed === seeds[0]));
+      assert.equal(interrupted, count === 512);
+      if (interrupted) assert.ok(seeds.length > 1);
+      const expected = fresh.parseSync(snapshot.text, { includedRanges });
+      assert.equal(next.revision, snapshot.revision);
+      assert.equal(next.incremental, false);
+      assert.equal(next.changedRangesBaseRevision, null);
+      assert.deepEqual(next.changedRanges, []);
+      assert.equal(next.rootNode.toString(), expected.rootNode.toString());
+      assert.deepEqual(next.rootNode.endPosition, expected.rootNode.endPosition);
+      assert.deepEqual(next.getIncludedRanges(), expected.getIncludedRanges());
+      const index = snapshot.text.offsetAt({ row: count + 1, column: 7 });
+      const positions = (tree) => {
+        const node = tree.rootNode.descendantForIndex(index);
+        return [node.startIndex, node.endIndex, node.startPosition, node.endPosition];
+      };
+      assert.deepEqual(positions(next), positions(expected));
+      assert.equal(previous.input, source);
+    } finally {
+      reader.close();
+      parser.close();
+      fresh.close();
+    }
+  });
+}
+
+test("a previous tree with many ranges falls back without reading its included ranges", (t) => {
+  const parser = new DocumentParser(language);
+  const { reader, range, replace, rowUnits } = localInjectionDocument();
+  try {
+    const { text } = reader.capture();
+    const { startIndex } = range(text);
+    const oldRanges = Array.from({ length: 256 }, (_, index) => {
+      const start = startIndex + index * 2 * rowUnits;
+      return range(text, start, start + rowUnits);
+    });
+    const previous = parser.parseSync(text, { includedRanges: oldRanges });
+    assert.equal(previous.rootNode.hasError, false);
+    assert.deepEqual(previous.getIncludedRanges(), oldRanges);
+    const readRanges = t.mock.method(previous, "getIncludedRanges", () =>
+      assert.fail("bulk reuse must reject the previous tree before reading its ranges"),
+    );
+    replace();
+    const snapshot = reader.capture(previous);
+    assert.equal(snapshot.edits.length, 128);
+    const includedRanges = [range(snapshot.text)];
+    const parse = parser.parser.parse.bind(parser.parser);
+    const native = t.mock.method(parser.parser, "parse", (input, oldTree, options) => {
+      assert.equal(oldTree, null);
+      return parse(input, oldTree, options);
+    });
+    const next = parser.tryParseSync(snapshot.text, {
+      ...snapshot,
+      includedRanges,
+      allowLocalInjectionReuse: true,
+      deadline: Number.MAX_SAFE_INTEGER,
+    });
+    assert.equal(readRanges.mock.callCount(), 0);
+    assert.equal(native.mock.callCount(), 1);
+    assert.equal(next.revision, snapshot.revision);
+    assert.deepEqual(next.getIncludedRanges(), includedRanges);
+  } finally {
+    reader.close();
+    parser.close();
+  }
+});
+
+for (const reason of [
+  "disabled",
+  "more than 512 splices",
+  "wide edit span",
+  "large inserted text",
+  "edit on the ownership boundary",
+  "moved ownership",
+  "multiple included ranges",
+  "previous syntax errors",
+]) {
+  test(`the local injection fallback still parses fresh with ${reason}`, (t) => {
+    const parser = new DocumentParser(language);
+    const { reader, range, replace, rowUnits } = localInjectionDocument({
+      error: reason === "previous syntax errors",
+    });
+    try {
+      const { text } = reader.capture();
+      const previous = parser.parseSync(text, { includedRanges: [range(text)] });
+      assert.equal(previous.rootNode.hasError, reason === "previous syntax errors");
+      replace({
+        count: reason === "more than 512 splices" ? 513 : 128,
+        stride: reason === "wide edit span" ? 12 : 1,
+        inserted: reason === "large inserted text" ? "🦉".repeat(17) : "🦉x",
+        touchStart: reason === "edit on the ownership boundary",
+      });
+      const snapshot = reader.capture(previous);
+      const owned = range(snapshot.text);
+      const includedRanges =
+        reason === "moved ownership"
+          ? [range(snapshot.text, owned.startIndex + rowUnits + 1)]
+          : reason === "multiple included ranges"
+            ? [
+                range(snapshot.text, owned.startIndex, owned.startIndex + rowUnits + 1),
+                range(snapshot.text, owned.startIndex + 2 * (rowUnits + 1)),
+              ]
+            : [owned];
+      const parse = parser.parser.parse.bind(parser.parser);
+      t.mock.method(parser.parser, "parse", (input, oldTree, options) => {
+        assert.equal(oldTree, null);
+        return parse(input, oldTree, options);
+      });
+      const next = parser.parseSync(snapshot.text, {
+        ...snapshot,
+        includedRanges,
+        allowLocalInjectionReuse: reason !== "disabled",
+      });
+      assert.equal(next.revision, snapshot.revision);
+      assert.equal(next.incremental, false);
+    } finally {
+      reader.close();
+      parser.close();
+    }
+  });
+}
 
 test("a suspended incremental parse with earlier errors restarts fresh before resuming", async () => {
   const parser = new DocumentParser(language);

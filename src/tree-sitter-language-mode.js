@@ -1968,6 +1968,7 @@ class TreeSitterLanguageMode {
       try {
         signal?.throwIfAborted();
         const options = {
+          signal,
           priority: () => this.parsePriorityForRevision(capture.revision, depth, parseLayer, epoch),
           runtimeContext: runtime.contextForBuffer(this.buffer, scopeName),
           deadlineForSlice: () => parserScheduler.deadline(4000),
@@ -1977,6 +1978,7 @@ class TreeSitterLanguageMode {
             : capture.edits,
           revision: capture.revision,
           includedRanges: includedRanges ?? undefined,
+          allowLocalInjectionReuse: depth > 0 && !this.indentationOnly,
           comparison: this.indentationOnly
             ? null
             : fromCheckpoint
@@ -1997,7 +1999,7 @@ class TreeSitterLanguageMode {
                 deadline: parserScheduler.deadline(this.syncTimeoutMicros),
               })
             : null;
-        if (!tree) tree = await parser.parse(capture.text, { ...options, signal });
+        if (!tree) tree = await parser.parse(capture.text, options);
         if (!tree) return null;
         this.backgroundSnapshots.add(tree);
         const details = {
@@ -2046,6 +2048,7 @@ class TreeSitterLanguageMode {
       edits: extraEdits.length ? Object.freeze([...capture.edits, ...extraEdits]) : capture.edits,
       revision: capture.revision,
       includedRanges: includedRanges ?? undefined,
+      allowLocalInjectionReuse: depth > 0 && !this.indentationOnly,
     };
     const finish = (tree) => {
       if (!tree) return null;
