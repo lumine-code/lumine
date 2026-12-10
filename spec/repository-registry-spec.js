@@ -3541,6 +3541,34 @@ describe("RepositoryRegistry", () => {
     expect(secondRepository.scheduledStatusSnapshotRefreshCount).toBe(1);
   });
 
+  it("reports only discovery failures for the current buffer path", async () => {
+    const root = temp.mkdirSync("buffer-discovery-errors");
+    const firstPath = path.join(root, "first.txt");
+    const nextPath = path.join(root, "next.txt");
+    const pending = new Map();
+    project.repositoryForPathFromProviders = (filePath) => {
+      const discovery = deferred();
+      pending.set(filePath, discovery);
+      return discovery.promise;
+    };
+    const logError = spyOn(console, "error");
+    const buffer = bufferFor(firstPath);
+    project.addBuffer(buffer);
+    buffer.setPath(nextPath);
+
+    pending.get(firstPath).reject(new Error("The earlier lookup failed"));
+    await flushMicrotasks();
+    expect(logError).not.toHaveBeenCalled();
+
+    const currentError = new Error("Current lookup failed");
+    pending.get(nextPath).reject(currentError);
+    await flushMicrotasks();
+    expect(logError).toHaveBeenCalledOnceWith(
+      `Unable to resolve Git repository for ${nextPath}`,
+      currentError,
+    );
+  });
+
   it("releases an old buffer repository after all path listeners run", async () => {
     const workdir = temp.mkdirSync("moved-buffer-repository");
     const repository = new FakeRepository(workdir);

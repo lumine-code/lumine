@@ -3268,14 +3268,14 @@ module.exports = class RepositoryRegistry {
         }
         return;
       }
+      const isCurrent = () =>
+        !this.destroyed &&
+        this.bufferOwners.get(buffer) === owner &&
+        generation === owner.generation &&
+        buffer.getPath?.() === bufferPath;
       this.discoverForPath(bufferPath).then(
         (discovered) => {
-          if (
-            this.destroyed ||
-            this.bufferOwners.get(buffer) !== owner ||
-            generation !== owner.generation ||
-            buffer.getPath?.() !== bufferPath
-          ) {
+          if (!isCurrent()) {
             this.abandonDiscoveredRepository(discovered, bufferPath);
             return;
           }
@@ -3299,10 +3299,9 @@ module.exports = class RepositoryRegistry {
           }
         },
         (error) => {
-          if (generation === owner.generation) {
-            owner.resolvingGeneration = null;
-            owner.refreshGeneration = null;
-          }
+          if (!isCurrent()) return;
+          owner.resolvingGeneration = null;
+          owner.refreshGeneration = null;
           console.error(`Unable to resolve Git repository for ${bufferPath}`, error);
         },
       );

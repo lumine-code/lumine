@@ -226,7 +226,12 @@ module.exports = class GitRepositoryTrust {
         return { ...discoveryResult("present", descriptor), descriptor: discovered };
       }
     } catch (error) {
-      if (!STALE_PATH_CODES.has(error.code) && error.code !== "ERR_GIT_REPOSITORY_TRUST_CHANGED") {
+      signal?.throwIfAborted();
+      if (
+        !STALE_PATH_CODES.has(error.code) &&
+        error.code !== "ERR_GIT_REPOSITORY_TRUST_CHANGED" &&
+        error.code !== "ERR_GIT_WORKING_DIRECTORY_NOT_FOUND"
+      ) {
         throw error;
       }
     }

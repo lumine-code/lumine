@@ -210,6 +210,35 @@ describe("Git repository ownership through the Git Host worker", () => {
     }
   });
 
+  it("returns no discovery when Git loses its working directory before launch", async () => {
+    const repositoryPath = initRepository("missing-checkout-during-probe");
+    const runner = { runResult: jasmine.createSpy("Git launch") };
+    const workerTrust = new GitRepositoryTrust(runner);
+    const missingDirectory = Object.assign(new Error("Git working directory no longer exists"), {
+      code: "ERR_GIT_WORKING_DIRECTORY_NOT_FOUND",
+    });
+    const missingExecutable = Object.assign(new Error("Git executable could not be started"), {
+      code: "ERR_GIT_EXECUTABLE_NOT_FOUND",
+    });
+    const aborted = Object.assign(new Error("Git operation was aborted"), {
+      name: "AbortError",
+      code: "ABORT_ERR",
+    });
+    try {
+      runner.runResult.and.rejectWith(missingDirectory);
+      expect(await workerTrust.discover(repositoryPath)).toEqual({ status: "absent" });
+      expect(runner.runResult).toHaveBeenCalledTimes(1);
+
+      runner.runResult.and.rejectWith(missingExecutable);
+      await expectAsync(workerTrust.discover(repositoryPath)).toBeRejectedWith(missingExecutable);
+
+      runner.runResult.and.rejectWith(aborted);
+      await expectAsync(workerTrust.discover(repositoryPath)).toBeRejectedWith(aborted);
+    } finally {
+      workerTrust.dispose();
+    }
+  });
+
   it(
     "rejects approval when a different repository takes over the displayed path",
     async () => {
