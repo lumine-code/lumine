@@ -3,7 +3,8 @@ const test = require("node:test"),
   assert = require("node:assert/strict"),
   fs = require("node:fs"),
   path = require("node:path"),
-  os = require("node:os");
+  os = require("node:os"),
+  { pathToFileURL } = require("node:url");
 const p = require("./install-headless-dependencies");
 const source =
   "Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: resolute resolute-updates resolute-backports resolute-security\nComponents: main restricted universe multiverse\nArchitectures: amd64v3\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n";
@@ -251,6 +252,48 @@ test("mixed runner mirrors retain official endpoints and exclude unrelated trans
   const layouts = p.prepareSources(files, mixed, workspace);
   assert.equal(fs.readFileSync(path.join(workspace, "ubuntu-mirrors.txt"), "utf8"), mirrors);
   assert.equal(layouts.length, 2);
+});
+test("APT scratch avoids runner-only temp paths and sets sandbox permissions under umask 077", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-test-")),
+    runnerTemp = path.join(root, "runner-only"),
+    workspace = path.join(root, "apt-workspace"),
+    mirror = path.join(workspace, "ubuntu-mirrors.txt");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(runnerTemp, { mode: 0o700 });
+  fs.mkdirSync(workspace, { mode: 0o700 });
+  const mkdtemp = t.mock.method(fs, "mkdtempSync", () => workspace),
+    chmod = t.mock.method(fs, "chmodSync");
+  const previousTmpdir = process.env.TMPDIR,
+    previousUmask = process.umask(0o077);
+  process.env.TMPDIR = runnerTemp;
+  let layouts;
+  try {
+    layouts = p.prepareSources(files, mirrors);
+  } finally {
+    process.umask(previousUmask);
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+  }
+
+  assert.deepEqual(
+    mkdtemp.mock.calls.map((call) => call.arguments),
+    [["/tmp/lumine-apt-"]],
+  );
+  const modes = new Map(chmod.mock.calls.map((call) => call.arguments));
+  assert.equal(modes.get(mirror), 0o644);
+  assert.equal(modes.get(workspace), 0o755);
+  assert(!modes.has(runnerTemp));
+  for (const layout of layouts) {
+    assert.equal(modes.get(path.dirname(layout.list)), 0o755);
+    assert.equal(modes.get(layout.parts), 0o755);
+    assert.equal(modes.get(layout.lists), 0o755);
+    assert(p.aptOptions(layout).includes(`Dir::State::lists=${layout.lists}`));
+  }
+  const configured = fs.readFileSync(path.join(layouts[0].parts, "ubuntu.sources"), "utf8");
+  assert(configured.includes(`URIs: mirror+${pathToFileURL(mirror).href}\n`));
+  if (process.platform !== "win32") {
+    for (const [file, mode] of modes) assert.equal(fs.statSync(file).mode & 0o777, mode);
+  }
 });
 test("private preparation changes no input source files or signing fields", () => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-test-")),

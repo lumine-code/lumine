@@ -1,7 +1,6 @@
 "use strict";
 
 const fs = require("node:fs"),
-  os = require("node:os"),
   path = require("node:path"),
   { pathToFileURL } = require("node:url"),
   { spawnSync } = require("node:child_process");
@@ -197,7 +196,9 @@ function recoverUbuntuSources(files, readRelease, architecture, runnerEnvironmen
 function prepareSources(
   files,
   mirrors,
-  workspace,
+  // The _apt user must be able to traverse every ancestor. Runner temp
+  // directories can live under a home directory it cannot enter.
+  workspace = fs.mkdtempSync("/tmp/lumine-apt-"),
   {
     readRelease = () => fs.readFileSync("/etc/os-release", "utf8"),
     architecture = process.arch,
@@ -220,8 +221,10 @@ function prepareSources(
           ],
         ];
   fs.chmodSync(workspace, 0o755);
-  if (usesRunnerMirrorList(files))
+  if (usesRunnerMirrorList(files)) {
     fs.writeFileSync(privateMirror, mirrorList(mirrors), { mode: 0o644 });
+    fs.chmodSync(privateMirror, 0o644);
+  }
   const result = [];
   for (const [name, selected] of plans) {
     const directory = path.join(workspace, name),
@@ -346,9 +349,8 @@ function main() {
     files = systemSources(),
     mirrors = usesRunnerMirrorList(files)
       ? fs.readFileSync("/etc/apt/apt-mirrors.txt", "utf8")
-      : "",
-    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-apt-"));
-  installHeadless(prepareSources(files, mirrors, workspace), { packages });
+      : "";
+  installHeadless(prepareSources(files, mirrors), { packages });
 }
 module.exports = {
   PACKAGES,
