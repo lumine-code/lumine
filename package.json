@@ -119,7 +119,7 @@
     "web-tree-sitter": "0.27.2",
     "whitespace": "github:lumine-code/whitespace#1303836ffd9ab54e25777633ac097c03a38e9022",
     "winattr": "^4.0.0",
-    "window-title": "github:lumine-code/window-title#7ad9b9315f3e4cc01fda0b85bbe5e3c96e20ac8c",
+    "window-title": "github:lumine-code/window-title#c34959da5c782e57e5b79ae05a16aa55097a167c",
     "yaml": "^2.9.1"
   },
   "private": true,
