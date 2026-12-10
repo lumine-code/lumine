@@ -168,14 +168,20 @@ app
     await shown;
     await new Promise(setImmediate);
     await restored;
-    if (stage === "initial" && process.platform === "linux") {
-      // Showing the window can precede the window manager's initial placement.
+    const expectedNormalBounds =
+      stage === "initial"
+        ? bounds.initial
+        : snapshot && !snapshot.fullScreen && !snapshot.maximized
+          ? snapshot.bounds
+          : null;
+    if (process.platform === "linux" && expectedNormalBounds) {
+      // Showing a normal X11 window can precede the window manager's placement.
       await change(
         window,
         "resize",
         () => {},
-        () => matchesBounds(window, bounds.initial),
-        "initial window placement",
+        () => matchesBounds(window, expectedNormalBounds),
+        "normal window placement",
       );
     }
     const start = {
