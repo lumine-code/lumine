@@ -2249,7 +2249,7 @@ module.exports = class TextEditor {
    *
    * @param {Object} [options]
    * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
-   * @returns {Promise<TextBuffer>} Resolves to the saved text buffer, or rejects with SaveCancelledError when save confirmation is cancelled.
+   * @returns {Promise<TextBuffer>} Resolves to the saved text buffer or rejects with SaveCancelledError when the save is cancelled or superseded.
    */
   save(options = {}) {
     const window = globalThis.lumine?.workspace?.paneForItem(this)?.getContainer()?.getWindow();
@@ -2267,7 +2267,7 @@ module.exports = class TextEditor {
    * @param {String} filePath - A `String` path.
    * @param {Object} [options]
    * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
-   * @returns {Promise<TextBuffer>} Resolves to the saved text buffer, or rejects with SaveCancelledError when save confirmation is cancelled.
+   * @returns {Promise<TextBuffer>} Resolves to the saved text buffer or rejects with SaveCancelledError when the save is cancelled or superseded.
    */
   saveAs(filePath, options = {}) {
     const window = globalThis.lumine?.workspace?.paneForItem(this)?.getContainer()?.getWindow();

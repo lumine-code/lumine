@@ -211,6 +211,10 @@ class TextBuffer {
     this.selectionsMarkerLayerIds = new Set();
     this.nextMarkerId = 1;
     this.outstandingSaveCount = 0;
+    this.saveRequestSequence = 0;
+    this.lastWrittenSaveRequest = 0;
+    this.saveWriteDone = null;
+    this.failedSaveRecovery = null;
     this.prepareSaveRecovery = null;
     this.saveConfirmation = null;
     this.saveConfirmationDecision = "ask";
@@ -3784,10 +3788,10 @@ class TextBuffer {
    * @param {Object} [options]
    * @param {EditorWindow} [options.window] - Window that owns a save-confirmation notification; defaults to the focused window.
    * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
-   * @returns {Promise<TextBuffer>} Resolves to the saved buffer, or rejects with SaveCancelledError when confirmation is cancelled.
+   * @returns {Promise<TextBuffer>} Resolves to the saved buffer. Rejects with SaveCancelledError if confirmation is cancelled, the backing file changes before writing, or a newer save supersedes this one.
    */
   save(options = {}) {
-    return this.saveTo(this.file, options);
+    return this.saveTo(options);
   }
 
   /**
@@ -3800,7 +3804,7 @@ class TextBuffer {
    * @param {Object} [options]
    * @param {EditorWindow} [options.window] - Window that owns a save-confirmation notification; defaults to the focused window.
    * @param {Boolean} [options.autoSave] - Mark the completed save as automatic in {@link #onDidSave}.
-   * @returns {Promise<TextBuffer>} Resolves to the saved buffer, or rejects with SaveCancelledError when confirmation is cancelled. A successful save to another path clears the confirmation policy.
+   * @returns {Promise<TextBuffer>} Resolves to the saved buffer. Rejects with SaveCancelledError if confirmation is cancelled or a newer save supersedes this one. A successful save to another path clears the confirmation policy.
    */
   saveAs(filePath, options = {}) {
     if (!filePath) {
@@ -3812,7 +3816,7 @@ class TextBuffer {
     } else {
       file = new File(filePath);
     }
-    return this.saveTo(file, options);
+    return this.saveTo(options, file);
   }
 
   /**
@@ -3926,8 +3930,9 @@ class TextBuffer {
   }
 
   /** @private */
-  saveTo(file, options = {}) {
+  saveTo(options, destination) {
     if (this.destroyed) return Promise.reject(new Error("Can't save destroyed buffer"));
+    const file = destination ?? this.file;
     if (!file) return Promise.reject(new Error("Can't save a buffer with no file"));
     const filePath = file.getPath();
     try {
@@ -3938,7 +3943,7 @@ class TextBuffer {
     const confirmation = this.saveConfirmation;
     const autoSave = options?.autoSave === true;
     if (!confirmation || !sameSavePath(confirmation.path, filePath)) {
-      return this.performSave(file, { autoSave });
+      return this.performSave(file, { autoSave, useCurrentFile: !destination });
     }
     const pending = this.pendingConfirmedSave;
     if (pending && sameSavePath(pending.path, filePath) && !pending.cancelled) {
@@ -3990,7 +3995,15 @@ class TextBuffer {
   }
 
   /** @private */
-  async performSave(file, { autoSave, operation }) {
+  assertSaveTargetCurrent(file, useCurrentFile, operation) {
+    if (operation) this.assertConfirmedSaveCurrent(operation);
+    if (useCurrentFile && this.file !== file) {
+      throw new SaveCancelledError("Save cancelled because the backing file changed");
+    }
+  }
+
+  /** @private */
+  async performSave(file, { autoSave, operation, useCurrentFile }) {
     if (this.destroyed) throw new Error("Can't save destroyed buffer");
     if (!file) throw new Error("Can't save a buffer with no file");
 
@@ -3998,9 +4011,13 @@ class TextBuffer {
     this.assertDecodingAllowsSave(file, filePath);
 
     if (operation) operation.started = true;
+    const saveRequest = ++this.saveRequestSequence;
     this.fileOperationGeneration++;
     this.outstandingSaveCount++;
 
+    let resolveWrite;
+    let recoveryCleanup;
+    let retainRecoveryOnFailure;
     try {
       const localFile = file instanceof File;
       if (localFile) {
@@ -4008,14 +4025,24 @@ class TextBuffer {
       }
 
       await this.emitter.emitAsync("will-save", { path: filePath });
-      if (operation) this.assertConfirmedSaveCurrent(operation);
+
+      // Hooks can await a separate save. Serialize the backup, write and state
+      // update after hooks finish, and discard any request overtaken there.
+      while (this.saveWriteDone) await this.saveWriteDone;
+      if (saveRequest < this.lastWrittenSaveRequest) {
+        throw new SaveCancelledError("Save cancelled because a newer save completed");
+      }
+      this.assertSaveTargetCurrent(file, useCurrentFile, operation);
+      const { promise, resolve } = Promise.withResolvers();
+      this.saveWriteDone = promise;
+      resolveWrite = resolve;
 
       let releaseRecovery;
       if (this.prepareSaveRecovery) {
         releaseRecovery = await this.prepareSaveRecovery(filePath);
       }
       try {
-        if (operation) this.assertConfirmedSaveCurrent(operation);
+        this.assertSaveTargetCurrent(file, useCurrentFile, operation);
         this.assertDecodingAllowsSave(file, filePath);
       } catch (error) {
         await releaseRecovery?.();
@@ -4023,6 +4050,7 @@ class TextBuffer {
       }
 
       const encoding = this.getEncoding();
+      retainRecoveryOnFailure = releaseRecovery;
       const destination = localFile ? filePath : file.createWriteStream();
       try {
         await this.buffer.save(destination, encoding);
@@ -4057,8 +4085,14 @@ class TextBuffer {
         }
       }
 
-      // Keep the recovery copy if opening or writing the destination failed.
-      void releaseRecovery?.();
+      retainRecoveryOnFailure = null;
+      recoveryCleanup = releaseRecovery?.();
+      const failedRecovery = this.failedSaveRecovery?.get(filePath);
+      if (failedRecovery) {
+        this.failedSaveRecovery.delete(filePath);
+        recoveryCleanup = Promise.all([recoveryCleanup, failedRecovery()]);
+      }
+      this.lastWrittenSaveRequest = saveRequest;
       this.lossyBackingFile = null;
       this.didHaveFileOnDisk = true;
       this.setFile(file);
@@ -4067,7 +4101,27 @@ class TextBuffer {
       this.digestWhenLastPersisted = this.buffer.baseTextDigest();
       this.loaded = true;
       this.updateFileStateFromBuffer({ resolveStickyState: true });
+    } catch (error) {
+      // Keep the pre-failure copy. The fresh lease also covers a retry after
+      // recovery has already cleared the previous lease.
+      if (retainRecoveryOnFailure) {
+        const failedRecovery = (this.failedSaveRecovery ??= new Map());
+        const releasePrevious = failedRecovery.get(filePath);
+        failedRecovery.set(filePath, retainRecoveryOnFailure);
+        recoveryCleanup = releasePrevious?.();
+      }
+      throw error;
     } finally {
+      if (resolveWrite) {
+        const finishWrite = () => {
+          this.saveWriteDone = null;
+          resolveWrite();
+        };
+        // Let this save finish while cleanup runs. The next writer needs a
+        // fresh backup of the committed bytes.
+        if (recoveryCleanup) recoveryCleanup.then(finishWrite, finishWrite);
+        else finishWrite();
+      }
       this.outstandingSaveCount--;
       if (this.destroyed && this.outstandingSaveCount === 0) this.resetDestroyedText();
       if (this.pendingFileReconcile) queueMicrotask(() => void this.reconcileWatchedFile?.());
