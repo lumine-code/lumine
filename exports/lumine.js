@@ -14,6 +14,7 @@ const { Icon } = require("../src/icon-descriptor");
 const { isSaveCancellationError } = require("../src/save-errors");
 const { updateRecentItemIds } = require("../src/select-list-recents");
 const { terminateWindowsProcessTree } = require("../src/process-tree");
+const ServiceSelection = require("../src/service-selection");
 
 const lumineExport = {
   BufferedNodeProcess,
@@ -31,6 +32,7 @@ const lumineExport = {
   Emitter,
   Disposable,
   CompositeDisposable,
+  ServiceSelection,
   isSaveCancellationError,
   updateRecentItemIds,
   terminateWindowsProcessTree,
