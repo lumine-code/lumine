@@ -3904,6 +3904,77 @@ describe("TextEditor", () => {
       });
     });
 
+    describe("::getSelectionsOrderedByBufferPosition()", () => {
+      beforeEach(() => {
+        editor.setText("abc\r\n".repeat(256));
+        editor.setSelectedBufferRanges(
+          Array.from({ length: 192 }, (_, index) => {
+            const point = [192 - index, 1];
+            return [point, point];
+          }),
+        );
+      });
+
+      const markerIndex = () => editor.selectionsMarkerLayer.bufferMarkerLayer.index;
+      const sorted = () => editor.getSelections().sort((a, b) => a.compare(b));
+
+      it("follows the index order through an edit, undo and redo", () => {
+        const order = spyOn(markerIndex(), "snapshotUniqueStartOrder").and.callThrough();
+        const creationOrder = editor.getSelections().map(({ marker }) => marker.id);
+        for (const edit of [
+          () => {},
+          () => editor.getBuffer().insert([0, 0], "🦉\r\n"),
+          () => editor.undo(),
+          () => editor.redo(),
+        ]) {
+          edit();
+          expect(editor.getSelectionsOrderedByBufferPosition()).toEqual(sorted());
+          expect(editor.getSelections().map(({ marker }) => marker.id)).toEqual(creationOrder);
+        }
+        expect(order).toHaveBeenCalled();
+      });
+
+      it("keeps the original comparison when selections share a start", () => {
+        const shorter = editor.getSelections()[0];
+        const longer = editor.getSelections()[1];
+        editor.avoidMergingSelections(() => {
+          shorter.setBufferRange([
+            [0, 0],
+            [0, 1],
+          ]);
+          longer.setBufferRange([
+            [0, 0],
+            [0, 2],
+          ]);
+        });
+        const order = spyOn(markerIndex(), "snapshotUniqueStartOrder").and.callThrough();
+        const selections = editor.getSelectionsOrderedByBufferPosition();
+        expect(order).toHaveBeenCalled();
+        expect(selections.slice(0, 2)).toEqual([longer, shorter]);
+        expect(selections).toEqual(sorted());
+      });
+
+      it("sorts the current ranges if the index snapshot changes before use", () => {
+        const index = markerIndex();
+        const read = index.snapshotUniqueStartOrder.bind(index);
+        const selection = editor.getSelections()[0];
+        spyOn(index, "snapshotUniqueStartOrder").and.callFake(() => {
+          const snapshot = read();
+          editor.avoidMergingSelections(() =>
+            selection.setBufferRange([
+              [0, 0],
+              [0, 0],
+            ]),
+          );
+          expect(snapshot.isCurrent()).toBeFalse();
+          return snapshot;
+        });
+        const selections = editor.getSelectionsOrderedByBufferPosition();
+        expect(selections[0]).toBe(selection);
+        expect(selections).toEqual(sorted());
+      });
+    });
+
     // Shared by the specs that pin the three bulk discards: each drops a run of
     // selections at once, and each must still account for every one.
     const recordBulkRemovals = () => {

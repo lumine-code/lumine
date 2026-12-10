@@ -86,6 +86,22 @@ test("returned ranges are detached and duplicate identities reject", () => {
   assert.equal(index.has(1), false);
 });
 
+test("unique start order follows lazy shifts and rejects ambiguous starts", () => {
+  const index = new MarkerIndex();
+  index.insert(2, point(10, 4), point(10, 8));
+  index.insert(9, point(2, 1), point(2, 3));
+  index.insert(5, point(10, 1), point(11, 0));
+  const order = index.snapshotUniqueStartOrder();
+  assert.deepEqual(order.ids, [9, 5, 2]);
+  assert.equal(order.isCurrent(), true);
+
+  index.splicePacked(point(0), point(0), point(1));
+  assert.equal(order.isCurrent(), false);
+  assert.deepEqual(index.snapshotUniqueStartOrder().ids, [9, 5, 2]);
+  index.insert(8, point(11, 1), point(11, 3));
+  assert.equal(index.snapshotUniqueStartOrder(), null);
+});
+
 test("queries clip negative and fractional probes without mutating caller positions", () => {
   const index = new MarkerIndex();
   index.insert(1, point(2, 0), point(3, 4));

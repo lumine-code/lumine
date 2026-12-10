@@ -294,6 +294,21 @@ class MarkerIndex {
     return Math.sign(compare(first.start, second.start) || compare(second.end, first.end));
   }
 
+  snapshotUniqueStartOrder() {
+    const revision = this.#readGeneration;
+    const ids = [];
+    let previous = null;
+    let unique = true;
+    visit(this.#root, (node) => {
+      if (previous && compare(previous, node.start) === 0) unique = false;
+      previous = node.start;
+      ids.push(node.id);
+    });
+    // The tree orders equal starts by ID, while range comparison orders
+    // longer ranges first and leaves identical ranges in the caller's order.
+    return unique ? { ids, isCurrent: () => revision === this.#readGeneration } : null;
+  }
+
   getRanges(ids) {
     const result = new Float64Array(ids.length * 4);
     const bulk = ids.length * 2 >= this.#nodes.size;

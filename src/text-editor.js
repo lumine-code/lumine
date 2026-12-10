@@ -5890,7 +5890,37 @@ module.exports = class TextEditor {
    * @returns {Array<Selection>} Selections ordered by their buffer positions.
    */
   getSelectionsOrderedByBufferPosition() {
-    return this.getSelections().sort((a, b) => a.compare(b));
+    const selections = this.getSelections();
+    // During atomic publication, selection objects can outlive their markers.
+    // Otherwise an exact, current index snapshot already has the desired order.
+    if (selections.length >= 128 && !this.buffer.atomicEditContext) {
+      const layer = this.selectionsMarkerLayer.bufferMarkerLayer;
+      const { index } = layer;
+      const snapshot =
+        layer.getMarkerCount() === selections.length ? index.snapshotUniqueStartOrder() : null;
+      if (snapshot?.ids.length === selections.length) {
+        const ordered = [];
+        let sameOrder = true;
+        for (const id of snapshot.ids) {
+          const selection = this.cursorsByMarkerId.get(id)?.selection;
+          if (selection?.marker?.id !== id) break;
+          sameOrder &&= selection === selections[ordered.length];
+          ordered.push(selection);
+        }
+        if (ordered.length === selections.length) {
+          const remaining = sameOrder ? null : new Set(selections);
+          if (
+            (sameOrder || ordered.every((selection) => remaining.delete(selection))) &&
+            !this.buffer.atomicEditContext &&
+            this.selectionsMarkerLayer.bufferMarkerLayer === layer &&
+            layer.index === index &&
+            snapshot.isCurrent()
+          )
+            return sameOrder ? selections : ordered;
+        }
+      }
+    }
+    return selections.sort((a, b) => a.compare(b));
   }
 
   /**
