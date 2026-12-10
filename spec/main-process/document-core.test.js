@@ -91,6 +91,40 @@ test("line-ending metadata survives edits across piece boundaries and old snapsh
   }
 });
 
+test("maximum line spans include exact fragments and CRLF across repeatedly sliced leaves", () => {
+  const next = random(977);
+  const source =
+    "x".repeat(32767) +
+    "\r\n" +
+    Array.from(
+      { length: 4200 },
+      (_, row) => "a".repeat(1 + (row % 137)) + (row % 2 ? "🦉\r\n" : "é\r\n"),
+    ).join("") +
+    "last\r";
+  const snapshot = new PieceTree(source);
+  const maxLineSpan = (text) =>
+    text.split("\n").reduce((longest, line) => Math.max(longest, line.length), 0);
+  const compare = (start, end) => {
+    const slice = snapshot.subtext(start, end);
+    const expected = source.slice(start, end);
+    assert.equal(slice.toString(), expected);
+    assert.equal(slice.maxLineSpan, maxLineSpan(expected));
+  };
+  compare(0, source.length);
+  for (const start of [32766, 32767, 32768, 32769]) {
+    compare(start, start + 3);
+    compare(start, start + 32000);
+  }
+  for (let index = 0; index < 600; index++) {
+    const start = next(source.length);
+    compare(start, Math.min(source.length, start + next(32768)));
+  }
+
+  const edited = snapshot.replace(0, 32768, "a\rb");
+  assert.equal(edited.maxLineSpan, maxLineSpan("a\rb" + source.slice(32768)));
+  assert.equal(snapshot.maxLineSpan, maxLineSpan(source));
+});
+
 test("snapshot line readers stream exact rows across piece and CRLF boundaries", () => {
   for (const source of [
     "",

@@ -3,9 +3,11 @@
 // units, including CR and unpaired surrogates. Only LF advances a row.
 const BUFFER_UNITS = 32768;
 const MERGE_UNITS = 1024;
+const LINE_SPAN_BLOCK_SIZE = 32;
 const { MAX_STRING_LENGTH } = require("node:buffer").constants;
 const snapshotIdentities = new WeakMap();
 const mapperOwners = new WeakMap();
+const lineSpanBlocks = new WeakMap();
 
 function snapshotIdentity(node) {
   if (!node) return null;
@@ -59,15 +61,50 @@ function trailingHorizontalWhitespace(text, start, end) {
   return end - index;
 }
 
+function scanLineSpans(starts, first, last) {
+  let longest = 0;
+  for (let index = first; index < last; index++) {
+    longest = Math.max(longest, starts[index] - starts[index - 1] - 1);
+  }
+  return longest;
+}
+
+function longestCompleteLine(buffer, first, last) {
+  const { starts } = buffer;
+  // Avoid allocating an index for small slices or initial whole leaves.
+  if (last - first <= 2 * LINE_SPAN_BLOCK_SIZE || (first === 1 && last === starts.length))
+    return scanLineSpans(starts, first, last);
+
+  let blocks = lineSpanBlocks.get(buffer);
+  if (!blocks) {
+    const IndexArray = starts.constructor;
+    blocks = new IndexArray(Math.ceil(starts.length / LINE_SPAN_BLOCK_SIZE));
+    for (let index = 0; index < blocks.length; index++) {
+      const start = Math.max(1, index * LINE_SPAN_BLOCK_SIZE);
+      const end = Math.min(starts.length, (index + 1) * LINE_SPAN_BLOCK_SIZE);
+      blocks[index] = scanLineSpans(starts, start, end);
+    }
+    lineSpanBlocks.set(buffer, blocks);
+  }
+
+  const firstBlock = Math.ceil(first / LINE_SPAN_BLOCK_SIZE);
+  const lastBlock = Math.floor(last / LINE_SPAN_BLOCK_SIZE);
+  let longest = Math.max(
+    scanLineSpans(starts, first, firstBlock * LINE_SPAN_BLOCK_SIZE),
+    scanLineSpans(starts, lastBlock * LINE_SPAN_BLOCK_SIZE, last),
+  );
+  for (let index = firstBlock; index < lastBlock; index++)
+    longest = Math.max(longest, blocks[index]);
+  return longest;
+}
+
 function piece(buffer, start = 0, end = buffer.text.length, trailingWhitespace) {
   if (start === end) return null;
   const first = upperBound(buffer.starts, start);
   const last = upperBound(buffer.starts, end);
   const head = last > first ? buffer.starts[first] - start - 1 : end - start;
   const tail = last > first ? end - buffer.starts[last - 1] : end - start;
-  let maxLineSpan = Math.max(head, tail);
-  for (let index = first + 1; index < last; index++)
-    maxLineSpan = Math.max(maxLineSpan, buffer.starts[index] - buffer.starts[index - 1] - 1);
+  const maxLineSpan = Math.max(head, tail, longestCompleteLine(buffer, first + 1, last));
   return {
     buffer,
     start,
