@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { Writable } = require("node:stream");
+const { Readable, Writable } = require("node:stream");
 const { Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../src/text-buffer");
 const FileRecoveryService = require("../src/file-recovery-service");
@@ -83,6 +83,157 @@ describe("TextBuffer save order", () => {
       }
     });
   }
+
+  it("reloads only the completed snapshot when a write has already begun", async () => {
+    const write = gatePartialWrite(filePath);
+    buffer.setFile(write.file);
+    await buffer.reload();
+    const read = spyOn(write.file, "createReadStream").and.callThrough();
+    buffer.setText("complete saved content");
+
+    const saving = buffer.save();
+    try {
+      await write.partial.promise;
+      expect(fs.readFileSync(filePath, "utf8")).toBe("com");
+      const reloading = buffer.reload();
+      expect(read).not.toHaveBeenCalled();
+
+      write.finish.resolve();
+      expect(await reloading).toBe(buffer);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(buffer.getText()).toBe("complete saved content");
+      expect(buffer.getFileState()).toBe("unmodified");
+      restored = await TextBuffer.deserialize(buffer.serialize());
+      expect(restored.getText()).toBe(buffer.getText());
+      expect(restored.digestWhenLastPersisted).toBe(buffer.digestWhenLastPersisted);
+    } finally {
+      write.finish.resolve();
+      await saving;
+    }
+  });
+
+  it("retires a reload begun during a save hook if it reads during the write", async () => {
+    const write = gatePartialWrite(filePath);
+    const waitingForHook = Promise.withResolvers();
+    const finishHook = Promise.withResolvers();
+    const finishRead = Promise.withResolvers();
+    buffer.setFile(write.file);
+    await buffer.reload();
+    buffer.setText("complete saved content");
+    buffer.onWillSave(() => {
+      waitingForHook.resolve();
+      return finishHook.promise;
+    });
+    spyOn(write.file, "createReadStream").and.callFake(() =>
+      Readable.from(
+        (async function* () {
+          await finishRead.promise;
+          yield fs.readFileSync(filePath);
+        })(),
+      ),
+    );
+
+    const saving = buffer.save();
+    try {
+      await waitingForHook.promise;
+      const reloading = buffer.reload();
+      finishHook.resolve();
+      await write.partial.promise;
+      finishRead.resolve();
+
+      expect(await reloading).toBeUndefined();
+      expect(buffer.getText()).toBe("complete saved content");
+      write.finish.resolve();
+      await saving;
+      expect(buffer.getFileState()).toBe("unmodified");
+    } finally {
+      finishHook.resolve();
+      finishRead.resolve();
+      write.finish.resolve();
+      await saving;
+    }
+  });
+
+  for (const failure of [false, true]) {
+    it(`abandons a deferred reload after ${failure ? "a failed write" : "a later edit"}`, async () => {
+      const write = gatePartialWrite(filePath);
+      const writeError = new Error("Write failed after a partial write");
+      buffer.setFile(write.file);
+      await buffer.reload();
+      const read = spyOn(write.file, "createReadStream").and.callThrough();
+      buffer.setText("complete saved content");
+
+      const saving = buffer.save();
+      saving.catch(() => {});
+      try {
+        await write.partial.promise;
+        const reloading = buffer.reload();
+        if (!failure) buffer.append(" with a later edit");
+        write.finish.resolve(failure ? writeError : undefined);
+
+        expect(await reloading).toBeUndefined();
+        expect(read).not.toHaveBeenCalled();
+        expect(buffer.getText()).toBe(
+          failure ? "complete saved content" : "complete saved content with a later edit",
+        );
+        expect(buffer.getFileState()).toBe("modified");
+        if (failure) await expectAsync(saving).toBeRejectedWith(writeError);
+        else await saving;
+      } finally {
+        write.finish.resolve();
+        await saving.catch(() => {});
+      }
+    });
+  }
+
+  it("writes a newer manual save only after its own confirmation", async () => {
+    const write = gatePartialWrite(filePath);
+    buffer.setFile(write.file);
+    await buffer.reload();
+    const message = "Save protected fixture?";
+    buffer.setSaveConfirmation({ message });
+    const prompts = [];
+    const firstPrompt = Promise.withResolvers();
+    const notifications = lumine.notifications.onDidAddNotification((notification) => {
+      if (notification.getMessage() !== message) return;
+      prompts.push(notification);
+      firstPrompt.resolve(notification);
+    });
+    const approve = (notification) =>
+      notification
+        .getOptions()
+        .buttons.find(({ text }) => text === "Yes")
+        .onDidClick();
+    buffer.setText("first protected snapshot");
+    const first = buffer.save();
+    let later;
+    try {
+      approve(await firstPrompt.promise);
+      await write.partial.promise;
+      expect(buffer.save()).toBe(first);
+
+      buffer.append(" with a later edit");
+      later = buffer.save();
+      later.catch(() => {});
+      expect(later).not.toBe(first);
+      write.finish.resolve();
+      await first;
+      await flushMicrotasks();
+
+      expect(fs.readFileSync(filePath, "utf8")).toBe("first protected snapshot");
+      expect(buffer.getFileState()).toBe("modified");
+      expect(prompts.length).toBe(2);
+      if (prompts[1]) approve(prompts[1]);
+      await later;
+      expect(fs.readFileSync(filePath, "utf8")).toBe("first protected snapshot with a later edit");
+      expect(buffer.getFileState()).toBe("unmodified");
+    } finally {
+      write.finish.resolve();
+      notifications.dispose();
+      for (const notification of prompts) notification.dismiss();
+      await Promise.allSettled([first, later]);
+    }
+  });
 
   it("cancels a save whose hook finishes after a newer successful Save As", async () => {
     const hook = Promise.withResolvers();
@@ -240,4 +391,26 @@ function customFile(filePath, createWriteStream) {
     createWriteStream,
     onDidChange: () => new Disposable(),
   };
+}
+
+function gatePartialWrite(filePath) {
+  const partial = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const file = customFile(
+    filePath,
+    () =>
+      new Writable({
+        write(chunk, _encoding, callback) {
+          fs.writeFileSync(filePath, chunk.subarray(0, 3));
+          partial.resolve();
+          finish.promise
+            .then((error) => {
+              if (error) throw error;
+              return fs.promises.writeFile(filePath, chunk);
+            })
+            .then(() => callback(), callback);
+        },
+      }),
+  );
+  return { file, partial, finish };
 }

@@ -3950,6 +3950,19 @@ class TextBuffer {
     }
     const pending = this.pendingConfirmedSave;
     if (pending && sameSavePath(pending.path, filePath) && !pending.cancelled) {
+      if (
+        !autoSave &&
+        pending.writeRevision != null &&
+        pending.writeRevision !== this.getTextRevision()
+      ) {
+        const backingFile = this.file;
+        // The current write cannot include this revision. Start a fresh save
+        // after it completes so the later request owns its own confirmation.
+        return pending.promise.then(() => {
+          this.assertSaveTargetCurrent(backingFile, true, pending);
+          return this.saveTo(options, destination);
+        });
+      }
       pending.autoSave &&= autoSave;
       return pending.promise;
     }
@@ -4019,6 +4032,7 @@ class TextBuffer {
     this.outstandingSaveCount++;
 
     let resolveWrite;
+    let writeSucceeded = false;
     let recoveryCleanup;
     let retainRecoveryOnFailure;
     try {
@@ -4039,6 +4053,9 @@ class TextBuffer {
       const { promise, resolve } = Promise.withResolvers();
       this.saveWriteDone = promise;
       resolveWrite = resolve;
+      // A load begun while save hooks were pending must not commit a read
+      // that overlaps the write those hooks allowed.
+      this.fileOperationGeneration++;
 
       let releaseRecovery;
       if (this.prepareSaveRecovery) {
@@ -4055,8 +4072,12 @@ class TextBuffer {
       const encoding = this.getEncoding();
       retainRecoveryOnFailure = releaseRecovery;
       const destination = localFile ? filePath : file.createWriteStream();
+      const writeTo = (target) => {
+        if (operation) operation.writeRevision = this.getTextRevision();
+        return this.buffer.save(target, encoding);
+      };
       try {
-        await this.buffer.save(destination, encoding);
+        await writeTo(destination);
       } catch (error) {
         if (!["EACCES", "EPERM"].includes(error.code) || !localFile) throw error;
 
@@ -4070,7 +4091,7 @@ class TextBuffer {
             await winattr.setAttributes(filePath, { hidden: false });
             try {
               this.assertDecodingAllowsSave(file, filePath);
-              await this.buffer.save(filePath, encoding);
+              await writeTo(filePath);
             } finally {
               await winattr.setAttributes(filePath, { hidden: true });
             }
@@ -4081,7 +4102,7 @@ class TextBuffer {
           const fsAdmin = require("@lumine-code/fs-admin");
           try {
             this.assertDecodingAllowsSave(file, filePath);
-            await this.buffer.save(fsAdmin.createWriteStream(filePath), encoding);
+            await writeTo(fsAdmin.createWriteStream(filePath));
           } catch {
             throw error;
           }
@@ -4104,6 +4125,7 @@ class TextBuffer {
       this.digestWhenLastPersisted = this.buffer.baseTextDigest();
       this.loaded = true;
       this.updateFileStateFromBuffer({ resolveStickyState: true });
+      writeSucceeded = true;
     } catch (error) {
       // Keep the pre-failure copy. The fresh lease also covers a retry after
       // recovery has already cleared the previous lease.
@@ -4118,7 +4140,7 @@ class TextBuffer {
       if (resolveWrite) {
         const finishWrite = () => {
           this.saveWriteDone = null;
-          resolveWrite();
+          resolveWrite(writeSucceeded);
         };
         // Let this save finish while cleanup runs. The next writer needs a
         // fresh backup of the committed bytes.
@@ -4145,7 +4167,24 @@ class TextBuffer {
    * @returns {Promise<TextBuffer|undefined>} Resolves to this buffer after loading, or undefined when a newer operation supersedes the load.
    */
   async reload() {
-    return this.reloadFromSource({ discardChanges: true });
+    if (!this.saveWriteDone) return this.reloadFromSource({ discardChanges: true });
+    const file = this.file;
+    const filePath = this.getPath();
+    const textRevision = this.getTextRevision();
+    do {
+      const saved = await this.saveWriteDone;
+      // A failed writer may have left an incomplete file. A deferred reload
+      // also loses ownership when the document is edited or retargeted.
+      if (
+        !saved ||
+        this.destroyed ||
+        this.file !== file ||
+        this.getPath() !== filePath ||
+        this.getTextRevision() !== textRevision
+      )
+        return;
+    } while (this.saveWriteDone);
+    return this.reloadFromSource({ discardChanges: true, textRevision });
   }
 
   async reloadFromSource(options) {
@@ -4358,7 +4397,10 @@ class TextBuffer {
       this.fileOperationGeneration === operationGeneration &&
       this.file === file &&
       this.getPath() === filePath &&
-      !this.isDestroyed();
+      !this.isDestroyed() &&
+      (committed ||
+        options?.textRevision == null ||
+        this.getTextRevision() === options.textRevision);
 
     let checkpoint = null;
     let patch;
@@ -4388,10 +4430,7 @@ class TextBuffer {
         // would already have changed the base text and invalidated undo and
         // the diff returned by the next load.
         (_percentDone, patch) => {
-          const current =
-            isCurrent() &&
-            !options?.signal?.aborted &&
-            (options?.textRevision == null || this.getTextRevision() === options.textRevision);
+          const current = isCurrent() && !options?.signal?.aborted;
           // The final guard receives the patch and returns straight into the
           // text reset; progress-only callbacks do not change the text.
           if (current && patch !== undefined) {
