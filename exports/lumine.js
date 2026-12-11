@@ -15,6 +15,7 @@ const { isSaveCancellationError } = require("../src/save-errors");
 const { updateRecentItemIds } = require("../src/select-list-recents");
 const { terminateOwnedProcess, terminateWindowsProcessTree } = require("../src/process-tree");
 const ServiceSelection = require("../src/service-selection");
+const waitWithSignal = require("../src/wait-with-signal");
 
 const lumineExport = {
   BufferedNodeProcess,
@@ -37,6 +38,7 @@ const lumineExport = {
   updateRecentItemIds,
   terminateOwnedProcess,
   terminateWindowsProcessTree,
+  waitWithSignal,
   watchDirectory,
   watchFile,
   // The factories an `icons.provider` builds its answers with. `Icon.none()` in

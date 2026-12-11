@@ -1,4 +1,18 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
+const waitWithSignal = require("./wait-with-signal");
+
+const unavailableSource = () => false;
+
+function matchesPresentation(presentation) {
+  if (!presentation) return true;
+  const { item, pane, window } = presentation;
+  return (
+    !pane.isDestroyed() &&
+    !window.isDestroyed() &&
+    pane.getContainer()?.getWindow() === window &&
+    pane.hasItem(item)
+  );
+}
 
 /**
  * @public
@@ -11,8 +25,35 @@ const { CompositeDisposable } = require("@lumine-code/event-kit");
  */
 module.exports = class SourceRequest {
   #controller = new AbortController();
-  #cancelled = Promise.withResolvers();
   #subscriptions = new CompositeDisposable();
+  #matches;
+
+  /**
+   * @public
+   * @status public
+   *
+   * Capture a source for a deferred action, such as a click on a suggestion.
+   * The returned check does not subscribe to changes or retain the document text.
+   * @param {TextEditor} editor - The editor that originated the action.
+   * @param {Object} [presentation] - Optional `{ item, pane, window }` to check.
+   * @returns {Function} A function returning true while the source matches.
+   */
+  static capture(editor, presentation = null) {
+    if (editor.isDestroyed() || !matchesPresentation(presentation)) return unavailableSource;
+    const buffer = editor.getBuffer();
+    const revision = buffer.getTextRevision();
+    const mode = buffer.getLanguageMode();
+    const grammar = editor.getGrammar();
+    const path = editor.getPath();
+    return () =>
+      !editor.isDestroyed() &&
+      editor.getBuffer() === buffer &&
+      buffer.getTextRevision() === revision &&
+      buffer.getLanguageMode() === mode &&
+      editor.getGrammar() === grammar &&
+      editor.getPath() === path &&
+      matchesPresentation(presentation);
+  }
 
   /**
    * @public
@@ -28,17 +69,13 @@ module.exports = class SourceRequest {
     this.owner = owner;
     this.presentation = presentation;
     this.signal = this.#controller.signal;
-    if (owner.disposed || editor.isDestroyed() || !this.#matchesPresentation()) {
+    this.#matches = SourceRequest.capture(editor, presentation);
+    if (owner.disposed || this.#matches === unavailableSource) {
       this.dispose();
       return;
     }
 
     const buffer = editor.getBuffer();
-    this.buffer = buffer;
-    this.mode = buffer.getLanguageMode();
-    this.revision = buffer.getTextRevision();
-    this.grammar = editor.getGrammar();
-    this.path = editor.getPath();
     const cancel = () => this.dispose();
     this.#subscriptions.add(
       // Grammar changes also replace the language mode.
@@ -62,15 +99,15 @@ module.exports = class SourceRequest {
     owner.add(this);
   }
 
-  #matchesPresentation() {
-    if (!this.presentation) return true;
-    const { item, pane, window } = this.presentation;
-    return (
-      !pane.isDestroyed() &&
-      !window.isDestroyed() &&
-      pane.getContainer()?.getWindow() === window &&
-      pane.hasItem(item)
-    );
+  /**
+   * @public
+   * @status public
+   *
+   * Check a completed result against its original document after releasing the request.
+   * @returns {Boolean} Whether the document and its optional presentation match.
+   */
+  matchesSource() {
+    return this.#matches();
   }
 
   /**
@@ -81,18 +118,7 @@ module.exports = class SourceRequest {
    * @returns {Boolean} Whether the request is live and its source and presentation still match.
    */
   current() {
-    const { editor, buffer } = this;
-    return (
-      !this.signal.aborted &&
-      !this.owner.disposed &&
-      !editor.isDestroyed() &&
-      editor.getBuffer() === buffer &&
-      buffer.getTextRevision() === this.revision &&
-      buffer.getLanguageMode() === this.mode &&
-      editor.getGrammar() === this.grammar &&
-      editor.getPath() === this.path &&
-      this.#matchesPresentation()
-    );
+    return !this.signal.aborted && !this.owner.disposed && this.matchesSource();
   }
 
   /**
@@ -104,7 +130,7 @@ module.exports = class SourceRequest {
    * @returns {Promise} The provider result or `null` on cancellation. Live provider errors propagate.
    */
   wait(value) {
-    return Promise.race([this.#cancelled.promise, value]);
+    return waitWithSignal(value, this.signal, () => null);
   }
 
   /**
@@ -117,7 +143,6 @@ module.exports = class SourceRequest {
     if (this.signal.aborted) return;
     this.owner.remove(this);
     this.#subscriptions.dispose();
-    this.#cancelled.resolve(null);
     this.#controller.abort();
   }
 };

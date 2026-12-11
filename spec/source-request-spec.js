@@ -18,6 +18,21 @@ describe("SourceRequest", () => {
     expect(request.current()).toBeTrue();
     request.dispose();
     expect(request.current()).toBeFalse();
+    expect(request.matchesSource()).toBeTrue();
+    editor.insertText("x");
+    expect(request.matchesSource()).toBeFalse();
+  });
+
+  it("can check a deferred action without subscribing or reading the full document", () => {
+    const buffer = editor.getBuffer();
+    spyOn(buffer, "onDidApplyChanges").and.callThrough();
+    spyOn(editor, "getText").and.callThrough();
+    const current = SourceRequest.capture(editor);
+    expect(current()).toBeTrue();
+    expect(buffer.onDidApplyChanges).not.toHaveBeenCalled();
+    expect(editor.getText).not.toHaveBeenCalled();
+    editor.insertText("x");
+    expect(current()).toBeFalse();
   });
 
   it("checks the revision even before a transaction publishes its change events", () => {
@@ -80,11 +95,14 @@ describe("SourceRequest", () => {
     pane.addItem(other);
     const documentRequest = new SourceRequest(editor, owner);
     const anchored = new SourceRequest(editor, owner, { item: other, pane, window });
+    const matchesTab = SourceRequest.capture(editor, { item: other, pane, window });
     const destination = pane.splitRight();
     expect(anchored.current()).toBeTrue();
+    expect(matchesTab()).toBeTrue();
     pane.moveItemToPane(other, destination);
     expect(anchored.signal.aborted).toBeTrue();
     expect(anchored.current()).toBeFalse();
+    expect(matchesTab()).toBeFalse();
     expect(documentRequest.current()).toBeTrue();
   });
 });
