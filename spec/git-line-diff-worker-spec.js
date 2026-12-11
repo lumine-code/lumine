@@ -18,6 +18,43 @@ describe("Git line diff worker", () => {
     ]);
   });
 
+  it("retires the Chromium transport on messageerror and finishes queued work in a new worker", async () => {
+    jasmine.useRealClock();
+    // eslint-disable-next-line n/no-unsupported-features/node-builtins -- Chromium Worker in the renderer.
+    const NativeWorker = globalThis.Worker;
+    const workers = [];
+    const revoke = spyOn(URL, "revokeObjectURL").and.callThrough();
+    spyOn(globalThis, "Worker").and.callFake(function (url) {
+      const worker = new NativeWorker(url);
+      const send = worker.postMessage.bind(worker);
+      const postMessage = spyOn(worker, "postMessage");
+      const terminate = spyOn(worker, "terminate").and.callThrough();
+      workers.push({ worker, send, postMessage, terminate, url });
+      return worker;
+    });
+
+    client = new GitLineDiffWorker();
+    const failed = expectAsync(client.request("old\n", "new\n")).toBeRejectedWithError(
+      "Unable to decode the Git line diff result",
+    );
+    const queued = expectAsync(client.request("before\n", "after\n")).toBeResolvedTo([
+      { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 },
+    ]);
+    const first = workers[0];
+    expect(first.postMessage).toHaveBeenCalledTimes(1);
+    first.worker.dispatchEvent(new MessageEvent("messageerror"));
+    first.worker.dispatchEvent(new MessageEvent("messageerror"));
+    expect(first.terminate).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledOnceWith(first.url);
+    await failed;
+
+    await conditionPromise(() => workers[1]?.postMessage.calls.any(), "replacement diff worker");
+    first.worker.dispatchEvent(new MessageEvent("message", { data: [] }));
+    workers[1].send(workers[1].postMessage.calls.mostRecent().args[0]);
+    await queued;
+    expect(first.terminate).toHaveBeenCalledTimes(1);
+  });
+
   function createFakeWorker() {
     const worker = new EventEmitter();
     worker.postMessage = jasmine.createSpy("postMessage");

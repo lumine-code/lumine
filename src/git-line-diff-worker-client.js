@@ -35,13 +35,20 @@ function createLineDiffWorker() {
       event.preventDefault();
       connection.emit("error", new Error(event.message || "Git line diff worker failed"));
     };
-    worker.onmessageerror = () =>
-      connection.emit("messageerror", new Error("Unable to decode the Git line diff result"));
+    // Chromium dispatches this event even without an onmessageerror property.
+    worker.addEventListener(
+      "messageerror",
+      () => connection.emit("messageerror", new Error("Unable to decode the Git line diff result")),
+      { once: true },
+    );
     connection.postMessage = (message) => worker.postMessage(message);
     connection.unref = () => {};
     connection.terminate = async () => {
-      worker.terminate();
-      URL.revokeObjectURL(url);
+      try {
+        worker.terminate();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     };
     return connection;
   } catch (error) {
