@@ -11,16 +11,22 @@ describe("SourceRequest", () => {
 
   afterEach(() => owner.dispose());
 
-  it("checks a completed result against the original revision after releasing listeners", async () => {
+  it("keeps its original source when the cursor moves and retires it on disposal", async () => {
     const request = new SourceRequest(editor, owner);
     editor.setCursorBufferPosition([0, 3]);
     expect(await request.wait(Promise.resolve("result"))).toBe("result");
     expect(request.current()).toBeTrue();
     request.dispose();
     expect(request.current()).toBeFalse();
-    expect(request.matchesSource()).toBeTrue();
-    editor.insertText("x");
-    expect(request.matchesSource()).toBeFalse();
+  });
+
+  it("checks the revision even before a transaction publishes its change events", () => {
+    const request = new SourceRequest(editor, owner);
+    editor.getBuffer().transact(() => {
+      editor.insertText("x");
+      expect(request.signal.aborted).toBeFalse();
+      expect(request.current()).toBeFalse();
+    });
   });
 
   it("releases pending waits on edit even if the provider ignores its signal", async () => {
@@ -63,7 +69,7 @@ describe("SourceRequest", () => {
     request.dispose();
     expect(await result).toBeNull();
     expect(aborted).toHaveBeenCalledTimes(1);
-    expect(request.matchesSource()).toBeFalse();
+    expect(request.current()).toBeFalse();
     expect(new SourceRequest(editor, owner).signal.aborted).toBeTrue();
   });
 
@@ -78,7 +84,7 @@ describe("SourceRequest", () => {
     expect(anchored.current()).toBeTrue();
     pane.moveItemToPane(other, destination);
     expect(anchored.signal.aborted).toBeTrue();
-    expect(anchored.matchesSource()).toBeFalse();
+    expect(anchored.current()).toBeFalse();
     expect(documentRequest.current()).toBeTrue();
   });
 });

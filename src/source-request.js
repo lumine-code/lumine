@@ -77,12 +77,13 @@ module.exports = class SourceRequest {
    * @public
    * @status public
    *
-   * Check a completed result against its original document even after disposing the request.
-   * @returns {Boolean} Whether the owner, source revision and presentation still match.
+   * Check before publishing a result or continuing after an asynchronous step.
+   * @returns {Boolean} Whether the request is live and its source and presentation still match.
    */
-  matchesSource() {
+  current() {
     const { editor, buffer } = this;
     return (
+      !this.signal.aborted &&
       !this.owner.disposed &&
       !editor.isDestroyed() &&
       editor.getBuffer() === buffer &&
@@ -92,17 +93,6 @@ module.exports = class SourceRequest {
       editor.getPath() === this.path &&
       this.#matchesPresentation()
     );
-  }
-
-  /**
-   * @public
-   * @status public
-   *
-   * Check before publishing a result or continuing after an asynchronous step.
-   * @returns {Boolean} Whether the request is live and its source still matches.
-   */
-  current() {
-    return !this.signal.aborted && this.matchesSource();
   }
 
   /**
