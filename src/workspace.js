@@ -16,6 +16,7 @@ const WorkspaceCenter = require("./workspace-center");
 const WorkspaceSearch = require("./workspace-search");
 const EditorWindow = require("./editor-window");
 const transferPaneLayout = require("./pane-window-transfer");
+const waitWithSignal = require("./wait-with-signal");
 const { fileEditorForItem, embeddedEditorForItem } = require("./item-text-editors");
 const { confirmItemsClose } = require("./pane-item-close-batch");
 const { createWorkspaceElement } = require("./workspace-element");
@@ -2737,16 +2738,11 @@ module.exports = class Workspace extends Model {
     let opened = false;
     let discardedItem, itemDisposalFailure;
     const waitForOpen = async (operation, { createsItem = false } = {}) => {
-      let abort;
       try {
         // An external action already started by a provider owns its slot
         // until it finishes. All other waits can be interrupted.
         if (createsItem && sideEffectOpener) return await operation;
-        const cancellation = Promise.withResolvers();
-        abort = () => cancellation.resolve(OPEN_INTERRUPTED);
-        if (requestSignal.aborted) abort();
-        else requestSignal.addEventListener("abort", abort, { once: true });
-        const result = await Promise.race([operation, cancellation.promise]);
+        const result = await waitWithSignal(operation, requestSignal, () => OPEN_INTERRUPTED);
         if (result !== OPEN_INTERRUPTED) return result;
 
         if (createsItem) {
@@ -2763,8 +2759,6 @@ module.exports = class Workspace extends Model {
           return;
         }
         throw error;
-      } finally {
-        if (abort) requestSignal.removeEventListener("abort", abort);
       }
     };
     const discardUnpresentedItem = () => {

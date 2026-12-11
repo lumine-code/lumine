@@ -4,6 +4,7 @@ const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const { PaneItemOperationError, assertItemLocation } = require("./pane-item-contract");
 const transferText = require("./pane-item-transfer-text");
 const PaneItemTransferDestination = require("./pane-item-transfer-destination");
+const waitWithSignal = require("./wait-with-signal");
 const {
   awaitLifecycleCleanup,
   captureLifecycleError,
@@ -302,25 +303,15 @@ class PaneItemTransferService {
     try {
       if (controller.signal.aborted) throw cancelledError();
       const pendingCopy = Promise.resolve(copyMethod.call(item, { signal: controller.signal }));
-      copy = await new Promise((resolve, reject) => {
-        const cancel = () => reject(cancelledError());
-        if (controller.signal.aborted) cancel();
-        else controller.signal.addEventListener("abort", cancel, { once: true });
-        pendingCopy.then(
-          (result) => {
-            controller.signal.removeEventListener("abort", cancel);
-            if (controller.signal.aborted) {
-              // A provider may finish after cancellation despite receiving a signal.
-              // Never dispose a returned source, mounted item or shared view root.
-              void this.disposeUnpresentedCopy(result, item).catch((error) => console.error(error));
-              reject(cancelledError());
-            } else resolve(result);
-          },
-          (error) => {
-            controller.signal.removeEventListener("abort", cancel);
-            reject(error);
-          },
-        );
+      copy = await waitWithSignal(pendingCopy, controller.signal, () => {
+        // A provider can still produce its own detached view after cancellation.
+        void pendingCopy
+          .then(
+            (result) => this.disposeUnpresentedCopy(result, item),
+            () => {},
+          )
+          .catch((error) => console.error(error));
+        throw cancelledError();
       });
       if (
         controller.signal.aborted ||
