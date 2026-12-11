@@ -2994,7 +2994,9 @@ describe("RepositoryRegistry", () => {
         }),
       };
       const context = registry.getCommandContext(
-        { context: { embeddedEditor: local } },
+        {
+          context: { fileEditor: local, embeddedEditor: registry.workspace.getActiveTextEditor() },
+        },
         { scope: "file" },
       );
       expect(context.editor).toBe(local);

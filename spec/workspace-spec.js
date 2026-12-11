@@ -2551,6 +2551,34 @@ describe("Workspace", () => {
   });
 
   describe("::resolveCommandContext()", () => {
+    it("captures a directly targeted file editor and the backing editor of an embedded cell", async () => {
+      jasmine.attachToDOM(workspace.getElement());
+      const direct = await workspace.open();
+      const backing = workspace.buildTextEditor();
+      const cell = workspace.buildTextEditor();
+      const element = document.createElement("div");
+      element.append(cell.getElement());
+      const notebook = {
+        element,
+        getTitle: () => "Notebook",
+        getFileTextEditor: () => backing,
+        getActiveEmbeddedTextEditor: () => cell,
+        destroy() {
+          cell.destroy();
+          backing.destroy();
+        },
+      };
+      await workspace.open(notebook);
+
+      const directContext = workspace.resolveCommandContext(direct.getElement());
+      expect(directContext.documentItem).toBe(notebook);
+      expect(directContext.fileEditor).toBe(direct);
+      const embeddedContext = workspace.resolveCommandContext(cell.getElement());
+      expect(embeddedContext.documentItem).toBe(notebook);
+      expect(embeddedContext.embeddedEditor).toBe(cell);
+      expect(embeddedContext.fileEditor).toBe(backing);
+    });
+
     it("checks pane ownership without enumerating the workspace layout", () => {
       const active = workspace.getCenter().getActivePane();
       const split = active.splitRight({ activate: false });

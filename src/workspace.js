@@ -732,7 +732,9 @@ module.exports = class Workspace extends Model {
       pane,
       item: pane?.getActiveItem(),
       editor: directEditor ?? (documentItem instanceof TextEditor ? documentItem : undefined),
-      fileEditor: fileEditorForItem(documentItem),
+      fileEditor: this.#paneItemRegistry.hasItem(directEditor)
+        ? directEditor
+        : fileEditorForItem(documentItem),
       embeddedEditor: directEditor ?? embeddedEditorForItem(documentItem),
       documentPane,
       documentItem,

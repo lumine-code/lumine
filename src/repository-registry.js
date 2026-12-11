@@ -9,6 +9,7 @@ const path = require("path");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const RepositoryOperations = require("./repository-operations");
 const RepositoryPathObserver = require("./repository-path-observer");
+const ProjectDirectory = require("./project-directory");
 const bufferGitStatus = require("./buffer-git-status");
 const { inspectRepositoryDescriptorAsync } = require("./git-repository-descriptor");
 
@@ -47,6 +48,14 @@ function pathAliases(filePath) {
 
 function isGitMarkerName(name) {
   return process.platform === "win32" ? name.toLowerCase() === ".git" : name === ".git";
+}
+
+function projectWorktreeUpdatePath(rootPath, event) {
+  if (event.action !== "updated" || event.oldPath || !event.path) return null;
+  const relative = path.relative(rootPath, event.path);
+  if (!relative || relative === ".." || path.isAbsolute(relative)) return null;
+  const segments = relative.split(path.sep);
+  return segments[0] === ".." || segments.some(isGitMarkerName) ? null : relative;
 }
 
 function gitMetadataName(filePath) {
@@ -293,6 +302,7 @@ function mergeRefreshHints(current, next) {
  */
 module.exports = class RepositoryRegistry {
   #selection;
+  #projectWorktreeUpdates = new Map();
 
   constructor({ project, config, notificationManager, packageManager, confirm }) {
     this.project = null;
@@ -543,6 +553,7 @@ module.exports = class RepositoryRegistry {
     if (this.destroyed) return;
     this.destroyed = true;
     this.repositoryDiscoveryChanges.clear();
+    this.#projectWorktreeUpdates.clear();
     this.scanGeneration++;
     this.fileChangeGeneration++;
     const serviceSubscription = this.serviceSubscription;
@@ -2616,7 +2627,7 @@ module.exports = class RepositoryRegistry {
       if (this.destroyed || generation !== this.fileChangeGeneration) return;
       await this.reconcileMovedRepositories(generation);
       if (this.destroyed || generation !== this.fileChangeGeneration) return;
-      this.scheduleRepositoryRefreshPlan(refreshPlan.pending);
+      this.scheduleRepositoryRefreshPlan(refreshPlan.pending, refreshPlan.worktreeUpdates);
       await this.discoverRepositoriesForFileChanges(events);
     });
     const settled = work.catch((error) => {
@@ -2779,6 +2790,7 @@ module.exports = class RepositoryRegistry {
     const deletedRepositories = new Set();
     const metadataRepositories = new Set();
     const deletedPaths = new Set();
+    const worktreeUpdates = this.#projectWorktreeUpdates.size ? new Map() : null;
     if (this.destroyed || this.entriesById.size === 0) {
       return { pending, deletedRepositories, metadataRepositories };
     }
@@ -2845,6 +2857,20 @@ module.exports = class RepositoryRegistry {
           // not only deletion; a background snapshot may have no subscribers
           // and therefore cannot be relied upon to notice the identity change.
           if (isGitMarkerName(name)) deletedRepositories.add(context.repository);
+          if (worktreeUpdates && context.gitRelativeDirectory === null) {
+            const subscriptions = this.#projectWorktreeUpdates.get(context.repository);
+            if (subscriptions) {
+              const relative = projectWorktreeUpdatePath(
+                context.repository.getWorkingDirectory(),
+                event,
+              );
+              if (relative != null) {
+                let paths = worktreeUpdates.get(context.repository);
+                if (!paths) worktreeUpdates.set(context.repository, (paths = new Set()));
+                paths.add(relative);
+              }
+            }
+          }
           if (pending.get(context.repository) === "both") continue;
 
           const hint = refreshHintForChange(context.gitRelativeDirectory, name);
@@ -2868,10 +2894,111 @@ module.exports = class RepositoryRegistry {
       }
     }
 
-    return { pending, deletedRepositories, metadataRepositories };
+    return { pending, deletedRepositories, metadataRepositories, worktreeUpdates };
   }
 
-  scheduleRepositoryRefreshPlan(pending) {
+  /**
+   * @public
+   * @status experimental
+   *
+   * Observe ordinary updates under a checkout that is itself a native project
+   * root with no other registered repositories. The callback receives
+   * relative paths and Core's shared status refresh.
+   * An empty path list requests a cache reset after the project roots change.
+   * Use the lease's covers(event) before replacing any local update handling.
+   * Metadata, other event types, and unarmed or retired coverage still need a
+   * fallback.
+   *
+   * @param {GitRepository} repository - The registered working tree to observe.
+   * @param {Function} callback - Receives {paths, statusRefresh}.
+   * @returns {Object|null} A lease with ready, covers(event) and dispose().
+   */
+  observeProjectWorktreeUpdates(repository, callback) {
+    const project = this.project;
+    const entry = this.entryByRepository.get(repository);
+    if (
+      !project ||
+      this.entriesById.size !== 1 ||
+      !this.isLiveRoutingEntry(entry) ||
+      repository.getType?.() !== "git"
+    )
+      return null;
+    const root = repository.getWorkingDirectory();
+    if (!root) return null;
+    const gitDirectory = path.join(root, ".git");
+    const repositoryDirectory = repository.getPath?.();
+    const commonDirectory = repository.getCommonDirectory?.();
+    if (
+      !repositoryDirectory ||
+      !commonDirectory ||
+      normalizePath(repositoryDirectory) !== normalizePath(gitDirectory) ||
+      normalizePath(commonDirectory) !== normalizePath(gitDirectory)
+    )
+      return null;
+    const rootKey = normalizePath(root);
+    const directory = project
+      .getDirectories()
+      .find(
+        (item) => item instanceof ProjectDirectory && normalizePath(item.getPath()) === rootKey,
+      );
+    if (!directory || directory.onDidChangeFiles) return null;
+
+    let watcher;
+    let disposed = false;
+    let covered = false;
+    // Another repository's metadata can live inside this worktree outside any
+    // .git directory. Leave those layouts to the existing watcher.
+    const current = () =>
+      !disposed &&
+      watcher?.isDisposed === false &&
+      this.project === project &&
+      this.entriesById.size === 1 &&
+      this.isLiveRoutingEntry(entry) &&
+      this.routingDirectoryOwners.get(rootKey) === entry &&
+      repository.getWorkingDirectory() === root &&
+      project.getDirectories().includes(directory);
+    const publish = (event) => {
+      try {
+        callback(event);
+      } catch (error) {
+        console.error("Unable to deliver project worktree updates", error);
+      }
+    };
+    const ready = project.getWatcherPromise(directory.getPath()).then(
+      (handle) => {
+        watcher = handle;
+        return (covered = current());
+      },
+      () => false,
+    );
+    const record = { current, publish };
+    let records = this.#projectWorktreeUpdates.get(repository);
+    if (!records) this.#projectWorktreeUpdates.set(repository, (records = new Set()));
+    records.add(record);
+    const roots = project.onDidChangePaths(() => {
+      if (!disposed && !this.destroyed && watcher) publish({ paths: [], statusRefresh: null });
+    });
+    const topology = this.onDidChange(() => {
+      const next = current();
+      if (covered && !next) publish({ paths: [], statusRefresh: null });
+      covered = next;
+    });
+    return {
+      ready,
+      covers: (event) =>
+        current() && this.fileMoves.size === 0 && projectWorktreeUpdatePath(root, event) != null,
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        roots.dispose();
+        topology.dispose();
+        records.delete(record);
+        if (records.size === 0) this.#projectWorktreeUpdates.delete(repository);
+      },
+    };
+  }
+
+  scheduleRepositoryRefreshPlan(pending, worktreeUpdates) {
     for (const [repository, hint] of pending) {
       const entry = this.entryByRepository.get(repository);
       if (
@@ -2883,7 +3010,23 @@ module.exports = class RepositoryRegistry {
       ) {
         continue;
       }
-      if (hint !== "refs") repository.scheduleStatusSnapshotRefresh();
+      if (hint !== "refs") {
+        const updates = worktreeUpdates?.get(repository);
+        const subscriptions = updates
+          ? [...(this.#projectWorktreeUpdates.get(repository) ?? [])].filter((record) =>
+              record.current(),
+            )
+          : [];
+        if (subscriptions.length) {
+          const statusRefresh = repository.refreshStatusSnapshot({ debounce: true });
+          statusRefresh.catch((error) => repository.reportBackgroundSnapshotError(error));
+          const paths = Object.freeze([...updates]);
+          const change = Object.freeze({ paths, statusRefresh });
+          for (const record of subscriptions) {
+            if (record.current()) record.publish(change);
+          }
+        } else repository.scheduleStatusSnapshotRefresh();
+      }
       // Re-reading the refs costs several Git processes, so it is reserved for
       // the entries that can actually have moved a ref or a worktree.
       if (hint !== "status") repository.scheduleRefsSnapshotRefresh();
