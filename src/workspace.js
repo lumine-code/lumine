@@ -2787,7 +2787,7 @@ module.exports = class Workspace extends Model {
         openingPanes.get(container) ?? container.getActivePane();
       if (typeof itemOrURI === "string") {
         ({ uri, options } = normalizePathOpening(this.project.resolvePath(itemOrURI), options));
-        if (path.isAbsolute(uri)) {
+        if (typeof uri === "string" && path.isAbsolute(uri)) {
           let moves = this.fileDocuments.getPendingFileMoves(uri);
           while (moves.length > 0) {
             await waitForOpen(Promise.allSettled(moves.map(({ settled }) => settled)));

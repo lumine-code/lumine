@@ -260,6 +260,12 @@ describe("Workspace", () => {
   });
 
   describe("::open(itemOrURI, options)", () => {
+    it("opens an untitled editor for an empty URI", async () => {
+      const editor = await workspace.open("");
+      expect(editor).toBe(workspace.getActiveTextEditor());
+      expect(editor.getPath()).toBeUndefined();
+    });
+
     it("allows a URI opener to build a text editor without file options", async () => {
       const filePath = lumine.project.resolvePath("a");
       const opener = workspace.addOpener((uri) => {
