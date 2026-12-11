@@ -1,11 +1,13 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { getEventListeners, once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const PieceTree = require("../../src/piece-tree");
 const TextBuffer = require("../../src/text-buffer");
 const { DocumentSearch, searchPattern, buildReplacement } = require("../../src/document-search");
+const SearchWorker = require("../../src/document-search-worker-client");
 
 function expected(text, regex) {
   const expression = new RegExp(
@@ -204,6 +206,55 @@ test("pathological native expressions time out away from the main thread", async
   await assert.rejects(session.collect(), { code: "ERR_SEARCH_TIMEOUT" });
   clearTimeout(timer);
   assert.equal(responsive, true);
+});
+
+test("unexpected native worker exit rejects search without reporting a regex timeout", async (t) => {
+  const search = new SearchWorker();
+  t.after(() => search.dispose());
+  const pending = assert.rejects(
+    search.request({ text: "a".repeat(10000), source: "(a+)+b", flags: "g", lastIndex: 0 }),
+    /Document search worker exited with code/,
+  );
+  await search.worker.terminate();
+  await pending;
+  await assert.rejects(search.request({ next: true }), /Document search worker exited with code/);
+});
+
+test("a native postMessage cloning failure retires the worker and its abort listener", async (t) => {
+  const { signal } = new AbortController();
+  const search = new SearchWorker(signal);
+  t.after(() => search.dispose());
+  const exited = once(search.worker, "exit");
+  await assert.rejects(search.request({ notCloneable() {} }), { name: "DataCloneError" });
+  assert.equal(search.pending, null);
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+  await exited;
+  await assert.rejects(search.request({ next: true }), { name: "DataCloneError" });
+});
+
+test("disposing a native worker settles the pending request and blocks later requests", async () => {
+  const search = new SearchWorker();
+  const pending = assert.rejects(
+    search.request({ text: "a".repeat(10000), source: "(a+)+b", flags: "g", lastIndex: 0 }),
+    /Document search worker is closed/,
+  );
+  search.dispose();
+  search.dispose();
+  await pending;
+  await assert.rejects(search.request({ next: true }), /Document search worker is closed/);
+});
+
+test("a concurrent request cannot replace the active search worker's pending reply", async (t) => {
+  const search = new SearchWorker();
+  t.after(() => search.dispose());
+  const pending = search.request({ text: "needle", source: "needle", flags: "g", lastIndex: 0 });
+  await assert.rejects(
+    search.request({ next: true }),
+    /Document search worker has a pending request/,
+  );
+  const result = await pending;
+  assert.equal(result.matches[0]?.[0], "needle");
+  assert.equal(result.done, true);
 });
 
 test("replacement templates retain capture and full-source prefix/suffix semantics", async () => {
