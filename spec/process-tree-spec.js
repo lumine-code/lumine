@@ -96,6 +96,45 @@ describe("Owned process termination", () => {
     }
   });
 
+  for (const disappears of [true, false]) {
+    it(`treats a Darwin group EPERM as ${disappears ? "transient only after ESRCH" : "unconfirmed at the deadline"}`, async () => {
+      const child = standIn();
+      child.exitCode = 0;
+      const originalError = Object.assign(new Error("Group could not be signaled"), {
+        code: "EPERM",
+      });
+      let probes = 0;
+      const kill = spyOn(process, "kill").and.callFake((_pid, signal) => {
+        if (signal === "SIGKILL") throw originalError;
+        if (disappears && ++probes === 2)
+          throw Object.assign(new Error("Group has exited"), { code: "ESRCH" });
+        throw Object.assign(new Error("Group status could not be read"), { code: "EPERM" });
+      });
+
+      const original = Object.getOwnPropertyDescriptor(process, "platform");
+      Object.defineProperty(process, "platform", { ...original, value: "darwin" });
+      let pending;
+      try {
+        pending = terminateOwnedProcess(child, {
+          scope: "group",
+          timeoutMs: disappears ? 1000 : 25,
+        });
+      } finally {
+        Object.defineProperty(process, "platform", original);
+      }
+
+      const result = await pending;
+      expect(result.exited).toBeTrue();
+      expect(result.verified).toBe(disappears);
+      expect(result.error).toBe(disappears ? null : originalError);
+      expect(kill.calls.first().args).toEqual([-4321, "SIGKILL"]);
+      const probesAfterKill = kill.calls.allArgs().slice(1);
+      expect(probesAfterKill.length).toBeGreaterThan(0);
+      expect(probesAfterKill.every(([pid, signal]) => pid === -4321 && signal === 0)).toBeTrue();
+      expect(child.kill).not.toHaveBeenCalled();
+    });
+  }
+
   it("retires an actual child tree and frees its descendant's socket", async () => {
     const descendant = `
       const { createServer } = require('node:net');

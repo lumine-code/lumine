@@ -323,16 +323,24 @@ async function forceStop(child, exit, operation, timeoutMs, sweepTimeoutMs) {
 }
 
 async function drainOwnedGroup(pid, deadline) {
-  try {
-    process.kill(-pid, "SIGKILL");
-    for (;;) {
-      process.kill(-pid, 0);
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) return new Error(`Process group ${pid} did not exit after cancellation.`);
-      await new Promise((resolve) => timers.setTimeout(resolve, Math.min(25, remaining)).unref?.());
+  const darwin = process.platform === "darwin";
+  let ambiguous;
+  for (let signal = "SIGKILL"; ; signal = 0) {
+    try {
+      process.kill(-pid, signal);
+    } catch (error) {
+      if (error.code === "ESRCH") return null;
+      if (!darwin || error.code !== "EPERM") return error;
+      // Darwin can return EPERM for a group whose remaining members are
+      // zombies. Keep the error until a read-only probe proves it is gone.
+      ambiguous ??= error;
     }
-  } catch (error) {
-    return error.code === "ESRCH" ? null : error;
+    if (signal) continue;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      return ambiguous ?? new Error(`Process group ${pid} did not exit after cancellation.`);
+    }
+    await new Promise((resolve) => timers.setTimeout(resolve, Math.min(25, remaining)).unref?.());
   }
 }
 
