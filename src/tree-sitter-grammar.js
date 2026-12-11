@@ -6,6 +6,7 @@ const TreeSitterParser = require("./tree-sitter-parser");
 const { createHash } = require("node:crypto");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const { watchFile } = require("./file-watch");
+const { ancestors } = require("./file-watch-paths");
 const { normalizeDelimiters } = require("./comment-utils.js");
 const { compileInjectionQuery } = require("./tree-sitter-injections");
 const { normalizeInputEditPolicy } = require("./tree-sitter-input-policy");
@@ -41,6 +42,23 @@ function invalidatedLanguageError() {
   const error = new Error("Grammar language load was invalidated");
   error.name = "AbortError";
   return error;
+}
+
+function isArchivedQueryPath(filePath) {
+  if (!process.versions.electron || !/\.asar[\\/]/i.test(filePath)) return false;
+  // Electron's patched fs presents archives as directories, but a native
+  // watcher needs an actual directory. Real folders can also end in .asar.
+  // eslint-disable-next-line n/no-missing-require -- Built into Electron, absent in standalone Node.
+  const diskFs = require("original-fs");
+  return ancestors(path.dirname(filePath)).some((directory) => {
+    if (!directory.toLowerCase().endsWith(".asar")) return false;
+    try {
+      return diskFs.statSync(directory).isFile() && fs.statSync(directory).isDirectory();
+    } catch {
+      // The query read and watcher still report inaccessible or missing paths.
+      return false;
+    }
+  });
 }
 
 /**
@@ -725,6 +743,7 @@ module.exports = class TreeSitterGrammar {
   // re-applied when it changes. Occurs only in dev mode.
   observeQueryFile(filePaths, queryType) {
     for (let filePath of filePaths) {
+      if (isArchivedQueryPath(filePath)) continue;
       const onChange = () => {
         const generation = this.queryLoadGeneration;
         let existingQuery = this[queryType];

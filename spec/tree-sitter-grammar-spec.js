@@ -3,7 +3,9 @@ const os = require("os");
 const path = require("path");
 const CSON = require("@lumine-code/season");
 const WebTreeSitter = require("web-tree-sitter");
+const { createPackage } = require("@electron/asar");
 const { Disposable } = require("@lumine-code/event-kit");
+const { runNativeFixture } = require("../script/native-process-fixture");
 const TreeSitterGrammar = require("../src/tree-sitter-grammar");
 const TreeSitterLanguageMode = require("../src/tree-sitter-language-mode");
 
@@ -22,6 +24,56 @@ async function conditionPromise(predicate, timeoutMs = 4000) {
       throw new Error("Timed out waiting for condition");
     }
     await wait(10);
+  }
+}
+
+async function checkArchivedQuery(grammarModule, archive, editableQuery) {
+  const assert = require("node:assert/strict");
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const Grammar = require(grammarModule);
+  globalThis.lumine = { window: { isDevMode: () => true, isSpecMode: () => false } };
+  const watched = new Map();
+  const disposable = { dispose() {} };
+  const fileWatchClient = {
+    watchFile(file) {
+      return {
+        ...disposable,
+        ready: new Promise(() => {}),
+        onDidChange(callback) {
+          watched.set(file, callback);
+          return disposable;
+        },
+        onDidInvalidate: () => disposable,
+        onDidError: () => disposable,
+      };
+    },
+  };
+  const grammar = new Grammar({ fileWatchClient }, path.join(archive, "grammar.json"), {
+    name: "ASAR query test",
+    scopeName: "source.asar-query-test",
+    treeSitter: {
+      grammar: "grammar.wasm",
+      highlightsQuery: ["packaged.scm", path.relative(archive, editableQuery)],
+    },
+  });
+  try {
+    assert.deepEqual((await grammar.getQuery("highlightsQuery")).captureNames, [
+      "packaged",
+      "disk",
+    ]);
+    assert.deepEqual([...watched.keys()], [editableQuery]);
+    const changed = new Promise((resolve) => grammar.onDidChangeQuery(resolve));
+    fs.writeFileSync(editableQuery, "(identifier) @edited");
+    watched.get(editableQuery)();
+    assert.equal((await changed).filePath, editableQuery);
+    assert.deepEqual((await grammar.getQuery("highlightsQuery")).captureNames, [
+      "packaged",
+      "edited",
+    ]);
+    console.log("ASAR_QUERY_OBSERVATION_PASSED");
+  } finally {
+    grammar.deactivate();
   }
 }
 
@@ -66,6 +118,34 @@ describe("TreeSitterGrammar", () => {
   }
 
   describe("WASM runtime", () => {
+    it("only watches editable query files when a grammar also loads from ASAR", async () => {
+      const source = path.join(tempDir, "archive-source");
+      const archive = path.join(tempDir, "grammar.asar");
+      const editable = path.join(tempDir, "editable.asar");
+      fs.mkdirSync(source);
+      fs.mkdirSync(editable);
+      fs.copyFileSync(wasmPath, path.join(source, "grammar.wasm"));
+      fs.writeFileSync(path.join(source, "packaged.scm"), "(identifier) @packaged");
+      const editableQuery = path.join(editable, "query.scm");
+      fs.writeFileSync(editableQuery, "(identifier) @disk");
+      await createPackage(source, archive);
+
+      // Electron caches open ASAR handles. Let the child exit before Windows removes the fixture.
+      const result = await runNativeFixture(
+        process.execPath,
+        [
+          "-e",
+          `(${checkArchivedQuery})(...process.argv.slice(1)).catch(error => { console.error(error); process.exitCode = 1; });`,
+          require.resolve("../src/tree-sitter-grammar"),
+          archive,
+          editableQuery,
+        ],
+        { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, timeout: 8000 },
+      );
+      expect(result.status).withContext(result.stderr).toBe(0);
+      expect(result.stdout).toContain("ASAR_QUERY_OBSERVATION_PASSED");
+    }, 10000);
+
     it("finishes subscriptions and query cleanup when a removal observer throws", async () => {
       const queryPath = writeQueryFile("highlights.scm", "(identifier) @variable");
       const grammar = makeGrammar({ highlightsQuery: path.basename(queryPath) });
