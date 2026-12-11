@@ -115,7 +115,7 @@
     "timecop": "github:lumine-code/timecop#7820b502401b31dbb661d102988056e2474d6d99",
     "tinyglobby": "^0.2.17",
     "title-bar": "github:lumine-code/title-bar#887eff267610e95aaceecc78586edc51413c96a7",
-    "tree-view": "github:lumine-code/tree-view#bd3ef884eca75e39b17912fd49c8f49a4ca197c3",
+    "tree-view": "github:lumine-code/tree-view#66f4488e58c0fdc406728c8871e31645cb93e64b",
     "web-tree-sitter": "0.27.2",
     "whitespace": "github:lumine-code/whitespace#1303836ffd9ab54e25777633ac097c03a38e9022",
     "winattr": "^4.0.0",
