@@ -35,8 +35,12 @@ class SyntaxWorkerClient {
       event.preventDefault?.();
       this.close(new Error(event.message || "Syntax worker failed"));
     };
-    this.worker.onmessageerror = () =>
-      this.close(new Error("Unable to decode a syntax worker message"));
+    // Chromium dispatches this event even without an onmessageerror property.
+    this.worker.addEventListener(
+      "messageerror",
+      () => this.close(new Error("Unable to decode a syntax worker message")),
+      { once: true },
+    );
   }
 
   onDidReceiveEvent(callback) {
@@ -45,6 +49,15 @@ class SyntaxWorkerClient {
 
   onDidClose(callback) {
     return this.emitter.on("close", callback);
+  }
+
+  #takeRequest(id) {
+    const request = this.pending.get(id);
+    if (request) {
+      this.pending.delete(id);
+      request.cleanup();
+    }
+    return request;
   }
 
   async receive(message) {
@@ -61,34 +74,48 @@ class SyntaxWorkerClient {
     }
     if (message.type === "chunk") {
       try {
-        if (message.sequence !== request.sequence++) throw new Error("Invalid syntax stream order");
+        if (message.sequence !== request.sequence || request.awaitingAck)
+          throw new Error("Invalid syntax stream order");
         if (!request.onChunk) throw new Error("Syntax stream has no consumer");
+        request.awaitingAck = true;
         const value = await request.onChunk(message.value);
-        if (this.pending.get(message.id) === request)
-          this.send({ type: "ack", id: message.id, sequence: message.sequence, value });
+        if (this.pending.get(message.id) !== request) return;
+        request.awaitingAck = false;
+        request.sequence++;
+        // A consumer can return an acknowledgement value that cannot be cloned.
+        this.worker.postMessage({ type: "ack", id: message.id, sequence: message.sequence, value });
       } catch (error) {
-        this.pending.delete(message.id);
-        request.cleanup();
-        request.reject(error);
-        this.send({ type: "cancel", id: message.id });
+        if (this.#takeRequest(message.id)) {
+          request.reject(error);
+          this.send({ type: "cancel", id: message.id });
+        }
       }
       return;
     }
-    this.pending.delete(message.id);
-    request.cleanup();
+    let error;
     if (message.type === "error") {
-      const error = new Error(message.error.message);
-      error.name = message.error.name;
-      error.code = message.error.code;
-      error.reason = message.error.reason;
-      if (message.error.stack) error.stack = message.error.stack;
-      request.reject(error);
-    } else if (message.type === "result") request.resolve(message.value);
-    else request.reject(new Error("Invalid syntax worker response"));
+      const response = message.error;
+      if (typeof response?.message !== "string")
+        throw new Error("Invalid syntax worker error response");
+      error = new Error(response.message);
+      error.name = response.name;
+      error.code = response.code;
+      error.reason = response.reason;
+      if (response.stack) error.stack = response.stack;
+    } else if (message.type !== "result") error = new Error("Invalid syntax worker response");
+    this.#takeRequest(message.id);
+    if (error) request.reject(error);
+    else request.resolve(message.value);
   }
 
-  send(message, transfer = []) {
-    if (!this.closed) this.worker.postMessage(message, transfer);
+  send(message) {
+    if (this.closed) return;
+    try {
+      this.worker.postMessage(message);
+    } catch (error) {
+      // These control packets carry no caller data. The worker may still be waiting for them.
+      this.close(error);
+    }
   }
 
   request(operation, data, { signal, onChunk, transfer = [] } = {}) {
@@ -97,20 +124,17 @@ class SyntaxWorkerClient {
     return new Promise((resolve, reject) => {
       const id = ++this.nextRequest;
       const abort = () => {
-        if (!this.pending.delete(id)) return;
-        cleanup();
-        this.send({ type: "cancel", id });
+        if (!this.#takeRequest(id)) return;
         reject(signal.reason ?? abortError());
+        this.send({ type: "cancel", id });
       };
       const cleanup = () => signal?.removeEventListener("abort", abort);
-      this.pending.set(id, { resolve, reject, cleanup, onChunk, sequence: 0 });
+      this.pending.set(id, { resolve, reject, cleanup, onChunk, sequence: 0, awaitingAck: false });
       signal?.addEventListener("abort", abort, { once: true });
       try {
         this.worker.postMessage({ type: "request", id, operation, data }, transfer);
       } catch (error) {
-        this.pending.delete(id);
-        cleanup();
-        reject(error);
+        this.#takeRequest(id)?.reject(error);
       }
     });
   }

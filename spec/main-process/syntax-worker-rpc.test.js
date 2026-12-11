@@ -7,7 +7,7 @@ const tick = () => new Promise(setImmediate);
 function connection(dispatch) {
   const packets = [];
   let endpoint;
-  const transport = {
+  const transport = Object.assign(new EventTarget(), {
     postMessage(message, transfer = []) {
       packets.push(message);
       const clone = structuredClone(message, { transfer });
@@ -16,7 +16,7 @@ function connection(dispatch) {
     terminate() {
       endpoint.close();
     },
-  };
+  });
   const client = new Client({ workerFactory: () => transport });
   endpoint = new Endpoint({
     dispatch,
@@ -25,7 +25,7 @@ function connection(dispatch) {
       setImmediate(() => transport.onmessage({ data: clone }));
     },
   });
-  return { client, endpoint, packets };
+  return { client, endpoint, packets, transport };
 }
 
 test("streams apply backpressure until asynchronous consumers accept transferred packets", async () => {
@@ -102,6 +102,38 @@ test("cancelling a blocked stream releases its acknowledgement wait and rejects 
   }
 });
 
+test("rejects an overlapping stream packet before giving it to the consumer", async () => {
+  const { client, packets, transport } = connection((_op, _data, { emit }) => emit("first"));
+  const received = [],
+    started = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  try {
+    const request = client.request("stream", null, {
+      onChunk(value) {
+        received.push(value);
+        started.resolve();
+        return release.promise;
+      },
+    });
+    const rejection = assert.rejects(request, /Invalid syntax stream order/);
+    await started.promise;
+    transport.onmessage({
+      data: { id: packets[0].id, type: "chunk", sequence: 1, value: "overlapping" },
+    });
+    await rejection;
+    release.resolve();
+    await tick();
+    assert.deepEqual(received, ["first"]);
+    assert.deepEqual(
+      packets.map(({ type }) => type),
+      ["request", "cancel"],
+    );
+  } finally {
+    release.resolve();
+    client.close();
+  }
+});
+
 test("consumer failures cancel streams and later requests remain usable", async () => {
   const { client } = connection(async (op, value, { emit }) => {
     if (op === "stream") await emit(value);
@@ -116,6 +148,9 @@ test("consumer failures cancel streams and later requests remain usable", async 
       }),
       /decode/,
     );
+    await assert.rejects(client.request("stream", 3, { onChunk: () => () => {} }), {
+      name: "DataCloneError",
+    });
     assert.equal(await client.request("echo", 7), 7);
   } finally {
     client.close();
@@ -123,11 +158,11 @@ test("consumer failures cancel streams and later requests remain usable", async 
 });
 
 test("dispatch invalidation releases the transport acknowledgement without consumer cooperation", async () => {
-  let invalidate, release, abandoned;
+  let invalidate, release, rejectChunk, abandoned;
   const invalidation = new Promise((_, reject) => {
     invalidate = reject;
   });
-  const { client, endpoint } = connection(async (_op, _data, { emit }) =>
+  const { client, endpoint, packets } = connection(async (_op, _data, { emit }) =>
     Promise.race([
       emit("first").catch((error) => {
         abandoned = error;
@@ -139,8 +174,9 @@ test("dispatch invalidation releases the transport acknowledgement without consu
   try {
     const result = client.request("stream", null, {
       onChunk: () =>
-        new Promise((resolve) => {
+        new Promise((resolve, reject) => {
           release = resolve;
+          rejectChunk = reject;
         }),
     });
     const rejection = assert.rejects(result, { name: "AbortError" });
@@ -150,8 +186,56 @@ test("dispatch invalidation releases the transport acknowledgement without consu
     assert.equal(abandoned?.name, "AbortError");
     assert.equal(endpoint.jobs.size, 0);
     assert.equal(client.pending.size, 0);
+    rejectChunk(new Error("Obsolete consumer failure"));
+    await tick();
+    assert.deepEqual(
+      packets.map(({ type }) => type),
+      ["request"],
+    );
   } finally {
     release?.();
+    client.close();
+  }
+});
+
+test("a failed cancel settles the caller and retires the transport with its other requests", async () => {
+  const { client, transport } = connection(() => new Promise(() => {}));
+  const controller = new AbortController();
+  const cancelled = new Error("Caller cancelled");
+  const failed = new Error("Could not send cancellation");
+  const closeReasons = [];
+  client.onDidClose((error) => closeReasons.push(error));
+  const postMessage = transport.postMessage;
+  transport.postMessage = (message) => {
+    if (message.type === "cancel") throw failed;
+    postMessage(message);
+  };
+  try {
+    const request = assert.rejects(
+      client.request("wait", 1, { signal: controller.signal }),
+      cancelled,
+    );
+    const neighbour = assert.rejects(client.request("wait", 2), failed);
+    controller.abort(cancelled);
+    await Promise.all([request, neighbour]);
+    client.close();
+    assert.deepEqual(closeReasons, [failed]);
+    assert.equal(client.pending.size, 0);
+  } finally {
+    client.close();
+  }
+});
+
+test("a malformed error response rejects the affected request when closing the connection", async () => {
+  const { client, packets, transport } = connection(() => new Promise(() => {}));
+  try {
+    const result = client.request("wait", 1).catch((error) => error);
+    transport.onmessage({ data: { id: packets[0].id, type: "error" } });
+    const failure = await Promise.race([result, tick()]);
+    assert.match(failure?.message ?? "", /Invalid syntax worker error response/);
+    assert.equal(client.closed, true);
+    assert.equal(client.pending.size, 0);
+  } finally {
     client.close();
   }
 });

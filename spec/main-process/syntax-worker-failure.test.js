@@ -95,12 +95,12 @@ function setup() {
       worker.stderr.on("data", (chunk) => {
         stderr += chunk;
       });
-      const transport = {
+      const transport = Object.assign(new EventTarget(), {
         postMessage: (data, transfer) => worker.postMessage(data, transfer),
         terminate: () => {
           void worker.terminate();
         },
-      };
+      });
       worker.on("message", (data) => transport.onmessage?.({ data }));
       worker.on("error", (error) =>
         transport.onerror?.({ message: error.message, preventDefault() {} }),
