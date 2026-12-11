@@ -25,6 +25,36 @@ describe("Viewport column syntax", () => {
         jasmine.attachToDOM(element);
         element.setUpdatedSynchronously(true);
         const c = element.component;
+        const lineStart = (line) =>
+          wrapped
+            ? editor.bufferPositionForScreenPosition([c.renderedScreenLinesStartRow, 0])
+            : new Point(0, line.startScreenColumn);
+        const hasExactPaint = (line) => {
+          const start = lineStart(line);
+          return mode.cache.covers(
+            start,
+            new Point(0, start.column + line.lineText.length),
+            {
+              revision: editor.getBuffer().getTextRevision(),
+              generation: mode.session.generation,
+              presentation: mode.presentationVersion,
+              quality: "exact",
+            },
+            (snapshot) => snapshot.bounded !== false,
+          );
+        };
+        const paintViewport = async (description) => {
+          await mode.refresh();
+          let line;
+          await conditionPromise(() => {
+            c.updateSync();
+            line = wrapped
+              ? c.renderedScreenLines[0]
+              : c.renderedScreenLines.find((line) => line.startScreenColumn > 100000);
+            return line && hasExactPaint(line);
+          }, description);
+          return line;
+        };
         c.updateSync();
         await mode.refresh();
         spyOn(mode, "schedule");
@@ -49,24 +79,14 @@ describe("Viewport column syntax", () => {
         expect(requested.priority).toBe(0);
         expect(requested.windows.some(({ start }) => start.column > 100000)).toBeTrue();
         expect(mode.cache.snapshots.length).toBe(0);
-        await mode.refresh();
-        c.updateSync();
-        let line = wrapped
-          ? c.renderedScreenLines[0]
-          : c.renderedScreenLines.find((l) => l.startScreenColumn > 100000);
+        // The cold-cache checks run with scheduling paused. A limited paint can
+        // finish refresh before its scheduled correction reaches the screen.
+        jasmine.unspy(mode, "schedule");
+        let line = await paintViewport("exact paint for the distant viewport");
         expect(line).toBeDefined();
-        const start = wrapped
-          ? editor.bufferPositionForScreenPosition([c.renderedScreenLinesStartRow, 0])
-          : new Point(0, line.startScreenColumn);
+        const start = lineStart(line);
         expect(start.column).toBeGreaterThan(100000);
-        expect(
-          mode.cache.covers(
-            start,
-            new Point(0, start.column + line.lineText.length),
-            null,
-            (s) => s.bounded !== false,
-          ),
-        ).toBeTrue();
+        expect(hasExactPaint(line)).toBeTrue();
         const first = Math.ceil(start.column / fragment.length) * fragment.length;
         expect(mode.scopeDescriptorForPosition([0, first + 1]).scopes).toContain(
           "storage.type.const.js",
@@ -79,11 +99,7 @@ describe("Viewport column syntax", () => {
           editor.getBuffer().insert([0, 0], "/*");
         });
         await mode.atGrammarSettlement();
-        await mode.refresh();
-        c.updateSync();
-        line = wrapped
-          ? c.renderedScreenLines[0]
-          : c.renderedScreenLines.find((l) => l.startScreenColumn > 100000);
+        line = await paintViewport("exact paint after wrapping the source in a comment");
         expect(
           line.tags.some(
             (t) => t < 0 && editor.displayLayer.classNameForTag(t)?.includes("syntax--comment"),
@@ -91,11 +107,7 @@ describe("Viewport column syntax", () => {
         ).toBeTrue();
         editor.undo();
         await mode.atGrammarSettlement();
-        await mode.refresh();
-        c.updateSync();
-        line = wrapped
-          ? c.renderedScreenLines[0]
-          : c.renderedScreenLines.find((l) => l.startScreenColumn > 100000);
+        line = await paintViewport("exact paint after undoing the comment");
         expect(
           line.tags.some(
             (t) => t < 0 && editor.displayLayer.classNameForTag(t)?.includes("syntax--string"),
