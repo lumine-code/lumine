@@ -126,7 +126,14 @@ module.exports = class FileDocumentRegistry {
   getPendingFileMoves(filePath) {
     if (this.#moves.size === 0) return [];
     const requestedPath = path.resolve(filePath);
-    const resolved = canonicalPath(requestedPath);
+    let resolved = requestedPath;
+    try {
+      resolved = canonicalPath(requestedPath);
+    } catch (error) {
+      // An inaccessible open may still match the move's original spelling.
+      // Looking up an alias must not make unrelated moves depend on that open.
+      if (typeof error?.code !== "string") throw error;
+    }
     const pending = [];
     for (const { paths, token, spellings } of this.#moves) {
       const prepared = spellings.get(requestedPath);

@@ -1131,7 +1131,12 @@ module.exports = class Workspace extends Model {
     // A worker cannot start after failed preparation. Release both scopes even
     // if the caller returns without explicitly completing a rejected move.
     void ready.catch(() => complete().catch(() => {}));
-    this.cancelPathOpensForFileMove(documents);
+    try {
+      this.cancelPathOpensForFileMove(documents);
+    } catch (error) {
+      void complete().catch((releaseError) => console.error(releaseError));
+      throw error;
+    }
     return { ready, complete };
   }
 

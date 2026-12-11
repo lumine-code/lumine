@@ -108,6 +108,77 @@ describe("file document moves", () => {
     expect(editor.getPath()).toBe(oldPath);
   });
 
+  it("releases both move scopes when the opener matcher throws after preparation starts", async () => {
+    const workspace = lumine.workspace;
+    const editor = await openExisting("dir/a.txt");
+    const oldPath = editor.getPath();
+    const newPath = path.join(root, "renamed.txt");
+    const moves = [{ oldPath, newPath }];
+    const failure = new Error("Unable to match an in-flight open");
+    const match = spyOn(workspace, "cancelPathOpensForFileMove").and.throwError(failure);
+
+    expect(() => workspace.beginFileMove(moves)).toThrow(failure);
+
+    await conditionPromise(() => !workspace.hasPendingFileMoves());
+    expect(workspace.fileDocuments.getPendingFileMoves(oldPath)).toEqual([]);
+    expect(lumine.project.repositoryRegistry.isFileMoveDestination(newPath)).toBeFalse();
+    expect(editor.getBuffer().fileWatchOperationDepth).toBe(0);
+    expect(editor.getPath()).toBe(oldPath);
+
+    match.and.callThrough();
+    const retry = workspace.beginFileMove(moves);
+    await retry.ready;
+    await retry.complete();
+  });
+
+  for (const affected of [false, true]) {
+    it(`matches an inaccessible pending open ${affected ? "inside" : "outside"} the moved directory`, async () => {
+      const workspace = lumine.workspace;
+      const pendingPath = path.join(root, affected ? "dir" : "dir-other", "a.txt");
+      const oldPath = path.join(root, "dir");
+      const newPath = path.join(root, "renamed");
+      const confirmed = [{ oldPath, newPath, isDirectory: true }];
+      const entered = Promise.withResolvers();
+      const released = Promise.withResolvers();
+      const openTextFile = workspace.openTextFile.bind(workspace);
+      spyOn(workspace, "openTextFile").and.callFake(async (uri, ...args) => {
+        if (uri === pendingPath) {
+          entered.resolve();
+          await released.promise;
+        }
+        return openTextFile(uri, ...args);
+      });
+      const opening = workspace.open(pendingPath);
+      let move, realpath;
+      try {
+        await entered.promise;
+        const resolve = fs.realpathSync.native;
+        const denied = Object.assign(new Error("Cannot resolve pending file"), { code: "EACCES" });
+        realpath = spyOn(fs.realpathSync, "native").and.callFake((target, ...args) => {
+          if (target === pendingPath) throw denied;
+          return resolve(target, ...args);
+        });
+
+        move = workspace.beginFileMove(confirmed);
+        realpath.and.callThrough();
+        await move.ready;
+        if (affected) expect(await opening).toBeUndefined();
+        await fs.promises.rename(oldPath, newPath);
+        await move.complete(confirmed);
+      } finally {
+        realpath?.and.callThrough();
+        released.resolve();
+        await move?.complete();
+      }
+
+      const opened = await opening;
+      if (affected) expect(workspace.paneForURI(pendingPath)).toBeUndefined();
+      else expect(opened.getPath()).toBe(pendingPath);
+      expect((await workspace.open(path.join(newPath, "a.txt"))).getText()).toBe("base");
+      expect(workspace.hasPendingFileMoves()).toBeFalse();
+    });
+  }
+
   it("retires an open still reading the source when a move starts", async () => {
     const workspace = lumine.workspace;
     const oldPath = path.join(root, "dir", "a.txt");
