@@ -1,3 +1,5 @@
+const waitWithSignal = require("./wait-with-signal");
+
 const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
 const DEFAULT_MAX_ENTRIES = 256;
 
@@ -25,7 +27,6 @@ module.exports = class GitBlobCache {
     this.bytes = 0;
     this.entries = new Map();
     this.inflight = new Map();
-    this.generation = 0;
   }
 
   get(key) {
@@ -61,14 +62,12 @@ module.exports = class GitBlobCache {
     const cached = this.get(key);
     if (cached !== undefined) return Promise.resolve(cached);
     let flight = this.inflight.get(key);
-    if (flight && !flight.accepting) flight = null;
     if (!flight) {
       const controller = new AbortController();
-      const generation = this.generation;
-      flight = { accepting: true, controller, waiters: 0, promise: null };
+      flight = { controller, waiters: 0, promise: null };
       flight.promise = Promise.resolve()
         .then(() => load({ signal: controller.signal }))
-        .then((value) => (generation === this.generation ? this.set(key, value) : value))
+        .then((value) => (controller.signal.aborted ? value : this.set(key, value)))
         .finally(() => {
           if (this.inflight.get(key) === flight) this.inflight.delete(key);
         });
@@ -76,43 +75,23 @@ module.exports = class GitBlobCache {
     }
 
     flight.waiters++;
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return false;
-        settled = true;
-        signal?.removeEventListener("abort", onAbort);
-        flight.waiters--;
-        return true;
-      };
-      const onAbort = () => {
-        if (!finish()) return;
-        if (flight.waiters === 0) {
-          flight.accepting = false;
-          flight.controller.abort();
-        }
-        reject(abortError());
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      flight.promise.then(
-        (value) => {
-          if (finish()) resolve(value);
-        },
-        (error) => {
-          if (finish()) reject(error);
-        },
-      );
+    if (!signal) return flight.promise;
+    return waitWithSignal(flight.promise, signal, () => {
+      flight.waiters--;
+      if (flight.waiters === 0 && this.inflight.get(key) === flight) {
+        // A loader's abort handler can immediately request the same key.
+        this.inflight.delete(key);
+        flight.controller.abort();
+      }
+      throw abortError();
     });
   }
 
   clear() {
-    this.generation++;
+    const pending = this.inflight;
+    this.inflight = new Map();
     this.entries.clear();
-    for (const flight of this.inflight.values()) {
-      flight.accepting = false;
-      flight.controller.abort();
-    }
-    this.inflight.clear();
     this.bytes = 0;
+    for (const flight of pending.values()) flight.controller.abort();
   }
 };

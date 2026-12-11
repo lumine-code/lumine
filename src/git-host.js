@@ -16,6 +16,7 @@ const {
   validateStreamManifest,
 } = require("./git-host-stream");
 const { normalizeGitOperationError } = require("./git-error");
+const waitWithSignal = require("./wait-with-signal");
 const STARTUP_TIMEOUT_MS = 30_000;
 
 // Renderer-side transport for the git-host worker: one long-lived forked process
@@ -32,6 +33,10 @@ function abortError() {
   error.name = "AbortError";
   error.code = "ABORT_ERR";
   return error;
+}
+
+function abortWait() {
+  throw abortError();
 }
 
 function restartError() {
@@ -738,32 +743,14 @@ class GitHost {
     if (isUnloading()) return abandonedRequest();
     // A reset must not let a new worker mutate shared metadata until the old
     // worker has cancelled and drained its Git process trees.
-    if (retiringWorkers.size) await Promise.all([...retiringWorkers]);
-    signal?.throwIfAborted();
+    if (retiringWorkers.size) {
+      await waitWithSignal(Promise.all(retiringWorkers), signal, abortWait);
+      if (signal?.aborted) throw abortError();
+      if (isUnloading()) return abandonedRequest();
+    }
 
     const started = this.ensureStarted();
-    if (signal) {
-      await new Promise((resolve, reject) => {
-        const onAbort = () => {
-          signal.removeEventListener("abort", onAbort);
-          reject(abortError());
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-        started.then(
-          () => {
-            signal.removeEventListener("abort", onAbort);
-            resolve();
-          },
-          (error) => {
-            signal.removeEventListener("abort", onAbort);
-            reject(error);
-          },
-        );
-        if (signal.aborted) onAbort();
-      });
-    } else {
-      await started;
-    }
+    await waitWithSignal(started, signal, abortWait);
     // AbortSignal does not replay an abort event to a listener attached after
     // it fired. Recheck after startup so cancellation during the ready
     // handshake cannot accidentally execute the operation.

@@ -1073,6 +1073,38 @@ describe("GitHost transport", () => {
     expect(error.code).toBe("ABORT_ERR");
   });
 
+  it("cancels just one caller while the previous worker is still retiring", async () => {
+    const startup = host.ensureStarted();
+    await ready();
+    await startup;
+    const retiring = current();
+    retiring.disconnect = jasmine.createSpy("disconnect");
+    host.terminate();
+    const controller = new AbortController();
+    const failure = jasmine.createSpy("failure");
+    const cancelled = host.request("snapshot", {}, { signal: controller.signal }).catch(failure);
+    const surviving = host.request("snapshot", {});
+    try {
+      controller.abort(new Error("caller stopped"));
+      await flush();
+      expect(failure).toHaveBeenCalledTimes(1);
+      expect(failure.calls.first().args[0].code).toBe("ABORT_ERR");
+      expect(children).toHaveSize(1);
+      expect(retiring.killed).toBeFalse();
+    } finally {
+      retiring.emit("exit", 0);
+    }
+
+    await ready();
+    await flush();
+    expect(children).toHaveSize(2);
+    expect(current().sent).toHaveSize(1);
+    const [{ id }] = current().sent;
+    current().emit("message", { event: "git:reply", id, result: "snapshot" });
+    expect(await surviving).toBe("snapshot");
+    await cancelled;
+  });
+
   it("rejects a mismatched worker protocol before dispatching", async () => {
     const pending = host.request("exec", { workingDirectory: "/repo", args: ["status"] });
     current().emit("message", { event: "git:ready", protocolVersion: 999 });

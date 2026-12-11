@@ -65,6 +65,33 @@ describe("GitBlobCache", () => {
     expect(cache.get("shared").content.toString()).toBe("value");
   });
 
+  it("lets a retry inside the last waiter's abort handler replace an uncooperative load", async () => {
+    const cache = new GitBlobCache();
+    const controller = new AbortController();
+    const stale = Promise.withResolvers();
+    let retry;
+    const pending = cache.getOrLoad(
+      "same",
+      ({ signal }) => {
+        signal.addEventListener("abort", () => {
+          retry = cache.getOrLoad("same", async () => blob("fresh"));
+        });
+        return stale.promise;
+      },
+      { signal: controller.signal },
+    );
+    await Promise.resolve();
+    controller.abort(new Error("caller stopped"));
+    expect(retry).toBeDefined();
+    await expectAsync(pending).toBeRejectedWith(
+      jasmine.objectContaining({ name: "AbortError", code: "ABORT_ERR" }),
+    );
+    const fresh = await retry;
+    stale.resolve(blob("old"));
+    await flushMicrotasks();
+    expect(cache.get("same")).toBe(fresh);
+  });
+
   it("does not repopulate the cache from a load cleared in flight", async () => {
     const cache = new GitBlobCache();
     let resolveLoad;
