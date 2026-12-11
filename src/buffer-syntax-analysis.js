@@ -1,6 +1,7 @@
 const path = require("node:path");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const NullGrammar = require("./null-grammar");
+const waitWithSignal = require("./wait-with-signal");
 module.exports = async function analyzeBufferSyntax(
   buffer,
   modulePath,
@@ -41,9 +42,9 @@ module.exports = async function analyzeBufferSyntax(
   };
   try {
     if (settle) {
-      if (!(await waitFor(settle(combined), combined))) return null;
+      if (!(await waitWithSignal(settle(combined), combined))) return null;
     } else if (!mode.analyze) {
-      const transaction = await waitFor(
+      const transaction = await waitWithSignal(
         mode.atGrammarSettlement?.() ?? mode.atTransactionEnd?.() ?? mode.ready,
         combined,
       );
@@ -61,7 +62,7 @@ module.exports = async function analyzeBufferSyntax(
     } else {
       const processor = require(modulePath)[method];
       if (typeof processor !== "function") throw new Error(`Unknown syntax analysis: ${method}`);
-      result = await waitFor(
+      result = await waitWithSignal(
         processor(contextFor(mode, combined, revision), structuredClone(params), {
           signal: combined,
           emit: async (value, transfer = []) => {
@@ -90,19 +91,3 @@ module.exports = async function analyzeBufferSyntax(
     controller.abort();
   }
 };
-
-function waitFor(promise, signal) {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const finish = (settle, value) => {
-      signal.removeEventListener("abort", abort);
-      settle(value);
-    };
-    const abort = () => finish(reject, signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    Promise.resolve(promise).then(
-      (value) => finish(resolve, value),
-      (error) => finish(reject, error),
-    );
-  });
-}

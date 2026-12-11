@@ -24,6 +24,7 @@ const captureQuery = require("./tree-sitter-query-cache");
 const TreeSitterDocument = require("./tree-sitter-document");
 const SyntaxSnapshot = require("./tree-sitter-syntax-snapshot");
 const parserScheduler = require("./tree-sitter-scheduler");
+const waitWithSignal = require("./wait-with-signal");
 const TextBuffer = require("./text-buffer");
 const { Point, Range } = TextBuffer;
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
@@ -1930,14 +1931,7 @@ class TreeSitterLanguageMode {
       // before copying a tree or capturing a growing revision journal. Ranges
       // still belong to the submitted revision; never pair them with new text.
       const revision = this.buffer.getTextRevision();
-      await new Promise((resolve) => {
-        const finish = () => {
-          signal?.removeEventListener("abort", finish);
-          resolve();
-        };
-        signal?.addEventListener("abort", finish, { once: true });
-        pending.then(finish);
-      });
+      await waitWithSignal(pending, signal, () => null);
       if (this.destroyed || signal?.aborted || revision !== this.buffer.getTextRevision())
         return null;
     }

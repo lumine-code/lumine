@@ -11114,6 +11114,20 @@ describe("TextEditor advanced behavior", () => {
       await readyForAbort.promise;
     });
 
+    it("keeps a completed transaction when the caller aborts in the next microtask", async () => {
+      const transaction = defer();
+      const settlement = spyOn(languageMode, "atGrammarSettlement").and.returnValue(
+        transaction.promise,
+      );
+      const controller = new AbortController();
+      const result = editor.whenGrammarSettled({ signal: controller.signal });
+      transaction.resolve({});
+      await transaction.promise;
+      controller.abort();
+      expect(await result).toBeTrue();
+      expect(settlement.calls.mostRecent().args[0].aborted).toBeFalse();
+    });
+
     it("cancels a settlement hook that replaces its mode before returning", async () => {
       const pending = defer();
       const settlement = spyOn(languageMode, "atGrammarSettlement").and.callFake(() => {

@@ -1,6 +1,15 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 
 function runCancellableGrammarOperation(editor, languageMode, signal, cancelledValue, operation) {
+  return startGrammarOperation(editor, languageMode, signal, cancelledValue, (complete, fail) => {
+    Promise.resolve(operation()).then(complete, fail);
+  });
+}
+
+// Register the lifetime before starting work. A grammar hook can replace its
+// own mode synchronously, and a settlement loop must be able to finish in the
+// same turn as its last transaction, before a later cancellation arrives.
+function startGrammarOperation(editor, languageMode, signal, cancelledValue, start, onCancel) {
   if (editor.isDestroyed() || signal?.aborted || editor.buffer.getLanguageMode() !== languageMode) {
     return Promise.resolve(cancelledValue);
   }
@@ -8,21 +17,25 @@ function runCancellableGrammarOperation(editor, languageMode, signal, cancelledV
   return new Promise((resolve, reject) => {
     let completed = false;
     const subscriptions = new CompositeDisposable();
-    const cleanup = () => {
-      subscriptions.dispose();
-      signal?.removeEventListener?.("abort", cancel);
-    };
-    const finish = (callback) => {
+    const finish = (settle, value) => {
       if (completed) return;
       completed = true;
-      cleanup();
-      callback();
+      subscriptions.dispose();
+      signal?.removeEventListener?.("abort", cancel);
+      settle(value);
     };
-    const complete = (value) => finish(() => resolve(value));
-    const fail = (error) => finish(() => reject(error));
-    const cancel = () => complete(cancelledValue);
+    const cancel = () => {
+      if (completed) return;
+      finish(resolve, cancelledValue);
+      onCancel?.();
+    };
     const isCurrent = () =>
-      !editor.isDestroyed() && !signal?.aborted && editor.buffer.getLanguageMode() === languageMode;
+      !completed &&
+      !editor.isDestroyed() &&
+      !signal?.aborted &&
+      editor.buffer.getLanguageMode() === languageMode;
+    const complete = (value) => (isCurrent() ? finish(resolve, value) : cancel());
+    const fail = (error) => (isCurrent() ? finish(reject, error) : cancel());
 
     subscriptions.add(editor.onDidDestroy(cancel));
     subscriptions.add(
@@ -36,24 +49,11 @@ function runCancellableGrammarOperation(editor, languageMode, signal, cancelledV
       return;
     }
 
-    let result;
     try {
-      result = operation();
+      start(complete, fail);
     } catch (error) {
-      if (isCurrent()) fail(error);
-      else cancel();
-      return;
+      fail(error);
     }
-    Promise.resolve(result).then(
-      (value) => {
-        if (isCurrent()) complete(value);
-        else cancel();
-      },
-      (error) => {
-        if (isCurrent()) fail(error);
-        else cancel();
-      },
-    );
   });
 }
 
@@ -61,4 +61,4 @@ function resolveSyntaxResult(result, apply) {
   return result?.then ? Promise.resolve(result).then(apply) : apply(result);
 }
 
-module.exports = { runCancellableGrammarOperation, resolveSyntaxResult };
+module.exports = { runCancellableGrammarOperation, startGrammarOperation, resolveSyntaxResult };

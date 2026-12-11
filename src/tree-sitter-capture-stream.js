@@ -1,5 +1,6 @@
 const Point = require("./point");
 const ScopeResolver = require("./scope-resolver");
+const waitWithSignal = require("./wait-with-signal");
 const {
   runQuery,
   boundedQueryRange,
@@ -7,30 +8,10 @@ const {
   QueryBudgetExceeded,
 } = require("./tree-sitter-query-budget");
 
-function cancelled() {
+function cancelScan() {
   const error = new Error("Syntax capture scan was cancelled");
   error.name = "AbortError";
-  return error;
-}
-
-async function wait(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    Promise.resolve(promise).catch(() => {});
-    throw cancelled();
-  }
-  let abort;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        abort = () => reject(cancelled());
-        signal.addEventListener("abort", abort, { once: true });
-      }),
-    ]);
-  } finally {
-    signal.removeEventListener("abort", abort);
-  }
+  throw error;
 }
 
 // Exact captures arrive in bounded batches, grouped by a stable layer index
@@ -47,19 +28,20 @@ async function* scanQueryCaptures(
   const revision = mode.buffer.getTextRevision();
   const assertLive = () => {
     if (mode.destroyed || signal?.aborted || mode.buffer.getTextRevision() !== revision)
-      throw cancelled();
+      cancelScan();
   };
   let layers;
   for (;;) {
     assertLive();
-    const transaction = await wait(mode.atGrammarSettlement(), signal);
+    const transaction = await waitWithSignal(mode.atGrammarSettlement(), signal, cancelScan);
     assertLive();
-    if (transaction.parseError) throw cancelled();
+    if (transaction.parseError) cancelScan();
     layers = mode.getAllLanguageLayers();
     const requestedLayers = includeLayer ? layers.filter(includeLayer) : layers;
-    await wait(
+    await waitWithSignal(
       Promise.all(requestedLayers.map((layer) => layer?.ensureQuery?.(queryType))),
       signal,
+      cancelScan,
     );
     assertLive();
     const currentLayers = mode.getAllLanguageLayers();
@@ -75,7 +57,7 @@ async function* scanQueryCaptures(
         layer?.queryLoadPromises?.size,
     );
     if (!mode.resolveNextTransaction && !pending) {
-      if (mode.lastTransactionParseError) throw cancelled();
+      if (mode.lastTransactionParseError) cancelScan();
       break;
     }
   }
@@ -97,18 +79,18 @@ async function* scanQueryCaptures(
   const isCurrent = () =>
     isCurrentRevision() && mode.queryCaptureSnapshotIsCurrent(snapshots, queryType, signal);
   const assertCurrent = () => {
-    if (!isCurrent()) throw cancelled();
+    if (!isCurrent()) cancelScan();
   };
   const requireComplete = (result) => {
     assertCurrent();
     if (!result.complete) {
-      if (result.reason === "cancelled") throw cancelled();
+      if (result.reason === "cancelled") cancelScan();
       throw new QueryBudgetExceeded(result.reason);
     }
   };
   const yieldTask = (force = false) => {
     const turn = yieldTurn ? yieldTurn(force) : mode._yieldForQueryCaptureScan();
-    return turn && wait(turn, signal);
+    return turn && waitWithSignal(turn, signal, cancelScan);
   };
   const source = mode.document?.capture().text ?? mode.buffer.getTextSnapshot();
   for (let layerId = 0; layerId < snapshots.length; layerId++) {

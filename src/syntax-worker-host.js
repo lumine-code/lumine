@@ -15,6 +15,7 @@ const { points: analyzePoints } = require("./syntax-analysis-operations");
 const { createInputSnapshot, isWhitespaceInsertion } = require("./tree-sitter-input-snapshot");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const { contextFor, serialize } = require("./syntax-analysis-context");
+const waitWithSignal = require("./wait-with-signal");
 const {
   PAINT_PACKET_EVENTS,
   INLINE_INDENT_ROWS,
@@ -42,14 +43,8 @@ function aborted(message = "Syntax snapshot is obsolete") {
 }
 
 function waitFor(promise, signal) {
-  signal?.throwIfAborted();
-  if (!signal) return promise;
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason ?? aborted());
-    signal.addEventListener("abort", abort, { once: true });
-    Promise.resolve(promise)
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", abort));
+  return waitWithSignal(promise, signal, (reason) => {
+    throw reason ?? aborted();
   });
 }
 

@@ -2,6 +2,7 @@ const { CompositeDisposable } = require("@lumine-code/event-kit");
 const Client = require("./syntax-worker-client");
 const SyntaxWorkerConnection = require("./syntax-worker-connection");
 const { canInlineIndentation, canPrepareInputIndentation } = require("./syntax-worker-protocol");
+const waitWithSignal = require("./wait-with-signal");
 const insertedSource = (change) => change.newTextSource ?? change.inserted ?? change.newText;
 const MAX_EDIT_PACKET_CHANGES = 128;
 const MAX_EDIT_PACKET_TEXT_UNITS = 64 * 1024;
@@ -9,18 +10,8 @@ const MAX_EDIT_PACKET_TEXT_UNITS = 64 * 1024;
 // Readiness belongs to the shared service/document. Cancel only this waiter,
 // and observe late failures even after its caller has stopped waiting.
 function waitForReadiness(promise, signal) {
-  return new Promise((resolve, reject) => {
-    const finish = (settle, value) => {
-      signal.removeEventListener("abort", abort);
-      settle(value);
-    };
-    const abort = () => finish(reject, signal.reason ?? Client.abortError());
-    signal.addEventListener("abort", abort, { once: true });
-    Promise.resolve(promise).then(
-      (value) => finish(resolve, value),
-      (error) => finish(reject, error),
-    );
-    if (signal.aborted) abort();
+  return waitWithSignal(promise, signal, (reason) => {
+    throw reason ?? Client.abortError();
   });
 }
 

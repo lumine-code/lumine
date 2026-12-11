@@ -19,6 +19,7 @@ const { selectorMatchesAnyScope } = require("./selectors");
 const { foldOperationsFor } = require("./text-editor-fold-operations");
 const {
   runCancellableGrammarOperation,
+  startGrammarOperation,
   resolveSyntaxResult,
 } = require("./text-editor-syntax-operation");
 const {
@@ -7131,70 +7132,31 @@ module.exports = class TextEditor {
       return Promise.resolve(true);
     }
 
-    return new Promise((resolve, reject) => {
-      let completed = false;
-      const controller = new AbortController();
-      const subscriptions = new CompositeDisposable();
-
-      const cleanup = () => {
-        subscriptions.dispose();
-        signal?.removeEventListener?.("abort", cancel);
-      };
-      const finish = (callback) => {
-        if (completed) return;
-        completed = true;
-        cleanup();
-        callback();
-      };
-      const complete = (value) => finish(() => resolve(value));
-      const fail = (error) => finish(() => reject(error));
-      const cancel = () => {
-        complete(false);
-        controller.abort();
-      };
-      const isCurrent = () =>
-        !completed &&
-        !this.isDestroyed() &&
-        !signal?.aborted &&
-        this.buffer.getLanguageMode() === languageMode;
-
-      subscriptions.add(this.onDidDestroy(cancel));
-      subscriptions.add(
-        this.buffer.onDidChangeLanguageMode((newLanguageMode) => {
-          if (newLanguageMode !== languageMode) cancel();
-        }),
-      );
-      signal?.addEventListener?.("abort", cancel, { once: true });
-      if (!isCurrent()) {
-        cancel();
-        return;
-      }
-
-      (async () => {
-        try {
-          if (typeof ready?.then === "function") await ready;
-          while (isCurrent()) {
-            const transaction =
-              typeof atGrammarSettlement === "function"
-                ? await atGrammarSettlement.call(languageMode, controller.signal)
-                : typeof atTransactionEnd === "function"
-                  ? await atTransactionEnd.call(languageMode)
-                  : null;
-            if (!isCurrent()) return cancel();
-            if (transaction?.parseError) return complete(false);
-            const pending = [...(this.pendingIndentationPromises ?? [])];
-            if (this.autoIndentAtTransactionEndPromise)
-              pending.push(this.autoIndentAtTransactionEndPromise);
-            if (!pending.length) return complete(true);
-            await Promise.all(pending);
-          }
-          cancel();
-        } catch (error) {
-          if (!isCurrent()) cancel();
-          else fail(error);
+    const controller = new AbortController();
+    const settle = async (complete, fail) => {
+      try {
+        if (typeof ready?.then === "function") await ready;
+        while (!controller.signal.aborted) {
+          const transaction =
+            typeof atGrammarSettlement === "function"
+              ? await atGrammarSettlement.call(languageMode, controller.signal)
+              : typeof atTransactionEnd === "function"
+                ? await atTransactionEnd.call(languageMode)
+                : null;
+          if (controller.signal.aborted || transaction?.parseError) return complete(false);
+          const pending = [...(this.pendingIndentationPromises ?? [])];
+          if (this.autoIndentAtTransactionEndPromise)
+            pending.push(this.autoIndentAtTransactionEndPromise);
+          if (!pending.length) return complete(true);
+          await Promise.all(pending);
         }
-      })();
-    });
+      } catch (error) {
+        fail(error);
+      }
+    };
+    return startGrammarOperation(this, languageMode, signal, false, settle, () =>
+      controller.abort(),
+    );
   }
 
   /**

@@ -213,6 +213,30 @@ test("cancellation interrupts grammar settlement and removes its listener", asyn
   assert.equal(getEventListeners(controller.signal, "abort").length, 0);
 });
 
+test("cancelling one scan leaves a shared query load available to a second scan", async () => {
+  const f = fixture();
+  const layer = f.layer([f.capture("name", 1, 2)]);
+  const load = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  layer.ensureQuery = () => {
+    started.resolve();
+    return load.promise;
+  };
+  const controller = new AbortController();
+  const retired = collect(scanQueryCaptures(f.mode, "tagsQuery", { signal: controller.signal }));
+  const current = collect(scanQueryCaptures(f.mode, "tagsQuery"));
+  await started.promise;
+  controller.abort(new Error("Replaced request"));
+  await assert.rejects(retired, {
+    name: "AbortError",
+    message: "Syntax capture scan was cancelled",
+  });
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+  load.resolve();
+  const batches = await current;
+  assert.equal(batches[0].captures[0].name, "name");
+});
+
 test("an exhausted query budget never reports a partial exact scan as completed", async () => {
   const f = fixture();
   const layer = f.layer([f.capture("name", 1, 2)]);

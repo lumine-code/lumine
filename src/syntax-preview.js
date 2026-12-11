@@ -1,6 +1,7 @@
 const TextBuffer = require("./text-buffer");
 const TreeSitterLanguageMode = require("./tree-sitter-language-mode");
 const runtime = require("./tree-sitter-runtime");
+const waitWithSignal = require("./wait-with-signal");
 
 const { PREVIEW_DOCUMENT_UNITS: MAX_UNITS } = require("./syntax-worker-protocol");
 
@@ -156,7 +157,7 @@ class SyntaxPreview {
     }
     entry.waiters++;
     try {
-      return await this.wait(entry.promise, signal);
+      return await waitWithSignal(entry.promise, signal, () => null);
     } finally {
       entry.waiters--;
       if (signal?.aborted && entry.waiters === 0) this.disposeEntry(entry);
@@ -219,7 +220,7 @@ class SyntaxPreview {
       mode.requestHighlighting(entry, [], false);
       buffer.setLanguageMode(mode);
       const readiness = Promise.resolve(mode.ready).then(() => mode.atGrammarSettlement());
-      const transaction = await this.wait(readiness, entry.controller.signal);
+      const transaction = await waitWithSignal(readiness, entry.controller.signal, () => null);
       const parseError = transaction?.parseError ?? mode.lastTransactionParseError;
       const recoveryError = [transaction?.parseError, mode.lastTransactionParseError].find(
         requiresRecovery,
@@ -240,21 +241,6 @@ class SyntaxPreview {
       if (this.runtime.failure || requiresRecovery(error)) throw error;
       return null;
     }
-  }
-
-  wait(promise, signal) {
-    if (signal?.aborted) {
-      Promise.resolve(promise).catch(() => {});
-      return Promise.resolve(null);
-    }
-    if (!signal) return promise;
-    return new Promise((resolve, reject) => {
-      const abort = () => resolve(null);
-      signal.addEventListener("abort", abort, { once: true });
-      Promise.resolve(promise)
-        .then(resolve, reject)
-        .finally(() => signal.removeEventListener("abort", abort));
-    });
   }
 
   disposeEntry(entry) {
