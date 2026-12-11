@@ -69,13 +69,14 @@ module.exports = class SQLStateStore {
 
   async save(key, value, options = {}) {
     if (!this.db) throw new Error("State storage is unavailable");
-    const prepared = await this.textSnapshots.prepare(value);
+    const prepared = await this.textSnapshots.prepare(value, options);
     try {
       if (!this.db) throw new Error("State storage is unavailable");
       options.beforeCommit?.();
       this.db.exec("BEGIN IMMEDIATE");
+      let result;
       try {
-        const result = exec(
+        result = exec(
           this.db,
           `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
           key,
@@ -83,11 +84,12 @@ module.exports = class SQLStateStore {
         );
         this.textSnapshots.publishReferences(this.tableName, key, prepared.roots);
         this.db.exec("COMMIT");
-        return result;
       } catch (error) {
         this.db.exec("ROLLBACK");
         throw error;
       }
+      prepared.publishRepeatedStrings?.();
+      return result;
     } finally {
       prepared.release();
     }
@@ -95,7 +97,7 @@ module.exports = class SQLStateStore {
 
   async saveWithIndex(key, value, indexStore, indexKey, options = {}) {
     if (!this.db || !indexStore.db) throw new Error("State storage is unavailable");
-    const prepared = await this.textSnapshots.prepare(value);
+    const prepared = await this.textSnapshots.prepare(value, options);
     let transaction = false;
     try {
       if (!this.db) throw new Error("State storage is unavailable");
@@ -117,6 +119,8 @@ module.exports = class SQLStateStore {
         JSON.stringify({ value: key, storedAt }),
       );
       this.db.exec("COMMIT");
+      transaction = false;
+      prepared.publishRepeatedStrings?.();
       return true;
     } catch (error) {
       try {

@@ -15,6 +15,7 @@ async function saveProjectSession({
   await flushPackages();
   beforeCommit();
   const commitOptions = {
+    promoteRepeatedStrings: true,
     beforeCommit() {
       beforeCommit();
       if (verifySnapshot) {

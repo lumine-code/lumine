@@ -7,6 +7,9 @@ const ROOT_TABLE = "TextSnapshotRoots1";
 const LEASE_TABLE = "TextSnapshotWriters1";
 const META_TABLE = "TextSnapshotMetadata1";
 const HASH = /^[0-9a-f]{64}$/;
+const REPEATED_STRING_MIN_LENGTH = 256 * 1024;
+const REPEATED_STRING_ADMISSION_BYTES = 896 * 1024;
+const REPEATED_STRING_CACHE_BYTES = 16 * 1024 * 1024;
 const yieldTurn = () => new Promise((resolve) => setImmediate(resolve));
 
 function digestNode(text, left, right) {
@@ -46,6 +49,7 @@ class TextSnapshotStore {
     INSERT OR IGNORE INTO ${META_TABLE} VALUES (1, 0);`);
     this.known = new WeakMap();
     this.stringSources = new Map();
+    this.repeatedStringSources = new Map();
     this.preparation = Promise.resolve();
     this.leases = new Set();
     this.writers = new Set();
@@ -88,14 +92,17 @@ class TextSnapshotStore {
     for (const lease of this.leases) this.releaseLease(lease);
     this.known = new WeakMap();
     this.stringSources.clear();
+    this.repeatedStringSources.clear();
   }
 
-  prepare(state) {
+  prepare(state, { promoteRepeatedStrings = false } = {}) {
     this.assertOpen();
     const snapshot = cloneSessionSnapshot(state);
     // A second save must not observe identities queued by a first save whose
     // current batch has not committed yet.
-    const operation = this.preparation.then(() => this.prepareSnapshot(snapshot));
+    const operation = this.preparation.then(() =>
+      this.prepareSnapshot(snapshot, promoteRepeatedStrings),
+    );
     this.preparation = operation.then(
       () => {},
       () => {},
@@ -103,7 +110,7 @@ class TextSnapshotStore {
     return operation;
   }
 
-  async prepareSnapshot(state) {
+  async prepareSnapshot(state, promoteRepeatedStrings) {
     this.assertOpen();
     const lease = crypto.randomUUID();
     // Lease insertion and generation sampling cannot race the collector:
@@ -177,18 +184,46 @@ class TextSnapshotStore {
     };
     const strings = new Map();
     const retainedStrings = new Map();
+    const repeatedStrings = promoteRepeatedStrings ? new Map() : null;
+    let trackedBytes = 0;
+    let admittedBytes = 0;
+    const repeatedStringSource = (value) => {
+      if (repeatedStrings.has(value)) return repeatedStrings.get(value);
+      const bytes = 2 * value.length;
+      if (trackedBytes + bytes > REPEATED_STRING_CACHE_BYTES) return null;
+      trackedBytes += bytes;
+      // Only a preceding committed checkpoint qualifies a medium string for
+      // conversion. Admit a bounded amount of new UTF-16 data on this save.
+      const previous = this.repeatedStringSources.get(value);
+      let tree = previous ?? null;
+      if (previous === null && admittedBytes + bytes <= REPEATED_STRING_ADMISSION_BYTES) {
+        admittedBytes += bytes;
+        tree = new PieceTree(value);
+      }
+      repeatedStrings.set(value, tree);
+      return tree;
+    };
     const visit = async (value) => {
       if (value instanceof PieceTree) return writeText(value);
-      if (typeof value === "string" && value.length >= INLINE_TEXT_LIMIT) {
-        if (!strings.has(value)) {
-          const tree = this.stringSources.get(value) ?? new PieceTree(value);
+      if (
+        typeof value === "string" &&
+        (value.length >= INLINE_TEXT_LIMIT ||
+          (repeatedStrings &&
+            value.length >= REPEATED_STRING_MIN_LENGTH &&
+            value.length * 2 <= REPEATED_STRING_ADMISSION_BYTES))
+      ) {
+        if (strings.has(value)) return strings.get(value);
+        let tree;
+        if (value.length >= INLINE_TEXT_LIMIT) {
+          tree = this.stringSources.get(value) ?? new PieceTree(value);
           retainedStrings.set(value, tree);
-          strings.set(value, {
-            ...(await writeText(tree)),
-            representation: "string",
-          });
+        } else {
+          tree = repeatedStringSource(value);
         }
-        return strings.get(value);
+        if (!tree) return value;
+        const snapshot = { ...(await writeText(tree)), representation: "string" };
+        strings.set(value, snapshot);
+        return snapshot;
       }
       if (Array.isArray(value)) {
         const result = [];
@@ -210,7 +245,16 @@ class TextSnapshotStore {
       // Retain only this prepared generation, never every string seen over the
       // window's lifetime. Unchanged output strings reuse their rope identity.
       this.stringSources = retainedStrings;
-      return { value, roots, release };
+      return {
+        value,
+        roots,
+        release,
+        publishRepeatedStrings: repeatedStrings
+          ? () => {
+              this.repeatedStringSources = repeatedStrings;
+            }
+          : undefined,
+      };
     } catch (error) {
       // A failed batch must never leave cached identities claiming durability.
       this.known = new WeakMap();
@@ -318,8 +362,9 @@ class TextSnapshotStore {
         );
         if (value.representation !== "string") return text;
         if (!strings.has(value.hash)) strings.set(value.hash, text.toString());
-        retainedStrings.set(strings.get(value.hash), text);
-        return strings.get(value.hash);
+        const string = strings.get(value.hash);
+        if (text.length >= INLINE_TEXT_LIMIT) retainedStrings.set(string, text);
+        return string;
       }
       if (Array.isArray(value)) {
         for (let i = 0; i < value.length; i++) value[i] = await visit(value[i]);
@@ -346,8 +391,9 @@ class TextSnapshotStore {
         );
         if (value.representation !== "string") return text;
         if (!strings.has(value.hash)) strings.set(value.hash, text.toString());
-        retainedStrings.set(strings.get(value.hash), text);
-        return strings.get(value.hash);
+        const string = strings.get(value.hash);
+        if (text.length >= INLINE_TEXT_LIMIT) retainedStrings.set(string, text);
+        return string;
       }
       if (Array.isArray(value)) return value.map(visit);
       if (value && typeof value === "object" && !Buffer.isBuffer(value))

@@ -16,6 +16,8 @@ const SQL = require("../../src/sql");
 const { cloneSessionSnapshot } = require("../../src/serialized-text");
 const { pruneUnreferencedText } = require("../../src/text-snapshot-store");
 const TextSnapshotWriter = require("../../src/text-snapshot-writer");
+const { saveProjectSession } = require("../../src/project-session-storage");
+const { getProjectStateKey, getWindowProjectStateKey } = require("../../src/project-state-keys");
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-text-snapshots-"));
@@ -118,6 +120,118 @@ test("large package strings use durable chunks without expanding the session JSO
   assert.equal(store.textSnapshots.stringSources.size, 1);
   await store.save("package-state", { short: "only metadata remains" });
   assert.equal(store.textSnapshots.stringSources.size, 0);
+});
+
+test("project checkpoints segment repeated strings within the byte budget after commit", async (t) => {
+  const { store, directory } = fixture(t);
+  const index = new SQL("CheckpointIndex", 1, { storagePath: directory });
+  const windowStateId = "repeat-outputs";
+  const projectPaths = [directory];
+  const key = getWindowProjectStateKey(windowStateId, projectPaths);
+  const projectKey = getProjectStateKey(projectPaths);
+  const save = (state, verifySnapshot) =>
+    saveProjectSession({
+      stateStore: store,
+      projectStateIndex: index,
+      windowStateId,
+      projectPaths,
+      state,
+      flushPackages: async () => {},
+      beforeCommit() {},
+      verifySnapshot,
+    });
+  const source = '"\u0000😀\ud800\\\r\n'.repeat(48 * 1024);
+  const other = "y".repeat(384 * 1024);
+  const state = { outputs: [source, source, other] };
+
+  try {
+    await store.save("generic", state);
+    await store.save("generic", state);
+    assert.deepEqual(store.readValue("generic"), state);
+
+    const invalidated = new Error("Changed before session commit");
+    await assert.rejects(
+      save(state, () => {
+        throw invalidated;
+      }),
+      (error) => error === invalidated,
+    );
+    assert.equal(store.textSnapshots.repeatedStringSources.size, 0);
+    assert.equal(store.readValue(key), null);
+    assert.equal(await index.load(projectKey), null);
+
+    await save(state);
+    assert.deepEqual(store.readValue(key), state);
+    await save(state);
+    const [encoded, duplicate, inline] = store.readValue(key).outputs;
+    assert.equal(encoded.type, "LumineTextSnapshot");
+    assert.equal(encoded.representation, "string");
+    assert.deepEqual(encoded, duplicate);
+    assert.equal(inline, other, "one new medium value fits the checkpoint budget");
+    assert.deepEqual(await store.load(key), state);
+    assert.deepEqual(store.loadSync(key), state);
+    assert.equal(
+      store.textSnapshots.stringSources.size,
+      0,
+      "medium values stay in the bounded cache",
+    );
+    assert.equal(await index.load(projectKey), key);
+
+    const replacement = { outputs: ["z".repeat(384 * 1024)] };
+    index.db.exec('ALTER TABLE "CheckpointIndex1" RENAME TO "CheckpointIndexBackup"');
+    await assert.rejects(save(replacement));
+    index.db.exec('ALTER TABLE "CheckpointIndexBackup" RENAME TO "CheckpointIndex1"');
+    assert.equal(store.textSnapshots.repeatedStringSources.has(replacement.outputs[0]), false);
+    assert.deepEqual(await store.load(key), state);
+
+    await save(replacement);
+    assert.deepEqual(
+      store.readValue(key),
+      replacement,
+      "a failed transaction did not observe the new value",
+    );
+    assert.equal(store.textSnapshots.repeatedStringSources.has(source), false);
+    assert(pruneUnreferencedText(store.db).removedTextNodes > 0);
+    assert.equal(
+      store.db.prepare("SELECT 1 FROM TextSnapshotNodes1 WHERE hash = ?").get(encoded.hash),
+      undefined,
+    );
+    assert.deepEqual(await store.load(key), replacement);
+
+    const pressure = Array.from({ length: 28 }, (_, i) =>
+      String.fromCharCode(65 + i).repeat(384 * 1024),
+    );
+    await save({ outputs: pressure });
+    assert.equal(
+      store.textSnapshots.repeatedStringSources.size,
+      21,
+      "the cache is bounded by UTF-16 bytes",
+    );
+  } finally {
+    index.close();
+  }
+});
+
+test("a window without a project also warms repeated session strings", async (t) => {
+  const { store } = fixture(t);
+  const source = "plain output\n".repeat(32 * 1024);
+  const state = { outputs: [source] };
+  const windowStateId = "no-project-outputs";
+  const key = getWindowProjectStateKey(windowStateId, []);
+  const save = () =>
+    saveProjectSession({
+      stateStore: store,
+      windowStateId,
+      projectPaths: [],
+      state,
+      flushPackages: async () => {},
+      beforeCommit() {},
+    });
+  await save();
+  assert.deepEqual(store.readValue(key), state);
+  await save();
+  assert.equal(store.readValue(key).outputs[0].representation, "string");
+  assert.deepEqual(await store.load(key), state);
 });
 
 test("snapshot initialization failure closes the partially opened SQL connection", (t) => {
