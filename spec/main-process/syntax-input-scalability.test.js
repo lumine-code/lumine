@@ -345,10 +345,10 @@ test("a private fallback resource error preserves its typed reason over the work
     return step.call(this, job, ...args);
   });
   let endpoint;
-  const worker = {
+  const worker = Object.assign(new EventTarget(), {
     postMessage: (message) => queueMicrotask(() => endpoint.receive(structuredClone(message))),
     terminate: () => endpoint.close(),
-  };
+  });
   const client = new Client({ workerFactory: () => worker });
   endpoint = new Endpoint({
     dispatch: (_operation, _payload, options) => plan(host, data, input, options),

@@ -68,7 +68,7 @@ async function setup(text = "class Record:") {
     const sent = [],
       received = [],
       replies = new Map();
-    const worker = {
+    const worker = Object.assign(new EventTarget(), {
       postMessage(message) {
         const copy = structuredClone(message);
         sent.push(copy);
@@ -76,7 +76,7 @@ async function setup(text = "class Record:") {
         queueMicrotask(() => endpoint.receive(copy));
       },
       terminate: () => endpoint.close(),
-    };
+    });
     const client = new Client({ workerFactory: () => worker });
     endpoint = new Endpoint({
       dispatch: (...args) => host.dispatch(...args),
