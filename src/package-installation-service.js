@@ -17,6 +17,8 @@ const { validatePackageMetadata } = require("./package-validation");
 
 // The manifest forms the editor loads, most preferred first.
 const MANIFEST_FILENAMES = ["package.json", "package.jsonc"];
+const RECOVERY_PREFIX = ".lumine-recovery-";
+const BACKUP_PREFIX = ".lumine-backup-";
 
 function resolveManifestPath(directory) {
   for (const filename of MANIFEST_FILENAMES) {
@@ -56,6 +58,7 @@ class PackageInstallationService {
     fetchUrl = (url) => fetch(url, { redirect: "follow" }),
     beforeSwap = async () => {},
     afterSwap = async () => {},
+    beforeRollback = async () => {},
     afterRollback = async () => {},
   }) {
     this.packagesDirectory = packagesDirectory;
@@ -68,6 +71,7 @@ class PackageInstallationService {
     this.fetchUrl = fetchUrl;
     this.beforeSwap = beforeSwap;
     this.afterSwap = afterSwap;
+    this.beforeRollback = beforeRollback;
     this.afterRollback = afterRollback;
   }
 
@@ -177,31 +181,48 @@ class PackageInstallationService {
       // available to rollback even if cleanup completes and the hook rejects.
       await this.beforeSwap(packageName, target, lifecycleState);
       if (fs.existsSync(target)) {
-        backup = path.join(
+        const backupPath = path.join(
           this.packagesDirectory,
-          `.lumine-backup-${packageName}-${process.pid}-${Date.now()}`,
+          `${RECOVERY_PREFIX}${packageName}-${process.pid}-${Date.now()}`,
         );
-        await fs.promises.rename(target, backup);
+        await fs.promises.rename(target, backupPath);
+        backup = backupPath;
       }
       await fs.promises.rename(stage, target);
       swapped = true;
       await this.afterSwap(packageName, metadata, lifecycleState, target);
       if (backup) {
-        const completedBackup = backup;
+        // Until activation succeeds, startup must retain the previous copy
+        // even if this process cannot record a failure. Only a committed
+        // replacement can leave a backup eligible for the startup sweep.
+        const completedBackup = path.join(
+          this.packagesDirectory,
+          BACKUP_PREFIX + path.basename(backup).slice(RECOVERY_PREFIX.length),
+        );
+        const disposableBackup = await fs.promises.rename(backup, completedBackup).then(
+          () => completedBackup,
+          () => backup,
+        );
         backup = null;
-        await this.remove(completedBackup).catch(() => {});
+        await this.remove(disposableBackup).catch(() => {});
       }
       return { metadata, packageName, target, originKey, resolvedSha: sha };
     } catch (error) {
       const rollbackErrors = [];
-      if (swapped && target) {
+      let candidateRemoved = !swapped;
+      if (swapped) {
         try {
+          // A rejection leaves the candidate files in place. A resolved
+          // cleanup can report errors if its candidate is already quiescent.
+          const cleanup = await this.beforeRollback(packageName, lifecycleState, target);
+          rollbackErrors.push(...(cleanup?.errors ?? []));
           await this.remove(target);
+          candidateRemoved = true;
         } catch (rollbackError) {
           rollbackErrors.push(rollbackError);
         }
       }
-      if (backup && target && fs.existsSync(backup)) {
+      if (candidateRemoved && backup) {
         try {
           await fs.promises.rename(backup, target);
           // A null backup is the proof that restoration succeeded. If rename
@@ -211,17 +232,8 @@ class PackageInstallationService {
           rollbackErrors.push(rollbackError);
         }
       }
-      if (backup && fs.existsSync(backup)) {
-        try {
-          await fs.promises.writeFile(
-            path.join(backup, ".lumine-rollback-failed"),
-            `${JSON.stringify({ target }, null, 2)}\n`,
-          );
-        } catch (markerError) {
-          rollbackErrors.push(markerError);
-        }
-      }
-      if (packageName && lifecycleStarted && !backup) {
+      const filesRestored = candidateRemoved && backup === null;
+      if (lifecycleStarted && filesRestored) {
         try {
           await this.afterRollback(packageName, lifecycleState);
         } catch (rollbackError) {
@@ -229,10 +241,13 @@ class PackageInstallationService {
         }
       }
       if (rollbackErrors.length > 0) {
-        const recoveryLocation = backup ? `; previous copy retained at '${backup}'` : "";
+        const recoveryLocation = backup ? ` (previous copy retained at '${backup}')` : "";
+        const rollbackStatus = filesRestored
+          ? "Files were restored with errors during lifecycle recovery"
+          : `Filesystem rollback did not complete${recoveryLocation}`;
         throw new AggregateError(
           [error, ...rollbackErrors],
-          `Installing '${packageName || "package"}' failed and rollback did not complete${recoveryLocation}`,
+          `Installing '${packageName || "package"}' failed. ${rollbackStatus}.`,
           { cause: error },
         );
       }
@@ -384,10 +399,10 @@ class PackageInstallationService {
   }
 
   // Delete the staging and ordinary backup directories an interrupted install
-  // left behind. A backup explicitly marked after a failed rollback is the only
-  // known-good copy and is retained for recovery. A backup holding a native
-  // module cannot be deleted while the process that loaded it runs, so the
-  // sweep belongs at startup, before anything has been loaded.
+  // left behind. Recovery directories and backups marked by older failed
+  // rollbacks are retained. A backup holding a native module cannot be
+  // deleted while the process that loaded it runs, so the sweep belongs at
+  // startup, before anything has been loaded.
   static async sweep(packagesDirectory) {
     let entries;
     try {
@@ -402,7 +417,7 @@ class PackageInstallationService {
     for (const entry of entries) {
       if (!/^\.lumine-(stage|backup)-/.test(entry.name)) continue;
       const target = path.join(packagesDirectory, entry.name);
-      if (entry.name.startsWith(".lumine-backup-")) {
+      if (entry.name.startsWith(BACKUP_PREFIX)) {
         if (fs.existsSync(path.join(target, ".lumine-rollback-failed"))) continue;
         const manifestPath = resolveManifestPath(target);
         if (manifestPath) {

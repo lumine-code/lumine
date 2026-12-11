@@ -524,6 +524,29 @@ ${JSON.stringify(manifest, null, 2)}
     expect(fs.existsSync(installed)).toBe(true);
   });
 
+  it("lets startup sweep a committed backup when install-time cleanup cannot remove it", async () => {
+    const target = path.join(root, "sample-package");
+    fs.mkdirSync(target);
+    writeSourceFiles(target);
+    const remove = service.remove.bind(service);
+    let backup;
+    spyOn(service, "remove").and.callFake(async (pathname) => {
+      if (path.basename(pathname).startsWith(".lumine-backup-")) {
+        backup = pathname;
+        throw new Error("old package directory is locked until restart");
+      }
+      return remove(pathname);
+    });
+
+    await expectAsync(service.install(pack())).toBeResolved();
+
+    expect(backup).toBeDefined();
+    expect(fs.existsSync(backup)).toBe(true);
+    expect(await PackageInstallationService.sweep(root)).toEqual([backup]);
+    expect(fs.existsSync(backup)).toBe(false);
+    expect(fs.existsSync(target)).toBe(true);
+  });
+
   it("preserves an interrupted backup when no installed copy can replace it", async () => {
     const backup = path.join(root, ".lumine-backup-orphaned-package-1-2");
     fs.mkdirSync(backup);
@@ -639,6 +662,136 @@ ${JSON.stringify(manifest, null, 2)}
         expect(restored.apmInstallSource.sha).toBe("b".repeat(40));
       },
     );
+  });
+
+  it("restores the original lifecycle when moving the old directory fails", async () => {
+    const target = path.join(root, "sample-package");
+    fs.mkdirSync(target);
+    writeSourceFiles(target);
+    const moveError = new Error("old package directory is locked");
+    let state;
+    service.beforeSwap = async (_name, _target, current) => {
+      state = current;
+      state.lifecycle = "active";
+    };
+    service.beforeRollback = jasmine.createSpy("beforeRollback");
+    service.afterRollback = jasmine.createSpy("afterRollback");
+    spyOn(fs.promises, "rename").and.rejectWith(moveError);
+
+    await expectAsync(service.install(pack())).toBeRejectedWith(moveError);
+
+    expect(service.beforeRollback).not.toHaveBeenCalled();
+    expect(service.afterRollback).toHaveBeenCalledOnceWith("sample-package", state);
+    expect(fs.readdirSync(root)).toEqual(["sample-package"]);
+  });
+
+  it("quiesces the candidate with its files still present and reconciles after restoring the old files", async () => {
+    const target = path.join(root, "sample-package");
+    fs.mkdirSync(target);
+    writeSourceFiles(target);
+    const oldMarker = path.join(target, "old-marker");
+    fs.writeFileSync(oldMarker, "old");
+    const activationError = new Error("candidate activation failed");
+    const observerError = new Error("candidate stopped before an observer rejected");
+    const restorationError = new Error("original lifecycle restoration failed");
+    const phases = [];
+    let state;
+    service.afterSwap = async (_name, _metadata, current) => {
+      state = current;
+      phases.push("activate");
+      throw activationError;
+    };
+    service.beforeRollback = async (name, current, packagePath) => {
+      expect(name).toBe("sample-package");
+      expect(current).toBe(state);
+      expect(packagePath).toBe(target);
+      expect(fs.existsSync(path.join(target, "package.json"))).toBe(true);
+      expect(fs.existsSync(oldMarker)).toBe(false);
+      phases.push("quiesce");
+      return { errors: [observerError] };
+    };
+    service.afterRollback = async (_name, current) => {
+      expect(current).toBe(state);
+      expect(fs.readFileSync(oldMarker, "utf8")).toBe("old");
+      phases.push("restore");
+      throw restorationError;
+    };
+
+    let failure;
+    await service.install(pack()).catch((error) => (failure = error));
+
+    expect(phases).toEqual(["activate", "quiesce", "restore"]);
+    expect(failure instanceof AggregateError).toBeTrue();
+    expect(failure.cause).toBe(activationError);
+    expect(failure.errors).toEqual([activationError, observerError, restorationError]);
+    expect(fs.readdirSync(root)).toEqual(["sample-package"]);
+  });
+
+  it("retains the candidate and a linked backup when quiescence cannot be confirmed", async () => {
+    const checkout = path.join(root, "checkout");
+    const installed = path.join(root, "installed");
+    const target = path.join(installed, "sample-package");
+    fs.mkdirSync(checkout);
+    fs.mkdirSync(installed);
+    writeSourceFiles(checkout);
+    fs.writeFileSync(path.join(checkout, "old-marker"), "old");
+    fs.symlinkSync(checkout, target, process.platform === "win32" ? "junction" : "dir");
+    service.packagesDirectory = installed;
+    const activationError = new Error("candidate activation failed");
+    const quiescenceError = new Error("candidate is still using its files");
+    service.afterSwap = async () => {
+      throw activationError;
+    };
+    service.beforeRollback = async () => {
+      throw quiescenceError;
+    };
+    service.afterRollback = jasmine.createSpy("afterRollback");
+
+    let failure;
+    await service.install(pack()).catch((error) => (failure = error));
+
+    expect(failure instanceof AggregateError).toBeTrue();
+    expect(failure.cause).toBe(activationError);
+    expect(failure.errors).toEqual([activationError, quiescenceError]);
+    expect(service.afterRollback).not.toHaveBeenCalled();
+    expect(fs.lstatSync(target).isSymbolicLink()).toBe(false);
+    expect(fs.existsSync(path.join(target, "package.json"))).toBe(true);
+    const recoveryLink = fs
+      .readdirSync(installed, { withFileTypes: true })
+      .find((entry) => entry.isSymbolicLink());
+    expect(recoveryLink).toBeDefined();
+    const backup = path.join(installed, recoveryLink.name);
+    expect(recoveryLink.name).toMatch(/^\.lumine-recovery-/);
+    expect(fs.readFileSync(path.join(backup, "old-marker"), "utf8")).toBe("old");
+    expect(fs.readdirSync(checkout).sort()).toEqual(["old-marker", "package.json"]);
+    expect(await PackageInstallationService.sweep(installed)).toEqual([]);
+    expect(fs.existsSync(backup)).toBe(true);
+  });
+
+  it("does not restore package lifecycle after candidate directory removal fails", async () => {
+    const activationError = new Error("candidate activation failed");
+    const removalError = new Error("candidate directory is locked");
+    const target = path.join(root, "sample-package");
+    service.afterSwap = async () => {
+      throw activationError;
+    };
+    service.beforeRollback = jasmine.createSpy("beforeRollback");
+    service.afterRollback = jasmine.createSpy("afterRollback");
+    const remove = service.remove.bind(service);
+    spyOn(service, "remove").and.callFake(async (file) => {
+      if (file === target) throw removalError;
+      return remove(file);
+    });
+
+    let failure;
+    await service.install(pack()).catch((error) => (failure = error));
+
+    expect(failure instanceof AggregateError).toBeTrue();
+    expect(failure.cause).toBe(activationError);
+    expect(failure.errors).toEqual([activationError, removalError]);
+    expect(service.beforeRollback).toHaveBeenCalledOnceWith("sample-package", {}, target);
+    expect(service.afterRollback).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(target, "package.json"))).toBe(true);
   });
 
   it("preserves the backup and reports every failure when rollback cannot restore it", async () => {
