@@ -10159,24 +10159,25 @@ describe("TextEditor", () => {
     });
   });
 
+  function attachEditorWithFiveRowsPerPage() {
+    // Page commands move by screen rows. Keep them aligned with the asserted
+    // buffer rows even when the spec window is too narrow for sample.js.
+    editor.update({ autoHeight: false, softWrapped: false });
+    const element = editor.getElement();
+    jasmine.attachToDOM(element);
+    element.measureDimensions();
+    const { component } = element;
+    const scrollbarHeight = component.canScrollHorizontally()
+      ? component.getHorizontalScrollbarHeight()
+      : 0;
+    // getRowsPerPage rounds up, so discard the fractional pixel at the bottom.
+    element.style.height = Math.floor(component.getLineHeight() * 5) + scrollbarHeight + "px";
+    element.measureDimensions();
+  }
+
   describe(".pageUp/Down()", () => {
     it("moves the cursor down one page length", () => {
-      editor.update({ autoHeight: false });
-      const element = editor.getElement();
-      jasmine.attachToDOM(element);
-      // NOTE: When line height is a float, `getRowsPerPage` will round up and
-      // consider there to be an extra row per page. Font metrics are more
-      // complicated than they used to be, but in order to make this test
-      // happy, we'll make the editor height a bit shorter so that we don't try
-      // to make six rows instead of five.
-      element.measureDimensions();
-      const scrollbarHeight = element.component.canScrollHorizontally()
-        ? element.component.getHorizontalScrollbarHeight()
-        : 0;
-      element.style.height =
-        Math.floor(element.component.getLineHeight() * 5) + scrollbarHeight + "px";
-      element.measureDimensions();
-
+      attachEditorWithFiveRowsPerPage();
       expect(editor.getCursorBufferPosition().row).toBe(0);
 
       expect(editor.getRowsPerPage()).toBe(5);
@@ -10197,22 +10198,7 @@ describe("TextEditor", () => {
 
   describe(".selectPageUp/Down()", () => {
     it("selects one screen height of text up or down", () => {
-      editor.update({ autoHeight: false });
-      const element = editor.getElement();
-      jasmine.attachToDOM(element);
-      // NOTE: When line height is a float, `getRowsPerPage` will round up and
-      // consider there to be an extra row per page. Font metrics are more
-      // complicated than they used to be, but in order to make this test
-      // happy, we'll make the editor height a bit shorter so that we don't try
-      // to make six rows instead of five.
-      element.measureDimensions();
-      const scrollbarHeight = element.component.canScrollHorizontally()
-        ? element.component.getHorizontalScrollbarHeight()
-        : 0;
-      element.style.height =
-        Math.floor(element.component.getLineHeight() * 5) + scrollbarHeight + "px";
-      element.measureDimensions();
-
+      attachEditorWithFiveRowsPerPage();
       expect(editor.getCursorBufferPosition().row).toBe(0);
 
       editor.selectPageDown();

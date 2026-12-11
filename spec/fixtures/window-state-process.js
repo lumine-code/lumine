@@ -70,6 +70,7 @@ async function change(window, event, operation, complete, description = event) {
     let observed = event === "resize";
     const cleanup = () => {
       clearTimeout(timeout);
+      clearInterval(boundsPoll);
       for (const [name, listener] of listeners) window.removeListener(name, listener);
     };
     const changed = () => {
@@ -99,6 +100,10 @@ async function change(window, event, operation, complete, description = event) {
         changed();
       },
     ]);
+    // X11 can update getNormalBounds() after the final move/resize notification.
+    // Recheck the requested geometry within the same deadline.
+    const boundsPoll =
+      process.platform === "linux" && event === "resize" ? setInterval(changed, 25) : null;
     for (const [name, listener] of listeners) window.on(name, listener);
     operation();
     if (event === "resize") changed();

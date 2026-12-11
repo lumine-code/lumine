@@ -21,7 +21,9 @@ describe("layout resizing with focused embedded content", () => {
     frame = handle = null;
     workspace = lumine.workspace;
     const root = workspace.getElement();
-    root.style.cssText = "position: fixed; left: 0; top: 0; width: 800px; height: 500px;";
+    // Native mouse input can only reach handles inside the test window.
+    root.style.cssText =
+      "position: fixed; left: 0; top: 0; width: min(800px, 100vw); height: min(500px, 100vh);";
     jasmine.attachToDOM(root);
     sourcePane = workspace.getCenter().getActivePane();
   });
