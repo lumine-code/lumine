@@ -1,3 +1,6 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const temp = require("@lumine-code/fs-temp").track();
 const { conditionPromise } = require("./helpers/async-spec-helpers");
 
 describe("Auxiliary editor windows", () => {
@@ -21,6 +24,43 @@ describe("Auxiliary editor windows", () => {
     lumine.commands.dispatch(extra.getElement(), "window:new-detached-window");
     await conditionPromise(() => workspace.getWindows().length === 3);
     expect(openIndependentWindow).not.toHaveBeenCalled();
+  });
+
+  it("keeps an auxiliary window open when an approved document changes during the next save prompt", async () => {
+    jasmine.useRealClock();
+    lumine.config.set("core.promptOnCloseDirtyBuffer", true);
+    const workspace = lumine.workspace;
+    const extra = await workspace.openEditorWindow({ show: false });
+    const pane = extra.getEditorContainer().getActivePane();
+    const directory = temp.mkdirSync("lumine-auxiliary-save-");
+    const firstPath = path.join(directory, "first.txt");
+    const secondPath = path.join(directory, "second.txt");
+    fs.writeFileSync(firstPath, "first original");
+    fs.writeFileSync(secondPath, "second original");
+    const first = await workspace.open(firstPath, { pane });
+    const second = await workspace.open(secondPath, { pane });
+    first.shouldPromptToSave.and.callThrough();
+    first.setText("first edit");
+    second.setText("second edit");
+
+    const confirm = spyOn(extra, "confirm").and.callFake(async ({ message }) => {
+      if (message.includes("second.txt")) {
+        expect(fs.readFileSync(firstPath, "utf8")).toBe("first edit");
+        first.setText("newer first edit");
+      }
+      return 0;
+    });
+
+    expect(await workspace.closeEditorWindow(extra)).toBeFalse();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(workspace.getWindows()).toContain(extra);
+    if (extra.isDestroyed()) return;
+    expect(first.getText()).toBe("newer first edit");
+    expect(first.getFileState()).toBe("modified");
+    expect(fs.readFileSync(secondPath, "utf8")).toBe("second edit");
+
+    expect(await workspace.closeEditorWindow(extra)).toBeTrue();
+    expect(fs.readFileSync(firstPath, "utf8")).toBe("newer first edit");
   });
 
   it("reports a failed new-window request without an unhandled rejection", async () => {
