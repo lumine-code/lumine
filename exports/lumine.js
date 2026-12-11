@@ -66,6 +66,7 @@ if (process.platform === "win32") {
 // The following classes can't be used from a Task handler and should therefore
 // only be exported when not running as a child node process
 if (process.type === "renderer") {
+  lumineExport.SourceRequest = require("../src/source-request");
   lumineExport.Task = require("../src/task");
   lumineExport.TextEditor = require("../src/text-editor");
   lumineExport.WindowContributionRegistry = require("../src/window-contribution-registry");
