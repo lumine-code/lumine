@@ -79,6 +79,9 @@ jobs:
           else
             node script/smoke-built-app.js dist "$RUNNER_TEMP"
           fi
+      - name: Verify the Windows build provenance
+        if: runner.os == 'Windows'
+        run: npm run check:build-provenance -- dist
       - name: Upload binaries
         uses: actions/upload-artifact@v7
         with:
