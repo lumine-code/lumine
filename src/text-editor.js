@@ -2465,9 +2465,7 @@ module.exports = class TextEditor {
     { highlightingOwner, maxTokens = Infinity, maxColumns = Infinity } = {},
   ) {
     const tokens = [];
-    if (maxColumns !== Infinity && (!Number.isFinite(maxColumns) || maxColumns < 0))
-      throw new RangeError("maxColumns must be a non-negative number");
-    maxColumns = Math.floor(maxColumns);
+    maxColumns = normalizeMaxColumns(maxColumns);
     if (maxTokens <= 0 || maxColumns === 0) return tokens;
     let lineTextIndex = 0;
     const currentTokenScopes = [];
@@ -2516,10 +2514,16 @@ module.exports = class TextEditor {
    * @param {Object} owner - The rendering surface that owns this window.
    * @param {Number} startRow - Inclusive screen row.
    * @param {Number} endRow - Exclusive screen row.
+   * @param {Object} [options] - Limits for auxiliary renderers.
+   * @param {Number} [options.maxColumns] - Prefix to prepare on horizontally
+   *   virtualized rows. Use the same limit when reading tokens.
    */
-  requestHighlightingForScreenRows(owner, startRow, endRow) {
-    if (!this.isDestroyed())
-      this.displayLayer.prepareHighlightingForScreenRows(startRow, endRow, owner);
+  requestHighlightingForScreenRows(owner, startRow, endRow, { maxColumns = Infinity } = {}) {
+    if (this.isDestroyed()) return;
+    maxColumns = normalizeMaxColumns(maxColumns);
+    if (maxColumns === 0) endRow = startRow;
+    const options = Number.isFinite(maxColumns) ? { maxColumns } : undefined;
+    this.displayLayer.prepareHighlightingForScreenRows(startRow, endRow, owner, options);
   }
 
   screenLineForScreenRow(screenRow) {
@@ -8821,11 +8825,9 @@ module.exports = class TextEditor {
     const component = this.component;
     if (!component?.attached || !component.visible || !component.hasInitialMeasurements) return [];
     return this.displayLayer
-      .highlightingWindows(
-        component.getRenderedStartRow(),
-        component.getRenderedEndRow(),
-        component.highlightingOptions(),
-      )
+      .highlightingWindows(component.getRenderedStartRow(), component.getRenderedEndRow(), {
+        columnsForRow: (row, length) => component.viewportWindowRange(row, length),
+      })
       .map(({ start, end }) => new Range(start, end));
   }
 
@@ -9728,6 +9730,12 @@ function compactInPlace(array, doomed) {
 
 function isNonNegativeFiniteNumber(value) {
   return Number.isFinite(value) && value >= 0;
+}
+
+function normalizeMaxColumns(value) {
+  if (value !== Infinity && !isNonNegativeFiniteNumber(value))
+    throw new RangeError("maxColumns must be a non-negative number");
+  return Math.floor(value);
 }
 
 function normalizeSerializedPoint(point) {

@@ -122,6 +122,33 @@ describe("Bounded tokens for auxiliary renderers", () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
+  it("limits an auxiliary owner's long-row highlighting to its token prefix", () => {
+    editor.setText("x".repeat(20000));
+    editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity });
+    const mode = editor.getBuffer().getLanguageMode();
+    mode.asynchronousSyntax = true;
+    mode.requestHighlighting = jasmine.createSpy("requestHighlighting");
+    const owner = {};
+    editor.requestHighlightingForScreenRows(owner, 0, 1, { maxColumns: 121 });
+    const tokens = editor.tokensForScreenRow(0, { highlightingOwner: owner, maxColumns: 121 });
+    expect(tokens.map(({ text }) => text).join("")).toBe("x".repeat(121));
+    expect(mode.requestHighlighting).toHaveBeenCalledTimes(1);
+    const [requestOwner, , , { windows, prefetch }] = mode.requestHighlighting.calls.first().args;
+    expect(requestOwner).toBe(owner);
+    expect(prefetch).toBeFalse();
+    expect(windows.length).toBe(1);
+    expect(windows[0].end.serialize()).toEqual([0, 121]);
+
+    editor.requestHighlightingForScreenRows(owner, 0, 1, { maxColumns: 0 });
+    expect(mode.requestHighlighting.calls.mostRecent().args).toEqual([owner, []]);
+    editor.setText("short");
+    editor.requestHighlightingForScreenRows(owner, 0, 1, { maxColumns: 121 });
+    expect(mode.requestHighlighting.calls.mostRecent().args[3].prefetch).toBeTrue();
+    expect(() =>
+      editor.requestHighlightingForScreenRows(owner, 0, 1, { maxColumns: -1 }),
+    ).toThrowError(RangeError);
+  });
+
   it("skips short-row probes until the current snapshot can contain a long row", () => {
     const buffer = editor.getBuffer();
     editor.setText("source line\r\n".repeat(32));

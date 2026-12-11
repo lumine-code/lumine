@@ -25,6 +25,57 @@ describe("TextEditor horizontal windows", () => {
     return { element, component };
   }
 
+  it("chooses each long row once for syntax and paint, including an autoscroll target", () => {
+    const { element, component } = attach(
+      "short\n".repeat(150) + "a".repeat(30000) + "\nshort\n" + "b".repeat(30000),
+    );
+    element.setUpdatedSynchronously(false);
+    const mode = editor.buffer.getLanguageMode();
+    mode.asynchronousSyntax = true;
+    mode.requestHighlighting = jasmine.createSpy("requestHighlighting");
+    const measure = spyOn(component, "screenLineWindowRange").and.callThrough();
+
+    // The target and the left edge are on opposite sides of a window boundary.
+    editor.setCursorBufferPosition([150, 16384]);
+    component.updateSync();
+    expect(measure.calls.allArgs().map(([row]) => row)).toEqual([150, 152]);
+    expect(mode.requestHighlighting).toHaveBeenCalledTimes(1);
+    const [owner, , , { windows }] = mode.requestHighlighting.calls.first().args;
+    expect(owner).toBe(editor.displayLayer);
+    for (const row of [150, 152]) {
+      const line = component.renderedScreenLineForRow(row);
+      const range = windows.find(({ start }) => start.row === row);
+      expect(range.start.column).toBe(line.startScreenColumn);
+      expect(range.end.column).toBe(line.startScreenColumn + line.lineText.length);
+    }
+
+    measure.calls.reset();
+    mode.requestHighlighting.calls.reset();
+    component.setScrollLeft(0);
+    component.updateSync();
+    expect(measure.calls.allArgs().map(([row]) => row)).toEqual([150, 152]);
+    expect(mode.requestHighlighting).toHaveBeenCalledTimes(1);
+    expect(component.renderedScreenLineForRow(150).startScreenColumn).toBe(0);
+  });
+
+  it("discards a measured window if syntax invalidates its line during preparation", () => {
+    const { element, component } = attach("a".repeat(30000));
+    element.setUpdatedSynchronously(false);
+    const previous = component.renderedScreenLineForRow(0);
+    const mode = editor.buffer.getLanguageMode();
+    mode.asynchronousSyntax = true;
+    mode.requestHighlighting = jasmine.createSpy("requestHighlighting").and.callFake(() => {
+      mode.emitter.emit("did-change-highlighting", [
+        [0, 0],
+        [0, 10],
+      ]);
+    });
+
+    component.updateSync();
+    expect(mode.requestHighlighting).toHaveBeenCalledTimes(1);
+    expect(component.renderedScreenLineForRow(0)).not.toBe(previous);
+  });
+
   it("renders a bounded window, cursor, selection and IME anchor beyond the CSS width limit", () => {
     const length = 6_000_000;
     const { element, component } = attach("a".repeat(length));

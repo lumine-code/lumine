@@ -797,26 +797,20 @@ module.exports = class TextEditorComponent {
       this.clearPendingAutoscroll();
     }
     if (autoscroll && request === this.pendingAutoscroll) {
-      const { options } = request;
-      const target = options?.reversed === false ? screenRange.end : screenRange.start;
-      const length = this.props.model.lineLengthForScreenRow(target.row);
-      if (this.props.model.displayLayer.softWrapColumn === Infinity && length > 10000) {
+      const layer = this.props.model.displayLayer;
+      const target = this.getAutoscrollScreenPosition();
+      if (layer.requiresScreenLineWindow(target.row)) {
         const width = this.getBaseCharacterWidth();
         this.measurements.longestLineWidth = Math.max(
           this.measurements.longestLineWidth,
-          this.props.model.displayLayer.getUnwrappedRowPixelGeometry(target.row).pixelLength *
-            width,
+          layer.getUnwrappedRowPixelGeometry(target.row).pixelLength * width,
         );
         this.derivedDimensionsCache = {};
-        const left =
-          this.props.model.displayLayer.pixelColumnForScreenColumn(target.row, target.column) *
-          width;
+        const left = layer.pixelColumnForScreenColumn(target.row, target.column) * width;
         if (left < this.getScrollLeft() || left > this.getScrollRight()) {
           this.setScrollLeft(Math.max(0, left - this.getScrollContainerClientWidth() / 2));
         }
       }
-      this.requestHorizontalMeasurement(screenRange.start.row, screenRange.start.column);
-      this.requestHorizontalMeasurement(screenRange.end.row, screenRange.end.column);
     }
     this.populateVisibleRowRange(this.getRenderedStartRow());
     this.populateVisibleTiles();
@@ -833,6 +827,12 @@ module.exports = class TextEditorComponent {
       this.populateVisibleTiles();
     }
     this.queryScreenLinesToRender();
+    // Measure against the destination tiles. A distant reveal would otherwise
+    // build a separate window for the target before its row reaches the view.
+    if (autoscroll && request === this.pendingAutoscroll) {
+      this.requestHorizontalMeasurement(screenRange.start.row, screenRange.start.column);
+      this.requestHorizontalMeasurement(screenRange.end.row, screenRange.end.column);
+    }
     this.queryLongestLine();
     this.queryLineNumbersToRender();
     this.queryGuttersToRender();
@@ -1753,20 +1753,31 @@ module.exports = class TextEditorComponent {
   }
 
   queryScreenLinesToRender() {
-    const { model } = this.props;
+    const layer = this.props.model.displayLayer;
     const startRow = this.getRenderedStartRow();
     const endRow = this.getRenderedEndRow();
-    model.displayLayer.prepareHighlightingForScreenRows(
-      startRow,
-      endRow,
-      model.displayLayer,
-      this.highlightingOptions(),
-    );
-    this.renderedScreenLines = this.screenLinesForRendering(startRow, endRow);
+    // Choosing a window can hit-test shaped text. Keep that measurement local
+    // to this pass so syntax and paint use the same columns, even during reveal.
+    const { mappingGeneration, windowGeneration } = layer;
+    let windows;
+    layer.prepareHighlightingForScreenRows(startRow, endRow, layer, {
+      columnsForRow: (row, length) => {
+        const range = this.viewportWindowRange(row, length);
+        (windows ??= new Map()).set(row, range);
+        return range;
+      },
+    });
+    // Preparing scopes may synchronously invalidate the previous screen lines.
+    if (
+      mappingGeneration !== layer.mappingGeneration ||
+      windowGeneration !== layer.windowGeneration
+    )
+      windows = undefined;
+    this.renderedScreenLines = this.screenLinesForRendering(startRow, endRow, windows);
     this.renderedScreenLinesStartRow = startRow;
   }
 
-  screenLinesForRendering(startRow, endRow) {
+  screenLinesForRendering(startRow, endRow, windows) {
     const layer = this.props.model.displayLayer;
     if (layer.softWrapColumn !== Infinity) {
       return layer.screenLineBuilder.buildScreenLines(startRow, endRow);
@@ -1774,17 +1785,12 @@ module.exports = class TextEditorComponent {
     const lines = [];
     let batchStart = startRow;
     for (let row = startRow; row < endRow; row++) {
-      if (!layer.requiresScreenLineWindow(row)) continue;
+      const prepared = windows?.get(row);
+      if (!prepared && !layer.requiresScreenLineWindow(row)) continue;
       if (batchStart < row)
         lines.push(...layer.screenLineBuilder.buildScreenLines(batchStart, row));
-      let preferredColumn;
-      if (this.pendingAutoscroll?.screenRange) {
-        const { screenRange, options } = this.pendingAutoscroll;
-        const target = options?.reversed === false ? screenRange.end : screenRange.start;
-        if (target.row === row) preferredColumn = target.column;
-      }
-      const line = this.screenLineForRendering(row, preferredColumn);
-      if (line) lines.push(line);
+      const range = prepared ?? this.viewportWindowRange(row);
+      lines.push(this.renderScreenLineWindow(row, range, layer));
       batchStart = row + 1;
     }
     if (batchStart < endRow)
@@ -1797,7 +1803,7 @@ module.exports = class TextEditorComponent {
 
     const longestLineRow = model.getApproximateLongestScreenRow();
     const length = model.lineLengthForScreenRow(longestLineRow);
-    if (model.displayLayer.requiresScreenLineWindow(longestLineRow)) {
+    if (model.displayLayer.requiresScreenLineWindow(longestLineRow, length)) {
       if (this.longestWindowLength !== length) {
         this.measurements.longestLineWidth =
           model.displayLayer.getUnwrappedRowPixelGeometry(longestLineRow).pixelLength *
@@ -1826,13 +1832,18 @@ module.exports = class TextEditorComponent {
     const layer = this.props.model.displayLayer;
     const length = layer.lineLengthForScreenRow(row);
     if (length == null) return null;
-    if (!layer.requiresScreenLineWindow(row)) return layer.getScreenLine(row, layer);
-    const { cache, previous, generation, correction, start, end, key } = this.screenLineWindowRange(
+    if (!layer.requiresScreenLineWindow(row, length)) return layer.getScreenLine(row, layer);
+    return this.renderScreenLineWindow(
       row,
-      preferredColumn,
+      this.screenLineWindowRange(row, preferredColumn, length),
     );
+  }
+
+  renderScreenLineWindow(row, range, highlightingOwner) {
+    const layer = this.props.model.displayLayer;
+    const { cache, previous, generation, correction, start, end, key } = range;
     if (previous?.key === key) return previous.line;
-    const line = layer.getScreenLineWindow(row, start, end);
+    const line = layer.getScreenLineWindow(row, start, end, highlightingOwner);
     line.startPixelColumn += correction;
     if (previous?.generation === generation) {
       const oldLine = previous.line;
@@ -1865,13 +1876,16 @@ module.exports = class TextEditorComponent {
     return line;
   }
 
-  highlightingOptions(left) {
-    return { columnsForRow: (row) => this.screenLineWindowRange(row, undefined, left) };
+  viewportWindowRange(row, length) {
+    const target = this.getAutoscrollScreenPosition();
+    const preferredColumn = target?.row === row ? target.column : undefined;
+    return this.screenLineWindowRange(row, preferredColumn, length);
   }
 
-  screenLineWindowRange(row, preferredColumn, left = this.getScrollLeft()) {
+  screenLineWindowRange(row, preferredColumn, length) {
     const layer = this.props.model.displayLayer;
-    const length = layer.lineLengthForScreenRow(row);
+    length ??= layer.lineLengthForScreenRow(row);
+    const left = this.getScrollLeft();
     const characterWidth = this.getBaseCharacterWidth() || 1;
     const cache = (this.screenLineWindows ??= new Map());
     const previous = cache.get(row);
@@ -4156,6 +4170,12 @@ module.exports = class TextEditorComponent {
     if (!owner) return screenRange;
     if (owner.marker.isDestroyed()) return null;
     return owner.getScreenRange();
+  }
+
+  getAutoscrollScreenPosition() {
+    if (!this.pendingAutoscroll) return;
+    const { screenRange, options } = this.pendingAutoscroll;
+    return options?.reversed === false ? screenRange?.end : screenRange?.start;
   }
 
   takeOverScroll({ horizontalOnly = false } = {}) {

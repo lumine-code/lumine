@@ -1144,7 +1144,7 @@ class DisplayLayer {
     return fromPixel ? result.column : result.pixel;
   }
 
-  requiresScreenLineWindow(screenRow) {
+  requiresScreenLineWindow(screenRow, length) {
     if (this.softWrapColumn !== Infinity) return false;
     // An unfolded row can expand by at most one tab stop per source unit.
     // A pending edit may still be publishing its row projection.
@@ -1158,7 +1158,7 @@ class DisplayLayer {
         SCREEN_LINE_WINDOW_THRESHOLD
     )
       return false;
-    const length = this.lineLengthForScreenRow(screenRow);
+    length ??= this.lineLengthForScreenRow(screenRow);
     return (
       length > SCREEN_LINE_WINDOW_THRESHOLD ||
       this.layoutState.unwrappedRows.get(screenRow)?.longSourceLine === true
@@ -1196,6 +1196,7 @@ class DisplayLayer {
       row = Math.max(row, hunk.oldEnd.row);
     }
     if (row <= endBufferRow) ranges.push([row, endBufferRow]);
+    const { columnsForRow, maxColumns, ...requestOptions } = options;
     let windows = null;
     if (
       languageMode.asynchronousSyntax &&
@@ -1210,16 +1211,18 @@ class DisplayLayer {
           }
         if (longRow) break;
       }
-      if (longRow) windows = this.highlightingWindows(startRow, lastRow + 1, options);
+      if (longRow)
+        windows = this.highlightingWindows(startRow, lastRow + 1, { columnsForRow, maxColumns });
     }
     // Ready scopes can invalidate cached screen lines and notify observers.
     // Finish that work before ScreenLineBuilder captures its mutable state or
     // uncached ranges, including when a subscriber reads another screen line.
     return languageMode.requestHighlighting(owner, ranges, true, {
       priority: owner === this ? 0 : owner === this.singleLineHighlightingOwner ? 3 : 2,
-      prefetch: owner !== this.singleLineHighlightingOwner,
+      // Row-based prefetch would schedule the full row after its bounded prefix.
+      prefetch: owner !== this.singleLineHighlightingOwner && !(windows && maxColumns != null),
       background: owner === this,
-      ...options,
+      ...requestOptions,
       ...(windows ? { windows } : {}),
     });
   }
@@ -1234,8 +1237,11 @@ class DisplayLayer {
     };
     for (let row = startRow; row < endRow; row++) {
       const length = this.lineLengthForScreenRow(row);
-      const columns = this.requiresScreenLineWindow(row)
-        ? (options.columnsForRow?.(row) ?? { start: 0, end: Math.min(length, 4096) })
+      const columns = this.requiresScreenLineWindow(row, length)
+        ? (options.columnsForRow?.(row, length) ?? {
+            start: 0,
+            end: Math.min(length, options.maxColumns ?? 4096),
+          })
         : { start: 0, end: length };
       let start = this.translateScreenPosition(Point(row, columns.start), {
         clipDirection: "backward",
