@@ -90,12 +90,14 @@ function bomLength(bytes) {
 // Ripgrep reports offsets in UTF-8 bytes after a BOM, plus the exact matched
 // input blocks. Compare those blocks while hashing the full on-disk revision.
 // Only the digest and replacement positions survive the scan.
-async function fingerprint(filePath, blocks, searchedSize, signal) {
+async function fingerprint(filePath, blocks, searchedSize, signal, didCaptureRevision) {
   const realPath = await fs.realpath(filePath);
   const file = await fs.open(realPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   try {
     const initial = await file.stat({ bigint: true });
     if (!initial.isFile()) throw fileChanged(filePath);
+    signal?.throwIfAborted();
+    didCaptureRevision?.();
     const hash = createHash("sha256");
     let offset = 0;
     let index = 0;

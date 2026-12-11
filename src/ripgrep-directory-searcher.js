@@ -179,6 +179,51 @@ function getText(input) {
   return "text" in input ? input.text : Buffer.from(input.bytes, "base64").toString();
 }
 
+function prepareReplacement(result, plan, end, layout, signal) {
+  const { filePath } = result;
+  const { promise: readyToPublish, resolve: markReady } = Promise.withResolvers();
+  const captured = { filePath, matches: plan.matches, names: layout?.names };
+  const completion = (async () => {
+    try {
+      if (plan.error) throw plan.error;
+      if (end.binary_offset !== null) {
+        throw Object.assign(new Error(`Project replacement requires text: ${filePath}`), {
+          code: "ERR_PROJECT_REPLACE_ENCODING",
+        });
+      }
+      const snapshot = await fingerprint(
+        filePath,
+        plan.blocks,
+        end.stats.bytes_searched,
+        signal,
+        () => {
+          // The match and its captures are available once the source revision is
+          // captured. An early replacement must fail until its digest is verified.
+          plans.set(result, {
+            ...captured,
+            error: {
+              code: "ERR_PROJECT_REPLACE_NOT_READY",
+              message: `Project search is still preparing replacements for ${filePath}.`,
+            },
+          });
+          result.previewReplacement = previewReplacement;
+          markReady();
+        },
+      );
+      signal.throwIfAborted();
+      plans.set(result, { ...captured, snapshot });
+    } catch (error) {
+      plans.set(result, {
+        filePath,
+        error: { code: error.code, message: error.message },
+      });
+    } finally {
+      markReady();
+    }
+  })();
+  return { readyToPublish, completion };
+}
+
 module.exports = class RipgrepDirectorySearcher {
   canSearchDirectory() {
     return true;
@@ -425,38 +470,21 @@ module.exports = class RipgrepDirectorySearcher {
           if (cancelled || processError) break;
           messages.write(chunk);
           for (const { result, plan, end } of completed) {
-            if (plan && result.matches.length) {
-              const { filePath } = result;
-              try {
-                if (plan.error) throw plan.error;
-                if (end.binary_offset !== null) {
-                  throw Object.assign(new Error(`Project replacement requires text: ${filePath}`), {
-                    code: "ERR_PROJECT_REPLACE_ENCODING",
-                  });
-                }
-                const snapshot = await fingerprint(
-                  filePath,
-                  plan.blocks,
-                  end.stats.bytes_searched,
-                  abort.signal,
-                );
-                plans.set(result, {
-                  filePath,
-                  snapshot,
-                  matches: plan.matches,
-                  names: layout?.names,
-                });
-                result.previewReplacement = previewReplacement;
-              } catch (error) {
-                plans.set(result, {
-                  filePath,
-                  error: { code: error.code, message: error.message },
-                });
-              }
-            }
             if (cancelled || processError) break;
-            options.didSearchPaths(++numPathsFound.num);
-            didMatch(result);
+            const preparation =
+              plan && result.matches.length
+                ? prepareReplacement(result, plan, end, layout, abort.signal)
+                : null;
+            try {
+              if (preparation) await preparation.readyToPublish;
+              if (cancelled || processError) break;
+              options.didSearchPaths(++numPathsFound.num);
+              if (!cancelled && !processError) didMatch(result);
+            } finally {
+              // Keep stdout backpressure and one verifier per directory. The
+              // scan does not finish until every published result is verified.
+              if (preparation) await preparation.completion;
+            }
           }
           completed.length = 0;
         }

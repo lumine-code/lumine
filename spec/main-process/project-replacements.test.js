@@ -1,11 +1,19 @@
 const assert = require("node:assert/strict");
-const { promises: fs } = require("node:fs");
+const { createHash } = require("node:crypto");
+const { promises: fs, utimesSync, writeFileSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const RipgrepDirectorySearcher = require("../../src/ripgrep-directory-searcher");
 const { plans } = require("../../src/project-search-replacements");
 const replace = require("../../src/replace-handler");
+
+const replacementSearchOptions = {
+  inclusions: [],
+  exclusions: [],
+  prepareReplacement: true,
+  didSearchPaths() {},
+};
 
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "project-replace-"));
@@ -15,10 +23,7 @@ async function fixture(t) {
   await fs.writeFile(filePath, original, { mode: 0o640 });
   const results = [];
   await new RipgrepDirectorySearcher().search([{ getPath: () => directory }], /\b(word)\b/, {
-    inclusions: [],
-    exclusions: [],
-    prepareReplacement: true,
-    didSearchPaths() {},
+    ...replacementSearchOptions,
     didMatch: (result) => results.push(result),
   });
   assert.equal(results.length, 1);
@@ -37,6 +42,96 @@ async function runReplace(t, plan) {
   await new Promise((resolve) => replace.call({ async: () => resolve }, [plan], "<$1>", []));
   return events;
 }
+
+test("multi-root search publishes captures before the replacement digests are ready", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "project-replace-preview-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const content = "🦉 needle:word\r\n";
+  const digest = createHash("sha256").update(content).digest("hex");
+  const directories = [];
+  for (const name of ["first", "second"]) {
+    const directory = path.join(root, name);
+    await fs.mkdir(directory);
+    await fs.writeFile(path.join(directory, "source.txt"), content);
+    directories.push({ getPath: () => directory });
+  }
+  const results = [];
+
+  await new RipgrepDirectorySearcher().search(directories, /needle:(word)/g, {
+    ...replacementSearchOptions,
+    didMatch(result) {
+      const offered = plans.get(result);
+      assert.equal(offered.snapshot, undefined);
+      assert.equal(offered.error.code, "ERR_PROJECT_REPLACE_NOT_READY");
+      assert.equal(result.previewReplacement(0, "<$1>"), "<word>");
+      results.push({ result, offered });
+    },
+  });
+
+  assert.equal(results.length, 2);
+  for (const { result, offered } of results) {
+    const verified = plans.get(result);
+    assert.notEqual(verified, offered);
+    assert.equal(verified.snapshot.digest, digest);
+    assert.equal(verified.error, undefined);
+    assert.equal(result.previewReplacement(0, "<$1>"), "<word>");
+  }
+  const { result, offered } = results[0];
+  const [[event, error]] = await runReplace(t, offered);
+  assert.equal(event, "replace:file-error");
+  assert.equal(error.code, "ERR_PROJECT_REPLACE_NOT_READY");
+  assert.equal(await fs.readFile(result.filePath, "utf8"), content);
+});
+
+test("replacement rejects a same-size edit after the search result becomes visible", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "project-replace-visible-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const filePath = path.join(directory, "source.txt");
+  const original = "needle here\nold ending\n";
+  const edited = original.replace("old", "new");
+  await fs.writeFile(filePath, original);
+  let published;
+
+  await new RipgrepDirectorySearcher().search([{ getPath: () => directory }], /needle/g, {
+    ...replacementSearchOptions,
+    didMatch(result) {
+      assert.equal(plans.get(result).error.code, "ERR_PROJECT_REPLACE_NOT_READY");
+      published = result;
+      writeFileSync(filePath, edited);
+      const changed = new Date("2020-01-01T00:00:00Z");
+      utimesSync(filePath, changed, changed);
+    },
+  });
+
+  const plan = plans.get(published);
+  assert.equal(plan.snapshot, undefined);
+  assert.equal(plan.error.code, "ERR_PROJECT_REPLACE_STALE");
+  const [[event, error]] = await runReplace(t, plan);
+  assert.equal(event, "replace:file-error");
+  assert.equal(error.code, "ERR_PROJECT_REPLACE_STALE");
+  assert.equal(await fs.readFile(filePath, "utf8"), edited);
+});
+
+test("cancelling the first visible result stops publication and leaves no usable snapshot", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "project-replace-cancel-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  for (const file of ["first.txt", "second.txt"]) {
+    await fs.writeFile(path.join(directory, file), "needle\n");
+  }
+  const results = [];
+  const scan = new RipgrepDirectorySearcher().search([{ getPath: () => directory }], /needle/g, {
+    ...replacementSearchOptions,
+    didMatch(result) {
+      results.push(result);
+      scan.cancel();
+    },
+  });
+
+  await scan;
+  assert.equal(results.length, 1);
+  assert.equal(plans.get(results[0]).snapshot, undefined);
+  assert.ok(plans.get(results[0]).error);
+});
 
 test("project replacement publishes through an atomic rename and preserves mode", async (t) => {
   const { directory, filePath, original, plan } = await fixture(t);
