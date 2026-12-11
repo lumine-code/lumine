@@ -267,6 +267,7 @@ module.exports = class Package {
     this.configSchemaRegisteredOnActivate = false;
     this.moduleCacheRegistered = false;
     const failures = [];
+    this.stopAcceptingConsumedServices((error) => appendLifecycleError(failures, error));
     const cleanup = [
       () => this.disposeProvidedServices(),
       () => this.disposeActivationEntryPoints(),
@@ -322,6 +323,7 @@ module.exports = class Package {
     this.settingsPromise = null;
     this.resourceLoadPromise = null;
     this.initializationDisposables = null;
+    this.serviceConsumptions = null;
     this.hooks = null;
     this.lifecycleContext = null;
     this.lifecycleState = "loaded";
@@ -507,7 +509,7 @@ module.exports = class Package {
         // Services are connected as part of the synchronous bootstrap. A
         // provider publishes only its lightweight facade; expensive service
         // methods remain lazy and may return promises themselves.
-        this.activateConsumedServices();
+        if (!signal?.aborted) this.activateConsumedServices();
         this.mainActivated = true;
         if (!signal?.aborted) this.activateProvidedServices();
       }
@@ -691,10 +693,22 @@ module.exports = class Package {
   }
 
   activateConsumedServices() {
+    const declarations = Object.entries(this.metadata.consumedServices ?? {});
+    if (declarations.length === 0) return;
+    const consumption = {
+      accepting: true,
+      registrations: new CompositeDisposable(),
+      reportLateDisposalError: null,
+    };
+    this.serviceConsumptions = consumption;
+    this.activationDisposables.add(consumption.registrations);
+
     // Wire dependencies before publishing services that may use them.
-    for (const [name, { versions }] of Object.entries(this.metadata.consumedServices ?? {})) {
+    for (const [name, { versions }] of declarations) {
+      if (!consumption.accepting) break;
       const callbacksByRange = Object.create(null);
       for (const [range, methodName] of Object.entries(versions ?? {})) {
+        if (!consumption.accepting) break;
         const method = this.mainModule[methodName];
         if (typeof method === "function") {
           callbacksByRange[range] = method.bind(this.mainModule);
@@ -705,9 +719,7 @@ module.exports = class Package {
         }
       }
       if (Object.keys(callbacksByRange).length > 0) {
-        this.activationDisposables.add(
-          this.packageManager.serviceHub.consume(name, callbacksByRange),
-        );
+        this.packageManager.serviceHub.consumeForActivation(name, callbacksByRange, consumption);
       }
     }
   }
@@ -1126,6 +1138,7 @@ module.exports = class Package {
     const wasInitialized = this.mainInitialized;
     const activationStarted = this.mainActivationStarted;
     const failures = [];
+    this.stopAcceptingConsumedServices((error) => appendLifecycleError(failures, error));
     captureLifecycleError(failures, () => this.disposeProvidedServices());
     captureLifecycleError(failures, () => this.disposeActivationEntryPoints());
     captureLifecycleError(failures, () => this.deactivateResources());
@@ -1164,6 +1177,13 @@ module.exports = class Package {
     publications.registrations.dispose();
   }
 
+  stopAcceptingConsumedServices(reportLateDisposalError) {
+    const consumption = this.serviceConsumptions;
+    if (!consumption?.accepting) return;
+    consumption.accepting = false;
+    consumption.reportLateDisposalError = reportLateDisposalError;
+  }
+
   disposeActivationEntryPoints() {
     this.unregisterURIHandler();
   }
@@ -1173,6 +1193,7 @@ module.exports = class Package {
     const grammarsActivated = this.grammarsActivated;
     const settingsActivated = this.settingsActivated;
     this.activationDisposables = null;
+    this.serviceConsumptions = null;
     this.grammarsActivated = false;
     this.settingsActivated = false;
     this.menusActivated = false;

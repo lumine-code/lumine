@@ -15,11 +15,12 @@ class PackageActivationCancelledError extends Error {
   }
 }
 
-function beginDeactivation(manager, record) {
+function beginDeactivation(manager, record, failures) {
   const completion = Promise.withResolvers();
   completion.promise.catch(() => {});
   // Reentrant callers share teardown even while package code remains on the stack.
   record.deactivationPromise = completion.promise;
+  record.pack.stopAcceptingConsumedServices((error) => appendLifecycleError(failures, error));
   manager.setPackageLifecycleState(record, "deactivating");
   record.generation++;
   return completion;
@@ -145,12 +146,13 @@ function activatePackageInstance(manager, pack, generation, cause) {
 
 function rollbackFailedActivation(manager, record, error) {
   const { pack } = record;
+  const cleanupFailures = [];
   const { resolve: resolveDeactivation, reject: rejectDeactivation } = beginDeactivation(
     manager,
     record,
+    cleanupFailures,
   );
   const rollback = (async () => {
-    const cleanupFailures = [];
     captureLifecycleError(cleanupFailures, () => pack.disposeProvidedServices());
     captureLifecycleError(cleanupFailures, () => pack.disposeActivationEntryPoints());
     captureLifecycleError(cleanupFailures, () => record.abortController?.abort());
@@ -232,7 +234,7 @@ async function deactivatePackage(manager, name, { serialize = true } = {}) {
     promise: deactivationPromise,
     resolve: resolveDeactivation,
     reject: rejectDeactivation,
-  } = beginDeactivation(manager, record);
+  } = beginDeactivation(manager, record, failures);
   const prepareState =
     serialize && wasActive && typeof pack.mainModule?.prepareToSerialize === "function";
   // Withdraw the package from service lookup before running its serializer.

@@ -63,8 +63,9 @@ function rollbackRegistration(subscription, error) {
 }
 
 class Consumer {
-  constructor(keyPath, versionRange, callback) {
+  constructor(keyPath, versionRange, callback, consumption) {
     this.keyPath = keyPath;
+    this.consumption = consumption;
     const entries =
       typeof versionRange === "string" ? [[versionRange, callback]] : Object.entries(versionRange);
     if (entries.length === 0) {
@@ -81,6 +82,14 @@ class Consumer {
     // Whether any provider ever satisfied this consumer. A consumer that never
     // was is a feature that silently does not exist -- see `unmatchedConsumers`.
     this.isSatisfied = false;
+  }
+
+  isLive(hub) {
+    return !this.consumption?.registrations.disposed && hub.consumers.has(this);
+  }
+
+  acceptsDeliveries(hub) {
+    return this.consumption?.accepting !== false && this.isLive(hub);
   }
 }
 
@@ -101,7 +110,11 @@ class Provider {
   }
 
   provide(consumer, hub) {
-    if (consumer.keyPath !== this.keyPath || !this.isLive(hub) || !hub.consumers.has(consumer)) {
+    if (
+      consumer.keyPath !== this.keyPath ||
+      !this.isLive(hub) ||
+      !consumer.acceptsDeliveries(hub)
+    ) {
       return;
     }
     let versionMatched = false;
@@ -114,19 +127,26 @@ class Provider {
       if (service == null) {
         continue;
       }
-      const disposable = match.withDelivery
-        ? match.handler.call(null, service, this.createDelivery(consumer, hub))
+      const delivery = match.withDelivery ? { accepted: null } : null;
+      const disposable = delivery
+        ? match.handler.call(null, service, this.createDelivery(consumer, hub, delivery))
         : match.handler.call(null, service);
       const dispose = disposable?.dispose;
-      // The callback (or the dispose getter) can remove either endpoint. At
-      // that point nobody can take ownership of its returned cleanup.
-      if (!this.isLive(hub) || !hub.consumers.has(consumer)) {
+      // The callback or its dispose getter can retire either endpoint while
+      // the delivery is still provisional.
+      const providerLive = this.isLive(hub);
+      const consumerAccepts = consumer.acceptsDeliveries(hub);
+      const accepted = providerLive && consumerAccepts;
+      if (delivery) delivery.accepted = accepted;
+      if (!accepted) {
         try {
           if (typeof dispose === "function") Reflect.apply(dispose, disposable, []);
         } catch (error) {
           // A package can begin deactivating inside the delivery callback.
           // Its transaction owns errors from releasing this late cleanup.
-          const report = this.publications?.reportLateDisposalError;
+          const report =
+            (!consumerAccepts && consumer.consumption?.reportLateDisposalError) ||
+            (!providerLive && this.publications?.reportLateDisposalError);
           if (!report) throw error;
           report(error);
         }
@@ -163,11 +183,16 @@ class Provider {
     }
   }
 
-  createDelivery(consumer, hub) {
+  createDelivery(consumer, hub, delivery) {
     const provider = this;
     return Object.freeze({
       get live() {
-        return provider.isLive(hub) && hub.consumers.has(consumer);
+        return (
+          provider.isLive(hub) &&
+          (delivery.accepted == null
+            ? consumer.acceptsDeliveries(hub)
+            : delivery.accepted && consumer.isLive(hub))
+        );
       },
     });
   }
@@ -263,7 +288,18 @@ module.exports = class ServiceHub {
    * @returns {Disposable} on which `.dispose()` can be called to remove the consumer. Disposing it also disposes whatever the callback returned, so a package that deactivates unregisters itself from the services it took.
    */
   consume(keyPath, versionRange, callback) {
-    const consumer = new Consumer(keyPath, versionRange, callback);
+    return this.#consume(keyPath, versionRange, callback);
+  }
+
+  // Own the subscription before delivery. A retiring activation can stop
+  // receiving new services while its existing registrations finish teardown.
+  consumeForActivation(keyPath, callbacksByRange, consumption) {
+    if (consumption.accepting && !consumption.registrations.disposed)
+      this.#consume(keyPath, callbacksByRange, undefined, consumption);
+  }
+
+  #consume(keyPath, versionRange, callback, consumption) {
+    const consumer = new Consumer(keyPath, versionRange, callback, consumption);
     // Service exchange is passive: consuming a service never activates or
     // wakes another package. Providers publish their lightweight facade during
     // their own ordinary package activation; expensive implementation work is
@@ -283,6 +319,7 @@ module.exports = class ServiceHub {
         disposeRegistrations(consumer.registrations);
       }
     });
+    consumption?.registrations.add(subscription);
     try {
       // Providers added during delivery reach this consumer through provide().
       const matchingProviders = this.providersByKeyPath.get(keyPath) ?? [];

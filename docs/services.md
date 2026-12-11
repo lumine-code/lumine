@@ -59,6 +59,8 @@ Title-bar and status-bar contributions default to the main window. An explicit `
 
 Return a `Disposable` from a consumer method to release the connection. Lumine disposes it when either the provider or the consumer goes away.
 
+When a consumer starts deactivating, Lumine stops delivering new services to that activation. Its existing connections can still support `prepareToSerialize()` until ordinary teardown, as long as their providers remain available. A connection returned from a callback that was interrupted by deactivation is released immediately.
+
 Order does not matter. Lumine connects providers and consumers whichever activates first, and connects late arrivals as they load.
 
 ### Bootstrap and lazy work

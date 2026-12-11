@@ -1,4 +1,5 @@
 const ServiceHub = require("../src/service-hub");
+const { CompositeDisposable } = require("@lumine-code/event-kit");
 
 describe("ServiceHub", () => {
   let hub;
@@ -26,6 +27,108 @@ describe("ServiceHub", () => {
 
       expect(consume).toHaveBeenCalledOnceWith({ source: "existing" });
       subscription.dispose();
+    });
+  });
+
+  describe("consumption owned by a package activation", () => {
+    let consumption;
+
+    beforeEach(() => {
+      consumption = {
+        accepting: true,
+        registrations: new CompositeDisposable(),
+        reportLateDisposalError: null,
+      };
+    });
+
+    afterEach(() => consumption.registrations.dispose());
+
+    it("keeps accepted dependencies available during retirement but skips new providers", () => {
+      const received = [];
+      const release = jasmine.createSpy("release");
+      const skipped = jasmine.createSpy("skipped");
+      hub.provide("example", "1.0.0", "first");
+      hub.consumeForActivation(
+        "example",
+        {
+          "^1.0.0": (value, delivery) => {
+            expect(delivery.live).toBeTrue();
+            received.push({ value, delivery });
+            return { dispose: release };
+          },
+        },
+        consumption,
+      );
+
+      consumption.accepting = false;
+      hub.provide("example", "1.0.0", "second");
+      hub.consumeForActivation("example", { "^1.0.0": skipped }, consumption);
+      expect(received.map(({ value }) => value)).toEqual(["first"]);
+      expect(skipped).not.toHaveBeenCalled();
+      expect(received[0].delivery.live).toBeTrue();
+      expect(release).not.toHaveBeenCalled();
+
+      consumption.registrations.dispose();
+      expect(received[0].delivery.live).toBeFalse();
+      expect(release).toHaveBeenCalledTimes(1);
+      hub.clear();
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects a provisional delivery closed by its first synchronous callback", () => {
+      const received = [];
+      const failure = new Error("Unable to dispose a provisional delivery");
+      const report = jasmine.createSpy("reportLateDisposalError");
+      const release = jasmine.createSpy("release").and.throwError(failure);
+      hub.provide("example", "1.0.0", "first");
+      hub.provide("example", "1.0.0", "second");
+
+      hub.consumeForActivation(
+        "example",
+        {
+          "^1.0.0": (value, delivery) => {
+            expect(delivery.live).toBeTrue();
+            received.push({ value, delivery });
+            consumption.reportLateDisposalError = report;
+            consumption.accepting = false;
+            expect(delivery.live).toBeFalse();
+            hub.provide("example", "1.0.0", "nested");
+            return { dispose: release };
+          },
+        },
+        consumption,
+      );
+
+      expect(received.map(({ value }) => value)).toEqual(["first"]);
+      expect(received[0].delivery.live).toBeFalse();
+      expect(report).toHaveBeenCalledOnceWith(failure);
+      expect(hub.hasProvider("example", "^1.0.0")).toBeTrue();
+      consumption.registrations.dispose();
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes ownership before reading a returned cleanup that disposes its activation", () => {
+      const release = jasmine.createSpy("release");
+      hub.provide("example", "1.0.0", "first");
+      hub.consumeForActivation(
+        "example",
+        {
+          "^1.0.0": (_value, delivery) => ({
+            get dispose() {
+              expect(hub.consumers.size).toBe(1);
+              consumption.registrations.dispose();
+              expect(hub.consumers.size).toBe(0);
+              expect(delivery.live).toBeFalse();
+              return release;
+            },
+          }),
+        },
+        consumption,
+      );
+
+      expect(hub.consumersByKeyPath.has("example")).toBeFalse();
+      hub.clear();
+      expect(release).toHaveBeenCalledTimes(1);
     });
   });
 
