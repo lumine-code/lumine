@@ -609,14 +609,14 @@ describe("TextBuffer IO", () => {
         beforeEach(() => {
           const save = TextStore.prototype.save;
 
-          spyOn(TextStore.prototype, "save").and.callFake(function (destination, encoding) {
+          spyOn(TextStore.prototype, "save").and.callFake(function (destination, ...options) {
             if (destination === filePath) {
               return Promise.reject(
                 Object.assign(new Error("Permission denied"), { code: "EACCES" }),
               );
             }
 
-            return save.call(this, destination, encoding);
+            return save.call(this, destination, ...options);
           });
         });
 

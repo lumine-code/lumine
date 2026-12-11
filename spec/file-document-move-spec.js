@@ -3,6 +3,7 @@ const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 const TextBuffer = require("../src/text-buffer");
 const { conditionPromise } = require("./helpers/async-spec-helpers");
+const { SaveCancelledError } = require("../src/save-errors");
 
 describe("file document moves", () => {
   let root;
@@ -272,6 +273,73 @@ describe("file document moves", () => {
     expect(buffer.getFileState()).toBe("modified");
     editor.undo();
     expect(editor.getText()).toBe("base");
+  });
+
+  it("moves after the active native write closes and keeps a later edit on the new path", async () => {
+    const editor = await openExisting("dir/a.txt");
+    const buffer = editor.getBuffer();
+    const oldPath = editor.getPath();
+    const oldDirectory = path.dirname(oldPath);
+    const newDirectory = path.join(root, "saved-and-moved");
+    const newPath = path.join(newDirectory, path.basename(oldPath));
+    const move = { oldPath: oldDirectory, newPath: newDirectory, isDirectory: true };
+    const writable = Promise.withResolvers();
+    const finishWrite = Promise.withResolvers();
+    const closing = Promise.withResolvers();
+    const finishClose = Promise.withResolvers();
+    const createWriteStream = fs.createWriteStream;
+    spyOn(fs, "createWriteStream").and.callFake((target, options) => {
+      if (target !== oldPath) return createWriteStream(target, options);
+      return createWriteStream(target, {
+        ...options,
+        fs: {
+          open: fs.open,
+          write(...args) {
+            writable.resolve();
+            finishWrite.promise.then(() => fs.write(...args));
+          },
+          close(...args) {
+            closing.resolve();
+            finishClose.promise.then(() => fs.close(...args));
+          },
+        },
+      });
+    });
+    editor.setText("saved snapshot");
+    const saving = editor.save();
+    let transaction;
+    let later;
+    try {
+      await writable.promise;
+      editor.setText("saved snapshot with a later edit");
+      transaction = lumine.workspace.beginFileMove([move]);
+      const ready = jasmine.createSpy("move ready");
+      transaction.ready.then(ready, () => {});
+      later = expectAsync(editor.save()).toBeRejectedWithError(SaveCancelledError);
+      finishWrite.resolve();
+      await closing.promise;
+      await new Promise(setImmediate);
+      expect(ready).not.toHaveBeenCalled();
+      expect(fs.existsSync(newPath)).toBeFalse();
+
+      finishClose.resolve();
+      await Promise.all([saving, later, transaction.ready]);
+      const digest = buffer.serialize().digestWhenLastPersisted;
+      await fs.promises.rename(oldDirectory, newDirectory);
+      await expectAsync(editor.save()).toBeRejectedWithError(SaveCancelledError);
+      expect(fs.existsSync(oldDirectory)).toBeFalse();
+      await transaction.complete([move]);
+      expect(editor.getPath()).toBe(newPath);
+      expect(fs.existsSync(oldPath)).toBeFalse();
+      expect(fs.readFileSync(newPath, "utf8")).toBe("saved snapshot");
+      expect(editor.getText()).toBe("saved snapshot with a later edit");
+      expect(buffer.getFileState()).toBe("modified");
+      expect(buffer.serialize().digestWhenLastPersisted).toBe(digest);
+    } finally {
+      finishWrite.resolve();
+      finishClose.resolve();
+      await Promise.all([saving, later, transaction?.complete([])]);
+    }
   });
 
   it("does not close clean tabs when a move's delete arrives before completion", async () => {

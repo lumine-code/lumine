@@ -235,6 +235,99 @@ describe("TextBuffer save order", () => {
     }
   });
 
+  it("keeps a newer protected save after Save As adopts an equivalent path", async () => {
+    const alias = `${directory}${path.sep}.${path.sep}${path.basename(filePath)}`;
+    buffer.setPath(filePath);
+    await buffer.reload();
+    buffer.setSaveConfirmation({ message: "Save protected fixture?" });
+    buffer.saveConfirmationDecision = "always";
+    const written = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const write = buffer.buffer.save.bind(buffer.buffer);
+    spyOn(buffer.buffer, "save").and.callFake(async (target, ...args) => {
+      const commit = await write(target, ...args);
+      if (target === alias) {
+        written.resolve();
+        await finish.promise;
+      }
+      return commit;
+    });
+    buffer.setText("first protected snapshot");
+    const first = buffer.saveAs(alias);
+    let later;
+    try {
+      await written.promise;
+      buffer.append(" with a later edit");
+      later = buffer.save();
+      later.catch(() => {});
+      finish.resolve();
+      await Promise.all([first, later]);
+
+      expect(buffer.getPath()).toBe(alias);
+      expect(buffer.getFileState()).toBe("unmodified");
+      expect(fs.readFileSync(filePath, "utf8")).toBe("first protected snapshot with a later edit");
+    } finally {
+      finish.resolve();
+      await Promise.allSettled([first, later]);
+    }
+  });
+
+  it("preserves the retargeted buffer and its dirty state when a write completes", async () => {
+    const write = gatePartialWrite(filePath);
+    const released = jasmine.createSpy("release recovery").and.resolveTo();
+    buffer.setFile(write.file);
+    await buffer.reload();
+    const initialDigest = buffer.serialize().digestWhenLastPersisted;
+    buffer.prepareSaveRecovery = async () => released;
+    buffer.setText("contents for the previous path");
+    fs.writeFileSync(newPath, "new backing file");
+
+    const saving = buffer.save();
+    saving.catch(() => {});
+    try {
+      await write.partial.promise;
+      buffer.setPath(newPath);
+      write.finish.resolve();
+
+      await expectAsync(saving).toBeRejectedWithError(SaveCancelledError);
+      expect(released).toHaveBeenCalledTimes(1);
+      expect(fs.readFileSync(filePath, "utf8")).toBe("contents for the previous path");
+      expect(fs.readFileSync(newPath, "utf8")).toBe("new backing file");
+      expect(buffer.getPath()).toBe(newPath);
+      expect(buffer.getFileState()).toBe("modified");
+      const state = buffer.serialize();
+      expect(state.digestWhenLastPersisted).toBe(initialDigest);
+      restored = await TextBuffer.deserialize(state);
+      expect(restored.getPath()).toBe(newPath);
+      expect(restored.getText()).toBe("contents for the previous path");
+    } finally {
+      write.finish.resolve();
+      await saving.catch(() => {});
+    }
+  });
+
+  it("cancels a file operation after a failed in-flight write and permits another attempt", async () => {
+    const write = gatePartialWrite(filePath);
+    buffer.setFile(write.file);
+    await buffer.reload();
+    buffer.setText("unsaved content");
+    const writing = buffer.save();
+    const saved = expectAsync(writing).toBeRejectedWithError("Write failed");
+    await write.partial.promise;
+    const preparing = buffer.beginFileOperation();
+    const prepared = expectAsync(preparing).toBeRejectedWithError(SaveCancelledError);
+    try {
+      write.finish.resolve(new Error("Write failed"));
+      await Promise.all([saved, prepared]);
+      expect(fs.readFileSync(filePath, "utf8")).toBe("uns");
+      expect(buffer.getFileState()).toBe("modified");
+    } finally {
+      await buffer.endFileOperation();
+    }
+    await buffer.beginFileOperation();
+    await buffer.endFileOperation();
+  });
+
   it("cancels a save whose hook finishes after a newer successful Save As", async () => {
     const hook = Promise.withResolvers();
     const started = Promise.withResolvers();

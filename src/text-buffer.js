@@ -3955,11 +3955,10 @@ class TextBuffer {
         pending.writeRevision != null &&
         pending.writeRevision !== this.getTextRevision()
       ) {
-        const backingFile = this.file;
         // The current write cannot include this revision. Start a fresh save
         // after it completes so the later request owns its own confirmation.
         return pending.promise.then(() => {
-          this.assertSaveTargetCurrent(backingFile, true, pending);
+          this.assertSaveTargetCurrent(pending.destination, true, pending);
           return this.saveTo(options, destination);
         });
       }
@@ -3968,6 +3967,7 @@ class TextBuffer {
     }
     const operation = {
       path: filePath,
+      destination: file,
       confirmation,
       autoSave,
       fileOperationGeneration: this.fileOperationGeneration,
@@ -4037,10 +4037,6 @@ class TextBuffer {
     let retainRecoveryOnFailure;
     try {
       const localFile = file instanceof File;
-      if (localFile) {
-        await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-      }
-
       await this.emitter.emitAsync("will-save", { path: filePath });
 
       // Hooks can await a separate save. Serialize the backup, write and state
@@ -4049,7 +4045,21 @@ class TextBuffer {
       if (saveRequest < this.lastWrittenSaveRequest) {
         throw new SaveCancelledError("Save cancelled because a newer save completed");
       }
+      if (this.fileWatchOperationDepth > 0) {
+        throw new SaveCancelledError("Save cancelled because a file operation is in progress");
+      }
       this.assertSaveTargetCurrent(file, useCurrentFile, operation);
+      const backingFile = this.file;
+      const backingPath = this.getPath();
+      const assertWriteTarget = () => {
+        if (
+          this.file !== backingFile ||
+          this.getPath() !== backingPath ||
+          file.getPath() !== filePath
+        )
+          throw new SaveCancelledError("Save cancelled because the backing file changed");
+      };
+      assertWriteTarget();
       const { promise, resolve } = Promise.withResolvers();
       this.saveWriteDone = promise;
       resolveWrite = resolve;
@@ -4057,12 +4067,14 @@ class TextBuffer {
       // that overlaps the write those hooks allowed.
       this.fileOperationGeneration++;
 
+      if (localFile) await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
       let releaseRecovery;
       if (this.prepareSaveRecovery) {
         releaseRecovery = await this.prepareSaveRecovery(filePath);
       }
       try {
         this.assertSaveTargetCurrent(file, useCurrentFile, operation);
+        assertWriteTarget();
         this.assertDecodingAllowsSave(file, filePath);
       } catch (error) {
         await releaseRecovery?.();
@@ -4074,35 +4086,41 @@ class TextBuffer {
       const destination = localFile ? filePath : file.createWriteStream();
       const writeTo = (target) => {
         if (operation) operation.writeRevision = this.getTextRevision();
-        return this.buffer.save(target, encoding);
+        return this.buffer.save(target, encoding, { deferCommit: true });
       };
+      let commit;
       try {
-        await writeTo(destination);
+        commit = await writeTo(destination);
       } catch (error) {
         if (!["EACCES", "EPERM"].includes(error.code) || !localFile) throw error;
 
         const isWindows = process.platform === "win32";
         if (isWindows) {
           const winattr = await getWinattr();
+          assertWriteTarget();
           const attrs = await winattr.getAttributes(filePath);
+          assertWriteTarget();
           if (!attrs.hidden) throw error;
 
           try {
             await winattr.setAttributes(filePath, { hidden: false });
             try {
+              assertWriteTarget();
               this.assertDecodingAllowsSave(file, filePath);
-              await writeTo(filePath);
+              commit = await writeTo(filePath);
             } finally {
               await winattr.setAttributes(filePath, { hidden: true });
             }
-          } catch {
+          } catch (retryError) {
+            if (retryError instanceof SaveCancelledError) throw retryError;
             throw error;
           }
         } else {
+          assertWriteTarget();
           const fsAdmin = require("@lumine-code/fs-admin");
           try {
             this.assertDecodingAllowsSave(file, filePath);
-            await writeTo(fsAdmin.createWriteStream(filePath));
+            commit = await writeTo(fsAdmin.createWriteStream(filePath));
           } catch {
             throw error;
           }
@@ -4117,6 +4135,8 @@ class TextBuffer {
         recoveryCleanup = Promise.all([recoveryCleanup, failedRecovery()]);
       }
       this.lastWrittenSaveRequest = saveRequest;
+      assertWriteTarget();
+      commit();
       this.lossyBackingFile = null;
       this.didHaveFileOnDisk = true;
       this.setFile(file);
@@ -4961,6 +4981,11 @@ class TextBuffer {
   async beginFileOperation() {
     this.fileWatchOperationDepth++;
     this.fileOperationGeneration++;
+    // Let an active write finish before a worker can move or rewrite its file.
+    // A failed writer may have left partial bytes protected by recovery.
+    if (this.saveWriteDone && !(await this.saveWriteDone)) {
+      throw new SaveCancelledError("File operation cancelled because an active save failed");
+    }
     while (this.pendingFileLoads > 0) {
       await new Promise((resolve) => this.fileLoadWaiters.push(resolve));
     }

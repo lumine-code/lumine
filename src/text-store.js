@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { once } = require("node:events");
 const { addAbortSignal } = require("node:stream");
+const { finished } = require("node:stream/promises");
 const { TextDecoder } = require("node:util");
 const iconv = require("iconv-lite");
 const { diffChars, diffLines } = require("diff");
@@ -867,15 +868,15 @@ class TextStore {
     const base = this.#base;
     return sourceMatchesSnapshot(source, encoding, base, onDecodingErrors);
   }
-  async save(destination, encoding = "utf8") {
+  async save(destination, encoding = "utf8", { deferCommit = false } = {}) {
     encoding = encodingName(encoding);
     const snapshot = this.#text,
       sequence = ++this.#saveSequence;
     const resetGeneration = this.#resetGeneration;
-    const stream =
-      typeof destination === "string" ? fs.createWriteStream(destination) : destination;
+    const ownsStream = typeof destination === "string";
+    const stream = ownsStream ? fs.createWriteStream(destination) : destination;
     // Register completion before writing, including synchronously failing streams.
-    const completion = once(stream, "finish");
+    const completion = ownsStream ? finished(stream, { cleanup: true }) : once(stream, "finish");
     completion.catch(() => {});
     try {
       for (const chunk of encode(snapshot, encoding)) {
@@ -883,6 +884,12 @@ class TextStore {
       }
       stream.end();
       await completion;
+    } catch (error) {
+      stream.destroy();
+      throw error;
+    }
+
+    const commit = () => {
       if (sequence > this.#lastSaved && resetGeneration === this.#resetGeneration) {
         this.#lastSaved = sequence;
         this.#base = snapshot;
@@ -890,10 +897,9 @@ class TextStore {
         this.#digest = null;
         this.#changes = diff(snapshot, this.#text);
       }
-    } catch (error) {
-      stream.destroy();
-      throw error;
-    }
+    };
+    if (deferCommit) return commit;
+    commit();
   }
 
   createSearch(regex, range, options = {}) {
