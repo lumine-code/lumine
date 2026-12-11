@@ -2,26 +2,33 @@
 // objects. Reserve the common metadata domain for a complete write/workflow.
 // Distinct repositories retain independent queues.
 module.exports = class RepositoryResourceQueue {
-  constructor() {
+  constructor({ errorForPending } = {}) {
     this.tails = new Map();
+    this.errorForPending = errorForPending;
   }
 
-  run(key, callback) {
+  async run(key, callback) {
     const previous = this.tails.get(key);
-    let release;
-    const turn = new Promise((resolve) => (release = resolve));
-    const tail = previous ? previous.then(() => turn) : turn;
-    this.tails.set(key, tail);
-    const complete = () => {
-      release();
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    };
-    if (previous) return previous.then(callback).finally(complete);
+    const turn = Promise.withResolvers();
+    this.tails.set(key, turn);
     try {
-      return Promise.resolve(callback()).finally(complete);
+      if (previous) {
+        await previous.promise;
+        const error = previous.failure && this.errorForPending?.(previous.failure);
+        if (error) {
+          // Propagate the original failure only through this queue. A new
+          // request after it drains gets its own independent turn.
+          turn.failure = previous.failure;
+          throw error;
+        }
+      }
+      return await callback();
     } catch (error) {
-      complete();
-      return Promise.reject(error);
+      turn.failure ??= error;
+      throw error;
+    } finally {
+      turn.resolve();
+      if (this.tails.get(key) === turn) this.tails.delete(key);
     }
   }
 };

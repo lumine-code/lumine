@@ -287,6 +287,9 @@ async function forceStop(child, exit, operation, timeoutMs, sweepTimeoutMs) {
       sweepError = new Error(`Unable to verify termination of process tree ${pid}: ${detail}.`, {
         cause: error ?? undefined,
       });
+      sweepError.helperExitCode = code;
+      sweepError.helperSignal = signal;
+      sweepError.exitedBeforeFallback = exit.exited || hasExited(child);
     } else if (!exit.exited && !hasExited(child)) {
       // A successful sweep has already requested termination. Give Node time
       // to publish the leader's exit before falling back to the exact handle.

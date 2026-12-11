@@ -481,6 +481,74 @@ describe("SystemGitService", () => {
     expect(assertRepositoryDescriptorAvailable.calls.count()).toBe(1);
   });
 
+  it("rejects only waiting writes to the same metadata after an unverified stop", async () => {
+    const descriptor = createDirectoryMarkerDescriptor();
+    const linked = {
+      ...createDirectoryMarkerDescriptor(),
+      commonDirectory: descriptor.commonDirectory,
+    };
+    const other = createDirectoryMarkerDescriptor();
+    const active = Promise.withResolvers();
+    const success = { exitCode: 0, stdout: "", stderr: "" };
+    const runResult = jasmine
+      .createSpy("runResult")
+      .and.callFake(async ([command]) => (command === "commit" ? active.promise : success));
+    const service = new SystemGitService({
+      runner: { runResult },
+      assertRepositoryDescriptorAvailable: async (target) => target,
+    });
+    const initial = service.execRepository({ descriptor, args: ["commit"] });
+    const waiting = [
+      service.execRepository({ descriptor, args: ["update-index"] }),
+      service.performOperation({ descriptor: linked, name: "stageFiles", args: [["a.txt"]] }),
+    ];
+    await expectAsync(
+      service.execRepository({ descriptor: other, args: ["add", "b.txt"] }),
+    ).toBeResolvedTo(success);
+    await expectAsync(
+      service.execRepository({ descriptor, args: ["status"], options: { repositoryRead: true } }),
+    ).toBeResolvedTo(success);
+
+    const failure = Object.assign(new Error("Unable to verify the command's process tree."), {
+      code: "ABORT_ERR",
+      terminationUnverified: true,
+    });
+    active.reject(failure);
+    await expectAsync(initial).toBeRejectedWith(failure);
+    for (const queued of waiting) {
+      await expectAsync(queued).toBeRejectedWith(
+        jasmine.objectContaining({
+          code: "ERR_GIT_HOST_UNVERIFIED_TERMINATION",
+          outcome: "not-started",
+          retriable: false,
+          cause: failure,
+        }),
+      );
+    }
+    expect(runResult).toHaveBeenCalledTimes(3);
+    await expectAsync(
+      service.execRepository({ descriptor: linked, args: ["add", "a.txt"] }),
+    ).toBeResolvedTo(success);
+    expect(runResult).toHaveBeenCalledTimes(4);
+  });
+
+  it("lets a queued write proceed after ordinary cancellation", async () => {
+    const descriptor = createDirectoryMarkerDescriptor();
+    const failure = Object.assign(new Error("Cancelled"), { code: "ABORT_ERR" });
+    const success = { exitCode: 0, stdout: "", stderr: "" };
+    const runner = {
+      runResult: async ([command]) => {
+        if (command === "commit") throw failure;
+        return success;
+      },
+    };
+    const service = new SystemGitService({ runner });
+    const initial = service.execRepository({ descriptor, args: ["commit"] });
+    const next = service.execRepository({ descriptor, args: ["add", "a.txt"] });
+    await expectAsync(initial).toBeRejectedWith(failure);
+    await expectAsync(next).toBeResolvedTo(success);
+  });
+
   it("postvalidates a repository read used inside a composite mutation", async () => {
     const { descriptor, markerPath } = createGitfileDescriptor();
     const result = { exitCode: 0, stdout: "100644 abc 0\tfile.txt\n", stderr: "" };

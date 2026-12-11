@@ -2,6 +2,7 @@ const { resolveGitPath, which } = require("../src/git-binary");
 const { createGitExec } = require("../src/git-executor");
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
 const path = require("path");
 const fs = require("node:fs");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -151,20 +152,27 @@ describe("git executor", () => {
   });
 
   if (process.platform === "win32") {
-    it("waits for one tree sweep when Git closes during overflow and cancellation", async () => {
+    function gitProcess() {
       const child = Object.assign(new EventEmitter(), {
         pid: 1234,
         exitCode: null,
         signalCode: null,
-        stdout: new EventEmitter(),
-        stderr: new EventEmitter(),
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
         kill: jasmine.createSpy("kill"),
+        unref: jasmine.createSpy("unref"),
       });
+      return { child, run: createGitExec("git", () => child) };
+    }
+
+    it("waits for one tree sweep when Git closes during overflow and cancellation", async () => {
+      const { child, run } = gitProcess();
       const sweep = new EventEmitter();
-      const spawn = spyOn(childProcess, "spawn").and.returnValues(child, sweep);
+      const spawn = spyOn(childProcess, "spawn").and.returnValue(sweep);
       const controller = new AbortController();
       const completed = jasmine.createSpy("completed");
-      const pending = exec(["status"], process.cwd(), {
+      const pending = run(["status"], process.cwd(), {
         signal: controller.signal,
         maxBuffer: 1,
       });
@@ -172,8 +180,8 @@ describe("git executor", () => {
       child.stdout.emit("data", Buffer.from("overflow"));
       child.stderr.emit("data", Buffer.from("more output"));
       controller.abort();
-      expect(spawn).toHaveBeenCalledTimes(2);
-      expect(spawn.calls.argsFor(1)[0]).toBe("taskkill");
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn.calls.argsFor(0)[0]).toBe("taskkill");
       child.exitCode = 1;
       child.emit("exit", 1, null);
       child.emit("close", 1, null);
@@ -185,6 +193,71 @@ describe("git executor", () => {
       );
       expect(child.kill).not.toHaveBeenCalled();
     });
+
+    it("releases inherited pipes after a failed sweep even if close never arrives", async () => {
+      const { child, run } = gitProcess();
+      const sweep = new EventEmitter();
+      spyOn(childProcess, "spawn").and.returnValue(sweep);
+      child.kill.and.callFake(() => {
+        child.signalCode = "SIGKILL";
+        child.emit("exit", null, child.signalCode);
+        return true;
+      });
+      const controller = new AbortController();
+      const pending = run(["commit"], process.cwd(), { signal: controller.signal });
+      controller.abort();
+      sweep.emit("error", new Error("taskkill unavailable"));
+      const error = await pending.catch((failure) => failure);
+      expect(error.code).toBe("ABORT_ERR");
+      expect(error.terminationUnverified).toBeTrue();
+      expect(error.cause.message).toContain("taskkill unavailable");
+      expect(child.stdin.destroyed).toBeTrue();
+      expect(child.stdout.destroyed).toBeTrue();
+      expect(child.stderr.destroyed).toBeTrue();
+      expect(child.unref).toHaveBeenCalledTimes(1);
+      child.emit("close", 1, null);
+    });
+
+    it("does not flag an ordinary exit before the sweep as a failed termination", async () => {
+      const { child, run } = gitProcess();
+      const spawn = spyOn(childProcess, "spawn");
+      const controller = new AbortController();
+      const pending = run(["commit"], process.cwd(), { signal: controller.signal });
+      child.exitCode = 0;
+      child.emit("exit", 0, null);
+      controller.abort();
+      child.emit("close", 0, null);
+      const error = await pending.catch((failure) => failure);
+      expect(error.code).toBe("ABORT_ERR");
+      expect(error.terminationUnverified).toBeUndefined();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(child.unref).not.toHaveBeenCalled();
+    });
+
+    for (const [status, closed, uncertain] of [
+      [128, true, false],
+      [128, false, true],
+      [1, true, true],
+    ]) {
+      it(`handles taskkill code ${status} after Git exits with ${closed ? "closed" : "open"} pipes`, async () => {
+        const { child, run } = gitProcess();
+        const sweep = new EventEmitter();
+        spyOn(childProcess, "spawn").and.returnValue(sweep);
+        const controller = new AbortController();
+        const pending = run(["commit"], process.cwd(), { signal: controller.signal });
+        controller.abort();
+        child.exitCode = 0;
+        child.emit("exit", 0, null);
+        if (closed) child.emit("close", 0, null);
+        sweep.emit("close", status, null);
+        const failure = await pending.catch((error) => error);
+        expect(failure.code).toBe("ABORT_ERR");
+        expect(Boolean(failure.terminationUnverified)).toBe(uncertain);
+        expect(child.kill).not.toHaveBeenCalled();
+        expect(child.unref.calls.any()).toBe(uncertain);
+      });
+    }
   } else {
     it("sends the requested signal to a running command when output exceeds maxBuffer", async () => {
       jasmine.useRealClock();

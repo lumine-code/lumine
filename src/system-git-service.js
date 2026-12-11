@@ -36,6 +36,19 @@ function writeDomain(descriptor, fallback) {
   );
   return process.platform === "win32" ? directory.toLowerCase() : directory;
 }
+
+function errorForPendingWrite(failure) {
+  if (!failure.terminationUnverified) return;
+  const error = new Error(
+    `A previous Git command may still be writing to this repository. ${failure.message}`,
+    { cause: failure },
+  );
+  error.code = "ERR_GIT_HOST_UNVERIFIED_TERMINATION";
+  error.outcome = "not-started";
+  error.retriable = false;
+  return error;
+}
+
 const MAX_SUBMODULE_CACHE_ENTRIES = 1000;
 const EMPTY_SUBMODULE_PATHS = Object.freeze([]);
 const VALIDATED_REPOSITORY_DESCRIPTOR = Symbol("validated-repository-descriptor");
@@ -211,7 +224,7 @@ module.exports = class SystemGitService {
   }) {
     this.runner = runner;
     this.repositoryTrust = repositoryTrust;
-    this.writeQueue = new RepositoryResourceQueue();
+    this.writeQueue = new RepositoryResourceQueue({ errorForPending: errorForPendingWrite });
     this.assertRepositoryDescriptorAvailable = assertRepositoryDescriptorAvailable;
     this.statusProvider = new GitRepositoryStatusProvider({ runner });
     this.refsProvider = new GitRepositoryRefsProvider({ runner });
@@ -247,6 +260,7 @@ module.exports = class SystemGitService {
 
   async repositoryFailure(error, descriptor, operation) {
     if (
+      error?.terminationUnverified ||
       error?.code === ERR_GIT_REPOSITORY_UNAVAILABLE ||
       error?.code === "ERR_GIT_REPOSITORY_UNTRUSTED" ||
       error?.name === "AbortError" ||

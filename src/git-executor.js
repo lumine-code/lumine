@@ -1,4 +1,4 @@
-const childProcess = require("node:child_process");
+const { spawn } = require("node:child_process");
 const fs = require("fs");
 const { terminateOwnedProcess } = require("./process-tree");
 
@@ -72,7 +72,7 @@ function childEnvironment(options) {
   return environment;
 }
 
-function createGitExec(gitPath) {
+function createGitExec(gitPath, spawnGit = spawn) {
   return function exec(args, workingDirectory, options = {}) {
     return new Promise((resolve, reject) => {
       const { signal, killSignal } = options;
@@ -85,7 +85,7 @@ function createGitExec(gitPath) {
 
       let child;
       try {
-        child = childProcess.spawn(gitPath, args, {
+        child = spawnGit(gitPath, args, {
           cwd: workingDirectory,
           env: childEnvironment(options),
           windowsHide: true,
@@ -96,16 +96,56 @@ function createGitExec(gitPath) {
         return;
       }
 
-      let termination;
-      const terminateTree = () => {
-        termination ??= terminateOwnedProcess(child, terminationOptions(killSignal));
+      let finishing = false;
+      let streamsClosed = false;
+      const terminateTree = async () => {
+        if (finishing) return;
+        finishing = true;
+        const { verified, error: cause } = await terminateOwnedProcess(
+          child,
+          terminationOptions(killSignal),
+        );
+        // Git may finish successfully before taskkill can find it. Require
+        // both its own exit and closed pipes before treating 128 as that race.
+        const completedBeforeSweep =
+          cause?.helperExitCode === 128 &&
+          cause.exitedBeforeFallback &&
+          child.exitCode === 0 &&
+          streamsClosed;
+        // A failed sweep may leave an inherited pipe open indefinitely. Once
+        // the helper gives up, release our handles and fail the pending writes.
+        const unverified = !verified && cause != null && !completedBeforeSweep;
+        if (unverified) {
+          stdoutChunks.length = 0;
+          stderrChunks.length = 0;
+          child.stdin?.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.unref();
+        } else if (!streamsClosed) {
+          // A descendant can outlive Git without holding its pipes open. Wait
+          // for both the sweep and the streams before releasing the write turn.
+          await new Promise((resolve) => child.once("close", resolve));
+        }
+        signal?.removeEventListener("abort", terminateTree);
+        const error = signal?.aborted
+          ? abortError()
+          : Object.assign(new Error(`git output exceeded the maxBuffer of ${maxBuffer} bytes`), {
+              code: MAX_BUFFER_EXCEEDED_CODE,
+            });
+        if (cause && !completedBeforeSweep) error.cause = cause;
+        if (unverified) {
+          error.terminationUnverified = true;
+          error.message += `. ${cause.message}`;
+        }
+        reject(error);
       };
 
       const capture = (stream) => {
         const chunks = [];
         let length = 0;
         stream.on("data", (chunk) => {
-          if (termination) return;
+          if (finishing) return;
           length += chunk.length;
           if (length > maxBuffer) terminateTree();
           else chunks.push(chunk);
@@ -115,32 +155,18 @@ function createGitExec(gitPath) {
       const stdoutChunks = capture(child.stdout);
       const stderrChunks = capture(child.stderr);
 
-      let settled = false;
       child.on("error", (error) => {
-        if (settled || termination) return;
-        settled = true;
+        if (finishing) return;
+        finishing = true;
         signal?.removeEventListener("abort", terminateTree);
         classifySpawnError(error, gitPath, workingDirectory).then(reject, reject);
       });
 
-      child.on("close", (code) => {
-        if (settled) return;
-        settled = true;
+      child.once("close", (code) => {
+        streamsClosed = true;
+        if (finishing) return;
+        finishing = true;
         signal?.removeEventListener("abort", terminateTree);
-        if (termination) {
-          // A descendant can outlive Git without holding its pipes open. Wait
-          // for both barriers before releasing a queued repository mutation.
-          const error = signal?.aborted
-            ? abortError()
-            : Object.assign(new Error(`git output exceeded the maxBuffer of ${maxBuffer} bytes`), {
-                code: MAX_BUFFER_EXCEEDED_CODE,
-              });
-          termination.then(({ error: cause }) => {
-            if (cause) error.cause = cause;
-            reject(error);
-          });
-          return;
-        }
         const stdoutBuffer = Buffer.concat(stdoutChunks);
         resolve({
           exitCode: code == null ? 1 : code,
