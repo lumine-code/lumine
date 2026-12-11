@@ -1,4 +1,5 @@
 const FuzzySearchWorkerClient = require("./fuzzy-search-worker-client");
+const waitWithSignal = require("./wait-with-signal");
 
 const corpora = new WeakMap();
 
@@ -84,16 +85,9 @@ async function prepareCandidateRecords(source, ignoreDiacritics, build, signal) 
   }
 
   preparation.owners++;
-  let abort;
   try {
-    if (!signal) return await preparation.promise;
-    return await new Promise((resolve, reject) => {
-      abort = () => reject(signal.reason);
-      signal.addEventListener("abort", abort, { once: true });
-      preparation.promise.then(resolve, reject);
-    });
+    return await waitWithSignal(preparation.promise, signal);
   } finally {
-    if (abort) signal.removeEventListener("abort", abort);
     if (--preparation.owners === 0 && corpus.preparingRecords === preparation) {
       corpus.preparingRecords = null;
       preparation.controller.abort();

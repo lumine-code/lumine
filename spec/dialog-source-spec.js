@@ -468,7 +468,7 @@ describe("DialogSource", () => {
     expect(errors).toEqual([]);
   });
 
-  it("passes an explicit cancel reason to the active load", () => {
+  it("passes the cancellation reason and releases callers when the loader ignores it", async () => {
     let signal;
     build({
       mode: "snapshot",
@@ -477,13 +477,14 @@ describe("DialogSource", () => {
         return new Promise(() => {});
       },
     });
-    void source.open();
+    const completion = source.open();
 
     source.cancel("user-cancelled");
 
     expect(signal.aborted).toBe(true);
     expect(signal.reason).toBe("user-cancelled");
     expect(loading).toEqual([true, false]);
+    await expectAsync(completion).toBeResolvedTo(undefined);
   });
 
   it("silences AbortError and reports a regular current error", async () => {

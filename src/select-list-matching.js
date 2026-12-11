@@ -1,6 +1,7 @@
 "use strict";
 
 const fuzzyMatcher = require("./fuzzy-matcher");
+const waitWithSignal = require("./wait-with-signal");
 
 const MAX_CACHED_RANKINGS = 8;
 const MAX_CACHED_RANKING_BYTES = 8 * 1024 * 1024;
@@ -306,23 +307,7 @@ module.exports = class SelectListMatching {
       signal.throwIfAborted();
     }
     preparation ??= this.prepareWorker(records, generation, options, corpus);
-    const client = await new Promise((resolve, reject) => {
-      const abort = () => {
-        signal.removeEventListener("abort", abort);
-        reject(signal.reason);
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      preparation.promise.then(
-        (client) => {
-          signal.removeEventListener("abort", abort);
-          resolve(client);
-        },
-        (error) => {
-          signal.removeEventListener("abort", abort);
-          reject(error);
-        },
-      );
-    });
+    const client = await waitWithSignal(preparation.promise, signal);
     signal.throwIfAborted();
     const cached = preparation.rankings.get(query);
     if (

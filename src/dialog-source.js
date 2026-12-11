@@ -1,5 +1,7 @@
 "use strict";
 
+const waitWithSignal = require("./wait-with-signal");
+
 const MODES = new Set(["snapshot", "query"]);
 const DEFAULT_DEBOUNCE_MS = 100;
 
@@ -229,8 +231,9 @@ module.exports = class DialogSource {
     this._operation = operation;
     this._updateLoading(true);
     if (!this._isCurrent(operation)) return Promise.resolve();
-    operation.promise = this._performLoad(operation);
-    return operation.promise;
+    // A loader can ignore cancellation. Release callers even if it never settles.
+    const loading = this._performLoad(operation);
+    return waitWithSignal(loading, operation.controller.signal, () => undefined);
   }
 
   async _performLoad(operation) {

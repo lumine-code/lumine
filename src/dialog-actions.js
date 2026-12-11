@@ -1,6 +1,7 @@
 "use strict";
 
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
+const waitWithSignal = require("./wait-with-signal");
 
 const ACTION_CONTEXTS = new Set(["item", "dialog"]);
 const DISPOSITIONS = new Set(["close", "complete", "stay", "push"]);
@@ -642,41 +643,13 @@ function evaluateValue(value, context, action, name, result) {
   return evaluated;
 }
 
-function abortError(reason) {
-  const error = new Error("Dialog action was aborted.");
-  error.name = "AbortError";
-  error.reason = reason;
-  return error;
-}
-
-function waitFor(value, signal) {
-  if (signal.aborted) return Promise.reject(abortError(signal.reason));
-  const operation = Promise.resolve(value);
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(abortError(signal.reason));
-    signal.addEventListener("abort", abort, { once: true });
-    operation.then(
-      (result) => {
-        signal.removeEventListener("abort", abort);
-        resolve(result);
-      },
-      (error) => {
-        signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-    );
-  });
-}
-
 function callWithSignal(callback, signal) {
-  if (signal.aborted) return Promise.reject(abortError(signal.reason));
-  let value;
   try {
-    value = callback();
+    signal.throwIfAborted();
+    return waitWithSignal(callback(), signal);
   } catch (error) {
     return Promise.reject(error);
   }
-  return waitFor(value, signal);
 }
 
 DialogActions.DECLINED = DECLINED;
