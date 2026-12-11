@@ -1,12 +1,152 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const Environment = require("../src/environment");
+const { PieceTree } = require("../src/text-model");
 
 const deferred = () => {
   let resolve;
   const promise = new Promise((callback) => (resolve = callback));
   return { promise, resolve };
 };
+
+describe("Actual final window checkpoint", () => {
+  let env, directory, projectPath, file, editor, commit;
+
+  function createEnvironment(windowStateId) {
+    const environment = new Environment({
+      applicationDelegate: lumine.applicationDelegate,
+      enablePersistence: true,
+      windowStateId,
+    });
+    environment.initialize({
+      configDirPath: directory,
+      window: { requestIdleCallback() {}, addEventListener() {}, removeEventListener() {} },
+      document: document.implementation.createHTMLDocument(),
+    });
+    return environment;
+  }
+
+  beforeEach(async () => {
+    jasmine.useRealClock();
+    directory = fs.mkdtempSync(path.join(lumine.getConfigDirPath(), "window-close-checkpoint-"));
+    projectPath = path.join(directory, "project");
+    fs.mkdirSync(projectPath);
+    file = path.join(projectPath, "document.txt");
+    fs.writeFileSync(file, "original disk text");
+    env = createEnvironment();
+    await env.packages.storage.ready;
+    expect(await env.stateStore.connect()).toBe(true);
+    env.project.setPaths([projectPath]);
+    editor = await env.workspace.open(file);
+    editor.setText("first unsaved text");
+    spyOn(env.workspace, "confirmClose").and.resolveTo(true);
+    commit = spyOn(env.applicationDelegate, "commitWindowUnload").and.resolveTo();
+  });
+
+  afterEach(async () => {
+    env.destroy();
+    await lumine.fileWatchClient.settlePendingTeardown();
+  });
+
+  async function expectRecoveredText(text) {
+    const restored = createEnvironment(env.windowStateId);
+    try {
+      expect(await restored.stateStore.connect()).toBe(true);
+      await restored.deserialize(await restored.loadState([projectPath]));
+      expect(restored.workspace.getActiveTextEditor().getText()).toBe(text);
+      expect(fs.readFileSync(file, "utf8")).toBe("original disk text");
+    } finally {
+      restored.destroy();
+    }
+  }
+
+  it("recovers an unsaved edit made while preparing the last SQLite snapshot", async () => {
+    const entered = deferred();
+    const released = deferred();
+    const snapshots = env.stateStore.sql.textSnapshots;
+    const prepare = snapshots.prepare.bind(snapshots);
+    const text = "new edit during final snapshot preparation";
+    let attempts = 0;
+    spyOn(snapshots, "prepare").and.callFake(async (value) => {
+      const prepared = await prepare(value);
+      if (++attempts === 2) {
+        entered.resolve();
+        await released.promise;
+      }
+      return prepared;
+    });
+
+    const closing = env.prepareToUnloadEditorWindow({ id: "recovery-test", reason: "reload" });
+    try {
+      await Promise.race([
+        entered.promise,
+        closing.then(() => {
+          throw new Error("Final snapshot preparation was not reached");
+        }),
+      ]);
+      expect(commit).not.toHaveBeenCalled();
+      expect(env.unloading).toBe(false);
+      editor.setText(text);
+    } finally {
+      released.resolve();
+      expect(await closing).toBe(true);
+    }
+
+    expect(attempts).toBe(3);
+    expect(commit).toHaveBeenCalledOnceWith("recovery-test");
+    await expectRecoveredText(text);
+  });
+
+  it("keeps the editor open when the final snapshot keeps changing and permits a later close", async () => {
+    const snapshots = env.stateStore.sql.textSnapshots;
+    const prepare = snapshots.prepare.bind(snapshots);
+    const report = spyOn(env.notifications, "addError");
+    spyOn(console, "error");
+    let attempts = 0;
+    let changing = true;
+    spyOn(snapshots, "prepare").and.callFake(async (value) => {
+      const prepared = await prepare(value);
+      if (++attempts > 1 && changing) editor.setText(`unsaved edit ${attempts}`);
+      return prepared;
+    });
+
+    expect(await env.prepareToUnloadEditorWindow({ id: "unstable", reason: "close" })).toBe(false);
+    expect(attempts).toBe(4);
+    expect(commit).not.toHaveBeenCalled();
+    expect(env.unloading).toBe(false);
+    expect(env.workspace.windowLifecycleChanging).toBe(false);
+    expect(editor.isDestroyed()).toBe(false);
+    expect(editor.getText()).toBe("unsaved edit 4");
+    expect(report).toHaveBeenCalledTimes(1);
+    await expectRecoveredText("first unsaved text");
+
+    changing = false;
+    expect(await env.prepareToUnloadEditorWindow({ id: "retry", reason: "close" })).toBe(true);
+    expect(commit).toHaveBeenCalledOnceWith("retry");
+    await expectRecoveredText("unsaved edit 4");
+  });
+
+  it("accepts unchanged portable package text in the final checkpoint", async () => {
+    const text = "unchanged portable package text";
+    const packageState = { source: new PieceTree(text).serializeSnapshot(false) };
+    const serialize = spyOn(env.packages, "serializeSessionState").and.returnValue({
+      "portable-test": packageState,
+    });
+
+    expect(await env.prepareToUnloadEditorWindow({ id: "portable", reason: "reload" })).toBe(true);
+    expect(serialize).toHaveBeenCalledTimes(3);
+    expect(commit).toHaveBeenCalledOnceWith("portable");
+
+    const restored = createEnvironment(env.windowStateId);
+    try {
+      expect(await restored.stateStore.connect()).toBe(true);
+      const state = await restored.loadState([projectPath]);
+      expect(state.documentStates["portable-test"].source.toString()).toBe(text);
+    } finally {
+      restored.destroy();
+    }
+  });
+});
 
 describe("Actual outgoing project snapshot ordering", () => {
   let env, directory, roots, file, editor, releases, transition;

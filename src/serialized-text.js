@@ -52,18 +52,27 @@ function portableSessionSnapshot(state) {
   return visit(snapshot);
 }
 
-function sessionSnapshotsEqual(left, right) {
+function sessionSnapshotsEqual(left, right, options = {}) {
   if (left === right) return true;
   // Private roots are intentionally invisible to ordinary structural equality.
   // A different root may represent edits made while a previous save yielded.
-  if (left instanceof PieceTree || right instanceof PieceTree) return false;
+  if (left instanceof PieceTree || right instanceof PieceTree) {
+    return (
+      options.compareTextByContent === true &&
+      left instanceof PieceTree &&
+      right instanceof PieceTree &&
+      left.equals(right)
+    );
+  }
   if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
   if (Array.isArray(left) !== Array.isArray(right)) return false;
   if (Buffer.isBuffer(left) || Buffer.isBuffer(right)) return isDeepStrictEqual(left, right);
   const keys = Object.keys(left);
   return (
     keys.length === Object.keys(right).length &&
-    keys.every((key) => Object.hasOwn(right, key) && sessionSnapshotsEqual(left[key], right[key]))
+    keys.every(
+      (key) => Object.hasOwn(right, key) && sessionSnapshotsEqual(left[key], right[key], options),
+    )
   );
 }
 

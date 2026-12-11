@@ -8,18 +8,32 @@ async function saveProjectSession({
   state,
   flushPackages,
   beforeCommit,
+  verifySnapshot,
 }) {
   const projectKey = getProjectStateKey(projectPaths);
   const windowProjectKey = getWindowProjectStateKey(windowStateId, projectPaths);
   await flushPackages();
   beforeCommit();
+  const commitOptions = {
+    beforeCommit() {
+      beforeCommit();
+      if (verifySnapshot) {
+        verifySnapshot();
+        beforeCommit();
+      }
+    },
+  };
 
   if (projectKey) {
-    await stateStore.saveWithIndex(windowProjectKey, state, projectStateIndex, projectKey, {
-      beforeCommit,
-    });
+    await stateStore.saveWithIndex(
+      windowProjectKey,
+      state,
+      projectStateIndex,
+      projectKey,
+      commitOptions,
+    );
   } else {
-    const saved = await stateStore.save(windowProjectKey, state, { beforeCommit });
+    const saved = await stateStore.save(windowProjectKey, state, commitOptions);
     if (saved == null) throw new Error("Session storage is unavailable");
   }
 }

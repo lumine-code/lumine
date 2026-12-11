@@ -9,7 +9,11 @@ const fs = require("@lumine-code/fs-plus");
 const { mapSourcePosition } = require("source-map-support");
 const WindowEventHandler = require("./window-event-handler");
 const StateStore = require("./state-store");
-const { cloneSessionSnapshot, portableSessionSnapshot } = require("./serialized-text");
+const {
+  cloneSessionSnapshot,
+  portableSessionSnapshot,
+  sessionSnapshotsEqual,
+} = require("./serialized-text");
 const PackageStorage = require("./package-storage");
 const { SESSION_STATE_VERSION } = require("./session-state-schema");
 const { getProjectStateKey } = require("./project-state-keys");
@@ -83,6 +87,8 @@ const stat = util.promisify(fs.stat);
 // bound exists so that one which never finishes cannot hold the window open.
 const UNLOAD_DEACTIVATION_TIMEOUT_MS = 2000;
 const UNLOAD_PREPARATION_TIMEOUT_MS = 8000;
+const FINAL_CLOSE_SNAPSHOT = Symbol("final close snapshot");
+const FINAL_CLOSE_SNAPSHOT_ATTEMPTS = 3;
 
 let nextId = 0;
 
@@ -1430,11 +1436,33 @@ class Environment {
     }
   }
 
+  #suspendInputForNativeUnload(suspension) {
+    const presentations = this.workspace?.getWindows() ?? [];
+    const documents = new Set([
+      this.document,
+      ...presentations.map((window) => window.getDocument()),
+    ]);
+    for (const document of documents) {
+      const body = document?.body;
+      if (!body || body.inert) continue;
+      const focus = document.hasFocus() ? document.activeElement : null;
+      suspension.add(
+        new Disposable(() => {
+          body.inert = false;
+          if (focus?.isConnected) focus.focus({ preventScroll: true });
+        }),
+      );
+      body.inert = true;
+    }
+  }
+
   async prepareToUnloadEditorWindow({ id }) {
     const preparation = new AbortController();
-    const save = async () => {
+    const save = async (final = false) => {
       try {
-        await this.saveState({ isUnloading: true });
+        const options = { isUnloading: true };
+        if (final) options[FINAL_CLOSE_SNAPSHOT] = true;
+        await this.saveState(options);
         return true;
       } catch (error) {
         console.error(error);
@@ -1462,13 +1490,19 @@ class Environment {
         if (!(await this.#preparePackagesToUnloadWindow(preparation.signal))) return false;
         // Confirmation can save or rename documents. Preserve that final state
         // before deactivation can release their shared recovery payloads.
-        if (!(await save())) return false;
+        if (!(await save(true))) return false;
+        // The native window remains visible until it acknowledges the close.
+        // Keep the durable checkpoint ahead of any further interactive input.
+        const suspension = new CompositeDisposable();
         this.unloading = true;
         try {
+          this.#suspendInputForNativeUnload(suspension);
           await this.applicationDelegate.commitWindowUnload(id);
         } catch (error) {
           this.unloading = false;
-          throw error;
+          const failures = [error];
+          captureLifecycleError(failures, () => suspension.dispose());
+          throwLifecycleErrors(failures, "Unable to commit window unload");
         }
         const failures = [];
         captureLifecycleError(failures, () => this.grammars.beginWindowUnload());
@@ -1816,19 +1850,46 @@ class Environment {
 
   async persistState(options, snapshot, assertCurrent = () => {}) {
     assertCurrent();
-    if (this.enablePersistence && this.project) {
-      const initialPaths = this.project.getPaths().slice();
-      const state =
-        snapshot ?? (await this.captureState({ ...options, retainTextSnapshots: true }));
+    if (!this.enablePersistence || !this.project) return;
+
+    const { [FINAL_CLOSE_SNAPSHOT]: final, ...stateOptions } = options ?? {};
+    const captureOptions = { ...stateOptions, retainTextSnapshots: true };
+    const initialPaths = this.project.getPaths().slice();
+    for (let attempt = 1; ; attempt++) {
+      const state = snapshot ?? (await this.captureState(captureOptions));
       assertCurrent();
-      await saveProjectSession({
-        stateStore: this.stateStore,
-        projectStateIndex: this.projectStateIndex,
-        windowStateId: this.windowStateId,
-        projectPaths: state.project?.paths ?? initialPaths,
-        state,
-        flushPackages: () => this.packages.storage.flush(),
-        beforeCommit: assertCurrent,
+      try {
+        return await saveProjectSession({
+          stateStore: this.stateStore,
+          projectStateIndex: this.projectStateIndex,
+          windowStateId: this.windowStateId,
+          projectPaths: state.project?.paths ?? initialPaths,
+          state,
+          flushPackages: () => this.packages.storage.flush(),
+          beforeCommit: assertCurrent,
+          verifySnapshot: final
+            ? () => this.#verifyCloseSnapshot(state, captureOptions)
+            : undefined,
+        });
+      } catch (error) {
+        if (
+          !final ||
+          error?.code !== "STATE_SNAPSHOT_CHANGED" ||
+          attempt >= FINAL_CLOSE_SNAPSHOT_ATTEMPTS
+        )
+          throw error;
+        snapshot = undefined;
+      }
+    }
+  }
+
+  #verifyCloseSnapshot(state, options) {
+    // Text edits are still possible until the window commits to unloading.
+    // Recheck synchronously after SQLite prepares the snapshot's text nodes.
+    const current = cloneSessionSnapshot(this.serialize(options));
+    if (!sessionSnapshotsEqual(state, current, { compareTextByContent: true })) {
+      throw Object.assign(new Error("The workspace changed while committing its close snapshot."), {
+        code: "STATE_SNAPSHOT_CHANGED",
       });
     }
   }

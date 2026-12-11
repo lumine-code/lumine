@@ -1271,7 +1271,9 @@ describe("Environment", () => {
         window: { requestIdleCallback() {}, addEventListener() {}, removeEventListener() {} },
         document: document.implementation.createHTMLDocument(),
       });
-      const save = spyOn(environment, "saveState").and.resolveTo();
+      const save = spyOn(environment, "saveState").and.callFake(async () => {
+        expect(environment.document.body.inert).toBe(false);
+      });
       let acknowledge, entered;
       const committing = new Promise((resolve) => (entered = resolve));
       const acknowledged = new Promise((resolve) => (acknowledge = resolve));
@@ -1286,6 +1288,7 @@ describe("Environment", () => {
         expect(save).toHaveBeenCalledTimes(2);
         expect(deactivate).not.toHaveBeenCalled();
         expect(environment.unloading).toBe(true);
+        expect(environment.document.body.inert).toBe(true);
         expect(environment.document.body.style.opacity).toBe("");
         acknowledge();
         expect(await preparation).toBe(true);
@@ -1305,7 +1308,25 @@ describe("Environment", () => {
       });
       spyOn(environment, "saveState").and.resolveTo();
       const failure = new Error("Native commit refused");
-      spyOn(environment.applicationDelegate, "commitWindowUnload").and.rejectWith(failure);
+      const auxiliary = document.implementation.createHTMLDocument();
+      const previouslyInert = document.implementation.createHTMLDocument();
+      previouslyInert.body.inert = true;
+      const { set: setInert } = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "inert");
+      spyOnProperty(environment.document.body, "inert", "set").and.callFake(function (inert) {
+        if (inert) expect(environment.window.isUnloading()).toBe(true);
+        setInert.call(this, inert);
+      });
+      const windows = environment.workspace.getWindows();
+      const presentations = spyOn(environment.workspace, "getWindows").and.returnValue([
+        ...windows,
+        { getDocument: () => auxiliary },
+        { getDocument: () => previouslyInert },
+      ]);
+      spyOn(environment.applicationDelegate, "commitWindowUnload").and.callFake(async () => {
+        expect(environment.document.body.inert).toBe(true);
+        expect(auxiliary.body.inert).toBe(true);
+        throw failure;
+      });
       const begin = spyOn(environment.grammars, "beginWindowUnload").and.callThrough();
       const deactivate = spyOn(environment.packages, "deactivatePackages").and.resolveTo();
       try {
@@ -1314,10 +1335,14 @@ describe("Environment", () => {
         ).toBeRejectedWith(failure);
         expect(environment.unloading).toBe(false);
         expect(environment.workspace.windowLifecycleChanging).toBe(false);
+        expect(environment.document.body.inert).toBe(false);
+        expect(auxiliary.body.inert).toBe(false);
+        expect(previouslyInert.body.inert).toBe(true);
         expect(environment.document.body.style.opacity).toBe("");
         expect(begin).not.toHaveBeenCalled();
         expect(deactivate).not.toHaveBeenCalled();
       } finally {
+        presentations.and.callThrough();
         environment.destroy();
       }
     });
