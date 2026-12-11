@@ -53,6 +53,13 @@ let nextSelectListId = 1;
  * a query when `getFilterText` is pure. This option applies only to workers.
  * Source replacement and destruction cancel pending preparation.
  *
+ * A flat immutable `items` source may supply `search.sharedCandidateProjection`
+ * in place of `getFilterText`. This pure item-to-string function also identifies
+ * the worker corpus. Lists with the same items array, projection, and diacritic
+ * policy share the prepared text while retaining independent query results.
+ * Explicit item preparation can also share the base records when the source
+ * supplies stable default IDs.
+ *
  * While the worker filters, the previous rows remain visible and selection
  * and actions cannot confirm a stale match. A spinner replaces the action
  * affordance after 250 ms of continuous filtering; superseding a query does
@@ -730,7 +737,15 @@ class SelectList extends InputDialog {
     if (!search || typeof search !== "object" || Array.isArray(search)) {
       throw new TypeError("search must be an object.");
     }
-    const { getFilterText = null, filter = null, sort = null } = search;
+    const {
+      getFilterText = null,
+      sharedCandidateProjection = null,
+      filter = null,
+      sort = null,
+    } = search;
+    if (sharedCandidateProjection !== null && typeof sharedCandidateProjection !== "function") {
+      throw new TypeError("search.sharedCandidateProjection must be a function.");
+    }
     let { matcher = null } = search;
 
     if (!filter && !matcher) {
@@ -745,7 +760,8 @@ class SelectList extends InputDialog {
     }
 
     return {
-      getFilterText: getFilterText ?? null,
+      getFilterText: sharedCandidateProjection ?? getFilterText,
+      sharedCandidateProjection,
       filter: filter ?? null,
       sort: sort ?? null,
       matcher,
@@ -1275,7 +1291,13 @@ class SelectList extends InputDialog {
    * @returns {Promise<Array>} The same array, ready for a subsequent update.
    */
   prepareItems(items, options) {
-    return this.model.prepareItems(items, options);
+    const projection = this.modelSearch.sharedCandidateProjection;
+    const corpus = projection && {
+      items,
+      projection,
+      ignoreDiacritics: !!this.props.search?.ignoreDiacritics,
+    };
+    return this.model.prepareItems(items, options, corpus);
   }
 
   /**
@@ -1799,7 +1821,20 @@ class SelectList extends InputDialog {
   }
 
   matchInWorker(records, generation, query, options, signal) {
-    return this.matching.matchInWorker(records, generation, query, options, signal);
+    return this.matching.matchInWorker(
+      records,
+      generation,
+      query,
+      options,
+      signal,
+      this.sharedCandidateCorpus(),
+    );
+  }
+
+  sharedCandidateCorpus() {
+    const projection = this.modelSearch.sharedCandidateProjection;
+    const source = this.model._source;
+    return projection && source.kind === "items" ? { items: source.items, projection } : null;
   }
 
   didClickItem(itemIndex, event) {
@@ -1895,6 +1930,7 @@ class SelectList extends InputDialog {
         this.model._records,
         this.model.getGeneration(),
         this.props.search,
+        this.sharedCandidateCorpus(),
       );
     } catch {
       // A worker construction failure is reported if a query actually needs it.

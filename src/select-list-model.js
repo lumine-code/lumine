@@ -227,22 +227,39 @@ module.exports = class SelectListModel {
   // Source loading is asynchronous; identity callbacks must run in the renderer,
   // but bounded batches let input and rendering proceed between them. This does
   // not introduce another search backend or change synchronous update semantics.
-  async prepareItems(items, { signal } = {}) {
+  async prepareItems(items, { signal } = {}, corpus) {
     if (!Array.isArray(items) || !Object.isFrozen(items))
       throw new TypeError("prepareItems requires an immutable items array");
     signal?.throwIfAborted();
     if (this._source?.kind === "items" && this._source.items === items) return items;
     const resolver = this._getItemId;
-    const built = this._recordBuilder(resolver);
+    let built;
+    if (corpus && resolver === null) {
+      const { prepareCandidateRecords } = require("./select-list-candidate-corpus");
+      const previous = this._recordByItem;
+      built = await prepareCandidateRecords(
+        corpus,
+        corpus.ignoreDiacritics,
+        (signal) => this.prepareItemRecords(items, resolver, signal, previous),
+        signal,
+      );
+    } else {
+      built = await this.prepareItemRecords(items, resolver, signal);
+    }
+    signal?.throwIfAborted();
+    (this._preparedSources ??= new WeakMap()).set(items, { resolver, built });
+    return items;
+  }
+
+  async prepareItemRecords(items, resolver, signal, previous) {
+    const built = this._recordBuilder(resolver, previous);
     for (let offset = 0; offset < items.length; offset += 2048) {
       await new Promise((resolve) => setImmediate(resolve));
       signal?.throwIfAborted();
       const end = Math.min(offset + 2048, items.length);
       for (let index = offset; index < end; index++) built.add(items[index], null, -1, index);
     }
-    signal?.throwIfAborted();
-    (this._preparedSources ??= new WeakMap()).set(items, { resolver, built });
-    return items;
+    return built;
   }
 
   getItemId(item) {
@@ -656,7 +673,7 @@ module.exports = class SelectListModel {
     return built;
   }
 
-  _recordBuilder(getItemId) {
+  _recordBuilder(getItemId, previous) {
     const records = [];
     const recordById = new Map();
     const recordByItem = new Map();
@@ -671,7 +688,8 @@ module.exports = class SelectListModel {
       };
       const id = this._resolveItemId(item, context, getItemId);
       if (recordById.has(id)) throw new Error(`Duplicate item ID: ${String(id)}`);
-      const old = getItemId === this._getItemId ? this._recordByItem.get(item) : null;
+      const candidates = previous ?? (getItemId === this._getItemId ? this._recordByItem : null);
+      const old = candidates?.get(item);
       const record =
         old?.id === id &&
         old.sourceIndex === records.length &&

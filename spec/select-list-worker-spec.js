@@ -173,6 +173,153 @@ describe("SelectList worker search", () => {
     expect(list.getFilteredItems()).toEqual(["alpha"]);
     expect(list.workerPreparation).toBe(preparation);
   });
+
+  it("shares opted-in text while keeping the same query's scores and failures local", async () => {
+    const items = Object.freeze([
+      Object.freeze({ id: "alpha", text: "pattern alpha" }),
+      Object.freeze({ id: "beta", text: "pattern beta" }),
+    ]);
+    const projection = (item) => item.text;
+    let fail = false;
+    const search = (preferred) => ({
+      sharedCandidateProjection: projection,
+      getFilterText: () => "unrelated text",
+      scoreModifier: (score, item) => {
+        if (preferred === "alpha" && fail) throw new Error("local score failed");
+        return item.id === preferred ? 1000 : score;
+      },
+    });
+    list = lumine.workspace.buildSelectList({ items, search: search("alpha") });
+    const peer = lumine.workspace.buildSelectList({ items, search: search("beta") });
+    const ordinary = lumine.workspace.buildSelectList({
+      items,
+      search: { getFilterText: projection },
+    });
+    try {
+      await Promise.all([
+        list.setQuery("pattern"),
+        peer.setQuery("pattern"),
+        ordinary.setQuery("pattern"),
+      ]);
+      const { client } = list.workerPreparation;
+      expect(peer.workerPreparation.client).toBe(client);
+      expect(ordinary.workerPreparation.client).not.toBe(client);
+      expect(list.getFilteredItems()).toEqual(items);
+      expect(peer.getFilteredItems()).toEqual([items[1], items[0]]);
+      expect(list.getMatchIndices(items[0])).toEqual([0, 1, 2, 3, 4, 5, 6]);
+      expect(peer.getMatchIndices(items[1])).toEqual([0, 1, 2, 3, 4, 5, 6]);
+
+      fail = true;
+      await Promise.all([
+        expectAsync(list.setQuery("patt")).toBeRejectedWithError("local score failed"),
+        peer.setQuery("patt"),
+      ]);
+      expect(client.closed).toBe(false);
+      expect(peer.getFilteredItems()).toEqual([items[1], items[0]]);
+
+      fail = false;
+      await list.setQuery("pat");
+      expect(list.workerPreparation.client).toBe(client);
+      expect(list.getFilteredItems()).toEqual(items);
+    } finally {
+      await Promise.all([peer.destroy(), ordinary.destroy()]);
+    }
+  });
+
+  it("keeps a shared upload after one list retires and ends it after the last list closes", async () => {
+    const items = Object.freeze(["path alpha", "path beta"]);
+    const search = { sharedCandidateProjection: (item) => item, prepareOnIdle: true };
+    const entered = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    list = lumine.workspace.buildSelectList({ items, search });
+    const peer = lumine.workspace.buildSelectList({ items, search });
+    try {
+      const { client, promise } = list.workerPreparation;
+      expect(peer.workerPreparation.client).toBe(client);
+      const request = client.request.bind(client);
+      spyOn(client, "request").and.callFake(async (type, ...args) => {
+        const result = await request(type, ...args);
+        if (type === "add") {
+          entered.resolve();
+          await released.promise;
+        }
+        return result;
+      });
+      const upload = expectAsync(promise).toBeRejected();
+      await entered.promise;
+      await list.destroy();
+      expect(client.closed).toBe(false);
+      const ranking = expectAsync(peer.setQuery("beta")).toBeResolved();
+      await peer.destroy();
+      expect(client.closed).toBe(true);
+      released.resolve();
+      await Promise.all([upload, ranking]);
+
+      list = lumine.workspace.buildSelectList({ items, search });
+      await list.setQuery("beta");
+      expect(list.getFilteredItems()).toEqual(["path beta"]);
+      expect(list.workerPreparation.client).not.toBe(client);
+    } finally {
+      released.resolve();
+      await peer.destroy();
+    }
+  });
+
+  it("shares prepared default-ID records while keeping caller cancellation and custom IDs local", async () => {
+    const items = Object.freeze([
+      Object.freeze({ id: "alpha", text: "path alpha" }),
+      Object.freeze({ id: "beta", text: "path beta" }),
+    ]);
+    const search = { sharedCandidateProjection: (item) => item.text };
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const controller = new AbortController();
+    list = lumine.workspace.buildSelectList({ search });
+    const peer = lumine.workspace.buildSelectList({ search });
+    const custom = lumine.workspace.buildSelectList({
+      search,
+      getItemId: (item) => `custom-${item.id}`,
+    });
+    const build = list.model.prepareItemRecords.bind(list.model);
+    spyOn(list.model, "prepareItemRecords").and.callFake(async (...args) => {
+      started.resolve();
+      await release.promise;
+      return build(...args);
+    });
+    const duplicateBuild = spyOn(peer.model, "prepareItemRecords").and.callThrough();
+    try {
+      const abandoned = list
+        .prepareItems(items, { signal: controller.signal })
+        .catch((error) => error);
+      const preparing = peer.prepareItems(items);
+      await started.promise;
+      controller.abort();
+      const failure = await Promise.race([
+        abandoned,
+        new Promise((resolve) => setImmediate(resolve)),
+      ]);
+      expect(failure?.name).toBe("AbortError");
+      release.resolve();
+      await preparing;
+      await peer.update({ items });
+
+      await list.prepareItems(items);
+      await custom.prepareItems(items);
+      await Promise.all([list.update({ items }), custom.update({ items })]);
+      expect(duplicateBuild).not.toHaveBeenCalled();
+      expect(list.model._records).toBe(peer.model._records);
+      expect(Object.isFrozen(list.model._records)).toBe(true);
+      expect(custom.model._records).not.toBe(list.model._records);
+      expect(custom.getItemId(items[0])).toBe("custom-alpha");
+
+      await Promise.all([list.setQuery("alpha"), peer.setQuery("beta")]);
+      expect(list.getFilteredItems()).toEqual([items[0]]);
+      expect(peer.getFilteredItems()).toEqual([items[1]]);
+    } finally {
+      release.resolve();
+      await Promise.all([peer.destroy(), custom.destroy()]);
+    }
+  });
   it("lets a list explicitly disable the worker", async () => {
     list = lumine.workspace.buildSelectList({
       items: ["alpha", "beta"],

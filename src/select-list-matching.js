@@ -123,9 +123,13 @@ module.exports = class SelectListMatching {
   }
 
   clearWorker() {
-    this.#worker?.controller.abort();
-    this.#worker?.client.close();
+    const preparation = this.#worker;
     this.#worker = null;
+    if (preparation?.shared) preparation.shared.dispose();
+    else {
+      preparation?.controller.abort();
+      preparation?.client.close();
+    }
   }
 
   clearUnusedWorker(prepareOnIdle) {
@@ -154,7 +158,9 @@ module.exports = class SelectListMatching {
     preparation.next += values.length;
   }
 
-  prepareWorker(records, generation, options) {
+  prepareWorker(records, generation, options, corpus) {
+    if (corpus) return this.prepareSharedWorker(records, generation, options, corpus);
+    if (this.#worker?.shared) this.clearWorker();
     let preparation = this.#worker;
     if (
       !preparation ||
@@ -201,6 +207,38 @@ module.exports = class SelectListMatching {
       void preparation.promise.catch((error) => client.close(error));
     }
     return preparation;
+  }
+
+  prepareSharedWorker(records, generation, options, corpus) {
+    const preparation = this.#worker;
+    const ignoreDiacritics = !!options.ignoreDiacritics;
+    if (
+      preparation?.shared?.items === corpus.items &&
+      preparation.shared.projection === corpus.projection &&
+      preparation.records === records &&
+      preparation.generation === generation &&
+      preparation.ignoreDiacritics === ignoreDiacritics &&
+      !preparation.client.closed
+    )
+      return preparation;
+
+    this.clearWorker();
+    this.#local = null;
+    const { acquireCandidateCorpus } = require("./select-list-candidate-corpus");
+    const shared = acquireCandidateCorpus(corpus, ignoreDiacritics, WORKER_BATCH_SIZE);
+    return (this.#worker = {
+      shared,
+      client: shared.client,
+      promise: shared.promise,
+      get next() {
+        return shared.next;
+      },
+      records,
+      generation,
+      ignoreDiacritics,
+      rankings: new Map(),
+      rankingBytes: 0,
+    });
   }
 
   async #reusePreparedWorker(records, generation, options, signal) {
@@ -260,14 +298,14 @@ module.exports = class SelectListMatching {
     }
   }
 
-  async matchInWorker(records, generation, query, options, signal) {
+  async matchInWorker(records, generation, query, options, signal, corpus) {
     signal.throwIfAborted();
     let preparation;
-    if (this.#worker?.records === null) {
+    if (!corpus && this.#worker?.records === null) {
       preparation = await this.#reusePreparedWorker(records, generation, options, signal);
       signal.throwIfAborted();
     }
-    preparation ??= this.prepareWorker(records, generation, options);
+    preparation ??= this.prepareWorker(records, generation, options, corpus);
     const client = await new Promise((resolve, reject) => {
       const abort = () => {
         signal.removeEventListener("abort", abort);
