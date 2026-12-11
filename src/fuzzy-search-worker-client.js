@@ -66,6 +66,12 @@ module.exports = class FuzzySearchWorkerClient {
       event.preventDefault();
       this.close(new Error(event.message || "Fuzzy search worker failed"));
     };
+    // Chromium dispatches this event even without an onmessageerror property.
+    this.worker.addEventListener(
+      "messageerror",
+      () => this.close(new Error("Unable to decode the fuzzy search worker result")),
+      { once: true },
+    );
     this.ready = this.request("init", options);
     void this.ready.catch(() => {});
   }
@@ -76,10 +82,14 @@ module.exports = class FuzzySearchWorkerClient {
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
       const abort = () => {
-        this.pending.delete(id);
-        signal.removeEventListener("abort", abort);
-        this.worker.postMessage({ type: "cancel", id });
+        if (!this.pending.delete(id)) return;
+        cleanup();
         reject(signal.reason);
+        try {
+          this.worker.postMessage({ type: "cancel", id });
+        } catch (error) {
+          this.close(error);
+        }
       };
       const cleanup = () => signal?.removeEventListener("abort", abort);
       this.pending.set(id, { resolve, reject, cleanup });
@@ -97,12 +107,15 @@ module.exports = class FuzzySearchWorkerClient {
   close(reason = new Error("Fuzzy search worker is closed")) {
     if (this.closed) return;
     this.closed = true;
-    this.worker.terminate();
-    URL.revokeObjectURL(this.url);
     for (const pending of this.pending.values()) {
       pending.cleanup();
       pending.reject(reason);
     }
     this.pending.clear();
+    try {
+      this.worker.terminate();
+    } finally {
+      URL.revokeObjectURL(this.url);
+    }
   }
 };

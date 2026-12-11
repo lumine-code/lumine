@@ -41,6 +41,71 @@ describe("SelectList worker search", () => {
       client.close();
     }
   });
+  it("retires the Chromium worker and rejects all waiting requests on messageerror", async () => {
+    const Client = require("../src/fuzzy-search-worker-client");
+    const client = new Client({ ignoreDiacritics: false });
+    const { worker, url } = client;
+    try {
+      await client.ready;
+      const terminate = spyOn(worker, "terminate").and.callThrough();
+      const revoke = spyOn(URL, "revokeObjectURL").and.callThrough();
+      const send = spyOn(worker, "postMessage").and.callThrough();
+      const controller = new AbortController();
+      const requests = [
+        client.request("add", { offset: 0, values: ["first"] }, { signal: controller.signal }),
+        client.request("add", { offset: 1, values: ["second"] }),
+      ];
+      const rejected = requests.map((promise) =>
+        expectAsync(promise).toBeRejectedWithError(
+          "Unable to decode the fuzzy search worker result",
+        ),
+      );
+      worker.dispatchEvent(new MessageEvent("messageerror"));
+      await Promise.all(rejected);
+
+      controller.abort();
+      worker.dispatchEvent(new MessageEvent("messageerror"));
+      client.close();
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(terminate).toHaveBeenCalledTimes(1);
+      expect(revoke).toHaveBeenCalledOnceWith(url);
+      expect(client.closed).toBe(true);
+      expect(client.pending.size).toBe(0);
+    } finally {
+      client.close();
+    }
+  });
+
+  it("settles cancellation and retires other requests if sending the cancel message throws", async () => {
+    const Client = require("../src/fuzzy-search-worker-client");
+    const client = new Client({ ignoreDiacritics: false });
+    try {
+      await client.ready;
+      const controller = new AbortController();
+      const cancellation = new Error("Cancelled ranking");
+      const failure = new Error("Worker connection lost");
+      const send = client.worker.postMessage.bind(client.worker);
+      spyOn(client.worker, "postMessage").and.callFake((message, transfer) => {
+        if (message.type === "cancel") throw failure;
+        return send(message, transfer);
+      });
+      const cancelled = client
+        .request("add", { offset: 0, values: ["first"] }, { signal: controller.signal })
+        .catch((error) => error);
+      const other = client
+        .request("add", { offset: 1, values: ["second"] })
+        .catch((error) => error);
+
+      controller.abort(cancellation);
+      expect(await cancelled).toBe(cancellation);
+      expect(await other).toBe(failure);
+      expect(client.closed).toBe(true);
+      expect(client.pending.size).toBe(0);
+    } finally {
+      client.close();
+    }
+  });
+
   let list;
   let host;
   const values = Array.from({ length: 4097 }, (_, i) => `src/Żółć-${i % 17}/sample-${i}.js`);
