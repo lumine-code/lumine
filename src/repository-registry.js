@@ -931,12 +931,19 @@ module.exports = class RepositoryRegistry {
    * @returns {Object} frozen {repository, editor, path} context.
    */
   getCommandContext(event, { scope = "repository" } = {}) {
-    const element = event?.target?.closest?.("lumine-text-editor:not([mini])");
-    const editor =
-      element?.getModel?.() ??
-      (event?.context
-        ? (event.context.embeddedEditor ?? null)
-        : (this.workspace?.getActiveTextEditor?.() ?? null));
+    let editor;
+    if (scope === "file" && event?.context) {
+      // The command context identifies the backing file even when an embedded
+      // editor, such as a notebook cell, had focus on dispatch.
+      editor = event.context.fileEditor ?? null;
+    } else {
+      const element = event?.target?.closest?.("lumine-text-editor:not([mini])");
+      editor =
+        element?.getModel?.() ??
+        (event?.context
+          ? (event.context.embeddedEditor ?? null)
+          : (this.workspace?.getActiveTextEditor?.() ?? null));
+    }
     const filePath = editor?.getPath?.() || null;
     const repository =
       scope === "file" ? (filePath ? this.getForPath(filePath) : null) : this.getActiveRepository();
@@ -1027,9 +1034,12 @@ module.exports = class RepositoryRegistry {
       ready,
       complete: (confirmedRenames = []) => {
         completion ||= (async () => {
-          await ready;
-          await this.fileChangeValidationTail;
-          this.fileMoves.delete(move);
+          try {
+            await ready;
+            await this.fileChangeValidationTail;
+          } finally {
+            this.fileMoves.delete(move);
+          }
           if (this.destroyed) return;
           const affected = known.filter(
             (record) =>

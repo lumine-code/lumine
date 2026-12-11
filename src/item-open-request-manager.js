@@ -122,6 +122,20 @@ module.exports = class ItemOpenRequestManager {
     );
   }
 
+  cancelMatchingFileOpens(matches) {
+    for (const request of [...this.#inFlight]) {
+      if (
+        request.filePath &&
+        !request.presented &&
+        !request.pathOpener?.sideEffect &&
+        this.isCurrent(request) &&
+        matches(request.filePath)
+      ) {
+        request.controller.abort();
+      }
+    }
+  }
+
   isCancelled(request) {
     const state = this.#states.get(request);
     return !!(

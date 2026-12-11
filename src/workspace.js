@@ -336,6 +336,7 @@ module.exports = class Workspace extends Model {
     this.project = params.project;
     this.fileDocuments = new FileDocumentRegistry();
     this.fileMoveReadiness = Promise.resolve();
+    this.fileMoveSettlements = new Set();
     this.disposables.add(this.fileDocuments);
     this.observeFileDocuments();
     this.notificationManager = params.notificationManager;
@@ -1090,7 +1091,13 @@ module.exports = class Workspace extends Model {
    */
   beginFileMove(plannedRenames) {
     const documents = this.fileDocuments.beginFileMove(plannedRenames);
-    const repositories = this.project.repositoryRegistry.beginFileMove(plannedRenames);
+    let repositories;
+    try {
+      repositories = this.project.repositoryRegistry.beginFileMove(plannedRenames);
+    } catch (error) {
+      void documents.complete().catch((releaseError) => console.error(releaseError));
+      throw error;
+    }
     // Preparations may finish out of order, but callers start workers in the
     // planned order. Preserve that order without waiting for earlier moves to
     // finish copying. A failed preparation must not block later transactions.
@@ -1098,24 +1105,46 @@ module.exports = class Workspace extends Model {
       () => {},
     );
     this.fileMoveReadiness = ready.catch(() => {});
+    const settlements = this.fileMoveSettlements;
+    const settlement = Promise.withResolvers();
+    settlements.add(settlement.promise);
     let completion;
-    return {
-      ready,
-      complete: (confirmedRenames = []) => {
-        completion ||= (async () => {
-          const failures = [];
-          for (const transaction of [documents, repositories]) {
-            try {
-              await transaction.complete(confirmedRenames);
-            } catch (error) {
-              failures.push(error);
-            }
+    const complete = (confirmedRenames = []) => {
+      completion ||= (async () => {
+        const failures = [];
+        for (const transaction of [documents, repositories]) {
+          try {
+            await transaction.complete(confirmedRenames);
+          } catch (error) {
+            failures.push(error);
           }
-          if (failures.length) throw new AggregateError(failures, "Unable to complete file move");
-        })();
-        return completion;
-      },
+        }
+        if (failures.length) throw new AggregateError(failures, "Unable to complete file move");
+      })().finally(() => {
+        settlements.delete(settlement.promise);
+        settlement.resolve();
+      });
+      return completion;
     };
+    // A worker cannot start after failed preparation. Release both scopes even
+    // if the caller returns without explicitly completing a rejected move.
+    void ready.catch(() => complete().catch(() => {}));
+    this.cancelPathOpensForFileMove(documents);
+    return { ready, complete };
+  }
+
+  cancelPathOpensForFileMove(move) {
+    this.#itemOpenRequests.cancelMatchingFileOpens((filePath) =>
+      this.fileDocuments.getPendingFileMoves(filePath).includes(move),
+    );
+  }
+
+  hasPendingFileMoves() {
+    return this.fileMoveSettlements.size > 0;
+  }
+
+  async whenFileMovesSettled() {
+    while (this.hasPendingFileMoves()) await Promise.all(this.fileMoveSettlements);
   }
 
   createCenter() {
@@ -2756,6 +2785,20 @@ module.exports = class Workspace extends Model {
         openingPanes.get(container) ?? container.getActivePane();
       if (typeof itemOrURI === "string") {
         ({ uri, options } = normalizePathOpening(this.project.resolvePath(itemOrURI), options));
+        if (path.isAbsolute(uri)) {
+          let moves = this.fileDocuments.getPendingFileMoves(uri);
+          while (moves.length > 0) {
+            await waitForOpen(Promise.allSettled(moves.map(({ settled }) => settled)));
+            if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+            // A new file at the requested spelling still belongs to that path.
+            // Follow confirmed moves only when that spelling has disappeared.
+            if (!fs.existsSync(uri)) {
+              for (const move of moves) uri = move.remapPath(uri);
+            }
+            moves = this.fileDocuments.getPendingFileMoves(uri);
+          }
+          openRequest.filePath = uri;
+        }
       } else if (itemOrURI) {
         item = itemOrURI;
         if (typeof item.getURI === "function") uri = item.getURI();
@@ -3139,6 +3182,7 @@ module.exports = class Workspace extends Model {
         ...(preservePending && { preservePending }),
         ...(activateWithItem && { activatePane: true }),
       };
+      openRequest.presented = true;
       if (options.activateItem === false) pane.addItem(item, paneOptions);
       else pane.activateItem(item, paneOptions);
       if (!isDestinationCurrent()) return;

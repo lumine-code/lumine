@@ -48,17 +48,90 @@ describe("Actual final window checkpoint", () => {
     await lumine.fileWatchClient.settlePendingTeardown();
   });
 
-  async function expectRecoveredText(text) {
+  async function expectRecoveredText(text, restoredPath = file) {
     const restored = createEnvironment(env.windowStateId);
     try {
       expect(await restored.stateStore.connect()).toBe(true);
       await restored.deserialize(await restored.loadState([projectPath]));
+      expect(restored.workspace.getActiveTextEditor().getPath()).toBe(restoredPath);
       expect(restored.workspace.getActiveTextEditor().getText()).toBe(text);
-      expect(fs.readFileSync(file, "utf8")).toBe("original disk text");
+      expect(fs.readFileSync(restoredPath, "utf8")).toBe("original disk text");
     } finally {
       restored.destroy();
     }
   }
+
+  it("captures the renamed document after a prepared move reaches workspace completion", async () => {
+    const renamed = path.join(projectPath, "renamed.txt");
+    const documents = env.workspace.beginFileMove([{ oldPath: file, newPath: renamed }]);
+    await documents.ready;
+    fs.renameSync(file, renamed);
+
+    const serialize = spyOn(env, "serialize").and.callThrough();
+    const capturing = env.captureState({ isUnloading: true });
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(serialize).not.toHaveBeenCalled();
+    } finally {
+      await documents.complete([{ oldPath: file, newPath: renamed }]);
+    }
+
+    const state = await capturing;
+    const restored = createEnvironment(env.windowStateId);
+    try {
+      await restored.deserialize(state);
+      const restoredEditor = restored.workspace.getActiveTextEditor();
+      expect(restoredEditor.getPath()).toBe(renamed);
+      expect(restoredEditor.getText()).toBe("first unsaved text");
+      restoredEditor.undo();
+      expect(restoredEditor.getText()).toBe("original disk text");
+    } finally {
+      restored.destroy();
+    }
+  });
+
+  it("retries the final checkpoint when a rename starts during SQLite preparation", async () => {
+    const renamed = path.join(projectPath, "renamed.txt");
+    const moved = [{ oldPath: file, newPath: renamed }];
+    const entered = deferred();
+    const released = deferred();
+    const snapshots = env.stateStore.sql.textSnapshots;
+    const prepare = snapshots.prepare.bind(snapshots);
+    let attempts = 0;
+    let transaction;
+    spyOn(snapshots, "prepare").and.callFake(async (value) => {
+      const prepared = await prepare(value);
+      if (++attempts === 2) {
+        transaction = env.workspace.beginFileMove(moved);
+        await transaction.ready;
+        fs.renameSync(file, renamed);
+        entered.resolve();
+        await released.promise;
+      }
+      return prepared;
+    });
+
+    const closing = env.prepareToUnloadEditorWindow({ id: "rename", reason: "reload" });
+    try {
+      await Promise.race([
+        entered.promise,
+        closing.then(() => {
+          throw new Error("Final snapshot preparation was not reached");
+        }),
+      ]);
+      released.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      released.resolve();
+      await transaction?.complete(moved);
+      expect(await closing).toBe(true);
+    }
+
+    expect(attempts).toBe(3);
+    expect(commit).toHaveBeenCalledOnceWith("rename");
+    await expectRecoveredText("first unsaved text", renamed);
+  });
 
   it("recovers an unsaved edit made while preparing the last SQLite snapshot", async () => {
     const entered = deferred();

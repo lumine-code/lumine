@@ -1382,7 +1382,6 @@ class Environment {
    * ordinary callers receive JSON-compatible text snapshots and history.
    */
   async captureState(options) {
-    await this.workspace.fileMoveReadiness;
     await this.workspace.whenWindowOperationsIdle({ prepareToUnload: false });
     await Promise.all(
       this.packages.getLoadedPackages().map((pack) => {
@@ -1392,14 +1391,20 @@ class Environment {
       }),
     );
     for (let attempt = 0; attempt < 3; attempt++) {
+      await this.workspace.whenFileMovesSettled();
       const packages = this.packages.getLoadedPackages().filter((pack) => pack.mainInitialized);
       await Promise.all(packages.map((pack) => pack.mainModule?.prepareToSerialize?.(options)));
       await this.workspace.whenWindowOperationsIdle({ prepareToUnload: false });
       const current = this.packages.getLoadedPackages().filter((pack) => pack.mainInitialized);
-      if (packages.length !== current.length || packages.some((pack) => !current.includes(pack)))
+      if (
+        this.workspace.hasPendingFileMoves() ||
+        packages.length !== current.length ||
+        packages.some((pack) => !current.includes(pack))
+      )
         continue;
       try {
         const state = this.serialize(options);
+        if (this.workspace.hasPendingFileMoves()) continue;
         return options?.retainTextSnapshots
           ? cloneSessionSnapshot(state)
           : portableSessionSnapshot(state);
@@ -1407,7 +1412,7 @@ class Environment {
         if (error.code !== "STATE_SNAPSHOT_CHANGED" || attempt === 2) throw error;
       }
     }
-    throw new Error("Packages changed while the workspace snapshot was being prepared.");
+    throw new Error("The workspace changed while its snapshot was being prepared.");
   }
 
   async #preparePackagesToUnloadWindow(signal) {
@@ -1886,12 +1891,17 @@ class Environment {
   #verifyCloseSnapshot(state, options) {
     // Text edits are still possible until the window commits to unloading.
     // Recheck synchronously after SQLite prepares the snapshot's text nodes.
-    const current = cloneSessionSnapshot(this.serialize(options));
-    if (!sessionSnapshotsEqual(state, current, { compareTextByContent: true })) {
-      throw Object.assign(new Error("The workspace changed while committing its close snapshot."), {
-        code: "STATE_SNAPSHOT_CHANGED",
-      });
+    if (!this.workspace.hasPendingFileMoves()) {
+      const current = cloneSessionSnapshot(this.serialize(options));
+      if (
+        !this.workspace.hasPendingFileMoves() &&
+        sessionSnapshotsEqual(state, current, { compareTextByContent: true })
+      )
+        return;
     }
+    throw Object.assign(new Error("The workspace changed while committing its close snapshot."), {
+      code: "STATE_SNAPSHOT_CHANGED",
+    });
   }
 
   async loadState(projectPaths = this.#getLoadSettings().initialProjectRoots) {

@@ -59,6 +59,86 @@ describe("file document moves", () => {
     return openExisting(name);
   }
 
+  for (const requestedSide of ["source", "destination"]) {
+    it(`resolves an open of the moving ${requestedSide} to the retained document`, async () => {
+      const workspace = lumine.workspace;
+      const editor = await openExisting("dir/a.txt");
+      const otherPane = workspace.getActivePane().splitRight({ activate: false });
+      editor.setText("unsaved text");
+      const oldPath = editor.getPath();
+      const newPath = path.join(root, "renamed.txt");
+      const confirmed = [{ oldPath, newPath }];
+      const move = workspace.beginFileMove(confirmed);
+      await move.ready;
+      fs.renameSync(oldPath, newPath);
+
+      const onOpen = jasmine.createSpy("open completed");
+      const requestedPath = requestedSide === "source" ? oldPath : newPath;
+      const opening = workspace.open(requestedPath, { searchAllPanes: true });
+      void opening.then(onOpen, onOpen);
+      try {
+        const unrelated = await workspace.open(path.join(root, "dir-other/a.txt"), {
+          pane: otherPane,
+          activatePane: false,
+        });
+        expect(unrelated.getText()).toBe("base");
+        expect(onOpen).not.toHaveBeenCalled();
+      } finally {
+        await move.complete(confirmed);
+      }
+
+      expect(await opening).toBe(editor);
+      expect(editor.getPath()).toBe(newPath);
+      expect(editor.getText()).toBe("unsaved text");
+    });
+  }
+
+  it("releases document settlement when opening the repository scope fails", async () => {
+    const workspace = lumine.workspace;
+    const editor = await openExisting("dir/a.txt");
+    const oldPath = editor.getPath();
+    const newPath = path.join(root, "renamed.txt");
+    const failure = new Error("Unable to prepare repository move");
+    spyOn(lumine.project.repositoryRegistry, "beginFileMove").and.throwError(failure);
+
+    expect(() => workspace.beginFileMove([{ oldPath, newPath }])).toThrow(failure);
+
+    await conditionPromise(() => workspace.fileDocuments.getPendingFileMoves(oldPath).length === 0);
+    expect(editor.getBuffer().fileWatchOperationDepth).toBe(0);
+    expect(editor.getPath()).toBe(oldPath);
+  });
+
+  it("retires an open still reading the source when a move starts", async () => {
+    const workspace = lumine.workspace;
+    const oldPath = path.join(root, "dir", "a.txt");
+    const newPath = path.join(root, "renamed.txt");
+    const confirmed = [{ oldPath, newPath }];
+    const entered = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    const openTextFile = workspace.openTextFile.bind(workspace);
+    spyOn(workspace, "openTextFile").and.callFake(async (uri, ...args) => {
+      if (uri === oldPath) {
+        entered.resolve();
+        await released.promise;
+      }
+      return openTextFile(uri, ...args);
+    });
+    const opening = workspace.open(oldPath);
+    await entered.promise;
+    const move = workspace.beginFileMove(confirmed);
+    try {
+      await move.ready;
+      fs.renameSync(oldPath, newPath);
+      await move.complete(confirmed);
+    } finally {
+      released.resolve();
+    }
+
+    expect(await opening).toBeUndefined();
+    expect(workspace.paneForURI(oldPath)).toBeUndefined();
+    expect((await workspace.open(newPath)).getText()).toBe("base");
+  });
+
   it("waits for repository observer metadata reads before moving the fixture", async () => {
     const target = path.join(root, "dir", "a.txt");
     const realpath = fs.promises.realpath.bind(fs.promises);

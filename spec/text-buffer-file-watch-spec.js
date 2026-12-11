@@ -317,6 +317,8 @@ describe("TextBuffer deferred file observation", () => {
     const workspace = {
       fileDocuments: registry,
       fileMoveReadiness: Promise.resolve(),
+      fileMoveSettlements: new Set(),
+      cancelPathOpensForFileMove() {},
       project: {
         repositoryRegistry: {
           beginFileMove: () => ({ ready: Promise.resolve(), complete: async () => {} }),

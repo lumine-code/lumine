@@ -2,6 +2,8 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { Disposable } = require("@lumine-code/event-kit");
 
+const MAX_PREPARATION_PASSES = 4;
+
 function relativeWithin(parent, candidate) {
   if (candidate === parent) return "";
   const prefix = parent.endsWith(path.sep) ? parent : parent + path.sep;
@@ -46,7 +48,30 @@ function movedPath(filePath, moves) {
   return target;
 }
 
+function includesPath(parent, candidate, isDirectory) {
+  return parent === candidate || (isDirectory && relativeWithin(parent, candidate) !== null);
+}
+
+function moveTouchesPath({ oldPath, newPath, isDirectory }, candidate) {
+  return (
+    includesPath(oldPath, candidate, isDirectory) || includesPath(newPath, candidate, isDirectory)
+  );
+}
+
+function preparedSourcePath(filePath, requested, planned) {
+  for (let index = 0; index < requested.length; index++) {
+    const { oldPath, isDirectory } = requested[index];
+    const relative = relativeWithin(oldPath, filePath);
+    if (relative === "" || (isDirectory && relative !== null)) {
+      return relative ? path.join(planned[index].oldPath, relative) : planned[index].oldPath;
+    }
+  }
+  return filePath;
+}
+
 module.exports = class FileDocumentRegistry {
+  #moves = new Set();
+
   constructor() {
     this.documents = new Map();
   }
@@ -72,37 +97,83 @@ module.exports = class FileDocumentRegistry {
     });
   }
 
-  beginFileMove(plannedRenames) {
-    const requested = normalizeMoves(plannedRenames);
-    const planned = requested.map((move) => ({ ...move, oldPath: canonicalPath(move.oldPath) }));
+  #affectedDocuments(planned, resolve) {
     const all = [...this.documents.values()].flatMap((entry) => {
       const current = entry.descriptor.getPath();
-      return current ? [{ entry, original: canonicalPath(current) }] : [];
+      if (!current) return [];
+      const filePath = path.resolve(current);
+      return [{ entry, filePath, original: resolve(filePath) }];
     });
     const affected = all.filter(({ original }) => movedPath(original, planned) !== original);
     const affectedEntries = new Set(affected.map(({ entry }) => entry));
+    const unaffectedPaths = new Set(
+      all.filter(({ entry }) => !affectedEntries.has(entry)).map(({ original }) => original),
+    );
     const destinations = new Map();
     for (const { original } of affected) {
-      const target = canonicalPath(movedPath(original, planned));
+      const target = resolve(movedPath(original, planned));
       if (
         (destinations.has(target) && destinations.get(target) !== original) ||
-        all.some(({ entry, original: other }) => !affectedEntries.has(entry) && other === target)
+        unaffectedPaths.has(target)
       ) {
         throw new Error(`Cannot move a document onto another open document: ${target}`);
       }
       destinations.set(target, original);
     }
-    const begun = [];
-    const beginnings = [];
+    return affected;
+  }
+
+  getPendingFileMoves(filePath) {
+    if (this.#moves.size === 0) return [];
+    const requestedPath = path.resolve(filePath);
+    const resolved = canonicalPath(requestedPath);
+    const pending = [];
+    for (const { paths, token, spellings } of this.#moves) {
+      const prepared = spellings.get(requestedPath);
+      if (
+        paths.some(
+          (move) =>
+            moveTouchesPath(move, requestedPath) ||
+            moveTouchesPath(move, resolved) ||
+            (prepared !== undefined && moveTouchesPath(move, prepared)),
+        )
+      ) {
+        if (!spellings.has(requestedPath)) spellings.set(requestedPath, resolved);
+        pending.push(token);
+      }
+    }
+    return pending;
+  }
+
+  beginFileMove(plannedRenames) {
+    const requested = normalizeMoves(plannedRenames);
+    const spellings = new Map();
+    const resolve = (filePath) => {
+      if (!spellings.has(filePath)) spellings.set(filePath, canonicalPath(filePath));
+      return spellings.get(filePath);
+    };
+    const planned = requested.map((move) => ({ ...move, oldPath: resolve(move.oldPath) }));
+    const paths = [
+      ...requested,
+      ...planned.map((move) => ({ ...move, newPath: resolve(move.newPath) })),
+    ];
+    let affected = this.#affectedDocuments(planned, resolve);
+    const begun = new Map();
+    const ready = Promise.withResolvers();
+    const settled = Promise.withResolvers();
+    ready.promise.catch(() => {});
+    settled.promise.catch(() => {});
+    let confirmed = [];
+    let completion;
     let releasePromise;
     const releaseBegun = () => {
       if (releasePromise) return releasePromise;
       releasePromise = (async () => {
         const failures = [];
-        for (const { entry } of begun) {
-          if (this.documents.get(entry.descriptor.owner) !== entry) continue;
+        for (const [owner, descriptor] of begun) {
+          if (!this.documents.has(owner)) continue;
           try {
-            await entry.descriptor.endFileOperation?.();
+            await descriptor.endFileOperation?.();
           } catch (error) {
             failures.push(error);
           }
@@ -111,60 +182,74 @@ module.exports = class FileDocumentRegistry {
       })();
       return releasePromise;
     };
-    try {
-      for (const record of affected) {
-        begun.push(record);
-        beginnings.push(Promise.resolve(record.entry.descriptor.beginFileOperation?.()));
-      }
-    } catch (error) {
-      void releaseBegun();
-      throw error;
-    }
-    const ready = Promise.all(beginnings).then(
-      () => {},
-      async (error) => {
-        const releaseFailures = await releaseBegun();
-        if (releaseFailures.length) {
-          throw new AggregateError(
-            [error, ...releaseFailures],
-            "Unable to prepare moved documents",
-          );
+
+    const prepare = async () => {
+      for (let pass = 0; pass < MAX_PREPARATION_PASSES; pass++) {
+        const beginnings = [];
+        for (const { entry } of affected) {
+          const descriptor = entry.descriptor;
+          if (begun.has(descriptor.owner) || this.documents.get(descriptor.owner) !== entry)
+            continue;
+          begun.set(descriptor.owner, descriptor);
+          try {
+            beginnings.push(Promise.resolve(descriptor.beginFileOperation?.()));
+          } catch (error) {
+            beginnings.push(Promise.reject(error));
+            break;
+          }
         }
-        throw error;
+        const failures = (await Promise.allSettled(beginnings))
+          .filter(({ status }) => status === "rejected")
+          .map(({ reason }) => reason);
+        if (record.disposalError) throw record.disposalError;
+        if (failures.length === 1) throw failures[0];
+        if (failures.length > 1)
+          throw new AggregateError(failures, "Unable to prepare moved documents");
+
+        // A new document can finish opening while another owner prepares.
+        // Take its guard before giving the disk worker permission to start.
+        affected = this.#affectedDocuments(planned, resolve);
+        if (affected.every(({ entry }) => begun.has(entry.descriptor.owner))) return;
+      }
+      throw new Error("Document ownership kept changing while preparing the move");
+    };
+
+    const token = Object.freeze({
+      ready: ready.promise,
+      settled: settled.promise,
+      // Resolve an intent captured while the move was pending. A new owner of
+      // the old spelling after readiness is an independent document.
+      remapPath(filePath) {
+        const originalPath = path.resolve(filePath);
+        const source = preparedSourcePath(originalPath, requested, planned);
+        const original = spellings.get(source) ?? source;
+        const target = movedPath(original, confirmed);
+        return target === original ? filePath : target;
       },
-    );
-    let completion;
-    return {
-      ready,
       complete: (confirmedRenames = []) => {
         if (completion) return completion;
         completion = (async () => {
           const failures = [];
-          await ready;
+          await ready.promise;
+          if (record.disposalError) throw record.disposalError;
           try {
-            const confirmed = normalizeMoves(confirmedRenames).map((move) => {
+            confirmed = normalizeMoves(confirmedRenames).map((move) => {
               // The source may no longer exist. Resolve its spelling using the
               // pre-operation snapshot, including children of planned directory moves.
-              for (let i = 0; i < requested.length; i++) {
-                const relative = relativeWithin(requested[i].oldPath, move.oldPath);
-                if (relative === "" || (requested[i].isDirectory && relative !== null)) {
-                  return {
-                    ...move,
-                    oldPath: relative
-                      ? path.join(planned[i].oldPath, relative)
-                      : planned[i].oldPath,
-                  };
-                }
-              }
-              return move;
+              return { ...move, oldPath: preparedSourcePath(move.oldPath, requested, planned) };
             });
-            for (const { entry, original } of affected) {
+            for (const { entry, filePath, original } of affected) {
               const descriptor = entry.descriptor;
               if (this.documents.get(descriptor.owner) !== entry) continue;
               const target = movedPath(original, confirmed);
               if (target !== original) {
                 try {
-                  await descriptor.setPath(target);
+                  const current = descriptor.getPath();
+                  if (
+                    current &&
+                    (path.resolve(current) === filePath || canonicalPath(current) === original)
+                  )
+                    await descriptor.setPath(target);
                 } catch (error) {
                   failures.push(error);
                 }
@@ -176,12 +261,52 @@ module.exports = class FileDocumentRegistry {
           if (failures.length)
             throw new AggregateError(failures, "Unable to update moved documents");
         })();
+        void completion.then(
+          () => {
+            this.#moves.delete(record);
+            settled.resolve();
+          },
+          (error) => {
+            this.#moves.delete(record);
+            settled.reject(error);
+          },
+        );
         return completion;
       },
+    });
+    const record = {
+      paths,
+      token,
+      spellings,
+      disposalError: null,
+      retire(error) {
+        this.disposalError = error;
+        ready.reject(error);
+        settled.reject(error);
+      },
     };
+    this.#moves.add(record);
+    void prepare().then(ready.resolve, async (error) => {
+      const releaseFailures = await releaseBegun();
+      const failure = releaseFailures.length
+        ? new AggregateError([error, ...releaseFailures], "Unable to prepare moved documents", {
+            cause: error,
+          })
+        : error;
+      this.#moves.delete(record);
+      ready.reject(failure);
+      settled.reject(failure);
+    });
+    return token;
   }
 
   dispose() {
     this.documents.clear();
+    if (this.#moves.size === 0) return;
+    const error = Object.assign(new Error("File document registry was disposed"), {
+      code: "ABORT_ERR",
+    });
+    for (const move of this.#moves) move.retire(error);
+    this.#moves.clear();
   }
 };
