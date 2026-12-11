@@ -1395,7 +1395,7 @@ module.exports = class Pane {
                       )}`,
                     );
                   } else {
-                    resolve(true);
+                    resolve(!hasUnsavedChanges(item));
                   }
                 });
               case 1:
@@ -1606,10 +1606,7 @@ module.exports = class Pane {
       if (item.isDestroyed?.()) return false;
       const method = getItemURI(item) == null ? "saveAs" : "save";
       if (typeof item[method] !== "function") return false;
-      return (
-        (typeof item.getFileState === "function" && item.getFileState() !== "unmodified") ||
-        item.hasPendingChanges?.() === true
-      );
+      return hasUnsavedChanges(item);
     });
   }
 
@@ -2045,6 +2042,13 @@ module.exports.isSaveCancellationError = isSaveCancellationError;
 function getItemURI(item) {
   if (typeof item.getURI === "function") return item.getURI();
   if (typeof item.getUri === "function") return item.getUri();
+}
+
+function hasUnsavedChanges(item) {
+  return (
+    (typeof item.getFileState === "function" && item.getFileState() !== "unmodified") ||
+    item.hasPendingChanges?.() === true
+  );
 }
 
 function usesSavePreflight(item) {

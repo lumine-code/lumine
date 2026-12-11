@@ -927,6 +927,46 @@ describe("Pane", () => {
       expect(item1.save).not.toHaveBeenCalled();
     });
 
+    it("keeps a text editor open if it changes while saving before close", async () => {
+      jasmine.useRealClock();
+      const file = path.join(temp.mkdirSync("lumine-close-during-save-"), "file.txt");
+      fs.writeFileSync(file, "original");
+      const editor = await lumine.workspace.open(file);
+      jasmine.unspy(editor, "shouldPromptToSave");
+      const destination = lumine.workspace.paneForItem(editor);
+      spyOn(destination.getContainer().getWindow(), "confirm").and.resolveTo(0);
+      editor.setText("snapshot");
+
+      const store = editor.getBuffer().buffer;
+      const save = store.save.bind(store);
+      const written = Promise.withResolvers();
+      const finish = Promise.withResolvers();
+      spyOn(store, "save").and.callFake(async (...args) => {
+        const result = await save(...args);
+        written.resolve();
+        await finish.promise;
+        return result;
+      });
+
+      const closing = destination.destroyItem(editor);
+      try {
+        await written.promise;
+        expect(fs.readFileSync(file, "utf8")).toBe("snapshot");
+        editor.setText("newer edit");
+      } finally {
+        finish.resolve();
+      }
+
+      expect(await closing).toBeFalse();
+      expect(destination.getItems()).toContain(editor);
+      if (editor.isDestroyed()) return;
+      expect(editor.getFileState()).toBe("modified");
+      expect(editor.getText()).toBe("newer edit");
+
+      expect(await destination.destroyItem(editor)).toBeTrue();
+      expect(fs.readFileSync(file, "utf8")).toBe("newer edit");
+    });
+
     it("keeps a tab open when its deferred save is cancelled in the conflict dialog", async () => {
       lumine.config.set("core.promptOnSaveConflictedFile", true);
       const reportError = spyOn(pane, "handleSaveError");
