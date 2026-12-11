@@ -913,27 +913,9 @@ module.exports = class Workspace extends Model {
     const source = pane?.getContainer();
     if (!source || source.getLocation() !== "center" || !this.getPanes().includes(pane))
       throw new Error("Only document panes of this workspace can be detached.");
-    return this.runWindowOperation([source.getWindow()], async () => {
-      // An operation queued before the unload gate must be able to finish its
-      // own presentation, while unrelated public opens remain excluded.
-      const options = { show: false };
-      this.#windowOperationOpenOptions.add(options);
-      const destination = await this.openEditorWindow(options);
-      this.windowOperations.set(destination, this.windowOperations.get(source.getWindow()));
-      try {
-        await transferPaneLayout(this, source, destination.getEditorContainer(), [pane]);
-      } catch (error) {
-        if (destination.getEditorContainer().getPaneItems().length === 0)
-          await this.releaseEditorWindow(destination);
-        else await destination.windowService.show();
-        throw error;
-      } finally {
-        this.windowOperations.delete(destination);
-      }
-      await destination.windowService.show();
-      await destination.focus();
-      return destination;
-    });
+    return this.#detachToWindow(source.getWindow(), (destination) =>
+      transferPaneLayout(this, source, destination.getEditorContainer(), [pane]),
+    );
   }
 
   /**
@@ -949,21 +931,43 @@ module.exports = class Workspace extends Model {
     const pane = this.paneForItem(item);
     if (!pane || pane.getContainer().getLocation() !== "center")
       throw new Error("Only document tabs of this workspace can be detached.");
-    const destination = await this.openEditorWindow({ show: false });
-    try {
-      await this.movePaneItem(item, {
-        sourcePane: pane,
-        targetPane: destination.getEditorContainer().getActivePane(),
+    const sourceWindow = pane.getContainer().getWindow();
+    return this.#detachToWindow(sourceWindow, (targetWindow) => {
+      const targetPane = targetWindow.getEditorContainer().getActivePane();
+      const options = { targetPane };
+      const transfer = this.paneItemTransferService;
+      transfer.assertLocalItem(item, pane);
+      transfer.prepareDestination(item, pane, options);
+      return transfer.moveBetweenPresentations(item, pane, targetPane, options, {
+        sourceWindow,
+        targetWindow,
       });
-    } catch (error) {
-      if (destination.getEditorContainer().getPaneItems().length === 0)
-        await this.releaseEditorWindow(destination);
-      else await destination.windowService.show();
-      throw error;
-    }
-    await destination.windowService.show();
-    await destination.focus();
-    return destination;
+    });
+  }
+
+  #detachToWindow(sourceWindow, transfer) {
+    return this.runWindowOperation([sourceWindow], async () => {
+      // Allow the operation to open its presentation even when unload is waiting for it.
+      const options = { show: false };
+      this.#windowOperationOpenOptions.add(options);
+      const destination = await this.openEditorWindow(options);
+      this.windowOperations.set(destination, this.windowOperations.get(sourceWindow));
+      try {
+        try {
+          await transfer(destination);
+        } catch (error) {
+          if (destination.getEditorContainer().getPaneItems().length === 0)
+            await this.releaseEditorWindow(destination);
+          else await destination.windowService.show();
+          throw error;
+        }
+        await destination.windowService.show();
+        await destination.focus();
+        return destination;
+      } finally {
+        this.windowOperations.delete(destination);
+      }
+    });
   }
 
   /**

@@ -544,6 +544,58 @@ describe("Auxiliary editor windows", () => {
     expect(attached).toEqual([extra.getDocument(), document]);
   });
 
+  it("keeps a detached tab in its new window until native focus finishes", async () => {
+    const workspace = lumine.workspace;
+    jasmine.attachToDOM(workspace.getElement());
+    const editor = await workspace.open();
+    editor.setText("Keep this exact document during detachment");
+    const sibling = await workspace.open(undefined, { forceNew: true });
+    const element = editor.getElement();
+    const main = workspace.getMainWindow();
+    const open = workspace.openEditorWindow.bind(workspace);
+    let releaseFocus, showWindow;
+    const focusGate = new Promise((resolve) => (releaseFocus = resolve));
+    const visibleWindow = new Promise((resolve) => (showWindow = resolve));
+    spyOn(workspace, "openEditorWindow").and.callFake(async (...args) => {
+      const extra = await open(...args);
+      const focus = extra.focus.bind(extra);
+      spyOn(extra, "focus").and.callFake(async () => {
+        showWindow(extra);
+        await focusGate;
+        return focus();
+      });
+      return extra;
+    });
+
+    const detach = workspace.detachItem(editor);
+    let attach;
+    try {
+      const extra = await Promise.race([visibleWindow, detach]);
+      const container = extra.getEditorContainer();
+      const confirmClose = spyOn(container, "confirmClose").and.resolveTo(false);
+      expect(await extra.close()).toBeFalse();
+      expect(confirmClose).not.toHaveBeenCalled();
+
+      attach = workspace.attachWindow(extra);
+      await flushMicrotasks();
+      expect(container.getPaneItems()).toEqual([editor]);
+      expect(main.getEditorContainer().getPaneItems()).toEqual([sibling]);
+      expect(element.ownerDocument).toBe(extra.getDocument());
+
+      releaseFocus();
+      expect(await detach).toBe(extra);
+      expect(await attach).toBe(main);
+      expect(workspace.getWindows()).toEqual([main]);
+      expect(workspace.getPaneItems()).toEqual([sibling, editor]);
+      expect(editor.getElement()).toBe(element);
+      expect(element.ownerDocument).toBe(document);
+      expect(editor.getText()).toBe("Keep this exact document during detachment");
+    } finally {
+      releaseFocus();
+      await Promise.allSettled([detach, attach]);
+    }
+  });
+
   it("restores the exact tab and its view after a destination presentation failure", async () => {
     const workspace = lumine.workspace;
     const editor = await workspace.open();
