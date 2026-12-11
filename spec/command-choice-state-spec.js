@@ -1,7 +1,7 @@
 const { Disposable } = require("@lumine-code/event-kit");
 const CommandRegistry = require("../src/command-registry");
 const MenuManager = require("../src/menu-manager");
-const { menuItemState } = require("../src/menu-helpers");
+const { createMenuItemReader } = require("../src/menu-helpers");
 
 describe("Command choice state", () => {
   let registry, root, child, target, menu;
@@ -270,22 +270,21 @@ describe("Command choice state", () => {
       didDispatch() {},
     });
 
-    expect(menuItemState({ command: "choice-state:menu" }, target, registry)).toEqual({
+    const readItem = createMenuItemReader(registry);
+    expect(readItem({ command: "choice-state:menu" }, target).state).toEqual({
       type: "radio",
       checked: true,
     });
-    expect(
-      menuItemState({ command: "choice-state:menu", checked: false }, target, registry),
-    ).toEqual({
+    expect(readItem({ command: "choice-state:menu", checked: false }, target).state).toEqual({
       type: "checkbox",
       checked: false,
     });
-    expect(menuItemState({ type: "radio" }, target, registry)).toEqual({
+    expect(readItem({ type: "radio" }, target).state).toEqual({
       type: "radio",
       checked: false,
     });
-    expect(menuItemState({ type: "separator" }, target, registry)).toBeNull();
-    expect(menuItemState({ submenu: [], checked: true }, target, registry)).toBeNull();
+    expect(readItem({ type: "separator" }, target).state).toBeNull();
+    expect(readItem({ submenu: [], checked: true }, target).state).toBeNull();
   });
 
   it("validates row callback state and gives it the original target and detail", () => {
@@ -296,21 +295,22 @@ describe("Command choice state", () => {
       expect(Object.isFrozen(query)).toBe(true);
       return "mixed";
     });
-    expect(menuItemState({ checked, commandDetail: detail }, target, registry)).toEqual({
+    const readItem = createMenuItemReader(registry);
+    expect(readItem({ checked, commandDetail: detail }, target).state).toEqual({
       type: "checkbox",
       checked: "mixed",
     });
     spyOn(console, "error");
-    expect(menuItemState({ type: "radio", checked: "mixed" }, target, registry)).toEqual({
+    expect(readItem({ type: "radio", checked: "mixed" }, target).state).toEqual({
       type: "radio",
       checked: false,
     });
     const invalidState = () => 1;
-    expect(menuItemState({ checked: invalidState }, target, registry)).toEqual({
+    expect(readItem({ checked: invalidState }, target).state).toEqual({
       type: "checkbox",
       checked: false,
     });
-    expect(menuItemState({ checked: invalidState }, target, registry)).toEqual({
+    expect(readItem({ checked: invalidState }, target).state).toEqual({
       type: "checkbox",
       checked: false,
     });
@@ -327,12 +327,50 @@ describe("Command choice state", () => {
       { type: "radio", checked: true },
       { type: "checkbox", checked: false },
     ];
-    expect(rows.map((row) => menuItemState(row, target, registry))).toEqual([
+    const readItem = createMenuItemReader(registry);
+    expect(rows.map((row) => readItem(row, target).state)).toEqual([
       { type: "checkbox", checked: false },
       { type: "radio", checked: true },
       { type: "checkbox", checked: false },
     ]);
     expect(console.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares native selector matches while honoring each alias's detail and overrides", () => {
+    const matches = spyOn(target, "webkitMatchesSelector").and.callThrough();
+    const available = jasmine.createSpy("available").and.callFake(({ detail }) => detail !== 2);
+    const checked = jasmine.createSpy("checked").and.callFake(({ detail }) => detail === 2);
+    const command = "choice-state:variant";
+    registry.add(".choice-state-target", command, {
+      isAvailable: available,
+      checked,
+      didDispatch() {},
+    });
+    createMenu([
+      {
+        label: "Variants",
+        submenu: [
+          { label: "First", command, commandDetail: 1 },
+          { label: "Second", command, commandDetail: 2 },
+          { label: "Own State", command, commandDetail: 3, checked: true },
+          { label: "Outside Scope", command, commandDetail: 4, scope: ".other" },
+        ],
+      },
+    ]);
+
+    const rows = menu.prepareNativeTemplate(target)[0].submenu;
+    expect(rows.map(({ enabled, checked }) => [enabled, checked])).toEqual([
+      [true, false],
+      [false, true],
+      [true, true],
+      [false, false],
+    ]);
+    expect(matches).toHaveBeenCalledOnceWith(".choice-state-target");
+    expect(available.calls.allArgs().map(([query]) => query.detail)).toEqual([1, 2, 3]);
+    expect(checked.calls.allArgs().map(([query]) => query.detail)).toEqual([1, 2, 4]);
+
+    target.classList.remove("choice-state-target");
+    expect(menu.prepareNativeTemplate(target)[0].submenu[0].enabled).toBeFalse();
   });
 
   it("prepares a serializable native snapshot and reevaluates without mutating menu definitions", () => {

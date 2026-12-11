@@ -180,7 +180,7 @@ module.exports = class NativeApplicationMenu {
   }
 
   prepareTemplate(target) {
-    const commands = this.#commandRegistry ?? globalThis.lumine?.commands;
+    const readItem = MenuHelpers.createMenuItemReader(this.#commandRegistry);
     const bindingsByTarget = new Map();
     const keystrokesForTarget = (bindingTarget) => {
       if (bindingsByTarget.has(bindingTarget)) return bindingsByTarget.get(bindingTarget);
@@ -199,8 +199,8 @@ module.exports = class NativeApplicationMenu {
       items.map((item) => {
         if (item.submenu) item.submenu = prepare(item.submenu);
         // The main process handles Electron roles and application commands.
-        const native = item.role || /^application:/.test(item.command ?? "");
-        const state = MenuHelpers.menuItemState(item, target, commands);
+        const native = Boolean(item.role) || /^application:/.test(item.command ?? "");
+        const { enabled, state } = readItem(item, target, { native });
         if (state) {
           item.type = state.type;
           item.checked = state.checked === true;
@@ -210,11 +210,7 @@ module.exports = class NativeApplicationMenu {
           if (Array.isArray(item.submenu) && ["checkbox", "radio"].includes(item.type))
             delete item.type;
         }
-        item.enabled = MenuHelpers.isMenuItemEnabled(
-          native ? { ...item, command: undefined } : item,
-          target,
-          commands,
-        );
+        item.enabled = enabled;
         // Cocoa populates role-owned menus such as Services after this snapshot.
         if (Array.isArray(item.submenu) && !item.role) {
           item.enabled &&= item.submenu.some(

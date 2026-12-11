@@ -708,11 +708,11 @@ describe("CommandRegistry", () => {
       registry.destroy();
       registry = new CommandRegistry({ keymapManager });
       registry.attach(parent);
-      registry.add(grandchild, {
+      registry.add(".grandchild", {
         "namespace:first": { displayName: "First", didDispatch() {} },
         "namespace:second": { displayName: "Second", didDispatch() {} },
       });
-      spyOn(registry, "findCommands").and.callThrough();
+      const matches = spyOn(grandchild, "webkitMatchesSelector").and.callThrough();
 
       const presentations = registry.getCommandPresentations({
         target: grandchild,
@@ -723,11 +723,128 @@ describe("CommandRegistry", () => {
         { name: "namespace:first", displayName: "First", enabled: true, keystrokes: ["ctrl-x"] },
         { name: "namespace:second", displayName: "Second", enabled: true, keystrokes: ["alt-y"] },
       ]);
-      expect(registry.findCommands).toHaveBeenCalledTimes(1);
+      expect(matches).toHaveBeenCalledOnceWith(".grandchild");
       expect(keymapManager.findKeyBindings).toHaveBeenCalledOnceWith();
       expect(Object.isFrozen(presentations)).toBe(true);
       expect(presentations.every(Object.isFrozen)).toBe(true);
       expect(presentations.every(({ keystrokes }) => Object.isFrozen(keystrokes))).toBe(true);
+    });
+
+    it("keeps catalogue order, nearest labels, dispatch choice priority and ancestor availability", () => {
+      const command = "namespace:scoped";
+      const context = { allowed: true };
+      registry.resolveContext = jasmine.createSpy("context").and.returnValue(context);
+      registry.add(".parent", command, {
+        displayName: "Ancestor",
+        isAvailable: (query) => query.context.allowed,
+        didDispatch() {},
+      });
+      registry.add(".grandchild", command, {
+        displayName: "First match",
+        checked: false,
+        isAvailable: () => false,
+        didDispatch() {},
+      });
+      registry.add(".child .grandchild", command, {
+        displayName: "Specific",
+        checked: (query) => query.context.allowed,
+        isAvailable: () => false,
+        didDispatch() {},
+      });
+      registry.add(grandchild, "namespace:inline", () => {});
+      registry.add(child, "namespace:farther", () => {});
+      const matches = spyOn(grandchild, "webkitMatchesSelector").and.callThrough();
+      const batch = registry.getCommandPresentations({ target: grandchild });
+      expect(batch.map(({ name }) => name)).toEqual([
+        "namespace:inline",
+        command,
+        "namespace:farther",
+      ]);
+      expect(batch[1]).toEqual({
+        name: command,
+        displayName: "First match",
+        type: "checkbox",
+        checked: true,
+        enabled: true,
+        keystrokes: [],
+      });
+      expect(matches.calls.allArgs()).toEqual([
+        [".parent"],
+        [".grandchild"],
+        [".child .grandchild"],
+      ]);
+      expect(registry.resolveContext).toHaveBeenCalledTimes(1);
+
+      matches.calls.reset();
+      expect(registry.getCommandPresentation(command, { target: grandchild })).toEqual(batch[1]);
+      expect(matches.calls.allArgs()).toEqual([
+        [".parent"],
+        [".grandchild"],
+        [".child .grandchild"],
+      ]);
+      expect(registry.resolveContext).toHaveBeenCalledTimes(2);
+    });
+
+    it("filters once per scoped name before evaluating its state or availability", () => {
+      const checked = jasmine.createSpy("state").and.returnValue(true);
+      const isAvailable = jasmine.createSpy("availability").and.returnValue(false);
+      const hidden = { hiddenInCommandPalette: true, checked, isAvailable, didDispatch() {} };
+      registry.add(grandchild, "namespace:hidden", hidden);
+      registry.add(grandchild, "namespace:hidden", () => {});
+      registry.add(".parent", "namespace:hidden", () => {});
+      registry.add(".child", "namespace:visible", () => {});
+      registry.add(".other", "namespace:unmatched", hidden);
+      const filter = jasmine
+        .createSpy("filter")
+        .and.callFake((command) => !command.hiddenInCommandPalette);
+
+      const commands = registry.getCommandPresentations({ target: grandchild, filter });
+      expect(commands.map(({ name }) => name)).toEqual(["namespace:visible"]);
+      expect(filter.calls.allArgs().map(([entry]) => entry.name)).toEqual([
+        "namespace:hidden",
+        "namespace:visible",
+      ]);
+      expect(checked).not.toHaveBeenCalled();
+      expect(isAvailable).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("::createCommandStateReader()", () => {
+    it("shares only CSS matches within a pass and rechecks the live target at dispatch", () => {
+      const command = "namespace:choice";
+      const didDispatch = jasmine.createSpy("handler");
+      const isAvailable = jasmine
+        .createSpy("availability")
+        .and.callFake(({ detail }) => detail.allowed);
+      const checked = jasmine.createSpy("checked").and.callFake(({ detail }) => detail.selected);
+      registry.add(".grandchild", command, { checked, isAvailable, didDispatch });
+      const matches = spyOn(grandchild, "webkitMatchesSelector").and.callThrough();
+      const read = registry.createCommandStateReader();
+      const detail = { allowed: true, selected: false };
+      expect(read(command, { target: grandchild, detail })).toEqual({
+        enabled: true,
+        state: { type: "checkbox", checked: false },
+      });
+      detail.selected = true;
+      expect(read(command, { target: grandchild, detail, includeAvailability: false })).toEqual({
+        enabled: false,
+        state: { type: "checkbox", checked: true },
+      });
+      detail.allowed = false;
+      expect(read(command, { target: grandchild, detail, includeState: false })).toEqual({
+        enabled: false,
+        state: null,
+      });
+      expect(matches).toHaveBeenCalledOnceWith(".grandchild");
+      expect(isAvailable).toHaveBeenCalledTimes(2);
+      expect(checked).toHaveBeenCalledTimes(2);
+      expect(registry.dispatch(grandchild, command, detail)).toBeNull();
+      expect(isAvailable).toHaveBeenCalledTimes(3);
+      expect(didDispatch).not.toHaveBeenCalled();
+      grandchild.classList.remove("grandchild");
+      expect(
+        registry.createCommandStateReader()(command, { target: grandchild, detail }),
+      ).toBeNull();
     });
   });
 

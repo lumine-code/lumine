@@ -219,6 +219,36 @@ describe("application menu command targets", () => {
     await Promise.resolve();
   });
 
+  it("reads each open submenu action once per refresh and skips choices until opened", async () => {
+    const target = document.createElement("button");
+    container.append(target);
+    const isAvailable = jasmine.createSpy("available").and.returnValue(true);
+    const checked = jasmine.createSpy("checked").and.returnValue(false);
+    const command = "menu-command-target:choice";
+    subscriptions.add(
+      lumine.commands.add(target, command, { isAvailable, checked, didDispatch() {} }),
+    );
+    createMenu({ label: "Choices", submenu: [{ label: "First", command }] });
+    target.focus();
+    menuBar.openButton(menuBar.buttons[0]);
+    const popup = menuBar.popup;
+    const parent = popup.rootList.items[0];
+    expect(parent.enabled).toBeTrue();
+    expect(checked).not.toHaveBeenCalled();
+
+    const submenu = popup.openSubmenu(parent);
+    expect(submenu.items[0].element.getAttribute("aria-checked")).toBe("false");
+    isAvailable.calls.reset();
+    checked.calls.reset();
+    checked.and.returnValue(true);
+    lumine.commands.invalidateAvailability({ target });
+    await Promise.resolve();
+    expect(isAvailable).toHaveBeenCalledTimes(1);
+    expect(checked).toHaveBeenCalledTimes(1);
+    expect(submenu.items[0].element.getAttribute("aria-checked")).toBe("true");
+    expect(parent.enabled).toBeTrue();
+  });
+
   it("keeps a removed session target disabled when its submenu is created later", async () => {
     const editor = document.createElement("button");
     editor.className = "menu-command-target-editor";

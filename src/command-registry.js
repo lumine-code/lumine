@@ -274,36 +274,8 @@ module.exports = class CommandRegistry {
    * @returns {Boolean} Whether dispatch can reach an enabled handler.
    */
   canDispatch(target, commandName, detail) {
-    if (!target || typeof commandName !== "string" || !commandName) return false;
-    const inlineListeners = Object.hasOwn(this.inlineListenersByCommandName, commandName)
-      ? this.inlineListenersByCommandName[commandName]
-      : null;
-    const selectorListeners = Object.hasOwn(this.selectorBasedListenersByCommandName, commandName)
-      ? this.selectorBasedListenersByCommandName[commandName]
-      : null;
-    if (!inlineListeners && !selectorListeners?.length) return false;
-
-    let query;
-    const available = (listener, currentTarget) =>
-      !listener.isAvailable ||
-      isListenerAvailable(
-        listener,
-        currentTarget,
-        (query ??= createAvailabilityQuery(this, target, commandName, detail)),
-      );
-    for (const currentTarget of commandTargetPath(target)) {
-      if (
-        inlineListeners?.get(currentTarget)?.some((listener) => available(listener, currentTarget))
-      )
-        return true;
-      if (
-        selectorListeners?.some(
-          (listener) => listener.matchesTarget(currentTarget) && available(listener, currentTarget),
-        )
-      )
-        return true;
-    }
-    return false;
+    const result = this.#readCommand(commandName, { target, detail, includeState: false });
+    return result?.enabled === true;
   }
 
   /**
@@ -328,51 +300,105 @@ module.exports = class CommandRegistry {
    * @returns {Array<Object>} Command descriptors containing the documented keys.
    */
   findCommands({ target }) {
-    const commandNames = new Set();
     const commands = [];
+    this.#visitScopedCommands(target, (descriptor, inline) => {
+      if (inline) {
+        for (const listener of inline) commands.push(listener.descriptor);
+      } else {
+        commands.push(descriptor);
+      }
+    });
+    return commands;
+  }
+
+  // Visit names in catalogue order. Hand the winning registration to the reader
+  // so it can continue from this scope instead of starting again at the target.
+  #visitScopedCommands(target, visit, matches = createSelectorMatcher()) {
+    const commandNames = new Set();
     for (const currentTarget of commandTargetPath(target)) {
       for (const name in this.inlineListenersByCommandName) {
         if (commandNames.has(name)) continue;
         const listeners = this.inlineListenersByCommandName[name].get(currentTarget);
         if (listeners) {
           commandNames.add(name);
-          for (const listener of listeners) commands.push(listener.descriptor);
+          visit(listeners[0].descriptor, listeners, currentTarget, null);
         }
       }
 
       for (const name in this.selectorBasedListenersByCommandName) {
         if (commandNames.has(name)) continue;
-        for (const listener of this.selectorBasedListenersByCommandName[name]) {
-          if (listener.matchesTarget(currentTarget)) {
-            commandNames.add(name);
-            commands.push(listener.descriptor);
-            break;
-          }
+        const listeners = this.selectorBasedListenersByCommandName[name];
+        const index = listeners.findIndex((listener) => matches(listener, currentTarget));
+        if (index !== -1) {
+          commandNames.add(name);
+          visit(listeners[index].descriptor, null, currentTarget, index);
         }
       }
     }
-
-    return commands;
   }
 
-  #findCommandDescriptor(commandName, target) {
+  #readCommand(
+    commandName,
+    { target, detail, includeState = true, includeAvailability = true },
+    matches = matchesSelector,
+    start = target,
+    firstSelector = null,
+  ) {
+    if (!target || typeof commandName !== "string" || !commandName) return null;
     const inline = Object.hasOwn(this.inlineListenersByCommandName, commandName)
       ? this.inlineListenersByCommandName[commandName]
       : null;
     const selectors = Object.hasOwn(this.selectorBasedListenersByCommandName, commandName)
       ? this.selectorBasedListenersByCommandName[commandName]
-      : null;
-    if (!inline && !selectors?.length) return null;
+      : [];
+    if (!inline && !selectors.length) return null;
+    const hasSelectorChoice =
+      includeState && selectors.some(({ descriptor }) => descriptor.checked != null);
+    if (!includeAvailability && !inline && !hasSelectorChoice) return null;
 
-    // Match the catalogue's nearest registration, preferring the first inline
-    // descriptor at that level and then the first matching selector.
-    for (const currentTarget of commandTargetPath(target)) {
-      const listener =
-        inline?.get(currentTarget)?.[0] ??
-        selectors?.find((candidate) => candidate.matchesTarget(currentTarget));
-      if (listener) return listener.descriptor;
+    let descriptor;
+    let state = null;
+    let enabled = false;
+    let query;
+    const getQuery = () => (query ??= createAvailabilityQuery(this, target, commandName, detail));
+    const available = (listener, currentTarget) =>
+      !listener.isAvailable || isListenerAvailable(listener, currentTarget, getQuery());
+
+    // The first registration supplies the label. Choice state follows dispatch
+    // priority on that same node. Only availability can fall back to ancestors.
+    for (const currentTarget of commandTargetPath(start)) {
+      const local = inline?.get(currentTarget);
+      const chooseSelector = !descriptor && !local && hasSelectorChoice;
+      let choice = !descriptor && includeState ? local?.at(-1) : null;
+      if (local) {
+        descriptor ??= local[0].descriptor;
+        enabled =
+          includeAvailability && local.some((listener) => available(listener, currentTarget));
+      }
+
+      const first = currentTarget === start ? firstSelector : null;
+      for (let i = first ?? 0; i < selectors.length; i++) {
+        if (!chooseSelector && descriptor && (enabled || !includeAvailability)) break;
+        const listener = selectors[i];
+        if (i !== first && !matches(listener, currentTarget)) continue;
+        descriptor ??= listener.descriptor;
+        if (chooseSelector && (!choice || listener.compare(choice) > 0)) choice = listener;
+        if (includeAvailability && !enabled) enabled = available(listener, currentTarget);
+      }
+      if (choice?.descriptor.checked != null) state = readChoice(choice, currentTarget, getQuery());
+      if (enabled || (descriptor && !includeAvailability)) break;
     }
-    return null;
+    return descriptor ? { descriptor, state, enabled } : null;
+  }
+
+  // One short-lived reader per menu preparation. Rows may share a selector,
+  // but their targets, arguments, state and availability are independent.
+  createCommandStateReader() {
+    const matches = createSelectorMatcher();
+    return (commandName, options) => {
+      const result = this.#readCommand(commandName, options, matches);
+      return result && { state: result.state, enabled: result.enabled };
+    };
   }
 
   /**
@@ -390,61 +416,8 @@ module.exports = class CommandRegistry {
    * @returns {Object|null} Frozen `{type, checked}` or null for an ordinary command.
    */
   getCommandState(commandName, { target, detail } = {}) {
-    if (!target || typeof commandName !== "string") return null;
-    const inline = Object.hasOwn(this.inlineListenersByCommandName, commandName)
-      ? this.inlineListenersByCommandName[commandName]
-      : null;
-    const selectors = Object.hasOwn(this.selectorBasedListenersByCommandName, commandName)
-      ? this.selectorBasedListenersByCommandName[commandName]
-      : null;
-    if (!inline && !selectors?.some(({ descriptor }) => descriptor.checked != null)) return null;
-    for (const currentTarget of commandTargetPath(target)) {
-      let listener = inline?.get(currentTarget)?.at(-1);
-      if (!listener) {
-        for (const candidate of selectors ?? []) {
-          if (
-            candidate.matchesTarget(currentTarget) &&
-            (!listener || candidate.compare(listener) > 0)
-          )
-            listener = candidate;
-        }
-      }
-      if (!listener) continue;
-      const descriptor = listener.descriptor;
-      if (descriptor.checked == null) return null;
-      const type = descriptor.type === "radio" ? "radio" : "checkbox";
-      try {
-        const query = createAvailabilityQuery(this, target, commandName, detail);
-        const checked =
-          typeof descriptor.checked === "function"
-            ? descriptor.checked.call(
-                currentTarget,
-                Object.freeze({
-                  target,
-                  currentTarget,
-                  detail: query.detail,
-                  get context() {
-                    return query.context;
-                  },
-                }),
-              )
-            : descriptor.checked;
-        if (typeof checked !== "boolean" && !(type === "checkbox" && checked === "mixed")) {
-          if (typeof checked?.then === "function") Promise.resolve(checked).catch(() => {});
-          throw new TypeError(
-            "Command checked must return a Boolean, or 'mixed' for a checkbox, synchronously.",
-          );
-        }
-        return Object.freeze({ type, checked });
-      } catch (error) {
-        if (!listener.reportedStateError) {
-          listener.reportedStateError = true;
-          console.error(`Unable to evaluate command '${commandName}' choice state`, error);
-        }
-        return Object.freeze({ type, checked: false });
-      }
-    }
-    return null;
+    const result = this.#readCommand(commandName, { target, detail, includeAvailability: false });
+    return result?.state ?? null;
   }
 
   /**
@@ -471,18 +444,19 @@ module.exports = class CommandRegistry {
   // and availability still use the current target and detail on every read.
   createCommandPresentationReader() {
     const keystrokesByTarget = new Map();
+    const matches = createSelectorMatcher();
     return (commandName, options) =>
-      this.#getCommandPresentation(commandName, options, keystrokesByTarget);
+      this.#getCommandPresentation(commandName, options, keystrokesByTarget, matches);
   }
 
   #getCommandPresentation(
     commandName,
     { target, bindingTarget = target, detail },
     keystrokesByTarget,
+    matches = createSelectorMatcher(),
   ) {
-    if (!target || typeof commandName !== "string") return null;
-    const descriptor = this.#findCommandDescriptor(commandName, target);
-    if (!descriptor) return null;
+    const result = this.#readCommand(commandName, { target, detail }, matches);
+    if (!result) return null;
 
     let keystrokes;
     if (keystrokesByTarget) {
@@ -497,12 +471,7 @@ module.exports = class CommandRegistry {
         .filter((binding) => binding.command === commandName)
         .map((binding) => binding.keystrokes);
     }
-    return Object.freeze({
-      ...presentationMetadata(descriptor),
-      ...this.getCommandState(commandName, { target, detail }),
-      enabled: this.canDispatch(target, commandName, detail),
-      keystrokes: Object.freeze(keystrokes),
-    });
+    return commandPresentation(result, keystrokes);
   }
 
   /**
@@ -510,32 +479,38 @@ module.exports = class CommandRegistry {
    * @status experimental
    *
    * Return presentation metadata for every effective command at a target.
-   * Metadata and keybindings are each scanned once; availability uses the
-   * indexed registrations of each command. Keybindings follow static keymap
-   * precedence. Disabled commands remain visible.
+   * Scope, choice state and availability share one matching pass. Keybindings
+   * follow static keymap precedence. Disabled commands remain visible.
    *
    * @param {Object} options
    * @param {Element} [options.target] - Element from which commands would be dispatched.
    * @param {Element} [options.bindingTarget=options.target] - Element where displayed keybindings resolve.
+   * @param {Function} [options.filter] - Synchronous, side-effect-free predicate on the first scoped descriptor of each name, before evaluating choice state and availability.
    * @returns {Array<Object>} One frozen descriptor per scoped command, each with Boolean `enabled` and frozen `keystrokes`.
    */
-  getCommandPresentations({ target, bindingTarget = target }) {
-    const keystrokesByCommand = commandKeystrokesForTarget(this.keymapManager, bindingTarget);
-    const seenCommands = new Set();
+  getCommandPresentations({ target, bindingTarget = target, filter }) {
+    const matches = createSelectorMatcher();
+    let keystrokesByCommand;
     const presentations = [];
-    for (const descriptor of this.findCommands({ target })) {
-      if (seenCommands.has(descriptor.name)) continue;
-      seenCommands.add(descriptor.name);
-      const keystrokes = Object.freeze(keystrokesByCommand.get(descriptor.name) ?? []);
-      presentations.push(
-        Object.freeze({
-          ...presentationMetadata(descriptor),
-          ...this.getCommandState(descriptor.name, { target }),
-          enabled: this.canDispatch(target, descriptor.name),
-          keystrokes,
-        }),
-      );
-    }
+    this.#visitScopedCommands(
+      target,
+      (descriptor, inline, currentTarget, index) => {
+        if (filter && !filter(descriptor)) return;
+        const result = this.#readCommand(
+          descriptor.name,
+          { target },
+          matches,
+          currentTarget,
+          index,
+        );
+        if (!result) return;
+        keystrokesByCommand ??= commandKeystrokesForTarget(this.keymapManager, bindingTarget);
+        presentations.push(
+          commandPresentation(result, keystrokesByCommand.get(descriptor.name) ?? []),
+        );
+      },
+      matches,
+    );
     return Object.freeze(presentations);
   }
 
@@ -804,6 +779,26 @@ module.exports = class CommandRegistry {
   }
 };
 
+function matchesSelector(listener, element) {
+  return listener.matchesTarget(element);
+}
+
+function createSelectorMatcher() {
+  const byElement = new Map();
+  return (listener, element) => {
+    if (!element.webkitMatchesSelector) return false;
+    let selectors = byElement.get(element);
+    if (!selectors) {
+      selectors = new Map();
+      byElement.set(element, selectors);
+    }
+    if (!selectors.has(listener.selector)) {
+      selectors.set(listener.selector, listener.matchesTarget(element));
+    }
+    return selectors.get(listener.selector);
+  };
+}
+
 function commandKeystrokesForTarget(keymapManager, bindingTarget) {
   const byCommand = new Map();
   for (const { command, keystrokes } of keyBindingsForTarget(keymapManager, bindingTarget)) {
@@ -874,12 +869,18 @@ function extractDescriptor(name, listener) {
   return descriptorFromMetadata(name, extractMetadata(listener));
 }
 
-function presentationMetadata(descriptor) {
-  return _.omit(
+function commandPresentation({ descriptor, state, enabled }, keystrokes) {
+  const metadata = _.omit(
     descriptor,
     "checked",
     ...(["checkbox", "radio"].includes(descriptor.type) ? ["type"] : []),
   );
+  return Object.freeze({
+    ...metadata,
+    ...state,
+    enabled,
+    keystrokes: Object.freeze(keystrokes),
+  });
 }
 
 function descriptorFromMetadata(name, metadata) {
@@ -916,20 +917,45 @@ function createAvailabilityQuery(registry, target, commandName, detail, resolveC
   };
 }
 
+function listenerQuery(currentTarget, query) {
+  return Object.freeze({
+    target: query.target,
+    currentTarget,
+    detail: query.detail,
+    get context() {
+      return query.context;
+    },
+  });
+}
+
+function readChoice(listener, currentTarget, query) {
+  const { descriptor } = listener;
+  const type = descriptor.type === "radio" ? "radio" : "checkbox";
+  try {
+    const checked =
+      typeof descriptor.checked === "function"
+        ? descriptor.checked.call(currentTarget, listenerQuery(currentTarget, query))
+        : descriptor.checked;
+    if (typeof checked !== "boolean" && !(type === "checkbox" && checked === "mixed")) {
+      if (typeof checked?.then === "function") Promise.resolve(checked).catch(() => {});
+      throw new TypeError(
+        "Command checked must return a Boolean, or 'mixed' for a checkbox, synchronously.",
+      );
+    }
+    return Object.freeze({ type, checked });
+  } catch (error) {
+    if (!listener.reportedStateError) {
+      listener.reportedStateError = true;
+      console.error(`Unable to evaluate command '${descriptor.name}' choice state`, error);
+    }
+    return Object.freeze({ type, checked: false });
+  }
+}
+
 function isListenerAvailable(listener, currentTarget, query) {
   if (!listener.isAvailable) return true;
   try {
-    const result = listener.isAvailable.call(
-      currentTarget,
-      Object.freeze({
-        target: query.target,
-        currentTarget,
-        detail: query.detail,
-        get context() {
-          return query.context;
-        },
-      }),
-    );
+    const result = listener.isAvailable.call(currentTarget, listenerQuery(currentTarget, query));
     if (typeof result !== "boolean") {
       if (typeof result?.then === "function") Promise.resolve(result).catch(() => {});
       throw new TypeError("Command isAvailable must return a Boolean synchronously.");

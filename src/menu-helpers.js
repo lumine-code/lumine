@@ -246,25 +246,45 @@ function normalizeCommandTarget(target, document = target?.ownerDocument) {
     : target;
 }
 
+function rowAllowsCommand(item, target) {
+  return item.enabled !== false && matchesScope(target, item.scope);
+}
+
+// Recheck at activation, after the menu has restored focus.
 function isMenuItemEnabled(item, target, commandRegistry = globalThis.lumine?.commands) {
-  if (item.enabled === false || !matchesScope(target, item.scope)) return false;
+  if (!rowAllowsCommand(item, target)) return false;
   return (
     !item.command || commandRegistry?.canDispatch(target, item.command, item.commandDetail) === true
   );
 }
 
-// A row may own its state, or inherit it from the same scoped command it runs.
-// Resolve callbacks in the renderer; neither a function nor a DOM target may
-// cross the native menu IPC boundary.
-function readMenuItemState(item, target, commandRegistry) {
-  if (item.type === "separator" || Array.isArray(item.submenu)) return null;
-  if (item.checked == null && item.command) {
-    const state = commandRegistry?.getCommandState?.(item.command, {
-      target,
-      detail: item.commandDetail,
-    });
-    if (state) return state;
-  }
+// Share selector matches within one render. Each alias still supplies its own
+// target, arguments, scope and optional override of the command's choice state.
+function createMenuItemReader(commandRegistry) {
+  const readCommand = (commandRegistry ?? globalThis.lumine?.commands)?.createCommandStateReader();
+  return (item, target, { native = false, targetAvailable = true, includeState = true } = {}) => {
+    const showChoice = includeState && item.type !== "separator" && !Array.isArray(item.submenu);
+    const inheritChoice = showChoice && item.checked == null;
+    let enabled = (!item.command || targetAvailable) && rowAllowsCommand(item, target);
+    const includeAvailability = enabled && !native;
+    let command;
+    if (item.command && (inheritChoice || includeAvailability)) {
+      command = readCommand?.(item.command, {
+        target,
+        detail: item.commandDetail,
+        includeState: inheritChoice,
+        includeAvailability,
+      });
+      if (includeAvailability) enabled = command?.enabled === true;
+    }
+    return {
+      enabled,
+      state: showChoice ? (command?.state ?? rowChoiceState(item, target)) : null,
+    };
+  };
+}
+
+function readRowChoiceState(item, target) {
   if (item.checked == null && item.type !== "checkbox" && item.type !== "radio") return null;
   const type = item.type === "radio" ? "radio" : "checkbox";
   const checked =
@@ -280,9 +300,9 @@ function readMenuItemState(item, target, commandRegistry) {
   return { type, checked };
 }
 
-function menuItemState(item, target, commandRegistry = globalThis.lumine?.commands) {
+function rowChoiceState(item, target) {
   try {
-    return readMenuItemState(item, target, commandRegistry);
+    return readRowChoiceState(item, target);
   } catch (error) {
     const source = typeof item.checked === "function" ? item.checked : item;
     if (!reportedStateErrors.has(source)) {
@@ -337,5 +357,5 @@ module.exports = {
   matchesScope,
   normalizeCommandTarget,
   isMenuItemEnabled,
-  menuItemState,
+  createMenuItemReader,
 };

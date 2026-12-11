@@ -4,7 +4,7 @@ const {
   keyBindingLabelForMenuItem,
   isMenuItemEnabled,
   normalizeCommandTarget,
-  menuItemState,
+  createMenuItemReader,
 } = require("./menu-helpers");
 
 const itemViewsByElement = new WeakMap();
@@ -58,15 +58,16 @@ function usesFocusTarget(items) {
 }
 
 class MenuItemView {
-  constructor(list, template) {
+  constructor(list, template, readItem) {
     this.list = list;
     this.popup = list.popup;
     this.template = template;
-    this.commandTarget = this.popup.targetForItem(template);
+    const { target, enabled, state } = this.popup.itemPresentation(template, readItem);
+    this.commandTarget = target;
     this.selected = false;
     this.open = false;
     this.visible = template.visible !== false;
-    this.enabled = this.popup.isItemEnabled(template);
+    this.enabled = enabled;
     this.separator = template.type === "separator";
     this.submenu = Array.isArray(template.submenu) ? template.submenu : null;
     this.element = this.popup.document.createElement(this.separator ? "hr" : "div");
@@ -86,7 +87,7 @@ class MenuItemView {
       this.element.setAttribute("aria-disabled", "true");
     }
     if (!this.visible) this.element.classList.add("invisible");
-    this.refreshState();
+    this.refreshState(state);
 
     this.nameElement = this.popup.document.createElement("span");
     this.nameElement.classList.add("menu-item-name");
@@ -166,8 +167,7 @@ class MenuItemView {
     return this.visible && this.enabled && !this.separator;
   }
 
-  refreshState() {
-    const state = menuItemState(this.template, this.commandTarget);
+  refreshState(state) {
     if (!state) {
       this.indicatorElement?.remove();
       this.indicatorElement = null;
@@ -230,7 +230,8 @@ class MenuListView {
     this.element.classList.add("menu-box", "menu-popup-panel");
     this.element.setAttribute("role", "menu");
     this.element.tabIndex = -1;
-    this.items = (templates || []).map((template) => new MenuItemView(this, template));
+    const readItem = createMenuItemReader();
+    this.items = (templates || []).map((template) => new MenuItemView(this, template, readItem));
     for (const item of this.items) this.element.appendChild(item.element);
     this.selectedItem = null;
     this.selectionSource = null;
@@ -590,17 +591,22 @@ class MenuPopup {
     return this.commandTarget;
   }
 
-  isItemEnabled(template) {
+  itemPresentation(template, readItem, { includeState = true, openList } = {}) {
     const target = this.targetForItem(template);
-    if (template.command && !this.isTargetAvailable(target)) return false;
-    if (!isMenuItemEnabled(template, target)) return false;
-    return (
-      !Array.isArray(template.submenu) ||
-      template.submenu.some(
-        (child) =>
-          child.type !== "separator" && child.visible !== false && this.isItemEnabled(child),
-      )
-    );
+    const { enabled, state } = readItem(template, target, {
+      targetAvailable: this.isTargetAvailable(target),
+      includeState,
+    });
+    if (!enabled || !Array.isArray(template.submenu)) return { target, enabled, state };
+    const hasAction = openList
+      ? openList.items.some((item) => item.isNavigable())
+      : template.submenu.some(
+          (child) =>
+            child.type !== "separator" &&
+            child.visible !== false &&
+            this.itemPresentation(child, readItem, { includeState: false }).enabled,
+        );
+    return { target, enabled: hasAction, state };
   }
 
   canExecuteItem(item) {
@@ -620,12 +626,17 @@ class MenuPopup {
   }
 
   refreshAvailability() {
-    for (const list of [...this.lists]) {
-      if (!this.lists.includes(list)) continue;
+    const readItem = createMenuItemReader();
+    // Refresh open children first so their parent can reuse their availability.
+    let childList;
+    for (const list of this.lists.toReversed()) {
       for (const item of list.items) {
         if (item.separator) continue;
-        item.enabled = this.isItemEnabled(item.template);
-        item.refreshState();
+        const { enabled, state } = this.itemPresentation(item.template, readItem, {
+          openList: childList?.parentItem === item ? childList : null,
+        });
+        item.enabled = enabled;
+        item.refreshState(state);
         item.element.classList.toggle("disabled", !item.enabled);
         if (item.enabled) item.element.removeAttribute("aria-disabled");
         else {
@@ -638,6 +649,7 @@ class MenuPopup {
           }
         }
       }
+      childList = list;
     }
   }
 
