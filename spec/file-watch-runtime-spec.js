@@ -1365,6 +1365,70 @@ describe("File watch runtime", () => {
     expect(changes(1)).toEqual([{ action: "updated", path: target }]);
   });
 
+  it("shares a pending file stat among subscribers to the same native update", async () => {
+    const target = path.join(directory, "shared-file");
+    fs.writeFileSync(target, "before");
+    await Promise.all([subscribe(1, "file", target), subscribe(2, "file", target)]);
+    const release = deferred();
+    const filesystemStat = worker.fs.stat.bind(worker.fs);
+    let reads = 0;
+    spyOn(worker.fs, "stat").and.callFake(async (filePath, options) => {
+      if (filePath === target) {
+        reads++;
+        await release.promise;
+      }
+      return filesystemStat(filePath, options);
+    });
+    try {
+      fs.writeFileSync(target, "after");
+      engine.emit({ action: "updated", path: target, contentChanged: true });
+      await until(() => [1, 2].every((id) => worker.subscriptions.get(id).processing));
+      expect(reads).toBe(1);
+    } finally {
+      release.resolve();
+    }
+    await until(() => changes(1).length && changes(2).length);
+    for (const id of [1, 2]) expect(changes(id)).toEqual([{ action: "updated", path: target }]);
+  });
+
+  it("reads a later native update while an earlier stat is still pending", async () => {
+    const target = path.join(directory, "successive-updates");
+    fs.writeFileSync(target, "before");
+    await subscribe(1, "file", target);
+    const captured = deferred();
+    const release = deferred();
+    const filesystemStat = worker.fs.stat.bind(worker.fs);
+    let held = false;
+    let reads = 0;
+    spyOn(worker.fs, "stat").and.callFake(async (filePath, options) => {
+      if (filePath !== target) return filesystemStat(filePath, options);
+      reads++;
+      const value = await filesystemStat(filePath, options);
+      if (!held) {
+        held = true;
+        captured.resolve();
+        await release.promise;
+      }
+      return value;
+    });
+    try {
+      fs.writeFileSync(target, "first update");
+      engine.emit({ action: "updated", path: target, contentChanged: true });
+      await captured.promise;
+      await subscribe(2, "file", target);
+      const beforeNextUpdate = reads;
+      fs.writeFileSync(target, "different subsequent contents");
+      engine.emit({ action: "updated", path: target, contentChanged: true });
+      await until(() => changes(2).length);
+      expect(changes(1)).toEqual([]);
+      expect(changes(2)).toEqual([{ action: "updated", path: target }]);
+      expect(reads).toBe(beforeNextUpdate + 1);
+    } finally {
+      release.resolve();
+    }
+    await until(() => changes(1).length === 2);
+  });
+
   describe("platform-aware topology", () => {
     function usePlatform(platform) {
       worker = new FileWatchWorker({

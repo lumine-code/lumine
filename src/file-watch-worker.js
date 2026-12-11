@@ -384,6 +384,7 @@ class FileWatchWorker {
       return;
     }
     if (message.type !== "changes" || source.invalid) return;
+    let fileStatReads;
     const directoryActions = new Map();
     if (message.events.some((event) => event.action === "created")) {
       // FSEvents can retain ItemCreated on a later write after a recursive
@@ -455,6 +456,15 @@ class FileWatchWorker {
               logical.contentChanged = true;
             }
             if (event.action !== "updated") logical.rebind = true;
+            // Share only this native batch, and leave baselines and topology
+            // verification on their own fresh reads.
+            logical.fileStatReads =
+              source.members.size > 1 &&
+              !logical.initializing &&
+              !logical.acquiring &&
+              !logical.rebind
+                ? (fileStatReads ??= new Map())
+                : null;
           }
         } else {
           const descriptor = main.find((binding) =>
@@ -748,10 +758,19 @@ class FileWatchWorker {
     throw abortError(logical.path);
   }
 
-  async reconcileFile(logical, initial = false, contentChanged = false) {
+  async reconcileFile(logical, initial = false, contentChanged = false, fileStatReads) {
     const contentVersion = logical.contentVersion || 0;
     const presenceVersion = logical.presenceVersion || 0;
-    let stat = await this.waitFor(logical, this.stat(logical.path));
+    let statRead = fileStatReads?.get(logical.path);
+    if (!statRead) {
+      statRead = this.stat(logical.path);
+      if (fileStatReads) {
+        fileStatReads.set(logical.path, statRead);
+        const forget = () => fileStatReads.delete(logical.path);
+        statRead.then(forget, forget);
+      }
+    }
+    let stat = await this.waitFor(logical, statRead);
     if (!stat && logical.fingerprint !== null && !initial) {
       // Editors commonly replace a file via rename. A short second check keeps
       // the transient absence inside one update rather than closing its tab.
@@ -808,13 +827,15 @@ class FileWatchWorker {
     const rebind = logical.rebind;
     const checkFile = logical.checkFile;
     const contentChanged = logical.contentChanged;
+    const fileStatReads = logical.fileStatReads;
     logical.rebind = false;
     logical.checkFile = false;
     logical.contentChanged = false;
+    logical.fileStatReads = null;
     if (rebind) await this.rebind(logical);
     if (logical.cancelled) return;
     if (logical.kind === "file" && (rebind || checkFile))
-      await this.reconcileFile(logical, false, contentChanged);
+      await this.reconcileFile(logical, false, contentChanged, rebind ? null : fileStatReads);
     if (logical.cancelled) return;
     if (this.platform === "linux" && logical.kind === "directory") {
       await this.reconcileDirectory(logical);
@@ -867,6 +888,7 @@ class FileWatchWorker {
       presenceVersion: 0,
       rebind: false,
       checkFile: false,
+      fileStatReads: null,
       invalidation: null,
       initializing: true,
       cancelled: false,
