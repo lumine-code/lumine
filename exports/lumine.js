@@ -13,7 +13,7 @@ const { watchDirectory, watchFile } = require("../src/file-watch");
 const { Icon } = require("../src/icon-descriptor");
 const { isSaveCancellationError } = require("../src/save-errors");
 const { updateRecentItemIds } = require("../src/select-list-recents");
-const { terminateWindowsProcessTree } = require("../src/process-tree");
+const { terminateOwnedProcess, terminateWindowsProcessTree } = require("../src/process-tree");
 const ServiceSelection = require("../src/service-selection");
 
 const lumineExport = {
@@ -35,6 +35,7 @@ const lumineExport = {
   ServiceSelection,
   isSaveCancellationError,
   updateRecentItemIds,
+  terminateOwnedProcess,
   terminateWindowsProcessTree,
   watchDirectory,
   watchFile,

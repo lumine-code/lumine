@@ -1,4 +1,5 @@
 const ChildProcess = require("child_process");
+const timers = require("node:timers");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const BufferedProcess = require("../src/buffered-process");
@@ -43,6 +44,14 @@ if (process.platform === "win32") {
 }
 
 describe("BufferedProcess", function () {
+  it("does not spawn a deferred command after cancellation", () => {
+    const spawn = spyOn(ChildProcess, "spawn");
+    const command = new BufferedProcess({ command: "cancelled", autoStart: false });
+    command.kill();
+    command.start();
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   describe("when a bad command is specified", function () {
     beforeEach(function () {
       spyOn(window, "onerror");
@@ -192,20 +201,29 @@ describe("BufferedProcess", function () {
     // Killing the cmd.exe wrapper leaves its children running, so the kill has
     // to reach the tree itself.
     describe("when the process is killed", function () {
-      let bufferedProcess, killed;
+      let bufferedProcess, child;
 
       beforeEach(function () {
         bufferedProcess = new BufferedProcess({ command: "dir", autoStart: false });
-        killed = jasmine.createSpy("kill");
-        bufferedProcess.process = { pid: 1234, kill: killed };
+        child = Object.assign(new EventEmitter(), {
+          pid: 1234,
+          exitCode: null,
+          signalCode: null,
+          kill: jasmine.createSpy("kill").and.returnValue(true),
+        });
+        bufferedProcess.process = child;
       });
 
-      it("sweeps the whole tree beneath it", function () {
-        const sweep = jasmine.createSpyObj("taskkill", ["once"]);
+      it("sweeps once and allows the wrapper time to exit before forcing it", async function () {
+        spyOn(timers, "setTimeout").and.callFake(window.setTimeout.bind(window));
+        spyOn(timers, "clearTimeout").and.callFake(window.clearTimeout.bind(window));
+        const sweep = new EventEmitter();
         ChildProcess.spawn.and.returnValue(sweep);
 
         bufferedProcess.kill();
+        bufferedProcess.kill();
 
+        expect(ChildProcess.spawn).toHaveBeenCalledTimes(1);
         const [command, args] = ChildProcess.spawn.calls.mostRecent().args;
         expect(command).toBe("taskkill");
         expect(args).toContain("/T");
@@ -214,18 +232,39 @@ describe("BufferedProcess", function () {
         // `taskkill` reads the tree as it runs, so the process itself outlives
         // the sweep — killing it first would reparent its children out of
         // reach.
-        expect(killed).not.toHaveBeenCalled();
-        const [, onClose] = sweep.once.calls.all().find(({ args }) => args[0] === "close").args;
-        onClose();
-        expect(killed).toHaveBeenCalled();
+        expect(child.kill).not.toHaveBeenCalled();
+        sweep.emit("close", 0, null);
+        await flushMicrotasks();
+        expect(child.kill).not.toHaveBeenCalled();
+        advanceClock(5000);
+        await flushMicrotasks();
+        expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
+        child.signalCode = "SIGKILL";
+        child.emit("exit", null, child.signalCode);
+        await flushMicrotasks();
+        expect(child.listenerCount("exit")).toBe(0);
       });
 
-      it("kills the process anyway when the sweep cannot be spawned", function () {
+      it("avoids signalling an already exited wrapper when the sweep finishes", async function () {
+        const sweep = new EventEmitter();
+        ChildProcess.spawn.and.returnValue(sweep);
+        bufferedProcess.kill();
+        child.exitCode = 1;
+        child.emit("exit", 1, null);
+        sweep.emit("close", 0, null);
+        await Promise.resolve();
+        expect(child.kill).not.toHaveBeenCalled();
+        expect(bufferedProcess.process).toBeNull();
+      });
+
+      it("kills the process anyway when the sweep cannot be spawned", async function () {
         ChildProcess.spawn.and.throwError("ENOENT");
 
         bufferedProcess.kill();
-
-        expect(killed).toHaveBeenCalled();
+        await Promise.resolve();
+        expect(child.kill).toHaveBeenCalledTimes(1);
+        child.signalCode = "SIGKILL";
+        child.emit("exit", null, child.signalCode);
       });
     });
   });

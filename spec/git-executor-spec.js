@@ -1,5 +1,7 @@
 const { resolveGitPath, which } = require("../src/git-binary");
 const { createGitExec } = require("../src/git-executor");
+const childProcess = require("node:child_process");
+const { EventEmitter } = require("node:events");
 const path = require("path");
 const fs = require("node:fs");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -148,7 +150,65 @@ describe("git executor", () => {
     expect((await exec(["--version"], process.cwd())).exitCode).toBe(0);
   });
 
-  if (process.platform !== "win32") {
+  if (process.platform === "win32") {
+    it("waits for one tree sweep when Git closes during overflow and cancellation", async () => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 1234,
+        exitCode: null,
+        signalCode: null,
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+        kill: jasmine.createSpy("kill"),
+      });
+      const sweep = new EventEmitter();
+      const spawn = spyOn(childProcess, "spawn").and.returnValues(child, sweep);
+      const controller = new AbortController();
+      const completed = jasmine.createSpy("completed");
+      const pending = exec(["status"], process.cwd(), {
+        signal: controller.signal,
+        maxBuffer: 1,
+      });
+      pending.then(completed, completed);
+      child.stdout.emit("data", Buffer.from("overflow"));
+      child.stderr.emit("data", Buffer.from("more output"));
+      controller.abort();
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(spawn.calls.argsFor(1)[0]).toBe("taskkill");
+      child.exitCode = 1;
+      child.emit("exit", 1, null);
+      child.emit("close", 1, null);
+      await Promise.resolve();
+      expect(completed).not.toHaveBeenCalled();
+      sweep.emit("close", 0, null);
+      await expectAsync(pending).toBeRejectedWith(
+        jasmine.objectContaining({ name: "AbortError", code: "ABORT_ERR" }),
+      );
+      expect(child.kill).not.toHaveBeenCalled();
+    });
+  } else {
+    it("sends the requested signal to a running command when output exceeds maxBuffer", async () => {
+      jasmine.useRealClock();
+      const directory = temp.mkdirSync("git-overflow-");
+      const received = path.join(directory, "signal");
+      const code = `
+        process.on("SIGINT", () => {
+          require("node:fs").writeFileSync(process.argv[1], "SIGINT");
+          process.exit(0);
+        });
+        setTimeout(() => process.exit(1), 4000);
+        process.stdout.write("overflow");
+      `;
+      const pending = createGitExec(process.execPath)(["-e", code, received], directory, {
+        env: { ELECTRON_RUN_AS_NODE: "1" },
+        maxBuffer: 1,
+        killSignal: "SIGINT",
+      });
+      await expectAsync(pending).toBeRejectedWith(
+        jasmine.objectContaining({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }),
+      );
+      expect(fs.readFileSync(received, "utf8")).toBe("SIGINT");
+    });
+
     it("stops a cancelled group even when a descendant does not hold Git's pipes open", async () => {
       jasmine.useRealClock();
       const directory = temp.mkdirSync("git-detached-descendant-");

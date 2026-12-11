@@ -1,6 +1,6 @@
-const { spawn } = require("child_process");
+const childProcess = require("node:child_process");
 const fs = require("fs");
-const { terminateWindowsProcessTree } = require("./process-tree");
+const { terminateOwnedProcess } = require("./process-tree");
 
 // Runs the system git binary via child_process for GitRunner. The exec contract
 // keeps the rest of the git stack unchanged: `exec(args, workingDirectory,
@@ -18,6 +18,12 @@ function abortError() {
   error.name = "AbortError";
   error.code = "ABORT_ERR";
   return error;
+}
+
+function terminationOptions(killSignal) {
+  if (process.platform === "win32") return { scope: "tree" };
+  if (killSignal === "SIGKILL") return { scope: "group" };
+  return { scope: "group", initialSignal: killSignal || "SIGTERM", graceMs: 1000 };
 }
 
 async function pathIsMissing(filePath, { directory = false } = {}) {
@@ -69,17 +75,17 @@ function childEnvironment(options) {
 function createGitExec(gitPath) {
   return function exec(args, workingDirectory, options = {}) {
     return new Promise((resolve, reject) => {
-      if (options.signal?.aborted) {
+      const { signal, killSignal } = options;
+      if (signal?.aborted) {
         reject(abortError());
         return;
       }
       const encoding = options.encoding === "buffer" ? "buffer" : "utf8";
       const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
-      const killSignal = options.killSignal || "SIGTERM";
 
       let child;
       try {
-        child = spawn(gitPath, args, {
+        child = childProcess.spawn(gitPath, args, {
           cwd: workingDirectory,
           env: childEnvironment(options),
           windowsHide: true,
@@ -90,113 +96,49 @@ function createGitExec(gitPath) {
         return;
       }
 
-      let settled = false;
-      const stdoutChunks = [];
-      const stderrChunks = [];
-      let stdoutLength = 0;
-      let stderrLength = 0;
-      let maxBufferExceeded = false;
-      let aborted = false;
-      let terminating = false;
-      let killTimer = null;
-      let terminatingGroup = null;
-
-      const finishGroupTermination = () => {
-        if (terminatingGroup === null) return;
-        const group = terminatingGroup;
-        terminatingGroup = null;
-        try {
-          process.kill(-group, "SIGKILL");
-        } catch {
-          /* group already gone */
-        }
-      };
-
+      let termination;
       const terminateTree = () => {
-        if (terminating) return;
-        terminating = true;
-        if (process.platform === "win32" && child.pid) {
-          terminateWindowsProcessTree(child.pid, () => {
-            try {
-              child.kill(killSignal);
-            } catch {
-              /* already exited */
-            }
-          });
-          return;
-        } else if (child.pid) {
-          try {
-            process.kill(-child.pid, killSignal);
-            if (killSignal !== "SIGKILL") {
-              terminatingGroup = child.pid;
-              killTimer = setTimeout(finishGroupTermination, 1000);
-              killTimer.unref?.();
-            }
-            return;
-          } catch {
-            /* group already gone */
-          }
-        }
-        child.kill(killSignal);
+        termination ??= terminateOwnedProcess(child, terminationOptions(killSignal));
       };
 
-      const onAbort = () => {
-        aborted = true;
-        terminateTree();
+      const capture = (stream) => {
+        const chunks = [];
+        let length = 0;
+        stream.on("data", (chunk) => {
+          if (termination) return;
+          length += chunk.length;
+          if (length > maxBuffer) terminateTree();
+          else chunks.push(chunk);
+        });
+        return chunks;
       };
-      if (options.signal) {
-        if (options.signal.aborted) onAbort();
-        else options.signal.addEventListener("abort", onAbort, { once: true });
-      }
-      const cleanup = () => {
-        if (killTimer) clearTimeout(killTimer);
-        // A descendant can outlive the leader without holding Git's pipes open.
-        finishGroupTermination();
-        if (options.signal) options.signal.removeEventListener("abort", onAbort);
-      };
+      const stdoutChunks = capture(child.stdout);
+      const stderrChunks = capture(child.stderr);
 
-      child.stdout.on("data", (chunk) => {
-        stdoutLength += chunk.length;
-        if (stdoutLength > maxBuffer) {
-          maxBufferExceeded = true;
-          terminateTree();
-          return;
-        }
-        stdoutChunks.push(chunk);
-      });
-      child.stderr.on("data", (chunk) => {
-        stderrLength += chunk.length;
-        if (stderrLength > maxBuffer) {
-          maxBufferExceeded = true;
-          terminateTree();
-          return;
-        }
-        stderrChunks.push(chunk);
-      });
-
+      let settled = false;
       child.on("error", (error) => {
-        if (settled) return;
+        if (settled || termination) return;
         settled = true;
-        cleanup();
-        if (aborted) {
-          reject(abortError());
-          return;
-        }
+        signal?.removeEventListener("abort", terminateTree);
         classifySpawnError(error, gitPath, workingDirectory).then(reject, reject);
       });
 
       child.on("close", (code) => {
         if (settled) return;
         settled = true;
-        cleanup();
-        if (aborted) {
-          reject(abortError());
-          return;
-        }
-        if (maxBufferExceeded) {
-          const error = new Error(`git output exceeded the maxBuffer of ${maxBuffer} bytes`);
-          error.code = MAX_BUFFER_EXCEEDED_CODE;
-          reject(error);
+        signal?.removeEventListener("abort", terminateTree);
+        if (termination) {
+          // A descendant can outlive Git without holding its pipes open. Wait
+          // for both barriers before releasing a queued repository mutation.
+          const error = signal?.aborted
+            ? abortError()
+            : Object.assign(new Error(`git output exceeded the maxBuffer of ${maxBuffer} bytes`), {
+                code: MAX_BUFFER_EXCEEDED_CODE,
+              });
+          termination.then(({ error: cause }) => {
+            if (cause) error.cause = cause;
+            reject(error);
+          });
           return;
         }
         const stdoutBuffer = Buffer.concat(stdoutChunks);
@@ -206,6 +148,9 @@ function createGitExec(gitPath) {
           stderr: Buffer.concat(stderrChunks).toString("utf8"),
         });
       });
+
+      if (signal?.aborted) terminateTree();
+      else signal?.addEventListener("abort", terminateTree, { once: true });
 
       // Feed stdin (commit messages, patches, `update-index --index-info`) then
       // close it. Ignore EPIPE if git exits before reading all of it.

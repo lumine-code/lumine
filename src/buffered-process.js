@@ -2,7 +2,7 @@ const _ = require("@lumine-code/underscore-plus");
 const ChildProcess = require("child_process");
 const { Emitter } = require("@lumine-code/event-kit");
 const path = require("path");
-const { terminateWindowsProcessTree } = require("./process-tree");
+const { terminateOwnedProcess } = require("./process-tree");
 
 /**
  * @public
@@ -57,14 +57,14 @@ module.exports = class BufferedProcess {
     this.stdout = stdout;
     this.stderr = stderr;
     this.exit = exit;
+    this.killed = false;
     if (autoStart === true) {
       this.start();
     }
-    this.killed = false;
   }
 
   start() {
-    if (this.started === true) return;
+    if (this.started || this.killed) return;
 
     this.started = true;
     // Related to joyent/node#2318
@@ -161,17 +161,6 @@ module.exports = class BufferedProcess {
     });
   }
 
-  killOnWindows() {
-    if (!this.process) return;
-    // Keep the command interpreter alive while taskkill discovers its children.
-    terminateWindowsProcessTree(this.process.pid, () => this.killProcess());
-  }
-
-  killProcess() {
-    if (this.process) this.process.kill();
-    this.process = null;
-  }
-
   isExplorerCommand(command) {
     if (command === "explorer.exe" || command === "explorer") {
       return true;
@@ -206,11 +195,16 @@ module.exports = class BufferedProcess {
     if (this.killed) return;
 
     this.killed = true;
-    if (process.platform === "win32") {
-      this.killOnWindows();
-    } else {
-      this.killProcess();
-    }
+    const child = this.process;
+    this.process = null;
+    if (!child) return;
+    // POSIX commands normally share the editor's process group.
+    terminateOwnedProcess(
+      child,
+      process.platform === "win32"
+        ? { scope: "tree" }
+        : { initialSignal: "SIGTERM", graceMs: 1000 },
+    );
   }
 
   spawn(command, args, options) {
