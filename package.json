@@ -54,7 +54,7 @@
     "background-tips": "github:lumine-code/background-tips#3953562a6726e9ca791fb64ce4fa7f94237adef5",
     "breadcrumbs": "github:lumine-code/breadcrumbs#79d6550540e44388bacb6ed913f71743e757ec8f",
     "color": "5.0.3",
-    "command-palette": "github:lumine-code/command-palette#43345846ed0fafd3e40a63dac84f7879d984417d",
+    "command-palette": "github:lumine-code/command-palette#2569546f826275120f8bd828705c95e525f11a77",
     "deprecation-cop": "github:lumine-code/deprecation-cop#8164a039a9daaf6d21525e6056388ea7b3537a31",
     "dev-live-reload": "github:lumine-code/dev-live-reload#99207a8afcb6cb53e2f598e776c9a19e41a3ae33",
     "diff": "^9.0.0",
