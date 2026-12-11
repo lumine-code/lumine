@@ -43,10 +43,10 @@
     "@lumine-code/fs-plus": "github:lumine-code/fs-plus#29f65cbc2c61d96d1cb340417f40300b0b5768ad",
     "@lumine-code/fs-temp": "github:lumine-code/fs-temp#55ad235f992a672461b2590ed3b595c23f772d2f",
     "@lumine-code/fuzzy-search": "github:lumine-code/fuzzy-search#969f2bd2d0c1cd04086456b29d1946eca55aef21",
-    "@lumine-code/grim": "github:lumine-code/grim#601e263ece12daf6a24832bf9a14d965a7eaf94c",
-    "@lumine-code/keyboard-layout": "github:lumine-code/keyboard-layout#f9c32678b590044b736c13c224cef74d30ef644f",
+    "@lumine-code/grim": "github:lumine-code/grim#f44d3d2602b507ea26a8ecbcf1a37a7518996a87",
+    "@lumine-code/keyboard-layout": "github:lumine-code/keyboard-layout#4433d8aca4f41c52f1a897681e32a70318ef7148",
     "@lumine-code/season": "github:lumine-code/season#9d93cb211c6cb49232cbee4ada5a5bb385ba4d1b",
-    "@lumine-code/selector-store": "github:lumine-code/selector-store#e0def8fe00b9cb7bebc657d304e02263a338f768",
+    "@lumine-code/selector-store": "github:lumine-code/selector-store#6f0b0b0ea9e36a47eeb08554866bdac6ececa9fe",
     "@lumine-code/underscore-plus": "github:lumine-code/underscore-plus#b5565319089490951fa718c9a0806a7f92b034fc",
     "@lumine-code/watcher": "github:lumine-code/watcher#a99b4108fe5fff9eb86fa064a96fef9d2c9a57fd",
     "@vscode/ripgrep": "1.18.0",
@@ -55,7 +55,7 @@
     "breadcrumbs": "github:lumine-code/breadcrumbs#79d6550540e44388bacb6ed913f71743e757ec8f",
     "color": "5.0.3",
     "command-palette": "github:lumine-code/command-palette#43345846ed0fafd3e40a63dac84f7879d984417d",
-    "deprecation-cop": "github:lumine-code/deprecation-cop#849b722e395aafad5f74818a6852c19f3b147813",
+    "deprecation-cop": "github:lumine-code/deprecation-cop#8164a039a9daaf6d21525e6056388ea7b3537a31",
     "dev-live-reload": "github:lumine-code/dev-live-reload#99207a8afcb6cb53e2f598e776c9a19e41a3ae33",
     "diff": "^9.0.0",
     "dompurify": "^3.5.1",
@@ -106,7 +106,7 @@
     "search-panel": "github:lumine-code/search-panel#3a6d2400d2b128828d6bcfee1a82193b7089d12b",
     "semver": "7.8.6",
     "settings-view": "github:lumine-code/settings-view#cfc87cb4841c89130a3b108e0f6570ae5022bf08",
-    "snippets": "github:lumine-code/snippets#25a22ec7c1220dd266fca1ae2bff16bcfcda95fc",
+    "snippets": "github:lumine-code/snippets#fe087cd81cbd8347b9080484875bc958ce8d297a",
     "source-map-support": "^0.5.21",
     "status-bar": "github:lumine-code/status-bar#49caf11cee760893f237ab1ef72f14fe82d32397",
     "styleguide": "github:lumine-code/styleguide#4c47f680cf8d4e43beac9b79b8304c9860e6ff81",
@@ -208,7 +208,7 @@
     "sinon": "22.1.0"
   },
   "allowScripts": {
-    "github:lumine-code/keyboard-layout#f9c32678b590044b736c13c224cef74d30ef644f": true,
+    "github:lumine-code/keyboard-layout#4433d8aca4f41c52f1a897681e32a70318ef7148": true,
     "github:lumine-code/fs-admin#4b1ca6f2a03545657ac3b03f06c211b998c0a141": true,
     "github:lumine-code/watcher#a99b4108fe5fff9eb86fa064a96fef9d2c9a57fd": true
   }
