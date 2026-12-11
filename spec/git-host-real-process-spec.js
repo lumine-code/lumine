@@ -632,17 +632,36 @@ describe("git-host real process", () => {
       );
       const marker = path.join(path.dirname(hook.marker), "successor");
       const quoted = marker.replace(/\\/g, "/").replace(/'/g, "'\\''");
-      successor = host.request("operation", {
-        descriptor,
-        name: "executeGit",
-        args: [["-c", `alias.mark=!printf successor > '${quoted}'`, "mark"], {}],
-      });
-      // An independent read witnesses another worker turn without releasing
-      // the still-open hook's write domain.
+      const mark = () =>
+        host.request("operation", {
+          descriptor,
+          name: "executeGit",
+          args: [["-c", `alias.mark=!printf successor > '${quoted}'`, "mark"], {}],
+        });
+      successor = mark().catch((error) => error);
+      // An independent read witnesses another worker turn. Keep the hook
+      // blocked so only cancellation can stop it before the successor runs.
       await host.request("readConfig", { descriptor, keys: ["core.repositoryformatversion"] });
-      if (pidIsRunning(pid) || pidIsRunning(gitPid)) expect(fs.existsSync(marker)).toBe(false);
-      fs.writeFileSync(hook.release, "complete");
-      expect((await successor).exitCode).toBe(0);
+      await conditionPromise(() => {
+        const started = fs.existsSync(marker);
+        const stopped = !pidIsRunning(pid) && !pidIsRunning(gitPid);
+        if (started) expect(stopped).toBeTrue();
+        return stopped;
+      }, "the cancelled commit hook and its parent to exit");
+
+      let result = await successor;
+      // On Windows Git can exit while taskkill is still walking its children.
+      // An unverified sweep must prevent the queued write. Only now, with
+      // both fixture processes gone, can a new request safely run.
+      if (process.platform === "win32" && result.code === "ERR_GIT_HOST_UNVERIFIED_TERMINATION") {
+        expect(result.outcome).toBe("not-started");
+        expect(result.retriable).toBeFalse();
+        expect(result.cause.code).toBe("ABORT_ERR");
+        expect(fs.existsSync(marker)).toBeFalse();
+        result = await mark();
+      }
+      if (result instanceof Error) throw result;
+      expect(result.exitCode).toBe(0);
       expect(fs.readFileSync(marker, "utf8")).toBe("successor");
     } finally {
       fs.writeFileSync(hook.release, "complete");
