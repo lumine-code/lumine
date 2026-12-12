@@ -131,6 +131,33 @@ function changeOrigin(origins) {
   return origins.size === 1 ? origins.values().next().value : "mixed";
 }
 
+function lazyEventValue(read) {
+  let value;
+  const set = (next) => {
+    value = next;
+    read = null;
+  };
+  return {
+    enumerable: true,
+    configurable: true,
+    get() {
+      if (read) set(read());
+      return value;
+    },
+    set,
+  };
+}
+
+function immutableTransaction({ origin, changes }) {
+  const normalized = normalizePatchChanges(changes);
+  for (const change of normalized) {
+    change.oldRange.freeze();
+    change.newRange.freeze();
+    Object.freeze(change);
+  }
+  return Object.freeze({ origin, changes: Object.freeze(normalized) });
+}
+
 /**
  * @public
  * @status extended
@@ -2536,6 +2563,7 @@ class TextBuffer {
    *
    * @param {Object} [options] - An `Object` containing the following keys:
    * @param {Boolean} [options.maintainHistory] - A `Boolean` indicating whether or not the state of this layer should be restored on undo/redo operations. Defaults to `false`.
+   * @param {Boolean} [options.destroyInvalidatedMarkers=false] - Destroy markers when edits invalidate them instead of keeping them on the layer as invalid markers.
    * @param {Boolean} [options.persistent] - A `Boolean` indicating whether or not this marker layer should be serialized and deserialized along with the rest of the buffer. Defaults to `false`. If `true`, the marker layer's id will be maintained across the serialization boundary, allowing you to retrieve it via {@link #getMarkerLayer}.
    * @param {String} [options.role] - A `String` indicating role of this marker layer
    * @param {Function} [options.trackRanges] - A synchronous `(ranges, change)` callback overriding the ranges of markers touched by an edit. `ranges` is a sorted array of `{id, range}` entries in pre-edit buffer coordinates; each `range` is a {@link Range}. `change` contains `oldRange`, `newRange` and `newText`. Return an array of `{id, range}` entries in post-edit coordinates, using each supplied id at most once. Omitting an id or returning a null range invalidates that marker. Untouched markers follow the standard index update. The callback must not edit the buffer or markers; exceptions and invalid results are reported and invalidate the touched markers without cancelling the text edit. The callback is retained by layer copies but is not serialized; see {@link MarkerLayer#setRangeTracker} to replace or remove it.
@@ -4759,6 +4787,8 @@ class TextBuffer {
     if (this.atomicEditContext || this.finalizingTransactionMarkers) this.assertCanEdit();
     if (this.destroyed) return;
     this.destroyed = true;
+    this.changesSinceLastStoppedChangingEvent.length = 0;
+    this.transactionsSinceLastStoppedChangingEvent.length = 0;
     this.syntaxSnapshotToken = null;
     this.pendingConfirmedSave?.cancel();
     this.emitter.emit("did-destroy");
@@ -5428,23 +5458,16 @@ class TextBuffer {
         this.appliedChangesBeforeRevision = null;
         const compactedChanges = compactPatchChanges(this.changesSinceLastDidChangeTextEvent);
         this.changesSinceLastDidChangeTextEvent.length = 0;
-        this.transactionsSinceLastStoppedChangingEvent.push(
-          Object.freeze({
-            origin,
-            changes: Object.freeze(
-              normalizePatchChanges(compactedChanges).map((change) => {
-                change.oldRange.freeze();
-                change.newRange.freeze();
-                return Object.freeze(change);
-              }),
-            ),
-          }),
-        );
+        this.transactionsSinceLastStoppedChangingEvent.push({ origin, changes: compactedChanges });
+        // Applied-change observers can edit again before receiving this transaction's
+        // consolidated event. Capture its text while it still matches these coordinates.
+        let changeEvent;
+        if (compactedChanges.length)
+          attempt(() => (changeEvent = new ChangeEvent(this, compactedChanges, origin)));
         if (appliedChanges?.length)
           attempt(() => this.emitAppliedChanges(appliedChanges, origin, beforeRevision));
-        if (compactedChanges.length > 0) {
+        if (changeEvent && !this.destroyed) {
           idleDisposals.didEdit();
-          const changeEvent = new ChangeEvent(this, compactedChanges, origin);
           attempt(() => this.languageMode.bufferDidFinishTransaction(changeEvent));
           attempt(() => this.emitter.emit("did-change-text", changeEvent));
         }
@@ -5472,13 +5495,27 @@ class TextBuffer {
 
   emitDidStopChangingEvent() {
     if (this.destroyed) return;
-    const compactedChanges = Object.freeze(
-      normalizePatchChanges(compactPatchChanges(this.changesSinceLastStoppedChangingEvent)),
+    const changes = this.changesSinceLastStoppedChangingEvent;
+    const transactions = this.transactionsSinceLastStoppedChangingEvent;
+    this.changesSinceLastStoppedChangingEvent = [];
+    this.transactionsSinceLastStoppedChangingEvent = [];
+    if (!this.emitter.listenerCountForEventName("did-stop-changing")) return;
+
+    const firstOrigin = transactions[0]?.origin ?? "edit";
+    const origin = transactions.some((transaction) => transaction.origin !== firstOrigin)
+      ? "mixed"
+      : firstOrigin;
+    const event = Object.defineProperties(
+      {},
+      {
+        changes: lazyEventValue(() =>
+          Object.freeze(normalizePatchChanges(compactPatchChanges(changes))),
+        ),
+        origin: { value: origin, enumerable: true, configurable: true, writable: true },
+        transactions: lazyEventValue(() => Object.freeze(transactions.map(immutableTransaction))),
+      },
     );
-    this.changesSinceLastStoppedChangingEvent.length = 0;
-    const transactions = Object.freeze(this.transactionsSinceLastStoppedChangingEvent.splice(0));
-    const origin = changeOrigin(new Set(transactions.map((transaction) => transaction.origin)));
-    this.emitter.emit("did-stop-changing", { changes: compactedChanges, origin, transactions });
+    this.emitter.emit("did-stop-changing", event);
   }
 
   logLines(start = 0, end = this.getLastRow()) {
@@ -5581,7 +5618,11 @@ class TransactionAbortedError extends Error {}
 class ChangeEvent {
   constructor(buffer, changes, origin = "edit") {
     this.origin = origin;
-    this.changes = Object.freeze(normalizePatchChanges(changes));
+    Object.defineProperty(
+      this,
+      "changes",
+      lazyEventValue(() => Object.freeze(normalizePatchChanges(changes))),
+    );
 
     const start = changes[0].oldStart;
     const { oldEnd, newEnd } = changes[changes.length - 1];
