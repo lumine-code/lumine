@@ -1,6 +1,7 @@
 "use strict";
 
 const { createFocusTrap } = require("focus-trap");
+const AnimationFrame = require("./animation-frame");
 const { isWindowControlTarget } = require("./window-control-target");
 
 const INTERACTIVE =
@@ -22,13 +23,15 @@ module.exports = class ModalPanelFocusPolicy {
     this.panel = panel;
     this.element = panel.getElement();
     this.document = this.element.ownerDocument;
+    this.window = this.document.defaultView;
     this.contextViews =
       contextViews ?? globalThis.lumine?.menu?.ensureContextViewManager(this.document);
     this.focusQuery = focusQuery;
     this.canDismiss = canDismiss;
     this.isPending = isPending;
     this.dismiss = dismiss;
-    this.generation = 0;
+    this.departureFrame = new AnimationFrame();
+    this.windowBlur = () => this.departureFrame.cancel();
     this.active = false;
     if (!this.element.hasAttribute("tabindex")) this.element.tabIndex = -1;
     this.focusTrap = trapFocus
@@ -93,7 +96,7 @@ module.exports = class ModalPanelFocusPolicy {
   activate() {
     if (this.active) return;
     this.active = true;
-    this.generation++;
+    this.window.addEventListener("blur", this.windowBlur);
     this.document.addEventListener("mousedown", this.pointerDown, true);
     this.document.addEventListener("touchstart", this.pointerDown, true);
     this.document.addEventListener("focusout", this.focusOut, true);
@@ -105,7 +108,8 @@ module.exports = class ModalPanelFocusPolicy {
 
   deactivate() {
     this.active = false;
-    this.generation++;
+    this.departureFrame.cancel();
+    this.window.removeEventListener("blur", this.windowBlur);
     this.focusTrap?.deactivate();
     this.document.removeEventListener("mousedown", this.pointerDown, true);
     this.document.removeEventListener("touchstart", this.pointerDown, true);
@@ -115,30 +119,39 @@ module.exports = class ModalPanelFocusPolicy {
   }
 
   dispose() {
+    this.departureFrame.dispose();
     this.deactivate();
     this.portalSubscription?.dispose();
   }
 
-  isCurrent(generation) {
+  isCurrent() {
     return (
       this.active &&
       !this.panel.destroyed &&
       this.panel.isVisible() &&
-      this.generation === generation
+      this.element.ownerDocument === this.document
     );
   }
 
   didLoseFocus(event) {
-    if (!this.owns(event.target) || this.isAllowedOutsideTarget(event.relatedTarget)) return;
+    if (
+      !this.active ||
+      !this.owns(event.target) ||
+      this.isAllowedOutsideTarget(event.relatedTarget)
+    )
+      return;
     if (this.owns(event.relatedTarget)) {
       if (this.focusQuery && !this.isInteractiveTarget(event.relatedTarget)) this.focusQuery();
       return;
     }
-    if (this.isPending()) return;
-    const generation = this.generation;
-    this.document.defaultView.requestAnimationFrame(() => {
-      if (!this.document.hasFocus() || !this.isCurrent(generation) || this.isPending()) return;
-      if (!this.owns(this.document.activeElement) && this.canDismiss()) this.dismiss("focus-lost");
+    // A press outside normally also moves focus. Let that explicit gesture
+    // own the dismissal and evaluate its policy only once.
+    if (this.isPending() || this.departureFrame.pending || !this.document.hasFocus()) return;
+    this.departureFrame.schedule(this.window, () => {
+      if (!this.document.hasFocus() || !this.isCurrent() || this.isPending()) return;
+      const target = this.document.activeElement;
+      if (!this.owns(target) && !this.isAllowedOutsideTarget(target) && this.canDismiss())
+        this.dismiss("focus-lost");
     });
   }
 
@@ -152,9 +165,8 @@ module.exports = class ModalPanelFocusPolicy {
   didPointerDown(event) {
     if (!this.active || !this.panel.isVisible() || !this.isPointerOutsidePanelSurface(event))
       return;
-    const generation = this.generation;
-    this.document.defaultView.requestAnimationFrame(() => {
-      if (this.isCurrent(generation) && this.canDismiss()) this.dismiss("click-outside");
+    this.departureFrame.schedule(this.window, () => {
+      if (this.isCurrent() && this.canDismiss()) this.dismiss("click-outside");
     });
   }
 

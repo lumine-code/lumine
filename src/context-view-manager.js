@@ -1,4 +1,6 @@
 const { Emitter } = require("@lumine-code/event-kit");
+const AnimationFrame = require("./animation-frame");
+const completeCleanup = require("./complete-cleanup");
 
 function disposeValue(value) {
   if (!value) return;
@@ -51,8 +53,8 @@ class ContextViewHandle {
     this.manager = manager;
     this.options = options;
     this.closed = false;
+    this.layoutFrame = new AnimationFrame();
     this.emitter = new Emitter();
-    this.previousFocus = options.restoreFocusTarget ?? manager.document.activeElement;
     this.element = manager.document.createElement("lumine-context-view");
     this.element.classList.add("context-view");
     if (options.className) {
@@ -61,9 +63,6 @@ class ContextViewHandle {
     this.surface = manager.document.createElement("div");
     this.surface.classList.add("context-view-surface");
     this.element.appendChild(this.surface);
-    manager.document.body.appendChild(this.element);
-
-    this.renderDisposable = options.render?.(this.surface, this) ?? null;
     this.boundOutsideMouseDown = (event) => {
       if (
         !eventOccurredWithin(event, this.element) &&
@@ -74,7 +73,22 @@ class ContextViewHandle {
     };
     this.boundWindowBlur = () => this.close({ cancelled: true, restoreFocus: false });
     this.boundCaptionMouseDown = () => this.close({ cancelled: true });
-    this.boundLayout = () => this.layout();
+    const layout = () => this.layout();
+    this.boundLayout = () => this.layoutFrame.schedule(manager.window, layout);
+  }
+
+  mount() {
+    const { manager, options } = this;
+    this.previousFocus = options.restoreFocusTarget ?? manager.document.activeElement;
+    manager.document.body.appendChild(this.element);
+    if (this.closed) return;
+    const disposable = options.render(this.surface, this);
+    if (this.closed) {
+      // The renderer closed or replaced its own handle before returning.
+      disposeValue(disposable);
+      return;
+    }
+    this.renderDisposable = disposable;
     manager.window.addEventListener("mousedown", this.boundOutsideMouseDown, true);
     manager.window.addEventListener("blur", this.boundWindowBlur);
     manager.window.addEventListener("lumine:native-caption-mousedown", this.boundCaptionMouseDown);
@@ -82,14 +96,12 @@ class ContextViewHandle {
     manager.window.addEventListener("scroll", this.boundLayout, true);
     const ResizeObserverClass = manager.window.ResizeObserver ?? globalThis.ResizeObserver;
     if (typeof ResizeObserverClass === "function") {
-      this.resizeObserver = new ResizeObserverClass(() => this.layout());
+      this.resizeObserver = new ResizeObserverClass(this.boundLayout);
       this.resizeObserver.observe(this.surface);
       if (options.anchor?.nodeType === 1) this.resizeObserver.observe(options.anchor);
     }
     this.layout();
-    manager.window.requestAnimationFrame?.(() => {
-      if (!this.closed) this.layout();
-    });
+    this.boundLayout();
   }
 
   onDidClose(callback) {
@@ -101,6 +113,7 @@ class ContextViewHandle {
     const anchor = rectForAnchor(
       typeof this.options.anchor === "function" ? this.options.anchor() : this.options.anchor,
     );
+    if (this.closed) return;
     const viewportWidth = this.manager.window.innerWidth;
     const viewportHeight = this.manager.window.innerHeight;
     const edgePadding = this.options.edgePadding ?? 8;
@@ -155,27 +168,48 @@ class ContextViewHandle {
   close({ cancelled = false, restoreFocus = true } = {}) {
     if (this.closed) return false;
     this.closed = true;
-    if (this.manager.activeHandle === this) {
-      this.manager.activeHandle = null;
-      this.manager.didChangeActive();
-    }
-    this.resizeObserver?.disconnect();
-    this.manager.window.removeEventListener("mousedown", this.boundOutsideMouseDown, true);
-    this.manager.window.removeEventListener("blur", this.boundWindowBlur);
-    this.manager.window.removeEventListener(
-      "lumine:native-caption-mousedown",
-      this.boundCaptionMouseDown,
+    const { manager } = this;
+    const { document, window } = manager;
+    const published = manager.activeHandle === this;
+    if (published) manager.activeHandle = null;
+    if (manager.openingHandle === this) manager.openingHandle = null;
+    const focusWasInside = this.element.contains(document.activeElement);
+    const closeEvent = { cancelled, restoreFocus };
+    completeCleanup(
+      [
+        () => this.layoutFrame.dispose(),
+        () => this.resizeObserver?.disconnect(),
+        () => {
+          window.removeEventListener("mousedown", this.boundOutsideMouseDown, true);
+          window.removeEventListener("blur", this.boundWindowBlur);
+          window.removeEventListener("lumine:native-caption-mousedown", this.boundCaptionMouseDown);
+          window.removeEventListener("resize", this.boundLayout);
+          window.removeEventListener("scroll", this.boundLayout, true);
+        },
+        () => {
+          if (published) manager.didChangeActive();
+        },
+        () => disposeValue(this.renderDisposable),
+        () => this.element.remove(),
+        () => {
+          if (restoreFocus && focusWasInside) this.restoreFocus(document);
+        },
+        () => this.options.onHide?.(closeEvent),
+        () => this.emitter.emit("did-close", closeEvent),
+        () => this.emitter.dispose(),
+      ],
+      "Failed to close the context view",
     );
-    this.manager.window.removeEventListener("resize", this.boundLayout);
-    this.manager.window.removeEventListener("scroll", this.boundLayout, true);
-    const activeElement = this.manager.document.activeElement;
-    const focusWasInside = activeElement && this.element.contains(activeElement);
-    disposeValue(this.renderDisposable);
-    this.element.remove();
+    return true;
+  }
+
+  restoreFocus(document) {
     if (
-      restoreFocus &&
-      focusWasInside &&
+      this.manager.document === document &&
+      !this.manager.activeHandle &&
+      document.activeElement === document.body &&
       this.previousFocus?.isConnected &&
+      this.previousFocus.ownerDocument === document &&
       typeof this.previousFocus.focus === "function"
     ) {
       try {
@@ -184,11 +218,6 @@ class ContextViewHandle {
         this.previousFocus.focus();
       }
     }
-    const closeEvent = { cancelled, restoreFocus };
-    this.options.onHide?.(closeEvent);
-    this.emitter.emit("did-close", closeEvent);
-    this.emitter.dispose();
-    return true;
   }
 
   destroy() {
@@ -200,7 +229,9 @@ module.exports = class ContextViewManager {
   constructor({ document, window } = {}) {
     this.document = document ?? globalThis.document;
     this.window = window ?? this.document?.defaultView ?? globalThis.window;
+    this.openingHandle = null;
     this.activeHandle = null;
+    this.destroyed = false;
     this.emitter = new Emitter();
     this.contextGesture = null;
     this.captureContextGesture = (event) => {
@@ -234,22 +265,37 @@ module.exports = class ContextViewManager {
   }
 
   show(options) {
+    if (this.destroyed) throw new Error("ContextViewManager has been destroyed");
     if (!options || typeof options !== "object") {
       throw new TypeError("ContextViewManager::show requires an options object");
     }
     if (typeof options.render !== "function") {
       throw new TypeError("ContextViewManager::show requires a render callback");
     }
-    const parent = this.activeHandle;
+    const parent = this.openingHandle ?? this.activeHandle;
     if (options.ownerElement?.nodeType === 1 && parent?.element.contains(options.ownerElement)) {
       options = { ...options, ownerElement: parent.options.ownerElement };
     }
-    this.hide({ cancelled: true });
+    // Reserve ownership before calling the previous renderer or the new one.
+    // A nested show or hide retires this handle while its caller unwinds.
     const handle = new ContextViewHandle(this, options);
-    this.activeHandle = handle;
-    this.didChangeActive();
-    if (!handle.closed) options.focus?.(handle.surface, handle);
-    return handle;
+    this.openingHandle = handle;
+    try {
+      parent?.close({ cancelled: true });
+      if (!handle.closed) handle.mount();
+      if (handle.closed) return handle;
+      this.openingHandle = null;
+      this.activeHandle = handle;
+      this.didChangeActive();
+      if (!handle.closed) options.focus?.(handle.surface, handle);
+      return handle;
+    } catch (error) {
+      completeCleanup(
+        [() => handle.close({ cancelled: true })],
+        "Failed to open and clean up the context view",
+        [error],
+      );
+    }
   }
 
   /** @private Observe portal ownership before a popup takes focus. */
@@ -290,19 +336,23 @@ module.exports = class ContextViewManager {
   }
 
   hide(options) {
-    return this.activeHandle?.close(options) ?? false;
+    return (this.openingHandle ?? this.activeHandle)?.close(options) ?? false;
   }
 
   destroy() {
-    if (!this.document) return;
-    this.hide({ cancelled: true });
-    this.document.removeEventListener("pointerdown", this.captureContextGesture, true);
-    this.document.removeEventListener("mousedown", this.captureContextGesture, true);
-    this.document.removeEventListener("keydown", this.clearContextGesture, true);
-    this.contextGesture = null;
-    this.emitter.dispose();
-    this.document = null;
-    this.window = null;
+    if (this.destroyed) return;
+    this.destroyed = true;
+    try {
+      this.hide({ cancelled: true, restoreFocus: false });
+    } finally {
+      this.document.removeEventListener("pointerdown", this.captureContextGesture, true);
+      this.document.removeEventListener("mousedown", this.captureContextGesture, true);
+      this.document.removeEventListener("keydown", this.clearContextGesture, true);
+      this.contextGesture = null;
+      this.emitter.dispose();
+      this.document = null;
+      this.window = null;
+    }
   }
 };
 

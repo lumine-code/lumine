@@ -33,6 +33,44 @@ describe("application menu command targets", () => {
     return menuBar;
   }
 
+  it("uses the new editor when the keyboard menu reopens before its focusout frame", async () => {
+    const first = document.createElement("button");
+    const second = document.createElement("button");
+    container.append(first, second);
+    const command = "menu-command-target:reopen";
+    const handler = jasmine.createSpy("second editor");
+    subscriptions.add(lumine.commands.add(second, command, handler));
+    createMenu({ label: "Run", command });
+    first.focus();
+    menuBar.focus();
+    second.focus();
+    menuBar.openButton(menuBar.buttons[0], { selectFirst: true });
+
+    const item = menuBar.popup.rootList.items[0];
+    expect(item.commandTarget).toBe(second);
+    expect(item.enabled).toBeTrue();
+    item.activate();
+    await Promise.resolve();
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("retires the keyboard menu without restoring focus on window blur", () => {
+    const editor = document.createElement("button");
+    container.append(editor);
+    createMenu({ label: "Action" });
+    editor.focus();
+    menuBar.focus();
+    const restore = spyOn(editor, "focus");
+
+    menuBar.onWindowBlur();
+
+    expect(menuBar.temporarilyVisible).toBeFalse();
+    expect(menuBar.previousFocus).toBeNull();
+    expect(menuBar.element.classList.contains("focused")).toBeFalse();
+    expect(restore).not.toHaveBeenCalled();
+  });
+
   it("keeps workspace commands available when the body had focus", async () => {
     let workspace = document.querySelector("lumine-workspace");
     if (!workspace) {

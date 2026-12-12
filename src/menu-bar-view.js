@@ -1,4 +1,5 @@
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
+const AnimationFrame = require("./animation-frame");
 const { parseMnemonic, renderMnemonic } = require("./menu-view");
 
 module.exports = class MenuBarView {
@@ -18,6 +19,7 @@ module.exports = class MenuBarView {
     this.popup = null;
     this.activeButton = null;
     this.previousFocus = null;
+    this.focusOutFrame = new AnimationFrame();
     this.temporarilyVisible = false;
     this.altKeyDown = false;
     this.altPressedAlone = false;
@@ -218,7 +220,7 @@ module.exports = class MenuBarView {
     return true;
   }
 
-  blur() {
+  blur({ restoreFocus = true } = {}) {
     const focusWasOwned =
       this.element.contains(this.document.activeElement) ||
       Boolean(this.popup?.element.contains(this.document.activeElement));
@@ -234,11 +236,17 @@ module.exports = class MenuBarView {
     this.element.classList.remove("focused", "alt-down");
     this.setTemporarilyVisible(false);
     this.applyPendingUpdate();
-    this.endSession({ restoreFocus: focusWasOwned });
+    this.endSession({ restoreFocus: restoreFocus && focusWasOwned });
   }
 
   beginSession() {
-    if (this.previousFocus?.isConnected) return;
+    // A user can leave for another editor and reopen the menu before the
+    // deferred focusout check. That editor owns the new command target.
+    const departed = this.focusOutFrame.pending;
+    this.focusOutFrame.cancel();
+    if (!this.previousFocus?.isConnected || this.previousFocus.ownerDocument !== this.document)
+      this.previousFocus = null;
+    if (this.previousFocus && !departed) return;
     const activeElement = this.document.activeElement;
     if (
       activeElement &&
@@ -250,9 +258,15 @@ module.exports = class MenuBarView {
   }
 
   endSession({ restoreFocus = true } = {}) {
+    this.focusOutFrame.cancel();
     const previousFocus = this.previousFocus;
     this.previousFocus = null;
-    if (!restoreFocus || !previousFocus?.isConnected || typeof previousFocus.focus !== "function") {
+    if (
+      !restoreFocus ||
+      !previousFocus?.isConnected ||
+      previousFocus.ownerDocument !== this.document ||
+      typeof previousFocus.focus !== "function"
+    ) {
       return;
     }
     try {
@@ -364,15 +378,19 @@ module.exports = class MenuBarView {
   }
 
   onFocusOut(event) {
-    if (this.popup || this.element.contains(event.relatedTarget)) return;
-    this.window.requestAnimationFrame(() => {
-      if (!this.destroyed && !this.popup && !this.element.contains(this.document.activeElement))
-        this.blur();
+    if (!this.temporarilyVisible || this.popup || this.element.contains(event.relatedTarget))
+      return;
+    this.focusOutFrame.schedule(this.window, () => {
+      if (!this.popup && !this.element.contains(this.document.activeElement)) this.blur();
     });
   }
 
   onWindowBlur() {
     this.altKeyDown = false;
+    if (this.temporarilyVisible || this.previousFocus || this.popup) {
+      this.blur({ restoreFocus: false });
+      return;
+    }
     this.altPressedAlone = false;
     this.element.classList.remove("alt-down");
   }
@@ -434,6 +452,7 @@ module.exports = class MenuBarView {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.focusOutFrame.dispose();
     this.blur();
     this.subscriptions.dispose();
     this.document.body.removeEventListener("keydown", this.boundKeyDown, true);

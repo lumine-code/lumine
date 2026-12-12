@@ -19,6 +19,175 @@ describe("Context view ownership", () => {
     other.remove();
   });
 
+  it("retires a popup closed during its own render before observing or focusing it", () => {
+    const dispose = jasmine.createSpy("dispose");
+    const focus = jasmine.createSpy("focus");
+    const handle = manager.show({
+      render(_surface, handle) {
+        handle.close();
+        return dispose;
+      },
+      focus,
+    });
+    expect(handle.closed).toBeTrue();
+    expect(manager.activeHandle).toBeNull();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("removes the mounted surface when rendering throws and accepts a later popup", () => {
+    const failure = new Error("Renderer failed");
+    const changes = jasmine.createSpy("active changes");
+    manager.onDidChangeActive(changes);
+    let failed;
+    expect(() =>
+      manager.show({
+        render(_surface, handle) {
+          failed = handle;
+          expect(handle.element.isConnected).toBeTrue();
+          throw failure;
+        },
+      }),
+    ).toThrow(failure);
+    expect(failed.closed).toBeTrue();
+    expect(failed.element.isConnected).toBeFalse();
+    expect(manager.activeHandle).toBeNull();
+    expect(changes).not.toHaveBeenCalled();
+    const next = manager.show({ render() {} });
+    expect(manager.activeHandle).toBe(next);
+  });
+
+  it("publishes only the child popup opened from its parent's render", () => {
+    const changes = jasmine.createSpy("active changes");
+    const dispose = jasmine.createSpy("dispose parent");
+    const focus = jasmine.createSpy("focus parent");
+    manager.onDidChangeActive(changes);
+    let child;
+    const parent = manager.show({
+      ownerElement: trigger,
+      render(surface) {
+        const button = document.createElement("button");
+        surface.append(button);
+        child = manager.show({ ownerElement: button, render() {} });
+        return dispose;
+      },
+      focus,
+    });
+    expect(parent.closed).toBeTrue();
+    expect(parent.element.isConnected).toBeFalse();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(focus).not.toHaveBeenCalled();
+    expect(changes).toHaveBeenCalledOnceWith(child);
+    expect(manager.activeHandle).toBe(child);
+    expect(manager.getOwnedSurfaces(owner)).toEqual([child.element]);
+  });
+
+  for (const phase of ["dispose", "onHide"]) {
+    it(`keeps the newest popup when the previous ${phase} opens another one`, () => {
+      let replacement;
+      const reopen = () => {
+        replacement = manager.show({ render() {} });
+      };
+      const previous = manager.show({
+        render: () => (phase === "dispose" ? reopen : undefined),
+        onHide: phase === "onHide" ? reopen : undefined,
+      });
+      const render = jasmine.createSpy("superseded render");
+      const superseded = manager.show({ render });
+
+      expect(render).not.toHaveBeenCalled();
+      expect(previous.element.isConnected).toBeFalse();
+      expect(superseded.closed).toBeTrue();
+      expect(superseded.element.isConnected).toBeFalse();
+      expect(manager.activeHandle).toBe(replacement);
+      expect(replacement.element.isConnected).toBeTrue();
+    });
+  }
+
+  it("finishes cleanup after a failing disposer and leaves a new popup focused", () => {
+    trigger.focus();
+    const failure = new Error("Disposer failed");
+    const closed = jasmine.createSpy("closed");
+    let replacement;
+    const previous = manager.show({
+      render(surface) {
+        surface.tabIndex = -1;
+        return () => {
+          replacement = manager.show({
+            render(next) {
+              next.tabIndex = -1;
+            },
+            focus: (next) => next.focus(),
+          });
+          throw failure;
+        };
+      },
+      focus: (surface) => surface.focus(),
+    });
+    previous.onDidClose(closed);
+    expect(() => manager.hide()).toThrow(failure);
+    expect(previous.element.isConnected).toBeFalse();
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(manager.activeHandle).toBe(replacement);
+    expect(document.activeElement).toBe(replacement.surface);
+  });
+
+  it("keeps the focus chosen by the renderer while the popup closes", () => {
+    trigger.focus();
+    const handle = manager.show({
+      render(surface) {
+        surface.tabIndex = -1;
+        return () => other.focus();
+      },
+      focus: (surface) => surface.focus(),
+    });
+    expect(document.activeElement).toBe(handle.surface);
+    handle.close();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("does not restore focus to a trigger adopted by another document", () => {
+    trigger.focus();
+    const handle = manager.show({
+      render(surface) {
+        surface.tabIndex = -1;
+      },
+      focus: (surface) => surface.focus(),
+    });
+    const adopted = document.implementation.createHTMLDocument();
+    adopted.body.append(trigger);
+    expect(trigger.isConnected).toBeTrue();
+    const restore = spyOn(trigger, "focus");
+    handle.close();
+    expect(restore).not.toHaveBeenCalled();
+  });
+
+  it("coalesces layout events in the owner window and discards a closed popup's frame", () => {
+    manager.destroy();
+    const ownerWindow = Object.assign(new window.EventTarget(), {
+      innerWidth: 800,
+      innerHeight: 600,
+      requestAnimationFrame: jasmine.createSpy("request").and.returnValue(7),
+      cancelAnimationFrame: jasmine.createSpy("cancel"),
+    });
+    manager = new ContextViewManager({ document, window: ownerWindow });
+    const onLayout = jasmine.createSpy("layout");
+    const handle = manager.show({ render() {}, onLayout });
+    ownerWindow.dispatchEvent(new Event("resize"));
+    ownerWindow.dispatchEvent(new Event("scroll"));
+    expect(onLayout).toHaveBeenCalledTimes(1);
+    expect(ownerWindow.requestAnimationFrame).toHaveBeenCalledTimes(1);
+    ownerWindow.requestAnimationFrame.calls.first().args[0](10);
+    expect(onLayout).toHaveBeenCalledTimes(2);
+
+    ownerWindow.dispatchEvent(new Event("scroll"));
+    const late = ownerWindow.requestAnimationFrame.calls.mostRecent().args[0];
+    handle.close();
+    expect(ownerWindow.cancelAnimationFrame).toHaveBeenCalledOnceWith(7);
+    late(20);
+    expect(onLayout).toHaveBeenCalledTimes(2);
+  });
+
   it("publishes explicit ownership before focusing and retires only its own portal", () => {
     const changes = jasmine.createSpy("active changes");
     manager.onDidChangeActive(changes);

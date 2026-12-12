@@ -117,6 +117,34 @@ describe("Modal panel departure policy", () => {
     expect(panel.isVisible()).toBe(false);
   });
 
+  it("checks a click and its focus departure just once while dismissal is blocked", async () => {
+    const dismissOnBlur = jasmine.createSpy("dismissal policy").and.returnValue(false);
+    const { panel, input } = raw({ autoFocus: false, dismissOnBlur });
+    input.focus();
+    press(outside);
+    outside.focus();
+    await frames();
+
+    expect(dismissOnBlur).toHaveBeenCalledTimes(1);
+    expect(panel.isVisible()).toBeTrue();
+  });
+
+  it("retires pending dismissal when the window blurs and immediately regains focus", async () => {
+    const { panel, input } = raw({ autoFocus: false });
+    input.focus();
+    outside.focus();
+    document.hasFocus.and.returnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    document.hasFocus.and.returnValue(true);
+    await frames();
+    expect(panel.isVisible()).toBeTrue();
+
+    input.focus();
+    outside.focus();
+    await frames();
+    expect(panel.isVisible()).toBeFalse();
+  });
+
   it("does not let stale click-away callbacks hide a resumed modal-flow parent", async () => {
     const first = raw();
     press(outside);
