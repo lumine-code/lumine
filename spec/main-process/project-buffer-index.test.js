@@ -3,6 +3,9 @@ const assert = require("node:assert/strict");
 const { Disposable } = require("@lumine-code/event-kit");
 const Project = require("../../src/project");
 const TextBuffer = require("../../src/text-buffer");
+const WorkspaceSearch = require("../../src/workspace-search");
+const Task = require("../../src/task");
+const { EventEmitter } = require("node:events");
 
 function createProject(t) {
   const project = new Project({
@@ -106,6 +109,39 @@ test("batch lookup includes every exact path owner once and returns independent 
   matches.get("target").pop();
   first.destroy();
   assert.deepEqual(project.findBuffersForPaths(["target"]).get("target"), [second]);
+  assert.equal(read.mock.callCount(), 0);
+});
+
+test("a replacement reads only its targets, from preparation through worker delivery", async (t) => {
+  const project = createProject(t);
+  const search = new WorkspaceSearch({ project });
+  t.after(() => search.dispose());
+  const target = new TextBuffer();
+  target.setFile(fileAt("target"));
+  project.addBuffer(target);
+  const apply = t.mock.method(target, "applyFileChanges", () => {});
+  const other = new TextBuffer();
+  other.setFile(fileAt("unrelated"));
+  project.addBuffer(other);
+  const read = t.mock.method(other, "getPath");
+  const enumerate = t.mock.method(project, "getBuffers");
+  const work = new EventEmitter();
+  work.childProcess = {};
+  t.mock.method(Task, "once", (_handler, jobs, _text, paths, done) => {
+    assert.deepEqual(paths, ["target"]);
+    assert.equal(jobs.length, 2);
+    queueMicrotask(() => {
+      for (const { filePath } of jobs)
+        work.emit("replace:path-replaced", { filePath, replacements: 1, fileChanges: {} });
+      done();
+    });
+    return work;
+  });
+  const notify = t.mock.fn();
+  await search.replace(/old/g, "new", ["target", "closed", "target"], notify);
+  assert.equal(notify.mock.callCount(), 2);
+  assert.equal(apply.mock.callCount(), 1);
+  assert.equal(enumerate.mock.callCount(), 0);
   assert.equal(read.mock.callCount(), 0);
 });
 

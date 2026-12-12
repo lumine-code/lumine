@@ -5293,7 +5293,7 @@ describe("Workspace", () => {
         expect(editor.getFileState()).toBe("modified");
       });
 
-      it("merges disk edits into each target buffer without reading unrelated documents", async () => {
+      it("merges disk edits into each target buffer without suspending unrelated documents", async () => {
         const { filePath, editor } = await openFile("shared-target.txt", "items\n");
         const other = await openFile("unrelated.txt", "items\n");
         const hidden = (await TextBuffer.load(filePath)).retain();
@@ -5302,13 +5302,19 @@ describe("Workspace", () => {
           await hidden.getFileWatchStartPromise();
           hidden.append("hidden edit\n");
           editor.getBuffer().append("visible edit\n");
-          const unrelated = spyOn(other.editor.getBuffer(), "getPath").and.callThrough();
+          // Other editor observers may read paths while the worker runs.
+          // Check the replacement's own lookup and file-operation boundary.
+          const lookup = spyOn(lumine.project, "findBuffersForPaths").and.callThrough();
+          const unrelated = spyOn(other.editor.getBuffer(), "beginFileOperation").and.callThrough();
+          const apply = spyOn(other.editor.getBuffer(), "applyFileChanges").and.callThrough();
           const result = [];
           await workspace.replace(/items/g, "new", [filePath, filePath], (change) =>
             result.push(change),
           );
           expect(result).toEqual([{ filePath, replacements: 1 }]);
+          expect(lookup).toHaveBeenCalledOnceWith([filePath]);
           expect(unrelated).not.toHaveBeenCalled();
+          expect(apply).not.toHaveBeenCalled();
           expect(editor.getText()).toBe("new\nvisible edit\n");
           expect(hidden.getText()).toBe("new\nhidden edit\n");
           expect(other.editor.getText()).toBe("items\n");
