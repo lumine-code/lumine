@@ -110,4 +110,39 @@ describe("TextEditor selection state", () => {
     expect(editor.captureSelectionState()()).toBeFalse();
     expect(editor.hasSelectedBufferRanges([first, last])).toBeFalse();
   });
+
+  it("uses merge boundaries for adjacent selections and empty cursors", () => {
+    editor.setText("abc".repeat(512));
+    for (const count of [2, 512]) {
+      editor.setSelectedBufferRanges(
+        Array.from({ length: count }, (_, i) => new Range([0, i * 3], [0, i * 3 + 2])),
+      );
+      const gap = new Range([0, 2], [0, 3]);
+      expect(editor.selectionIntersectsBufferRange(gap)).toBeTrue();
+      expect(editor.selectionIntersectsBufferRange(gap, { forMerge: true })).toBeFalse();
+      expect(
+        editor.selectionIntersectsBufferRange(
+          [
+            [0, 2],
+            [0, 2],
+          ],
+          { forMerge: true },
+        ),
+      ).toBeTrue();
+      expect(
+        editor.selectionIntersectsBufferRange(
+          [
+            [0, 1],
+            [0, 3],
+          ],
+          { forMerge: true },
+        ),
+      ).toBeTrue();
+      editor.getSelections()[1].setBufferRange([
+        [0, 3],
+        [0, 3],
+      ]);
+      expect(editor.selectionIntersectsBufferRange(gap, { forMerge: true })).toBeTrue();
+    }
+  });
 });

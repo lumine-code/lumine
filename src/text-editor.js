@@ -6073,14 +6073,28 @@ module.exports = class TextEditor {
    * @public
    * @status extended
    *
-   * Determine if a given range in buffer coordinates intersects a
-   * selection.
+   * Determine whether a buffer range intersects a selection.
    *
    * @param {Range|Array|Object} bufferRange - A {@link Range} or range-compatible `Array`.
+   * @param {Object} [options] - Intersection options.
+   * @param {Boolean} [options.forMerge=false] - Adjacent nonempty ranges stay separate when merging.
    * @returns {Boolean}
    */
-  selectionIntersectsBufferRange(bufferRange) {
-    return this.getSelections().some((selection) => selection.intersectsBufferRange(bufferRange));
+  selectionIntersectsBufferRange(bufferRange, { forMerge = false } = {}) {
+    this.createLastSelectionIfNeeded();
+    const range = Range.fromObject(bufferRange);
+    const excludeEnds = forMerge && !range.isEmpty();
+    const intersects = (selection) =>
+      selection.getBufferRange().intersectsWith(range, excludeEnds && !selection.isEmpty());
+    // Narrow the candidates through the marker index for large selections.
+    // During atomic publication the marker and selection lists may differ.
+    if (this.selections.length < 16 || this.buffer.atomicEditContext)
+      return this.selections.some(intersects);
+    for (const marker of this.selectionsMarkerLayer.findMarkers({ intersectsBufferRange: range })) {
+      const selection = this.cursorsByMarkerId.get(marker.id)?.selection;
+      if (selection && intersects(selection)) return true;
+    }
+    return false;
   }
 
   /**
