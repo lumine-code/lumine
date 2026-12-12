@@ -301,6 +301,7 @@ module.exports = class TextEditor {
     this.cursors = [];
     this.cursorsByMarkerId = new Map();
     this.selections = [];
+    this.selectionListGeneration = 0;
     this.batchedSelectionRemovals = null;
     this.hasTerminatedPendingState = false;
 
@@ -3914,24 +3915,32 @@ module.exports = class TextEditor {
 
   // Deferred mutations belong to the text and selection that initiated them.
   // Explicit row operations pass null because their target is not the cursor.
-  captureTextMutationGuard(options, selections = this.getSelections()) {
+  captureTextMutationGuard(options, selections = this.selections) {
     const buffer = this.buffer;
     const revision = buffer.getTextRevision();
     const bypassReadOnly = options?.bypassReadOnly;
-    const count = this.getCursorCount();
-    const targets = selections?.map((selection) => [selection, selection.getBufferRange()]);
+    let currentSelections;
+    if (selections) {
+      if (selections !== this.selections && selections.some((selection) => selection.destroyed))
+        return () => false;
+      const count = this.getCursorCount();
+      const targets = selections.map((selection) => [selection, selection.getBufferRange()]);
+      currentSelections = this.cacheSelectionCheck(
+        () =>
+          this.selections.length === count &&
+          targets.every(
+            ([selection, range]) =>
+              !selection.destroyed && selection.marker.matchesBufferRange(range),
+          ),
+      );
+    }
     return () =>
       !this.isDestroyed() &&
       !buffer.isDestroyed() &&
       this.buffer === buffer &&
       (bypassReadOnly || !this.isReadOnly()) &&
       buffer.getTextRevision() === revision &&
-      (!targets ||
-        (this.getCursorCount() === count &&
-          targets.every(
-            ([selection, range]) =>
-              !selection.destroyed && selection.getBufferRange().isEqual(range),
-          )));
+      (!currentSelections || currentSelections());
   }
 
   /**
@@ -4708,7 +4717,8 @@ module.exports = class TextEditor {
    * @returns {Array<Point>} The cursor positions in creation order.
    */
   getCursorBufferPositions() {
-    return this.getCursors().map((cursor) => cursor.getBufferPosition());
+    this.createLastSelectionIfNeeded();
+    return this.cursors.map((cursor) => cursor.getBufferPosition());
   }
 
   /**
@@ -5236,6 +5246,100 @@ module.exports = class TextEditor {
   getSelectedBufferRanges() {
     this.createLastSelectionIfNeeded();
     return this.selections.map((selection) => selection.getBufferRange());
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * @returns {Boolean} Whether at least one selection contains text.
+   */
+  hasNonEmptySelection() {
+    return this.selections.some((selection) => !selection.isEmpty());
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Compare ranges in selection creation order, ignoring direction.
+   * @param {Array<Range>} ranges - Ranges from {@link #getSelectedBufferRanges}.
+   * @returns {Boolean} Whether every range and the selection count match.
+   */
+  hasSelectedBufferRanges(ranges) {
+    if (this.isDestroyed() || this.selections.length !== ranges.length) return false;
+    for (let i = 0; i < ranges.length; i++) {
+      if (!this.selections[i].marker.matchesBufferRange(ranges[i])) return false;
+    }
+    return true;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Capture the ordered selections for a deferred action. A move away and
+   * back to the same selections matches again. Document changes must be
+   * checked separately.
+   * @param {Object} [options] - Selection comparison options.
+   * @param {Boolean} [options.includeDirection=true] - Compare selection directions too.
+   * @returns {Function} A check that returns false after editor destruction.
+   */
+  captureSelectionState({ includeDirection = true } = {}) {
+    if (this.isDestroyed()) return () => false;
+    const ranges = this.getSelectedBufferRanges();
+    const directions =
+      includeDirection && this.selections.map((selection) => selection.isReversed());
+    return this.cacheSelectionCheck(
+      () =>
+        this.hasSelectedBufferRanges(ranges) &&
+        (!directions ||
+          this.selections.every((selection, i) => selection.isReversed() === directions[i])),
+    );
+  }
+
+  // The caller has just captured the current selections. Keep the last
+  // comparison only until one of its inputs changes.
+  cacheSelectionCheck(compare) {
+    const layer = this.selectionsMarkerLayer;
+    const bufferLayer = layer.bufferMarkerLayer;
+    // List edits, individual marker moves and document splices have independent
+    // lifetimes. Compare actual values again only when one of them changes.
+    let list = this.selectionListGeneration;
+    let moves = bufferLayer.markerPositionGeneration;
+    let splices = layer.bufferMarkerPositionsDirty ? -1 : layer.bufferMarkerPositionGeneration;
+    let matches = true;
+    return () => {
+      if (this.isDestroyed()) return false;
+      if (
+        list !== this.selectionListGeneration ||
+        moves !== bufferLayer.markerPositionGeneration ||
+        splices !== layer.bufferMarkerPositionGeneration ||
+        layer.bufferMarkerPositionsDirty
+      ) {
+        list = this.selectionListGeneration;
+        moves = bufferLayer.markerPositionGeneration;
+        splices = layer.bufferMarkerPositionsDirty ? -1 : layer.bufferMarkerPositionGeneration;
+        matches = compare();
+      }
+      return matches;
+    };
+  }
+
+  // Prepared edits also own the actual selection objects they will mutate.
+  matchesSelectionState(records) {
+    if (this.isDestroyed() || this.selections.length !== records.length) return false;
+    for (let i = 0; i < records.length; i++) {
+      const { selection, range, reversed } = records[i];
+      if (
+        selection !== this.selections[i] ||
+        selection.destroyed ||
+        selection.isReversed() !== reversed ||
+        !selection.marker.matchesBufferRange(range)
+      )
+        return false;
+    }
+    return true;
   }
 
   /**
@@ -6027,6 +6131,7 @@ module.exports = class TextEditor {
     // caller's when it passed the live list itself.
     compactInPlace(this.cursors, doomedCursors);
     compactInPlace(this.selections, doomedSelections);
+    this.selectionListGeneration++;
 
     this.batchedSelectionRemovals = doomedSelections;
     try {
@@ -6139,6 +6244,7 @@ module.exports = class TextEditor {
     if (!this.selectionOrderNeedsRestore) return;
     this.selections.sort((a, b) => a.marker.id - b.marker.id);
     this.cursors.sort((a, b) => a.marker.id - b.marker.id);
+    this.selectionListGeneration++;
     this.selectionOrderNeedsRestore = false;
   }
 
@@ -6195,6 +6301,7 @@ module.exports = class TextEditor {
     if (this.selections.length && this.selections.at(-1).marker.id > marker.id)
       this.selectionOrderNeedsRestore = true;
     this.selections.push(selection);
+    this.selectionListGeneration++;
     const selectionBufferRange = selection.getBufferRange();
     this.mergeIntersectingSelections({ preserveFolds: options.preserveFolds });
 
@@ -6219,6 +6326,7 @@ module.exports = class TextEditor {
     if (!this.batchedSelectionRemovals || !this.batchedSelectionRemovals.delete(selection)) {
       _.remove(this.cursors, selection.cursor);
       _.remove(this.selections, selection);
+      this.selectionListGeneration++;
       this.cursorsByMarkerId.delete(selection.cursor.marker.id);
     }
     return require("./complete-cleanup")(

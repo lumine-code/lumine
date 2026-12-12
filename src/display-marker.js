@@ -433,6 +433,24 @@ class DisplayMarker {
     return this.bufferMarker.getRange();
   }
 
+  matchesBufferRange(range) {
+    this.refreshBufferPositionCacheIfNeeded();
+    if (!this.hasCurrentBufferPositionCache()) return this.bufferMarker.getRange().isEqual(range);
+    // Match Range's ordering even when a tailless marker hides its reversal.
+    const reversed = this.oldHeadBufferPosition.compare(this.oldTailBufferPosition) < 0;
+    return (
+      this.oldHeadBufferPosition.isEqual(reversed ? range.start : range.end) &&
+      this.oldTailBufferPosition.isEqual(reversed ? range.end : range.start)
+    );
+  }
+
+  isBufferRangeEmpty() {
+    this.refreshBufferPositionCacheIfNeeded();
+    return this.hasCurrentBufferPositionCache()
+      ? this.oldHeadBufferPosition.isEqual(this.oldTailBufferPosition)
+      : this.bufferMarker.getRange().isEmpty();
+  }
+
   /**
    * @public
    * @status essential

@@ -719,7 +719,11 @@ class Marker {
       updated = true;
     }
 
-    if (positionsChanged) this.positionGeneration++;
+    if (positionsChanged) {
+      this.positionGeneration++;
+      // Include direction-only changes before any observer can read the layer.
+      this.layer.markerPositionGeneration++;
+    }
     if (updated) this.refreshHistoryProps();
     this.emitChangeEvent(range ?? oldRange, textChanged, propertiesChanged, origin);
     if (updated && !suppressMarkerLayerUpdateEvents) {

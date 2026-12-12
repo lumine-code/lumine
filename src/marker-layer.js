@@ -61,6 +61,7 @@ class MarkerLayer {
   ) {
     this.delegate = delegate;
     this.id = id;
+    this.markerPositionGeneration = 0;
     this.maintainHistory = maintainHistory;
     // Mirror of the index's ranges, kept only for history-maintaining layers.
     // Snapshots share unchanged blocks instead of dumping the marker index or

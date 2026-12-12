@@ -236,7 +236,7 @@ module.exports = class Selection {
    * @returns {Boolean} Whether the selection contains no text.
    */
   isEmpty() {
-    return this.getBufferRange().isEmpty();
+    return this.marker.isBufferRangeEmpty();
   }
 
   /**
