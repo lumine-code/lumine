@@ -164,6 +164,19 @@ function isLineLocal(source, flags) {
   return true;
 }
 
+// Window boundaries and match checkpoints are ordered by both keys, with
+// ties. Resume at the last usable entry, including while collection is live.
+function resumeCheckpoint({ checkpoints, start }, pastTarget) {
+  let low = 0;
+  let high = checkpoints.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (pastTarget(checkpoints[middle])) high = middle;
+    else low = middle + 1;
+  }
+  return low === 0 ? { index: 0, offset: start } : checkpoints[low - 1];
+}
+
 class DocumentSearch {
   constructor(snapshot, regex, range, options = {}) {
     this.snapshot = snapshot;
@@ -612,11 +625,7 @@ class DocumentSearch {
 
   async matchAt(index) {
     if (index < 0 || (this.complete && index >= this.count)) return null;
-    let checkpoint = { index: 0, offset: this.start };
-    for (const item of this.checkpoints) {
-      if (item.index > index) break;
-      checkpoint = item;
-    }
+    const checkpoint = resumeCheckpoint(this, (item) => item.index > index);
     let ordinal = checkpoint.index;
     for await (const match of this.matches(checkpoint.offset)) {
       if (ordinal++ === index) return { ...match, index, range: this.range(match) };
@@ -628,11 +637,8 @@ class DocumentSearch {
     offset,
     { backwards = false, inclusive = false, intersecting = false, allowLocal = true } = {},
   ) {
-    let checkpoint = { index: 0, offset: this.start };
-    for (const item of this.checkpoints) {
-      if (item.offset >= offset) break;
-      checkpoint = item;
-    }
+    // A match ending exactly at the viewport start can still intersect it.
+    const checkpoint = resumeCheckpoint(this, (item) => item.offset >= offset);
     const clipped = Math.min(this.end, Math.max(this.start, offset));
     if (
       allowLocal &&

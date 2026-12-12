@@ -116,6 +116,76 @@ test("exact count and sparse navigation do not retain every match or presentatio
   assert.equal((await session.findNear(36000)).index, 9001);
 });
 
+test("checkpoint navigation agrees with a linear scan across tied offsets and indices", async (t) => {
+  const source = new PieceTree("__" + "ab".repeat(1024) + " ".repeat(48) + "ab");
+  const session = new DocumentSearch(
+    source,
+    /ab/g,
+    { start: 2, end: source.length },
+    { windowUnits: 16 },
+  );
+  const matches = Array.from(session.scan()).filter(Boolean);
+  await session.collect({ limit: 0 });
+  // Empty windows repeat the ordinal. The last window starts at a match checkpoint.
+  assert.deepEqual(
+    session.checkpoints.filter(({ index }) => index === 1024).map(({ offset }) => offset),
+    [2050, 2066, 2082, 2098, 2098],
+  );
+  const scan = t.mock.method(session, "scan");
+  for (const index of [0, 1, 1023, 1024]) {
+    scan.mock.resetCalls();
+    const result = await session.matchAt(index);
+    const expected = session.checkpoints.findLast((entry) => entry.index <= index);
+    assert.equal(scan.mock.calls[0].arguments[0], expected?.offset ?? session.start);
+    assert.equal(result.start, matches[index].start);
+  }
+  for (const offset of [1, 2, 2049, 2050, 2066, 2098, 2099, 2100, 2101]) {
+    const checkpoint = session.checkpoints.findLast((entry) => entry.offset < offset);
+    const cases = [
+      [{}, matches.findIndex((match) => match.start > offset)],
+      [{ inclusive: true }, matches.findIndex((match) => match.start >= offset)],
+      [{ backwards: true }, matches.findLastIndex((match) => match.end < offset)],
+      [{ backwards: true, inclusive: true }, matches.findLastIndex((match) => match.end <= offset)],
+      [{ intersecting: true, inclusive: true }, matches.findIndex((match) => match.end >= offset)],
+    ];
+    for (const [options, expected] of cases) {
+      scan.mock.resetCalls();
+      const actual = await session.findNear(offset, options);
+      assert.equal(scan.mock.calls[0].arguments[0], checkpoint?.offset ?? session.start);
+      assert.equal(
+        actual?.index,
+        expected < 0 ? undefined : expected,
+        JSON.stringify({ offset, options }),
+      );
+      assert.equal(actual?.start, matches[expected]?.start);
+      assert.equal(actual?.end, matches[expected]?.end);
+    }
+  }
+});
+
+test("checkpoint lookups read logarithmically many entries, including the backward fallback", async () => {
+  const session = new DocumentSearch(new PieceTree("a".repeat(16384)), /a/g, null, {
+    windowUnits: 4,
+  });
+  await session.collect({ limit: 0 });
+  const budget = Math.ceil(Math.log2(session.checkpoints.length + 1)) + 1;
+  let reads = 0;
+  session.checkpoints = new Proxy(session.checkpoints, {
+    get(entries, key) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return entries[key];
+    },
+  });
+  assert.equal((await session.matchAt(16383)).start, 16383);
+  assert(reads <= budget);
+  reads = 0;
+  assert.equal((await session.findNear(16382)).index, 16383);
+  assert(reads <= budget);
+  reads = 0;
+  assert.equal((await session.findNear(16001, { backwards: true })).index, 15999);
+  assert(reads <= 2 * budget);
+});
+
 test("finite navigation stops at its deciding match in either direction", async () => {
   const session = new DocumentSearch(new PieceTree("a".repeat(4096)), /a/g);
   const scan = session.scan.bind(session);
