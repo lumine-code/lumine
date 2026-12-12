@@ -313,11 +313,11 @@ module.exports = class TextEditor {
 
     this.largeFileOptimizations = params.largeFileOptimizations !== false;
     this.largeDocumentWrapEnabled = params.largeDocumentWrapEnabled === true;
-    this.largeDocumentCostActive = require("./document-cost-policy").shouldUseLargeDocumentView(
+    this.largeDocumentCostActive = documentCostPolicy.shouldUseLargeDocumentView(
       this.buffer,
       params.largeDocumentCostActive === true,
     );
-    this.lastNotifiedSoftWrapped = this.isSoftWrapped();
+    this.lastNotifiedSoftWrapped = this.softWrapEnabled(this.largeDocumentCostActive);
 
     const languageMode = this.buffer.getLanguageMode();
     this.languageModeSubscription = this.subscribeToLanguageMode(languageMode);
@@ -6631,13 +6631,27 @@ module.exports = class TextEditor {
    * @returns {Boolean}
    */
   isSoftWrapped() {
-    if (this.usesBoundedAutoSize() || this.requiresUnwrappedSource()) return false;
-    return this.usesLargeDocumentView() ? this.largeDocumentWrapEnabled : this.softWrapped;
+    // A transaction can already expose new text before its commit callback
+    // advances this view's large-document threshold.
+    return this.softWrapEnabled(
+      documentCostPolicy.shouldUseLargeDocumentView(this.buffer, this.largeDocumentCostActive),
+    );
+  }
+
+  softWrapEnabled(large) {
+    // A row cannot exceed the runtime string limit in a small document.
+    if (!large) return this.softWrapped;
+    if (this.hasAutomaticDimensions() || this.requiresUnwrappedSource()) return false;
+    return this.largeFileOptimizations ? this.largeDocumentWrapEnabled : this.softWrapped;
+  }
+
+  hasAutomaticDimensions() {
+    return this.mini || this.getAutoHeight() || this.getAutoWidth();
   }
 
   usesBoundedAutoSize(size = this.buffer) {
     return (
-      (this.mini || this.getAutoHeight() || this.getAutoWidth()) &&
+      this.hasAutomaticDimensions() &&
       documentCostPolicy.shouldUseLargeDocumentView(size, this.largeDocumentCostActive)
     );
   }
@@ -6645,7 +6659,7 @@ module.exports = class TextEditor {
   usesLargeDocumentView(size = this.buffer) {
     if (this.requiresUnwrappedSource(size)) return true;
     return (
-      (this.largeFileOptimizations || this.usesBoundedAutoSize(size)) &&
+      (this.largeFileOptimizations || this.hasAutomaticDimensions()) &&
       documentCostPolicy.shouldUseLargeDocumentView(size, this.largeDocumentCostActive)
     );
   }
@@ -6673,11 +6687,11 @@ module.exports = class TextEditor {
   }
 
   notifySoftWrapState() {
-    this.largeDocumentCostActive = require("./document-cost-policy").shouldUseLargeDocumentView(
+    this.largeDocumentCostActive = documentCostPolicy.shouldUseLargeDocumentView(
       this.buffer,
       this.largeDocumentCostActive,
     );
-    const current = this.isSoftWrapped();
+    const current = this.softWrapEnabled(this.largeDocumentCostActive);
     if (current === this.lastNotifiedSoftWrapped) return;
     this.lastNotifiedSoftWrapped = current;
     this.emitter.emit("did-change-soft-wrapped", current);
@@ -6823,13 +6837,17 @@ module.exports = class TextEditor {
   }
 
   softWrapColumnForDocumentSize(documentSize) {
-    if (this.usesBoundedAutoSize(documentSize) || this.requiresUnwrappedSource(documentSize))
+    const large = documentCostPolicy.shouldUseLargeDocumentView(
+      documentSize,
+      this.largeDocumentCostActive,
+    );
+    if (large && (this.hasAutomaticDimensions() || this.requiresUnwrappedSource(documentSize)))
       return Infinity;
     // An auto-width editor derives its viewport from its content, so wrapping
     // that content to the current viewport creates a self-reinforcing narrow
     // width. Treat auto-width like a mini editor here: retain the configured
     // soft-wrap preference, but use only the large-line safety limit.
-    const largeDocument = this.usesLargeDocumentView(documentSize);
+    const largeDocument = large && this.largeFileOptimizations;
     const softWrapped = largeDocument ? this.largeDocumentWrapEnabled : this.softWrapped;
     if (softWrapped && !this.mini && !this.getAutoWidth()) {
       let column = Math.max(this.getEditorWidthInChars() ?? Infinity, this.softWrapMinColumn);
