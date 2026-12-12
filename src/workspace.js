@@ -5068,17 +5068,42 @@ module.exports = class Workspace extends Model {
    * @public
    * @status extended
    *
+   * Check whether any continuous layout resize is in progress across the
+   * workspace. A view can use this in its own resize observer to defer
+   * expensive work until {@link #onDidEndLayoutResize}.
+   * @returns {Boolean} True while a layout resize animation or drag is active.
+   * @category Layout
+   */
+  isLayoutResizeActive() {
+    return layoutResize.isLayoutResizeActive();
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Subscribe to the end of the last overlapping layout resize. Read the
+   * final dimensions in the callback because the browser may still have a
+   * pending resize notification.
+   * @param {Function} callback - Called synchronously when the last session ends.
+   * @returns {Disposable} Dispose to unsubscribe.
+   * @category Layout
+   */
+  onDidEndLayoutResize(callback) {
+    return layoutResize.onDidEndLayoutResize(callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Declare that a drag which resizes editors has begun — a pane divider, a
    * dock handle, a panel's own resize grip, a gutter's width handle.
    *
-   * Such a drag moves editor widths once per animation frame for as long as the
-   * button is held, and work derived from those widths is worth deferring until
-   * it stops. Soft wrap is the one that ships: it re-wraps on every width
-   * change except while a resize session is live, when it waits for the width
-   * to settle
-   * rather than reflowing a frame the next one abandons. Anything that resizes
-   * an editor from a `mousemove` should declare it; a one-shot layout change
-   * should not, since it is already the final width.
+   * Start a drag before resizing panes in response to pointer movement.
+   * It includes a {@link #beginLayoutResize} session so views can defer
+   * work such as line wrapping and page rendering until the drag ends.
+   * One-shot layout changes need no session.
    *
    * Embedded surfaces in the focused presentation temporarily stop taking mouse
    * events until the drag ends. Resize handles should also prevent the primary

@@ -21,6 +21,26 @@ describe("continuous layout resize sessions", () => {
     return resource;
   }
 
+  it("reports the final resize through the workspace and releases the subscription", () => {
+    const { workspace } = lumine;
+    const drag = own(beginLayoutDrag());
+    expect(workspace.isLayoutResizeActive()).toBeTrue();
+    const states = [];
+    const subscription = own(
+      workspace.onDidEndLayoutResize(() => states.push(workspace.isLayoutResizeActive())),
+    );
+    const animation = own(workspace.beginLayoutResize());
+    drag.dispose();
+    expect(workspace.isLayoutResizeActive()).toBeTrue();
+    expect(states).toEqual([]);
+    animation.dispose();
+    expect(states).toEqual([false]);
+
+    subscription.dispose();
+    workspace.beginLayoutDrag().dispose();
+    expect(states).toEqual([false]);
+  });
+
   it("settles only after every overlapping resize session ends", () => {
     const ended = jasmine.createSpy("resize ended");
     own(onDidEndLayoutResize(ended));
