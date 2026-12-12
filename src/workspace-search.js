@@ -285,7 +285,7 @@ module.exports = class WorkspaceSearch {
       this.#runReplacement(jobs, replacementText, iterator),
     );
     this.#replacementQueue = operation.catch(() => {});
-    return operation;
+    return this.#project.writes.track(operation);
   }
 
   async #runReplacement(jobs, replacementText, iterator) {

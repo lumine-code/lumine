@@ -272,6 +272,26 @@ describe("TextBuffer save order", () => {
     }
   });
 
+  it("rejects a custom source moved away and back before a save hook returns", async () => {
+    let current = filePath;
+    const write = jasmine.createSpy("write").and.callFake(() => fs.createWriteStream(filePath));
+    const source = customFile(filePath, write);
+    source.getPath = () => current;
+    source.setPath = (next) => {
+      current = next;
+    };
+    buffer.setFile(source);
+    buffer.setText("pending change");
+    buffer.onWillSave(async () => {
+      await buffer.relocateFile(newPath);
+      await buffer.relocateFile(filePath);
+    });
+    await expectAsync(buffer.save()).toBeRejectedWithError(SaveCancelledError);
+    expect(write).not.toHaveBeenCalled();
+    expect(fs.readFileSync(filePath, "utf8")).toBe("original");
+    expect(buffer.getFileState()).toBe("modified");
+  });
+
   it("preserves the retargeted buffer and its dirty state when a write completes", async () => {
     const write = gatePartialWrite(filePath);
     const released = jasmine.createSpy("release recovery").and.resolveTo();

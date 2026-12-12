@@ -265,6 +265,7 @@ class TextBuffer {
     this.saveWriteDone = null;
     this.failedSaveRecovery = null;
     this.prepareSaveRecovery = null;
+    this.projectWrites = null;
     this.saveConfirmation = null;
     this.saveConfirmationDecision = "ask";
     this.pendingConfirmedSave = null;
@@ -4133,11 +4134,18 @@ class TextBuffer {
   }
 
   /** @private */
-  async performSave(file, { autoSave, operation, useCurrentFile }) {
+  performSave(file, options) {
+    const writes = this.projectWrites;
+    const saving = this.#writeFile(file, options);
+    return writes ? writes.track(saving) : saving;
+  }
+
+  async #writeFile(file, { autoSave, operation, useCurrentFile }) {
     if (this.destroyed) throw new Error("Can't save destroyed buffer");
     if (!file) throw new Error("Can't save a buffer with no file");
 
     const filePath = file.getPath();
+    const sourceRevision = this.getPathRevision();
     this.assertDecodingAllowsSave(file, filePath);
 
     if (operation) operation.started = true;
@@ -4163,11 +4171,15 @@ class TextBuffer {
         throw new SaveCancelledError("Save cancelled because a file operation is in progress");
       }
       this.assertSaveTargetCurrent(file, useCurrentFile, operation);
+      if (this.file === file && this.getPathRevision() !== sourceRevision)
+        throw new SaveCancelledError("Save cancelled because the backing file moved");
       const backingFile = this.file;
       const backingPath = this.getPath();
+      const backingRevision = this.getPathRevision();
       const assertWriteTarget = () => {
         if (
           this.file !== backingFile ||
+          this.getPathRevision() !== backingRevision ||
           this.getPath() !== backingPath ||
           file.getPath() !== filePath
         )

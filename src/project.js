@@ -5,6 +5,7 @@ const fs = require("@lumine-code/fs-plus");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("./text-buffer");
 const ProjectBufferIndex = require("./project-buffer-index");
+const ProjectWrites = require("./project-writes");
 const { watchDirectory } = require("./file-watch");
 
 const DefaultDirectoryProvider = require("./default-directory-provider");
@@ -50,6 +51,7 @@ module.exports = class Project extends Model {
 
     this.emitter = new Emitter();
     this.bufferIndex = new ProjectBufferIndex();
+    this.writes = new ProjectWrites();
     this.rootDirectories = [];
     this.directoryProviders = [];
     this.defaultDirectoryProvider = new DefaultDirectoryProvider();
@@ -1494,6 +1496,12 @@ module.exports = class Project extends Model {
 
   subscribeToBuffer(buffer, subscriptions) {
     const delegate = this.applicationDelegate;
+    buffer.projectWrites = this.writes;
+    subscriptions.add(
+      new Disposable(() => {
+        if (buffer.projectWrites === this.writes) buffer.projectWrites = null;
+      }),
+    );
     buffer.prepareSaveRecovery = async (path) => {
       const lease = await delegate.emitWillSavePath(path);
       if (lease == null) return;
