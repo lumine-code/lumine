@@ -105,6 +105,76 @@ describe("DisplayLayer tab translation across text runs", () => {
     expectMatchesScalar(layer);
   });
 
+  it("reads just the wrapped fragments on both sides of a distant fold", () => {
+    const prefix = "x".repeat(128000);
+    const layer = buildLayer(
+      prefix + "a".repeat(80) + "\tabc" + "z".repeat(8000) + "\r\n" + prefix + "\t\tword\tend",
+      { tabLength: 4, softWrapColumn: 128 },
+      [
+        [
+          [0, prefix.length + 83],
+          [1, prefix.length + 1],
+        ],
+      ],
+    );
+    const positions = [
+      [0, prefix.length + 3],
+      [0, prefix.length + 81],
+      [1, prefix.length + 2],
+      [1, prefix.length + 7],
+    ];
+    const expected = positions.map((position) =>
+      scalarBufferTranslation(layer, position, "closest"),
+    );
+    spyOn(layer.buffer, "lineForRow").and.throwError("Read a whole source line");
+    const source = layer.buffer.getTextSnapshot();
+    const reads = spyOn(Object.getPrototypeOf(source), "slice").and.callThrough();
+    for (const [index, position] of positions.entries()) {
+      expect(layer.translateBufferPosition(position)).toEqual(expected[index]);
+      expect(layer.translateScreenPosition(expected[index]).toArray()).toEqual(position);
+    }
+    for (const [start, end] of reads.calls.allArgs()) {
+      expect(end - start).toBeLessThanOrEqual(128);
+      expect(start).toBeGreaterThanOrEqual(prefix.length);
+    }
+  });
+
+  it("bounds sparse tab lookups in a single wide wrap and clips across a chunk boundary", () => {
+    const layer = buildLayer("a".repeat(8192) + "\tend" + "b".repeat(90000), {
+      tabLength: 8,
+      softWrapColumn: 12000,
+      isWrapBoundary: () => false,
+    });
+    spyOn(layer.buffer, "lineForRow").and.throwError("Read a whole source line");
+    const source = layer.buffer.getTextSnapshot();
+    const reads = spyOn(Object.getPrototypeOf(source), "slice").and.callThrough();
+    expect(layer.translateBufferPosition([0, 65])).toEqual(Point(0, 65));
+    for (const [, end] of reads.calls.allArgs()) expect(end).toBeLessThanOrEqual(66);
+    reads.calls.reset();
+    expect(layer.translateBufferPosition([0, 8193])).toEqual(Point(0, 8200));
+    expect(layer.translateScreenPosition([0, 8196])).toEqual(Point(0, 8192));
+    expect(layer.translateScreenPosition([0, 8197])).toEqual(Point(0, 8193));
+    for (const [start, end] of reads.calls.allArgs()) expect(end - start).toBeLessThanOrEqual(4096);
+  });
+
+  it("uses a measured indentation for repeated clipping and observes changes to its prefix", () => {
+    const layer = buildLayer(" ".repeat(120000) + "end", { tabLength: 4 });
+    const source = layer.buffer.getTextSnapshot();
+    const reads = spyOn(Object.getPrototypeOf(source), "slice").and.callThrough();
+    for (let column = 110001; column < 110100; column += 4) {
+      expect(layer.translateScreenPosition([0, column])).toEqual(Point(0, column - 1));
+      expect(layer.translateBufferPosition([0, column], { clipDirection: "forward" })).toEqual(
+        Point(0, column + 3),
+      );
+    }
+    expect(reads.calls.allArgs().every(([start, end]) => end - start === 1)).toBeTrue();
+    layer.buffer.insert([0, 0], "\t");
+    layer.lineLengthForScreenRow(0);
+    expect(layer.translateBufferPosition([0, 110001])).toEqual(Point(0, 110004));
+    layer.buffer.undo();
+    expect(layer.translateBufferPosition([0, 110001])).toEqual(Point(0, 110000));
+  });
+
   it("preserves wrapped rows, leading whitespace and hanging indentation", () => {
     const layer = buildLayer(
       `        ${"alpha_beta ".repeat(18)}\t${"tail/word ".repeat(50)}\tend`,

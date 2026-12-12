@@ -37,6 +37,7 @@ const {
 } = require("./display-layer-long-line-layout");
 
 const HARD_TAB_RUN_MIN_LENGTH = 64;
+const TAB_READ_UNITS = 4096;
 const GEOMETRY_STABLE_REPLACEMENT_REGEXP = /^[A-Za-z0-9_]+$/;
 let nextLayoutGroupId = 1;
 
@@ -554,11 +555,8 @@ class DisplayLayer {
       clipDirection,
     );
     const tabCount = this.tabCounts.get(screenPosition.row);
-    if (tabCount > 0) {
-      screenPosition = shouldSkipHardTabRuns(this, screenPosition, tabCount)
-        ? translateHardTabsWithRunSkipping(this, screenPosition, tabCount, true)
-        : this.expandHardTabs(screenPosition, bufferPosition, tabCount);
-    }
+    if (tabCount > 0)
+      screenPosition = this.expandHardTabs(screenPosition, bufferPosition, tabCount);
 
     return Point.fromObject(screenPosition);
   }
@@ -636,11 +634,7 @@ class DisplayLayer {
         screenPosition = bufferPositionThroughHunk(position, hunk, clipDirection);
       }
       const tabCount = this.tabCounts.get(screenPosition.row);
-      if (tabCount > 0) {
-        screenPosition = shouldSkipHardTabRuns(this, screenPosition, tabCount)
-          ? translateHardTabsWithRunSkipping(this, screenPosition, tabCount, true)
-          : this.expandHardTabs(screenPosition, position, tabCount);
-      }
+      if (tabCount > 0) screenPosition = this.expandHardTabs(screenPosition, position, tabCount);
       // The packed decoder reuses its four points; never expose one of them.
       return Point.fromObject(screenPosition);
     });
@@ -662,11 +656,8 @@ class DisplayLayer {
     this.populateSpatialIndexIfNeeded(this.buffer.getLineCount(), screenPosition.row + 1);
     screenPosition = this.constrainScreenPosition(screenPosition, clipDirection);
     const tabCount = this.tabCounts.get(screenPosition.row);
-    if (tabCount > 0) {
-      screenPosition = shouldSkipHardTabRuns(this, screenPosition, tabCount)
-        ? translateHardTabsWithRunSkipping(this, screenPosition, tabCount, false, clipDirection)
-        : this.collapseHardTabs(screenPosition, tabCount, clipDirection);
-    }
+    if (tabCount > 0)
+      screenPosition = this.collapseHardTabs(screenPosition, tabCount, clipDirection);
     const bufferPosition = this.translateScreenPositionWithSpatialIndex(
       screenPosition,
       clipDirection,
@@ -764,136 +755,15 @@ class DisplayLayer {
   }
 
   expandHardTabs(targetScreenPosition, targetBufferPosition, tabCount) {
-    if (this.layoutState.unwrapped) return translateUnwrappedTabs(this, targetScreenPosition, true);
-    const screenRowStart = Point(targetScreenPosition.row, 0);
-    const hunks = this.spatialIndex.getChangesInNewRange(screenRowStart, targetScreenPosition);
-    let hunkIndex = 0;
-    let unexpandedScreenColumn = 0;
-    let expandedScreenColumn = 0;
-    let { row: bufferRow, column: bufferColumn } =
-      this.translateScreenPositionWithSpatialIndex(screenRowStart);
-    let bufferLine = this.buffer.lineForRow(bufferRow);
-
-    while (tabCount > 0) {
-      if (unexpandedScreenColumn === targetScreenPosition.column) {
-        break;
-      }
-
-      let nextHunk = hunks[hunkIndex];
-      if (
-        nextHunk &&
-        nextHunk.oldStart.row === bufferRow &&
-        nextHunk.oldStart.column === bufferColumn
-      ) {
-        if (this.isSoftWrapHunk(nextHunk)) {
-          if (hunkIndex !== 0) throw new Error("Unexpected soft wrap hunk");
-          unexpandedScreenColumn = hunks[0].newEnd.column;
-          expandedScreenColumn = unexpandedScreenColumn;
-        } else {
-          ({ row: bufferRow, column: bufferColumn } = nextHunk.oldEnd);
-          bufferLine = this.buffer.lineForRow(bufferRow);
-          unexpandedScreenColumn++;
-          expandedScreenColumn++;
-        }
-
-        hunkIndex++;
-        continue;
-      }
-
-      if (bufferLine[bufferColumn] === "\t") {
-        expandedScreenColumn += this.tabLength - (expandedScreenColumn % this.tabLength);
-        tabCount--;
-      } else {
-        expandedScreenColumn++;
-      }
-      unexpandedScreenColumn++;
-      bufferColumn++;
-    }
-
-    expandedScreenColumn += targetScreenPosition.column - unexpandedScreenColumn;
-    if (expandedScreenColumn === targetScreenPosition.column) {
-      return targetScreenPosition;
-    } else {
-      return Point(targetScreenPosition.row, expandedScreenColumn);
-    }
+    return this.layoutState.unwrapped
+      ? translateUnwrappedTabs(this, targetScreenPosition, true)
+      : translateWrappedTabs(this, targetScreenPosition, tabCount, true);
   }
 
   collapseHardTabs(targetScreenPosition, tabCount, clipDirection) {
-    if (this.layoutState.unwrapped)
-      return translateUnwrappedTabs(this, targetScreenPosition, false, clipDirection);
-    const screenRowStart = Point(targetScreenPosition.row, 0);
-    const screenRowEnd = Point(
-      targetScreenPosition.row,
-      this.screenLineLengths.get(targetScreenPosition.row),
-    );
-
-    const hunks = this.spatialIndex.getChangesInNewRange(screenRowStart, screenRowEnd);
-    let hunkIndex = 0;
-    let unexpandedScreenColumn = 0;
-    let expandedScreenColumn = 0;
-    let { row: bufferRow, column: bufferColumn } =
-      this.translateScreenPositionWithSpatialIndex(screenRowStart);
-    let bufferLine = this.buffer.lineForRow(bufferRow);
-
-    while (tabCount > 0) {
-      if (expandedScreenColumn === targetScreenPosition.column) {
-        break;
-      }
-
-      let nextHunk = hunks[hunkIndex];
-      if (
-        nextHunk &&
-        nextHunk.oldStart.row === bufferRow &&
-        nextHunk.oldStart.column === bufferColumn
-      ) {
-        if (this.isSoftWrapHunk(nextHunk)) {
-          if (hunkIndex !== 0) throw new Error("Unexpected soft wrap hunk");
-          unexpandedScreenColumn = Math.min(targetScreenPosition.column, nextHunk.newEnd.column);
-          expandedScreenColumn = unexpandedScreenColumn;
-        } else {
-          ({ row: bufferRow, column: bufferColumn } = nextHunk.oldEnd);
-          bufferLine = this.buffer.lineForRow(bufferRow);
-          unexpandedScreenColumn++;
-          expandedScreenColumn++;
-        }
-        hunkIndex++;
-        continue;
-      }
-
-      if (bufferLine[bufferColumn] === "\t") {
-        const nextTabStopColumn =
-          expandedScreenColumn + this.tabLength - (expandedScreenColumn % this.tabLength);
-        if (nextTabStopColumn > targetScreenPosition.column) {
-          if (clipDirection === "backward") {
-            return Point(targetScreenPosition.row, unexpandedScreenColumn);
-          } else if (clipDirection === "forward") {
-            return Point(targetScreenPosition.row, unexpandedScreenColumn + 1);
-          } else {
-            if (
-              targetScreenPosition.column >
-              Math.ceil((nextTabStopColumn + expandedScreenColumn) / 2)
-            ) {
-              return Point(targetScreenPosition.row, unexpandedScreenColumn + 1);
-            } else {
-              return Point(targetScreenPosition.row, unexpandedScreenColumn);
-            }
-          }
-        }
-        expandedScreenColumn = nextTabStopColumn;
-        tabCount--;
-      } else {
-        expandedScreenColumn++;
-      }
-      unexpandedScreenColumn++;
-      bufferColumn++;
-    }
-
-    unexpandedScreenColumn += targetScreenPosition.column - expandedScreenColumn;
-    if (unexpandedScreenColumn === targetScreenPosition.column) {
-      return targetScreenPosition;
-    } else {
-      return Point(targetScreenPosition.row, unexpandedScreenColumn);
-    }
+    return this.layoutState.unwrapped
+      ? translateUnwrappedTabs(this, targetScreenPosition, false, clipDirection)
+      : translateWrappedTabs(this, targetScreenPosition, tabCount, false, clipDirection);
   }
 
   getClipColumnDelta(bufferPosition, clipDirection) {
@@ -927,19 +797,8 @@ class DisplayLayer {
     if (column === previousTabStop) return 0;
     const nextTabStop = previousTabStop + this.tabLength;
 
-    // Read a long indentation once per cursor movement, then scan the string
-    // without repeating buffer lookups for every preceding space.
-    const source = this.buffer.getTextSnapshot();
-    const lineStart = source.lineStart(row);
     if (nextTabStop > this.buffer.lineLengthForRow(row)) return 0;
-    // Inspect nearby text first. Most spaces far into a giant generated line
-    // are not indentation; never materialize that line to answer this query.
-    let end = nextTabStop;
-    while (end > 0) {
-      const start = Math.max(0, end - 32768);
-      if (/[^ ]/.test(source.slice(lineStart + start, lineStart + end))) return 0;
-      end = start;
-    }
+    if (!this.startsWithSpaces(row, nextTabStop)) return 0;
 
     let clippedColumn;
     if (clipDirection === "closest") {
@@ -955,6 +814,31 @@ class DisplayLayer {
     }
 
     return clippedColumn - column;
+  }
+
+  startsWithSpaces(row, end) {
+    // An unfolded row has one source run. Its measured text already locates
+    // both boundaries that can end an all-space indentation.
+    if (
+      end > TAB_READ_UNITS &&
+      Number.isInteger(end) &&
+      this.layoutState.unwrapped &&
+      this.hasStableUnfoldedRows()
+    ) {
+      const node = this.layoutState.unwrappedRows.get(row)?.runs[0]?.node;
+      if (node)
+        return end <= node.firstNonWhitespace && (node.firstTab < 0 || end <= node.firstTab);
+    }
+
+    // Check nearby text first so spaces in generated code usually exit early.
+    const source = this.buffer.getTextSnapshot();
+    const lineStart = source.lineStart(row);
+    while (end > 0) {
+      const start = Math.max(0, end - 32768);
+      if (/[^ ]/.test(source.slice(lineStart + start, lineStart + end))) return false;
+      end = start;
+    }
+    return true;
   }
 
   getText(startRow, endRow) {
@@ -1144,16 +1028,22 @@ class DisplayLayer {
     return fromPixel ? result.column : result.pixel;
   }
 
-  requiresScreenLineWindow(screenRow, length) {
-    if (this.softWrapColumn !== Infinity) return false;
-    // An unfolded row can expand by at most one tab stop per source unit.
+  hasStableUnfoldedRows() {
     // A pending edit may still be publishing its row projection.
-    if (
+    return (
       !this.buffer.transactCallDepth &&
       !this.buffer.atomicEditContext &&
       !this.emittingChanges &&
       !this.pendingProjection &&
-      this.foldsMarkerLayer.getMarkerCount() === 0 &&
+      this.foldsMarkerLayer.getMarkerCount() === 0
+    );
+  }
+
+  requiresScreenLineWindow(screenRow, length) {
+    if (this.softWrapColumn !== Infinity) return false;
+    // An unfolded row can expand by at most one tab stop per source unit.
+    if (
+      this.hasStableUnfoldedRows() &&
       this.buffer.getTextSnapshot().maxLineSpan * Math.max(1, this.tabLength) <=
         SCREEN_LINE_WINDOW_THRESHOLD
     )
@@ -2601,33 +2491,39 @@ function shouldSkipHardTabRuns(layer, position, tabCount) {
   // Dense rows and short queries keep the scalar loop: searching a succession
   // of tiny runs costs more than advancing their individual characters.
   return (
-    !layer.layoutState.unwrapped &&
-    layer.screenLineLengths.get(position.row) >= tabCount * HARD_TAB_RUN_MIN_LENGTH &&
     position.column >= HARD_TAB_RUN_MIN_LENGTH &&
+    layer.screenLineLengths.get(position.row) >= tabCount * HARD_TAB_RUN_MIN_LENGTH &&
     Number.isInteger(position.column) &&
     Number.isInteger(layer.tabLength) &&
     Number.isInteger(layer.softWrapHangingIndent)
   );
 }
 
-function translateHardTabsWithRunSkipping(layer, target, tabCount, expanding, clipDirection) {
-  const screenRowStart = Point(target.row, 0);
-  const screenRowEnd = expanding
-    ? target
-    : Point(target.row, layer.screenLineLengths.get(target.row));
-  const hunks = layer.spatialIndex.getChangesInNewRange(screenRowStart, screenRowEnd);
+function translateWrappedTabs(layer, target, tabCount, expanding, clipDirection) {
+  if (target.column === 0) return target;
+  const skipRuns = shouldSkipHardTabRuns(layer, target, tabCount);
+  const source = layer.buffer.getTextSnapshot();
+  let bufferRow = target.row;
+  let bufferColumn = 0;
+  let hunks;
+  if (layer.spatialIndex.getChangeCount() > 0) {
+    const screenRowStart = Point(target.row, 0);
+    const screenRowEnd = expanding
+      ? target
+      : Point(target.row, layer.screenLineLengths.get(target.row));
+    hunks = layer.spatialIndex.getChangesInNewRange(screenRowStart, screenRowEnd);
+    ({ row: bufferRow, column: bufferColumn } =
+      layer.translateScreenPositionWithSpatialIndex(screenRowStart));
+  }
   let hunkIndex = 0;
   let unexpandedColumn = 0;
   let expandedColumn = 0;
-  let { row: bufferRow, column: bufferColumn } =
-    layer.translateScreenPositionWithSpatialIndex(screenRowStart);
-  let line = layer.buffer.lineForRow(bufferRow);
 
   while (tabCount > 0) {
     const remaining = target.column - (expanding ? unexpandedColumn : expandedColumn);
     if (remaining === 0) break;
 
-    const hunk = hunks[hunkIndex];
+    const hunk = hunks?.[hunkIndex];
     if (hunk && hunk.oldStart.row === bufferRow && hunk.oldStart.column === bufferColumn) {
       if (layer.isSoftWrapHunk(hunk)) {
         if (hunkIndex !== 0) throw new Error("Unexpected soft wrap hunk");
@@ -2637,7 +2533,6 @@ function translateHardTabsWithRunSkipping(layer, target, tabCount, expanding, cl
         expandedColumn = unexpandedColumn;
       } else {
         ({ row: bufferRow, column: bufferColumn } = hunk.oldEnd);
-        line = layer.buffer.lineForRow(bufferRow);
         unexpandedColumn++;
         expandedColumn++;
       }
@@ -2645,41 +2540,66 @@ function translateHardTabsWithRunSkipping(layer, target, tabCount, expanding, cl
       continue;
     }
 
-    if (line[bufferColumn] === "\t") {
-      const nextTabStop = expanding
-        ? expandedColumn + (layer.tabLength - (expandedColumn % layer.tabLength))
-        : expandedColumn + layer.tabLength - (expandedColumn % layer.tabLength);
-      if (!expanding && nextTabStop > target.column) {
-        const forward =
-          clipDirection === "forward" ||
-          (clipDirection !== "backward" &&
-            target.column > Math.ceil((nextTabStop + expandedColumn) / 2));
-        return Point(target.row, unexpandedColumn + (forward ? 1 : 0));
-      }
-      expandedColumn = nextTabStop;
-      unexpandedColumn++;
-      bufferColumn++;
-      tabCount--;
+    // A wrapped fragment can be a few columns of a multi-megabyte line.
+    // Stop at the next fold or wrap and resume at its visible destination.
+    // Fractional targets can pass between scalar steps without matching one.
+    let chunk;
+    if (!hunk && bufferColumn === 0 && source.maxLineSpan <= TAB_READ_UNITS) {
+      // Reuse the buffer's last-line cache for ordinary short source rows.
+      chunk = layer.buffer.lineForRow(bufferRow);
     } else {
-      // Ordinary UTF-16 runs have identical buffer and screen extents. Bound
-      // the search by the target and next fold; a tab far beyond an early
-      // target must not make a cursor query scan the rest of a huge line.
-      let endColumn = Math.min(line.length, bufferColumn + remaining);
-      if (hunk && hunk.oldStart.row === bufferRow) {
-        endColumn = Math.min(endColumn, hunk.oldStart.column);
-      }
-      const nextTabOffset = line.slice(bufferColumn, endColumn).indexOf("\t");
-      if (nextTabOffset >= 0) endColumn = bufferColumn + nextTabOffset;
-      const distance = endColumn - bufferColumn;
-      unexpandedColumn += distance;
-      expandedColumn += distance;
-      bufferColumn = endColumn;
+      const start = source.lineStart(bufferRow);
+      const limit =
+        hunk?.oldStart.row === bufferRow
+          ? hunk.oldStart.column
+          : layer.buffer.lineLengthForRow(bufferRow);
+      const units =
+        Number.isInteger(remaining) && remaining > 0
+          ? Math.min(TAB_READ_UNITS, remaining)
+          : TAB_READ_UNITS;
+      chunk = source.slice(start + bufferColumn, start + Math.min(limit, bufferColumn + units));
     }
+    if (!chunk) break;
+
+    let index = 0;
+    while (index < chunk.length && tabCount > 0) {
+      const current = expanding ? unexpandedColumn : expandedColumn;
+      if (current === target.column) break;
+      if (chunk[index] === "\t") {
+        const nextTabStop = expanding
+          ? expandedColumn + (layer.tabLength - (expandedColumn % layer.tabLength))
+          : expandedColumn + layer.tabLength - (expandedColumn % layer.tabLength);
+        if (!expanding && nextTabStop > target.column) {
+          const forward =
+            clipDirection === "forward" ||
+            (clipDirection !== "backward" &&
+              target.column > Math.ceil((nextTabStop + expandedColumn) / 2));
+          return Point(target.row, unexpandedColumn + (forward ? 1 : 0));
+        }
+        expandedColumn = nextTabStop;
+        tabCount--;
+      } else if (skipRuns) {
+        const nextTab = chunk.indexOf("\t", index);
+        const distance = Math.min(
+          target.column - current,
+          (nextTab < 0 ? chunk.length : nextTab) - index,
+        );
+        unexpandedColumn += distance;
+        expandedColumn += distance;
+        index += distance;
+        continue;
+      } else {
+        expandedColumn++;
+      }
+      unexpandedColumn++;
+      index++;
+    }
+    bufferColumn += index;
   }
 
   const column = expanding
-    ? expandedColumn + target.column - unexpandedColumn
-    : unexpandedColumn + target.column - expandedColumn;
+    ? expandedColumn + (target.column - unexpandedColumn)
+    : unexpandedColumn + (target.column - expandedColumn);
   return column === target.column ? target : Point(target.row, column);
 }
 
