@@ -39,6 +39,25 @@ const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
 const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
 const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
 const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
+const BLANK_ROW_READ_UNITS = 4096;
+
+function isHorizontalBlankRowRange(source, start, end) {
+  if (end - start <= BLANK_ROW_READ_UNITS) return false;
+  if (source.charCodeAt(end - 1) === 10) {
+    end--;
+    if (source.charCodeAt(end - 1) === 13) end--;
+  }
+  return source.trailingHorizontalWhitespace(start, end) === end - start;
+}
+
+function isBlankRowRange(source, start, end) {
+  // The tree summarizes spaces and tabs. Other whitespace still needs a text scan.
+  return (
+    start === end ||
+    isHorizontalBlankRowRange(source, start, end) ||
+    rangeIsBlank(source, start, end)
+  );
+}
 
 function textExtent(text) {
   if (text instanceof PieceTree) return Point.fromObject(text.positionAt(text.length));
@@ -1277,6 +1296,19 @@ class TextBuffer {
    * @public
    * @status public
    *
+   * Measure the text returned by {@link #getTextInRange} without reading it.
+   * @param {Range|Array|Object} range - Buffer range, clipped to the document.
+   * @returns {Number} Length in UTF-16 code units, including both units of CRLF.
+   */
+  getTextLengthInRange(range) {
+    const { start, end } = Range.fromObject(range);
+    return Math.max(0, this.characterIndexForPosition(end) - this.characterIndexForPosition(start));
+  }
+
+  /**
+   * @public
+   * @status public
+   *
    * Get the text of all lines in the buffer, without their line endings.
    *
    * @returns {Array<String>} The buffer lines, excluding line endings.
@@ -1361,11 +1393,10 @@ class TextBuffer {
    * @returns {Boolean}
    */
   isRowBlank(row) {
-    const length = this.lineLengthForRow(row);
-    if (length === undefined) return false;
     const source = this.getTextSnapshot();
-    const start = source.lineStart(row);
-    return rangeIsBlank(source, start, start + length);
+    if (!Number.isInteger(row) || row < 0 || row >= source.lineCount) return false;
+    const end = row + 1 < source.lineCount ? source.lineStart(row + 1) : source.length;
+    return isBlankRowRange(source, source.lineStart(row), end);
   }
 
   /**
@@ -1378,10 +1409,14 @@ class TextBuffer {
    * @returns {Number|null} The preceding non-blank row, or null when none exists.
    */
   previousNonBlankRow(startRow) {
-    if (startRow === 0) return null;
-    startRow = Math.min(startRow, this.getLastRow());
-    for (let row = startRow - 1; row >= 0; row--) {
-      if (!this.isRowBlank(row)) return row;
+    const source = this.getTextSnapshot();
+    const firstRow = Math.min(startRow, source.lineCount - 1) - 1;
+    if (!Number.isInteger(firstRow) || firstRow < 0) return null;
+    let end = source.lineStart(firstRow + 1);
+    for (let row = firstRow; row >= 0; row--) {
+      const start = source.lineStart(row);
+      if (!isBlankRowRange(source, start, end)) return row;
+      end = start;
     }
     return null;
   }
@@ -1396,10 +1431,24 @@ class TextBuffer {
    * @returns {Number|null} The next non-blank row, or null when none exists.
    */
   nextNonBlankRow(startRow) {
-    const lastRow = this.getLastRow();
-    if (startRow < lastRow) {
-      for (let row = startRow + 1; row <= lastRow; row++) {
-        if (!this.isRowBlank(row)) return row;
+    const source = this.getTextSnapshot();
+    if (!Number.isInteger(startRow) || startRow >= source.lineCount - 1) return null;
+    const firstRow = Math.max(0, startRow + 1);
+    const read = source.reader(BLANK_ROW_READ_UNITS);
+    let offset = source.lineStart(firstRow);
+    let probeOffset =
+      source.maxLineSpan > BLANK_ROW_READ_UNITS ? offset + BLANK_ROW_READ_UNITS : Infinity;
+    while (offset < source.length) {
+      const part = read(offset);
+      const match = part.search(/\S/);
+      if (match !== -1) return source.positionAt(offset + match).row;
+      offset += part.length;
+      if (offset >= probeOffset) {
+        // Check the remaining whitespace run at most once per long row.
+        const { row } = source.positionAt(offset);
+        const end = row + 1 < source.lineCount ? source.lineStart(row + 1) : source.length;
+        probeOffset = Math.max(end, offset + BLANK_ROW_READ_UNITS);
+        if (isHorizontalBlankRowRange(source, offset, end)) offset = end;
       }
     }
     return null;
@@ -1906,9 +1955,7 @@ class TextBuffer {
     if (
       edits.some(
         ({ range, text }) =>
-          typeof text !== "string" ||
-          this.characterIndexForPosition(range.end) - this.characterIndexForPosition(range.start) >
-            1024 * 1024,
+          typeof text !== "string" || this.getTextLengthInRange(range) > 1024 * 1024,
       )
     )
       return false;
