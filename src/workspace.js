@@ -29,6 +29,7 @@ const FileDocumentRegistry = require("./file-document-registry");
 const ItemOpenRequestManager = require("./item-open-request-manager");
 const { PathOpenerRegistry, normalizePathOpening } = require("./path-opener-registry");
 const ItemRegistry = require("./item-registry");
+const EditorBufferObservers = require("./editor-buffer-observers");
 const CommandAvailabilityObserver = require("./command-availability-observer");
 const { defaultLocationForItem, allowedLocationsForItem } = require("./pane-item-locations");
 const { captureLifecycleError, throwLifecycleErrors } = require("./package-lifecycle-errors");
@@ -303,6 +304,7 @@ function hasPaneItemsToDeserialize(root) {
  */
 module.exports = class Workspace extends Model {
   #itemOpenRequests;
+  #editorBufferObservers;
   #projectStateChanges = new Set();
   #resettingItemOpens = 0;
   #layoutGeneration = 0;
@@ -1196,7 +1198,12 @@ module.exports = class Workspace extends Model {
     this.#layoutGeneration++;
     this.#defaultDockItems.reset();
     this.#resettingItemOpens++;
+    const failures = [];
     try {
+      // Retire observers before any window closes. A failed package cleanup
+      // must not strand the next generation on a disposed observer registry.
+      captureLifecycleError(failures, () => this.#editorBufferObservers?.dispose());
+      this.#editorBufferObservers = null;
       const domWindow = this.mainEditorWindow?.getDOMWindow();
       for (const editorWindow of this.getWindows()) editorWindow.destroy();
       this.#itemOpenRequests.reset();
@@ -1288,6 +1295,7 @@ module.exports = class Workspace extends Model {
     } finally {
       this.#resettingItemOpens--;
     }
+    throwLifecycleErrors(failures, "Failed to release editor buffer observers during reset");
   }
 
   initialize({ configDirPath }) {
@@ -2242,6 +2250,27 @@ module.exports = class Workspace extends Model {
       seen = null;
     }
     return subscription;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Observe each buffer once across the workspace's text editors. A returned
+   * disposable is released when the last editor for that buffer is destroyed
+   * or the observation ends. Moving a pane keeps its observation alive.
+   *
+   * @param {Function} callback - Register buffer work and optionally return a disposable.
+   * @param {TextBuffer} callback.buffer - Shared document.
+   * @param {Function} callback.getEditor - Return its active editor, the first
+   *   surviving editor, or null when the observation has ended.
+   * @param {Function} callback.getEditors - Return a snapshot of its live editors.
+   * @returns {Disposable} Stops observing and releases all registrations.
+   */
+  observeTextEditorBuffers(callback) {
+    if (this.isDestroyed() || this.#resettingItemOpens) return new Disposable();
+    this.#editorBufferObservers ??= new EditorBufferObservers(this);
+    return this.#editorBufferObservers.observe(callback);
   }
 
   /**
@@ -4854,6 +4883,7 @@ module.exports = class Workspace extends Model {
     for (const lease of this.activeItemGrammarUsageLeases.values()) capture(() => lease.dispose());
     this.activeItemGrammarUsageLeases.clear();
     capture(() => this.fileDocumentObservation?.dispose());
+    capture(() => this.#editorBufferObservers?.dispose());
     capture(() => this.fileDocuments.dispose());
     capture(() => this.#search.dispose());
     capture(() => this.closeStateStore());
