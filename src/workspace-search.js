@@ -289,16 +289,27 @@ module.exports = class WorkspaceSearch {
   }
 
   async #runReplacement(jobs, replacementText, iterator) {
-    const requestedPathSet = new Set(jobs.map(({ filePath }) => filePath));
-    const openBuffers = this.#project
-      .getBuffers()
-      .filter((buffer) => requestedPathSet.has(buffer.getPath()))
-      .map((buffer) => ({ buffer, file: buffer.file, path: buffer.getPath() }));
-    await Promise.all(openBuffers.map(({ buffer }) => buffer.getFileWatchStartPromise()));
+    const byPath = this.#project.findBuffersForPaths(jobs.map(({ filePath }) => filePath));
+    const targets = new Map();
+    for (const buffers of byPath.values()) {
+      for (const buffer of buffers)
+        targets.set(buffer, { file: buffer.file, pathRevision: buffer.getPathRevision() });
+    }
+    // Text may change during the worker's write and must be merged. A new
+    // backing file, even one that moved back to the original name, may not.
+    const isCurrent = (buffer) => {
+      const target = targets.get(buffer);
+      return (
+        !buffer.isDestroyed() &&
+        buffer.file === target.file &&
+        buffer.getPathRevision() === target.pathRevision
+      );
+    };
+    await Promise.all(Array.from(targets.keys(), (buffer) => buffer.getFileWatchStartPromise()));
     const suspended = [];
     try {
-      for (const { buffer } of openBuffers) {
-        if (buffer.isDestroyed()) continue;
+      for (const buffer of targets.keys()) {
+        if (!isCurrent(buffer)) continue;
         suspended.push(buffer);
         await buffer.beginFileOperation();
       }
@@ -308,7 +319,7 @@ module.exports = class WorkspaceSearch {
           require.resolve("./replace-handler"),
           jobs,
           replacementText,
-          openBuffers.map(({ path }) => path),
+          [...byPath.keys()],
           () => (observerError ? reject(observerError) : resolve()),
         );
         if (!task.childProcess) {
@@ -326,14 +337,9 @@ module.exports = class WorkspaceSearch {
         };
         task.on("replace:path-replaced", ({ filePath, replacements, fileChanges }) =>
           deliver(() => {
-            for (const entry of openBuffers) {
-              if (
-                entry.path === filePath &&
-                entry.buffer.file === entry.file &&
-                entry.buffer.getPath() === filePath
-              ) {
-                entry.buffer.applyFileChanges(fileChanges);
-              }
+            for (const buffer of byPath.get(filePath) ?? []) {
+              if (isCurrent(buffer) && buffer.getPath() === filePath)
+                buffer.applyFileChanges(fileChanges);
             }
             iterator({ filePath, replacements });
           }),

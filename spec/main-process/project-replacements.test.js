@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const RipgrepDirectorySearcher = require("../../src/ripgrep-directory-searcher");
-const { plans } = require("../../src/project-search-replacements");
+const { fingerprint, plans } = require("../../src/project-search-replacements");
 const replace = require("../../src/replace-handler");
 
 const replacementSearchOptions = {
@@ -34,13 +34,16 @@ async function fixture(t) {
   return { directory, filePath, original, plan };
 }
 
-async function runReplace(t, plan) {
+async function runReplace(plan) {
   const emit = global.emit;
   const events = [];
   global.emit = (...event) => events.push(event);
-  t.after(() => (global.emit = emit));
-  await new Promise((resolve) => replace.call({ async: () => resolve }, [plan], "<$1>", []));
-  return events;
+  try {
+    await new Promise((resolve) => replace.call({ async: () => resolve }, [plan], "<$1>", []));
+    return events;
+  } finally {
+    global.emit = emit;
+  }
 }
 
 test("multi-root search publishes captures before the replacement digests are ready", async (t) => {
@@ -77,7 +80,7 @@ test("multi-root search publishes captures before the replacement digests are re
     assert.equal(result.previewReplacement(0, "<$1>"), "<word>");
   }
   const { result, offered } = results[0];
-  const [[event, error]] = await runReplace(t, offered);
+  const [[event, error]] = await runReplace(offered);
   assert.equal(event, "replace:file-error");
   assert.equal(error.code, "ERR_PROJECT_REPLACE_NOT_READY");
   assert.equal(await fs.readFile(result.filePath, "utf8"), content);
@@ -106,7 +109,7 @@ test("replacement rejects a same-size edit after the search result becomes visib
   const plan = plans.get(published);
   assert.equal(plan.snapshot, undefined);
   assert.equal(plan.error.code, "ERR_PROJECT_REPLACE_STALE");
-  const [[event, error]] = await runReplace(t, plan);
+  const [[event, error]] = await runReplace(plan);
   assert.equal(event, "replace:file-error");
   assert.equal(error.code, "ERR_PROJECT_REPLACE_STALE");
   assert.equal(await fs.readFile(filePath, "utf8"), edited);
@@ -133,6 +136,71 @@ test("cancelling the first visible result stops publication and leaves no usable
   assert.ok(plans.get(results[0]).error);
 });
 
+test("a split UTF-8 BOM contributes to the digest but not to search offsets", async (t) => {
+  const { filePath } = await fixture(t);
+  const bytes = Buffer.from("\ufeff🦉 first word\r\n");
+  await fs.writeFile(filePath, bytes);
+  const open = fs.open;
+  t.mock.method(fs, "open", async (...args) => {
+    const handle = await open(...args);
+    const stream = handle.createReadStream.bind(handle);
+    handle.createReadStream = (options) => stream({ ...options, highWaterMark: 1 });
+    return handle;
+  });
+  const snapshot = await fingerprint(
+    filePath,
+    [{ offset: 0, bytes: bytes.subarray(3) }],
+    bytes.length - 3,
+  );
+  assert.equal(snapshot.digest, createHash("sha256").update(bytes).digest("hex"));
+});
+
+test("a Windows metadata-only timestamp change between search and re-read still verifies the digest", async (t) => {
+  const { filePath, plan, original } = await fixture(t);
+  const open = fs.open;
+  const stat = fs.stat;
+  const advance = (value) => {
+    value.ctimeNs += 1000000n;
+    return value;
+  };
+  t.mock.method(fs, "open", async (name, flags, mode) => {
+    const handle = await open(name, flags, mode);
+    if (flags !== "wx") {
+      const readStat = handle.stat.bind(handle);
+      handle.stat = async (options) => advance(await readStat(options));
+    }
+    return handle;
+  });
+  t.mock.method(fs, "stat", async (...args) => advance(await stat(...args)));
+  const bad = { ...plan, snapshot: { ...plan.snapshot, digest: "different" } };
+  const [[, error]] = await runReplace(bad);
+  assert.equal(error.code, "ERR_PROJECT_REPLACE_STALE");
+  assert.equal(await fs.readFile(filePath, "utf8"), original);
+  const [[event, result]] = await runReplace(plan);
+  if (process.platform === "win32") {
+    assert.equal(event, "replace:path-replaced");
+    assert.equal(result.replacements, 1);
+    assert.equal(await fs.readFile(filePath, "utf8"), original.replace("word", "<word>"));
+  } else {
+    assert.equal(event, "replace:file-error");
+    assert.equal(result.code, "ERR_PROJECT_REPLACE_STALE");
+  }
+});
+
+test("a metadata change after the replacement read cancels publication", async (t) => {
+  const { filePath, plan, original } = await fixture(t);
+  const stat = fs.stat;
+  t.mock.method(fs, "stat", async (...args) => {
+    const current = await stat(...args);
+    current.ctimeNs += 1000000n;
+    return current;
+  });
+  const [[event, error]] = await runReplace(plan);
+  assert.equal(event, "replace:file-error");
+  assert.equal(error.code, "ERR_PROJECT_REPLACE_STALE");
+  assert.equal(await fs.readFile(filePath, "utf8"), original);
+});
+
 test("project replacement publishes through an atomic rename and preserves mode", async (t) => {
   const { directory, filePath, original, plan } = await fixture(t);
   const updated = "🦉 <word>\r\nwordż\r\n";
@@ -143,7 +211,7 @@ test("project replacement publishes through an atomic rename and preserves mode"
     assert.equal(await fs.readFile(temporary, "utf8"), updated);
     await rename(temporary, destination);
   });
-  assert.deepEqual(await runReplace(t, plan), [
+  assert.deepEqual(await runReplace(plan), [
     ["replace:path-replaced", { filePath, replacements: 1 }],
   ]);
   assert.equal(publication.mock.callCount(), 1);
@@ -159,7 +227,7 @@ test("project replacement removes the staged file when publication fails", async
     assert.equal(await fs.readFile(temporary, "utf8"), "🦉 <word>\r\nwordż\r\n");
     throw Object.assign(new Error("Publication failed"), { code: "EIO" });
   });
-  assert.deepEqual(await runReplace(t, plan), [
+  assert.deepEqual(await runReplace(plan), [
     ["replace:file-error", { code: "EIO", path: filePath, message: "Publication failed" }],
   ]);
   assert.equal(rename.mock.callCount(), 1);
@@ -176,7 +244,7 @@ test("project replacement preserves an external edit made during staging", async
     if (flags === "wx") await fs.writeFile(filePath, external);
     return handle;
   });
-  const [[event, error]] = await runReplace(t, plan);
+  const [[event, error]] = await runReplace(plan);
   assert.equal(event, "replace:file-error");
   assert.equal(error.code, "ERR_PROJECT_REPLACE_STALE");
   assert.equal(error.path, filePath);

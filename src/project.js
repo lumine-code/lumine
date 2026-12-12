@@ -1242,6 +1242,12 @@ module.exports = class Project extends Model {
     return this.bufferIndex.forPath(filePath);
   }
 
+  // A project edit can affect multiple independent buffers at one path,
+  // including documents retained without an editor in the workspace.
+  findBuffersForPaths(filePaths) {
+    return this.bufferIndex.forPaths(filePaths);
+  }
+
   findBufferForId(id) {
     return this.bufferIndex.forId(id);
   }

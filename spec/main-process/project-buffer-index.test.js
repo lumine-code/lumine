@@ -88,6 +88,27 @@ test("the first registered project buffer wins on exact collisions, rename and r
   assert.equal(project.findBufferForPath(undefined), undefined);
 });
 
+test("batch lookup includes every exact path owner once and returns independent snapshots", (t) => {
+  const project = createProject(t);
+  const first = new TextBuffer();
+  const second = new TextBuffer();
+  const other = new TextBuffer();
+  const file = fileAt("before");
+  first.setFile(file);
+  second.setFile(fileAt("target"));
+  other.setFile(fileAt("TARGET"));
+  for (const buffer of [first, second, other]) project.addBuffer(buffer);
+  file.setPath("target");
+  const read = t.mock.method(other, "getPath");
+  const matches = project.findBuffersForPaths(["target", "missing", "target"]);
+  assert.deepEqual([...matches.keys()], ["target"]);
+  assert.deepEqual(matches.get("target"), [first, second]);
+  matches.get("target").pop();
+  first.destroy();
+  assert.deepEqual(project.findBuffersForPaths(["target"]).get("target"), [second]);
+  assert.equal(read.mock.callCount(), 0);
+});
+
 test("custom file relocation updates the key before asynchronous completion", async (t) => {
   const project = createProject(t);
   const file = fileAt("before");

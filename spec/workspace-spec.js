@@ -5293,6 +5293,30 @@ describe("Workspace", () => {
         expect(editor.getFileState()).toBe("modified");
       });
 
+      it("merges disk edits into each target buffer without reading unrelated documents", async () => {
+        const { filePath, editor } = await openFile("shared-target.txt", "items\n");
+        const other = await openFile("unrelated.txt", "items\n");
+        const hidden = (await TextBuffer.load(filePath)).retain();
+        lumine.project.addBuffer(hidden);
+        try {
+          await hidden.getFileWatchStartPromise();
+          hidden.append("hidden edit\n");
+          editor.getBuffer().append("visible edit\n");
+          const unrelated = spyOn(other.editor.getBuffer(), "getPath").and.callThrough();
+          const result = [];
+          await workspace.replace(/items/g, "new", [filePath, filePath], (change) =>
+            result.push(change),
+          );
+          expect(result).toEqual([{ filePath, replacements: 1 }]);
+          expect(unrelated).not.toHaveBeenCalled();
+          expect(editor.getText()).toBe("new\nvisible edit\n");
+          expect(hidden.getText()).toBe("new\nhidden edit\n");
+          expect(other.editor.getText()).toBe("items\n");
+        } finally {
+          hidden.release();
+        }
+      });
+
       it("does not add an undo step when the replacement leaves disk text unchanged", async () => {
         const contents = "header\nitems\nfooter\n";
         const { filePath, editor } = await openFile("unchanged.txt", contents);
@@ -5711,42 +5735,39 @@ describe("Workspace", () => {
   });
 
   describe(".checkoutHeadRevision()", () => {
-    let editor = null;
-    beforeEach(async () => {
+    it("reverts to the version of its file checked into the project repository", async () => {
       jasmine.useRealClock();
       lumine.config.set("git.confirmCheckoutHeadRevision", false);
       const directory = temp.mkdirSync("workspace-git-restore");
       const repository = await lumine.repositories.initialize(directory, {
         initialBranch: "spec-restore",
       });
-      const operations = repository.getOperations();
-      await operations.setConfig("user.name", "Workspace Specs");
-      await operations.setConfig("user.email", "specs@lumine.invalid");
-      const filePath = path.join(directory, "sample.js");
-      fs.writeFileSync(filePath, "\n// Committed source\n");
-      await operations.stageFiles(["sample.js"]);
-      await operations.commit("Track the restore fixture");
-      lumine.project.setPaths([directory]);
-      editor = await lumine.workspace.open(filePath);
+      try {
+        const operations = repository.getOperations();
+        await operations.setConfig("user.name", "Workspace Specs");
+        await operations.setConfig("user.email", "specs@lumine.invalid");
+        const filePath = path.join(directory, "sample.js");
+        fs.writeFileSync(filePath, "\n// Committed source\n");
+        await operations.stageFiles(["sample.js"]);
+        await operations.commit("Track the restore fixture");
+        lumine.project.setPaths([directory]);
+        const editor = await lumine.workspace.open(filePath);
+        editor.setCursorBufferPosition([0, 0]);
+        editor.insertText("---\n");
+        expect(editor.lineTextForBufferRow(0)).toBe("---");
+
+        await lumine.workspace.checkoutHeadRevision(editor);
+        expect(editor.lineTextForBufferRow(0)).toBe("");
+      } finally {
+        lumine.repositories.forget(repository);
+      }
     });
 
-    it("reverts to the version of its file checked into the project repository", async () => {
-      editor.setCursorBufferPosition([0, 0]);
-      editor.insertText("---\n");
-      expect(editor.lineTextForBufferRow(0)).toBe("---");
-
-      await lumine.workspace.checkoutHeadRevision(editor);
-      expect(editor.lineTextForBufferRow(0)).toBe("");
-    });
-
-    describe("when there's no repository for the editor's file", () => {
-      it("doesn't do anything", () => {
-        editor = new TextEditor();
-        editor.setText("stuff");
-        lumine.workspace.checkoutHeadRevision(editor);
-
-        lumine.workspace.checkoutHeadRevision(editor);
-      });
+    it("leaves an untitled editor unchanged", async () => {
+      const editor = await workspace.open();
+      editor.setText("stuff");
+      await workspace.checkoutHeadRevision(editor);
+      expect(editor.getText()).toBe("stuff");
     });
   });
 

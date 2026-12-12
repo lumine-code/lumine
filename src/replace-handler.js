@@ -110,7 +110,8 @@ async function replaceInFile(job, replacementText, open) {
     initial = await file.stat({ bigint: true });
     if (!initial.isFile())
       throw new Error(`Project replacement requires a regular file: ${filePath}`);
-    if (snapshot && stamp(initial) !== snapshot.revision) throw fileChanged(filePath);
+    if (snapshot && stamp(initial, { withDigest: true }) !== snapshot.revision)
+      throw fileChanged(filePath);
     raw = await file.readFile();
   } finally {
     await file.close();

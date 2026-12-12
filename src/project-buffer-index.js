@@ -99,6 +99,20 @@ module.exports = class ProjectBufferIndex {
     return first(this.byPath.get(path))?.buffer;
   }
 
+  forPaths(paths) {
+    this.paths.refresh();
+    const matches = new Map();
+    for (const path of paths) {
+      const entries = this.byPath.get(path);
+      if (entries && !matches.has(path))
+        matches.set(
+          path,
+          Array.from(entries, (entry) => entry.buffer),
+        );
+    }
+    return matches;
+  }
+
   forId(id) {
     return first(this.byId.get(id))?.buffer;
   }

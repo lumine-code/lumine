@@ -79,8 +79,12 @@ function fileChanged(filePath) {
   );
 }
 
-function stamp(stat) {
-  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.mode}`;
+function stamp(stat, { withDigest = false } = {}) {
+  // Windows may advance the metadata timestamp after a file is opened.
+  // Only the handoff between two SHA-256 reads can tolerate that drift.
+  // During either read and before publication, check the full stamp.
+  const ctime = withDigest && process.platform === "win32" ? "" : stat.ctimeNs;
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${ctime}:${stat.mode}`;
 }
 
 function bomLength(bytes) {
@@ -102,17 +106,25 @@ async function fingerprint(filePath, blocks, searchedSize, signal, didCaptureRev
     let offset = 0;
     let index = 0;
     let bom;
+    let prefix;
     for await (const raw of file.createReadStream({ autoClose: false, signal })) {
       hash.update(raw);
       let bytes = raw;
       if (bom === undefined) {
-        if ((raw[0] === 0xff && raw[1] === 0xfe) || (raw[0] === 0xfe && raw[1] === 0xff)) {
+        // A short read can split the BOM. Hash each byte once, but wait
+        // for the whole prefix before comparing ripgrep's byte offsets.
+        if (prefix) bytes = Buffer.concat([prefix, raw]);
+        if (bytes.length < 3 && BigInt(bytes.length) < initial.size) {
+          prefix = bytes;
+          continue;
+        }
+        if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) {
           throw Object.assign(new Error(`Project replacement requires UTF-8 text: ${filePath}`), {
             code: "ERR_PROJECT_REPLACE_ENCODING",
           });
         }
-        bom = bomLength(raw);
-        bytes = raw.subarray(bom);
+        bom = bomLength(bytes);
+        bytes = bytes.subarray(bom);
       }
       const end = offset + bytes.length;
       while (index < blocks.length && blocks[index].offset < end) {
@@ -140,7 +152,7 @@ async function fingerprint(filePath, blocks, searchedSize, signal, didCaptureRev
     ) {
       throw fileChanged(filePath);
     }
-    return { realPath, revision, digest: hash.digest("hex") };
+    return { realPath, revision: stamp(initial, { withDigest: true }), digest: hash.digest("hex") };
   } finally {
     await file.close();
   }
