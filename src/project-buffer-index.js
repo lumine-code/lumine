@@ -1,4 +1,5 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
+const BufferPathObserver = require("./buffer-path-observer");
 
 function append(groups, key, entry) {
   let group = groups.get(key);
@@ -25,7 +26,7 @@ module.exports = class ProjectBufferIndex {
   entries = new Map();
   byId = new Map();
   byPath = new Map();
-  pendingMoves = new Set();
+  paths = new BufferPathObserver();
   nextOrder = 0;
 
   add(buffer) {
@@ -34,7 +35,7 @@ module.exports = class ProjectBufferIndex {
     const entry = { buffer, id: buffer.getId(), path: buffer.getPath(), subscriptions };
     this.insert(entry);
     subscriptions.add(
-      buffer.onDidUpdatePath((path) => this.updatePath(entry, path), this.pendingMoves),
+      this.paths.observe(buffer, (path) => this.updatePath(entry, path)),
       buffer.onDidDestroy(() => this.remove(buffer)),
     );
     return subscriptions;
@@ -94,7 +95,7 @@ module.exports = class ProjectBufferIndex {
   }
 
   forPath(path) {
-    for (const buffer of this.pendingMoves) buffer.updatePathIndex();
+    this.paths.refresh();
     return first(this.byPath.get(path))?.buffer;
   }
 
@@ -104,7 +105,7 @@ module.exports = class ProjectBufferIndex {
 
   retainedFor({ id, filePath }, retained) {
     if (!retained.size) return;
-    for (const buffer of this.pendingMoves) buffer.updatePathIndex();
+    this.paths.refresh();
     const byId = first(this.byId.get(id), retained);
     const byPath = filePath && first(this.byPath.get(filePath), retained);
     // Restore originally chose the first buffer matching either key.

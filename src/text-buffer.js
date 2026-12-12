@@ -773,22 +773,8 @@ class TextBuffer {
   // Keep the project and workspace indexes current before a path, language or
   // file-state observer can open another document. No public event is implied
   // until the backing store has finished its transition.
-  onDidUpdatePath(callback, pendingMoves) {
-    // A custom file may change its path without a rename event halfway
-    // through an asynchronous setPath. Only those buffers need polling.
-    const trackMove = () => {
-      if (this.relocatingFile) pendingMoves.add(this);
-      else pendingMoves.delete(this);
-    };
-    if (this.relocatingFile) trackMove();
-    const subscription = this.emitter.on("did-update-path", (path) => {
-      trackMove();
-      callback(path);
-    });
-    return new Disposable(() => {
-      subscription.dispose();
-      pendingMoves.delete(this);
-    });
+  onDidUpdatePath(callback) {
+    return this.emitter.on("did-update-path", callback);
   }
 
   // Path identity changes independently of text revisions, including a move

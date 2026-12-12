@@ -37,6 +37,26 @@ function fileAt(filePath) {
   };
 }
 
+test("a path subscription can outlive an index and be released independently", (t) => {
+  const project = createProject(t);
+  const buffer = new TextBuffer();
+  const file = fileAt("before");
+  buffer.setFile(file);
+  project.addBuffer(buffer);
+  const updated = t.mock.fn();
+  const observer = buffer.onDidUpdatePath(updated);
+  file.setPath("after");
+  assert.equal(updated.mock.calls[0].arguments[0], "after");
+  observer.dispose();
+  observer.dispose();
+  file.setPath("final");
+  assert.equal(updated.mock.callCount(), 1);
+  assert.equal(project.findBufferForPath("final"), buffer);
+  const last = buffer.onDidUpdatePath(() => {});
+  buffer.destroy();
+  last.dispose();
+});
+
 test("the first registered project buffer wins on exact collisions, rename and removal", async (t) => {
   const project = createProject(t);
   const first = new TextBuffer();

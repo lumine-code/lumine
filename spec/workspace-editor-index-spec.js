@@ -190,6 +190,40 @@ describe("Workspace editor lookup", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("releases the last pane during a move without retiring the project's path observer", async () => {
+    const gate = Promise.withResolvers();
+    const editor = workspace.buildTextEditor();
+    const buffer = editor.getBuffer().retain();
+    let name = filePath;
+    const file = {
+      getPath: () => name,
+      setPath: () => gate.promise,
+      existsSync: () => false,
+      onDidChange: () => new Disposable(),
+    };
+    buffer.setFile(file);
+    lumine.project.addBuffer(buffer);
+    const target = filePath + ".moved";
+    const move = buffer.relocateFile(target);
+    try {
+      const right = pane.splitRight({ items: [editor] });
+      name = target;
+      expect(workspace.getTextEditorsForPath(target)).toEqual([editor]);
+      right.destroy();
+      expect(editor.isDestroyed()).toBeTrue();
+      const read = spyOn(file, "getPath").and.callThrough();
+      expect(workspace.getTextEditorsForPath(target)).toEqual([]);
+      expect(read).not.toHaveBeenCalled();
+      name = filePath;
+      expect(lumine.project.findBufferForPath(filePath)).toBe(buffer);
+      expect(lumine.project.findBufferForPath(target)).toBeUndefined();
+    } finally {
+      gate.resolve();
+      await move;
+      buffer.release();
+    }
+  });
+
   it("tracks a custom source while its asynchronous move is still settling", async () => {
     const moving = Promise.withResolvers();
     let name = filePath,

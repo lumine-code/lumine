@@ -1,5 +1,6 @@
 const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
+const BufferPathObserver = require("./buffer-path-observer");
 const TextEditor = require("./text-editor");
 
 // Paths are lexical. Resolving symlinks here would turn a lookup into I/O and
@@ -28,7 +29,7 @@ module.exports = class WorkspaceEditorIndex {
     this.byBuffer = new Map();
     this.byPath = new Map();
     this.byExactPath = new Map();
-    this.pendingMoves = new Set();
+    this.paths = new BufferPathObserver();
   }
 
   updatePath(group, filePath) {
@@ -53,9 +54,9 @@ module.exports = class WorkspaceEditorIndex {
     if (!group) {
       group = { editors: new Set() };
       this.updatePath(group, buffer.getPath());
-      group.subscription = buffer.onDidUpdatePath((filePath) => {
+      group.subscription = this.paths.observe(buffer, (filePath) => {
         if (this.byBuffer.get(buffer) === group) this.updatePath(group, filePath);
-      }, this.pendingMoves);
+      });
       this.byBuffer.set(buffer, group);
     }
     group.editors.add(item);
@@ -71,7 +72,7 @@ module.exports = class WorkspaceEditorIndex {
   }
 
   forPath(filePath, exact) {
-    for (const buffer of this.pendingMoves) buffer.updatePathIndex();
+    this.paths.refresh();
     const groups = exact ? this.byExactPath.get(filePath) : this.byPath.get(pathKey(filePath));
     if (!groups) return [];
     if (groups.size === 1) {
