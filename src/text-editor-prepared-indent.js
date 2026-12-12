@@ -102,11 +102,11 @@ async function adjustBasis(editor, source, delta, check) {
 
 // Keep independent pastes independent, but never reindent the same row twice.
 function rowRanges(records) {
+  const ranges = [];
+  for (const { marker, indent } of records) if (indent) ranges.push(marker.getBufferRange());
+  ranges.sort((a, b) => a.start.compare(b.start));
   const result = [];
-  for (const record of records
-    .filter((r) => r.indent)
-    .sort((a, b) => a.marker.getBufferRange().start.compare(b.marker.getBufferRange().start))) {
-    const range = record.marker.getBufferRange();
+  for (const range of ranges) {
     const start = range.start.row,
       end = range.end.row - (range.end.column === 0 ? 1 : 0);
     if (end < start) continue;
@@ -157,7 +157,10 @@ async function prepare(editor, data, options, queue) {
     range: selection.getBufferRange(),
     reversed: selection.isReversed(),
   }));
-  const current = editor.captureTextMutationGuard(options);
+  const current = editor.captureTextMutationGuard(options, null);
+  const currentSelections = editor.cacheSelectionCheck(() =>
+    editor.matchesSelectionState(selections),
+  );
   const isCurrent = () =>
     current() &&
     !signal.aborted &&
@@ -167,13 +170,7 @@ async function prepare(editor, data, options, queue) {
     editor.getTabLength() === tabLength &&
     editor.getSoftTabs() === softTabs &&
     buffer.getPreferredLineEnding() === lineEnding &&
-    editor
-      .getSelections()
-      .every(
-        (selection, i) =>
-          selection === selections[i]?.selection &&
-          selection.isReversed() === selections[i].reversed,
-      );
+    currentSelections();
   const check = () => {
     if (!isCurrent()) throw aborted();
   };
@@ -227,19 +224,20 @@ async function prepare(editor, data, options, queue) {
         staged.foldBufferRange(marker.getRange());
     }
     staged.suppressSelectionMerging = true;
-    staged.setSelectedBufferRanges(
-      selections.map((s) => s.range),
-      { preserveFolds: true },
-    );
-    const owners = new Map(
-      staged.getSelections().map((s, i) => {
-        s.setBufferRange(selections[i].range, {
+    const owners = new Map();
+    const setStagedSelections = (ranges, options) => {
+      staged.setSelectedBufferRanges(ranges, options);
+      owners.clear();
+      staged.getSelections().forEach((selection, i) => {
+        selection.setBufferRange(ranges[i], {
+          ...options,
           reversed: selections[i].reversed,
-          preserveFolds: true,
         });
-        return [s, selections[i].selection];
-      }),
-    );
+        owners.set(selection, selections[i].selection);
+      });
+    };
+    const initialRanges = selections.map(({ range }) => range);
+    setStagedSelections(initialRanges, { preserveFolds: true });
     const checkpoint = draft.createCheckpoint();
     const records = [],
       appliedChanges = [];
@@ -260,19 +258,14 @@ async function prepare(editor, data, options, queue) {
     } else if (data.move) {
       staged[data.move](options);
       const movement = draft.historyProvider.getChangesSinceCheckpoint(checkpoint).coordinateMap;
-      if (movement) {
-        const translated = selections.map((s) => moveSelectionRange(s.range, movement));
-        staged.setSelectedBufferRanges(translated, { preserveFolds: true, autoscroll: false });
-        owners.clear();
-        staged.getSelections().forEach((selection, i) => {
-          selection.setBufferRange(translated[i], {
-            reversed: selections[i].reversed,
+      if (movement)
+        setStagedSelections(
+          initialRanges.map((range) => moveSelectionRange(range, movement)),
+          {
             preserveFolds: true,
             autoscroll: false,
-          });
-          owners.set(selection, selections[i].selection);
-        });
-      }
+          },
+        );
     } else {
       const metadata = data.metadata ?? {};
       const targets = staged.getSelectionsOrderedByBufferPosition();
@@ -350,6 +343,12 @@ async function prepare(editor, data, options, queue) {
         });
       }
     }
+    if (
+      data.move &&
+      !draft.getChangesSinceCheckpoint(checkpoint).length &&
+      staged.hasSelectedBufferRanges(initialRanges)
+    )
+      return false;
     const ranges = mutation
       ? mutation.ranges
       : data.move
@@ -357,13 +356,6 @@ async function prepare(editor, data, options, queue) {
             staged.getSelectionsOrderedByBufferPosition().map((s) => s.getBufferRowRange()),
           )
         : rowRanges(records);
-    if (
-      data.move &&
-      !draft.getChangesSinceCheckpoint(checkpoint).length &&
-      staged.getSelections().length === selections.length &&
-      staged.getSelections().every((s, i) => s.getBufferRange().isEqual(selections[i].range))
-    )
-      return false;
     // The prospective text can exceed the limit before a committed edit would
     // suspend the live parser. Keep staged indentation without opening a fork.
     if (ranges.length && mode.allowsSyntaxForSnapshot?.(draft.getTextSnapshot()) !== false) {
@@ -430,13 +422,13 @@ async function prepare(editor, data, options, queue) {
     check();
     staged.suppressSelectionMerging = false;
     staged.mergeIntersectingSelections(() => {});
-    const finalSelections = staged.getSelections().map((selection) => ({
-      owner: owners.get(selection),
-      range: selection.getBufferRange(),
-      reversed: selection.isReversed(),
-    }));
-    if (finalSelections.some((selection) => !selection.owner))
-      throw new Error("Prepared indentation created an unowned selection");
+    const survivingOwners = new Set();
+    const finalSelections = staged.getSelections().map((selection) => {
+      const owner = owners.get(selection);
+      if (!owner) throw new Error("Prepared indentation created an unowned selection");
+      survivingOwners.add(owner);
+      return { owner, range: selection.getBufferRange(), reversed: selection.isReversed() };
+    });
     const finalSource = draft.getTextSnapshot();
     const events = records.map(({ marker, text }) => {
       const range = marker.getBufferRange();
@@ -464,14 +456,14 @@ async function prepare(editor, data, options, queue) {
           }
           for (const range of desired.values()) editor.foldBufferRange(range);
         }
-        const survivors = new Set(finalSelections.map((s) => s.owner));
         for (const { owner, range, reversed } of finalSelections)
           owner.setBufferRange(range, {
             reversed,
             autoscroll: false,
             preserveFolds: Boolean(data.move || mutation),
           });
-        for (const { selection } of selections) if (!survivors.has(selection)) selection.destroy();
+        for (const { selection } of selections)
+          if (!survivingOwners.has(selection)) selection.destroy();
       });
       editor.mergeIntersectingSelections(() => {});
       committedRevision = buffer.getTextRevision();
