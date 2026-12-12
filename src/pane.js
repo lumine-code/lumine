@@ -1,6 +1,13 @@
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const PaneAxis = require("./pane-axis");
 const PaneItemSaveBatch = require("./pane-item-save-batch");
+const { fileEditorForItem } = require("./item-text-editors");
+const {
+  confirmItemsClose,
+  documentForItem,
+  saveState,
+  needsNewApproval,
+} = require("./pane-item-close-batch");
 const TextEditor = require("./text-editor");
 const { createPaneElement } = require("./pane-element");
 const completeCleanup = require("./complete-cleanup");
@@ -35,6 +42,7 @@ let nextInstanceId = 1;
 module.exports = class Pane {
   #itemIdentities = new Set();
   #removingItems = new WeakSet();
+  #notifyingClose = new WeakSet();
 
   inspect() {
     return `Pane ${this.id}`;
@@ -1316,9 +1324,9 @@ module.exports = class Pane {
   }
 
   /** @private Run close listeners without removing the item, then expose a synchronous commit. */
-  prepareToDestroyItem(item, force, { canDestroy } = {}) {
-    const index = this.items.indexOf(item);
-    if (index === -1) return null;
+  prepareToDestroyItem(item, force, { canDestroy, deferPrompt = false, index } = {}) {
+    if (!this.hasItem(item) || this.#removingItems.has(item) || this.#notifyingClose.has(item))
+      return null;
 
     if (
       !force &&
@@ -1329,11 +1337,17 @@ module.exports = class Pane {
       return null;
     }
 
-    const ready = () =>
-      !this.isDestroyed() &&
-      this.items.includes(item) &&
-      !(typeof item.isDestroyed === "function" && item.isDestroyed()) &&
-      (!canDestroy || canDestroy());
+    const attached = () =>
+      this.isAlive() &&
+      this.hasItem(item) &&
+      !this.#removingItems.has(item) &&
+      !item.isDestroyed?.();
+    let checkApproval;
+    const ready = () => {
+      if (!attached()) return false;
+      if (canDestroy && (!canDestroy() || !attached())) return false;
+      return !checkApproval || (checkApproval() && attached());
+    };
     const prepared = {
       canDestroy: ready,
       destroy: () => {
@@ -1346,23 +1360,43 @@ module.exports = class Pane {
     const hasItemListeners = this.emitter.listenerCountForEventName("will-destroy-item") > 0;
     const hasContainerListeners =
       this.container?.emitter.listenerCountForEventName("will-destroy-pane-item") > 0;
-    const prompts = !force && this.shouldPromptToSaveItem(item);
+    const checkSave = !force && !deferPrompt;
+    const prompts = checkSave && this.shouldPromptToSaveItem(item);
     // Ordinary closes without listeners must still take effect synchronously.
     if (!hasItemListeners && !hasContainerListeners && !prompts) return prepared;
     return (async () => {
-      if (hasItemListeners) await this.emitter.emitAsync("will-destroy-item", { item, index });
-      if (this.container?.emitter.listenerCountForEventName("will-destroy-pane-item") > 0) {
-        let prevented = false;
-        await this.container.willDestroyPaneItem({
-          item,
-          index,
-          pane: this,
-          prevent: () => (prevented = true),
-        });
-        if (prevented) return null;
+      if ((hasItemListeners || hasContainerListeners) && this.itemAtIndex(index) !== item)
+        index = this.items.indexOf(item);
+      this.#notifyingClose.add(item);
+      try {
+        if (hasItemListeners) await this.emitter.emitAsync("will-destroy-item", { item, index });
+        if (!attached()) return null;
+        if (this.container?.emitter.listenerCountForEventName("will-destroy-pane-item") > 0) {
+          let prevented = false;
+          await this.container.willDestroyPaneItem({
+            item,
+            index,
+            pane: this,
+            prevent: () => (prevented = true),
+          });
+          if (prevented || !attached()) return null;
+        }
+      } finally {
+        this.#notifyingClose.delete(item);
       }
-      if (!force && this.shouldPromptToSaveItem(item)) {
-        if (!(await this.promptToSaveItem(item))) return null;
+      if (checkSave) {
+        if (this.shouldPromptToSaveItem(item)) {
+          const document = documentForItem(item);
+          const before = saveState(item);
+          if (!(await this.promptToSaveItem(item)) || !attached()) return null;
+          checkApproval = () =>
+            documentForItem(item) === document &&
+            !needsNewApproval({ pane: this, item }, {}, before, saveState(item));
+        } else {
+          // A concurrent close can remove the other split after the listener
+          // returns, making this the last dirty view at commit time.
+          checkApproval = () => !this.shouldPromptToSaveItem(item);
+        }
       }
       return prepared;
     })();
@@ -1423,72 +1457,50 @@ module.exports = class Pane {
     throw new SaveConflictedError("Save cancelled due to conflict");
   }
 
-  promptToSaveItem(item, options = {}) {
+  async promptToSaveItem(item, options = {}) {
+    if (!this.shouldPromptToSaveItem(item, options)) return true;
+    if (typeof item.getURI !== "function" && typeof item.getUri !== "function") return true;
     const window = this.container?.getWindow() ?? this.applicationDelegate;
-    return new Promise((resolve, reject) => {
-      if (!this.shouldPromptToSaveItem(item, options)) {
-        return resolve(true);
+    const title = item.getTitle?.() || getItemURI(item);
+    const removed = item.getFileState?.() === "removed";
+    let message = removed
+      ? `'${title}' was deleted on disk. Do you still want to save this file?`
+      : `'${title}' has changes, do you want to save them?`;
+    let retryAs = false;
+    while (true) {
+      const current = captureSaveTarget(this, item);
+      const before = saveState(item);
+      const response = await window.confirm({
+        message,
+        detail: "Your changes will be lost if you close this item without saving.",
+        buttons: [retryAs ? "Save as" : "Save", "Cancel", "&Don't Save"],
+      });
+      if (!current()) return false;
+      if (response === 2)
+        return !needsNewApproval({ pane: this, item }, options, before, saveState(item));
+      if (response !== 0) return false;
+
+      const saveAs = retryAs || getItemURI(item) == null;
+      if (typeof item[saveAs ? "saveAs" : "save"] !== "function") return false;
+      let error;
+      try {
+        const save = saveAs ? this.saveItemAs : this.saveItem;
+        await save(item, (failure) => {
+          error = failure;
+        });
+      } catch (failure) {
+        if (isSaveCancellationError(failure)) return false;
+        throw failure;
       }
-
-      let uri;
-      if (typeof item.getURI === "function") {
-        uri = item.getURI();
-      } else if (typeof item.getUri === "function") {
-        uri = item.getUri();
-      } else {
-        return resolve(true);
+      if (!error) return !hasUnsavedChanges(item);
+      if (isSaveCancellationError(error) || !current()) return false;
+      if (usesSavePreflight(item)) {
+        this.handleSaveError(error, item);
+        return false;
       }
-
-      const title = (typeof item.getTitle === "function" && item.getTitle()) || uri;
-
-      const saveDialog = (saveButtonText, saveFn, message) => {
-        const isCurrent = captureEditorTarget(item);
-        window
-          .confirm({
-            message,
-            detail: "Your changes will be lost if you close this item without saving.",
-            buttons: [saveButtonText, "Cancel", "&Don't Save"],
-          })
-          .then((response) => {
-            if (!isCurrent()) return resolve(false);
-            switch (response) {
-              case 0:
-                return saveFn(item, (error) => {
-                  if (error && usesSavePreflight(item)) {
-                    if (!isSaveCancellationError(error)) this.handleSaveError(error, item);
-                    resolve(false);
-                  } else if (error instanceof SaveCancelledError) {
-                    resolve(false);
-                  } else if (error) {
-                    saveDialog(
-                      "Save as",
-                      this.saveItemAs,
-                      `'${title}' could not be saved.\nError: ${this.getMessageForErrorCode(
-                        error.code,
-                      )}`,
-                    );
-                  } else {
-                    resolve(!hasUnsavedChanges(item));
-                  }
-                });
-              case 1:
-                return resolve(false);
-              case 2:
-                return resolve(true);
-            }
-          })
-          .catch(reject);
-      };
-
-      // A pane item whose backing file was removed gets a clearer, more
-      // accurate message than the generic "has changes" prompt.
-      const removed = item.getFileState?.() === "removed";
-      const message = removed
-        ? `'${title}' was deleted on disk. Do you still want to save this file?`
-        : `'${title}' has changes, do you want to save them?`;
-
-      saveDialog("Save", this.saveItem, message);
-    });
+      retryAs = true;
+      message = `'${title}' could not be saved.\nError: ${this.getMessageForErrorCode(error.code)}`;
+    }
   }
 
   shouldPromptToSaveItem(item, options = {}) {
@@ -1564,7 +1576,7 @@ module.exports = class Pane {
             item.getFileState?.() === "conflicted" &&
             lumine.config.get("core.promptOnSaveConflictedFile")
           ) {
-            const isCurrent = captureEditorTarget(item);
+            const isCurrent = captureSaveTarget(this, item);
             return this.promptOnSaveConflictedFile(item).then(() => {
               if (!isCurrent()) throw new SaveCancelledError("Save target changed");
               return save();
@@ -1585,25 +1597,17 @@ module.exports = class Pane {
     }
   }
 
-  completeSave(item, nextAction, save) {
-    return promisify(save)
-      .then((result) => {
-        assertSaveCompleted(item, result);
-        if (nextAction) nextAction();
-      })
-      .catch((error) => {
-        // Explicit callers can observe a cancellation. Commands consume it
-        // without reporting a failed write.
-        if (isSaveCancellationError(error)) {
-          if (nextAction) nextAction(error);
-          throw error;
-        }
-        if (nextAction) {
-          nextAction(error);
-        } else {
-          this.handleSaveError(error, item);
-        }
-      });
+  async completeSave(item, nextAction, save) {
+    try {
+      assertSaveCompleted(item, await save());
+    } catch (error) {
+      if (nextAction) nextAction(error);
+      if (isSaveCancellationError(error)) throw error;
+      if (!nextAction) this.handleSaveError(error, item);
+      return;
+    }
+    // A continuation that throws must not run a second time as a save error.
+    if (nextAction) nextAction();
   }
 
   /**
@@ -1626,31 +1630,24 @@ module.exports = class Pane {
       typeof item.getSaveDialogOptions === "function" ? item.getSaveDialogOptions() : {};
 
     const itemPath = item.getPath();
-    const isCurrent = captureEditorTarget(item);
-    const usesPreflight = usesSavePreflight(item);
-    const itemRevision = usesPreflight ? item.getPaneItemRevision?.() : undefined;
+    const isCurrent = captureSaveTarget(this, item);
     if (itemPath && !saveOptions.defaultPath) saveOptions.defaultPath = itemPath;
 
     const window = this.container?.getWindow() ?? this.applicationDelegate;
     const { filePath: newItemPath } = await window.showSaveDialog(saveOptions);
-    if (
-      !newItemPath ||
-      !isCurrent() ||
-      (usesPreflight &&
-        (item.getPath() !== itemPath || item.getPaneItemRevision?.() !== itemRevision))
-    ) {
+    if (!newItemPath || !isCurrent()) {
       return nextAction ? nextAction(new SaveCancelledError("Save Cancelled")) : undefined;
     }
 
     try {
-      const result = await promisify(() => item.saveAs(newItemPath));
-      assertSaveCompleted(item, result);
-      return nextAction ? nextAction() : undefined;
+      assertSaveCompleted(item, await item.saveAs(newItemPath));
     } catch (error) {
       if (nextAction) return nextAction(error);
       if (isSaveCancellationError(error)) return;
       this.handleSaveError(error, item);
+      return;
     }
+    return nextAction ? nextAction() : undefined;
   }
 
   /**
@@ -1672,23 +1669,30 @@ module.exports = class Pane {
       this.getItemsToSave().map((item) => {
         // Saving an earlier item can synchronously close or move this view.
         if (!this.hasItem(item) || item.isDestroyed?.()) return;
-        if (getItemURI(item) != null && typeof item.savePendingChanges === "function") {
-          return this.completeSave(item, undefined, () =>
-            item.savePendingChanges(() => this.promptOnSaveConflictedFile(item)),
-          );
-        }
         return saves.save(this, item);
       }),
     );
   }
 
   getItemsToSave() {
-    return this.getItems().filter((item) => {
-      if (item.isDestroyed?.()) return false;
-      const method = getItemURI(item) == null ? "saveAs" : "save";
-      if (typeof item[method] !== "function") return false;
-      return hasUnsavedChanges(item);
-    });
+    return this.getItems().filter((item) => this.isItemToSave(item));
+  }
+
+  /** @private */
+  isItemToSave(item) {
+    if (item.isDestroyed?.()) return false;
+    const method = getItemURI(item) == null ? "saveAs" : "save";
+    return typeof item[method] === "function" && hasUnsavedChanges(item);
+  }
+
+  /** @private */
+  saveDirtyItem(item) {
+    if (getItemURI(item) != null && typeof item.savePendingChanges === "function") {
+      return this.completeSave(item, undefined, () =>
+        item.savePendingChanges(() => this.promptOnSaveConflictedFile(item)),
+      );
+    }
+    return this.saveItem(item);
   }
 
   /**
@@ -2063,12 +2067,27 @@ module.exports = class Pane {
    * @returns {Promise} that resolves once the pane is either closed, or the closing has been cancelled.
    * @private
    */
-  close() {
-    return Promise.all(this.getItems().map((item) => this.promptToSaveItem(item))).then(
-      (results) => {
-        if (!results.includes(false)) return this.destroy();
-      },
+  async close() {
+    const items = this.getItems();
+    if (!items.length) return this.destroy();
+    // Run vetoes before asking about shared documents. A cancellation or a
+    // new edit during a later prompt leaves the entire pane intact.
+    const prepared = await Promise.all(
+      items.map((item, index) =>
+        this.prepareToDestroyItem(item, false, { deferPrompt: true, index }),
+      ),
     );
+    if (this.items.length !== items.length || prepared.some((entry) => !entry?.canDestroy()))
+      return;
+    const entries = items.map((item) => ({ pane: this, item }));
+    return confirmItemsClose(this.container?.workspace, entries, {}, () => {
+      if (prepared.some((entry) => !entry.canDestroy())) return false;
+      // The final pane stays mounted. Commit the prepared removals directly
+      // so destroyItems() cannot run the same listeners and dialogs again.
+      if (this.container?.isAlive() && this.container.getPanes().length === 1)
+        return prepared.map((entry) => entry.destroy());
+      return this.destroy();
+    });
   }
 
   handleSaveError(error, item) {
@@ -2139,13 +2158,25 @@ function getItemURI(item) {
   if (typeof item.getUri === "function") return item.getUri();
 }
 
-// A dialog grants permission for the editor path shown when it opened.
-// Comparing names alone misses a move away and back while it was open.
-function captureEditorTarget(item) {
-  if (!(item instanceof TextEditor)) return () => true;
-  const buffer = item.getBuffer();
-  const revision = buffer.getPathRevision();
-  return () => !item.isDestroyed() && buffer.getPathRevision() === revision;
+// A dialog grants permission for one document at one path. Reusing the
+// same view or moving away and back cannot transfer that permission.
+function captureSaveTarget(pane, item) {
+  const attached = pane.hasItem(item);
+  const document = documentForItem(item);
+  const buffer = fileEditorForItem(item)?.getBuffer();
+  const path = item.getPath?.();
+  const uri = getItemURI(item);
+  const revision = item.getPaneItemRevision?.();
+  const pathRevision = buffer?.getPathRevision();
+  return () =>
+    !item.isDestroyed?.() &&
+    (!attached || (pane.isAlive() && pane.hasItem(item))) &&
+    documentForItem(item) === document &&
+    fileEditorForItem(item)?.getBuffer() === buffer &&
+    item.getPath?.() === path &&
+    getItemURI(item) === uri &&
+    item.getPaneItemRevision?.() === revision &&
+    buffer?.getPathRevision() === pathRevision;
 }
 
 function hasUnsavedChanges(item) {
@@ -2161,12 +2192,4 @@ function usesSavePreflight(item) {
 
 function assertSaveCompleted(item, result) {
   if (result === false && usesSavePreflight(item)) throw new SaveCancelledError("Save cancelled");
-}
-
-function promisify(callback) {
-  try {
-    return Promise.resolve(callback());
-  } catch (error) {
-    return Promise.reject(error);
-  }
 }

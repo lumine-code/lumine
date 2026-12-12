@@ -861,12 +861,23 @@ describe("PaneContainer", () => {
 
     beforeEach(() => {
       class TestItem {
+        constructor() {
+          this.fileState = "modified";
+          this.save = jasmine.createSpy("save").and.callFake(() => {
+            this.fileState = "unmodified";
+          });
+        }
+
         canCopy() {
           return false;
         }
 
+        getFileState() {
+          return this.fileState;
+        }
+
         shouldPromptToSave() {
-          return true;
+          return this.fileState !== "unmodified";
         }
         getURI() {
           return "test";
@@ -883,8 +894,25 @@ describe("PaneContainer", () => {
     it("returns true if the user saves all modified files when prompted", async () => {
       confirm.and.returnValue(Promise.resolve(0));
       const saved = await container.confirmClose();
-      expect(confirm).toHaveBeenCalled();
+      expect(confirm).toHaveBeenCalledTimes(2);
       expect(saved).toBeTruthy();
+      for (const item of container.getPaneItems()) {
+        expect(item.save).toHaveBeenCalledTimes(1);
+        expect(item.getFileState()).toBe("unmodified");
+      }
+    });
+
+    it("refuses to close if the save method disappears while the first prompt is open", async () => {
+      const dialog = Promise.withResolvers();
+      confirm.and.returnValue(dialog.promise);
+      const closing = container.confirmClose();
+      const [first, second] = container.getPaneItems();
+      delete first.save;
+      dialog.resolve(0);
+      expect(await closing).toBeFalse();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(first.getFileState()).toBe("modified");
+      expect(second.save).not.toHaveBeenCalled();
     });
 
     it("returns false if the user cancels saving any modified file", async () => {
@@ -892,6 +920,7 @@ describe("PaneContainer", () => {
       const saved = await container.confirmClose();
       expect(confirm).toHaveBeenCalledTimes(1);
       expect(saved).toBeFalsy();
+      for (const item of container.getPaneItems()) expect(item.save).not.toHaveBeenCalled();
     });
   });
 

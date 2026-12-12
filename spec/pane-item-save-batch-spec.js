@@ -1,4 +1,5 @@
 const path = require("node:path");
+const PaneItemSaveBatch = require("../src/pane-item-save-batch");
 
 describe("Saving shared documents", () => {
   let workspace, pane, filePath;
@@ -49,6 +50,58 @@ describe("Saving shared documents", () => {
     expect(leftDialog).not.toHaveBeenCalled();
     expect(rightDialog).toHaveBeenCalledTimes(1);
     expect(rightDialog.calls.first().args[0]).toBe(split);
+  });
+
+  it("uses one active package view for a pending save of a shared document", async () => {
+    const document = {};
+    const view = () => ({
+      canCopy: () => false,
+      getURI: () => "test://document",
+      getFileState: () => "unmodified",
+      hasPendingChanges: () => true,
+      getPaneItemDocument: () => document,
+      save: jasmine.createSpy("save"),
+      savePendingChanges: jasmine.createSpy("savePendingChanges").and.resolveTo(true),
+    });
+    const first = view();
+    const split = view();
+    pane.addItem(first);
+    const right = pane.splitRight({ items: [split] });
+    right.activateItem(split);
+    right.activate();
+    await workspace.saveAll();
+    expect(first.savePendingChanges).not.toHaveBeenCalled();
+    expect(split.savePendingChanges).toHaveBeenCalledTimes(1);
+    expect(first.save).not.toHaveBeenCalled();
+    expect(split.save).not.toHaveBeenCalled();
+  });
+
+  it("shares the in-flight write when a save hook synchronously revisits the batch", async () => {
+    const editor = addEditor();
+    editor.setText("pending");
+    const saves = new PaneItemSaveBatch(pane);
+    let nested;
+    const save = spyOn(editor, "save").and.callFake(() => {
+      if (save.calls.count() === 1) nested = pane.saveItems(saves);
+      return Promise.resolve();
+    });
+    await pane.saveItems(saves);
+    await nested;
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves edits made while a single-editor discard dialog is open", async () => {
+    const editor = addEditor();
+    editor.setText("before");
+    spyOn(editor, "shouldPromptToSave").and.returnValue(true);
+    const dialog = Promise.withResolvers();
+    spyOn(pane.getContainer().getWindow(), "confirm").and.returnValue(dialog.promise);
+    const closing = pane.destroyItem(editor);
+    editor.setText("after");
+    dialog.resolve(2);
+    expect(await closing).toBeFalse();
+    expect(editor.getText()).toBe("after");
+    expect(pane.hasItem(editor)).toBeTrue();
   });
 
   it("cancels a save-as choice if the path changed away and back during the dialog", async () => {

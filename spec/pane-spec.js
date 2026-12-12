@@ -1164,6 +1164,21 @@ describe("Pane", () => {
       );
     });
 
+    for (const method of ["saveItem", "saveItemAs"]) {
+      it(`does not repeat a throwing ${method} continuation as a write failure`, async () => {
+        const item = pane.getActiveItem();
+        item.uri = "test://continuation";
+        item.save = item.saveAs = () => true;
+        const continuation = jasmine
+          .createSpy("continuation")
+          .and.throwError("continuation failed");
+        await expectAsync(pane[method](item, continuation)).toBeRejectedWithError(
+          "continuation failed",
+        );
+        expect(continuation).toHaveBeenCalledOnceWith();
+      });
+    }
+
     describe("when the active item has a uri", () => {
       beforeEach(() => {
         pane.getActiveItem().uri = "test";
@@ -1588,6 +1603,123 @@ describe("Pane", () => {
   });
 
   describe("::close()", () => {
+    it("cancels the whole close when an earlier discard is superseded by an edit", async () => {
+      const first = new Item("A");
+      const second = new Item("B");
+      const pane = new Pane(paneParams({ items: [first, second] }));
+      let revision = 1;
+      first.getPaneItemRevision = () => revision;
+      first.shouldPromptToSave = second.shouldPromptToSave = () => true;
+      confirm.and.callFake(async () => {
+        if (confirm.calls.count() === 2) revision++;
+        return 2;
+      });
+      await pane.close();
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(pane.getItems()).toEqual([first, second]);
+      expect(pane.isAlive()).toBeTrue();
+    });
+
+    it("asks once per shared document in the last pane and runs its vetoes once", async () => {
+      const container = new PaneContainer(paneParams());
+      const pane = container.getRoot();
+      const shared = {};
+      const first = new Item("A");
+      const second = new Item("B");
+      first.getPaneItemDocument = second.getPaneItemDocument = () => shared;
+      first.shouldPromptToSave = second.shouldPromptToSave = () => true;
+      const willClose = jasmine.createSpy("willClose");
+      const sub = pane.onWillDestroyItem(willClose);
+      pane.addItems([first, second]);
+      confirm.and.resolveTo(2);
+      try {
+        await pane.close();
+        expect(willClose).toHaveBeenCalledTimes(2);
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(pane.isAlive()).toBeTrue();
+        expect(pane.getItems()).toEqual([]);
+      } finally {
+        sub.dispose();
+        container.destroy();
+      }
+    });
+
+    it("preserves tabs on a dismissed prompt or a save without a destination method", async () => {
+      const item = new Item("A");
+      const pane = new Pane(paneParams({ items: [item] }));
+      item.shouldPromptToSave = () => true;
+      confirm.and.returnValues(Promise.resolve(undefined), Promise.resolve(0));
+      expect(await pane.destroyItem(item)).toBeFalse();
+      expect(await pane.destroyItem(item)).toBeFalse();
+      expect(pane.hasItem(item)).toBeTrue();
+    });
+
+    it("prevents a reentrant close from destroying the same tab twice", async () => {
+      const item = new Item("A");
+      const pane = new Pane(paneParams({ items: [item] }));
+      const destroy = spyOn(item, "destroy").and.callThrough();
+      const listener = pane.onWillDestroyItem(async () => {
+        expect(await pane.destroyItem(item, true)).toBeFalse();
+      });
+      const removing = pane.onWillRemoveItem(() => pane.destroyItem(item, true));
+      try {
+        expect(await pane.destroyItem(item)).toBeTrue();
+        expect(destroy).toHaveBeenCalledTimes(1);
+      } finally {
+        listener.dispose();
+        removing.dispose();
+      }
+    });
+
+    it("does not save from the previous pane after a tab moves during confirmation", async () => {
+      const item = new Item("A", "test://moved");
+      item.shouldPromptToSave = () => true;
+      item.save = jasmine.createSpy("save");
+      const pane = new Pane(paneParams({ items: [item] }));
+      const other = new Pane(paneParams());
+      const dialog = Promise.withResolvers();
+      confirm.and.returnValue(dialog.promise);
+      const closing = pane.destroyItem(item);
+      pane.moveItemToPane(item, other, 0);
+      dialog.resolve(0);
+      expect(await closing).toBeFalse();
+      expect(item.save).not.toHaveBeenCalled();
+      expect(other.hasItem(item)).toBeTrue();
+      other.destroy();
+    });
+
+    it("rechecks ownership after a final save predicate moves the item", async () => {
+      const item = new Item("A");
+      const pane = new Pane(paneParams({ items: [item] }));
+      const other = new Pane(paneParams());
+      const listener = pane.onWillDestroyItem(async () => {});
+      const prepared = await pane.prepareToDestroyItem(item);
+      item.shouldPromptToSave = () => {
+        pane.moveItemToPane(item, other, 0);
+        return false;
+      };
+      expect(prepared.destroy()).toBeFalse();
+      expect(item.isDestroyed()).toBeFalse();
+      expect(other.hasItem(item)).toBeTrue();
+      listener.dispose();
+      other.destroy();
+    });
+
+    it("treats a declined overwrite as cancellation without asking for a different file", async () => {
+      const item = new Item("A", "test://conflict");
+      const pane = new Pane(paneParams({ items: [item] }));
+      item.shouldPromptToSave = () => true;
+      item.getFileState = () => "conflicted";
+      item.save = jasmine.createSpy("save");
+      lumine.config.set("core.promptOnSaveConflictedFile", true);
+      confirm.and.returnValues(Promise.resolve(0), Promise.resolve(1));
+      expect(await pane.destroyItem(item)).toBeFalse();
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(showSaveDialog).not.toHaveBeenCalled();
+      expect(item.save).not.toHaveBeenCalled();
+      expect(pane.hasItem(item)).toBeTrue();
+    });
+
     it("prompts to save unsaved items before destroying the pane", async () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B")] }));
       const [item1] = pane.getItems();

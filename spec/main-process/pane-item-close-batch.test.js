@@ -144,6 +144,46 @@ test("a previously covered split cannot silently switch to a different document"
   assert.equal(result, false);
 });
 
+test("parallel pane closes cannot each count the other split as a surviving view", async () => {
+  const document = {};
+  const items = [view(document), view(document)];
+  const workspace = { getPaneItems: () => [...items] };
+  const closes = items.map((item) => {
+    const pane = {
+      itemAtIndex: (i) => (i === 0 ? item : undefined),
+      promptToSaveItem: (_item, { lastView }) => !lastView,
+      shouldPromptToSaveItem: (_item, { lastView }) => lastView,
+    };
+    return confirmItemsClose(workspace, [{ item, pane }], {}, () => {
+      items.splice(items.indexOf(item), 1);
+      return true;
+    });
+  });
+  assert.deepEqual(await Promise.all(closes), [true, false]);
+  assert.equal(items.length, 1);
+});
+
+test("a package revision does not mask a later edit to its file editor", async (t) => {
+  const clipboard = TextEditor.clipboard;
+  TextEditor.setClipboard({});
+  const buffer = new TextBuffer("unsaved");
+  const editor = new TextEditor({ buffer, autoHeight: false });
+  t.after(() => {
+    editor.destroy();
+    TextEditor.setClipboard(clipboard);
+  });
+  const wrapper = view();
+  wrapper.getFileTextEditor = () => editor;
+  const second = view();
+  assert.equal(
+    await closeBatch([wrapper, second], [], (item) => {
+      if (item === second) buffer.append(" during another dialog");
+      return true;
+    }),
+    false,
+  );
+});
+
 test("leaving the pane while awaiting a previous prompt stops the next save", async () => {
   const items = [view(), view()];
   let prompts = 0;

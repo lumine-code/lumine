@@ -24,8 +24,10 @@ function currentView({ pane, item, index, document }) {
 function saveState(item) {
   const buffer = fileEditorForItem(item)?.getBuffer();
   return {
-    revision: item.getPaneItemRevision?.() ?? buffer?.getTextRevision(),
+    revision: item.getPaneItemRevision?.(),
+    textRevision: buffer?.getTextRevision(),
     pathRevision: buffer?.getPathRevision(),
+    uri: item.getURI?.() ?? item.getUri?.(),
     fileState: item.getFileState?.(),
     pending: item.hasPendingChanges?.() === true,
   };
@@ -34,15 +36,17 @@ function saveState(item) {
 function needsNewApproval(view, options, before, after) {
   return (
     (before.revision !== after.revision ||
+      before.textRevision !== after.textRevision ||
       before.pathRevision !== after.pathRevision ||
+      before.uri !== after.uri ||
       before.fileState !== after.fileState ||
       before.pending !== after.pending) &&
     view.pane.shouldPromptToSaveItem(view.item, options)
   );
 }
 
-async function confirmItemsClose(workspace, entries, options = {}) {
-  if (!entries.length) return true;
+async function confirmItemsClose(workspace, entries, options = {}, commit) {
+  if (!entries.length) return commit ? commit() : true;
   // Callers supply all tabs in each closing pane, in pane order. Use their
   // slots for constant-time ownership checks while prompts are pending.
   const paneSizes = new Map();
@@ -90,7 +94,9 @@ async function confirmItemsClose(workspace, entries, options = {}) {
         return false;
     }
   }
-  return true;
+  // Two panes can both observe the other's split. Commit before yielding
+  // so the second validation sees whether that other view still exists.
+  return commit ? commit() : true;
 }
 
-module.exports = { confirmItemsClose, documentForItem };
+module.exports = { confirmItemsClose, documentForItem, saveState, needsNewApproval };
