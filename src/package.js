@@ -19,6 +19,7 @@ const {
 } = require("./package-lifecycle-errors");
 
 const MAIN_MODULE_EXTENSIONS = ["", ...CompileCache.supportedExtensions];
+const DIRECTORY_PROVIDER = "project.directory-provider";
 const DEFAULT_MAIN_MODULE_NAMES = new Set(
   MAIN_MODULE_EXTENSIONS.map((extension) => `index${extension}`.toUpperCase()),
 );
@@ -187,15 +188,10 @@ module.exports = class Package {
         ).finally(() => {
           if (this.settingsLoad === settingsLoad) this.settingsLoad = null;
         });
-        if (this.shouldRequireMainModuleOnLoad() && this.mainModule == null) {
-          this.requireMainModule();
-          this.configSchemaRegisteredOnActivate ||= this.registerConfigSchemaFromMainModule();
-        }
       } catch (error) {
-        this.loadScopeActive = false;
-        this.loadError = error;
-        markLifecycleErrorReported(error);
-        this.handleError(`Failed to load the ${this.name} package`, error);
+        const failure = this.failLoad(error);
+        markLifecycleErrorReported(failure);
+        this.handleError(`Failed to load the ${this.name} package`, failure);
       }
     });
     return this;
@@ -256,12 +252,12 @@ module.exports = class Package {
     this.loadScopeActive = false;
     const deserializers = this.deserializerDisposables;
     const views = this.viewProviderDisposables;
-    const startupServices = this.coreStartupServiceDisposables;
+    const directoryProvider = this.directoryProviderRegistration;
     const hasSchema = this.configSchemaRegisteredOnLoad || this.configSchemaRegisteredOnActivate;
     const hasModuleCache = this.moduleCacheRegistered;
     this.deserializerDisposables = null;
     this.viewProviderDisposables = null;
-    this.coreStartupServiceDisposables = null;
+    this.directoryProviderRegistration = null;
     this.registeredViewProviders = false;
     this.configSchemaRegisteredOnLoad = false;
     this.configSchemaRegisteredOnActivate = false;
@@ -276,7 +272,7 @@ module.exports = class Package {
       () => this.deactivateKeymaps(),
       () => deserializers?.dispose(),
       () => views?.dispose(),
-      () => startupServices?.dispose(),
+      () => directoryProvider?.dispose(),
       () => {
         if (hasSchema) this.config.unsetSchema(this.name);
       },
@@ -298,15 +294,19 @@ module.exports = class Package {
     ModuleLoader.invalidatePackage(this.path);
   }
 
-  shouldRequireMainModuleOnLoad() {
-    // Main modules are required by PackageManager's explicit initialize phase
-    // after every package has been loaded. The sole exception is the core
-    // directory-provider service, which Project needs while package metadata is
-    // still being wired during load.
-    return Boolean(
-      this.metadata.providedServices?.["project.directory-provider"] &&
-      this.metadata.providedServices["project.directory-provider"].versions,
+  failLoad(error) {
+    this.loadScopeActive = false;
+    this.loadError = error;
+    const registration = this.directoryProviderRegistration;
+    if (!registration) return error;
+    this.directoryProviderRegistration = null;
+    const failures = [error];
+    captureLifecycleError(failures, () => registration.dispose());
+    this.loadError = combineLifecycleErrors(
+      failures,
+      `Package '${this.name}' load and cleanup failed`,
     );
+    return this.loadError;
   }
 
   reset() {
@@ -725,7 +725,10 @@ module.exports = class Package {
   }
 
   activateProvidedServices() {
-    const declarations = Object.entries(this.metadata.providedServices ?? {});
+    // Project already owns the directory provider for the full load scope.
+    const declarations = Object.entries(this.metadata.providedServices ?? {}).filter(
+      ([name]) => name !== DIRECTORY_PROVIDER,
+    );
     if (declarations.length === 0) return;
     const publications = {
       registrations: new CompositeDisposable(),
@@ -734,20 +737,25 @@ module.exports = class Package {
     this.servicePublications = publications;
     for (const [name, { versions }] of declarations) {
       if (publications.registrations.disposed) break;
-      const servicesByVersion = {};
-      for (const [version, methodName] of Object.entries(versions ?? {})) {
-        if (publications.registrations.disposed) break;
-        const method = this.mainModule[methodName];
-        if (typeof method === "function") {
-          servicesByVersion[version] = method.call(this.mainModule);
-        } else {
-          console.warn(
-            `Package ${this.name} declares it provides ${name}@${version} but it doesn't expose a function in ${methodName}`,
-          );
-        }
-      }
+      const servicesByVersion = this.providedServiceVersions(name, versions, publications);
       this.packageManager.serviceHub.provideForActivation(name, servicesByVersion, publications);
     }
+  }
+
+  providedServiceVersions(name, versions, publications) {
+    const services = Object.create(null);
+    for (const [version, methodName] of Object.entries(versions ?? {})) {
+      if (publications?.registrations.disposed) break;
+      const method = this.mainModule[methodName];
+      if (typeof method === "function") {
+        services[version] = method.call(this.mainModule);
+      } else {
+        console.warn(
+          `Package ${this.name} declares it provides ${name}@${version} but it doesn't expose a function in ${methodName}`,
+        );
+      }
+    }
+    return services;
   }
 
   registerURIHandler() {
@@ -871,25 +879,14 @@ module.exports = class Package {
   }
 
   activateCoreStartupServices() {
-    const directoryProviderService =
-      this.metadata.providedServices &&
-      this.metadata.providedServices["project.directory-provider"];
-    if (directoryProviderService) {
-      this.requireMainModule();
-      const servicesByVersion = {};
-      for (let version in directoryProviderService.versions) {
-        const methodName = directoryProviderService.versions[version];
-        if (typeof this.mainModule[methodName] === "function") {
-          servicesByVersion[version] = this.mainModule[methodName]();
-        }
-      }
-      if (!this.coreStartupServiceDisposables) {
-        this.coreStartupServiceDisposables = new CompositeDisposable();
-      }
-      this.coreStartupServiceDisposables.add(
-        this.packageManager.serviceHub.provide("project.directory-provider", servicesByVersion),
-      );
-    }
+    // Project needs directory providers while package metadata is still loading.
+    const descriptor = this.metadata.providedServices?.[DIRECTORY_PROVIDER];
+    if (!descriptor || this.directoryProviderRegistration) return;
+    this.requireMainModule();
+    this.directoryProviderRegistration = this.packageManager.serviceHub.provide(
+      DIRECTORY_PROVIDER,
+      this.providedServiceVersions(DIRECTORY_PROVIDER, descriptor.versions),
+    );
   }
 
   registerViewProviders() {

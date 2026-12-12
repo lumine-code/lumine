@@ -89,6 +89,34 @@ describe("PackageManager", () => {
       packs.push(pack);
       return pack;
     }
+    it("withdraws early directory providers from packages that fail initialization", () => {
+      const manager = lumine.packages;
+      const service = "project.directory-provider";
+      const release = jasmine.createSpy("release");
+      const subscription = manager.serviceHub.consume(
+        service,
+        "^1.0.0",
+        () => new Disposable(release),
+      );
+      try {
+        const pack = createPackage(
+          "startup-failed-directory",
+          `module.exports = {
+            provideDirectory() { return { directoryForURISync() { return null; } }; },
+            initialize() { throw new Error("Cannot initialize directory provider"); }
+          };`,
+          { providedServices: { [service]: { versions: { "1.0.0": "provideDirectory" } } } },
+        );
+        expect(manager.serviceHub.hasProvider(service, "^1.0.0")).toBeTrue();
+        manager.initializePackages();
+        expect(pack.loadError.message).toBe("Cannot initialize directory provider");
+        expect(manager.serviceHub.hasProvider(service, "^1.0.0")).toBeFalse();
+        expect(release).toHaveBeenCalledTimes(1);
+      } finally {
+        subscription.dispose();
+      }
+    });
+
     for (const phase of ["entrypoint", "initialize", "activate"]) {
       it(`isolates an actual native binding failure during ${phase} and starts the remaining packages`, async () => {
         const nativeRequire = 'require("./node_modules/unused-native/build/Release/binding.node");';
@@ -372,11 +400,17 @@ describe("PackageManager", () => {
       jasmine.useRealClock();
 
       const providers = [];
-      lumine.packages.serviceHub.consume("project.directory-provider", "^1.0.0", (provider) =>
-        providers.push(provider),
+      const released = jasmine.createSpy("release provider");
+      const subscription = lumine.packages.serviceHub.consume(
+        "project.directory-provider",
+        "^1.0.0",
+        (provider) => {
+          providers.push(provider);
+          return new Disposable(() => released(provider));
+        },
       );
 
-      lumine.packages.loadPackage("package-with-directory-provider");
+      const pack = lumine.packages.loadPackage("package-with-directory-provider");
       expect(providers.map((p) => p.name)).toEqual([
         "directory provider from package-with-directory-provider",
       ]);
@@ -384,10 +418,23 @@ describe("PackageManager", () => {
         true,
       );
 
-      await lumine.packages.unloadPackage("package-with-directory-provider");
+      await lumine.packages.activatePackage(pack.name);
+      await lumine.packages.deactivatePackage(pack.name);
+      await lumine.packages.activatePackage(pack.name);
+      expect(providers).toHaveLength(1);
+      expect(released).not.toHaveBeenCalled();
+      await lumine.packages.unloadPackage(pack.name);
+      expect(released).toHaveBeenCalledOnceWith(providers[0]);
       expect(lumine.packages.serviceHub.hasProvider("project.directory-provider", "^1.0.0")).toBe(
         false,
       );
+      const replacement = await lumine.packages.activatePackage(pack.name);
+      expect(replacement).not.toBe(pack);
+      expect(providers).toHaveLength(2);
+      expect(providers[1]).not.toBe(providers[0]);
+      await lumine.packages.unloadPackage(replacement.name);
+      expect(released).toHaveBeenCalledTimes(2);
+      subscription.dispose();
     });
 
     describe("when there are view providers specified in the package's package.json", () => {
@@ -595,6 +642,47 @@ describe("PackageManager", () => {
         expect(second).toBe(first);
         await first;
         expect(pack.lifecycleState).toBe("unloaded");
+      });
+
+      it("shares the final unload failure with a service disposer reentering teardown", async () => {
+        const manager = lumine.packages;
+        const pack = await manager.activatePackage("package-with-provided-services");
+        const failure = new Error("Unload listener failed");
+        let nested;
+        const consumer = manager.serviceHub.consume(
+          "service-1",
+          "^0.4.1",
+          () =>
+            new Disposable(() => {
+              nested = manager.unloadPackage(pack.name);
+            }),
+        );
+        const observer = manager.onDidUnloadPackage((unloaded) => {
+          if (unloaded === pack) throw failure;
+        });
+        const prepare = spyOn(pack, "prepareToUnload").and.callThrough();
+        try {
+          const unloading = manager.unloadPackage(pack.name);
+          expect(nested).toBe(unloading);
+          expect(prepare).toHaveBeenCalledTimes(1);
+          await expectAsync(unloading).toBeRejectedWith(failure);
+          await expectAsync(nested).toBeRejectedWith(failure);
+          expect(manager.isPackageLoaded(pack.name)).toBeFalse();
+          expect(manager.serviceHub.hasProvider("service-1", "^0.4.1")).toBeFalse();
+        } finally {
+          observer.dispose();
+          consumer.dispose();
+        }
+      });
+
+      it("finishes unloading and releases providers when resource preparation rejects", async () => {
+        const manager = lumine.packages;
+        const pack = await manager.activatePackage("package-with-provided-services");
+        const failure = new Error("Resource preparation failed");
+        spyOn(pack, "prepareToUnload").and.rejectWith(failure);
+        await expectAsync(manager.unloadPackage(pack.name)).toBeRejectedWith(failure);
+        expect(manager.isPackageLoaded(pack.name)).toBeFalse();
+        expect(manager.serviceHub.hasProvider("service-1", "^0.4.1")).toBeFalse();
       });
 
       it("cancels and awaits load-scope resource work before discarding the instance", async () => {

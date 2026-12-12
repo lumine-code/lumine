@@ -481,6 +481,7 @@ module.exports = class PackageManager {
       rejectCancellation: null,
       deactivationPromise: null,
       unloadRequested: false,
+      unloadPromise: null,
     };
     pack.lifecycleState = "loaded";
     this.packageLifecycles.set(pack.name, record);
@@ -837,6 +838,9 @@ module.exports = class PackageManager {
 
     this.initialPackagesInitializing = true;
     try {
+      const failed = (pack, error) => {
+        pack.loadError = this.recordPackageStartupError(pack, pack.failLoad(error));
+      };
       const packages = this.getLoadedPackagesForTypes(["lumine"]).filter(
         (pack) => !this.isPackageDisabled(pack.name) && !pack.loadError,
       );
@@ -847,7 +851,7 @@ module.exports = class PackageManager {
         try {
           pack.measure("mainModuleLoadTime", () => pack.requireMainModule());
         } catch (error) {
-          pack.loadError = this.recordPackageStartupError(pack, error);
+          failed(pack, error);
         }
       }
       this.config.transact(() => {
@@ -856,7 +860,7 @@ module.exports = class PackageManager {
           try {
             pack.initializeForExternalUse("initial package bootstrap");
           } catch (error) {
-            pack.loadError = this.recordPackageStartupError(pack, error);
+            failed(pack, error);
           }
         }
       });
@@ -1242,42 +1246,34 @@ module.exports = class PackageManager {
     }
     if (record.unloadPromise) return record.unloadPromise;
 
-    this.unpublishPackageResource(pack);
+    // Withdrawing a provider can synchronously ask to unload its owner again.
+    // All callers must observe the same result, including teardown failures.
+    const completion = Promise.withResolvers();
+    completion.promise.catch(() => {});
+    record.unloadPromise = completion.promise;
     record.unloadRequested = true;
     record.generation++;
-    // Block load-scope proxies immediately and wait for asynchronous resource
-    // discovery before discarding this generation. Its callbacks check the
-    // cancelled token and can no longer publish settings or notifications.
-    const loadScopePromise = pack.prepareToUnload();
-    loadScopePromise.catch(() => {});
-    const finish = async () => {
-      await loadScopePromise;
-      return this.finishUnloadPackageTree(record, { serialize, preserveModuleCache });
-    };
-
-    const unloadPromise = this.deactivatePackage(name, { serialize }).then(
-      finish,
-      async (error) => {
-        // A lifecycle error cannot be allowed to leave the old package reachable
-        // after an update/uninstall requested an unload. Finish ownership cleanup
-        // and then surface the original error.
-        try {
-          await finish();
-        } catch (finishError) {
-          const failures = [];
-          appendLifecycleError(failures, error);
-          appendLifecycleError(failures, finishError);
-          throw combineLifecycleErrors(
-            failures,
-            `Package '${name}' failed to deactivate and unload cleanly`,
-          );
-        }
-        throw error;
-      },
+    this.unloadPackageGeneration(record, { serialize, preserveModuleCache }).then(
+      completion.resolve,
+      completion.reject,
     );
-    unloadPromise.catch(() => {});
-    record.unloadPromise = unloadPromise;
-    return unloadPromise;
+    return completion.promise;
+  }
+
+  async unloadPackageGeneration(record, options) {
+    const { pack } = record;
+    const failures = [];
+    captureLifecycleError(failures, () => this.unpublishPackageResource(pack));
+    // Cancel load-scope callbacks immediately. Resource discovery and service
+    // teardown can finish independently, even when either one fails.
+    const loading = awaitLifecycleCleanup(failures, () => pack.prepareToUnload());
+    await awaitLifecycleCleanup(failures, () =>
+      this.deactivatePackage(pack.name, { serialize: options.serialize }),
+    );
+    await loading;
+    await awaitLifecycleCleanup(failures, () => this.finishUnloadPackageTree(record, options));
+    throwLifecycleErrors(failures, `Package '${pack.name}' failed to unload cleanly`);
+    return pack;
   }
 
   async finishUnloadPackageTree(record, { serialize, preserveModuleCache }) {
