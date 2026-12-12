@@ -1,8 +1,8 @@
 const { copyableElement } = require("./helpers/pane-item-fixtures");
 const { waitForFrames } = require("./helpers/async-spec-helpers");
-const etch = require("@lumine-code/etch");
 
-const getNextUpdatePromise = () => etch.getScheduler().nextUpdatePromise;
+// Wait for the read phase even when the dock used a synchronous Etch update.
+const getNextUpdatePromise = () => new Promise((resolve) => lumine.views.readDocument(resolve));
 
 describe("Dock", () => {
   describe("showDockItem", () => {

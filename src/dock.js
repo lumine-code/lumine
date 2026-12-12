@@ -1,6 +1,7 @@
 const etch = require("@lumine-code/etch");
 const _ = require("@lumine-code/underscore-plus");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
+const AnimationFrame = require("./animation-frame");
 const PaneContainer = require("./pane-container");
 const { beginLayoutDrag, onDidLoseLayoutFocus } = require("./layout-drag");
 const { isItemAllowedInLocation } = require("./pane-item-locations");
@@ -43,7 +44,7 @@ module.exports = class Dock {
     this.viewRegistry = params.viewRegistry;
     this.didActivate = params.didActivate;
     this.layoutDrag = null;
-    this.resizeFrame = null;
+    this.resizeFrame = new AnimationFrame();
     this.pendingResizePosition = null;
 
     this.emitter = new Emitter();
@@ -66,6 +67,7 @@ module.exports = class Dock {
 
     this.subscriptions = new CompositeDisposable(
       this.emitter,
+      this.resizeFrame,
       this.paneContainer.onWillActivatePane(() => this.show()),
       this.paneContainer.onDidActivatePane(() => this.didActivate(this)),
       this.paneContainer.observePanes((pane) => {
@@ -363,6 +365,7 @@ module.exports = class Dock {
   handleResizeHandleDragStart(event) {
     if (this.destroyed || this.layoutDrag) return;
     const element = this.getElement();
+    if (!element.ownerDocument.defaultView) return;
     this.resizeGrabOffset = 0;
     // Keep the grabbed point under the pointer, including presses off the line.
     if (event) {
@@ -394,22 +397,22 @@ module.exports = class Dock {
     }
 
     if (!this.layoutDrag) return;
-    this.pendingResizePosition = { clientX: event.clientX, clientY: event.clientY };
-    if (this.resizeFrame == null) {
-      this.resizeFrame = this.resizeWindow.requestAnimationFrame(this.flushPendingResize);
-    }
-  }
-
-  cancelPendingResize() {
-    if (this.resizeFrame != null) this.resizeWindow.cancelAnimationFrame(this.resizeFrame);
-    this.resizeFrame = null;
-    this.pendingResizePosition = null;
+    const position = (this.pendingResizePosition ??= {});
+    position.clientX = event.clientX;
+    position.clientY = event.clientY;
+    this.resizeFrame.schedule(this.resizeWindow, this.flushPendingResize);
   }
 
   flushPendingResize() {
     const position = this.pendingResizePosition;
-    this.cancelPendingResize();
-    if (!position || !this.layoutDrag || this.destroyed || !this.element?.isConnected) return;
+    this.pendingResizePosition = null;
+    if (!position || !this.layoutDrag || this.destroyed) return;
+    if (
+      !this.element?.isConnected ||
+      this.element.ownerDocument !== this.resizeDocument ||
+      this.resizeDocument.defaultView !== this.resizeWindow
+    )
+      return this.handleMouseUp();
 
     // Read geometry and synchronously commit only the newest pointer position
     // once per frame. Programmatic sizing still uses setState immediately.
@@ -431,12 +434,15 @@ module.exports = class Dock {
   handleMouseUp(_event) {
     // Ending the layout drag flushes deferred editor measurements, so settle
     // the last queued pointer position before notifying those subscribers.
+    const layoutDrag = this.layoutDrag;
     this.flushPendingResize();
+    if (layoutDrag !== this.layoutDrag) return;
+    this.resizeFrame.cancel();
+    this.pendingResizePosition = null;
     this.resizeWindow?.removeEventListener("mousemove", this.handleMouseMove);
     this.resizeWindow?.removeEventListener("mouseup", this.handleMouseUp);
     this.layoutFocusSubscription?.dispose();
     this.layoutFocusSubscription = null;
-    const layoutDrag = this.layoutDrag;
     this.layoutDrag = null;
     this.resizeDocument = this.resizeWindow = null;
     if (!this.destroyed) this.setState({ resizing: false });

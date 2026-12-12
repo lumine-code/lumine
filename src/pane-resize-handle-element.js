@@ -1,4 +1,5 @@
 const { beginLayoutDrag, onDidLoseLayoutFocus } = require("./layout-drag");
+const AnimationFrame = require("./animation-frame");
 
 class PaneResizeHandleElement extends HTMLElement {
   constructor() {
@@ -6,7 +7,7 @@ class PaneResizeHandleElement extends HTMLElement {
     this.resizePane = this.resizePane.bind(this);
     this.resizeStopped = this.resizeStopped.bind(this);
     this.flushPendingResize = this.flushPendingResize.bind(this);
-    this.resizeFrame = null;
+    this.resizeFrame = new AnimationFrame();
     this.pendingResizePosition = null;
     this.subscribeToDOMEvents();
   }
@@ -48,7 +49,7 @@ class PaneResizeHandleElement extends HTMLElement {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    if (this.layoutDrag) return;
+    if (this.layoutDrag || !this.ownerDocument.defaultView) return;
     if (!this.previousSibling?.model || !this.nextSibling?.model) return;
     this.resizePreviousSibling = this.previousSibling;
     this.resizeNextSibling = this.nextSibling;
@@ -67,13 +68,15 @@ class PaneResizeHandleElement extends HTMLElement {
   }
 
   resizeStopped(flush = true) {
+    const layoutDrag = this.layoutDrag;
     if (flush) this.flushPendingResize();
-    this.cancelPendingResize();
+    if (layoutDrag !== this.layoutDrag) return;
+    this.resizeFrame.cancel();
+    this.pendingResizePosition = null;
     this.resizeDocument?.removeEventListener("mousemove", this.resizePane);
     this.resizeDocument?.removeEventListener("mouseup", this.resizeStopped);
     this.layoutFocusSubscription?.dispose();
     this.layoutFocusSubscription = null;
-    const layoutDrag = this.layoutDrag;
     this.layoutDrag = null;
     if (this.overlay) {
       this.removeChild(this.overlay);
@@ -107,24 +110,20 @@ class PaneResizeHandleElement extends HTMLElement {
       return this.resizeStopped();
     }
     if (!this.layoutDrag) return;
-    this.pendingResizePosition = { x: clientX, y: clientY };
-    if (this.resizeFrame == null) {
-      this.resizeFrame = this.resizeWindow.requestAnimationFrame(this.flushPendingResize);
-    }
-  }
-
-  cancelPendingResize() {
-    if (this.resizeFrame != null) this.resizeWindow.cancelAnimationFrame(this.resizeFrame);
-    this.resizeFrame = null;
-    this.pendingResizePosition = null;
+    const position = (this.pendingResizePosition ??= {});
+    position.x = clientX;
+    position.y = clientY;
+    this.resizeFrame.schedule(this.resizeWindow, this.flushPendingResize);
   }
 
   flushPendingResize() {
     const position = this.pendingResizePosition;
-    this.cancelPendingResize();
+    this.pendingResizePosition = null;
     if (!position || !this.layoutDrag) return;
     if (
       !this.isConnected ||
+      this.ownerDocument !== this.resizeDocument ||
+      this.resizeDocument.defaultView !== this.resizeWindow ||
       this.previousSibling !== this.resizePreviousSibling ||
       this.nextSibling !== this.resizeNextSibling ||
       this.previousSibling.model.isDestroyed?.() ||

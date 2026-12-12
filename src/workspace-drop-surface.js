@@ -1,4 +1,5 @@
 const { Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
+const AnimationFrame = require("./animation-frame");
 const { nativeSummary } = require("./workspace-drop-protocol");
 const { SPLITS, splitForPoint, boundsForSplit } = require("./workspace-drop-geometry");
 function paneForElement(element) {
@@ -9,9 +10,9 @@ function paneForElement(element) {
 module.exports = class WorkspaceDropSurface {
   constructor(manager, element) {
     this.manager = manager;
-    this.domSubscriptions = new CompositeDisposable();
+    this.leaveFrame = new AnimationFrame();
+    this.domSubscriptions = new CompositeDisposable(this.leaveFrame);
     this.activeClaim = null;
-    this.leaveFrame = null;
 
     this.element = element;
     const document = this.element.ownerDocument;
@@ -54,31 +55,29 @@ module.exports = class WorkspaceDropSurface {
     this.overlay?.remove();
   }
   handleDragEnter(event) {
-    this.cancelPendingLeave();
     this.claimDrag(event, "enter");
   }
 
   handleDragOver(event) {
-    this.cancelPendingLeave();
     this.claimDrag(event, "over");
   }
 
   handleDragLeave(event) {
-    if (!this.activeClaim) return;
-    this.setDropEffect(event.dataTransfer, this.activeClaim.proposal.effect);
-    if (this.activeClaim.target.element?.contains?.(event.relatedTarget)) return;
+    const claim = this.activeClaim;
+    if (!claim) return;
+    this.setDropEffect(event.dataTransfer, claim.proposal.effect);
+    if (claim.target.element?.contains?.(event.relatedTarget)) return this.leaveFrame.cancel();
     if (event.relatedTarget == null) {
-      this.cancelPendingLeave();
-      this.leaveFrame = this.window.requestAnimationFrame(() => {
-        this.leaveFrame = null;
-        this.clearActiveClaim();
+      this.leaveFrame.schedule(this.window, () => {
+        if (this.element.ownerDocument.defaultView === this.window) this.clearActiveClaim(claim);
       });
     } else {
-      this.clearActiveClaim();
+      this.clearActiveClaim(claim);
     }
   }
 
   claimDrag(event, phase) {
+    this.leaveFrame.cancel();
     const offer = this.manager.inspect(event.dataTransfer);
     if (!offer) return false;
     const native = nativeSummary(event.dataTransfer);
@@ -99,7 +98,7 @@ module.exports = class WorkspaceDropSurface {
   }
 
   async handleDrop(event) {
-    this.cancelPendingLeave();
+    this.leaveFrame.cancel();
     const offer = this.manager.inspect(event.dataTransfer);
     if (!offer) return;
     // Descriptor data and native File objects must be snapshotted synchronously.
@@ -141,7 +140,7 @@ module.exports = class WorkspaceDropSurface {
         context.createdPane.destroy();
       }
       claim.target.adapter?.onDropFinished?.({ ...context, result });
-      this.clearActiveClaim();
+      this.clearActiveClaim(claim);
       return result;
     } catch (error) {
       this.rollbackCreatedPane(context);
@@ -157,7 +156,7 @@ module.exports = class WorkspaceDropSurface {
       } catch (cleanupError) {
         console.error(cleanupError);
       } finally {
-        this.clearActiveClaim();
+        this.clearActiveClaim(claim);
       }
       if (error.message !== "The drop provider rejected the payload") console.error(error);
     }
@@ -275,22 +274,19 @@ module.exports = class WorkspaceDropSurface {
     this.activeClaim = claim;
   }
 
-  clearActiveClaim() {
-    this.cancelPendingLeave();
-    const claim = this.activeClaim;
+  clearActiveClaim(claim = this.activeClaim) {
+    // A delayed leave or completed drop belongs to one preview. A newer
+    // drag may already be using the same target and have its own frame.
+    if (claim !== this.activeClaim) return;
+    this.leaveFrame.cancel();
     this.activeClaim = null;
     try {
       claim?.target.adapter?.onDragLeave?.(claim.context);
     } catch (error) {
       console.error(error);
     } finally {
-      this.hideOverlay();
+      if (!this.activeClaim) this.hideOverlay();
     }
-  }
-
-  cancelPendingLeave() {
-    if (this.leaveFrame != null) this.window.cancelAnimationFrame(this.leaveFrame);
-    this.leaveFrame = null;
   }
 
   updateOverlay(context, proposal) {

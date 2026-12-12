@@ -312,6 +312,41 @@ describe("WorkspaceDropManager", () => {
     expect(pane.getContainer().getPanes().length).toBe(2);
   });
 
+  it("keeps the next drag preview through a retired leave frame and a late drop", async () => {
+    const dataTransfer = new TestDataTransfer();
+    manager.write(dataTransfer, { kind: "delayed-drop", items: [] });
+    const completed = Promise.withResolvers();
+    disposables.push(
+      manager.addProvider({
+        propose: ({ offer }) => offer.kind === "delayed-drop" && { effect: "copy" },
+        perform: () => completed.promise,
+      }),
+    );
+    const request = spyOn(window, "requestAnimationFrame").and.callThrough();
+    const pendingLeave = () => {
+      manager.handleDragLeave(dragEvent("dragleave", itemViews, dataTransfer, { dispatch: false }));
+      return request.calls.mostRecent().args[0];
+    };
+    dragEvent("dragover", itemViews, dataTransfer);
+    const retired = pendingLeave();
+    const dropping = manager.handleDrop(
+      dragEvent("drop", itemViews, dataTransfer, { dispatch: false }),
+    );
+
+    dragEvent("dragenter", itemViews, dataTransfer);
+    const next = manager.activeClaim;
+    const leave = pendingLeave();
+    retired(performance.now());
+    expect(manager.activeClaim).toBe(next);
+    completed.resolve();
+    await dropping;
+    expect(manager.activeClaim).toBe(next);
+    expect(manager.overlay.classList.contains("visible")).toBeTrue();
+    leave(performance.now());
+    expect(manager.activeClaim).toBeNull();
+    expect(manager.overlay.classList.contains("visible")).toBeFalse();
+  });
+
   it("creates a drop split without activating its empty context", async () => {
     const initialItem = copyableElement("div");
     const droppedItem = copyableElement("div");

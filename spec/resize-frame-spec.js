@@ -215,6 +215,42 @@ describe("frame-bound layout resizing", () => {
       expect(observed.length).toBe(1);
     });
 
+    it("keeps a copied dock frame from committing the next gesture early", () => {
+      const dock = makeDock();
+      dock.handleResizeHandleDragStart();
+      advanceFrame();
+      moveDock(dock, 250);
+      const retired = [...frames.values()];
+      releaseDock();
+      dock.handleResizeHandleDragStart();
+      moveDock(dock, 275);
+      moveDock(dock, 290);
+      for (const callback of retired) callback(performance.now());
+      expect(dockSize(dock)).toBe(250);
+      advanceFrame();
+      expect(dockSize(dock)).toBe(290);
+      releaseDock();
+    });
+
+    it("abandons a queued dock resize after the element moves to another window", () => {
+      const dock = makeDock();
+      const parent = dock.element.parentElement;
+      const frame = document.createElement("iframe");
+      fixtures.push(frame);
+      jasmine.attachToDOM(frame);
+      dock.handleResizeHandleDragStart();
+      advanceFrame();
+      moveDock(dock, 260);
+      try {
+        frame.contentDocument.body.appendChild(dock.element);
+        advanceFrame();
+        expect(dock.state.size).toBe(200);
+        expect(isLayoutDragActive()).toBeFalse();
+      } finally {
+        parent.appendChild(dock.element);
+      }
+    });
+
     it("flushes the last held-button position when a release was missed", () => {
       const dock = makeDock();
       dock.handleResizeHandleDragStart();
@@ -326,6 +362,22 @@ describe("frame-bound layout resizing", () => {
       advanceFrame();
       expect(previousSize(divider)).toBe(390);
       expect(observed.length).toBe(1);
+    });
+
+    it("keeps a copied divider frame from consuming a new gesture's last position", () => {
+      const divider = makeDivider();
+      startDivider(divider);
+      moveDivider(divider, 390);
+      const retired = [...frames.values()];
+      releaseDivider();
+      startDivider(divider);
+      moveDivider(divider, 360);
+      moveDivider(divider, 345);
+      for (const callback of retired) callback(performance.now());
+      expect(previousSize(divider)).toBe(390);
+      releaseDivider();
+      expect(previousSize(divider)).toBe(345);
+      expect(isLayoutDragActive()).toBeFalse();
     });
 
     it("flushes the last held-button position after a missed release", () => {
