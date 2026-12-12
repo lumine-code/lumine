@@ -42,6 +42,8 @@ module.exports = class SourceRequest {
     if (editor.isDestroyed() || !matchesPresentation(presentation)) return unavailableSource;
     const buffer = editor.getBuffer();
     const revision = buffer.getTextRevision();
+    // A cached action can outlive its subscriptions and a rename away and back.
+    const pathRevision = buffer.getPathRevision();
     const mode = buffer.getLanguageMode();
     const grammar = editor.getGrammar();
     const path = editor.getPath();
@@ -49,6 +51,7 @@ module.exports = class SourceRequest {
       !editor.isDestroyed() &&
       editor.getBuffer() === buffer &&
       buffer.getTextRevision() === revision &&
+      buffer.getPathRevision() === pathRevision &&
       buffer.getLanguageMode() === mode &&
       editor.getGrammar() === grammar &&
       editor.getPath() === path &&

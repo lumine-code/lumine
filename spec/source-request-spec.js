@@ -1,4 +1,5 @@
-const { CompositeDisposable, SourceRequest } = require("lumine");
+const path = require("node:path");
+const { CompositeDisposable, Disposable, SourceRequest } = require("lumine");
 
 describe("SourceRequest", () => {
   let editor, owner;
@@ -26,13 +27,67 @@ describe("SourceRequest", () => {
   it("can check a deferred action without subscribing or reading the full document", () => {
     const buffer = editor.getBuffer();
     spyOn(buffer, "onDidApplyChanges").and.callThrough();
+    spyOn(buffer, "onDidUpdatePath").and.callThrough();
+    spyOn(editor, "onDidChangePath").and.callThrough();
     spyOn(editor, "getText").and.callThrough();
     const current = SourceRequest.capture(editor);
     expect(current()).toBeTrue();
     expect(buffer.onDidApplyChanges).not.toHaveBeenCalled();
+    expect(buffer.onDidUpdatePath).not.toHaveBeenCalled();
+    expect(editor.onDidChangePath).not.toHaveBeenCalled();
     expect(editor.getText).not.toHaveBeenCalled();
     editor.insertText("x");
     expect(current()).toBeFalse();
+  });
+
+  it("does not revive a deferred action or completed result after a round-trip rename", async () => {
+    const buffer = editor.getBuffer();
+    const original = path.join(lumine.getConfigDirPath(), "source.txt");
+    buffer.setPath(original);
+    const matches = SourceRequest.capture(editor);
+    const completed = new SourceRequest(editor, owner);
+    expect(await completed.wait(Promise.resolve("ready"))).toBe("ready");
+    completed.dispose();
+    buffer.setPath(original);
+    expect(matches()).toBeTrue();
+    expect(completed.matchesSource()).toBeTrue();
+
+    const pending = new SourceRequest(editor, owner);
+    const result = pending.wait(new Promise(() => {}));
+    buffer.setPath(original + ".renamed");
+    buffer.setPath(original);
+    expect(await result).toBeNull();
+    expect(pending.signal.aborted).toBeTrue();
+    expect(editor.getPath()).toBe(original);
+    expect(matches()).toBeFalse();
+    expect(completed.matchesSource()).toBeFalse();
+    expect(pending.matchesSource()).toBeFalse();
+    expect(SourceRequest.capture(editor)()).toBeTrue();
+  });
+
+  it("checks a custom file's path revision before the move publishes a path event", async () => {
+    const buffer = editor.getBuffer();
+    const original = path.join(lumine.getConfigDirPath(), "source.txt");
+    const gate = Promise.withResolvers();
+    let name = original;
+    buffer.setFile({
+      getPath: () => name,
+      setPath: () => gate.promise,
+      existsSync: () => false,
+      onDidChange: () => new Disposable(),
+    });
+    const request = new SourceRequest(editor, owner);
+    const move = buffer.relocateFile(original + ".moving");
+    try {
+      name = original + ".moving";
+      expect(request.current()).toBeFalse();
+      name = original;
+      expect(request.current()).toBeFalse();
+    } finally {
+      gate.resolve();
+      await move;
+    }
+    expect(request.matchesSource()).toBeFalse();
   });
 
   it("checks the revision even before a transaction publishes its change events", () => {
