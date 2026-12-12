@@ -8931,6 +8931,29 @@ module.exports = class TextEditor {
     return [this.getFirstVisibleScreenRow(), this.getLastVisibleScreenRow()];
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Get the inclusive buffer rows at the top and bottom of the viewport.
+   * Padding is applied in buffer rows after accounting for folds and wrapping.
+   * Before measurement, the range starts at row zero and includes the margin.
+   * @param {Object} [options] - Viewport options.
+   * @param {Number} [options.margin=0] - Extra buffer rows on either side.
+   * @returns {Array<Number>} The first and last buffer rows.
+   */
+  getVisibleBufferRowRange({ margin = 0 } = {}) {
+    if (!Number.isSafeInteger(margin) || margin < 0)
+      throw new RangeError("margin must be a non-negative integer");
+    const lastRow = this.buffer.getLastRow();
+    const top = this.getFirstVisibleScreenRow();
+    const bottom = this.getLastVisibleScreenRow();
+    if (!Number.isFinite(top) || !Number.isFinite(bottom)) return [0, Math.min(lastRow, margin)];
+    const first = this.bufferRowForScreenRow(Math.max(0, top));
+    const last = bottom > top ? this.bufferRowForScreenRow(bottom) : first;
+    return [Math.max(0, first - margin), Math.min(lastRow, last + margin)];
+  }
+
   /** @category Editor Rendering */
   /**
    * @public
