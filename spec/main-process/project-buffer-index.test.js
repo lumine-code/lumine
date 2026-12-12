@@ -1,0 +1,254 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { Disposable } = require("@lumine-code/event-kit");
+const Project = require("../../src/project");
+const TextBuffer = require("../../src/text-buffer");
+
+function createProject(t) {
+  const project = new Project({
+    packageManager: {
+      serviceHub: { consume: () => new Disposable() },
+      getPendingInitialActivation() {},
+    },
+    grammarRegistry: {
+      maintainLanguageMode: () => new Disposable(),
+      maintainRestoredLanguageMode: () => new Disposable(),
+    },
+    repositoryRegistry: { attachProject() {}, detachProject() {}, setProjectRoots() {} },
+  });
+  project.rootDirectories = [{ getPath: () => __dirname }];
+  t.after(() => project.destroy());
+  return project;
+}
+
+function fileAt(filePath) {
+  let rename;
+  return {
+    getPath: () => filePath,
+    existsSync: () => false,
+    onDidRename(callback) {
+      rename = callback;
+      return new Disposable();
+    },
+    setPath(next) {
+      filePath = next;
+      rename();
+    },
+  };
+}
+
+test("the first registered project buffer wins on exact collisions, rename and removal", async (t) => {
+  const project = createProject(t);
+  const first = new TextBuffer();
+  const second = new TextBuffer();
+  const third = new TextBuffer();
+  const file = fileAt("Case");
+  first.setFile(file);
+  second.setFile(fileAt("case"));
+  third.id = first.id;
+  // An observer registered before Project can synchronously reopen this path.
+  first.onDidChangePath((path) => assert.equal(project.findBufferForPath(path), first));
+  for (const buffer of [first, second, third]) project.addBuffer(buffer);
+  assert.equal(project.findBufferForId(first.id), first);
+  assert.equal(project.findBufferForPath("case"), second);
+  assert.equal(project.findBufferForPath("CASE"), undefined);
+  assert.equal(project.findBufferForPath(undefined), third);
+  file.setPath("case");
+  assert.equal(project.findBufferForPath("Case"), undefined);
+  assert.equal(await project.bufferForPath("case"), first);
+  first.setFile(null);
+  assert.equal(project.findBufferForPath(undefined), first);
+  assert.equal(project.findBufferForPath("case"), second);
+  project.removeBuffer(first);
+  assert.equal(project.findBufferForId(first.id), third);
+  assert.equal(project.findBufferForPath(undefined), third);
+  assert.deepEqual(project.getBuffers(), [second, third]);
+  project.removeBufferAtIndex(-1);
+  assert.equal(third.isDestroyed(), true);
+  assert.equal(project.findBufferForPath(undefined), undefined);
+});
+
+test("custom file relocation updates the key before asynchronous completion", async (t) => {
+  const project = createProject(t);
+  const file = fileAt("before");
+  const buffer = new TextBuffer();
+  buffer.setFile(file);
+  project.addBuffer(buffer);
+  const pending = Promise.withResolvers();
+  const move = file.setPath;
+  file.setPath = (path) => {
+    move(path);
+    return pending.promise;
+  };
+  const changed = t.mock.fn();
+  buffer.onDidChangePath(changed);
+  const relocation = buffer.relocateFile("after");
+  try {
+    assert.equal(project.findBufferForPath("before"), undefined);
+    assert.equal(project.findBufferForPath("after"), buffer);
+    assert.equal(changed.mock.callCount(), 0);
+  } finally {
+    pending.resolve();
+    await relocation;
+  }
+  assert.equal(changed.mock.callCount(), 1);
+});
+
+test("a silent relocation that rejects keeps its actual path and stops polling", async (t) => {
+  const project = createProject(t);
+  const buffer = new TextBuffer();
+  const gate = Promise.withResolvers();
+  let name = "before";
+  const file = {
+    getPath: () => name,
+    existsSync: () => false,
+    onDidChange: () => new Disposable(),
+    async setPath(next) {
+      await Promise.resolve();
+      name = next;
+      await gate.promise;
+    },
+  };
+  buffer.setFile(file);
+  project.addBuffer(buffer);
+  const relocation = buffer.relocateFile("after");
+  await Promise.resolve();
+  assert.equal(project.findBufferForPath("after"), buffer);
+  assert.equal(project.findBufferForPath("before"), undefined);
+  gate.reject(new Error("provider failed after moving"));
+  await assert.rejects(relocation, /provider failed/);
+  const read = t.mock.method(file, "getPath");
+  assert.equal(project.findBufferForPath("after"), buffer);
+  assert.equal(read.mock.callCount(), 0);
+});
+
+test("restore preserves retained path and ID precedence, new buffers and reset ownership", async (t) => {
+  const project = createProject(t);
+  const first = new TextBuffer().retain();
+  const second = new TextBuffer().retain();
+  first.setFile(fileAt("first"));
+  second.setFile(fileAt("second"));
+  project.addBuffer(first);
+  project.addBuffer(second);
+  const incoming = new TextBuffer("incoming");
+  const state = incoming.serialize();
+  incoming.destroy();
+  await project.deserialize(
+    {
+      paths: [],
+      buffers: [
+        { id: second.id, filePath: "first" },
+        { id: "other-session", filePath: "second" },
+        state,
+      ],
+    },
+    null,
+    { preserveRetainedBuffers: true },
+  );
+  const restored = project.findBufferForId(state.id);
+  assert.equal(restored.getText(), "incoming");
+  assert.deepEqual(project.getBuffers(), [first, second, restored]);
+  assert.equal(project.bufferForIdSync(second.id), first);
+  assert.equal(project.bufferForIdSync("other-session"), second);
+  assert.equal(project.findBufferForId(second.id), second);
+  first.destroy();
+  assert.equal(project.bufferForIdSync(second.id), second);
+  project.reset(project.packageManager);
+  assert.deepEqual(project.getBuffers(), []);
+  assert.equal(project.findBufferForPath("second"), undefined);
+  assert.equal(project.findBufferForId(state.id), undefined);
+  assert.equal(project.restoredBufferAliases.size, 0);
+});
+
+test("an aborted grammar registration releases its lease and both index keys", (t) => {
+  const project = createProject(t);
+  const buffer = new TextBuffer();
+  const disposed = t.mock.fn();
+  project.grammarRegistry.maintainLanguageMode = () => {
+    buffer.setFile(fileAt("during-registration"));
+    assert.equal(project.findBufferForPath("during-registration"), buffer);
+    project.reset(project.packageManager);
+    return new Disposable(disposed);
+  };
+  const initial = project.loadPromisesByPath;
+  assert.throws(
+    () =>
+      project.addBuffer(buffer, {}, () => {
+        if (initial !== project.loadPromisesByPath) throw new Error("cancelled");
+      }),
+    /cancelled/,
+  );
+  assert.equal(disposed.mock.callCount(), 1);
+  assert.equal(project.findBufferForPath("during-registration"), undefined);
+  assert.equal(project.findBufferForId(buffer.id), undefined);
+  assert.deepEqual(project.getBuffers(), []);
+});
+
+test("a late restore cannot replace buffers added after project reset", async (t) => {
+  const project = createProject(t);
+  const pending = Promise.withResolvers();
+  const obsolete = new TextBuffer();
+  t.mock.method(TextBuffer, "deserialize", () => pending.promise);
+  const restoration = project.deserialize({ paths: [], buffers: [{ id: obsolete.id }] });
+  project.reset(project.packageManager);
+  const current = project.addBuffer(new TextBuffer());
+  pending.resolve(obsolete);
+  await assert.rejects(restoration, { code: "ABORT_ERR" });
+  assert.equal(obsolete.isDestroyed(), true);
+  assert.equal(project.findBufferForId(obsolete.id), undefined);
+  assert.equal(project.findBufferForId(current.id), current);
+  assert.deepEqual(project.getBuffers(), [current]);
+});
+
+test("a failed registration can be retried without duplicating live buffer ownership", (t) => {
+  const project = createProject(t);
+  const buffer = new TextBuffer();
+  const published = t.mock.fn();
+  project.onDidAddBuffer(published);
+  const initialize = t.mock.method(project, "subscribeToBuffer", () => {
+    throw new Error("setup failed");
+  });
+  assert.throws(() => project.addBuffer(buffer), /setup failed/);
+  assert.equal(project.findBufferForId(buffer.id), undefined);
+  initialize.mock.restore();
+  project.addBuffer(buffer);
+  project.addBuffer(buffer);
+  assert.equal(published.mock.callCount(), 1);
+  assert.deepEqual(project.getBuffers(), [buffer]);
+});
+
+test("registering, looking up and closing buffers never scans unrelated registrations", async (t) => {
+  const project = createProject(t);
+  const enumerate = t.mock.method(project.bufferIndex.entries, "keys");
+  const released = t.mock.fn();
+  project.grammarRegistry.maintainLanguageMode = () => new Disposable(released);
+  let reads = 0;
+  const buffers = [];
+  for (let index = 0; index < 256; index++) {
+    const buffer = new TextBuffer();
+    buffer.getId = () => {
+      reads++;
+      return buffer.id;
+    };
+    buffer.getPath = () => {
+      reads++;
+      return `file-${index}`;
+    };
+    assert.equal(project.findBufferForId(buffer.id), undefined);
+    assert.equal(project.findBufferForPath(`file-${index}`), undefined);
+    project.addBuffer(buffer);
+    buffers.push(buffer);
+  }
+  assert.equal(reads, 2 * buffers.length);
+  reads = 0;
+  for (let index = buffers.length - 1; index >= 0; index--) {
+    const buffer = buffers[index];
+    assert.equal(await project.bufferForPath(`file-${index}`), buffer);
+    assert.equal(project.bufferForIdSync(buffer.id), buffer);
+    buffer.destroy();
+  }
+  assert.equal(reads, 0);
+  assert.equal(enumerate.mock.callCount(), 0);
+  assert.equal(released.mock.callCount(), buffers.length);
+  assert.deepEqual(project.getBuffers(), []);
+});

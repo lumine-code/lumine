@@ -2,8 +2,9 @@ const path = require("path");
 
 const _ = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
-const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
+const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("./text-buffer");
+const ProjectBufferIndex = require("./project-buffer-index");
 const { watchDirectory } = require("./file-watch");
 
 const DefaultDirectoryProvider = require("./default-directory-provider");
@@ -48,7 +49,7 @@ module.exports = class Project extends Model {
     this.restoreState = restoreState;
 
     this.emitter = new Emitter();
-    this.buffers = [];
+    this.bufferIndex = new ProjectBufferIndex();
     this.rootDirectories = [];
     this.directoryProviders = [];
     this.defaultDirectoryProvider = new DefaultDirectoryProvider();
@@ -63,16 +64,17 @@ module.exports = class Project extends Model {
     this.retiredBufferIDs = new Set();
     this.retiredBufferPaths = new Set();
     this.restoredBufferAliases = new Map();
-    this.subscriptions = new CompositeDisposable();
     this.repositoryRegistry.attachProject(this);
     this.consumeServices(packageManager);
   }
 
   destroyed() {
     this.loadPromisesByPath = {};
-    for (let buffer of this.buffers.slice()) {
+    for (const buffer of this.buffers) {
       buffer.destroy();
     }
+    this.buffers = [];
+    this.restoredBufferAliases.clear();
     this.repositoryRegistry.detachProject(this);
     this.clearRepositoryPathCache({ invalidateProviders: true });
     this.destroyFileIndex();
@@ -102,12 +104,7 @@ module.exports = class Project extends Model {
     this.emitter.dispose();
     this.emitter = new Emitter();
 
-    this.subscriptions.dispose();
-    this.subscriptions = new CompositeDisposable();
-
-    for (let buffer of this.buffers.slice()) {
-      if (buffer != null) buffer.destroy();
-    }
+    for (const buffer of this.buffers) buffer.destroy();
     this.buffers = [];
     this.clearRepositoryPathCache({ invalidateProviders: true });
     // Destroying detached this project from the repository registry, so
@@ -161,10 +158,16 @@ module.exports = class Project extends Model {
 
   async deserialize(state, _deserializers, options = {}, assertCurrent = () => {}) {
     const { preserveRetainedBuffers = false } = options;
+    const loads = this.loadPromisesByPath;
     let cancelled = false;
     const checkCurrent = () => {
       try {
         assertCurrent();
+        if (!this.isAlive() || this.loadPromisesByPath !== loads) {
+          throw Object.assign(new Error("Project restoration was cancelled"), {
+            code: "ABORT_ERR",
+          });
+        }
       } catch (error) {
         cancelled = true;
         throw error;
@@ -177,9 +180,9 @@ module.exports = class Project extends Model {
     const retiredBufferIDs = new Set();
     const retiredBufferPaths = new Set();
     const restoredBufferAliases = new Map();
-    const retainedBuffers = preserveRetainedBuffers
-      ? this.buffers.filter((buffer) => buffer.isRetained())
-      : [];
+    const retainedBuffers = new Set(
+      preserveRetainedBuffers ? this.buffers.filter((buffer) => buffer.isRetained()) : [],
+    );
     const ownedBuffers = new Set();
     const cleanupFailures = [];
     const disposeOwnedBuffer = (buffer) => {
@@ -196,11 +199,7 @@ module.exports = class Project extends Model {
     const handleBufferState = (bufferState) => {
       // Docks remain in this window when only the center follows the project.
       // Their live buffers take precedence over copies from the saved session.
-      const retained = retainedBuffers.find(
-        (buffer) =>
-          buffer.getId() === bufferState.id ||
-          (bufferState.filePath && buffer.getPath() === bufferState.filePath),
-      );
+      const retained = this.bufferIndex.retainedFor(bufferState, retainedBuffers);
       if (retained) {
         restoredBufferAliases.set(bufferState.id, { buffer: retained, state: bufferState });
         return Promise.resolve(retained);
@@ -258,14 +257,12 @@ module.exports = class Project extends Model {
       this.retiredBufferIDs = retiredBufferIDs;
       this.retiredBufferPaths = retiredBufferPaths;
       this.restoredBufferAliases = restoredBufferAliases;
-      this.buffers = [...new Set([...retainedBuffers, ...buffers.filter(Boolean)])];
+      this.buffers = [...retainedBuffers, ...buffers];
       adopted = true;
-      for (let buffer of this.buffers) {
-        if (retainedBuffers.includes(buffer)) continue;
+      for (const buffer of this.buffers) {
+        if (retainedBuffers.has(buffer)) continue;
         checkCurrent();
-        this.grammarRegistry.maintainRestoredLanguageMode(buffer);
-        checkCurrent();
-        this.subscribeToBuffer(buffer);
+        this.initializeBuffer(buffer, true, checkCurrent);
       }
       checkCurrent();
       this.setPaths(state.paths || [], { mustExist: true, exact: true });
@@ -1224,7 +1221,15 @@ module.exports = class Project extends Model {
   //
   // Returns an `Array` of {@link TextBuffer TextBuffers}.
   getBuffers() {
-    return this.buffers.slice();
+    return this.buffers;
+  }
+
+  get buffers() {
+    return [...this.bufferIndex.entries.keys()];
+  }
+
+  set buffers(buffers) {
+    this.bufferIndex.replace(buffers);
   }
 
   // Get the state of the open buffer for the given path.
@@ -1234,11 +1239,11 @@ module.exports = class Project extends Model {
   }
 
   findBufferForPath(filePath) {
-    return _.find(this.buffers, (buffer) => buffer.getPath() === filePath);
+    return this.bufferIndex.forPath(filePath);
   }
 
   findBufferForId(id) {
-    return _.find(this.buffers, (buffer) => buffer.getId() === id);
+    return this.bufferIndex.forId(id);
   }
 
   // Only to be used in specs
@@ -1406,13 +1411,36 @@ module.exports = class Project extends Model {
 
   addBuffer(buffer, _options = {}, assertCurrent = () => {}) {
     assertCurrent();
-    this.buffers.push(buffer);
-    const grammarSubscription = this.grammarRegistry.maintainLanguageMode(buffer);
-    try {
+    if (!this.bufferIndex.add(buffer)) return buffer;
+    if (this.initializeBuffer(buffer, false, assertCurrent)) {
+      this.emitter.emit("did-add-buffer", buffer);
       assertCurrent();
+    }
+    return buffer;
+  }
+
+  initializeBuffer(buffer, restored, assertCurrent) {
+    const subscriptions = this.bufferIndex.entries.get(buffer)?.subscriptions;
+    if (!subscriptions) return false;
+    let grammarSubscription;
+    try {
+      grammarSubscription = restored
+        ? this.grammarRegistry.maintainRestoredLanguageMode(buffer)
+        : this.grammarRegistry.maintainLanguageMode(buffer);
+      assertCurrent();
+      if (subscriptions.disposed) {
+        grammarSubscription?.dispose();
+        return false;
+      }
+      if (grammarSubscription) subscriptions.add(grammarSubscription);
+      grammarSubscription = null;
+      this.subscribeToBuffer(buffer, subscriptions);
+      assertCurrent();
+      return !subscriptions.disposed;
     } catch (error) {
       let cleanupFailure;
       try {
+        if (!subscriptions.disposed) this.bufferIndex.remove(buffer);
         grammarSubscription?.dispose();
       } catch (cleanupError) {
         cleanupFailure = cleanupError;
@@ -1424,28 +1452,21 @@ module.exports = class Project extends Model {
       }
       throw error;
     }
-    this.subscriptions.add(grammarSubscription);
-    assertCurrent();
-    this.subscribeToBuffer(buffer);
-    assertCurrent();
-    this.emitter.emit("did-add-buffer", buffer);
-    assertCurrent();
-    return buffer;
   }
 
   // Removes a {@link TextBuffer} association from the project.
   //
   // Returns the removed {@link TextBuffer}.
   removeBuffer(buffer) {
-    const index = this.buffers.indexOf(buffer);
-    if (index !== -1) {
-      return this.removeBufferAtIndex(index);
-    }
+    if (this.bufferIndex.remove(buffer)) return buffer.destroy();
   }
 
   removeBufferAtIndex(index, _options = {}) {
-    const [buffer] = this.buffers.splice(index, 1);
-    return buffer != null ? buffer.destroy() : undefined;
+    // Only explicit ordinal removal needs to walk insertion order.
+    const entries = this.bufferIndex.entries;
+    let offset = Math.trunc(index) || 0;
+    if (offset < 0) offset = Math.max(0, entries.size + offset);
+    if (offset < entries.size) return this.removeBuffer(entries.keys().drop(offset).next().value);
   }
 
   eachBuffer(...args) {
@@ -1465,7 +1486,7 @@ module.exports = class Project extends Model {
     }
   }
 
-  subscribeToBuffer(buffer) {
+  subscribeToBuffer(buffer, subscriptions) {
     const delegate = this.applicationDelegate;
     buffer.prepareSaveRecovery = async (path) => {
       const lease = await delegate.emitWillSavePath(path);
@@ -1478,19 +1499,21 @@ module.exports = class Project extends Model {
         }
       };
     };
-    buffer.onDidDestroy(() => this.removeBuffer(buffer));
-    buffer.onDidChangePath(() => {
-      if (!(this.getPaths().length > 0)) {
-        this.setPaths([path.dirname(buffer.getPath())]);
-      }
-    });
-    buffer.onWillThrowWatchError(({ error, handle }) => {
-      handle();
-      this.notificationManager.addWarning("Unable to read file after a filesystem event", {
-        detail: `Path: ${buffer.getPath()}\nEvent: ${error.eventType}\n${error.message}`,
-        description: "Make sure you have permission to access the file.",
-        dismissable: true,
-      });
-    });
+    subscriptions.add(
+      buffer.onDidChangePath(() => {
+        if (subscriptions.disposed || this.rootDirectories.length) return;
+        const filePath = buffer.getPath();
+        if (filePath) this.setPaths([path.dirname(filePath)]);
+      }),
+      buffer.onWillThrowWatchError(({ error, handle }) => {
+        if (subscriptions.disposed) return;
+        handle();
+        this.notificationManager.addWarning("Unable to read file after a filesystem event", {
+          detail: `Path: ${buffer.getPath()}\nEvent: ${error.eventType}\n${error.message}`,
+          description: "Make sure you have permission to access the file.",
+          dismissable: true,
+        });
+      }),
+    );
   }
 };

@@ -230,6 +230,8 @@ class TextBuffer {
     this.refcount = 0;
     this.fileWatchClient = params.fileWatchClient;
     this.file = null;
+    this.pathRevision = 0;
+    this.indexedPath = undefined;
     this.fileSubscriptions = null;
     this.oldFileSubscriptions = null;
     this.stoppedChangingTimeout = null;
@@ -768,6 +770,37 @@ class TextBuffer {
     return this.emitter.on("did-change-path", callback);
   }
 
+  // Keep the project and workspace indexes current before a path, language or
+  // file-state observer can open another document. No public event is implied
+  // until the backing store has finished its transition.
+  onDidUpdatePath(callback, pendingMoves) {
+    // A custom file may change its path without a rename event halfway
+    // through an asynchronous setPath. Only those buffers need polling.
+    const trackMove = () => {
+      if (this.relocatingFile) pendingMoves.add(this);
+      else pendingMoves.delete(this);
+    };
+    if (this.relocatingFile) trackMove();
+    const subscription = this.emitter.on("did-update-path", (path) => {
+      trackMove();
+      callback(path);
+    });
+    return new Disposable(() => {
+      subscription.dispose();
+      pendingMoves.delete(this);
+    });
+  }
+
+  // Path identity changes independently of text revisions, including a move
+  // away and back to the same spelling while a save is in flight.
+  updatePathIndex() {
+    const current = this.getPath();
+    if (current === this.indexedPath) return;
+    this.indexedPath = current;
+    this.pathRevision++;
+    this.emitter.emit("did-update-path", current);
+  }
+
   /**
    * @public
    * @status public
@@ -917,6 +950,18 @@ class TextBuffer {
 
   /**
    * @public
+   * @status extended
+   *
+   * @returns {Number} A buffer-local revision that changes before observers
+   *   receive a change to the backing path. Saving to the same path keeps it.
+   */
+  getPathRevision() {
+    if (this.relocatingFile) this.updatePathIndex();
+    return this.pathRevision;
+  }
+
+  /**
+   * @public
    * @status public
    *
    * Set the path for the buffer's associated file.
@@ -948,10 +993,14 @@ class TextBuffer {
     this.loadCount++;
     this.relocatingFile = file;
     try {
-      await file.setPath(filePath);
+      this.emitter.emit("did-update-path", previousPath);
+      const relocation = file.setPath(filePath);
+      if (!this.destroyed && this.file === file) this.updatePathIndex();
+      await relocation;
     } finally {
       try {
         if (!this.destroyed && this.file === file) {
+          this.updatePathIndex();
           this.subscribeToFile();
           if (file.getPath() !== previousPath) {
             this.fileRelocationNotice = { file, path: file.getPath() };
@@ -959,7 +1008,10 @@ class TextBuffer {
           }
         }
       } finally {
-        if (this.relocatingFile === file) this.relocatingFile = null;
+        if (this.relocatingFile === file) {
+          this.relocatingFile = null;
+          this.emitter.emit("did-update-path", this.indexedPath);
+        }
       }
     }
   }
@@ -994,6 +1046,7 @@ class TextBuffer {
     this.fileOperationGeneration++;
     this.loadCount++;
     this.file = file;
+    this.updatePathIndex();
     // A new File object represents a new backing path. Do not carry the old
     // path's deletion history into it, even when the new path does not exist.
     this.didHaveFileOnDisk = false;
@@ -5202,6 +5255,7 @@ class TextBuffer {
 
     const onDidRename = () => {
       if (disposed || this.destroyed || this.file !== file) return;
+      this.updatePathIndex();
       if (this.relocatingFile === file) return;
       if (
         this.fileRelocationNotice?.file === file &&
