@@ -6,6 +6,7 @@ const { Disposable } = require("@lumine-code/event-kit");
 const Point = require("../src/point");
 const Range = require("../src/range");
 const TextBuffer = require("../src/text-buffer");
+const { SaveCancelledError } = require("../src/save-errors");
 const TextBufferFile = require("../src/text-buffer-file");
 const TextStore = require("../src/text-store");
 const fsAdmin = require("@lumine-code/fs-admin");
@@ -993,6 +994,141 @@ describe("TextBuffer IO", () => {
     });
 
     describe("when the disk contents have changed since serialization", () => {
+      it("keeps a recovered conflict after watcher startup and subsequent checkpoints", async () => {
+        const filePath = temp.openSync("lumine").path;
+        fs.writeFileSync(filePath, "original");
+        buffer = await TextBuffer.load(filePath);
+        await buffer.getFileWatchStartPromise();
+        buffer.setText("unpublished draft");
+        let snapshot = buffer.serialize({ textSnapshots: true, history: true });
+        const digest = snapshot.digestWhenLastPersisted;
+        buffer.destroy();
+        fs.writeFileSync(filePath, "external revision");
+        for (let i = 0; i < 2; i++) {
+          buffer2 = await TextBuffer.deserialize(snapshot);
+          await buffer2.getFileWatchStartPromise();
+          await buffer2.reconcileWatchedFile();
+          expect(buffer2.getFileState()).toBe("conflicted");
+          expect(buffer2.getText()).toBe("unpublished draft");
+          expect(buffer2.canSaveAutomatically()).toBeFalse();
+          await expectAsync(buffer2.save({ autoSave: true })).toBeRejectedWithError(
+            SaveCancelledError,
+          );
+          expect(fs.readFileSync(filePath, "utf8")).toBe("external revision");
+          snapshot = buffer2.serialize({ textSnapshots: true, history: true });
+          expect(snapshot.digestWhenLastPersisted).toBe(digest);
+          if (i === 0) buffer2.destroy();
+        }
+        await buffer2.reload();
+        expect(buffer2.getText()).toBe("external revision");
+        expect(buffer2.getFileState()).toBe("unmodified");
+        expect(buffer2.serialize().digestWhenLastPersisted).not.toBe(digest);
+      });
+
+      it("retains a removed file through repeated restores until the user recreates it", async () => {
+        const filePath = temp.openSync("lumine").path;
+        fs.writeFileSync(filePath, "original");
+        buffer = await TextBuffer.load(filePath);
+        await buffer.getFileWatchStartPromise();
+        buffer.setText("recovered");
+        let snapshot = buffer.serialize();
+        buffer.destroy();
+        fs.removeSync(filePath);
+        for (let i = 0; i < 2; i++) {
+          buffer2 = await TextBuffer.deserialize(snapshot);
+          await buffer2.getFileWatchStartPromise();
+          expect(buffer2.getFileState()).toBe("removed");
+          expect(buffer2.getText()).toBe("recovered");
+          expect(buffer2.canSaveAutomatically()).toBeFalse();
+          await expectAsync(buffer2.save({ autoSave: true })).toBeRejectedWithError(
+            SaveCancelledError,
+          );
+          expect(fs.existsSync(filePath)).toBeFalse();
+          snapshot = buffer2.serialize();
+          if (i === 0) buffer2.destroy();
+        }
+        await buffer2.save();
+        expect(buffer2.getFileState()).toBe("unmodified");
+        expect(fs.readFileSync(filePath, "utf8")).toBe("recovered");
+      });
+
+      it("does not mistake an empty recovered edit for a clean file when a missing path reappears", async () => {
+        const filePath = temp.openSync("lumine").path;
+        fs.writeFileSync(filePath, "original");
+        buffer = await TextBuffer.load(filePath);
+        await buffer.getFileWatchStartPromise();
+        buffer.setText("");
+        const state = buffer.serialize({ textSnapshots: true, history: true });
+        buffer.destroy();
+        fs.removeSync(filePath);
+        buffer2 = await TextBuffer.deserialize(state);
+        await buffer2.getFileWatchStartPromise();
+        expect(buffer2.getFileState()).toBe("removed");
+        fs.writeFileSync(filePath, "external revision");
+        await buffer2.reconcileWatchedFile();
+        expect(buffer2.getText()).toBe("");
+        expect(buffer2.getFileState()).toBe("conflicted");
+        expect(fs.readFileSync(filePath, "utf8")).toBe("external revision");
+      });
+
+      it("restores normal dirty status if the original disk base returns before the next start", async () => {
+        const filePath = temp.openSync("lumine").path;
+        fs.writeFileSync(filePath, "original");
+        buffer = await TextBuffer.load(filePath);
+        await buffer.getFileWatchStartPromise();
+        buffer.setText("my draft");
+        const state = buffer.serialize();
+        buffer.destroy();
+        fs.writeFileSync(filePath, "external");
+        buffer2 = await TextBuffer.deserialize(state);
+        await buffer2.getFileWatchStartPromise();
+        expect(buffer2.getFileState()).toBe("conflicted");
+        const recovery = buffer2.serialize();
+        buffer2.destroy();
+        fs.writeFileSync(filePath, "original");
+        buffer2 = await TextBuffer.deserialize(recovery);
+        await buffer2.getFileWatchStartPromise();
+        expect(buffer2.getFileState()).toBe("modified");
+        expect(buffer2.getText()).toBe("my draft");
+      });
+
+      it("keeps a recovered conflict through a move and a replacement on disk until an explicit save", async () => {
+        const directory = temp.mkdirSync();
+        const before = path.join(directory, "before.txt");
+        const after = path.join(directory, "after.txt");
+        fs.writeFileSync(before, "original");
+        buffer = await TextBuffer.load(before);
+        await buffer.getFileWatchStartPromise();
+        buffer.setText("draft");
+        const state = buffer.serialize();
+        buffer.destroy();
+        fs.writeFileSync(before, "external");
+        buffer2 = await TextBuffer.deserialize(state);
+        await buffer2.getFileWatchStartPromise();
+        await buffer2.beginFileOperation();
+        try {
+          fs.renameSync(before, after);
+          await buffer2.relocateFile(after);
+          expect(buffer2.getFileState()).toBe("conflicted");
+          fs.writeFileSync(after, "external!");
+          buffer2.applyFileChanges({
+            oldText: "external",
+            newText: "external!",
+            changes: [{ start: 8, end: 8, newText: "!" }],
+          });
+        } finally {
+          await buffer2.endFileOperation();
+        }
+        expect(buffer2.getText()).toBe("draft");
+        expect(buffer2.getFileState()).toBe("conflicted");
+        expect(buffer2.serialize().digestWhenLastPersisted).toBe(state.digestWhenLastPersisted);
+        expect(fs.readFileSync(after, "utf8")).toBe("external!");
+        await buffer2.save();
+        expect(buffer2.getFileState()).toBe("unmodified");
+        expect(fs.readFileSync(after, "utf8")).toBe("draft");
+        expect(buffer2.serialize().digestWhenLastPersisted).not.toBe(state.digestWhenLastPersisted);
+      });
+
       it("preserves the unsaved text and marks it conflicted", async (done) => {
         const filePath = temp.openSync("lumine").path;
         fs.writeFileSync(filePath, "abc\ndef\n");

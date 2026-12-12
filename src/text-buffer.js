@@ -205,6 +205,10 @@ function immutableTransaction({ origin, changes }) {
  * ```
  */
 class TextBuffer {
+  // During recovery the store loads the current disk text for comparison.
+  // That is not necessarily the revision the user's draft was based on.
+  #recoveredBaseDigest;
+
   /**
    * @category Construction
    */
@@ -408,8 +412,11 @@ class TextBuffer {
       const fileExists = fs.existsSync(params.filePath);
       const persistedBaseMatchesDisk =
         fileExists && buffer.digestWhenLastPersisted === params.digestWhenLastPersisted;
-      const hadBackingFile = params.digestWhenLastPersisted !== false;
       const serializedState = params.fileState || "unmodified";
+      const hadBackingFile =
+        params.digestWhenLastPersisted !== false ||
+        serializedState === "removed" ||
+        serializedState === "conflicted";
       const serializedDirty = serializedState !== "unmodified";
 
       if (persistedBaseMatchesDisk && serializedState === "modified") {
@@ -428,6 +435,8 @@ class TextBuffer {
         fileContentsChanged = hadBackingFile && !textSnapshot;
         if (hadBackingFile) {
           buffer.didHaveFileOnDisk = true;
+          if (serializedDirty && params.text != null)
+            buffer.#recoveredBaseDigest = params.digestWhenLastPersisted ?? false;
           buffer.setFileState("removed");
         } else {
           buffer.updateFileStateFromBuffer({ resolveStickyState: true });
@@ -447,6 +456,7 @@ class TextBuffer {
         // The recovered in-memory snapshot still has exactly the contents its
         // undo stack and markers describe, even when the disk base changed.
         fileContentsChanged = !textSnapshot;
+        buffer.#recoveredBaseDigest = params.digestWhenLastPersisted ?? false;
         buffer.setFileState("conflicted");
       } else {
         fileContentsChanged = true;
@@ -575,7 +585,7 @@ class TextBuffer {
     if (filePath) {
       if (this.baseTextDigestCache == null) this.baseTextDigestCache = this.buffer.baseTextDigest();
       result.filePath = filePath;
-      result.digestWhenLastPersisted = this.digestWhenLastPersisted;
+      result.digestWhenLastPersisted = this.#recoveredBaseDigest ?? this.digestWhenLastPersisted;
       // Session snapshots pass through JSON; keep binary patches out of its byte-array form.
       const changes = this.buffer.serializeChanges(options);
       result.outstandingChanges = Buffer.isBuffer(changes) ? changes.toString("base64") : changes;
@@ -1057,7 +1067,8 @@ class TextBuffer {
       this.updateFileStateFromBuffer({ resolveStickyState: true });
     } else if (hadFile) {
       if (this.didHaveFileOnDisk) {
-        this.updateFileStateFromBuffer({ resolveStickyState: true });
+        if (this.#recoveredBaseDigest !== undefined) this.setFileState("conflicted");
+        else this.updateFileStateFromBuffer({ resolveStickyState: true });
       } else {
         // A buffer retargeted to a path that has never existed is an unsaved
         // document, not a removed instance of its previous backing file.
@@ -4010,6 +4021,8 @@ class TextBuffer {
    */
   canSaveAutomatically() {
     return (
+      this.fileState !== "conflicted" &&
+      this.fileState !== "removed" &&
       !this.hasDecodingErrors() &&
       (!this.saveConfirmation ||
         !sameSavePath(this.saveConfirmation.path, this.getPath()) ||
@@ -4060,6 +4073,14 @@ class TextBuffer {
     }
     const confirmation = this.saveConfirmation;
     const autoSave = options?.autoSave === true;
+    if (
+      autoSave &&
+      (this.fileState === "conflicted" || this.fileState === "removed") &&
+      sameSavePath(filePath, this.getPath())
+    )
+      return Promise.reject(
+        new SaveCancelledError("Automatic save cancelled because the file changed on disk"),
+      );
     if (!confirmation || !sameSavePath(confirmation.path, filePath)) {
       return this.performSave(file, { autoSave, useCurrentFile: !destination });
     }
@@ -4263,6 +4284,7 @@ class TextBuffer {
       this.lastWrittenSaveRequest = saveRequest;
       assertWriteTarget();
       commit();
+      this.#recoveredBaseDigest = undefined;
       this.lossyBackingFile = null;
       this.didHaveFileOnDisk = true;
       this.setFile(file);
@@ -4445,6 +4467,8 @@ class TextBuffer {
    * @category Private Utility Methods
    */
   setFileState(fileState) {
+    if (fileState !== "conflicted" && fileState !== "removed")
+      this.#recoveredBaseDigest = undefined;
     if (this.fileState === fileState) return false;
     this.fileState = fileState;
     this.emitter.emit("did-change-file-state", fileState);
@@ -4463,6 +4487,14 @@ class TextBuffer {
       return false;
     }
     return this.setFileState(this.deriveFileStateFromBuffer());
+  }
+
+  #reconcileMatchingBase() {
+    // The watcher's first read can confirm the external revision just loaded
+    // by deserialize(). It must not approve overwriting it with the draft.
+    if (this.#recoveredBaseDigest !== undefined && this.buffer.isModified())
+      return this.setFileState("conflicted");
+    return this.updateFileStateFromBuffer({ resolveStickyState: true });
   }
 
   updateDidHaveFileOnDisk() {
@@ -4816,7 +4848,7 @@ class TextBuffer {
     this.recordComparedDecoding(file, comparison.lossyRead);
     if (comparison.matches) {
       if (!comparison.lossyRead) this.baseEncoding = encoding;
-      this.updateFileStateFromBuffer({ resolveStickyState: true });
+      this.#reconcileMatchingBase();
     } else {
       // A save prompt can open after this load starts but before its backing
       // file comparison finishes, sharing the same operation generation.
@@ -4902,6 +4934,12 @@ class TextBuffer {
   // The caller suspends file observation until this synchronous merge finishes.
   applyFileChanges({ oldText, newText, changes }) {
     if (this.isDestroyed() || oldText === newText) return;
+    // The disk edits refer to another revision. Applying offsets from it
+    // would silently merge an unrelated change into the recovered draft.
+    if (this.#recoveredBaseDigest !== undefined) {
+      this.setFileState("conflicted");
+      return;
+    }
     oldText = oldText instanceof PieceTree ? oldText : new PieceTree(oldText);
     newText = newText instanceof PieceTree ? newText : new PieceTree(newText);
     const previous = new TextStore(oldText);
@@ -5198,7 +5236,11 @@ class TextBuffer {
           // generation above. Invalidate it when the changed backing contents
           // are observed, before publishing conflict to save-capable observers.
           this.pendingConfirmedSave?.cancel();
-          if (this.buffer.isModified() || this.fileState === "conflicted") {
+          if (
+            this.#recoveredBaseDigest !== undefined ||
+            this.buffer.isModified() ||
+            this.fileState === "conflicted"
+          ) {
             // Keep the current buffer contents so the user's changes are not
             // lost. Conflict remains sticky across undo until disk and base
             // are explicitly reconciled.
@@ -5209,7 +5251,7 @@ class TextBuffer {
             return this.load({ internal: true });
           }
         } else {
-          this.updateFileStateFromBuffer({ resolveStickyState: true });
+          this.#reconcileMatchingBase();
         }
       } else {
         // This buffer was previously in sync with what was on disk, so we
