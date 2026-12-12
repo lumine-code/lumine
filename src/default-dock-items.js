@@ -63,7 +63,7 @@ module.exports = class DefaultDockItems {
       if (
         isCurrent() &&
         !savedLocations.has(location) &&
-        dock.getPaneItems().length === 0 &&
+        !dock.hasPaneItems() &&
         !dock.isVisible()
       ) {
         return dock;
@@ -107,7 +107,7 @@ module.exports = class DefaultDockItems {
           if (!dock.destroyed) {
             dock.setState({
               defaultItemLoading: null,
-              ...(dock.getPaneItems().length === 0 ? { visible: false, size: previousSize } : {}),
+              ...(!dock.hasPaneItems() ? { visible: false, size: previousSize } : {}),
             });
           }
         };
@@ -135,7 +135,7 @@ module.exports = class DefaultDockItems {
         const uri = item.getURI?.();
         if (this.#isItemOpen(item, uri)) continue;
         if (dock.destroyed || this.#getDock(dock.getLocation()) !== dock) continue;
-        if (dock.getPaneItems().length > 0) continue;
+        if (dock.hasPaneItems()) continue;
         await this.#openItem(item, {
           searchAllPanes: true,
           activatePane: false,

@@ -361,6 +361,93 @@ describe("Path openers", () => {
     expect(descriptor.open).not.toHaveBeenCalled();
   });
 
+  it("finds path hits and misses without copying the tab list or reading unrelated editors", () => {
+    register();
+    const opener = workspace.resolvePathOpener(filePath, { pathKind: "file" });
+    const other = workspace.buildTextEditor();
+    pane.addItem(other);
+    const viewer = makeItem(filePath, "viewer", true);
+    pane.addItem(viewer);
+
+    const items = spyOn(pane, "getItems").and.callThrough();
+    const uri = spyOn(other, "getURI").and.callThrough();
+    const source = spyOn(other, "getPath").and.callThrough();
+    expect(workspace.itemForPathOpener(pane, filePath, opener)).toBe(viewer);
+    expect(workspace.paneForPathOpener(filePath, opener)).toBe(pane);
+    expect(workspace.paneForPathOpener(filePath + ".missing", opener)).toBeUndefined();
+    expect(workspace.itemForPathOpener(pane, filePath, null)).toBeUndefined();
+    expect(workspace.itemForPathOpener(pane, viewer.getURI(), null)).toBe(viewer);
+    expect(items).not.toHaveBeenCalled();
+    expect(uri).not.toHaveBeenCalled();
+    expect(source).not.toHaveBeenCalled();
+  });
+
+  it("checks each matching view once in current tab order and keeps fragment identity", () => {
+    const handlesItem = jasmine
+      .createSpy("handlesItem")
+      .and.callFake((item, uri, options) => item.fragment === options.uriFragment);
+    register({ handlesItem });
+    const opener = workspace.resolvePathOpener(filePath, { pathKind: "file" });
+    const first = makeItem(filePath);
+    first.fragment = "#first";
+    const second = makeItem(filePath, "viewer", true);
+    second.fragment = "#second";
+    pane.addItem(first);
+    pane.addItem(second);
+    const options = { uriFragment: "#second" };
+    const lookup = () => workspace.itemForPathOpener(pane, filePath, opener, options);
+    expect(lookup()).toBe(second);
+    expect(handlesItem.calls.allArgs()).toEqual([
+      [first, filePath, options],
+      [second, filePath, options],
+    ]);
+
+    pane.moveItem(second, 0);
+    handlesItem.calls.reset();
+    expect(lookup()).toBe(second);
+    expect(handlesItem).toHaveBeenCalledOnceWith(second, filePath, options);
+  });
+
+  it("continues past a viewer retargeted while its opener recognizes it", () => {
+    const old = makeItem(filePath);
+    const current = makeItem(filePath);
+    pane.addItem(old);
+    pane.addItem(current);
+    register({
+      handlesItem(item) {
+        if (item === old) old.setURI(filePath + ".other");
+        return true;
+      },
+    });
+    const opener = workspace.resolvePathOpener(filePath, { pathKind: "file" });
+    expect(workspace.itemForPathOpener(pane, filePath, opener)).toBe(current);
+  });
+
+  it("rechecks the URI when a prepared viewer changes while opening yields", async () => {
+    const { descriptor } = register();
+    const original = makeItem(filePath, "viewer", true);
+    pane.addItem(original);
+    const opening = workspace.open(filePath, { opener: descriptor.id, searchAllPanes: true });
+    original.setURI(filePath + ".other");
+    const opened = await opening;
+    expect(opened).not.toBe(original);
+    expect(opened.getURI()).toBe(filePath);
+    expect(descriptor.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses unmarked items only in the registration that created them", async () => {
+    const { lease } = register({ handlesItem: undefined });
+    const viewer = await workspace.open(filePath);
+    const first = workspace.resolvePathOpener(filePath, { pathKind: "file" });
+    expect(workspace.itemForPathOpener(pane, filePath, first)).toBe(viewer);
+    lease.dispose();
+    register({ handlesItem: undefined });
+    const replacement = workspace.resolvePathOpener(filePath, { pathKind: "file" });
+    expect(workspace.itemForPathOpener(pane, filePath, first)).toBeUndefined();
+    expect(workspace.itemForPathOpener(pane, filePath, replacement)).toBeUndefined();
+    expect(await workspace.open(filePath)).not.toBe(viewer);
+  });
+
   it("honors searchAllPanes before a picker's captured destination pane", async () => {
     register();
     const viewer = await workspace.open(filePath);

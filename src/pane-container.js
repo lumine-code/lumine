@@ -12,6 +12,19 @@ const SERIALIZATION_VERSION = 1;
 const STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY = 100;
 let activeStateTransaction = null;
 
+// Follow the live split tree in layout order. A pane can change owners
+// before its old container replaces the root during a window transfer.
+function firstPaneItem(node, container) {
+  if (node instanceof Pane) {
+    if (node.isAlive() && node.getContainer() === container) return node.itemAtIndex(0);
+    return;
+  }
+  for (const child of node.children) {
+    const item = firstPaneItem(child, container);
+    if (item !== undefined) return item;
+  }
+}
+
 module.exports = class PaneContainer {
   constructor(params) {
     this.workspace = params.workspace;
@@ -291,7 +304,12 @@ module.exports = class PaneContainer {
     }
   }
 
-  /** @private Check the current layout without flattening its pane tree. */
+  /**
+   * @public
+   * @status extended
+   * @param {Pane} pane - A pane whose membership to check.
+   * @returns {Boolean} Whether the pane belongs to the current layout.
+   */
   hasPane(pane) {
     if (!this.alive || !(pane instanceof Pane) || pane.getContainer() !== this) return false;
     let node = pane;
@@ -375,6 +393,22 @@ module.exports = class PaneContainer {
 
   getPaneItems() {
     return this.getRoot().getItems();
+  }
+
+  /** @private First item in layout order, skipping empty panes. */
+  getFirstPaneItem() {
+    if (this.alive) return firstPaneItem(this.root, this);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * @returns {Boolean} Whether any pane in this container holds an item.
+   * @category Pane Items
+   */
+  hasPaneItems() {
+    return this.getFirstPaneItem() !== undefined;
   }
 
   getActivePane() {

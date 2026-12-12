@@ -1,6 +1,7 @@
 const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
 const BufferPathObserver = require("./buffer-path-observer");
+const orderedPaneItems = require("./workspace-item-order");
 const TextEditor = require("./text-editor");
 
 // Paths are lexical. Resolving symlinks here would turn a lookup into I/O and
@@ -71,19 +72,20 @@ module.exports = class WorkspaceEditorIndex {
     });
   }
 
-  forPath(filePath, exact) {
+  candidatesForPath(filePath, exact) {
     this.paths.refresh();
     const groups = exact ? this.byExactPath.get(filePath) : this.byPath.get(pathKey(filePath));
-    if (!groups) return [];
-    if (groups.size === 1) {
-      const group = groups.values().next().value;
-      return this.inWorkspaceOrder(group.editors);
-    }
-    const matches = [];
+    if (!groups) return;
+    if (groups.size === 1) return groups.values().next().value.editors;
+    const matches = new Set();
     for (const group of groups) {
-      for (const editor of group.editors) matches.push(editor);
+      for (const editor of group.editors) matches.add(editor);
     }
-    return this.inWorkspaceOrder(matches);
+    return matches;
+  }
+
+  forPath(filePath, exact) {
+    return orderedPaneItems(this.workspace, this.candidatesForPath(filePath, exact));
   }
 
   // Some build providers return a physical path for a document opened
@@ -116,35 +118,10 @@ module.exports = class WorkspaceEditorIndex {
   }
 
   forBuffer(buffer) {
-    return this.inWorkspaceOrder(this.byBuffer.get(buffer)?.editors);
+    return orderedPaneItems(this.workspace, this.byBuffer.get(buffer)?.editors);
   }
 
   forId(id) {
-    return this.inWorkspaceOrder(this.byId.get(String(id)))[0];
-  }
-
-  // Registration order does not survive reordering tabs or moving a split to
-  // another window. Only ambiguous hits need to consult the current layout.
-  inWorkspaceOrder(candidates) {
-    if (!candidates) return [];
-    if (candidates.size === 1) {
-      const editor = candidates.values().next().value;
-      return !editor.isDestroyed() && this.workspace.paneForItem(editor) ? [editor] : [];
-    }
-    const byPane = new Map();
-    for (const editor of candidates) {
-      if (editor.isDestroyed()) continue;
-      const pane = this.workspace.paneForItem(editor);
-      if (pane) add(byPane, pane, editor);
-    }
-    const ordered = [];
-    const panes = byPane.size > 1 ? this.workspace.getPanes() : byPane.keys();
-    for (const pane of panes) {
-      const wanted = byPane.get(pane);
-      if (!wanted) continue;
-      if (wanted.size === 1) ordered.push(wanted.values().next().value);
-      else for (const item of pane.getItems()) if (wanted.has(item)) ordered.push(item);
-    }
-    return ordered;
+    return orderedPaneItems(this.workspace, this.byId.get(String(id)))[0];
   }
 };

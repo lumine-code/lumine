@@ -1,20 +1,14 @@
 const transferText = require("./pane-item-transfer-text");
+const { normalizePathOpening } = require("./path-opener-registry");
 
 function captureStagedViewState(item) {
   const viewState = item.serializeViewState?.();
   return viewState && { viewState, scrollIntentVersion: item.getScrollIntent?.()?.version };
 }
 
-function assertNoCollision(uri, items) {
-  if (
-    uri &&
-    items.some(
-      (item) =>
-        item.getURI?.() === uri &&
-        item.getFileState?.() !== "unmodified" &&
-        item.getFileState?.() != null,
-    )
-  ) {
+function assertClean(item) {
+  const state = item.getFileState?.();
+  if (state != null && state !== "unmodified") {
     throw new Error("The target window already has unsaved changes for this file");
   }
 }
@@ -55,59 +49,109 @@ function viewStateForRollback(item, captured) {
 // The transfer scope owns transport, pane placement, and source acknowledgement.
 module.exports = class PaneItemTransferDestination {
   #workspace;
-  #beforeOpen;
+  #uris = new Set();
+  #beforeOpen = new Map();
+  #wrappers = [];
   #item;
   #original;
   #stagedText;
 
   constructor(workspace, uri) {
     this.#workspace = workspace;
-    const items = [...new Set(workspace.getPaneItems())];
-    assertNoCollision(uri, items);
-    // Reopening an existing item can emit opener hooks before its Promise
-    // resolves. Save its view state before those hooks change it.
-    const viewStates = new Map(
-      items
-        .filter((item) => typeof item.serializeViewState === "function")
-        .map((item) => [item, item.serializeViewState()]),
-    );
-    this.#beforeOpen = { items, viewStates };
+    if (uri) {
+      this.#uris.add(uri);
+      const normalized = normalizePathOpening(workspace.project.resolvePath(uri)).uri;
+      if (normalized) this.#uris.add(normalized);
+      this.#assertNoCollision();
+    }
+    // An opener can return a singleton under a different URI or change its
+    // cursor before returning. Preserve these states before invoking it.
+    for (const item of workspace.getPaneItems()) {
+      this.#beforeOpen.set(item, item.serializeViewState?.());
+      if (typeof item.getBuffer === "function" && !workspace.isTextEditor(item))
+        this.#wrappers.push(item);
+    }
   }
 
-  captureOpenedItem(item, pane) {
-    const { items, viewStates } = this.#beforeOpen;
-    const existedBeforeOpen = items.includes(item);
-    const sharedBufferItem =
-      !existedBeforeOpen &&
-      typeof item.getBuffer === "function" &&
-      items.some((candidate) => candidate.getBuffer?.() === item.getBuffer());
+  #assertNoCollision() {
+    for (const uri of this.#uris) {
+      for (const candidate of this.#workspace.getPaneItemsForURI(uri)) {
+        if (candidate !== this.#item) assertClean(candidate);
+      }
+    }
+    if (this.#item) assertClean(this.#item);
+  }
+
+  // Capture the resolved item before presentation hooks can edit it. A
+  // concurrent opener may already have mounted it since the first snapshot.
+  willPresent(item) {
+    const pane = this.#workspace.paneForItem(item);
+    const buffer = item.getBuffer?.();
+    const viewStates = new Map();
+    const existedBeforeOpen = !!pane || this.#beforeOpen.has(item);
+    const capture = (view) => {
+      const state = this.#beforeOpen.get(view) ?? view.serializeViewState?.();
+      if (state) viewStates.set(view, { state });
+    };
+    let shared = false;
+    if (buffer) {
+      // Another split can have been opened while the provider was loading.
+      for (const candidate of this.#workspace.getTextEditorsForBuffer(buffer)) {
+        if (candidate === item) continue;
+        shared = true;
+        capture(candidate);
+      }
+      for (const candidate of this.#wrappers) {
+        if (candidate === item || candidate.isDestroyed?.() || candidate.getBuffer() !== buffer)
+          continue;
+        shared = true;
+        capture(candidate);
+      }
+    }
+    if (existedBeforeOpen) capture(item);
+    const uri = this.#workspace.getItemURI(item);
+    if (uri) this.#uris.add(uri);
+    const text = transferText.capture(item);
     this.#item = item;
     this.#original = {
       existedBeforeOpen,
+      uri,
+      buffer,
+      pathRevision: buffer?.getPathRevision?.(),
       pane,
-      index: pane.getItems().indexOf(item),
-      activeItem: pane.getActiveItem(),
-      text: existedBeforeOpen || sharedBufferItem ? transferText.capture(item) : undefined,
-      viewState: existedBeforeOpen ? viewStates.get(item) : undefined,
-      sharedViewStates:
-        typeof item.getBuffer === "function"
-          ? items
-              .filter(
-                (candidate) =>
-                  candidate !== item &&
-                  candidate.getBuffer?.() === item.getBuffer() &&
-                  typeof candidate.serializeViewState === "function",
-              )
-              .map((candidate) => ({ item: candidate, state: viewStates.get(candidate) }))
-          : [],
+      index: pane?.getItems().indexOf(item),
+      activeItem: pane?.getActiveItem(),
+      text: existedBeforeOpen || shared ? text : undefined,
+      viewStates,
     };
-    this.#stagedText = transferText.capture(item);
+    this.#stagedText = text;
     this.#beforeOpen = null;
+    this.#wrappers = null;
   }
 
-  assertCanStage(transferItem) {
-    const item = this.#item;
-    assertNoCollision(transferItem.uri, this.#workspace.getPaneItems());
+  #sameDocument() {
+    const { buffer, pathRevision, uri } = this.#original;
+    return (
+      !buffer?.isDestroyed?.() &&
+      this.#workspace.getItemURI(this.#item) === uri &&
+      this.#item.getBuffer?.() === buffer &&
+      buffer?.getPathRevision?.() === pathRevision
+    );
+  }
+
+  #assertCurrent(message) {
+    if (
+      this.#item.isDestroyed?.() ||
+      !this.#sameDocument() ||
+      !transferText.matches(this.#item, this.#stagedText)
+    )
+      throw new Error(message);
+  }
+
+  assertCanStage(item, transferItem) {
+    if (item !== this.#item) throw new Error("The opened pane item changed during transfer");
+    this.#assertNoCollision();
+    this.#assertCurrent("The target item changed while it was being opened");
     if (Object.hasOwn(transferItem, "modifiedText") && typeof item.setText !== "function") {
       throw new Error("The target item cannot restore the transferred content");
     }
@@ -120,28 +164,34 @@ module.exports = class PaneItemTransferDestination {
 
   checkpointText() {
     if (this.#original.text === undefined) return;
-    const buffer = this.#item.getBuffer?.();
-    this.#original.buffer = buffer;
-    this.#original.checkpoint = buffer?.createCheckpoint();
+    this.#original.checkpoint = this.#original.buffer?.createCheckpoint();
   }
 
   stageText(text) {
-    if (!transferText.matches(this.#item, this.#stagedText))
-      throw new Error("The target item changed while its text was being transferred");
+    this.#assertCurrent("The target item changed while its text was being transferred");
+    this.#assertNoCollision();
     transferText.restore(this.#item, text);
+    this.#stagedText = transferText.capture(this.#item);
   }
 
   stageViewState(state) {
     if (state) this.#item.restoreViewState(state);
-    this.#stagedText = transferText.capture(this.#item);
-    this.#original.stagedViewState = captureStagedViewState(this.#item);
-    for (const entry of this.#original.sharedViewStates)
-      entry.staged = captureStagedViewState(entry.item);
+    for (const [item, entry] of this.#original.viewStates)
+      if (!item.isDestroyed?.()) entry.staged = captureStagedViewState(item);
+    this.#assertCurrent("The target item changed while its view was being restored");
   }
 
   async rollback() {
     const item = this.#item;
     const original = this.#original;
+    // Closing a staged TextEditor releases one view, but a surviving split
+    // can still own the staged text and the checkpoint that precedes it.
+    if (
+      !item ||
+      (item.isDestroyed?.() && !this.#workspace.isTextEditor(item)) ||
+      !this.#sameDocument()
+    )
+      return;
     const currentPane = this.#workspace.paneForItem(item);
     if (!original.existedBeforeOpen) {
       // Edits made after staging belong to the target user, even on failure.
@@ -151,15 +201,15 @@ module.exports = class PaneItemTransferDestination {
       }
       return;
     }
-    if (currentPane && currentPane !== original.pane && !original.pane.isDestroyed()) {
+    if (currentPane && currentPane !== original.pane && original.pane?.isAlive()) {
       currentPane.moveItemToPane(item, original.pane, original.index);
-    } else if (currentPane === original.pane) {
+    } else if (currentPane && currentPane === original.pane) {
       original.pane.moveItem(item, original.index);
     }
     if (original.text !== undefined && transferText.matches(item, this.#stagedText)) {
       this.#restoreText();
     }
-    if (original.activeItem && original.pane.getItems().includes(original.activeItem)) {
+    if (original.activeItem && original.pane.hasItem(original.activeItem)) {
       original.pane.activateItem(original.activeItem);
     }
   }
@@ -168,21 +218,22 @@ module.exports = class PaneItemTransferDestination {
     const item = this.#item;
     const original = this.#original;
     // Compare views before restoring text, which moves shared buffer markers.
-    const snapshots = new Map(original.sharedViewStates.map((entry) => [entry.item, entry]));
-    if (original.viewState) {
-      snapshots.set(item, { state: original.viewState, staged: original.stagedViewState });
+    const viewStates = [];
+    // Views opened after staging own independent selections, including
+    // package items that expose a buffer but are not TextEditors.
+    for (const candidate of original.buffer ? this.#workspace.getPaneItems() : [item]) {
+      if (candidate.isDestroyed?.() || typeof candidate.serializeViewState !== "function") continue;
+      if (original.buffer && candidate.getBuffer?.() !== original.buffer) continue;
+      viewStates.push({
+        item: candidate,
+        state: viewStateForRollback(candidate, original.viewStates.get(candidate)),
+      });
     }
-    const sharedItems = original.buffer
-      ? this.#workspace.getPaneItems().filter((item) => item.getBuffer?.() === original.buffer)
-      : [item];
-    const viewStates = sharedItems.flatMap((item) =>
-      item.isDestroyed?.() || typeof item.serializeViewState !== "function"
-        ? []
-        : [{ item, state: viewStateForRollback(item, snapshots.get(item)) }],
-    );
-    if (original.checkpoint == null || !original.buffer.revertToCheckpoint(original.checkpoint)) {
-      transferText.restore(item, original.text);
-    }
+    const restored =
+      original.checkpoint == null
+        ? transferText.matches(item, original.text)
+        : original.buffer.revertToCheckpoint(original.checkpoint);
+    if (!restored) transferText.restore(item, original.text);
     for (const entry of viewStates) entry.item.restoreViewState(entry.state);
   }
 };

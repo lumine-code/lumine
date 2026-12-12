@@ -318,18 +318,36 @@ class PathOpenerRegistry {
     return entry;
   }
 
-  itemForPathOpener(pane, uri, opener, options = {}) {
+  #matchesTarget(pane, item, uri, opener) {
+    return (
+      pane.hasItem(item) &&
+      !item.isDestroyed?.() &&
+      (this.#getItemURI(item) === uri || (opener && item.getPath?.() === uri))
+    );
+  }
+
+  itemForPathOpener(pane, uri, opener, options = {}, candidates) {
     if (!pane) return;
-    if (!opener) return pane.itemForURI(uri);
-    return pane
-      .getItems()
-      .find(
-        (item) =>
-          (this.#getItemURI(item) === uri || item.getPath?.() === uri) &&
-          (opener.handlesItem
-            ? opener.handlesItem(item, uri, options)
-            : this.#items.get(item) === opener),
-      );
+    if (!opener && !candidates) return pane.itemForURI(uri);
+    // The workspace supplies the ordered union of URI and path hits. A pane
+    // outside that layout still owns its local items during restoration.
+    for (const item of candidates ?? pane.getItems()) {
+      if (!this.#matchesTarget(pane, item, uri, opener)) continue;
+      if (!opener) return item;
+      if (opener === this.#textOpener) {
+        if (opener.handlesItem(item, uri, options)) return item;
+        continue;
+      }
+      if (!this.#pathOpeners.includes(opener)) return;
+      if (!opener.handlesItem) {
+        if (this.#items.get(item) === opener) return item;
+        continue;
+      }
+      // Package code may synchronously close or retarget the candidate.
+      if (!opener.handlesItem(item, uri, options)) continue;
+      if (!this.#pathOpeners.includes(opener)) return;
+      if (this.#matchesTarget(pane, item, uri, opener)) return item;
+    }
   }
 }
 

@@ -55,6 +55,23 @@ describe("Dock", () => {
       expect(workspace.paneContainerForItem(replacement)).toBe(dock);
     });
 
+    it("forgets dock placement on full reset until the window snapshot is restored", async () => {
+      const uri = "dock-spec://reset-placement";
+      lumine.workspace.showDockItem(panel(uri), { location: "right" });
+      const { dockItemLocations } = lumine.workspace.serialize();
+      expect(dockItemLocations).toContain([uri, "right"]);
+      await lumine.reset();
+      const workspace = lumine.workspace;
+      expect(workspace.getPaneItemForURI(uri)).toBeUndefined();
+      const current = workspace.showDockItem(panel(uri));
+      expect(workspace.paneContainerForItem(current)).toBe(workspace.getLeftDock());
+      workspace.paneForItem(current).removeItem(current);
+      workspace.beginInitialDockRestore({ dockItemLocations });
+      workspace.endInitialDockRestore();
+      const restored = workspace.showDockItem(panel(uri));
+      expect(workspace.paneContainerForItem(restored)).toBe(workspace.getRightDock());
+    });
+
     it("leaves focus with the editor if a reveal observer selects another item", () => {
       const workspace = lumine.workspace;
       jasmine.attachToDOM(workspace.getElement());
@@ -964,6 +981,25 @@ describe("Dock", () => {
   });
 
   describe("when you add an item to an empty dock", () => {
+    it("sizes a hidden dock from the first occupied split when the active pane is empty", () => {
+      const dock = lumine.workspace.getLeftDock();
+      const active = dock.getActivePane();
+      const other = active.splitDown({ activate: false });
+      const item = copyableElement("div", ["left"]);
+      item.getPreferredWidth = () => 218;
+      expect(dock.hasPaneItems()).toBeFalse();
+      other.addItem(item);
+      expect(dock.getActivePane()).toBe(active);
+      expect(dock.isVisible()).toBeFalse();
+      const snapshot = spyOn(dock.paneContainer, "getPaneItems").and.callThrough();
+      expect(dock.hasPaneItems()).toBeTrue();
+      expect(dock.getInitialSize()).toBe(218);
+      expect(snapshot).not.toHaveBeenCalled();
+      other.removeItem(item);
+      expect(dock.hasPaneItems()).toBeFalse();
+      expect(dock.state.size).toBeNull();
+    });
+
     describe("when the item has a preferred size", () => {
       it("is takes the preferred size of the item", async () => {
         jasmine.attachToDOM(lumine.workspace.getElement());

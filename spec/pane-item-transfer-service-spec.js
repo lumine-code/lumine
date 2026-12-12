@@ -1,5 +1,6 @@
 const path = require("path");
 const fs = require("node:fs");
+const { pathToFileURL } = require("node:url");
 const { Disposable } = require("@lumine-code/event-kit");
 const temp = require("@lumine-code/fs-temp").track();
 const PaneItemTransferService = require("../src/pane-item-transfer-service");
@@ -265,6 +266,147 @@ describe("PaneItemTransferService", () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
+  it("finds a dirty file URL alias before enumerating or serializing other views", async () => {
+    const file = path.join(__dirname, "fixtures", "sample.js");
+    const target = await lumine.workspace.open(file, { pane: targetPane });
+    target.setText("independent target changes");
+    const scan = spyOn(lumine.workspace, "getPaneItems").and.callThrough();
+    const serialize = spyOn(editor, "serializeViewState").and.callThrough();
+    const state = spyOn(target, "getFileState").and.callThrough();
+    const descriptor = remoteDescriptor({
+      items: [{ type: "pane-item", uri: pathToFileURL(file).href, modifiedText: "incoming" }],
+    });
+    await expectAsync(
+      scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+    ).toBeRejectedWithError(/already has unsaved changes/);
+    expect(scan).not.toHaveBeenCalled();
+    expect(serialize).not.toHaveBeenCalled();
+    expect(state).toHaveBeenCalledTimes(1);
+    expect(target.getText()).toBe("independent target changes");
+  });
+
+  it("protects the dirty item returned by an opener under a different URI", async () => {
+    const uri = "lumine://staging-alias";
+    editor.setText("keep local changes");
+    const opener = lumine.workspace.addOpener((requested) =>
+      requested === uri ? editor : undefined,
+    );
+    const commit = spyOn(lumine.workspaceDrops, "commit");
+    const descriptor = remoteDescriptor({
+      items: [{ type: "pane-item", uri, modifiedText: "incoming" }],
+    });
+    try {
+      await expectAsync(
+        scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+      ).toBeRejectedWithError(/already has unsaved changes/);
+      expect(commit).not.toHaveBeenCalled();
+      expect(editor.getText()).toBe("keep local changes");
+      expect(lumine.workspace.paneForItem(editor)).toBe(pane);
+    } finally {
+      opener.dispose();
+    }
+  });
+
+  it("keeps a new editor edited during the open notification", async () => {
+    let opened;
+    const listener = lumine.workspace.onDidOpen(({ item }) => {
+      opened = item;
+      item.setText("target user edit");
+    });
+    const commit = spyOn(lumine.workspaceDrops, "commit");
+    const descriptor = remoteDescriptor();
+    try {
+      await expectAsync(
+        scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+      ).toBeRejectedWithError(/already has unsaved changes/);
+      expect(lumine.workspace.paneForItem(opened)).toBe(targetPane);
+      expect(opened.getText()).toBe("target user edit");
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      listener.dispose();
+    }
+  });
+
+  it("rolls back a split sharing a buffer introduced while the opener was pending", async () => {
+    const uri = "lumine://staging-shared";
+    const other = lumine.workspace.buildTextEditor();
+    const opener = lumine.workspace.addOpener(async (requested) => {
+      if (requested !== uri) return;
+      await Promise.resolve();
+      pane.addItem(other);
+      return other.copy();
+    });
+    const descriptor = remoteDescriptor({
+      items: [{ type: "pane-item", uri, modifiedText: "incoming" }],
+    });
+    spyOn(lumine.workspaceDrops, "commit").and.callFake(async () => {
+      expect(other.getText()).toBe("incoming");
+      return false;
+    });
+    try {
+      await expectAsync(
+        scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+      ).toBeRejectedWithError(/source window rejected/);
+      expect(other.isDestroyed()).toBeFalse();
+      expect(other.getText()).toBe("");
+      expect(other.getFileState()).toBe("unmodified");
+      expect(targetPane.getItems()).toEqual([]);
+    } finally {
+      opener.dispose();
+    }
+  });
+
+  it("keeps a concurrently mounted view returned by an opener after source rejection", async () => {
+    const uri = "lumine://staging-reuse";
+    const other = lumine.workspace.buildTextEditor();
+    const opener = lumine.workspace.addOpener((requested) => {
+      if (requested !== uri) return;
+      targetPane.addItem(other);
+      return other;
+    });
+    const descriptor = remoteDescriptor({
+      items: [{ type: "pane-item", uri, modifiedText: "incoming" }],
+    });
+    spyOn(lumine.workspaceDrops, "commit").and.resolveTo(false);
+    try {
+      await expectAsync(
+        scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+      ).toBeRejectedWithError(/source window rejected/);
+      expect(lumine.workspace.paneForItem(other)).toBe(targetPane);
+      expect(other.getText()).toBe("");
+    } finally {
+      opener.dispose();
+    }
+  });
+
+  it("rejects a target moved away and back while chunks arrive", async () => {
+    const file = path.join(__dirname, "fixtures", "sample.js");
+    const target = await lumine.workspace.open(file, { pane: targetPane });
+    const original = target.getText();
+    const descriptor = remoteDescriptor({
+      items: [
+        {
+          type: "pane-item",
+          uri: file,
+          fileState: "modified",
+          textTransfer: { version: 1, length: 1 },
+        },
+      ],
+    });
+    spyOn(lumine.workspaceDrops, "readSessionData").and.callFake(async () => {
+      target.getBuffer().setPath(file + ".moved");
+      target.getBuffer().setPath(file);
+      return { offset: 0, text: "x", length: 1 };
+    });
+    const commit = spyOn(lumine.workspaceDrops, "commit");
+    await expectAsync(
+      scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+    ).toBeRejectedWithError(/target item changed/);
+    expect(target.getText()).toBe(original);
+    expect(lumine.workspace.paneForItem(target)).toBe(targetPane);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it("restores an existing clean target after source rejection", async () => {
     const file = path.join(__dirname, "fixtures", "sample.js");
     const target = await lumine.workspace.open(file, { pane: targetPane });
@@ -436,6 +578,47 @@ describe("PaneItemTransferService", () => {
     expect(existing.getFileState()).toBe("unmodified");
   });
 
+  it("restores shared text when the staging view closes before source rejection", async () => {
+    const file = path.join(__dirname, "fixtures", "sample.js");
+    const existing = await lumine.workspace.open(file, { pane });
+    const original = existing.getText();
+    const descriptor = remoteDescriptor({
+      items: [{ type: "pane-item", uri: file, modifiedText: "incoming" }],
+    });
+    spyOn(lumine.workspaceDrops, "commit").and.callFake(async () => {
+      expect(existing.getText()).toBe("incoming");
+      targetPane.itemAtIndex(0).destroy();
+      return false;
+    });
+    await expectAsync(
+      scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+    ).toBeRejectedWithError(/source window rejected/);
+    expect(existing.getText()).toBe(original);
+    expect(existing.getFileState()).toBe("unmodified");
+  });
+
+  it("rolls back a staged edit if restoring the incoming view throws", async () => {
+    const file = path.join(__dirname, "fixtures", "sample.js");
+    const target = await lumine.workspace.open(file, { pane: targetPane });
+    const original = target.getText();
+    const restore = target.restoreViewState.bind(target);
+    const state = target.serializeViewState();
+    spyOn(target, "restoreViewState").and.callFake((incoming) => {
+      if (incoming === state) throw new Error("view failed");
+      return restore(incoming);
+    });
+    const commit = spyOn(lumine.workspaceDrops, "commit");
+    const descriptor = remoteDescriptor({
+      items: [{ type: "pane-item", uri: file, modifiedText: "incoming", textEditorState: state }],
+    });
+    await expectAsync(
+      scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane)),
+    ).toBeRejectedWithError("view failed");
+    expect(commit).not.toHaveBeenCalled();
+    expect(target.getText()).toBe(original);
+    expect(target.getFileState()).toBe("unmodified");
+  });
+
   for (const shared of [false, true]) {
     it(`restores unchanged selections despite layout anchor drift in a ${shared ? "shared" : "reused"} target`, async () => {
       const file = path.join(__dirname, "fixtures", "sample.js");
@@ -594,6 +777,16 @@ describe("PaneItemTransferService", () => {
     expect(await lumine.workspaceDrops.commit(descriptor.token)).toBe(false);
     expect(editor.isDestroyed()).toBe(false);
     expect(editor.getText()).toBe("new source edits");
+  });
+
+  it("keeps the source after a rename round trip during remote commit", async () => {
+    const file = path.join(__dirname, "fixtures", "sample.js");
+    const source = await lumine.workspace.open(file, { pane });
+    const descriptor = scope.createTransfer(pane, source);
+    source.getBuffer().setPath(file + ".moved");
+    source.getBuffer().setPath(file);
+    expect(await lumine.workspaceDrops.commit(descriptor.token)).toBeFalse();
+    expect(lumine.workspace.paneForItem(source)).toBe(pane);
   });
 
   it("rejects remote commit when a clean source file was removed without changing its text", async () => {

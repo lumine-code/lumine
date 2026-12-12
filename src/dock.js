@@ -357,7 +357,7 @@ module.exports = class Dock {
   handleDidRemovePaneItem({ retainView } = {}) {
     if (this.state.restoring || retainView) return;
     // Hide the dock if you remove the last item.
-    if (this.paneContainer.getPaneItems().length === 0) {
+    if (!this.hasPaneItems()) {
       this.setState({ visible: false, hovered: false, size: null });
     }
   }
@@ -571,8 +571,7 @@ module.exports = class Dock {
 
   getInitialSize() {
     // The item may not have been activated yet. If that's the case, just use the first item.
-    const activePaneItem =
-      this.paneContainer.getActivePaneItem() || this.paneContainer.getPaneItems()[0];
+    const activePaneItem = this.getActivePaneItem() ?? this.paneContainer.getFirstPaneItem();
     // If there are items, we should have an explicit width; if not, we shouldn't.
     return activePaneItem
       ? getPreferredSize(activePaneItem, this.location) || DEFAULT_INITIAL_SIZE
@@ -602,7 +601,7 @@ module.exports = class Dock {
 
   endInitialRestore() {
     if (!this.state.restoring) return;
-    const hasItems = this.paneContainer.getPaneItems().length > 0;
+    const hasItems = this.hasPaneItems();
     let visible = this.state.visible;
     if (this.restoreRequestedVisible != null) visible = this.restoreRequestedVisible;
     visible = visible && hasItems;
@@ -622,7 +621,7 @@ module.exports = class Dock {
     this.setState({
       size: serialized.size || this.getInitialSize(),
       // If no items could be deserialized, we don't want to show the dock (even if it was visible last time)
-      visible: serialized.visible && this.paneContainer.getPaneItems().length > 0,
+      visible: serialized.visible && this.hasPaneItems(),
     });
   }
 
@@ -911,6 +910,16 @@ module.exports = class Dock {
    */
   getPaneItems() {
     return this.paneContainer.getPaneItems();
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * @returns {Boolean} Whether any pane in this dock holds an item, even when hidden.
+   */
+  hasPaneItems() {
+    return this.paneContainer.hasPaneItems();
   }
 
   /**

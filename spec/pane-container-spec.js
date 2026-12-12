@@ -18,6 +18,38 @@ describe("PaneContainer", () => {
     };
   });
 
+  it("finds the first occupied split without flattening panes or reading later items", () => {
+    const container = new PaneContainer(params);
+    try {
+      const right = container.getActivePane().splitRight({ activate: false });
+      const lower = right.splitDown({ activate: false });
+      const last = lower.splitRight({ activate: false });
+      expect(container.hasPaneItems()).toBeFalse();
+      expect(container.getFirstPaneItem()).toBeUndefined();
+      const first = {};
+      const second = {};
+      last.addItem(second);
+      lower.addItem(first);
+
+      const panes = spyOn(container, "getPanes").and.callThrough();
+      const items = spyOn(container.getRoot(), "getItems").and.callThrough();
+      const later = spyOn(last, "itemAtIndex").and.callThrough();
+      expect(container.hasPaneItems()).toBeTrue();
+      expect(container.getFirstPaneItem()).toBe(first);
+      expect(panes).not.toHaveBeenCalled();
+      expect(items).not.toHaveBeenCalled();
+      expect(later).not.toHaveBeenCalled();
+
+      lower.removeItem(first);
+      expect(container.getFirstPaneItem()).toBe(second);
+      last.removeItem(second);
+      expect(container.hasPaneItems()).toBeFalse();
+    } finally {
+      container.destroy();
+    }
+    expect(container.hasPaneItems()).toBeFalse();
+  });
+
   describe("::paneForItem()", () => {
     it("finds live membership without copying item lists", () => {
       const container = new PaneContainer(params);
@@ -60,6 +92,8 @@ describe("PaneContainer", () => {
       try {
         moving.addItem(item);
         moving.setContainer(target, { transferred: true });
+        expect(source.hasPaneItems()).toBeFalse();
+        expect(target.hasPaneItems()).toBeFalse();
         expect(registry.paneForItem(item)).toBeUndefined();
         expect(source.paneForItem(item)).toBeUndefined();
         expect(target.paneForItem(item)).toBeUndefined();
@@ -68,6 +102,7 @@ describe("PaneContainer", () => {
         source.didActivatePane(source.getRoot());
         target.setRoot(moving);
         target.didActivatePane(moving);
+        expect(target.hasPaneItems()).toBeTrue();
         expect(target.paneForItem(item)).toBe(moving);
 
         moving.setContainer(source, { transferred: true });
@@ -75,6 +110,8 @@ describe("PaneContainer", () => {
         target.didActivatePane(placeholder);
         source.setRoot(moving);
         source.didActivatePane(moving);
+        expect(source.hasPaneItems()).toBeTrue();
+        expect(target.hasPaneItems()).toBeFalse();
         expect(source.paneForItem(item)).toBe(moving);
         expect(target.paneForItem(item)).toBeUndefined();
         expect(register).toHaveBeenCalledOnceWith(item);

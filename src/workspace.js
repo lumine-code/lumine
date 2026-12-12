@@ -31,7 +31,7 @@ const ItemOpenRequestManager = require("./item-open-request-manager");
 const { PathOpenerRegistry, normalizePathOpening } = require("./path-opener-registry");
 const ItemRegistry = require("./item-registry");
 const EditorBufferObservers = require("./editor-buffer-observers");
-const WorkspaceEditorIndex = require("./workspace-editor-index");
+const WorkspaceItemIndex = require("./workspace-item-index");
 const CommandAvailabilityObserver = require("./command-availability-observer");
 const { defaultLocationForItem, allowedLocationsForItem } = require("./pane-item-locations");
 const { captureLifecycleError, throwLifecycleErrors } = require("./package-lifecycle-errors");
@@ -262,8 +262,8 @@ function hasPaneItemsToDeserialize(root) {
  *
  * #### `getPath()`
  *
- * Returns the local path associated with this item. This is only used to set
- * the initial location of the "save as" dialog.
+ * Returns the local path used by file openers and the Save As dialog.
+ * Emit `onDidChangePath` when it changes independently of the URI.
  *
  * #### `getFileState()`
  *
@@ -310,8 +310,8 @@ module.exports = class Workspace extends Model {
   #projectStateChanges = new Set();
   #resettingItemOpens = 0;
   #layoutGeneration = 0;
-  #editorIndex = new WorkspaceEditorIndex(this);
-  #paneItemRegistry = new ItemRegistry({ onAdd: (item) => this.#editorIndex.register(item) });
+  #itemIndex = new WorkspaceItemIndex(this);
+  #paneItemRegistry = new ItemRegistry({ onAdd: (item) => this.#itemIndex.register(item) });
   #paneItemTargets = new WeakMap();
   #windowLifecycleChanging = false;
   #windowCleanupDepth = 0;
@@ -858,9 +858,10 @@ module.exports = class Workspace extends Model {
         }))
       )
         return false;
+      const currentItems = container.getPaneItems();
       if (
-        container.getPaneItems().length !== items.length ||
-        container.getPaneItems().some((item, index) => item !== items[index])
+        currentItems.length !== items.length ||
+        currentItems.some((item, index) => item !== items[index])
       )
         return false;
       await this.releaseEditorWindow(editorWindow);
@@ -918,7 +919,7 @@ module.exports = class Workspace extends Model {
    */
   async detachPane(pane) {
     const source = pane?.getContainer();
-    if (!source || source.getLocation() !== "center" || !this.getPanes().includes(pane))
+    if (!source || source.getLocation() !== "center" || !this.#ownsPane(pane))
       throw new Error("Only document panes of this workspace can be detached.");
     return this.#detachToWindow(source.getWindow(), (destination) =>
       transferPaneLayout(this, source, destination.getEditorContainer(), [pane]),
@@ -963,7 +964,7 @@ module.exports = class Workspace extends Model {
         try {
           await transfer(destination);
         } catch (error) {
-          if (destination.getEditorContainer().getPaneItems().length === 0)
+          if (!destination.getEditorContainer().hasPaneItems())
             await this.releaseEditorWindow(destination);
           else await destination.windowService.show();
           throw error;
@@ -1286,6 +1287,7 @@ module.exports = class Workspace extends Model {
       };
 
       this.#openerRegistry.reset();
+      this.#dockItemLocations.clear();
       this.destroyedItemURIs = [];
       this.invalidateLongTitles();
       if (this.element) {
@@ -1544,7 +1546,7 @@ module.exports = class Workspace extends Model {
       }
     } catch (error) {
       for (const { window, created } of prepared.windows)
-        if (created && !window.isDestroyed() && !window.getEditorContainer().getPaneItems().length)
+        if (created && !window.isDestroyed() && !window.getEditorContainer().hasPaneItems())
           await this.releaseEditorWindow(window);
       throw error;
     }
@@ -2170,13 +2172,6 @@ module.exports = class Workspace extends Model {
           const uri = this.getItemURI(item);
           this.paneItemURIs.set(item, uri);
           this.#rememberItemLocation(item, uri, paneContainer.getLocation(), false);
-          if (typeof item.onDidChangeURI !== "function") return;
-          const subscriptions = new CompositeDisposable(
-            item.onDidChangeURI(() => this.didChangePaneItemURI(item, pane)),
-            pane.onDidRemoveItem(({ item: removedItem }) => {
-              if (removedItem === item) subscriptions.dispose();
-            }),
-          );
         });
         pane.onDidAddItem(({ item }) => {
           this.#rememberItemLocation(item, item.getURI?.(), paneContainer.getLocation());
@@ -2314,9 +2309,10 @@ module.exports = class Workspace extends Model {
   }
 
   didChangePaneItemURI(item, pane) {
-    if (!pane.getItems().includes(item)) return;
+    if (!pane.hasItem(item)) return;
     const oldURI = this.paneItemURIs.get(item);
-    const newURI = this.getItemURI(item);
+    const newURI =
+      item instanceof TextEditor ? this.getItemURI(item) : this.#itemIndex.refresh(item);
     if (oldURI === newURI) return;
     this.paneItemURIs.set(item, newURI);
     const reuseRequest = this.#itemOpenRequests.getForPane(pane);
@@ -2726,6 +2722,11 @@ module.exports = class Workspace extends Model {
    * @returns {Promise<Object|undefined>} that resolves to the opened item, or `undefined` when cancelled or refused.
    */
   async open(itemOrURI, options = {}) {
+    const transferDestination = options.transferDestination;
+    if (transferDestination) {
+      options = { ...options };
+      delete options.transferDestination;
+    }
     const layoutGeneration = this.#layoutGeneration;
     let openingWindow;
     if (options.searchAllPanes === "window") {
@@ -2734,7 +2735,7 @@ module.exports = class Workspace extends Model {
       if (pane.isDestroyed?.()) return;
       const container = pane.getContainer?.();
       openingWindow = container?.getWindow?.();
-      if (!this.editorWindows.has(openingWindow) || !container.getPanes().includes(pane)) {
+      if (!this.editorWindows.has(openingWindow) || !container.hasPane(pane)) {
         throw new TypeError("Window-local opening requires a pane in this workspace.");
       }
     }
@@ -2882,7 +2883,7 @@ module.exports = class Workspace extends Model {
                 : this.paneForURI(uri)
               : openingPaneFor(this.paneContainerForURI(uri) || this.getActivePaneContainer()));
           existingItem = item
-            ? searchPane?.getItems().includes(item)
+            ? searchPane?.hasItem(item)
             : uri && this.itemForPathOpener(searchPane, uri, pathOpener, options);
         }
         if (
@@ -3014,7 +3015,7 @@ module.exports = class Workspace extends Model {
         // edge into a no-op instead of opening a distinct editor in the split.
         if (pane && !splitRelativeToPane) {
           if (item) {
-            itemExistsInWorkspace = pane.getItems().includes(item);
+            itemExistsInWorkspace = pane.hasItem(item);
           } else {
             item = this.itemForPathOpener(pane, uri, pathOpener, options);
             itemExistsInWorkspace = item != null;
@@ -3098,7 +3099,7 @@ module.exports = class Workspace extends Model {
 
           const container = this.paneContainers[location] || this.getCenter();
           pane = openingPaneFor(container);
-          if (!pane || pane.isDestroyed() || !this.getPanes().includes(pane)) {
+          if (!pane || pane.isDestroyed() || !this.#ownsPane(pane)) {
             abortOpening();
             discardUnpresentedItem();
             return;
@@ -3208,6 +3209,7 @@ module.exports = class Workspace extends Model {
       }
       if (!isDestinationCurrent()) return;
 
+      transferDestination?.willPresent(item);
       this.itemOpened(item);
       if (!isDestinationCurrent()) return;
       if (!allowPresentation()) return;
@@ -3420,7 +3422,7 @@ module.exports = class Workspace extends Model {
     if (this.paneForItem(item)) return item;
     const singleton = this.#paneItemRegistry.getItemForSingletonKey(item.getSingletonKey?.());
     const uri = this.getItemURI(item);
-    return singleton ?? (uri ? this.paneForURI(uri)?.itemForURI(uri) : null) ?? item;
+    return singleton ?? this.getPaneItemForURI(uri) ?? item;
   }
 
   /**
@@ -4261,8 +4263,26 @@ module.exports = class Workspace extends Model {
     });
   }
 
-  itemForPathOpener(pane, uri, opener, options = {}) {
-    return this.#openerRegistry.itemForPathOpener(pane, uri, opener, options);
+  itemForPathOpener(pane, uri, opener, options = {}, candidates) {
+    if (!pane) return;
+    if (candidates === undefined && uri && this.#ownsPane(pane))
+      candidates = this.#itemIndex.forURI(uri, Boolean(opener));
+    return this.#openerRegistry.itemForPathOpener(pane, uri, opener, options, candidates);
+  }
+
+  // Scope the candidates to one synchronous search. The next search after
+  // a persistence read or opener callback must see moves and URI changes.
+  #openerCandidates(uri, opener, providedItem) {
+    const items = providedItem ? [providedItem] : this.#itemIndex.forURI(uri, Boolean(opener));
+    const panes = new Map();
+    for (const item of items) {
+      const pane = this.paneForItem(item);
+      if (!pane) continue;
+      const matches = panes.get(pane);
+      if (matches) matches.push(item);
+      else panes.set(pane, [item]);
+    }
+    return panes;
   }
 
   #findPathOpenerDestination(
@@ -4275,6 +4295,7 @@ module.exports = class Workspace extends Model {
     const { pane: requestedPane, searchAllPanes } = options;
     if (openingWindow || reuseSibling) {
       const split = DOCK_SPLIT_METHODS.get(options.split);
+      const candidates = this.#openerCandidates(uri, opener, providedItem);
       const findItem = (pane) => {
         if (
           pane.isDestroyed() ||
@@ -4282,25 +4303,18 @@ module.exports = class Workspace extends Model {
         )
           return;
         if (providedItem) return pane.hasItem(providedItem) ? providedItem : undefined;
-        return uri ? this.itemForPathOpener(pane, uri, opener, options) : undefined;
+        return uri
+          ? this.itemForPathOpener(pane, uri, opener, options, candidates.get(pane) ?? [])
+          : undefined;
       };
       const searchWindow = openingWindow && (!split || reuseSibling);
       if (searchWindow) {
         const item = findItem(requestedPane);
         if (item) return { pane: requestedPane, item };
-        const containers = [openingWindow.getEditorContainer()];
-        if (openingWindow.isMain())
-          containers.push(
-            this.paneContainers.left,
-            this.paneContainers.right,
-            this.paneContainers.bottom,
-          );
-        for (const container of containers) {
-          for (const pane of container.getPanes()) {
-            if (pane === requestedPane) continue;
-            const item = findItem(pane);
-            if (item) return { pane, item };
-          }
+        for (const pane of candidates.keys()) {
+          if (pane === requestedPane) continue;
+          const item = findItem(pane);
+          if (item) return { pane, item };
         }
       }
 
@@ -4316,9 +4330,9 @@ module.exports = class Workspace extends Model {
       };
     }
 
-    const panes = this.getPanes();
-    for (const pane of panes) {
-      const item = this.itemForPathOpener(pane, uri, opener, options);
+    const panes = this.#openerCandidates(uri, opener);
+    for (const [pane, candidates] of panes) {
+      const item = this.itemForPathOpener(pane, uri, opener, options, candidates);
       if (!item) continue;
       if (searchAllPanes) return { pane, item };
 
@@ -4334,7 +4348,7 @@ module.exports = class Workspace extends Model {
     return {
       pane,
       item:
-        pane && !panes.includes(pane)
+        pane && !this.#ownsPane(pane)
           ? this.itemForPathOpener(pane, uri, opener, options)
           : undefined,
     };
@@ -4342,7 +4356,9 @@ module.exports = class Workspace extends Model {
 
   paneForPathOpener(uri, opener, options) {
     if (!opener) return this.paneForURI(uri);
-    return this.getPanes().find((pane) => this.itemForPathOpener(pane, uri, opener, options));
+    for (const [pane, items] of this.#openerCandidates(uri, opener)) {
+      if (this.itemForPathOpener(pane, uri, opener, options, items)) return pane;
+    }
   }
 
   paneContainerForPathOpener(uri, opener, options) {
@@ -4364,6 +4380,45 @@ module.exports = class Workspace extends Model {
    */
   getPaneItems() {
     return _.flatten(this.getPaneContainers().map((container) => container.getPaneItems()));
+  }
+
+  /** @public Returns whether any pane in this workspace contains an item. */
+  hasPaneItems() {
+    return this.getPaneContainers().some((container) => container.hasPaneItems());
+  }
+
+  /**
+   * @public
+   * @status extended
+   * @param {String} uri - The exact non-empty URI returned by a pane item.
+   * @returns {Array<Object>} A fresh array of matching live items in workspace order.
+   * @category Pane Items
+   */
+  getPaneItemsForURI(uri) {
+    return this.#itemIndex.forURI(uri);
+  }
+
+  /**
+   * @public
+   * @status extended
+   * @param {String} uri - The exact non-empty URI returned by a pane item.
+   * @returns {Object|undefined} The first matching live item in workspace order.
+   * @category Pane Items
+   */
+  getPaneItemForURI(uri) {
+    return this.getPaneItemsForURI(uri)[0];
+  }
+
+  /**
+   * @public
+   * @status extended
+   * @param {String} key - A resource key returned by an item's getSingletonKey().
+   * @returns {Object|undefined} The attached item owning this key, if any.
+   * @category Pane Items
+   */
+  getPaneItemForSingletonKey(key) {
+    const item = this.#paneItemRegistry.getItemForSingletonKey(key);
+    if (item && !item.isDestroyed?.() && this.paneForItem(item)) return item;
   }
 
   /**
@@ -4404,7 +4459,7 @@ module.exports = class Workspace extends Model {
    * @category Text Editors
    */
   getTextEditorsForPath(filePath, { exact = false } = {}) {
-    return this.#editorIndex.forPath(filePath, exact);
+    return this.#itemIndex.editors.forPath(filePath, exact);
   }
 
   /**
@@ -4426,7 +4481,7 @@ module.exports = class Workspace extends Model {
   getTextEditorForPath(filePath, { pane, window, exact = false, resolveSymlinks = false } = {}) {
     let editors = this.getTextEditorsForPath(filePath, { exact });
     if (!editors.length && resolveSymlinks && !exact)
-      editors = this.#editorIndex.forAlias(filePath);
+      editors = this.#itemIndex.editors.forAlias(filePath);
     if (editors.length < 2) return editors[0];
     if (pane) {
       const active = pane.getActiveItem();
@@ -4451,7 +4506,7 @@ module.exports = class Workspace extends Model {
    * @category Text Editors
    */
   getTextEditorsForBuffer(buffer) {
-    return this.#editorIndex.forBuffer(buffer);
+    return this.#itemIndex.editors.forBuffer(buffer);
   }
 
   /**
@@ -4463,7 +4518,7 @@ module.exports = class Workspace extends Model {
    * @category Text Editors
    */
   getTextEditorForId(id) {
-    return this.#editorIndex.forId(id);
+    return this.#itemIndex.editors.forId(id);
   }
 
   // Long titles for every open editor, computed together and kept until
@@ -4824,7 +4879,8 @@ module.exports = class Workspace extends Model {
    * @category Pane Locations
    */
   paneContainerForURI(uri) {
-    return this.getPaneContainers().find((container) => container.paneForURI(uri));
+    const item = this.getPaneItemForURI(uri);
+    if (item) return this.paneContainerForItem(item);
   }
 
   /**
@@ -4852,12 +4908,8 @@ module.exports = class Workspace extends Model {
    * @returns {Pane|undefined} or `undefined` if no item exists with the given URI.
    */
   paneForURI(uri) {
-    for (let location of this.getPaneContainers()) {
-      const pane = location.paneForURI(uri);
-      if (pane != null) {
-        return pane;
-      }
-    }
+    const item = this.getPaneItemForURI(uri);
+    if (item) return this.paneForItem(item);
   }
 
   /**

@@ -16,7 +16,7 @@ function cancelledError() {
 }
 
 function itemURI(item) {
-  return item.getURI?.() ?? (typeof item.getText === "function" ? "" : null);
+  return item.getURI?.() ?? item.getUri?.() ?? (typeof item.getText === "function" ? "" : null);
 }
 
 /**
@@ -180,20 +180,20 @@ class PaneItemTransferService {
       if (context.targetWindow.windowService.closed) throw cancelledError();
       if (
         source.isAlive() &&
-        source.getItems().length === 0 &&
+        source.itemAtIndex(0) === undefined &&
         source.getContainer().shouldDestroyEmptyPanes()
       )
         this.workspace.runWindowMutation(() => source.destroy());
     } catch (error) {
       failures.push(error);
-      if (moved && source.isAlive() && target.getItems().includes(item)) {
+      if (moved && source.isAlive() && target.hasItem(item)) {
         captureLifecycleError(failures, () =>
           this.workspace.runWindowMutation(() =>
             source.transactActiveState(() => {
               target.moveItemToPane(item, source, sourceIndex, { preserveSourcePane: true });
-              if (sourceActiveItem && source.getItems().includes(sourceActiveItem))
+              if (sourceActiveItem && source.hasItem(sourceActiveItem))
                 source.activateItem(sourceActiveItem);
-              if (targetActiveItem && target.getItems().includes(targetActiveItem))
+              if (targetActiveItem && target.hasItem(targetActiveItem))
                 target.activateItem(targetActiveItem, { activatePane: false });
             }),
           ),
@@ -439,7 +439,18 @@ class PaneItemTransferScope {
     const text = transferText.capture(item);
     const fileState = item.getFileState?.() ?? "unmodified";
     const textEditorState = item.serializeViewState?.();
-    const record = { scope: this, pane, item, uri, text, fileState };
+    const buffer = item.getBuffer?.();
+    const record = {
+      scope: this,
+      pane,
+      item,
+      uri,
+      text,
+      fileState,
+      buffer,
+      pathRevision: buffer?.getPathRevision?.(),
+      itemRevision: item.getPaneItemRevision?.(),
+    };
     record.completion = new Promise((resolve) => {
       record.settle = resolve;
     });
@@ -463,7 +474,7 @@ class PaneItemTransferScope {
       source: {
         windowId: this.service.windowService.getId(),
         paneId: pane.id,
-        onlyItem: pane.getItems().length === 1,
+        onlyItem: pane.itemAtIndex(1) === undefined,
       },
       items: [
         {
@@ -485,7 +496,10 @@ class PaneItemTransferScope {
       this.service.workspace.paneForItem(record.item) != null &&
       itemURI(record.item) === record.uri &&
       (!checkContent ||
-        (transferText.matches(record.item, record.text) &&
+        (record.item.getBuffer?.() === record.buffer &&
+          record.buffer?.getPathRevision?.() === record.pathRevision &&
+          record.item.getPaneItemRevision?.() === record.itemRevision &&
+          transferText.matches(record.item, record.text) &&
           (record.item.getFileState?.() ?? "unmodified") === record.fileState))
     );
   }
@@ -648,23 +662,29 @@ class PaneItemTransferScope {
     const destination = new PaneItemTransferDestination(workspace, transferItem.uri);
     const targetPane = context.resolvePane({ allowSplit: prepared.allowSplit });
     this.assertLocation(targetPane, descriptor);
-    const item = await workspace.open(transferItem.uri, {
-      pane: targetPane,
-      activateItem: false,
-      activatePane: false,
-      pending: false,
-      transferred: true,
-    });
-    if (!item) throw new Error("The target window could not open the dragged pane item");
-    const openedPane = workspace.paneForItem(item);
-    if (!openedPane) throw new Error("The opened pane item has no owning pane");
-    destination.captureOpenedItem(item, openedPane);
+    let item;
     let committed = false;
     try {
+      item = await workspace.open(transferItem.uri, {
+        pane: targetPane,
+        activateItem: false,
+        activatePane: false,
+        pending: false,
+        transferred: true,
+        transferDestination: destination,
+      });
+      if (!item) throw new Error("The target window could not open the dragged pane item");
+      const openedPane = workspace.paneForItem(item);
+      if (!openedPane) throw new Error("The opened pane item has no owning pane");
       this.assertAvailable();
       this.assertLocation(targetPane, descriptor);
-      destination.assertCanStage(transferItem);
-      this.moveItem(openedPane, targetPane, item, context.index);
+      destination.assertCanStage(item, transferItem);
+      const placement = this.moveItem(openedPane, targetPane, item, context.index);
+      if (placement?.then) {
+        await placement;
+        this.assertAvailable();
+        destination.assertCanStage(item, transferItem);
+      }
       if (Object.hasOwn(transferItem, "modifiedText") || transferItem.textTransfer) {
         destination.checkpointText();
         const text = transferItem.textTransfer

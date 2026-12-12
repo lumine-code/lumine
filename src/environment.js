@@ -1597,7 +1597,7 @@ class Environment {
   openInitialEmptyEditorIfNecessary() {
     if (!this.config.get("core.openEmptyEditorOnStart")) return;
     const { hasOpenFiles } = this.#getLoadSettings();
-    if (!hasOpenFiles && this.workspace.getPaneItems().length === 0) {
+    if (!hasOpenFiles && !this.workspace.hasPaneItems()) {
       return this.workspace.open(null, { pending: true });
     }
   }

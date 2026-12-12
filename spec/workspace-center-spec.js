@@ -16,6 +16,20 @@ describe("WorkspaceCenter", () => {
       container.destroy();
     });
 
+    it("checks occupied windows without collecting their pane items", () => {
+      center.addPaneContainer(container);
+      expect(center.hasPaneItems()).toBeFalse();
+      container.getActivePane().addItem(copyableElement());
+      const items = spyOn(container, "getPaneItems").and.callThrough();
+      const containers = spyOn(center, "getPaneContainers").and.callThrough();
+      expect(center.hasPaneItems()).toBeTrue();
+      expect(items).not.toHaveBeenCalled();
+      expect(containers).not.toHaveBeenCalled();
+      center.removePaneContainer(container);
+      expect(center.hasPaneItems()).toBeFalse();
+      expect(container.hasPaneItems()).toBeTrue();
+    });
+
     it("observes panes and documents in containers created after subscription", () => {
       const panes = [];
       const editors = [];

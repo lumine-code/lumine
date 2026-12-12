@@ -219,11 +219,13 @@ describe("default dock items", () => {
     const { dock, measure } = attachWorkspace();
     const before = measure();
     const { registration, item } = registerItem();
+    const snapshot = spyOn(dock, "getPaneItems").and.callThrough();
     workspace.prepareDefaultDockItems({ hasProject: true });
     expect(measure().dock).toBeGreaterThan(0);
 
     registration.dispose();
 
+    expect(snapshot).not.toHaveBeenCalled();
     expect(dock.isVisible()).toBe(false);
     expect(measure()).toEqual(before);
     await openDefaults({ hasProject: true });

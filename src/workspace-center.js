@@ -455,6 +455,19 @@ module.exports = class WorkspaceCenter {
 
   /**
    * @public
+   * @status extended
+   *
+   * @returns {Boolean} Whether any document window in this center holds a pane item.
+   */
+  hasPaneItems() {
+    for (const container of this.containers.keys()) {
+      if (container.hasPaneItems()) return true;
+    }
+    return false;
+  }
+
+  /**
+   * @public
    * @status essential
    *
    * Get the active {@link Pane}'s active item.
