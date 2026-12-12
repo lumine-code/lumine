@@ -397,6 +397,68 @@ describe("Snapshot-backed editor operations", () => {
     expect(buffer.getText()).toBe(text);
   });
 
+  it("collapses several runs synchronously without rereading a long row after each edit", () => {
+    const indent = " \t" + " ".repeat(8193);
+    const word = "文😀".repeat(4096);
+    const text = indent + word + "   one  two    three\r\n" + indent + "\r\n\u00a0    four";
+    const buffer = new TextBuffer(text);
+    editor = new TextEditor({ buffer, autoHeight: false });
+    spyOn(buffer, "lineForRow").and.throwError("Whole-line read");
+
+    editor.collapseContentSpaces();
+    expect(buffer.getText()).toBe(
+      indent + word + " one two three\r\n" + indent + "\r\n\u00a0 four",
+    );
+    editor.undo();
+    expect(buffer.getText()).toBe(text);
+  });
+
+  it("shares the tab-aligned comment column across long synchronous rows and blank lines", () => {
+    const tail = " ".repeat(8193) + "文".repeat(8192);
+    const text = " \t" + tail + "\r\n   two\r\n\t ";
+    const buffer = new TextBuffer(text);
+    editor = new TextEditor({ buffer, autoHeight: false, tabLength: 4, softTabs: true });
+    spyOn(buffer, "lineForRow").and.throwError("Whole-line read");
+    const options = { commentStrings: { commentStartString: "//" } };
+
+    editor.toggleLineCommentsForBufferRows(0, 2, options);
+    expect(buffer.getText()).toBe(" \t// " + tail + "\r\n   // two\r\n   // ");
+    editor.toggleLineCommentsForBufferRows(0, 2, options);
+    expect(buffer.getText()).toBe(" \t" + tail + "\r\n   two\r\n   ");
+    editor.undo();
+    editor.undo();
+    expect(buffer.getText()).toBe(text);
+  });
+
+  it("keeps cursors inside synchronous block comments and skips long Unicode whitespace", () => {
+    const indent = " \u00a0".repeat(4097);
+    const body = "文😀".repeat(4096);
+    const row = indent + body;
+    const text = row + "\r\n" + row;
+    const buffer = new TextBuffer(text);
+    editor = new TextEditor({ buffer, autoHeight: false });
+    editor.setCursorBufferPosition([0, row.length]);
+    editor.addCursorAtBufferPosition([1, row.length]);
+    const original = editor.getCursorBufferPositions();
+    spyOn(buffer, "lineForRow").and.throwError("Whole-line read");
+    const options = { commentStrings: { commentStartString: "/*", commentEndString: "*/" } };
+
+    editor.toggleLineCommentsInSelection(options);
+    const commented = indent + "/* " + body + " */";
+    expect(buffer.getText()).toBe(commented + "\r\n" + commented);
+    expect(editor.getCursorBufferPositions()).toEqual(
+      original.map((point) => point.translate([0, 3])),
+    );
+    editor.undo();
+    expect(buffer.getText()).toBe(text);
+    expect(editor.getCursorBufferPositions()).toEqual(original);
+
+    buffer.setText(commented + indent + "\r\n" + commented + " extra");
+    editor.toggleLineCommentsForBufferRows(0, 0, options);
+    editor.toggleLineCommentsForBufferRows(1, 1, options);
+    expect(buffer.getText()).toBe(row + indent + "\r\n" + commented + " extra");
+  });
+
   it("comments large row ranges with exact indentation and one undo without retaining line strings", async () => {
     const text = "\talpha\r\n    beta\n  \n".repeat(2000);
     const buffer = new TextBuffer(text);

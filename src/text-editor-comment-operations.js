@@ -4,6 +4,7 @@ const pause = () => new Promise((resolve) => setImmediate(resolve));
 
 function inspectRows(source, tabLength, check) {
   const line = source.lineReader();
+  const read = source.reader(4096);
   return function inspect(row) {
     const { start, end } = rowBounds(source, row);
     const prefix = end - start <= 4096 ? line(row) : source.slice(start, start + 4096);
@@ -35,24 +36,23 @@ function inspectRows(source, tabLength, check) {
       blank: contentStart === end,
     });
     if (found >= 0 || prefix.length === end - start) return result(found < 0 ? end : start + found);
-    return (async () => {
-      let offset = start + prefix.length,
-        deadline = performance.now() + 4;
-      const read = source.reader(4096);
+    // Small editing transactions must finish synchronously. Prepared edits
+    // supply a guard and can yield while scanning an unusually long prefix.
+    let offset = start + prefix.length;
+    function scan() {
+      const deadline = check && performance.now() + 4;
       while (offset < end) {
-        check();
+        check?.();
         const text = read(offset).slice(0, end - offset);
         if (indentPending) indentPending = addIndent(text);
         const found = text.search(/\S/);
         if (found >= 0) return result(offset + found);
         offset += text.length;
-        if (performance.now() >= deadline) {
-          await pause();
-          deadline = performance.now() + 4;
-        }
+        if (check && performance.now() >= deadline) return pause().then(scan);
       }
       return result(end);
-    })();
+    }
+    return scan();
   };
 }
 
@@ -75,27 +75,127 @@ function indentSource(editor, level) {
   return typeof tabs === "string" ? tabs + spaces : tabs.replace(tabs.length, tabs.length, spaces);
 }
 
-async function columnForIndent(source, info, level, tabLength, check) {
-  let columns = 0,
-    offset = info.start,
-    deadline = performance.now() + 4;
-  const goal = level * tabLength,
-    read = source.reader(4096);
-  while (columns < goal && offset < info.end) {
-    const text = read(offset).slice(0, info.end - offset);
-    for (let index = 0; index < text.length && columns < goal; index++) {
-      if (text[index] === " ") columns++;
-      else if (text[index] === "\t") columns += tabLength - (columns % tabLength);
-      else return offset - info.start;
-      offset++;
+function columnForIndent(source, info, level, tabLength, check) {
+  const goal = level * tabLength;
+  if (goal >= info.indentColumns) return info.indentLength;
+  if (info.firstTab == null || goal <= info.firstTab) return Math.ceil(goal);
+
+  // Only a tab before the desired column requires revisiting the prefix.
+  const read = source.reader(4096);
+  let columns = info.firstTab;
+  let offset = info.firstTab;
+  function scan() {
+    const deadline = check && performance.now() + 4;
+    while (columns < goal) {
+      check?.();
+      const text = read(info.start + offset);
+      for (let index = 0; index < text.length && columns < goal; index++) {
+        columns += text[index] === "\t" ? tabLength - (columns % tabLength) : 1;
+        offset++;
+      }
+      if (check && performance.now() >= deadline) return pause().then(scan);
     }
-    if (performance.now() >= deadline) {
-      await pause();
-      check();
-      deadline = performance.now() + 4;
+    return offset;
+  }
+  return scan();
+}
+
+function startDelimiterColumns(source, info, token) {
+  const end = info.contentStart + token.length;
+  if (info.blank || end > info.end || source.slice(info.contentStart, end) !== token) return null;
+  return [
+    info.contentStart - info.start,
+    end - info.start + (source.charCodeAt(end) === 32 ? 1 : 0),
+  ];
+}
+
+function endDelimiterColumns(source, row, token, check) {
+  const bounds = rowBounds(source, row);
+  let end = bounds.end;
+  function scan() {
+    const deadline = check && performance.now() + 4;
+    while (end > bounds.start) {
+      check?.();
+      const offset = Math.max(bounds.start, end - 4096);
+      const trimmed = source.slice(offset, end).trimEnd();
+      end = offset + trimmed.length;
+      if (trimmed.length) break;
+      if (check && performance.now() >= deadline) return pause().then(scan);
+    }
+    let from = end - token.length;
+    if (from < bounds.start || source.slice(from, end) !== token) return null;
+    if (source.charCodeAt(from - 1) === 32) from--;
+    return [from - bounds.start, end - bounds.start];
+  }
+  return scan();
+}
+
+// Both editing paths decide on one mode and indentation for the entire range.
+// Small transactions retain the inspected prefixes. Streaming edits can read
+// them again without keeping one record per line in memory.
+function lineCommentPlan(editor, source, token, check) {
+  const tabLength = editor.getTabLength();
+  const prefix = token + " ";
+  let minIndent = Infinity;
+  let minBlank = Infinity;
+  let uncommented = false;
+  let blankText;
+
+  function include(info) {
+    if (info.blank) {
+      minBlank = Math.min(minBlank, info.indentLevel);
+      return;
+    }
+    minIndent = Math.min(minIndent, info.indentLevel);
+    if (!uncommented) {
+      info.commentColumns = startDelimiterColumns(source, info, token);
+      uncommented = !info.commentColumns;
     }
   }
-  return offset - info.start;
+
+  function edit(row, info) {
+    if (!uncommented && Number.isFinite(minIndent)) {
+      if (info.blank) return null;
+      const [start, end] = info.commentColumns ?? startDelimiterColumns(source, info, token);
+      return {
+        range: [
+          [row, start],
+          [row, end],
+        ],
+        text: "",
+      };
+    }
+
+    const level = Number.isFinite(minIndent) ? minIndent : minBlank;
+    if (info.blank) {
+      if (blankText == null) {
+        const indent = indentSource(editor, level);
+        blankText =
+          typeof indent === "string"
+            ? indent + prefix
+            : indent.replace(indent.length, indent.length, prefix);
+      }
+      return {
+        range: [
+          [row, 0],
+          [row, info.end - info.start],
+        ],
+        text: blankText,
+      };
+    }
+
+    const insert = (column) => ({
+      range: [
+        [row, column],
+        [row, column],
+      ],
+      text: prefix,
+    });
+    const column = columnForIndent(source, info, level, tabLength, check);
+    return column?.then ? column.then(insert) : insert(column);
+  }
+
+  return { include, edit };
 }
 
 async function toggleComments(
@@ -127,47 +227,14 @@ async function toggleComments(
     if (!isCurrent())
       throw Object.assign(new Error("Comment edit is stale"), { code: "ERR_STALE_EDIT" });
   };
-  const inspect = inspectRows(source, editor.getTabLength(), check);
-  const startColumns = (info) => {
-    if (
-      info.blank ||
-      source.slice(info.contentStart, Math.min(info.end, info.contentStart + startToken.length)) !==
-        startToken
-    )
-      return null;
-    const end = info.contentStart + startToken.length;
-    return [
-      info.contentStart - info.start,
-      end - info.start + (source.charCodeAt(end) === 32 ? 1 : 0),
-    ];
-  };
+  const inspect = inspectRows(source, tabLength, check);
   if (endToken) {
     const first = await inspect(startRow);
-    const opening = startColumns(first);
+    const opening = startDelimiterColumns(source, first, startToken);
     let edits;
     if (opening) {
-      const last = rowBounds(source, endRow);
-      let end = last.end,
-        deadline = performance.now() + 4;
-      while (end > last.start) {
-        const offset = Math.max(last.start, end - 4096);
-        const text = source.slice(offset, end),
-          trimmed = text.trimEnd();
-        end = offset + trimmed.length;
-        if (trimmed.length) break;
-        if (performance.now() >= deadline) {
-          await pause();
-          check();
-          deadline = performance.now() + 4;
-        }
-      }
-      if (
-        end - last.start < endToken.length ||
-        source.slice(end - endToken.length, end) !== endToken
-      )
-        return 0;
-      let from = end - endToken.length;
-      if (source.charCodeAt(from - 1) === 32) from--;
+      const closing = await endDelimiterColumns(source, endRow, endToken, check);
+      if (!closing) return 0;
       edits = [
         {
           range: [
@@ -178,18 +245,18 @@ async function toggleComments(
         },
         {
           range: [
-            [endRow, from - last.start],
-            [endRow, end - last.start],
+            [endRow, closing[0]],
+            [endRow, closing[1]],
           ],
           text: "",
         },
       ];
-      if (startRow === endRow && opening[1] >= from - last.start)
+      if (startRow === endRow && opening[1] >= closing[0])
         edits = [
           {
             range: [
               [startRow, opening[0]],
-              [endRow, end - last.start],
+              [endRow, closing[1]],
             ],
             text: "",
           },
@@ -253,71 +320,25 @@ async function toggleComments(
       ? { edits, didCommit: commitOptions.didCommit }
       : buffer.applyTextEdits(edits, commitOptions);
   }
-  let commented = false,
-    uncommented = false,
-    minIndent = Infinity,
-    minBlank = Infinity;
+  const plan = lineCommentPlan(editor, source, startToken, check);
   let deadline = performance.now() + 4;
   for (let row = startRow; row <= endRow; row++) {
     check();
-    const pending = inspect(row),
-      info = pending?.then ? await pending : pending;
-    if (info.blank) minBlank = Math.min(minBlank, info.indentLevel);
-    else {
-      minIndent = Math.min(minIndent, info.indentLevel);
-      if (startColumns(info)) commented = true;
-      else uncommented = true;
-    }
+    const pending = inspect(row);
+    plan.include(pending?.then ? await pending : pending);
     if (row % 64 === 0 && performance.now() >= deadline) {
       await pause();
       deadline = performance.now() + 4;
     }
   }
-  const remove = commented && !uncommented;
-  minIndent = Number.isFinite(minIndent) ? minIndent : Number.isFinite(minBlank) ? minBlank : 0;
-  const indentation = indentSource(editor, minIndent);
-  const blankText =
-    typeof indentation === "string"
-      ? indentation + startToken + " "
-      : indentation.replace(indentation.length, indentation.length, startToken + " ");
   async function* edits() {
     let batch = [],
       deadline = performance.now() + 4;
     for (let row = startRow; row <= endRow; row++) {
       check();
-      const pending = inspect(row),
-        info = pending?.then ? await pending : pending;
-      if (remove) {
-        const columns = startColumns(info);
-        if (columns)
-          batch.push({
-            range: [
-              [row, columns[0]],
-              [row, columns[1]],
-            ],
-            text: "",
-          });
-      } else if (info.blank)
-        batch.push({
-          range: [
-            [row, 0],
-            [row, info.end - info.start],
-          ],
-          text: blankText,
-        });
-      else {
-        const column =
-          minIndent === 0
-            ? 0
-            : await columnForIndent(source, info, minIndent, editor.getTabLength(), check);
-        batch.push({
-          range: [
-            [row, column],
-            [row, column],
-          ],
-          text: startToken + " ",
-        });
-      }
+      const pending = inspect(row);
+      const edit = plan.edit(row, pending?.then ? await pending : pending);
+      if (edit) batch.push(edit.then ? await edit : edit);
       if (batch.length === 64) {
         yield batch;
         batch = [];
@@ -402,4 +423,12 @@ async function toggleSelections(editor, options) {
   });
 }
 
-module.exports = { inspectRows, indentSource, toggleComments, toggleSelections };
+module.exports = {
+  inspectRows,
+  indentSource,
+  lineCommentPlan,
+  startDelimiterColumns,
+  endDelimiterColumns,
+  toggleComments,
+  toggleSelections,
+};

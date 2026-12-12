@@ -51,7 +51,6 @@ function isSyntaxSizeTransition(newMode, oldMode) {
   );
 }
 
-const NON_WHITESPACE_REGEXP = /\S/;
 const ZERO_WIDTH_NBSP = "\ufeff";
 let nextId = 0;
 
@@ -2705,7 +2704,7 @@ module.exports = class TextEditor {
     const batchNewlineIndent =
       (text === "\n" || text === "\r\n") &&
       options.autoIndentNewline &&
-      (this.getSelections().length > 1 || languageMode.asynchronousSyntax) &&
+      (this.hasMultipleCursors() || languageMode.asynchronousSyntax) &&
       languageMode.suggestedIndentForBufferRowsAtRows;
     const insertionOptions = batchNewlineIndent
       ? { ...options, autoIndent: false, autoIndentNewline: false }
@@ -3595,9 +3594,17 @@ module.exports = class TextEditor {
       );
     const collapse = () =>
       this.transact(() => {
+        const source = this.buffer.getTextSnapshot();
+        const tabLength = this.getTabLength();
+        let lastRow;
+        let indentationLength;
         this.backwardsScanInBufferRange(/ {2,}/g, this.buffer.getRange(), ({ range, replace }) => {
-          const indentationLength = this.lineTextForBufferRow(range.start.row).match(/^[ \t]*/)[0]
-            .length;
+          // Backward replacements leave all earlier prefixes in snapshot coordinates.
+          if (range.start.row !== lastRow) {
+            lastRow = range.start.row;
+            const { start, end } = RowOperations.rowBounds(source, lastRow);
+            indentationLength = leadingIndentation(source, start, end, tabLength).length;
+          }
           if (range.start.column >= indentationLength) replace(" ");
         });
       });
@@ -3911,7 +3918,7 @@ module.exports = class TextEditor {
     const buffer = this.buffer;
     const revision = buffer.getTextRevision();
     const bypassReadOnly = options?.bypassReadOnly;
-    const count = this.getSelections().length;
+    const count = this.getCursorCount();
     const targets = selections?.map((selection) => [selection, selection.getBufferRange()]);
     return () =>
       !this.isDestroyed() &&
@@ -3920,7 +3927,7 @@ module.exports = class TextEditor {
       (bypassReadOnly || !this.isReadOnly()) &&
       buffer.getTextRevision() === revision &&
       (!targets ||
-        (this.getSelections().length === count &&
+        (this.getCursorCount() === count &&
           targets.every(
             ([selection, range]) =>
               !selection.destroyed && selection.getBufferRange().isEqual(range),
@@ -4830,7 +4837,19 @@ module.exports = class TextEditor {
    * @returns {Boolean} indicating whether or not there are multiple cursors.
    */
   hasMultipleCursors() {
-    return this.getCursors().length > 1;
+    return this.getCursorCount() > 1;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Count the editor's cursors without copying the cursor array.
+   * @returns {Number} The number of cursors, one per selection.
+   */
+  getCursorCount() {
+    this.createLastSelectionIfNeeded();
+    return this.cursors.length;
   }
 
   /**
@@ -5168,10 +5187,27 @@ module.exports = class TextEditor {
    *
    * Get the selected text of the most recently added selection.
    *
-   * @returns {String}
+   * @param {Object} [options] - Optional limits checked before reading the text.
+   * @param {Number} [options.maxLength] - Maximum number of UTF-16 code units.
+   * @param {Boolean} [options.singleLine=false] - Return an empty string for a
+   *   selection spanning multiple buffer rows, before checking the length.
+   * @returns {String|null} The complete selection, or `null` if it exceeds the limit.
    */
-  getSelectedText() {
-    return this.getLastSelection().getText();
+  getSelectedText({ maxLength = Infinity, singleLine = false } = {}) {
+    if (maxLength === Infinity && !singleLine) return this.getLastSelection().getText();
+    if (maxLength !== Infinity && (!Number.isSafeInteger(maxLength) || maxLength < 0))
+      throw new RangeError("maxLength must be a non-negative integer or Infinity");
+    const range = this.getSelectedBufferRange();
+    const oneRow = range.start.row === range.end.row;
+    if (singleLine && !oneRow) return "";
+    if (maxLength !== Infinity) {
+      // Selection markers already have valid, ordered buffer coordinates.
+      const length = oneRow
+        ? range.end.column - range.start.column
+        : this.buffer.getTextLengthInRange(range);
+      if (length > maxLength) return null;
+    }
+    return this.buffer.getTextInRange(range);
   }
 
   /**
@@ -5198,7 +5234,8 @@ module.exports = class TextEditor {
    * @returns {Array<Range>} The selection ranges in creation order.
    */
   getSelectedBufferRanges() {
-    return this.getSelections().map((selection) => selection.getBufferRange());
+    this.createLastSelectionIfNeeded();
+    return this.selections.map((selection) => selection.getBufferRange());
   }
 
   /**
@@ -6911,7 +6948,7 @@ module.exports = class TextEditor {
       epoch = mode.getSyntaxRequestEpoch?.();
     const tabLength = this.getTabLength(),
       softTabs = this.getSoftTabs();
-    const count = this.getSelections().length;
+    const count = this.getCursorCount();
     const ranges = new Map(selections.map((selection) => [selection, selection.getBufferRange()]));
     let intent, controller;
     const isCurrent = () =>
@@ -6922,7 +6959,7 @@ module.exports = class TextEditor {
       mode.getSyntaxRequestEpoch?.() === epoch &&
       this.getTabLength() === tabLength &&
       this.getSoftTabs() === softTabs &&
-      this.getSelections().length === count &&
+      this.getCursorCount() === count &&
       selections.every(
         (selection) =>
           !selection.destroyed && selection.getBufferRange().isEqual(ranges.get(selection)),
@@ -7647,7 +7684,7 @@ module.exports = class TextEditor {
       try {
         this.mutateSelectedText((selection, index) => {
           let fullLine, indentBasis, text, insertedSource;
-          if (metadata.selections && metadata.selections.length === this.getSelections().length) {
+          if (metadata.selections && metadata.selections.length === this.getCursorCount()) {
             ({ text, indentBasis, fullLine } = metadata.selections[index]);
           } else {
             ({ indentBasis, fullLine } = metadata);
@@ -9394,8 +9431,9 @@ module.exports = class TextEditor {
           languageMode.commentStringsForPosition(new Point(start, 0))) || {};
     if (!commentStartString) return;
     commentStartString = commentStartString.trim();
+    const comments = require("./text-editor-comment-operations");
     if (end - start + 1 >= 4096 || this.buffer.getLength() > 1048576)
-      return require("./text-editor-comment-operations").toggleComments(
+      return comments.toggleComments(
         this,
         start,
         end,
@@ -9404,17 +9442,18 @@ module.exports = class TextEditor {
         options,
       );
 
+    const source = this.buffer.getTextSnapshot();
+    const inspect = comments.inspectRows(source, this.getTabLength());
     if (commentEndString) {
       commentEndString = commentEndString.trim();
-      const startDelimiterColumnRange = columnRangeForStartDelimiter(
-        this.buffer.lineForRow(start),
+      const first = inspect(start);
+      const startDelimiterColumnRange = comments.startDelimiterColumns(
+        source,
+        first,
         commentStartString,
       );
       if (startDelimiterColumnRange) {
-        const endDelimiterColumnRange = columnRangeForEndDelimiter(
-          this.buffer.lineForRow(end),
-          commentEndString,
-        );
+        const endDelimiterColumnRange = comments.endDelimiterColumns(source, end, commentEndString);
         if (endDelimiterColumnRange) {
           this.buffer.transact(() => {
             this.buffer.delete([
@@ -9429,7 +9468,7 @@ module.exports = class TextEditor {
         }
       } else {
         this.buffer.transact(() => {
-          const indentLength = this.buffer.lineForRow(start).match(/^\s*/)[0].length;
+          const indentLength = first.contentStart - first.start;
           this.buffer.insert([start, indentLength], commentStartString + " ");
           this.buffer.insert([end, this.buffer.lineLengthForRow(end)], " " + commentEndString);
 
@@ -9464,73 +9503,18 @@ module.exports = class TextEditor {
         });
       }
     } else {
-      let hasCommentedLines = false;
-      let hasUncommentedLines = false;
-      const lines = [];
-      const commentColumns = [];
+      const plan = comments.lineCommentPlan(this, source, commentStartString);
+      const rows = [];
       for (let row = start; row <= end; row++) {
-        const line = this.buffer.lineForRow(row);
-        lines.push(line);
-        const columns = columnRangeForStartDelimiter(line, commentStartString);
-        commentColumns.push(columns);
-        if (NON_WHITESPACE_REGEXP.test(line)) {
-          if (columns) {
-            hasCommentedLines = true;
-          } else {
-            hasUncommentedLines = true;
-          }
-        }
+        const info = inspect(row);
+        plan.include(info);
+        rows.push(info);
       }
 
-      const shouldUncomment = hasCommentedLines && !hasUncommentedLines;
       const edits = [];
-
-      if (shouldUncomment) {
-        for (let row = start; row <= end; row++) {
-          const columnRange = commentColumns[row - start];
-          if (columnRange)
-            edits.push({
-              range: [
-                [row, columnRange[0]],
-                [row, columnRange[1]],
-              ],
-              text: "",
-            });
-        }
-      } else {
-        let minIndentLevel = Infinity;
-        let minBlankIndentLevel = Infinity;
-        for (let row = start; row <= end; row++) {
-          const line = lines[row - start];
-          const indentLevel = this.indentLevelForLine(line);
-          if (NON_WHITESPACE_REGEXP.test(line)) {
-            if (indentLevel < minIndentLevel) minIndentLevel = indentLevel;
-          } else {
-            if (indentLevel < minBlankIndentLevel) minBlankIndentLevel = indentLevel;
-          }
-        }
-        minIndentLevel = Number.isFinite(minIndentLevel)
-          ? minIndentLevel
-          : Number.isFinite(minBlankIndentLevel)
-            ? minBlankIndentLevel
-            : 0;
-
-        const indentString = this.buildIndentString(minIndentLevel);
-        for (let row = start; row <= end; row++) {
-          const line = lines[row - start];
-          if (NON_WHITESPACE_REGEXP.test(line)) {
-            const indentColumn = columnForIndentLevel(line, minIndentLevel, this.getTabLength());
-            edits.push({
-              range: new Range(Point(row, indentColumn), Point(row, indentColumn)),
-              text: commentStartString + " ",
-            });
-          } else {
-            edits.push({
-              range: new Range(new Point(row, 0), new Point(row, Infinity)),
-              text: indentString + commentStartString + " ",
-            });
-          }
-        }
+      for (let row = start; row <= end; row++) {
+        const edit = plan.edit(row, rows[row - start]);
+        if (edit) edits.push(edit);
       }
       this.buffer.setTextInIndependentRanges(edits);
     }
@@ -9736,34 +9720,6 @@ function normalizeSerializedScrollAnchor(anchor) {
   return null;
 }
 
-function columnForIndentLevel(line, indentLevel, tabLength) {
-  let column = 0;
-  let indentLength = 0;
-  const goalIndentLength = indentLevel * tabLength;
-  while (indentLength < goalIndentLength) {
-    const char = line[column];
-    if (char === "\t") {
-      indentLength += tabLength - (indentLength % tabLength);
-    } else if (char === " ") {
-      indentLength++;
-    } else {
-      break;
-    }
-    column++;
-  }
-  return column;
-}
-
-function columnRangeForStartDelimiter(line, delimiter) {
-  const startColumn = line.search(NON_WHITESPACE_REGEXP);
-  if (startColumn === -1) return null;
-  if (!line.startsWith(delimiter, startColumn)) return null;
-
-  let endColumn = startColumn + delimiter.length;
-  if (line[endColumn] === " ") endColumn++;
-  return [startColumn, endColumn];
-}
-
 // Normalizes the `zone` autoscroll option to a pair of percentages, so the
 // component never has to ask what shape it was given. A lone number is a band of
 // zero height: the one spot the range is pinned to. The pair is deliberately not
@@ -9782,16 +9738,6 @@ function normalizeScrollZone(zone) {
     Math.min(100, Math.max(0, bound)),
   );
   return [afterLeavingTop, afterLeavingBottom];
-}
-
-function columnRangeForEndDelimiter(line, delimiter) {
-  let startColumn = line.lastIndexOf(delimiter);
-  if (startColumn === -1) return null;
-
-  const endColumn = startColumn + delimiter.length;
-  if (NON_WHITESPACE_REGEXP.test(line.slice(endColumn))) return null;
-  if (line[startColumn - 1] === " ") startColumn--;
-  return [startColumn, endColumn];
 }
 
 class ChangeEvent {
