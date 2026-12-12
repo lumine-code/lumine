@@ -1387,7 +1387,7 @@ module.exports = class TextEditorComponent {
   buildHighlightsProps() {
     return {
       hasInitialMeasurements: this.hasInitialMeasurements,
-      highlightDecorations: this.decorationsToRender.highlights.slice(),
+      highlightDecorations: this.decorationsToRender.highlights,
       width: this.getPhysicalScrollWidth(),
       height: this.getPhysicalScrollHeight(),
       renderOriginTop: this.renderOriginTop,
@@ -2463,9 +2463,12 @@ module.exports = class TextEditorComponent {
     const tileStartRow = this.tileStartRowForRow(row);
     const screenLine = this.renderedScreenLines[row - this.getRenderedStartRow()];
     const element = TextEditor.viewForItem(decoration.item);
+    // A horizontally windowed line exposes only the painted slice. The
+    // block still follows the end of the complete screen row.
+    const lineLength = screenLine.totalScreenLineLength ?? screenLine.lineText.length;
     element.toggleAttribute(
       "data-block-decoration-selected",
-      this.isBlockDecorationSelected(decoration, row, screenLine.lineText.length),
+      this.isBlockDecorationSelected(decoration, row, lineLength),
     );
     this.renderedBlockDecorationElements.add(element);
 
@@ -2517,28 +2520,34 @@ module.exports = class TextEditorComponent {
   getBlockDecorationSelectionRanges() {
     if (this.blockDecorationSelectionRanges) return this.blockDecorationSelectionRanges;
 
+    const { model } = this.props;
+    model.createLastSelectionIfNeeded();
     const ranges = [];
-    for (const selection of this.props.model.getSelections()) {
+    for (const selection of model.selections) {
       if (!selection.isEmpty()) ranges.push(selection.getScreenRange());
     }
+    this.blockDecorationSelectionRanges = ranges;
+    if (ranges.length < 2) return ranges;
     ranges.sort(
       (rangeA, rangeB) => rangeA.start.compare(rangeB.start) || rangeA.end.compare(rangeB.end),
     );
 
-    const mergedRanges = [];
-    for (const range of ranges) {
-      const previousRange = mergedRanges[mergedRanges.length - 1];
-      if (previousRange && range.start.compare(previousRange.end) <= 0) {
+    // Compact the render-local list without copying or sorting the model's selections.
+    let count = 1;
+    for (let index = 1; index < ranges.length; index++) {
+      const range = ranges[index];
+      const previousRange = ranges[count - 1];
+      if (range.start.compare(previousRange.end) <= 0) {
         if (range.end.compare(previousRange.end) > 0) {
-          mergedRanges[mergedRanges.length - 1] = new Range(previousRange.start, range.end);
+          ranges[count - 1] = new Range(previousRange.start, range.end);
         }
       } else {
-        mergedRanges.push(range);
+        ranges[count++] = range;
       }
     }
 
-    this.blockDecorationSelectionRanges = mergedRanges;
-    return mergedRanges;
+    ranges.length = count;
+    return ranges;
   }
 
   addTextDecorationToRender(decoration, screenRange, marker, state = this.textDecorationState) {
@@ -2714,33 +2723,40 @@ module.exports = class TextEditorComponent {
   }
 
   updateHighlightsToRender() {
-    this.decorationsToRender.highlights.length = 0;
+    // HighlightsComponent compares against the previous list. Publish a new
+    // list per measurement so both render passes can share it safely.
+    this.decorationsToRender.highlights = [];
     if (this.decorationsToMeasure.highlights.length === 0) return;
-    let originRect = this.refs.lineTiles.getBoundingClientRect();
+    const originRect = this.refs.lineTiles.getBoundingClientRect();
+    const lineHeight = this.getLineHeight();
+    const relativeRect = (rect) => rectRelativeToOrigin(rect, originRect);
     for (let i = 0; i < this.decorationsToMeasure.highlights.length; i++) {
       const highlight = this.decorationsToMeasure.highlights[i];
       const { start, end } = highlight.screenRange;
 
       // To know where to draw the selection highlights, we'll inspect the text
       // nodes themselves and get some `ClientRects`.
-      let screenLineStart = this.renderedScreenLineForRow(start.row);
-      let screenLineEnd = this.renderedScreenLineForRow(end.row);
+      const singleRow = start.row === end.row;
+      const screenLineStart = this.renderedScreenLineForRow(start.row);
+      const screenLineEnd = singleRow ? screenLineStart : this.renderedScreenLineForRow(end.row);
       // A buffer change between measuring and rendering (e.g. a suggestion's
       // text edit inserting a newline) can shift screen lines so the marked
       // rows are no longer rendered. Skip the highlight for this frame; the
       // next update sees consistent state.
-      let startComponent =
+      const startComponent =
         screenLineStart && this.lineComponentsByScreenLineId.get(screenLineStart.id);
-      let endComponent = screenLineEnd && this.lineComponentsByScreenLineId.get(screenLineEnd.id);
+      const endComponent = singleRow
+        ? startComponent
+        : screenLineEnd && this.lineComponentsByScreenLineId.get(screenLineEnd.id);
       if (!startComponent || !endComponent) continue;
-      let { textNodes: startTextNodes } = startComponent;
-      let { textNodes: endTextNodes } = endComponent;
+      const { textNodes: startTextNodes } = startComponent;
+      const { textNodes: endTextNodes } = endComponent;
 
       let startClientRects;
       let endClientRects = null;
       const startColumn = Math.max(0, start.column - (screenLineStart.startScreenColumn || 0));
       const endColumn = Math.max(0, end.column - (screenLineEnd.startScreenColumn || 0));
-      if (start.row !== end.row) {
+      if (!singleRow) {
         startClientRects = clientRectsForTextNodes(
           startTextNodes,
           Math.min(startColumn, screenLineStart.lineText.length),
@@ -2763,11 +2779,12 @@ module.exports = class TextEditorComponent {
       // We use these `ClientRect`s for their X-axis coordinates;
       // `startPixelTop` above tells us where to start the highlight on the
       // Y-axis.
-      highlight.startRects = [...startClientRects].map((r) => rectRelativeToOrigin(r, originRect));
-      highlight.endPixelTop = this.pixelPositionAfterBlocksForRow(end.row) + this.getLineHeight();
-      highlight.endRects = endClientRects
-        ? [...endClientRects].map((r) => rectRelativeToOrigin(r, originRect))
-        : null;
+      highlight.startRects = startClientRects.map(relativeRect);
+      const endTop = singleRow
+        ? highlight.startPixelTop
+        : this.pixelPositionAfterBlocksForRow(end.row);
+      highlight.endPixelTop = endTop + lineHeight;
+      highlight.endRects = endClientRects ? endClientRects.map(relativeRect) : null;
 
       this.decorationsToRender.highlights.push(highlight);
     }
@@ -5469,10 +5486,8 @@ module.exports = class TextEditorComponent {
       // Match getSelectedText's last-selection contract. Cancel an older
       // pending gesture even when the new selection cannot be copied cheaply.
       const range = model.getSelectedBufferRange();
-      const buffer = model.getBuffer();
-      const length =
-        buffer.characterIndexForPosition(range.end) - buffer.characterIndexForPosition(range.start);
-      if (length === 0 || length > MAX_SELECTION_CLIPBOARD_LENGTH) return;
+      if (range.isEmpty()) return;
+      if (model.getBuffer().getTextLengthInRange(range) > MAX_SELECTION_CLIPBOARD_LENGTH) return;
 
       // Capture the selection gesture's text now. A reload can arrive before
       // the deferred write without changing what the user selected.

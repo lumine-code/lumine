@@ -542,12 +542,13 @@ class InputDialog {
   }
 
   getActionContext(source = "api") {
+    const { available } = this.getQueryStatus();
     return {
       dialog: this,
       item: null,
       itemId: null,
-      query: this.getQueryStatus().available ? this.getQuery() : null,
-      parsedQuery: this.getQueryStatus().available ? this.getParsedQuery() : null,
+      query: available ? this.getQuery() : null,
+      parsedQuery: available ? this.getParsedQuery() : null,
       opener: this.host?.getOpenerElement() ?? null,
       source,
       sessionId: this.sessionId,
@@ -1529,10 +1530,8 @@ class InputDialog {
     const range = editor.getSelectedBufferRange();
     if (range.isEmpty() || range.start.row !== range.end.row) return false;
     const buffer = editor.getBuffer();
-    const length =
-      buffer.characterIndexForPosition(range.end) - buffer.characterIndexForPosition(range.start);
-    if (length > MAX_SELECTION_QUERY_LENGTH) return false;
-    const text = editor.getSelectedText();
+    if (buffer.getTextLengthInRange(range) > MAX_SELECTION_QUERY_LENGTH) return false;
+    const text = buffer.getTextInRange(range);
     if (!text || /\n/.test(text)) return false;
     this.queryEditor.setText(text);
     this.queryEditor.selectAll();
