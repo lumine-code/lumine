@@ -2364,6 +2364,68 @@ describe("SelectList", () => {
       return view;
     }
 
+    it("uses the selected item's name and description only for presentation and forwarding", async () => {
+      const command = "spec:use-item";
+      const used = jasmine.createSpy("used");
+      const presentation = jasmine.createSpy("presentation").and.callFake(({ item }) => ({
+        label: item.label,
+        description: item.description,
+      }));
+      const first = { id: "one", label: "Use: one" };
+      const second = { id: "two", label: "Use: two", description: "Run the second task." };
+      repeatableList("stay", used, {
+        items: [first, second],
+        getItemId: (item) => item.id,
+        search: { getFilterText: (item) => item.label },
+        renderItem: (item) => ({ primary: item.label }),
+        actions: [{ command, context: "item", primary: true, disposition: "stay", presentation }],
+      });
+      expect(view.hasAvailableActions()).toBeTrue();
+      expect(view.isActionAvailable(command)).toBeTrue();
+      expect((await view.getActionAvailability(command)).status).toBe("available");
+      await view.confirmSelection();
+      expect(used).toHaveBeenCalledTimes(1);
+      expect(presentation).not.toHaveBeenCalled();
+
+      expect(view.getAvailableActions()[0].name).toBe("Use: one");
+      expect(presentation).toHaveBeenCalledTimes(1);
+      expect(Object.isFrozen(presentation.calls.first().args[0])).toBeTrue();
+      await view.selectItemById("two");
+      await host.showActions();
+      const picker = lumine.workspace
+        .getElement()
+        .querySelector(".select-list-actions lumine-input-dialog")
+        .getModel();
+      const target = picker.getElement();
+      const forwarded = () => lumine.commands.getCommandPresentation(command, { target });
+      expect(picker.getSelectedItem().name).toBe("Use: two");
+      expect(picker.getSelectedItem().description).toBe(second.description);
+      expect(forwarded().displayName).toBe("Use: two");
+      expect(forwarded().description).toBe(second.description);
+
+      const renamed = { ...second, label: "Run: two" };
+      await view.setItems([first, renamed]);
+      lumine.commands.invalidateAvailability({ target: view.getElement() });
+      await conditionPromise(() => picker.getSelectedItem()?.name === renamed.label);
+      expect(forwarded().displayName).toBe(renamed.label);
+
+      const replacement = { ...renamed, description: "Run the changed task." };
+      await view.setItems([first, replacement]);
+      lumine.commands.invalidateAvailability({ target: view.getElement() });
+      await conditionPromise(
+        () => picker.getSelectedItem()?.description === replacement.description,
+      );
+      expect(forwarded().description).toBe(replacement.description);
+      await picker.setQuery("changed");
+      await conditionPromise(() => !picker.isFiltering());
+      expect(picker.getFilteredItems().map((item) => item.command)).toEqual([command]);
+      await picker.confirmSelection();
+      expect(used.calls.mostRecent().args[0].detail.item).toBe(replacement);
+      expect(
+        lumine.commands.getCommandPresentation(command, { target: view.getElement() }).displayName,
+      ).toBe("Spec: Use Item");
+    });
+
     it("executes the same registered toggle action from F12 and the Actions list", async () => {
       repeatableList();
       const query = view.getQueryEditor().getElement();

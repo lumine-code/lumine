@@ -608,6 +608,7 @@ class InputDialog {
    * @param {String} action.context - item or dialog; item actions require a current item.
    * @param {String} action.disposition - close, complete, stay or push after success. SelectList's keep-open mode adapts close; complete always ends the choice.
    * @param {String} [action.dispatch="local"] - Dispatch on local, workspace or opener.
+   * @param {Function} [action.presentation] - Synchronously return {label, description?} for Actions from the current context. Omitted descriptions use the command's description.
    * @param {Boolean|Function} [action.when=true] - Synchronous predicate controlling applicability.
    * @param {Boolean|Function} [action.enabled=true] - Synchronous predicate controlling execution.
    * @param {String|Function} [action.disabledReason] - Reason shown for a disabled action.

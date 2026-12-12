@@ -2,6 +2,23 @@
 
 Hosted SelectLists provide the `select-list:toggle-keep-open` action unless they opt out. F12 runs it from the query editor, and Shift+F10 exposes it in Actions. An accented frame marks the active mode; One and Aura use an accented shadow instead. Each fresh opening starts with the mode off; opening Actions or another modal-flow step and returning preserves the existing session and its mode. The internal Actions list operates on its owner and does not provide a second keep-open toggle of its own.
 
+## Contextual action names and descriptions
+
+Actions normally use the registered command's name and description. When the wording depends on the selected item, supply a `presentation` function on the action descriptor. InputDialog and SelectList pass it the same context snapshot as `when`.
+
+```js
+const action = {
+  command: "example:run",
+  context: "item",
+  presentation: ({ item }) => ({ label: item.label, description: item.description }),
+  disposition: "close",
+};
+```
+
+Return an object synchronously and keep the function free of side effects. The required `label` and optional `description` must be non-blank strings. Omit `description` to keep the registered command's description.
+
+The Actions picker uses this wording for display, search and the forwarded command. Availability checks and dispatch use the command ID without calling `presentation`.
+
 ## Completion policy
 
 The list owns whether it supports the mode. Pass `supportsKeepOpen: false` to `buildSelectList` or `addSelectList` for a surface that always completes one choice, or already stays open by its own contract. The default is `true`. An opted-out list hides the toggle from Actions, disables its F12 command and rejects `setKeepOpen(true)`. `supportsKeepOpen()` reports the capability. Updating the option to `false` immediately switches the mode off; enabling support again leaves it off until the user chooses it.

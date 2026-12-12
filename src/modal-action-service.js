@@ -61,25 +61,16 @@ module.exports = class ModalActionService {
     this.actionCommands = actions.map(({ command }) => command);
     this.actionsByCommand = new Map(actions.map((action) => [action.command, action]));
 
-    const forwarders = {};
     const keyBindings = {};
     for (const action of actions) {
-      forwarders[action.command] = {
-        ...(action.displayName ? { displayName: action.displayName } : {}),
-        ...(action.description ? { description: action.description } : {}),
-        isAvailable: () => this.isActionAvailable(action.command),
-        didDispatch: (event) => {
-          event.stopPropagation();
-          return this.confirmAction(action).catch(() => false);
-        },
-      };
       for (const keystrokes of action.commandKeystrokes ?? []) {
         if (!Object.prototype.hasOwnProperty.call(keyBindings, keystrokes)) {
           keyBindings[keystrokes] = action.command;
         }
       }
     }
-    const registrations = [this.commandRegistry.add(picker.getElement(), forwarders)];
+    this.registerForwarders(actions);
+    const registrations = [];
     if (this.commandRegistry.onDidChange) {
       registrations.push(
         this.commandRegistry.onDidChange((change) => {
@@ -119,6 +110,23 @@ module.exports = class ModalActionService {
       throw error;
     }
     return true;
+  }
+
+  registerForwarders(actions) {
+    const forwarders = {};
+    for (const action of actions) {
+      forwarders[action.command] = {
+        ...(action.displayName ? { displayName: action.displayName } : {}),
+        ...(action.description ? { description: action.description } : {}),
+        isAvailable: () => this.isActionAvailable(action.command),
+        didDispatch: (event) => {
+          event.stopPropagation();
+          return this.confirmAction(action).catch(() => false);
+        },
+      };
+    }
+    this.commandForwarders?.dispose();
+    this.commandForwarders = this.commandRegistry.add(this.picker.getElement(), forwarders);
   }
 
   sectionsForActions(actions) {
@@ -162,6 +170,12 @@ module.exports = class ModalActionService {
         owner.getAvailableActions(this.context).map((action) => [action.command, action]),
       );
       const actions = this.actionCommands.map((command) => current.get(command)).filter(Boolean);
+      // An item replaced under the same ID can supply different wording.
+      const changed = actions.some(({ command, displayName, description }) => {
+        const previous = this.actionsByCommand.get(command);
+        return previous?.displayName !== displayName || previous?.description !== description;
+      });
+      if (changed) this.registerForwarders(actions);
       this.actionsByCommand = new Map(actions.map((action) => [action.command, action]));
       await this.picker.update({ sections: this.sectionsForActions(actions) });
     } catch (error) {
@@ -325,6 +339,8 @@ module.exports = class ModalActionService {
       this.forwardersDisposable.dispose();
       this.forwardersDisposable = null;
     }
+    this.commandForwarders?.dispose();
+    this.commandForwarders = null;
     this.owner?.setActionsExpanded?.(false);
     this.owner = null;
     this.context = null;

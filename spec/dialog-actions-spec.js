@@ -109,6 +109,9 @@ describe("DialogActions", () => {
       expect(() => actions.add(dialogAction("spec:bad-tone", { tone: "loud" }))).toThrowError(
         /tone must be/,
       );
+      expect(() =>
+        actions.add(itemAction("spec:open", { presentation: { label: "Open" } })),
+      ).toThrowError(TypeError, /'spec:open' presentation must be a function/);
     });
 
     it("keeps groups in first-declaration order and actions in order/declaration order", () => {

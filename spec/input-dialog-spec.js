@@ -1085,6 +1085,46 @@ describe("InputDialog", () => {
       expect(() => registration.dispose()).not.toThrow();
     });
 
+    it("validates contextual presentation and keeps omitted command descriptions", () => {
+      view = createInputDialog({
+        commands: { "spec:run": { description: "Run a task.", didDispatch() {} } },
+      });
+      const action = { command: "spec:run", context: "dialog", disposition: "stay" };
+      const present = (value) => {
+        view.setActions([{ ...action, presentation: () => value }]);
+        return view.getAvailableActions()[0];
+      };
+      expect(present({ label: "Run task" }).description).toBe("Run a task.");
+      expect(present({ label: "Run task", description: undefined }).description).toBe(
+        "Run a task.",
+      );
+      for (const value of [null, 42, "Run", []]) {
+        expect(() => present(value)).toThrowError(
+          TypeError,
+          /'spec:run' presentation must return an object/,
+        );
+      }
+      for (const value of [null, 42, "   "]) {
+        expect(() => present({ label: value })).toThrowError(
+          TypeError,
+          /presentation\.label must be a non-empty string/,
+        );
+        expect(() => present({ label: "Run", description: value })).toThrowError(
+          TypeError,
+          /presentation\.description must be a non-empty string/,
+        );
+      }
+      expect(() => present({})).toThrowError(
+        TypeError,
+        /presentation\.label must be a non-empty string/,
+      );
+      view.setActions([{ ...action, presentation: async () => ({ label: "Run" }) }]);
+      expect(() => view.getAvailableActions()).toThrowError(
+        TypeError,
+        /'spec:run' presentation must be synchronous/,
+      );
+    });
+
     it("resolves workspace action metadata while the dialog is detached", () => {
       const registration = lumine.commands.add(lumine.workspace.getElement(), {
         "spec:workspace-action": {

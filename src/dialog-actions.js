@@ -131,12 +131,13 @@ class DialogActions {
    * Returns actions whose `when` predicate applies to a snapshot of the given
    * context. Disabled actions remain present and carry their evaluated reason.
    * @param {Object} context - Current dialog context
+   * @param {Function} [present] - Present each action with the same frozen context as its predicates.
    * @returns {Array<Object>} Evaluated action descriptors
    */
-  getAvailable(context = {}) {
+  getAvailable(context = {}, present = (view) => view) {
     if (this.destroyed) return [];
     const snapshot = this.snapshot(context);
-    return this.evaluate(snapshot).map(({ view }) => view);
+    return this.evaluate(snapshot).map(({ view }) => present(view, snapshot));
   }
 
   /** Returns the declared actions in stable catalogue order. */
@@ -330,6 +331,9 @@ class DialogActions {
     const tone = descriptor.tone ?? "normal";
     if (!TONES.has(tone)) {
       throw new Error(`Dialog action '${command}' tone must be 'normal' or 'danger'.`);
+    }
+    if (descriptor.presentation !== undefined && typeof descriptor.presentation !== "function") {
+      throw new TypeError(`Dialog action '${command}' presentation must be a function.`);
     }
     for (const name of ["when", "enabled", "primary", "recordsRecent"]) {
       const value = descriptor[name];

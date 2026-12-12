@@ -127,9 +127,9 @@ module.exports = class DialogActionCommands {
     };
     this.#presentations = presentations;
     try {
-      return this.#dialog.dialogActions
-        .getAvailable(context)
-        .map((action) => this.#describeAction(action, context, presentations));
+      return this.#dialog.dialogActions.getAvailable(context, (action, snapshot) =>
+        this.#describeAction(action, snapshot, presentations),
+      );
     } finally {
       this.#presentations = previous;
     }
@@ -201,12 +201,15 @@ module.exports = class DialogActionCommands {
         keystrokes.push(keystroke);
       }
     }
+    const presentation = action.presentation && actionPresentation(action, context);
     return Object.freeze({
       ...action,
       enabled: action.enabled && descriptor?.enabled === true,
-      name: (descriptor?.displayName ?? action.command).replace(/^[^:]+:\s*/, ""),
-      displayName: descriptor?.displayName,
-      description: descriptor?.description,
+      name:
+        presentation?.label ??
+        (descriptor?.displayName ?? action.command).replace(/^[^:]+:\s*/, ""),
+      displayName: presentation?.label ?? descriptor?.displayName,
+      description: presentation?.description ?? descriptor?.description,
       commandKeystrokes,
       keystrokes,
     });
@@ -233,3 +236,24 @@ module.exports = class DialogActionCommands {
     return await result;
   }
 };
+
+function actionPresentation(action, context) {
+  const result = action.presentation(context);
+  const source = `Dialog action '${action.command}' presentation`;
+  if (typeof result?.then === "function") {
+    // A rejected async callback must not also surface as an unhandled rejection.
+    Promise.resolve(result).catch(() => {});
+    throw new TypeError(`${source} must be synchronous.`);
+  }
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new TypeError(`${source} must return an object.`);
+  }
+  const { label, description } = result;
+  if (typeof label !== "string" || !label.trim()) {
+    throw new TypeError(`${source}.label must be a non-empty string.`);
+  }
+  if (description !== undefined && (typeof description !== "string" || !description.trim())) {
+    throw new TypeError(`${source}.description must be a non-empty string.`);
+  }
+  return { label, description };
+}
