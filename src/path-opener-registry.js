@@ -56,7 +56,7 @@ class PathOpenerRegistry {
     };
     this.#projectOpener = {
       id: "project-folder",
-      label: "Project Folder",
+      label: "Project Root",
       pathKinds: ["directory"],
       destinations: ["current", "new-window"],
       opener: async (uri) => {
@@ -150,14 +150,29 @@ class PathOpenerRegistry {
         throw new TypeError(`Path opener ${key} must be a function`);
       }
     }
-    for (const key of ["defaultRole", "fallbackFor"]) {
-      if (descriptor[key] != null && (typeof descriptor[key] !== "string" || !descriptor[key])) {
+    for (const key of ["description", "defaultRole", "fallbackFor"]) {
+      if (
+        descriptor[key] != null &&
+        (typeof descriptor[key] !== "string" || !descriptor[key].trim())
+      ) {
         throw new TypeError(`Path opener ${key} must be a non-empty string`);
       }
     }
     if (descriptor.defaultRole && descriptor.fallbackFor) {
       throw new TypeError("A path opener can declare either defaultRole or fallbackFor");
     }
+    if (descriptor.presentsItem != null && typeof descriptor.presentsItem !== "boolean")
+      throw new TypeError("Path opener presentsItem must be a boolean");
+    if (
+      descriptor.presentsItem &&
+      (descriptor.sideEffect ||
+        descriptor.handlesItem ||
+        descriptor.canReusePendingItem ||
+        descriptor.reusePendingItem)
+    )
+      throw new TypeError(
+        "An opener that presents its own item cannot declare side effects or item reuse",
+      );
     const pathKinds = descriptor.pathKinds ?? ["file"];
     const destinations = descriptor.destinations ?? OPEN_DESTINATIONS;
     for (const [key, values, allowed] of [
@@ -182,7 +197,8 @@ class PathOpenerRegistry {
         if (item && typeof item === "object" && !this.#isItemOpen(item)) item.destroy?.();
         return;
       }
-      if (item && typeof item === "object") this.#items.set(item, record);
+      // A delegated open belongs to the actual file's registration.
+      if (!record.presentsItem && item && typeof item === "object") this.#items.set(item, record);
       return item;
     };
     record.opener = (uri, options = {}) => {
@@ -226,9 +242,10 @@ class PathOpenerRegistry {
     const fallback = this.#builtinPathOpener(uri, options);
     return [defaultOpener, ...available, fallback]
       .filter((entry, index, entries) => entries.indexOf(entry) === index)
-      .map(({ id, label, destinations, sideEffect }) => ({
+      .map(({ id, label, description, destinations, sideEffect }) => ({
         id,
         label,
+        ...(description && { description }),
         isDefault: id === defaultOpener.id,
         destinations: [...destinations],
         ...(sideEffect === true ? { sideEffect } : {}),

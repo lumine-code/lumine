@@ -588,6 +588,68 @@ describe("Path openers", () => {
     expect(pane.getItems()).toEqual([]);
   });
 
+  describe("openers that present their own item", () => {
+    const directory = path.dirname(filePath);
+    function registerFolder(open) {
+      return register({
+        id: "folder-viewer",
+        pathKinds: ["directory"],
+        canOpen: () => true,
+        handlesItem: undefined,
+        presentsItem: true,
+        open,
+      });
+    }
+
+    it("returns the actual opened item without changing its opener, URI or preview", async () => {
+      const opened = [];
+      registrations.add(workspace.onDidOpen(({ uri }) => opened.push(uri)));
+      const { open } = register({ handlesItem: undefined }).descriptor;
+      registerFolder((_uri, options) =>
+        workspace.open(filePath, { ...options, opener: "test-viewer", pathKind: "file" }),
+      );
+      const item = await workspace.open(directory, { pending: true });
+      expect(item).toBe(pane.getPendingItem());
+      expect(item.getURI()).toBe(filePath);
+      expect(opened).toEqual([filePath]);
+      expect(await workspace.open(filePath)).toBe(item);
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels a delegated open when its captured destination pane closes", async () => {
+      const started = Promise.withResolvers();
+      const ready = Promise.withResolvers();
+      const destination = pane.splitRight();
+      registerFolder((_uri, options) => {
+        started.resolve(options);
+        return ready.promise;
+      });
+      const opening = workspace.open(directory);
+      const options = await started.promise;
+      expect(options.pane).toBe(destination);
+      destination.destroy();
+      expect(options.signal.aborted).toBeTrue();
+      expect(await opening).toBeUndefined();
+      const late = makeItem(filePath);
+      ready.resolve(late);
+      await conditionPromise(() => late.destroyed);
+      expect(pane.getItems()).toEqual([]);
+    });
+
+    it("rejects conflicting responsibilities and discards an unpresented result", async () => {
+      expect(() => register({ presentsItem: "yes" })).toThrowError(/boolean/);
+      expect(() => register({ presentsItem: true })).toThrowError(/reuse/);
+      expect(() =>
+        register({ presentsItem: true, handlesItem: undefined, sideEffect: true }),
+      ).toThrowError(/side effects/);
+      const unpresented = makeItem(filePath);
+      registerFolder(() => unpresented);
+      expect(await workspace.open(directory)).toBeUndefined();
+      expect(unpresented.isDestroyed()).toBeTrue();
+      expect(pane.getItems()).toEqual([]);
+    });
+  });
+
   it("allows side-effect openers to handle a file without creating a pane item", async () => {
     const { descriptor } = register({
       destinations: ["current"],
@@ -659,13 +721,14 @@ describe("Path openers", () => {
     expect(pane.getPendingItem()).toBe(editor);
   });
 
-  it("lists directory openers with Project Folder and never offers Text Editor", async () => {
+  it("lists directory openers with Project Root and never offers Text Editor", async () => {
     const directory = path.dirname(filePath);
     const filePredicate = jasmine.createSpy("file applicability").and.returnValue(true);
     register({ canOpen: filePredicate });
     const external = register({
       id: "external",
       label: "Open Externally",
+      description: "Use the default application.",
       pathKinds: ["file", "directory"],
       destinations: ["current"],
       canOpen: () => true,
@@ -675,11 +738,17 @@ describe("Path openers", () => {
     expect(workspace.getAvailablePathOpeners(directory)).toEqual([
       {
         id: "project-folder",
-        label: "Project Folder",
+        label: "Project Root",
         isDefault: true,
         destinations: ["current", "new-window"],
       },
-      { id: "external", label: "Open Externally", isDefault: false, destinations: ["current"] },
+      {
+        id: "external",
+        label: "Open Externally",
+        description: "Use the default application.",
+        isDefault: false,
+        destinations: ["current"],
+      },
     ]);
     expect(filePredicate).not.toHaveBeenCalled();
     const setState = spyOn(lumine.project, "setState").and.resolveTo(true);
@@ -791,6 +860,8 @@ describe("Path openers", () => {
   });
 
   it("rejects malformed kinds and destination declarations", () => {
+    expect(() => register({ description: "  " })).toThrowError(/description/);
+    expect(() => register({ description: () => "Run" })).toThrowError(/description/);
     expect(() => register({ pathKinds: ["folder"] })).toThrowError(/pathKinds/);
     expect(() => register({ destinations: [] })).toThrowError(/destinations/);
     expect(() => register({ destinations: ["new-window"] })).toThrowError(/current/);

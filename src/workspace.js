@@ -2848,6 +2848,25 @@ module.exports = class Workspace extends Model {
       openRequest.uri = uri;
       if (!item && uri) pathOpener = this.resolvePathOpener(uri, options);
       openRequest.pathOpener = pathOpener;
+      if (pathOpener?.presentsItem) {
+        // The provider opens a different resource, e.g. an image in a folder.
+        // Let that open own tab reuse, presentation and the did-open event.
+        const pane = options.pane ?? openingPaneFor(this.getCenter());
+        this.#itemOpenRequests.bindPane(openRequest, pane);
+        if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+        const opening = { ...options, pane, signal: requestSignal };
+        item = await waitForOpen(this.createItemForURI(uri, opening, null, openRequest), {
+          createsItem: true,
+        });
+        if (!item || !this.#itemOpenRequests.isCurrent(openRequest)) return;
+        const destination = this.paneForItem(item);
+        if (!destination) {
+          discardUnpresentedItem();
+          return;
+        }
+        opened = isInOpeningWindow(destination);
+        return;
+      }
       if (pathOpener?.sideEffect === true) sideEffectOpener = pathOpener;
       const splitRelativeToPane = options.pane && DOCK_SPLIT_METHODS.has(options.split);
       const reuseSibling = splitRelativeToPane && options.reuseSplitSibling;
@@ -4179,8 +4198,10 @@ module.exports = class Workspace extends Model {
    * @param {Object} descriptor - The path opener descriptor.
    * @param {String} descriptor.id - A unique stable opener ID.
    * @param {String} descriptor.label - The name shown in Launcher Open.
+   * @param {String} [descriptor.description] - Explain what this opener does in the Actions menu.
    * @param {Function} descriptor.canOpen - Synchronously return a boolean for `(uri, options)` without side effects.
    * @param {Function} descriptor.open - Create an item for `(uri, options)`, or perform an action and return an empty string. May return a Promise.
+   * @param {Boolean} [descriptor.presentsItem=false] - The opener presents a different resource itself and returns its attached item. The workspace returns it without presenting it a second time.
    * @param {Boolean} [descriptor.sideEffect=false] - Declare an action that performs work without creating a pane item. It can complete independently of an item opening for the same path.
    * @param {Array<String>} [descriptor.pathKinds=['file']] - Supported local path kinds: 'file' and/or 'directory'.
    * @param {Array<String>} [descriptor.destinations=['current','new-window','detached-window']] - Supported opening destinations. Side-effect actions declare only 'current'.
@@ -4204,12 +4225,12 @@ module.exports = class Workspace extends Model {
    * List path openers without invoking their opening callbacks.
    * The automatic default is first, followed by the other available openers.
    * Text Editor is always included for file paths.
-   * Project Folder is included for directory paths.
+   * Project Root is included for directory paths.
    *
    * @param {String} uri - The local file or directory path, or file URI.
    * @param {Object} [options] - Opening context supplied to the predicates.
    * @param {String} [options.pathKind] - An already known 'file' or 'directory' kind; otherwise detected from the filesystem.
-   * @returns {Array<Object>} Descriptors containing `id`, `label`, `isDefault` and `destinations`. Declared side-effect openers additionally include `sideEffect: true`.
+   * @returns {Array<Object>} Descriptors containing `id`, `label`, `isDefault`, `destinations` and an optional `description`. Declared side-effect openers additionally include `sideEffect: true`.
    * @category Opening
    */
   getAvailablePathOpeners(uri, options = {}) {
