@@ -975,6 +975,22 @@ describe("LumineApplication", function () {
       });
     }
 
+    it("keeps the selected directory opener when a new window normalizes a trailing separator", async function () {
+      const app = scenario.addApplication();
+      const root = scenario.convertRootPath("a");
+      const directory = root + path.sep;
+      const window = await app.openPaths({
+        pathsToOpen: [directory],
+        opener: "directory-viewer",
+        openerPath: directory,
+        newWindow: true,
+      });
+
+      const [location] = window.loadSettings.locationsToOpen;
+      assert.strictEqual(location.pathToOpen, root);
+      assert.strictEqual(location.opener, "directory-viewer");
+    });
+
     it("preserves provider URL syntax when opening a directory", async function () {
       const uri = "remote://server:3437/some%20directory/../path/";
       await scenario.open(parseCommandLine([uri]));

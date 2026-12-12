@@ -1766,6 +1766,17 @@ describe("LumineWindow", function () {
   });
 
   describe("project root tracking", function () {
+    it("reserves the initial editor only for a directory with an explicit viewer", function () {
+      for (const opener of [undefined, "project-folder", "folder-viewer"]) {
+        const w = new LumineWindow(app, service, {
+          browserWindowConstructor: StubBrowserWindow,
+          locationsToOpen: [{ pathToOpen: "directory", isDirectory: true, opener }],
+        });
+        assert.deepEqual(w.projectRoots, ["directory"]);
+        assert.strictEqual(w.loadSettings.hasOpenFiles, opener === "folder-viewer");
+      }
+    });
+
     it("knows when it has no roots", function () {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,

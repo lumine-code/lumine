@@ -595,8 +595,10 @@ module.exports = class LumineWindow extends EventEmitter {
     // Another launch can claim this window before its renderer bootstraps.
     // Keep that bootstrap's project and file intent in sync with queued opens.
     this.loadSettings.initialProjectRoots = this.projectRoots;
+    // A directory viewer also supplies the initial document, after activation.
     this.loadSettings.hasOpenFiles ||= locationsToOpen.some(
-      (location) => location.pathToOpen && !location.isDirectory,
+      ({ pathToOpen, isDirectory, opener }) =>
+        pathToOpen && (!isDirectory || (opener != null && opener !== "project-folder")),
     );
   }
 

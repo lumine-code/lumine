@@ -1482,8 +1482,14 @@ module.exports = class LumineApplication extends EventEmitter {
     );
 
     if (opener != null || initialLine != null || initialColumn != null || uriFragment != null) {
-      for (const location of locationsToOpen) {
-        if (openerPath != null ? location.pathToOpen === openerPath : !location.isDirectory) {
+      for (const [index, location] of locationsToOpen.entries()) {
+        // A directory's original spelling can include a trailing separator lost during parsing.
+        const matchesOpener =
+          openerPath == null
+            ? !location.isDirectory
+            : location.pathToOpen === openerPath ||
+              (location.isDirectory && pathsToOpen[index] === openerPath);
+        if (matchesOpener) {
           if (opener != null) location.opener = opener;
           if (Number.isInteger(initialLine) && initialLine >= 0) location.initialLine = initialLine;
           if (Number.isInteger(initialColumn) && initialColumn >= 0)
