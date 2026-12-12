@@ -19,6 +19,7 @@ const transferPaneLayout = require("./pane-window-transfer");
 const waitWithSignal = require("./wait-with-signal");
 const { fileEditorForItem, embeddedEditorForItem } = require("./item-text-editors");
 const { confirmItemsClose } = require("./pane-item-close-batch");
+const PaneItemSaveBatch = require("./pane-item-save-batch");
 const { createWorkspaceElement } = require("./workspace-element");
 const layoutDrag = require("./layout-drag");
 const layoutResize = require("./layout-resize");
@@ -30,6 +31,7 @@ const ItemOpenRequestManager = require("./item-open-request-manager");
 const { PathOpenerRegistry, normalizePathOpening } = require("./path-opener-registry");
 const ItemRegistry = require("./item-registry");
 const EditorBufferObservers = require("./editor-buffer-observers");
+const WorkspaceEditorIndex = require("./workspace-editor-index");
 const CommandAvailabilityObserver = require("./command-availability-observer");
 const { defaultLocationForItem, allowedLocationsForItem } = require("./pane-item-locations");
 const { captureLifecycleError, throwLifecycleErrors } = require("./package-lifecycle-errors");
@@ -308,7 +310,8 @@ module.exports = class Workspace extends Model {
   #projectStateChanges = new Set();
   #resettingItemOpens = 0;
   #layoutGeneration = 0;
-  #paneItemRegistry = new ItemRegistry();
+  #editorIndex = new WorkspaceEditorIndex(this);
+  #paneItemRegistry = new ItemRegistry({ onAdd: (item) => this.#editorIndex.register(item) });
   #paneItemTargets = new WeakMap();
   #windowLifecycleChanging = false;
   #windowCleanupDepth = 0;
@@ -746,13 +749,14 @@ module.exports = class Workspace extends Model {
 
   #ownsPane(pane) {
     const container = pane?.getContainer?.();
-    if (!container) return false;
+    return !!container && this.#ownsContainer(container) && container.hasPane(pane);
+  }
+
+  #ownsContainer(container) {
     const location = container.getLocation();
-    const registered =
-      location === "center"
-        ? this.getCenter().hasPaneContainer(container)
-        : this.paneContainers[location]?.paneContainer === container;
-    return registered && container.hasPane(pane);
+    return location === "center"
+      ? this.getCenter().hasPaneContainer(container)
+      : this.paneContainers[location]?.paneContainer === container;
   }
 
   /**
@@ -4387,6 +4391,81 @@ module.exports = class Workspace extends Model {
     return this.getPaneItems().filter((item) => item instanceof TextEditor);
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Find open pane editors by filesystem path, in workspace order. Resolves
+   * relative segments and ignores case on Windows without accessing the disk.
+   * @param {String} filePath - Path of the document.
+   * @param {Object} [options] - Path comparison options.
+   * @param {Boolean} [options.exact=false] - Require the exact spelling returned by the editor.
+   * @returns {Array<TextEditor>} A fresh array, including every matching split.
+   * @category Text Editors
+   */
+  getTextEditorsForPath(filePath, { exact = false } = {}) {
+    return this.#editorIndex.forPath(filePath, exact);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Find one open editor, preferring the active item in the requested pane,
+   * then its other items, its window and finally workspace order.
+   * @param {String} filePath - Path of the document.
+   * @param {Object} [options] - Path and view preferences.
+   * @param {Pane} [options.pane] - Preferred pane.
+   * @param {EditorWindow} [options.window] - Preferred window if no pane supplies one.
+   * @param {Boolean} [options.exact=false] - Only accept the original spelling.
+   * @param {Boolean} [options.resolveSymlinks=false] - Allow synchronous filesystem
+   *   lookups after a non-exact path lookup misses.
+   * @returns {TextEditor|undefined} The matching editor, if any.
+   * @category Text Editors
+   */
+  getTextEditorForPath(filePath, { pane, window, exact = false, resolveSymlinks = false } = {}) {
+    let editors = this.getTextEditorsForPath(filePath, { exact });
+    if (!editors.length && resolveSymlinks && !exact)
+      editors = this.#editorIndex.forAlias(filePath);
+    if (editors.length < 2) return editors[0];
+    if (pane) {
+      const active = pane.getActiveItem();
+      if (editors.includes(active)) return active;
+      const local = editors.find((editor) => pane.hasItem(editor));
+      if (local) return local;
+      window = pane.getContainer()?.getWindow() ?? window;
+    }
+    if (!window) return editors[0];
+    return (
+      editors.find((editor) => this.paneForItem(editor)?.getContainer()?.getWindow() === window) ??
+      editors[0]
+    );
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * @param {TextBuffer} buffer - A document shared by one or more views.
+   * @returns {Array<TextEditor>} Open pane editors for this buffer in workspace order.
+   * @category Text Editors
+   */
+  getTextEditorsForBuffer(buffer) {
+    return this.#editorIndex.forBuffer(buffer);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * @param {Number|String} id - An editor ID or its string representation.
+   * @returns {TextEditor|undefined} The open pane editor with this ID.
+   * @category Text Editors
+   */
+  getTextEditorForId(id) {
+    return this.#editorIndex.forId(id);
+  }
+
   // Long titles for every open editor, computed together and kept until
   // something they depend on changes: which editors are open, and where each
   // one's file lives. A tab bar asks for one per tab and does so again for
@@ -4529,7 +4608,8 @@ module.exports = class Workspace extends Model {
 
   // Save all pane items.
   saveAll() {
-    return Promise.all(this.getPaneContainers().map((container) => container.saveAll()));
+    const saves = new PaneItemSaveBatch(this.getActivePane());
+    return Promise.all(this.getPaneContainers().map((container) => container.saveAll(saves)));
   }
 
   confirmClose(options) {
@@ -4758,7 +4838,8 @@ module.exports = class Workspace extends Model {
    * @category Pane Locations
    */
   paneContainerForItem(item) {
-    return this.getPaneContainers().find((container) => container.paneForItem(item));
+    const location = this.paneForItem(item)?.getContainer().getLocation();
+    return this.paneContainers[location];
   }
 
   /**
@@ -4789,12 +4870,10 @@ module.exports = class Workspace extends Model {
    * @returns {Pane|undefined} or `undefined` if no pane exists for the given item.
    */
   paneForItem(item) {
-    for (let location of this.getPaneContainers()) {
-      const pane = location.paneForItem(item);
-      if (pane != null) {
-        return pane;
-      }
-    }
+    const pane = this.#paneItemRegistry.paneForItem(item);
+    if (!pane) return;
+    const container = pane.getContainer();
+    return this.#ownsContainer(container) ? pane : undefined;
   }
 
   // Destroy (close) the active pane.

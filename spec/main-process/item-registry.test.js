@@ -86,3 +86,121 @@ test("an invalid key is refused before reserving or subscribing the item", () =>
   assert.equal(registry.hasItem(invalid), false);
   assert.equal(invalid.callbacks.size, 0);
 });
+
+test("records the pane and installs exactly one resource per registration", () => {
+  const firstPane = {};
+  const secondPane = {};
+  const observed = [];
+  const removed = [];
+  const target = item("tool:main");
+  const registry = new ItemRegistry({
+    onAdd(value) {
+      assert.equal(registry.getItemForSingletonKey(value.key), value);
+      assert.equal(value.callbacks.size, 1);
+      observed.push(registry.paneForItem(value));
+      return { dispose: () => removed.push(value) };
+    },
+  });
+  const older = registry.addItem(target, firstPane);
+  assert.equal(registry.paneForItem(target), firstPane);
+  assert.equal(registry.removeItem(target, secondPane), false);
+  assert.equal(registry.removeItem(target, firstPane), true);
+  const current = registry.addItem(target, secondPane);
+  older.dispose();
+  assert.equal(registry.paneForItem(target), secondPane);
+  assert.deepEqual(observed, [firstPane, secondPane]);
+  assert.deepEqual(removed, [target]);
+  current.dispose();
+  assert.equal(registry.paneForItem(target), undefined);
+  assert.deepEqual(removed, [target, target]);
+});
+
+test("rolls back a failed onAdd without losing the original error or singleton slot", () => {
+  const target = item("tool:main");
+  const error = new Error("unable to watch item");
+  const registry = new ItemRegistry({
+    onAdd: () => {
+      throw error;
+    },
+  });
+  assert.throws(() => registry.addItem(target, {}), error);
+  assert.equal(registry.hasItem(target), false);
+  assert.equal(registry.getItemForSingletonKey(target.key), undefined);
+  assert.equal(target.callbacks.size, 0);
+});
+
+test("disposes a superseded resource and leaves its replacement untouched", () => {
+  const firstPane = {};
+  const secondPane = {};
+  const target = item("tool:main");
+  const released = [];
+  const registry = new ItemRegistry({
+    onAdd(value) {
+      const owner = registry.paneForItem(value);
+      if (owner === firstPane) {
+        registry.removeItem(value);
+        registry.addItem(value, secondPane);
+      }
+      return { dispose: () => released.push(owner) };
+    },
+  });
+  const superseded = registry.addItem(target, firstPane);
+  superseded.dispose();
+  assert.equal(registry.paneForItem(target), secondPane);
+  assert.deepEqual(released, [firstPane]);
+  assert.equal(target.callbacks.size, 1);
+
+  registry.removeItem(target);
+  assert.deepEqual(released, [firstPane, secondPane]);
+  assert.equal(target.callbacks.size, 0);
+});
+
+test("a throwing cleanup frees ownership before another registration can claim it", () => {
+  const target = item("tool:main");
+  let throwCleanup = true;
+  const error = new Error("cleanup failed");
+  const registry = new ItemRegistry({
+    onAdd: () => ({
+      dispose() {
+        if (throwCleanup) throw error;
+      },
+    }),
+  });
+  assert.equal(registry.paneForItem(target), undefined);
+  registry.addItem(target, {});
+  assert.throws(() => registry.removeItem(target), error);
+  assert.equal(registry.hasItem(target), false);
+  assert.equal(registry.getItemForSingletonKey(target.key), undefined);
+  throwCleanup = false;
+  const pane = {};
+  registry.addItem(target, pane);
+  assert.equal(registry.paneForItem(target), pane);
+  registry.removeItem(target);
+});
+
+test("reopening during singleton teardown cannot lose the new index entry", () => {
+  const first = {};
+  const second = {};
+  const target = item("reopen");
+  const indexed = new Set();
+  const registry = new ItemRegistry({
+    onAdd(value) {
+      indexed.add(value);
+      return { dispose: () => indexed.delete(value) };
+    },
+  });
+  let reopened = false;
+  target.onDidChangeURI = () => ({
+    dispose() {
+      if (reopened) return;
+      reopened = true;
+      registry.addItem(target, second);
+    },
+  });
+  registry.addItem(target, first);
+  registry.removeItem(target, first);
+  assert.equal(registry.paneForItem(target), second);
+  assert.equal(indexed.has(target), true);
+  registry.removeItem(target, second);
+  assert.equal(indexed.size, 0);
+});

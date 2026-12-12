@@ -926,8 +926,8 @@ module.exports = class Dock {
   }
 
   // Save all pane items.
-  saveAll() {
-    return this.paneContainer.saveAll();
+  saveAll(saves) {
+    return this.paneContainer.saveAll(saves);
   }
 
   confirmClose(options) {

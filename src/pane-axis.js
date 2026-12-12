@@ -120,11 +120,22 @@ class PaneAxis extends Model {
 
   addChild(child, index = this.children.length) {
     this.container?.dismissPanePresentation();
+    const previousParent = child.getParent();
     this.children.splice(index, 0, child);
     child.setParent(this);
-    child.setContainer(this.container);
     this.subscribeToChild(child);
-    return this.emitter.emit("did-add-child", { child, index });
+    try {
+      child.setContainer(this.container);
+    } catch (error) {
+      const currentIndex = this.children.indexOf(child);
+      if (currentIndex !== -1 && child.getContainer() !== this.container) {
+        this.unsubscribeFromChild(child);
+        this.children.splice(currentIndex, 1);
+        child.setParent(previousParent);
+      }
+      throw error;
+    }
+    if (this.hasChild(child)) return this.emitter.emit("did-add-child", { child, index });
   }
 
   adjustFlexScale() {

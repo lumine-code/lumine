@@ -2,8 +2,10 @@ const { find } = require("@lumine-code/underscore-plus");
 const { Emitter, CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const { fileEditorForItem, embeddedEditorForItem } = require("./item-text-editors");
 const { confirmItemsClose } = require("./pane-item-close-batch");
+const PaneItemSaveBatch = require("./pane-item-save-batch");
 const Pane = require("./pane");
 const ItemRegistry = require("./item-registry");
+const completeCleanup = require("./complete-cleanup");
 const { createPaneContainerElement } = require("./pane-container-element");
 
 const SERIALIZATION_VERSION = 1;
@@ -25,7 +27,7 @@ module.exports = class PaneContainer {
     } = params);
     this.emitter = new Emitter();
     this.subscriptions = new CompositeDisposable();
-    this.itemRegistry = new ItemRegistry();
+    this.itemRegistry = this.globalItemRegistry ?? new ItemRegistry();
     this.alive = true;
     this.paneActivationOrder = new Set();
     this.activeStateTransaction = null;
@@ -80,12 +82,17 @@ module.exports = class PaneContainer {
   destroy() {
     this.dismissPanePresentation();
     this.alive = false;
-    for (let pane of this.getRoot().getPanes()) {
-      pane.destroy();
-    }
-    this.cancelStoppedChangingActivePaneItemTimeout();
-    this.subscriptions.dispose();
-    this.emitter.dispose();
+    completeCleanup(
+      [
+        ...this.getRoot()
+          .getPanes()
+          .map((pane) => () => pane.destroy()),
+        () => this.cancelStoppedChangingActivePaneItemTimeout(),
+        () => this.subscriptions.dispose(),
+        () => this.emitter.dispose(),
+      ],
+      "Unable to finish destroying the pane container",
+    );
   }
 
   isAlive() {
@@ -107,10 +114,29 @@ module.exports = class PaneContainer {
 
   deserialize(state, deserializerManager) {
     if (state.version !== SERIALIZATION_VERSION) return;
-    for (const item of this.getPaneItems()) this.unregisterItem(item);
-    this.itemRegistry = new ItemRegistry();
-    this.paneActivationOrder.clear();
-    this.setRoot(deserializerManager.deserialize(state.root));
+    const previousRoot = this.root;
+    const previousActivePane = this.activePane;
+    const previousActivationOrder = this.paneActivationOrder;
+    const retired = this.getPanes().flatMap((pane) =>
+      pane.getItems().map((item) => ({ pane, item })),
+    );
+    try {
+      for (const { pane, item } of retired) this.unregisterItem(item, pane);
+      this.paneActivationOrder = new Set();
+      this.setRoot(deserializerManager.deserialize(state.root));
+    } catch (error) {
+      if (this.root !== previousRoot) throw error;
+      this.activePane = previousActivePane;
+      this.paneActivationOrder = previousActivationOrder;
+      completeCleanup(
+        retired.map(({ pane, item }) => () => {
+          if (pane.hasAttachedItem(item) && !this.itemRegistry.hasItem(item, pane))
+            this.registerItem(item, pane);
+        }),
+        "Unable to restore the previous pane item registrations",
+        [error],
+      );
+    }
     const activePane =
       find(this.getRoot().getPanes(), (pane) => pane.id === state.activePaneId) ||
       this.getPanes()[0];
@@ -220,9 +246,30 @@ module.exports = class PaneContainer {
   setRoot(root) {
     this.assertMutable();
     this.dismissPanePresentation();
+    const previousRoot = this.root;
+    const previousParent = root.getParent();
     this.root = root;
-    this.root.setParent(this);
-    this.root.setContainer(this);
+    root.setParent(this);
+    try {
+      root.setContainer(this);
+    } catch (error) {
+      if (this.root !== root) throw error;
+      this.root = previousRoot;
+      previousRoot?.setParent(this);
+      if (root !== previousRoot) root.setParent(previousParent);
+      const previousPanes = new Set(previousRoot?.getPanes());
+      completeCleanup(
+        root
+          .getPanes()
+          .flatMap((pane) =>
+            previousPanes.has(pane)
+              ? []
+              : pane.getItems().map((item) => () => this.unregisterItem(item, pane)),
+          ),
+        "Unable to restore the previous pane root",
+        [error],
+      );
+    }
     this.emitter.emit("did-change-root", this.root);
     if (this.getActivePane() == null && this.root instanceof Pane) {
       this.didActivatePane(this.root);
@@ -483,11 +530,12 @@ module.exports = class PaneContainer {
   }
 
   paneForItem(item) {
-    return find(this.getPanes(), (pane) => pane.hasItem(item));
+    const pane = this.itemRegistry.paneForItem(item);
+    return pane?.getContainer() === this ? pane : undefined;
   }
 
-  saveAll() {
-    return Promise.all(this.getPanes().map((pane) => pane.saveItems()));
+  saveAll(saves = new PaneItemSaveBatch(this.getActivePane())) {
+    return Promise.all(this.getPanes().map((pane) => pane.saveItems(saves)));
   }
 
   async confirmClose(options) {
@@ -553,18 +601,11 @@ module.exports = class PaneContainer {
     return this.location !== "center" || this.config.get("core.destroyEmptyPanes");
   }
 
-  didAddPane(event) {
-    if (event.transferred) {
-      this.emitter.emit("did-add-pane", event);
-      return;
-    }
-    const items = event.pane.getItems();
-    for (const item of items) this.registerItem(item);
+  didAddPane(event, items = []) {
     this.emitter.emit("did-add-pane", event);
     for (let i = 0, length = items.length; i < length; i++) {
       const item = items[i];
-      if (event.pane.hasItem(item) && this.itemRegistry.hasItem(item))
-        this.didAddPaneItem(item, event.pane, i);
+      this.didAddPaneItem(item, event.pane, i);
     }
   }
 
@@ -604,39 +645,61 @@ module.exports = class PaneContainer {
     return this.activePane;
   }
 
-  // The registry is this container's ledger of which items it holds, and the
-  // only thing stopping one item from living in two panes at once. A move
-  // emits neither the add nor the destroy event, but it still changes where
-  // the item lives, so the ledger is kept up to date either way: a moved-out
-  // item left registered makes its own container refuse it ever after.
-  registerItem(item) {
-    this.globalItemRegistry?.addItem(item);
+  registerPaneItems(items, pane) {
+    const registrations = [];
     try {
-      this.itemRegistry.addItem(item);
+      for (const item of items) {
+        if (!pane.hasItem(item)) continue;
+        registrations.push(this.registerItem(item, pane));
+        if (pane.hasItem(item) && !this.itemRegistry.hasItem(item, pane))
+          throw new Error("The pane item lost its registration while being added.");
+      }
     } catch (error) {
-      this.globalItemRegistry?.removeItem(item);
-      throw error;
+      completeCleanup(
+        registrations.reverse().map((registration) => () => registration.dispose()),
+        "Unable to register pane items",
+        [error],
+      );
     }
+    return registrations;
+  }
+
+  registerItem(item, pane) {
+    return this.itemRegistry.addItem(item, pane);
   }
 
   assertItemAvailable(item, pane) {
     this.itemRegistry.assertItemAvailable(item);
-    this.globalItemRegistry?.assertItemAvailable(item);
-    if (this.itemRegistry.hasItem(item) || this.globalItemRegistry?.hasItem(item)) {
-      throw new Error("The workspace can only contain one instance of a pane item.");
-    }
-    if (this.workspace?.getPanes().some((owner) => owner !== pane && owner.hasItem(item))) {
+    this.assertNoOtherOwners([item], pane);
+  }
+
+  assertItemsAvailable(items, pane) {
+    this.itemRegistry.assertItemsAvailable(items);
+    this.assertNoOtherOwners(items, pane);
+  }
+
+  assertNoOtherOwners(items, pane) {
+    if (
+      !this.globalItemRegistry &&
+      this.workspace
+        ?.getPanes()
+        .some((owner) => owner !== pane && items.some((item) => owner.hasItem(item)))
+    ) {
       throw new Error("The workspace can only contain one instance of a pane item.");
     }
   }
 
-  unregisterItem(item) {
-    this.itemRegistry.removeItem(item);
-    this.globalItemRegistry?.removeItem(item);
+  unregisterItem(item, pane) {
+    return this.itemRegistry.removeItem(item, pane);
   }
 
   didAddPaneItem(item, pane, index, options = {}) {
-    if (!this.itemRegistry.hasItem(item) || !pane.hasItem(item)) return;
+    if (
+      pane.getContainer() !== this ||
+      !this.itemRegistry.hasItem(item, pane) ||
+      !pane.hasItem(item)
+    )
+      return;
     this.emitter.emit("did-add-pane-item", {
       item,
       pane,
@@ -650,8 +713,13 @@ module.exports = class PaneContainer {
   }
 
   didDestroyPaneItem(event) {
-    this.unregisterItem(event.item);
-    this.emitter.emit("did-destroy-pane-item", event);
+    completeCleanup(
+      [
+        () => this.unregisterItem(event.item, event.pane),
+        () => this.emitter.emit("did-destroy-pane-item", event),
+      ],
+      "Unable to remove the pane item cleanly",
+    );
   }
 
   didChangeActiveItemOnPane(pane, activeItem) {

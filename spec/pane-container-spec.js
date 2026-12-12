@@ -1,6 +1,8 @@
 const { copyableElement } = require("./helpers/pane-item-fixtures");
 const PaneContainer = require("../src/pane-container");
-const { Emitter } = require("@lumine-code/event-kit");
+const Pane = require("../src/pane");
+const ItemRegistry = require("../src/item-registry");
+const { Disposable, Emitter } = require("@lumine-code/event-kit");
 
 describe("PaneContainer", () => {
   let confirm, params;
@@ -30,10 +32,12 @@ describe("PaneContainer", () => {
 
         const sourceReads = spyOn(source, "getItems").and.callThrough();
         const destinationReads = spyOn(destination, "getItems").and.callThrough();
+        const enumerate = spyOn(container, "getPanes").and.callThrough();
         expect(container.paneForItem(item)).toBe(destination);
         expect(container.paneForItem(absent)).toBeUndefined();
         expect(sourceReads).not.toHaveBeenCalled();
         expect(destinationReads).not.toHaveBeenCalled();
+        expect(enumerate).not.toHaveBeenCalled();
 
         destination.moveItemToPane(item, source, undefined, { preserveSourcePane: true });
         expect(container.paneForItem(item)).toBe(source);
@@ -42,6 +46,128 @@ describe("PaneContainer", () => {
       } finally {
         container.destroy();
       }
+    });
+
+    it("keeps ownership with the same pane across transfer and rollback", () => {
+      const release = jasmine.createSpy("release");
+      const register = jasmine.createSpy("register").and.callFake(() => new Disposable(release));
+      const registry = new ItemRegistry({ onAdd: register });
+      const source = new PaneContainer({ ...params, globalItemRegistry: registry });
+      const target = new PaneContainer({ ...params, globalItemRegistry: registry });
+      const moving = source.getRoot();
+      const placeholder = target.getRoot();
+      const item = {};
+      try {
+        moving.addItem(item);
+        moving.setContainer(target, { transferred: true });
+        expect(registry.paneForItem(item)).toBeUndefined();
+        expect(source.paneForItem(item)).toBeUndefined();
+        expect(target.paneForItem(item)).toBeUndefined();
+
+        source.setRoot(new Pane(params));
+        source.didActivatePane(source.getRoot());
+        target.setRoot(moving);
+        target.didActivatePane(moving);
+        expect(target.paneForItem(item)).toBe(moving);
+
+        moving.setContainer(source, { transferred: true });
+        target.setRoot(placeholder);
+        target.didActivatePane(placeholder);
+        source.setRoot(moving);
+        source.didActivatePane(moving);
+        expect(source.paneForItem(item)).toBe(moving);
+        expect(target.paneForItem(item)).toBeUndefined();
+        expect(register).toHaveBeenCalledOnceWith(item);
+        expect(release).not.toHaveBeenCalled();
+        moving.removeItem(item);
+        expect(release).toHaveBeenCalledTimes(1);
+      } finally {
+        source.destroy();
+        target.destroy();
+      }
+    });
+
+    it("keeps neighboring items registered when a removal observer reenters", () => {
+      const container = new PaneContainer(params);
+      const pane = container.getRoot();
+      const first = {};
+      const removed = {};
+      const last = {};
+      try {
+        pane.addItems([first, removed, last]);
+        const seen = [];
+        pane.onWillRemoveItem(({ item }) => {
+          if (item !== removed || seen.length) return;
+          seen.push(container.paneForItem(removed));
+          pane.removeItem(removed);
+          pane.moveItem(last, 0);
+        });
+        pane.onDidRemoveItem(({ item }) => {
+          if (item === removed) seen.push(container.paneForItem(removed));
+        });
+
+        pane.removeItem(removed);
+
+        expect(seen).toEqual([pane, undefined]);
+        expect(pane.getItems()).toEqual([last, first]);
+        expect(container.paneForItem(first)).toBe(pane);
+        expect(container.paneForItem(last)).toBe(pane);
+      } finally {
+        container.destroy();
+      }
+    });
+
+    it("restores the attached pane and its registrations when a new layout cannot be registered", () => {
+      const failedItem = {};
+      const failure = new Error("unable to register item");
+      const registry = new ItemRegistry({
+        onAdd(item) {
+          if (item === failedItem) throw failure;
+        },
+      });
+      const container = new PaneContainer({ ...params, globalItemRegistry: registry });
+      const original = container.getRoot();
+      const existing = {};
+      const staged = {};
+      try {
+        original.addItem(existing);
+        expect(() => original.splitRight({ items: [staged, failedItem] })).toThrow(failure);
+        expect(container.getRoot()).toBe(original);
+        expect(registry.hasItem(staged)).toBeFalse();
+        expect(registry.hasItem(failedItem)).toBeFalse();
+        expect(container.paneForItem(existing)).toBe(original);
+
+        const restored = new Pane({ ...params, items: [staged, failedItem] });
+        expect(() =>
+          container.deserialize(
+            { version: 1, activePaneId: restored.id, root: {} },
+            { deserialize: () => restored },
+          ),
+        ).toThrow(failure);
+        expect(container.getRoot()).toBe(original);
+        expect(container.getActivePane()).toBe(original);
+        expect(container.paneForItem(existing)).toBe(original);
+        expect(registry.hasItem(staged)).toBeFalse();
+      } finally {
+        container.destroy();
+      }
+    });
+
+    it("releases every owner when one registration throws during container teardown", () => {
+      const first = {};
+      const second = {};
+      const failure = new Error("unable to dispose the first item");
+      const release = jasmine.createSpy("release").and.callFake((item) => {
+        if (item === first) throw failure;
+      });
+      const registry = new ItemRegistry({ onAdd: (item) => new Disposable(() => release(item)) });
+      const container = new PaneContainer({ ...params, globalItemRegistry: registry });
+      container.getRoot().addItems([first, second]);
+
+      expect(() => container.destroy()).toThrow(failure);
+      expect(release.calls.allArgs()).toEqual([[first], [second]]);
+      expect(registry.hasItem(first)).toBeFalse();
+      expect(registry.hasItem(second)).toBeFalse();
     });
   });
 

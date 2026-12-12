@@ -1,9 +1,13 @@
+const { Disposable } = require("@lumine-code/event-kit");
+const completeCleanup = require("./complete-cleanup");
+
 module.exports = class ItemRegistry {
-  constructor() {
-    this.items = new WeakSet();
-    this.singletonItems = new Map();
-    this.singletonKeys = new WeakMap();
-    this.singletonSubscriptions = new WeakMap();
+  #registrations = new WeakMap();
+  #singletonItems = new Map();
+  #onAdd;
+
+  constructor({ onAdd } = {}) {
+    this.#onAdd = onAdd;
   }
 
   getSingletonKey(item) {
@@ -16,14 +20,25 @@ module.exports = class ItemRegistry {
   }
 
   getItemForSingletonKey(key) {
-    return key == null ? undefined : this.singletonItems.get(key);
+    return key == null ? undefined : this.#singletonItems.get(key);
   }
 
   assertItemAvailable(item) {
+    this.#assertIdentityAvailable(item);
+    const key = this.getSingletonKey(item);
+    this.#assertIdentityAvailable(item);
+    this.#assertSingletonAvailable(item, key);
+    return key;
+  }
+
+  #assertIdentityAvailable(item) {
     if (this.hasItem(item)) {
       throw new Error(`The workspace can only contain one instance of item ${item}`);
     }
-    const existing = this.getItemForSingletonKey(this.getSingletonKey(item));
+  }
+
+  #assertSingletonAvailable(item, key) {
+    const existing = this.getItemForSingletonKey(key);
     if (existing && existing !== item) {
       throw new Error("The workspace already contains a view for this singleton key.");
     }
@@ -33,8 +48,7 @@ module.exports = class ItemRegistry {
     const seenItems = new Set();
     const seenKeys = new Set();
     for (const item of items) {
-      this.assertItemAvailable(item);
-      const key = this.getSingletonKey(item);
+      const key = this.assertItemAvailable(item);
       if (seenItems.has(item) || (key != null && seenKeys.has(key))) {
         throw new Error("A pane cannot contain duplicate item identities or singleton keys.");
       }
@@ -43,51 +57,83 @@ module.exports = class ItemRegistry {
     }
   }
 
-  refreshSingletonKey(item) {
-    if (!this.hasItem(item)) return;
+  #refreshSingletonKey(item, registration) {
+    if (this.#registrations.get(item) !== registration) return;
     const key = this.getSingletonKey(item);
-    const existing = this.getItemForSingletonKey(key);
-    if (existing && existing !== item) {
-      throw new Error("The workspace already contains a view for this singleton key.");
-    }
-    const previous = this.singletonKeys.get(item);
+    if (this.#registrations.get(item) !== registration) return;
+    this.#assertSingletonAvailable(item, key);
+    const previous = registration.key;
     if (previous === key) return;
-    if (previous != null && this.singletonItems.get(previous) === item) {
-      this.singletonItems.delete(previous);
-    }
-    this.singletonKeys.set(item, key);
-    if (key != null) this.singletonItems.set(key, item);
+    if (previous != null) this.#singletonItems.delete(previous);
+    registration.key = key;
+    if (key != null) this.#singletonItems.set(key, item);
   }
 
-  addItem(item) {
-    this.assertItemAvailable(item);
-    this.items.add(item);
+  addItem(item, pane) {
+    this.#assertIdentityAvailable(item);
+    const registration = { pane, key: null, subscription: null, membership: null };
+    this.#registrations.set(item, registration);
+    const lease = new Disposable(() => this.#removeRegistration(item, registration));
     try {
-      this.refreshSingletonKey(item);
+      this.#refreshSingletonKey(item, registration);
       const subscribe = item.onDidChangeSingletonKey || item.onDidChangeURI;
-      if (typeof item.getSingletonKey === "function" && typeof subscribe === "function") {
-        this.singletonSubscriptions.set(
+      if (
+        this.#registrations.get(item) === registration &&
+        typeof item.getSingletonKey === "function" &&
+        typeof subscribe === "function"
+      ) {
+        this.#retainResource(
           item,
-          subscribe.call(item, () => this.refreshSingletonKey(item)),
+          registration,
+          "subscription",
+          subscribe.call(item, () => this.#refreshSingletonKey(item, registration)),
         );
       }
+      if (this.#registrations.get(item) === registration && this.#onAdd)
+        this.#retainResource(item, registration, "membership", this.#onAdd(item));
     } catch (error) {
-      this.removeItem(item);
-      throw error;
+      completeCleanup([() => lease.dispose()], "Unable to register pane item", [error]);
     }
-    return this.items.add(item);
+    return lease;
   }
 
-  removeItem(item) {
-    this.singletonSubscriptions.get(item)?.dispose();
-    this.singletonSubscriptions.delete(item);
-    const key = this.singletonKeys.get(item);
-    if (key != null && this.singletonItems.get(key) === item) this.singletonItems.delete(key);
-    this.singletonKeys.delete(item);
-    return this.items.delete(item);
+  #retainResource(item, registration, kind, resource) {
+    if (resource == null) return;
+    if (!Disposable.isDisposable(resource)) throw new TypeError("Expected a pane item disposable.");
+    if (this.#registrations.get(item) === registration) registration[kind] = resource;
+    else resource.dispose();
   }
 
-  hasItem(item) {
-    return this.items.has(item);
+  #removeRegistration(item, registration) {
+    if (this.#registrations.get(item) !== registration) return false;
+    this.#registrations.delete(item);
+    if (registration.key != null) this.#singletonItems.delete(registration.key);
+    const { membership, subscription } = registration;
+    // A package can synchronously reopen its item while unsubscribing.
+    // Release the old index entry before handing control to that package.
+    if (membership && subscription) {
+      completeCleanup(
+        [() => membership.dispose(), () => subscription.dispose()],
+        "Failed to release pane item registrations",
+      );
+    } else (membership ?? subscription)?.dispose();
+    return true;
+  }
+
+  removeItem(item, pane) {
+    const registration = this.#registrations.get(item);
+    if (!registration || (pane !== undefined && registration.pane !== pane)) return false;
+    return this.#removeRegistration(item, registration);
+  }
+
+  hasItem(item, pane) {
+    const registration = this.#registrations.get(item);
+    return Boolean(registration && (pane === undefined || registration.pane === pane));
+  }
+
+  paneForItem(item) {
+    const pane = this.#registrations.get(item)?.pane;
+    if (pane?.hasAttachedItem?.(item) === false) return undefined;
+    return pane;
   }
 };

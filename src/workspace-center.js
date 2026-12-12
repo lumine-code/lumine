@@ -3,6 +3,7 @@
 const TextEditor = require("./text-editor");
 const PaneContainer = require("./pane-container");
 const { confirmItemsClose } = require("./pane-item-close-batch");
+const PaneItemSaveBatch = require("./pane-item-save-batch");
 const { Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
 
 /**
@@ -492,8 +493,8 @@ module.exports = class WorkspaceCenter {
   }
 
   // Save all pane items.
-  saveAll() {
-    return Promise.all(this.getPaneContainers().map((container) => container.saveAll()));
+  saveAll(saves = new PaneItemSaveBatch(this.getActivePane())) {
+    return Promise.all(this.getPaneContainers().map((container) => container.saveAll(saves)));
   }
 
   confirmClose(options) {

@@ -102,7 +102,7 @@ describe("workspace pane item operations", () => {
     delete item.destroy;
     sourcePane.destroy();
     expect(sourcePane.getItems()).toEqual([]);
-    expect(sourcePane.getContainer().itemRegistry.hasItem(item)).toBe(false);
+    expect(sourcePane.getContainer().paneForItem(item)).toBeUndefined();
     expect(sourcePane.getContainer().globalItemRegistry.hasItem(item)).toBe(false);
     expect(() => targetPane.addItem(item)).not.toThrow();
     expect(workspace.paneForItem(item)).toBe(targetPane);
@@ -190,7 +190,7 @@ describe("workspace pane item operations", () => {
     const subscription = targetPane.onDidAddItem(({ item: added }) => added.destroy());
     await expectAsync(workspace.copyPaneItem(item, { targetPane })).toBeRejected();
     expect(targetPane.getItems()).not.toContain(copy);
-    expect(targetPane.getContainer().itemRegistry.hasItem(copy)).toBe(false);
+    expect(targetPane.getContainer().paneForItem(copy)).toBeUndefined();
     expect(targetPane.getContainer().globalItemRegistry.hasItem(copy)).toBe(false);
     expect(sourcePane.getPendingItem()).toBe(item);
     subscription.dispose();
@@ -204,7 +204,7 @@ describe("workspace pane item operations", () => {
     });
     await expectAsync(workspace.copyPaneItem(item, { targetPane })).toBeRejected();
     expect(targetPane.getItems()).not.toContain(copy);
-    expect(targetPane.getContainer().itemRegistry.hasItem(copy)).toBe(false);
+    expect(targetPane.getContainer().paneForItem(copy)).toBeUndefined();
     expect(targetPane.getContainer().globalItemRegistry.hasItem(copy)).toBe(false);
     subscription.dispose();
   });

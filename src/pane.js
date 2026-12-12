@@ -1,7 +1,9 @@
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const PaneAxis = require("./pane-axis");
+const PaneItemSaveBatch = require("./pane-item-save-batch");
 const TextEditor = require("./text-editor");
 const { createPaneElement } = require("./pane-element");
+const completeCleanup = require("./complete-cleanup");
 const { isItemAllowedInLocation } = require("./pane-item-locations");
 const {
   SaveCancelledError,
@@ -31,6 +33,9 @@ let nextInstanceId = 1;
  * pending items is shown in italics.
  */
 module.exports = class Pane {
+  #itemIdentities = new Set();
+  #removingItems = new WeakSet();
+
   inspect() {
     return `Pane ${this.id}`;
   }
@@ -171,14 +176,12 @@ module.exports = class Pane {
         }
         for (const item of this.items) assertItemLocation(item, container.getLocation());
         for (const item of this.items) {
-          if (!previous.itemRegistry.hasItem(item) || container.itemRegistry.hasItem(item)) {
+          if (!previous.itemRegistry.hasItem(item, this)) {
             throw new Error("A pane transfer requires exclusive item ownership.");
           }
         }
-        for (const item of this.items) {
-          previous.itemRegistry.removeItem(item);
-          container.itemRegistry.addItem(item);
-        }
+        if (previous.itemRegistry !== container.itemRegistry)
+          this.#transferItemRegistrations(previous, container);
         previous.paneActivationOrder.delete(this);
         this.container = container;
         container.didAddPane({ pane: this, transferred: true });
@@ -188,19 +191,45 @@ module.exports = class Pane {
         });
         return;
       }
-      container.itemRegistry.assertItemsAvailable(this.items);
-      container.globalItemRegistry?.assertItemsAvailable(this.items);
-      for (const item of this.items) {
-        assertItemLocation(item, container.getLocation());
-        container.assertItemAvailable(item, this);
-      }
+      const items = this.getItems();
+      container.assertItemsAvailable(items, this);
+      for (const item of items) assertItemLocation(item, container.getLocation());
       const previous = this.container;
       this.container = container;
-      container.didAddPane({ pane: this });
+      try {
+        container.registerPaneItems(items, this);
+      } catch (error) {
+        if (this.container === container) this.container = previous;
+        throw error;
+      }
+      container.didAddPane({ pane: this }, items);
       this.emitter.emit("did-change-container", {
         oldContainer: previous,
         newContainer: container,
       });
+    }
+  }
+
+  #transferItemRegistrations(previous, container) {
+    const items = this.getItems();
+    container.itemRegistry.assertItemsAvailable(items);
+    const registrations = container.registerPaneItems(items, this);
+    try {
+      for (const item of items) previous.unregisterItem(item, this);
+      if (items.some((item) => !this.hasItem(item) || !container.itemRegistry.hasItem(item, this)))
+        throw new Error("Pane items changed during transfer registration.");
+    } catch (error) {
+      completeCleanup(
+        [
+          ...registrations.reverse().map((registration) => () => registration.dispose()),
+          ...items.map((item) => () => {
+            if (this.hasItem(item) && !previous.itemRegistry.hasItem(item, this))
+              previous.registerItem(item, this);
+          }),
+        ],
+        "Unable to transfer pane item ownership",
+        [error],
+      );
     }
   }
 
@@ -526,8 +555,8 @@ module.exports = class Pane {
   unsubscribeFromItem(item) {
     const subscription = this.subscriptionsPerItem.get(item);
     if (subscription) {
-      subscription.dispose();
       this.subscriptionsPerItem.delete(item);
+      subscription.dispose();
     }
   }
 
@@ -549,7 +578,12 @@ module.exports = class Pane {
 
   /** @private */
   hasItem(item) {
-    return this.items.includes(item);
+    return this.#itemIdentities.has(item);
+  }
+
+  /** @private A registered pane can be outside either layout during a transfer. */
+  hasAttachedItem(item) {
+    return this.isAlive() && this.hasItem(item) && this.container?.hasPane(this) === true;
   }
 
   /**
@@ -834,7 +868,7 @@ module.exports = class Pane {
       );
     }
 
-    if (this.items.includes(item)) return;
+    if (this.hasItem(item) || this.subscriptionsPerItem.has(item)) return;
     if (this.container) {
       assertItemLocation(item, this.container.getLocation());
       this.container.assertItemAvailable(item, this);
@@ -851,26 +885,56 @@ module.exports = class Pane {
     }
 
     const itemSubscriptions = new CompositeDisposable();
+    const previousActiveItem = this.activeItem;
     this.subscriptionsPerItem.set(item, itemSubscriptions);
-    if (typeof item.onDidDestroy === "function") {
-      itemSubscriptions.add(item.onDidDestroy(() => this.removeItem(item, false)));
-    }
-    if (typeof item.onDidTerminatePendingState === "function") {
-      itemSubscriptions.add(
-        item.onDidTerminatePendingState(() => {
-          if (this.getPendingItem() === item) this.clearPendingItem();
-        }),
+    let registration;
+    try {
+      if (typeof item.onDidDestroy === "function") {
+        itemSubscriptions.add(item.onDidDestroy(() => this.removeItem(item, false)));
+      }
+      if (typeof item.onDidTerminatePendingState === "function") {
+        itemSubscriptions.add(
+          item.onDidTerminatePendingState(() => {
+            if (this.getPendingItem() === item) this.clearPendingItem();
+          }),
+        );
+      }
+      this.items.splice(index, 0, item);
+      this.#itemIdentities.add(item);
+      registration = this.container?.registerItem(item, this);
+      if (
+        this.subscriptionsPerItem.get(item) !== itemSubscriptions ||
+        (this.container && !this.container.itemRegistry.hasItem(item, this)) ||
+        this.isDestroyed() ||
+        item.isDestroyed?.() ||
+        item.destroyed === true
+      ) {
+        throw new PaneItemOperationError(
+          "ITEM_UNAVAILABLE",
+          "The pane item was removed while being added.",
+        );
+      }
+    } catch (error) {
+      completeCleanup(
+        [
+          () => {
+            if (this.subscriptionsPerItem.get(item) !== itemSubscriptions) return;
+            if (this.#itemIdentities.delete(item)) this.items.splice(this.items.indexOf(item), 1);
+            this.unsubscribeFromItem(item);
+          },
+          () => registration?.dispose(),
+          () => {
+            if (this.activeItem === item && !this.hasItem(item))
+              this.setActiveItem(
+                this.hasItem(previousActiveItem) ? previousActiveItem : this.items[0],
+              );
+          },
+        ],
+        "Unable to add the pane item cleanly",
+        [error],
       );
     }
 
-    try {
-      this.container?.registerItem(item);
-    } catch (error) {
-      this.unsubscribeFromItem(item);
-      throw error;
-    }
-
-    this.items.splice(index, 0, item);
     const lastPendingItem = this.getPendingItem();
     const replacingPendingItem =
       lastPendingItem != null &&
@@ -999,59 +1063,65 @@ module.exports = class Pane {
 
   removeItem(item, moved, { preservePane = false, retainView = false } = {}) {
     this.container?.assertMutable?.();
-    return this.transactActiveState(() => {
-      const index = this.items.indexOf(item);
-      if (index === -1) return;
-      this.emitter.emit("will-remove-item", {
-        item,
-        index,
-        destroyed: !moved,
-        moved,
+    if (!this.hasItem(item) || this.#removingItems.has(item)) return;
+    this.#removingItems.add(item);
+    try {
+      return this.transactActiveState(() => {
+        let index = this.items.indexOf(item);
+        this.emitter.emit("will-remove-item", { item, index, destroyed: !moved, moved });
+        let container;
+        completeCleanup(
+          [
+            () => {
+              if (this.getPendingItem() !== item) return;
+              this.pendingItem = null;
+              const subscription = this.pendingItemSubscription;
+              this.pendingItemSubscription = null;
+              subscription?.dispose();
+            },
+            () => {
+              this.removeItemFromStack(item);
+              this.unsubscribeFromItem(item);
+            },
+            () => {
+              if (item !== this.activeItem) return;
+              if (this.items.length === 1) this.setActiveItem(undefined);
+              else if (this.items[0] === item) this.activateNextItem();
+              else this.activatePreviousItem();
+            },
+            () => {
+              container = this.container;
+              // Callbacks above can remove or reorder a neighboring item.
+              index = this.items.indexOf(item);
+              this.items.splice(index, 1);
+              this.#itemIdentities.delete(item);
+              const removal = { item, index, destroyed: !moved, moved };
+              if (retainView) Object.defineProperty(removal, "retainView", { value: true });
+              this.emitter.emit("did-remove-item", removal);
+            },
+            () => {
+              if (moved) container?.unregisterItem(item, this);
+              else container?.didDestroyPaneItem({ item, index, pane: this });
+            },
+            () => {
+              const shouldDestroyEmptyPanes = this.container
+                ? this.container.shouldDestroyEmptyPanes()
+                : this.config.get("core.destroyEmptyPanes");
+              if (
+                this.items.length === 0 &&
+                shouldDestroyEmptyPanes &&
+                !preservePane &&
+                this.emptyPaneHoldCount === 0
+              )
+                this.destroy();
+            },
+          ],
+          "Unable to finish removing the pane item",
+        );
       });
-      if (this.getPendingItem() === item) {
-        this.pendingItem = null;
-        this.pendingItemSubscription?.dispose();
-        this.pendingItemSubscription = null;
-      }
-      this.removeItemFromStack(item);
-      this.unsubscribeFromItem(item);
-
-      if (item === this.activeItem) {
-        if (this.items.length === 1) {
-          this.setActiveItem(undefined);
-        } else if (index === 0) {
-          this.activateNextItem();
-        } else {
-          this.activatePreviousItem();
-        }
-      }
-      this.items.splice(index, 1);
-      const removal = { item, index, destroyed: !moved, moved };
-      if (retainView) Object.defineProperty(removal, "retainView", { value: true });
-      try {
-        this.emitter.emit("did-remove-item", removal);
-      } finally {
-        if (this.container) {
-          // As in `addItem`: a move destroys nothing, but the item has left this
-          // container and the registry has to say so.
-          if (moved) {
-            this.container.unregisterItem(item);
-          } else {
-            this.container.didDestroyPaneItem({ item, index, pane: this });
-          }
-        }
-        const shouldDestroyEmptyPanes = this.container
-          ? this.container.shouldDestroyEmptyPanes()
-          : this.config.get("core.destroyEmptyPanes");
-        if (
-          this.items.length === 0 &&
-          shouldDestroyEmptyPanes &&
-          !preservePane &&
-          this.emptyPaneHoldCount === 0
-        )
-          this.destroy();
-      }
-    });
+    } finally {
+      this.#removingItems.delete(item);
+    }
   }
 
   // Remove the given item from the itemStack.
@@ -1075,6 +1145,7 @@ module.exports = class Pane {
   moveItem(item, newIndex) {
     this.container?.assertMutable?.();
     const oldIndex = this.items.indexOf(item);
+    if (oldIndex === -1) return;
     this.items.splice(oldIndex, 1);
     this.items.splice(newIndex, 0, item);
     this.emitter.emit("did-move-item", { item, oldIndex, newIndex });
@@ -1371,6 +1442,7 @@ module.exports = class Pane {
       const title = (typeof item.getTitle === "function" && item.getTitle()) || uri;
 
       const saveDialog = (saveButtonText, saveFn, message) => {
+        const isCurrent = captureEditorTarget(item);
         window
           .confirm({
             message,
@@ -1378,6 +1450,7 @@ module.exports = class Pane {
             buttons: [saveButtonText, "Cancel", "&Don't Save"],
           })
           .then((response) => {
+            if (!isCurrent()) return resolve(false);
             switch (response) {
               case 0:
                 return saveFn(item, (error) => {
@@ -1491,7 +1564,11 @@ module.exports = class Pane {
             item.getFileState?.() === "conflicted" &&
             lumine.config.get("core.promptOnSaveConflictedFile")
           ) {
-            return this.promptOnSaveConflictedFile(item).then(save);
+            const isCurrent = captureEditorTarget(item);
+            return this.promptOnSaveConflictedFile(item).then(() => {
+              if (!isCurrent()) throw new SaveCancelledError("Save target changed");
+              return save();
+            });
           }
           return save();
         });
@@ -1549,6 +1626,7 @@ module.exports = class Pane {
       typeof item.getSaveDialogOptions === "function" ? item.getSaveDialogOptions() : {};
 
     const itemPath = item.getPath();
+    const isCurrent = captureEditorTarget(item);
     const usesPreflight = usesSavePreflight(item);
     const itemRevision = usesPreflight ? item.getPaneItemRevision?.() : undefined;
     if (itemPath && !saveOptions.defaultPath) saveOptions.defaultPath = itemPath;
@@ -1557,6 +1635,7 @@ module.exports = class Pane {
     const { filePath: newItemPath } = await window.showSaveDialog(saveOptions);
     if (
       !newItemPath ||
+      !isCurrent() ||
       (usesPreflight &&
         (item.getPath() !== itemPath || item.getPaneItemRevision?.() !== itemRevision))
     ) {
@@ -1588,15 +1667,17 @@ module.exports = class Pane {
    * @returns {Promise<Array<*>>} that resolves when all items have been saved.
    * @category Saving Items
    */
-  async saveItems() {
+  async saveItems(saves = new PaneItemSaveBatch(this)) {
     return Promise.all(
       this.getItemsToSave().map((item) => {
+        // Saving an earlier item can synchronously close or move this view.
+        if (!this.hasItem(item) || item.isDestroyed?.()) return;
         if (getItemURI(item) != null && typeof item.savePendingChanges === "function") {
           return this.completeSave(item, undefined, () =>
             item.savePendingChanges(() => this.promptOnSaveConflictedFile(item)),
           );
         }
-        return this.saveItem(item);
+        return saves.save(this, item);
       }),
     );
   }
@@ -1718,11 +1799,20 @@ module.exports = class Pane {
       }
       this.emitter.emit("did-destroy");
       this.emitter.dispose();
-      for (let item of this.items.slice()) {
-        if (typeof item.destroy === "function") item.destroy();
-        if (this.items.includes(item)) this.removeItem(item, false, { preservePane: true });
-      }
-      if (this.container) this.container.didDestroyPane({ pane: this });
+      completeCleanup(
+        [
+          ...this.items.flatMap((item) => [
+            () => {
+              if (typeof item.destroy === "function") item.destroy();
+            },
+            () => {
+              if (this.hasItem(item)) this.removeItem(item, false, { preservePane: true });
+            },
+          ]),
+          () => this.container?.didDestroyPane({ pane: this }),
+        ],
+        "Unable to finish destroying the pane items",
+      );
     });
   }
 
@@ -1809,27 +1899,22 @@ module.exports = class Pane {
   split(orientation, side, params) {
     this.container?.assertMutable?.();
     const incomingItems = (params?.items || []).filter(Boolean);
-    this.container.itemRegistry.assertItemsAvailable(incomingItems);
-    this.container.globalItemRegistry?.assertItemsAvailable(incomingItems);
-    for (const item of params?.items || []) {
-      if (!item) continue;
-      assertItemLocation(item, this.container.getLocation());
-      this.container.assertItemAvailable(item, null);
-    }
+    this.container.assertItemsAvailable(incomingItems, null);
+    for (const item of incomingItems) assertItemLocation(item, this.container.getLocation());
     return this.transactActiveState(() => {
+      let axis;
       if (this.parent.orientation !== orientation) {
-        this.parent.replaceChild(
-          this,
-          new PaneAxis(
-            {
-              container: this.container,
-              orientation,
-              children: [this],
-              flexScale: this.flexScale,
-            },
-            this.viewRegistry,
-          ),
+        const previousParent = this.parent;
+        axis = new PaneAxis(
+          {
+            container: this.container,
+            orientation,
+            children: [this],
+            flexScale: this.flexScale,
+          },
+          this.viewRegistry,
         );
+        previousParent.replaceChild(this, axis);
         this.setFlexScale(1);
       }
 
@@ -1846,13 +1931,23 @@ module.exports = class Pane {
         ),
       );
 
-      switch (side) {
-        case "before":
-          this.parent.insertChildBefore(this, newPane);
-          break;
-        case "after":
-          this.parent.insertChildAfter(this, newPane);
-          break;
+      try {
+        if (side === "before") this.parent.insertChildBefore(this, newPane);
+        else this.parent.insertChildAfter(this, newPane);
+      } catch (error) {
+        if (
+          axis &&
+          !newPane.getContainer() &&
+          this.parent === axis &&
+          axis.getChildren().length === 1
+        ) {
+          completeCleanup(
+            [() => axis.reparentLastChild()],
+            "Unable to restore the previous pane layout",
+            [error],
+          );
+        }
+        throw error;
       }
 
       if (!params || params.activate !== false) {
@@ -2042,6 +2137,15 @@ module.exports.isSaveCancellationError = isSaveCancellationError;
 function getItemURI(item) {
   if (typeof item.getURI === "function") return item.getURI();
   if (typeof item.getUri === "function") return item.getUri();
+}
+
+// A dialog grants permission for the editor path shown when it opened.
+// Comparing names alone misses a move away and back while it was open.
+function captureEditorTarget(item) {
+  if (!(item instanceof TextEditor)) return () => true;
+  const buffer = item.getBuffer();
+  const revision = buffer.getPathRevision();
+  return () => !item.isDestroyed() && buffer.getPathRevision() === revision;
 }
 
 function hasUnsavedChanges(item) {

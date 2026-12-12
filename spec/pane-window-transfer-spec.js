@@ -144,8 +144,9 @@ describe("Pane window transfer", () => {
       3, 1, 2,
     ]);
     expect(returned.getContainer()).toBe(target);
-    expect(target.itemRegistry.hasItem(returnedItem)).toBeTrue();
-    expect(source.itemRegistry.hasItem(returnedItem)).toBeFalse();
+    expect(target.paneForItem(returnedItem)).toBe(returned);
+    expect(source.paneForItem(returnedItem)).toBeUndefined();
+    expect(workspace.paneForItem(returnedItem)).toBe(returned);
   });
 
   it("retains pane resizing performed while a return is being prepared", async () => {
@@ -187,8 +188,9 @@ describe("Pane window transfer", () => {
     );
     expect(pane.getContainer()).toBe(source);
     expect(source.getPanes()).toContain(pane);
-    expect(source.itemRegistry.hasItem(editor)).toBeTrue();
-    expect(target.itemRegistry.hasItem(editor)).toBeFalse();
+    expect(source.paneForItem(editor)).toBe(pane);
+    expect(target.paneForItem(editor)).toBeUndefined();
+    expect(workspace.getTextEditorsForBuffer(editor.getBuffer())).toEqual([editor]);
     expect(editor.getText()).toBe("unsaved contents");
     expect(editor.isDestroyed()).toBeFalse();
   });

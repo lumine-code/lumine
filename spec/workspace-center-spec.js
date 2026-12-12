@@ -80,6 +80,9 @@ describe("WorkspaceCenter", () => {
       expect(center.getPaneContainers()).toEqual([center.paneContainer]);
       expect(center.getActivePane()).toBe(center.paneContainer.getActivePane());
       expect(center.getPaneItems()).not.toContain(editor);
+      expect(lumine.workspace.paneForItem(editor)).toBeUndefined();
+      expect(lumine.workspace.getTextEditorsForBuffer(editor.getBuffer())).toEqual([]);
+      expect(lumine.workspace.getTextEditorForId(editor.id)).toBeUndefined();
     });
   });
 
