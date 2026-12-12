@@ -36,32 +36,16 @@ function createClipboardData(initialData = {}) {
   };
 }
 
-// Define a custom scheduler that uses `setTimeout` instead of
-// `requestAnimationFrame` because the latter behaves slowly when the browser
-// does not think the editor is visible.
-class CustomViewRegistry extends ViewRegistry {
-  animationFrameRequest = null;
-
-  clearDocumentRequests() {
-    this.documentReaders = [];
-    this.documentWriters = [];
-    this.nextUpdatePromise = null;
-    this.resolveNextUpdatePromise = null;
-    if (this.animationFrameRequest != null) {
-      clearTimeout(this.animationFrameRequest);
-      this.animationFrameRequest = null;
-    }
-  }
-
-  requestDocumentUpdate() {
-    if (this.animationFrameRequest == null) {
-      this.animationFrameRequest = setTimeout(this.performDocumentUpdate, 0);
-    }
-  }
-}
-
-let defaultScheduler = TextEditorComponent.getScheduler();
-let alternativeScheduler = new CustomViewRegistry(defaultScheduler.props);
+const defaultScheduler = TextEditorComponent.getScheduler();
+const alternativeScheduler = new ViewRegistry({
+  document: {
+    defaultView: {
+      document: { visibilityState: "visible" },
+      requestAnimationFrame: (callback) => setTimeout(callback, 0),
+      cancelAnimationFrame: (timeout) => clearTimeout(timeout),
+    },
+  },
+});
 // Every `await component.getNextUpdatePromise()` in this file is an untimed
 // wait on a single scheduler flush, so the scheduler has to be one that always
 // runs. The default one is driven by `requestAnimationFrame`, which this

@@ -3,8 +3,13 @@ const {
   setTimeout: scheduleBackgroundUpdate,
   clearTimeout: cancelBackgroundUpdate,
 } = require("node:timers");
+const AnimationFrame = require("./animation-frame");
 
 const AnyConstructor = Symbol("any-constructor");
+const backgroundFrameOwner = {
+  requestAnimationFrame: (callback) => scheduleBackgroundUpdate(callback, 16),
+  cancelAnimationFrame: cancelBackgroundUpdate,
+};
 
 /**
  * @public
@@ -33,12 +38,15 @@ const AnyConstructor = Symbol("any-constructor");
 module.exports = class ViewRegistry {
   #participantGeneration = null;
   #pendingPaintWork = new Set();
+  #documentFrame = new AnimationFrame();
+  #documentPresentation = null;
+  #documentReaders = new Set();
+  #documentWriters = new Set();
+  #nextDocumentUpdate = null;
+  #updatingDocument = false;
 
   constructor(lumineEnvironment) {
-    this.animationFrameRequest = null;
-    this.documentReadInProgress = false;
     this.performDocumentUpdate = this.performDocumentUpdate.bind(this);
-    this.handlePresentationVisibilityChange = this.handlePresentationVisibilityChange.bind(this);
     this.lumineEnvironment = lumineEnvironment;
     this.clear();
   }
@@ -400,13 +408,7 @@ module.exports = class ViewRegistry {
   }
 
   updateDocument(fn) {
-    this.documentWriters.push(fn);
-    if (!this.documentReadInProgress) {
-      this.requestDocumentUpdate();
-    }
-    return new Disposable(() => {
-      this.documentWriters = this.documentWriters.filter((writer) => writer !== fn);
-    });
+    return this.#enqueueDocumentWork(this.#documentWriters, fn);
   }
 
   /**
@@ -424,178 +426,180 @@ module.exports = class ViewRegistry {
     const pending = new CompositeDisposable(
       new Disposable(() => this.#pendingPaintWork.delete(pending)),
     );
+    const enqueue = (work) => {
+      if (pending.disposed) return;
+      try {
+        pending.add(this.updateDocument(work));
+      } catch (error) {
+        pending.dispose();
+        throw error;
+      }
+    };
+    const afterWrites = () => {
+      // Let the document cycle finish before running expensive renderer setup.
+      const timeout = scheduleBackgroundUpdate(() => {
+        if (pending.disposed) return;
+        pending.dispose();
+        callback();
+      }, 0);
+      pending.add(new Disposable(() => cancelBackgroundUpdate(timeout)));
+    };
     this.#pendingPaintWork.add(pending);
-    pending.add(
-      this.updateDocument(() => {
-        // The current document cycle drains new writes before it returns.
-        // Enqueue the second cycle once the current one finishes.
-        queueMicrotask(() => {
-          if (pending.disposed) return;
-          pending.add(
-            this.updateDocument(() => {
-              // Renderer setup can be expensive or throw. Let the document
-              // cycle finish its writes and reads before starting that work.
-              const timeout = scheduleBackgroundUpdate(() => {
-                if (pending.disposed) return;
-                pending.dispose();
-                callback();
-              }, 0);
-              pending.add(new Disposable(() => cancelBackgroundUpdate(timeout)));
-            }),
-          );
-        });
-      }),
-    );
+    // New writes drain in this cycle. Start the second one from a microtask.
+    enqueue(() => queueMicrotask(() => enqueue(afterWrites)));
     return pending;
   }
 
   readDocument(fn) {
-    this.documentReaders.push(fn);
-    this.requestDocumentUpdate();
-    return new Disposable(() => {
-      this.documentReaders = this.documentReaders.filter((reader) => reader !== fn);
-    });
+    return this.#enqueueDocumentWork(this.#documentReaders, fn);
+  }
+
+  #enqueueDocumentWork(queue, callback) {
+    const request = { callback };
+    queue.add(request);
+    try {
+      this.requestDocumentUpdate();
+    } catch (error) {
+      // No disposable will reach the caller. A later frame must not run this work.
+      queue.delete(request);
+      throw error;
+    }
+    return new Disposable(() => queue.delete(request));
   }
 
   getNextUpdatePromise() {
-    if (this.nextUpdatePromise == null) {
-      this.nextUpdatePromise = new Promise((resolve) => {
-        this.resolveNextUpdatePromise = resolve;
-      });
-    }
-
-    return this.nextUpdatePromise;
+    return (this.#nextDocumentUpdate ??= Promise.withResolvers()).promise;
   }
 
   clearDocumentRequests() {
-    this.documentReaders = [];
-    this.documentWriters = [];
+    this.#documentReaders.clear();
+    this.#documentWriters.clear();
+    this.#documentReaders = new Set();
+    this.#documentWriters = new Set();
     for (const pending of this.#pendingPaintWork) pending.dispose();
-    this.nextUpdatePromise = null;
-    this.resolveNextUpdatePromise = null;
-    if (this.animationFrameRequest != null) {
-      this.cancelDocumentUpdate();
-      this.animationFrameRequest = null;
-    }
+    // Reset ends the old wait without carrying it into the next document cycle.
+    this.#nextDocumentUpdate?.resolve();
+    this.#nextDocumentUpdate = null;
+    this.#cancelDocumentUpdate();
   }
 
   requestDocumentUpdate() {
-    if (this.animationFrameRequest == null) {
-      const workspace = this.lumineEnvironment?.workspace;
-      const presentations =
-        workspace
-          ?.getWindows?.()
-          .map((window) => window.getDOMWindow?.())
-          .filter(Boolean) ?? [];
-      const focused = workspace?.getFocusedWindow()?.getDOMWindow?.();
-      const candidates = [
-        presentations.includes(focused) ? focused : null,
-        this.preferredAnimationFrameWindow,
-        ...presentations,
-        this.lumineEnvironment?.document?.defaultView,
-      ];
-      if (!presentations.length) candidates.push(globalThis.window);
-      this.animationFrameWindow =
-        candidates.find(
-          (window) =>
-            window &&
-            window.document &&
-            typeof window.requestAnimationFrame === "function" &&
-            typeof window.cancelAnimationFrame === "function" &&
-            !window.closed &&
-            !this.retiredPresentationWindows.has(window) &&
-            window.document.visibilityState !== "hidden",
-        ) ?? null;
-      this.animationFrameDocument = this.animationFrameWindow?.document;
-      this.animationFrameCancel = this.animationFrameWindow?.cancelAnimationFrame.bind(
-        this.animationFrameWindow,
-      );
-      this.removeAnimationFrameWindowListener =
-        this.animationFrameWindow?.removeEventListener?.bind(this.animationFrameWindow);
-      this.animationFrameDocument?.addEventListener?.(
-        "visibilitychange",
-        this.handlePresentationVisibilityChange,
-      );
-      this.animationFrameWindow?.addEventListener?.(
-        "pagehide",
-        this.handlePresentationVisibilityChange,
-      );
-      this.animationFrameRequest = this.animationFrameWindow
-        ? this.animationFrameWindow.requestAnimationFrame(this.performDocumentUpdate)
-        : scheduleBackgroundUpdate(this.performDocumentUpdate, 16);
+    if (!this.#updatingDocument && !this.#documentFrame.pending)
+      this.#scheduleDocumentUpdate(this.#chooseAnimationFrameWindow());
+  }
+
+  #chooseAnimationFrameWindow() {
+    const workspace = this.lumineEnvironment?.workspace;
+    const presentations =
+      workspace
+        ?.getWindows?.()
+        .map((window) => window.getDOMWindow?.())
+        .filter(Boolean) ?? [];
+    const focused = workspace?.getFocusedWindow?.()?.getDOMWindow?.();
+    const candidates = [
+      presentations.includes(focused) ? focused : null,
+      this.preferredAnimationFrameWindow,
+      ...presentations,
+      this.lumineEnvironment?.document?.defaultView,
+    ];
+    if (!presentations.length) candidates.push(globalThis.window);
+    return (
+      candidates.find(
+        (window) =>
+          window &&
+          !window.closed &&
+          !this.retiredPresentationWindows.has(window) &&
+          window.document &&
+          typeof window.requestAnimationFrame === "function" &&
+          typeof window.cancelAnimationFrame === "function" &&
+          window.document.visibilityState !== "hidden",
+      ) ?? null
+    );
+  }
+
+  #scheduleDocumentUpdate(window) {
+    if (window) {
+      const { document } = window;
+      const removeWindowListener = window.removeEventListener?.bind(window);
+      const moveFrame = (event) => {
+        if (this.#documentPresentation !== presentation) return;
+        if (event.type === "pagehide") this.retiredPresentationWindows.add(window);
+        else if (document.visibilityState !== "hidden") return;
+        this.#cancelDocumentUpdate();
+        this.requestDocumentUpdate();
+      };
+      const presentation = {
+        window,
+        document,
+        release() {
+          document.removeEventListener?.("visibilitychange", moveFrame);
+          removeWindowListener?.("pagehide", moveFrame);
+        },
+      };
+      this.#documentPresentation = presentation;
+      document.addEventListener?.("visibilitychange", moveFrame);
+      window.addEventListener?.("pagehide", moveFrame);
+    }
+    try {
+      this.#documentFrame.schedule(window ?? backgroundFrameOwner, this.performDocumentUpdate);
+    } catch (error) {
+      this.#releaseDocumentPresentation();
+      throw error;
     }
   }
 
-  /** @private Release either a visible presentation's frame or the shared runtime's background timer. */
-  cancelDocumentUpdate() {
-    this.removeDocumentUpdateListeners();
-    if (this.animationFrameCancel) this.animationFrameCancel(this.animationFrameRequest);
-    else cancelBackgroundUpdate(this.animationFrameRequest);
+  #releaseDocumentPresentation() {
+    const presentation = this.#documentPresentation;
+    this.#documentPresentation = null;
+    presentation?.release();
   }
 
-  /** @private Move a pending frame if its presentation disappears before paint. */
-  handlePresentationVisibilityChange(event) {
-    if (this.animationFrameRequest == null) return;
-    if (event.type !== "pagehide" && this.animationFrameDocument?.visibilityState !== "hidden")
-      return;
-    if (event.type === "pagehide") this.retiredPresentationWindows.add(this.animationFrameWindow);
-    this.cancelDocumentUpdate();
-    this.animationFrameRequest = null;
-    this.requestDocumentUpdate();
-  }
-
-  /** @private Release listeners owned by the current scheduled frame. */
-  removeDocumentUpdateListeners() {
-    this.animationFrameDocument?.removeEventListener?.(
-      "visibilitychange",
-      this.handlePresentationVisibilityChange,
-    );
-    this.removeAnimationFrameWindowListener?.("pagehide", this.handlePresentationVisibilityChange);
-    this.animationFrameDocument = this.removeAnimationFrameWindowListener = null;
+  #cancelDocumentUpdate() {
+    try {
+      this.#releaseDocumentPresentation();
+    } finally {
+      this.#documentFrame.cancel();
+    }
   }
 
   /** @private Keep active auxiliary presentation independent of an occluded opener. */
   setAnimationFrameWindow(domWindow) {
     this.preferredAnimationFrameWindow = domWindow;
-    if (this.animationFrameRequest != null) {
-      this.cancelDocumentUpdate();
-      this.animationFrameRequest = null;
-      this.requestDocumentUpdate();
+    if (this.#documentFrame.pending) {
+      const window = this.#chooseAnimationFrameWindow();
+      const presentation = this.#documentPresentation;
+      if (window === (presentation?.window ?? null) && window?.document === presentation?.document)
+        return;
+      this.#cancelDocumentUpdate();
+      this.#scheduleDocumentUpdate(window);
+    }
+  }
+
+  #drainDocumentWork(queue) {
+    for (const request of queue) {
+      queue.delete(request);
+      const { callback } = request;
+      callback();
     }
   }
 
   performDocumentUpdate() {
-    this.removeDocumentUpdateListeners();
-    this.animationFrameWindow = null;
-    this.animationFrameCancel = null;
-    const { resolveNextUpdatePromise } = this;
-    this.animationFrameRequest = null;
-    this.nextUpdatePromise = null;
-    this.resolveNextUpdatePromise = null;
-
-    let writer = this.documentWriters.shift();
-    while (writer) {
-      writer();
-      writer = this.documentWriters.shift();
-    }
-
-    let reader = this.documentReaders.shift();
-    this.documentReadInProgress = true;
-    while (reader) {
-      reader();
-      reader = this.documentReaders.shift();
-    }
-    this.documentReadInProgress = false;
-
-    // process updates requested as a result of reads
-    writer = this.documentWriters.shift();
-    while (writer) {
-      writer();
-      writer = this.documentWriters.shift();
-    }
-
-    if (resolveNextUpdatePromise) {
-      resolveNextUpdatePromise();
+    if (this.#updatingDocument) return;
+    this.#updatingDocument = true;
+    const waiter = this.#nextDocumentUpdate;
+    this.#nextDocumentUpdate = null;
+    const readers = this.#documentReaders;
+    const writers = this.#documentWriters;
+    try {
+      this.#cancelDocumentUpdate();
+      this.#drainDocumentWork(writers);
+      this.#drainDocumentWork(readers);
+      this.#drainDocumentWork(writers);
+    } finally {
+      this.#updatingDocument = false;
+      waiter?.resolve();
+      if (this.#documentReaders.size || this.#documentWriters.size || this.#nextDocumentUpdate)
+        this.requestDocumentUpdate();
     }
   }
 };

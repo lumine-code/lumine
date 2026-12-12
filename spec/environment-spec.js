@@ -2889,10 +2889,13 @@ describe("Environment", () => {
       const views = environment.views;
       const observer = views.participantObservers.get(document);
       const disconnect = spyOn(observer, "disconnect").and.callThrough();
+      const update = jasmine.createSpy("queued document update");
+      views.updateDocument(update);
       environment.destroy();
       expect(disconnect).toHaveBeenCalled();
       expect(views.participantObservers.size).toBe(0);
-      expect(views.animationFrameRequest).toBeNull();
+      views.performDocumentUpdate();
+      expect(update).not.toHaveBeenCalled();
       root.remove();
     });
 
