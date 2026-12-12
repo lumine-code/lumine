@@ -21,13 +21,14 @@ function cloneSessionSnapshot(state) {
   const texts = [];
   const token = `lumine-snapshot-${require("node:crypto").randomUUID()}`;
   return JSON.parse(
-    JSON.stringify(state, function (key, value) {
-      const original = this[key];
-      if (original instanceof PieceTree || isSegmentedText(original)) {
-        texts.push(original instanceof PieceTree ? original : deserializeText(original));
-        return { [token]: texts.length - 1 };
-      }
-      if (typeof value === "string" && value.length >= INLINE_TEXT_LIMIT) {
+    JSON.stringify(state, (_key, value) => {
+      // Use the value already read by JSON, including a package's toJSON
+      // result. Reading the property again can consume a different text root.
+      if (isSegmentedText(value)) value = deserializeText(value);
+      if (
+        value instanceof PieceTree ||
+        (typeof value === "string" && value.length >= INLINE_TEXT_LIMIT)
+      ) {
         texts.push(value);
         return { [token]: texts.length - 1 };
       }

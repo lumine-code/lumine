@@ -73,7 +73,93 @@ describe("workspace state capture", () => {
     expect(serialize).not.toHaveBeenCalled();
     finish();
     expect(await capture).toEqual({ prepared: true });
-    expect(serialize).toHaveBeenCalledOnceWith({ isUnloading: true });
+    expect(serialize).toHaveBeenCalledOnceWith({ isUnloading: true, retainTextSnapshots: true });
+  });
+
+  it("prepares a replacement module even when its package object survives a reload", async () => {
+    const prepare = jasmine.createSpy("prepare current");
+    const pack = {
+      name: "test-owner",
+      mainInitialized: true,
+      mainModule: {
+        prepareToSerialize() {
+          pack.mainModule = { prepareToSerialize: prepare };
+        },
+      },
+    };
+    spyOn(lumine.packages, "getLoadedPackages").and.returnValue([pack]);
+    spyOn(lumine, "serialize").and.callFake(() => ({ ready: prepare.calls.count() }));
+    expect(await lumine.captureState()).toEqual({ ready: 1 });
+    expect(lumine.serialize).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for other document owners after a synchronous preparation failure", async () => {
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const error = new Error("failed preparation");
+    spyOn(lumine.packages, "getLoadedPackages").and.returnValue([
+      {
+        name: "slow",
+        mainInitialized: true,
+        mainModule: { prepareToSerialize: () => release.promise },
+      },
+      {
+        name: "failed",
+        mainInitialized: true,
+        mainModule: {
+          prepareToSerialize() {
+            started.resolve();
+            throw error;
+          },
+        },
+      },
+    ]);
+    let finished = false;
+    const result = lumine.captureState().catch((failure) => {
+      finished = true;
+      return failure;
+    });
+    await started.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(finished).toBeFalse();
+    release.resolve();
+    expect(await result).toBe(error);
+  });
+
+  it("retries a cancelled preparation only when its module has been replaced", async () => {
+    const failure = Object.assign(new Error("retired"), { code: "ABORT_ERR" });
+    const next = { prepareToSerialize: jasmine.createSpy("next") };
+    const pack = {
+      name: "test-owner",
+      mainInitialized: true,
+      mainModule: {
+        prepareToSerialize() {
+          pack.mainModule = next;
+          throw failure;
+        },
+      },
+    };
+    spyOn(lumine.packages, "getLoadedPackages").and.returnValue([pack]);
+    spyOn(lumine, "serialize").and.returnValue({ ready: true });
+    expect(await lumine.captureState()).toEqual({ ready: true });
+    expect(next.prepareToSerialize).toHaveBeenCalledTimes(1);
+    next.prepareToSerialize.and.throwError(failure);
+    await expectAsync(lumine.captureState()).toBeRejectedWith(failure);
+  });
+
+  it("rechecks the package generation after the final JSON conversion", async () => {
+    const pack = { name: "test-owner", mainInitialized: true, mainModule: {} };
+    const current = {};
+    spyOn(lumine.packages, "getLoadedPackages").and.returnValue([pack]);
+    spyOn(lumine, "serialize").and.callFake(() => ({
+      toJSON() {
+        const ready = pack.mainModule === current;
+        pack.mainModule = current;
+        return { ready };
+      },
+    }));
+    expect(await lumine.captureState()).toEqual({ ready: true });
+    expect(lumine.serialize).toHaveBeenCalledTimes(2);
   });
 
   it("retries a payload invalidated by another prepared package", async () => {

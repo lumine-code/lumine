@@ -51,6 +51,8 @@ describe("ProjectStateController", () => {
     }));
     workspace.beginProjectStateChange = () => ({ dispose() {} });
     workspace.whenWindowOperationsIdle = async () => {};
+    workspace.hasPendingFileMoves = () => false;
+    workspace.whenFileMovesSettled = async () => {};
     const config = {
       projectFile: "project-a/project.json",
       projectSettings: { editor: { tabLength: 7 } },
@@ -228,6 +230,90 @@ describe("ProjectStateController", () => {
     expect(written).toContain(first);
     expect(written).toContain(latest);
     expect(written.indexOf(latest)).toBeGreaterThan(written.indexOf(first));
+  });
+
+  it("keeps the original documents open if persisting their latest edit fails", async () => {
+    const fixture = buildController();
+    const failure = new Error("Cannot save the last edit");
+    const release = jasmine.createSpy("release");
+    fixture.workspace.beginProjectStateChange = () => ({ dispose: release });
+    fixture.saveState.and.callFake(async (_options, state) => {
+      if (!state) return;
+      if (state.workspace.items[0] === "last edit") throw failure;
+      fixture.workspace.items[0] = "last edit";
+    });
+
+    await expectAsync(fixture.controller.setState(["project-b"])).toBeRejectedWith(failure);
+    expect(fixture.workspace.items).toEqual(["last edit"]);
+    expect(fixture.workspace.clear).not.toHaveBeenCalled();
+    expect(fixture.restoreState).not.toHaveBeenCalled();
+    expect(fixture.project.destroyUnretainedBuffers).not.toHaveBeenCalled();
+    expect(fixture.releaseReservation).toHaveBeenCalledOnceWith("reservation", ["project-b"]);
+    expect(release).toHaveBeenCalledTimes(1);
+    expectOutgoingConfig(fixture.config);
+  });
+
+  it("waits for a move started during persistence and rechecks edits made during the retry", async () => {
+    const fixture = buildController();
+    const entered = deferred();
+    const finish = deferred();
+    let moving = false;
+    fixture.workspace.hasPendingFileMoves = () => moving;
+    fixture.workspace.whenFileMovesSettled = async () => {
+      entered.resolve();
+      await finish.promise;
+      fixture.workspace.items[0] = "renamed";
+      moving = false;
+    };
+    const writes = [];
+    fixture.saveState.and.callFake(async (_options, state) => {
+      if (!state) return;
+      writes.push(state.workspace.items[0]);
+      if (writes.length === 1) moving = true;
+      if (writes.length === 2) fixture.workspace.items[0] = "edited after rename";
+    });
+    const transition = fixture.controller.setState(["project-b"]);
+    try {
+      await Promise.race([entered.promise, transition]);
+      expect(fixture.workspace.clear).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve();
+    }
+    expect(await transition).toBeTrue();
+    expect(writes).toEqual(["outgoing-editor", "renamed", "edited after rename"]);
+    expect(fixture.workspace.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a continuously changing checkpoint before teardown and allows a later switch", async () => {
+    const fixture = buildController();
+    let revision = 0;
+    fixture.saveState.and.callFake(async (_options, state) => {
+      if (state) fixture.workspace.items[0] = `unsaved ${++revision}`;
+    });
+    const error = await rejectionOf(fixture.controller.setState(["project-b"]));
+    expect(error.code).toBe("STATE_SNAPSHOT_CHANGED");
+    expect(revision).toBe(3);
+    expect(fixture.workspace.items).toEqual(["unsaved 3"]);
+    expect(fixture.workspace.clear).not.toHaveBeenCalled();
+    expect(fixture.restoreState).not.toHaveBeenCalled();
+    fixture.saveState.and.resolveTo();
+    expect(await fixture.controller.setState(["project-b"])).toBeTrue();
+    expect(fixture.saveState.calls.mostRecent().args[1].workspace.items).toEqual(["unsaved 3"]);
+  });
+
+  it("prevents a queued project switch from saving an incomplete rollback", async () => {
+    const fixture = buildController();
+    fixture.restoreState.and.rejectWith(new Error("Cannot restore documents"));
+    const first = rejectionOf(fixture.controller.setState(["project-b"]));
+    const queued = rejectionOf(fixture.controller.setState(["project-c"]));
+    await first;
+    expect((await queued).message).toBe("Session recovery must complete before saving");
+    expect(fixture.saveState).toHaveBeenCalledTimes(2);
+    expect(fixture.workspace.confirmClose).toHaveBeenCalledTimes(1);
+    expect(fixture.loadProjectState).toHaveBeenCalledTimes(1);
+    expect(fixture.saveState.calls.mostRecent().args[1].workspace.items).toEqual([
+      "outgoing-editor",
+    ]);
   });
 
   it("refuses automatic saves after an incomplete rollback", async () => {

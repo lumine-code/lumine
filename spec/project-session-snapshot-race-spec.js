@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Environment = require("../src/environment");
 const { PieceTree } = require("../src/text-model");
+const { conditionPromise } = require("./helpers/async-spec-helpers");
 
 const deferred = () => {
   let resolve;
@@ -14,6 +15,7 @@ describe("Actual final window checkpoint", () => {
 
   function createEnvironment(windowStateId) {
     const environment = new Environment({
+      clipboard: { reset() {} },
       applicationDelegate: lumine.applicationDelegate,
       enablePersistence: true,
       windowStateId,
@@ -60,6 +62,81 @@ describe("Actual final window checkpoint", () => {
       restored.destroy();
     }
   }
+
+  it("checkpoints a delayed programmatic edit once for the shared buffer without another input event", async () => {
+    const idle = [];
+    env.domWindow.requestIdleCallback = (callback) => idle.push(callback);
+    env.saveStateDebounceInterval = 5;
+    const save = spyOn(env, "saveState").and.callThrough();
+    const pane = env.workspace.paneForItem(editor);
+    pane.splitRight({ items: [editor.copy()] });
+    const content = "edited by a deferred command";
+    editor.setText(content);
+    await conditionPromise(() => idle.length > 0, "a checkpoint for the changed buffer");
+    const checkpoint = idle.shift();
+    checkpoint();
+    expect(save).toHaveBeenCalledOnceWith({ isUnloading: false });
+    await save.calls.first().returnValue;
+    expect(idle).toHaveLength(0);
+    await expectRecoveredText(content);
+  });
+
+  it("does not commit an older close after the environment resets during confirmation", async () => {
+    const started = deferred(),
+      release = deferred();
+    env.workspace.confirmClose.and.callFake(() => {
+      started.resolve();
+      return release.promise;
+    });
+    const saving = spyOn(env, "saveState").and.callThrough();
+    const closing = env.prepareToUnloadEditorWindow({ id: "old-session" });
+    try {
+      await started.promise;
+      await env.reset();
+    } finally {
+      release.resolve(true);
+    }
+    expect(await closing).toBeFalse();
+    expect(commit).not.toHaveBeenCalled();
+    expect(saving).toHaveBeenCalledTimes(1);
+    expect(env.unloading).toBeFalse();
+  });
+
+  it("finishes an active save before the final checkpoint and native close", async () => {
+    const release = deferred();
+    const buffer = editor.getBuffer();
+    buffer.onWillSave(() => release.promise);
+    const saving = editor.save();
+    const idle = spyOn(env.project.writes, "whenIdle").and.callThrough();
+    const closing = env.prepareToUnloadEditorWindow({ id: "draining" });
+    try {
+      await conditionPromise(() => idle.calls.any(), "the pending document write");
+      expect(commit).not.toHaveBeenCalled();
+      expect(fs.readFileSync(file, "utf8")).toBe("original disk text");
+    } finally {
+      release.resolve();
+    }
+    await saving;
+    expect(await closing).toBeTrue();
+    expect(commit).toHaveBeenCalledOnceWith("draining");
+    expect(fs.readFileSync(file, "utf8")).toBe("first unsaved text");
+    expect(env.project.writes.pending).toBeFalse();
+  });
+
+  it("keeps the original project alive if a pending save hook requests a project switch", async () => {
+    const directoryB = path.join(directory, "during-write");
+    fs.mkdirSync(directoryB);
+    editor.getBuffer().onWillSave(async () => {
+      await expectAsync(env.project.setState([directoryB])).toBeRejectedWithError(
+        /writes are in progress/,
+      );
+      expect(env.project.getPaths()).toEqual([projectPath]);
+      expect(editor.isDestroyed()).toBeFalse();
+    });
+    await editor.save();
+    expect(env.project.writes.pending).toBeFalse();
+    expect(fs.readFileSync(file, "utf8")).toBe("first unsaved text");
+  });
 
   it("captures the renamed document after a prepared move reaches workspace completion", async () => {
     const renamed = path.join(projectPath, "renamed.txt");
@@ -374,8 +451,8 @@ describe("Actual outgoing project snapshot ordering", () => {
     spyOn(env, "persistState").and.callFake(async (options, snapshot, assertCurrent) => {
       await persist(options, snapshot, assertCurrent);
       if (snapshot?.project?.paths?.[0] === roots[0]) {
-        writes++;
-        if (!editor.isDestroyed()) editor.setText("latest edit before teardown");
+        expect(editor.isDestroyed()).toBeFalse();
+        if (++writes === 1) editor.setText("latest edit before teardown");
       }
     });
     transition = env.project.setState([roots[1]]);
@@ -400,18 +477,18 @@ describe("Actual outgoing project snapshot ordering", () => {
     expect(editor.getText()).toBe("edit before a failed final write");
   });
 
-  it("rolls back the latest detached text if the refreshed write fails after teardown", async () => {
+  it("keeps the original editor and its undo history if the refreshed write fails", async () => {
     const persist = env.persistState.bind(env);
     const failure = new Error("Refreshed state write failed");
     let writes = 0;
     spyOn(env, "persistState").and.callFake(async (options, snapshot, assertCurrent) => {
       if (snapshot) {
         if (++writes === 2) {
-          expect(editor.isDestroyed()).toBe(true);
+          expect(editor.isDestroyed()).toBeFalse();
           throw failure;
         }
         await persist(options, snapshot, assertCurrent);
-        editor.setText("latest text retained for rollback");
+        editor.setText("latest unsaved text");
         return;
       }
       return persist(options, snapshot, assertCurrent);
@@ -419,13 +496,15 @@ describe("Actual outgoing project snapshot ordering", () => {
     transition = env.project.setState([roots[1]]);
     await expectAsync(transition).toBeRejectedWith(failure);
     expect(env.project.getPaths()).toEqual([roots[0]]);
-    const restored = env.workspace.getActiveTextEditor();
-    expect(restored.isDestroyed()).toBe(false);
-    expect(restored.getPath()).toBe(file);
-    expect(restored.getText()).toBe("latest text retained for rollback");
+    expect(env.workspace.getActiveTextEditor()).toBe(editor);
+    expect(editor.isDestroyed()).toBeFalse();
+    expect(editor.getPath()).toBe(file);
+    expect(editor.getText()).toBe("latest unsaved text");
+    editor.undo();
+    expect(editor.getText()).toBe("original disk text");
   });
 
-  it("allows a retained dock buffer to keep changing during the outgoing writes", async () => {
+  async function openDockDocument() {
     const retainedFile = path.join(roots[0], "retained.txt");
     fs.writeFileSync(retainedFile, "retained disk text");
     const retained = await env.workspace.open(retainedFile);
@@ -440,6 +519,11 @@ describe("Actual outgoing project snapshot ordering", () => {
       destroy: () => retained.destroy(),
     };
     env.workspace.getRightDock().getActivePane().addItem(dockItem);
+    return { retainedFile, retained, dockItem };
+  }
+
+  it("allows a retained dock buffer to keep changing during the outgoing writes", async () => {
+    const { retainedFile, retained, dockItem } = await openDockDocument();
     const persist = env.persistState.bind(env);
     let writes = 0;
     spyOn(env, "persistState").and.callFake(async (options, snapshot, assertCurrent) => {
@@ -451,6 +535,26 @@ describe("Actual outgoing project snapshot ordering", () => {
     expect(retained.isDestroyed()).toBe(false);
     expect(retained.getText()).toBe("retained revision 2");
     expect(env.workspace.paneForItem(dockItem).getContainer().getLocation()).toBe("right");
+    const saved = await env.loadState([roots[0]]);
+    const draft = saved.project.buffers.find((buffer) => buffer.filePath === retainedFile);
+    expect(draft.textSnapshot.toString()).toBe("retained revision 1");
+  });
+
+  it("still checkpoints center edits when a retained dock changes on every write", async () => {
+    const { retained } = await openDockDocument();
+    const persist = env.persistState.bind(env);
+    let writes = 0;
+    spyOn(env, "persistState").and.callFake(async (options, snapshot, assertCurrent) => {
+      await persist(options, snapshot, assertCurrent);
+      if (snapshot?.project.paths[0] !== roots[0]) return;
+      retained.setText(`dock edit ${++writes}`);
+      if (writes === 2) editor.setText("center edit during refresh");
+    });
+    transition = env.project.setState([roots[1]]);
+    await returnToAAndExpect("center edit during refresh");
+    expect(writes).toBe(3);
+    expect(retained.isDestroyed()).toBeFalse();
+    expect(retained.getText()).toBe("dock edit 3");
   });
 
   it("refuses unrelated opens during the refreshed write and releases the gate afterwards", async () => {
@@ -458,15 +562,17 @@ describe("Actual outgoing project snapshot ordering", () => {
     let writes = 0;
     spyOn(env, "persistState").and.callFake(async (options, snapshot, assertCurrent) => {
       if (snapshot && ++writes === 2) {
-        expect(editor.isDestroyed()).toBe(true);
+        expect(editor.isDestroyed()).toBeFalse();
         expect(await env.workspace.open(null)).toBeUndefined();
-        expect(env.workspace.getCenter().getPaneItems()).toEqual([]);
+        expect(env.workspace.getCenter().getPaneItems()).toEqual([editor]);
       }
       await persist(options, snapshot, assertCurrent);
-      if (snapshot && !editor.isDestroyed()) editor.setText("late edit requiring refresh");
+      if (snapshot && writes === 1) editor.setText("late edit requiring refresh");
     });
     transition = env.project.setState([roots[1]]);
     expect(await transition).toBe(true);
+    expect(writes).toBe(2);
+    expect(editor.isDestroyed()).toBeTrue();
     expect(await env.workspace.open(null)).toBeDefined();
   });
 

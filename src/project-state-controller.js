@@ -1,9 +1,43 @@
 const fs = require("@lumine-code/fs-plus");
 const { sessionSnapshotsEqual } = require("./serialized-text");
 const { getProjectStateKey } = require("./project-state-keys");
+const { fileEditorForItem } = require("./item-text-editors");
 
 // Docks belong to the window. A project transition replaces only its center.
 const PROJECT_STATE_LOCATIONS = ["center"];
+const MAX_CHECKPOINT_ATTEMPTS = 3;
+
+// A refreshed checkpoint already contains the last captured dock edits.
+// Documents registered outside the closing center stay live across projects.
+// Do not let their next edit starve the switch. Still check a shared buffer
+// if a center item presents it, and always check path or ownership changes.
+function matchesRefreshedCheckpoint(workspace, saved, current) {
+  const previous = saved.project.buffers;
+  const buffers = current.project.buffers;
+  if (!previous?.length || buffers?.length !== previous.length) return false;
+  const retained = new Set();
+  const registry = workspace.textEditorRegistry;
+  for (const editor of registry.getEditors()) {
+    if (registry.roleFor(editor) === "document" && !editor.isDestroyed())
+      retained.add(editor.getBuffer().getId());
+  }
+  for (const item of workspace.getCenter().getPaneItems()) {
+    const editor = fileEditorForItem(item);
+    if (editor) retained.delete(editor.getBuffer().getId());
+  }
+  if (!retained.size) return false;
+  const comparable = buffers.map((buffer, index) => {
+    const old = previous[index];
+    return retained.has(buffer.id) && old.id === buffer.id && old.filePath === buffer.filePath
+      ? old
+      : buffer;
+  });
+  return sessionSnapshotsEqual(
+    saved,
+    { ...current, project: { ...current.project, buffers: comparable } },
+    { compareTextByContent: true },
+  );
+}
 
 // Owns ordering and recovery for in-place project transitions. Persistence and
 // deserialization remain environment operations supplied by the composition root.
@@ -46,11 +80,9 @@ module.exports = class ProjectStateController {
   }
 
   saveState(options) {
-    return this.enqueue(async (generation) => {
-      this.assertCurrent(generation);
-      if (this.recoveryFailed) throw new Error("Session recovery must complete before saving");
-      return this.persistState(options, undefined, () => this.assertCurrent(generation));
-    });
+    return this.enqueue((generation) =>
+      this.persistState(options, undefined, () => this.assertCurrent(generation)),
+    );
   }
 
   enqueue(operation) {
@@ -60,6 +92,10 @@ module.exports = class ProjectStateController {
     const generation = this.generation;
     const changing = this.pendingChange.then(async () => {
       try {
+        this.assertCurrent(generation);
+        // A queued switch also writes the outgoing session. Never overwrite
+        // its last intact checkpoint with a partially restored workspace.
+        if (this.recoveryFailed) throw new Error("Session recovery must complete before saving");
         return await operation(generation);
       } catch (error) {
         if (
@@ -135,7 +171,6 @@ module.exports = class ProjectStateController {
 
   async performChange(projectPaths, generation) {
     const assertCurrent = (cause) => this.assertCurrent(generation, cause);
-    this.assertCurrent(generation);
     const folders = this.resolveFolders(projectPaths);
     if (folders.length === 0) return false;
 
@@ -184,19 +219,46 @@ module.exports = class ProjectStateController {
           { locations: PROJECT_STATE_LOCATIONS },
           assertCurrent,
         );
-        // Keep a durable copy before destruction. A synchronous refresh captures
-        // edits made during that write immediately before the prepared closes.
-        // Persist any refresh before binding the incoming scope; a failed write
-        // recovers the latest contents through the ordinary rollback path.
-        const savedState = await this.serialize({ isUnloading: true });
-        this.assertCurrent(generation);
-        await this.persistState({ isUnloading: true }, savedState, assertCurrent);
-        this.assertCurrent(generation);
+        assertCurrent();
+        outgoingState = await this.serialize({ isUnloading: true });
+        assertCurrent();
+        await this.persistState({ isUnloading: true }, outgoingState, assertCurrent);
+        assertCurrent();
         transitionLock = this.workspace.beginProjectStateChange();
         await this.workspace.whenWindowOperationsIdle({ prepareToUnload: false });
-        this.assertCurrent(generation);
-        outgoingState = this.serializeCurrent({ isUnloading: true });
-        const needsFinalWrite = !sessionSnapshotsEqual(savedState, outgoingState);
+        assertCurrent();
+
+        // Keep the editors alive until their last edit and any completed
+        // rename are durable. Do not yield between a matching check and clear.
+        let refreshed = false;
+        for (let attempt = 1; ; attempt++) {
+          if (this.workspace.hasPendingFileMoves()) {
+            await this.workspace.whenFileMovesSettled();
+            assertCurrent();
+          }
+          const current = this.serializeCurrent({ isUnloading: true });
+          assertCurrent();
+          const moving = this.workspace.hasPendingFileMoves();
+          if (
+            !moving &&
+            (sessionSnapshotsEqual(outgoingState, current, { compareTextByContent: true }) ||
+              (refreshed && matchesRefreshedCheckpoint(this.workspace, outgoingState, current)))
+          )
+            break;
+          if (attempt === MAX_CHECKPOINT_ATTEMPTS) {
+            throw Object.assign(
+              new Error("The workspace changed while saving the outgoing project."),
+              {
+                code: "STATE_SNAPSHOT_CHANGED",
+              },
+            );
+          }
+          if (moving) continue;
+          outgoingState = current;
+          await this.persistState({ isUnloading: true }, outgoingState, assertCurrent);
+          assertCurrent();
+          refreshed = true;
+        }
         outgoingProjectFile = this.config.projectFile;
         outgoingProjectSettings = {
           "*": this.config.projectSettings,
@@ -205,13 +267,13 @@ module.exports = class ProjectStateController {
             : {}),
         };
         prepared.assertReady();
+        // A save hook can itself request a project change. Waiting for it
+        // here would deadlock. Leave the live editors available for a retry.
+        if (this.project.writes?.pending)
+          throw new Error("Cannot switch projects while document writes are in progress.");
         teardownStarted = true;
         prepared.clear();
         this.assertCurrent(generation);
-        if (needsFinalWrite) {
-          await this.persistState({ isUnloading: true }, outgoingState, assertCurrent);
-          this.assertCurrent(generation);
-        }
         this.project.destroyUnretainedBuffers();
         this.assertCurrent(generation);
         this.config.clearProjectSettings();

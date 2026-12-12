@@ -19,6 +19,7 @@ const { SESSION_STATE_VERSION } = require("./session-state-schema");
 const { getProjectStateKey } = require("./project-state-keys");
 const { saveProjectSession, loadProjectSession } = require("./project-session-storage");
 const ProjectStateController = require("./project-state-controller");
+const SessionSaveScheduler = require("./session-save-scheduler");
 const {
   appendLifecycleError,
   awaitLifecycleCleanup,
@@ -113,6 +114,8 @@ class Environment {
   #projectStateController;
   #applicationMenuTooltipSuspension = null;
   #resetting = 0;
+  #sessionSaves;
+  #initialSession = "ready";
   #destroyed = false;
   #storageReady = Promise.resolve();
 
@@ -538,7 +541,11 @@ class Environment {
       switchProjectStorage: (paths) => this.packages.storage.switchProject(paths),
       releaseReservation: (id, projectPaths) =>
         this.releaseUnusedProjectStateReservation(id, projectPaths),
-      isAvailable: () => !this.isDestroying && !this.unloading && this.#resetting === 0,
+      isAvailable: () =>
+        !this.isDestroying &&
+        !this.unloading &&
+        this.#resetting === 0 &&
+        this.#initialSession === "ready",
     });
 
     /**
@@ -722,10 +729,10 @@ class Environment {
     if (!this.window.isSpecMode()) {
       this.disposables.add(this.installEventHandlerExceptionHandler());
     }
-    this.attachSaveStateListeners();
     this.#windowEventHandler.initialize(this.domWindow, this.document);
 
     this.workspace.initialize({ configDirPath: this.getConfigDirPath() });
+    this.attachSaveStateListeners();
     this.workspace.getMainWindow().setPresentation(this.domWindow, this.workspace.getElement());
     this.scrollbars.initialize();
     this.menu.attachWorkspace(this.workspace);
@@ -787,26 +794,15 @@ class Environment {
     const owner = new CompositeDisposable();
     this.saveStateListeners = owner;
     this.disposables.add(owner);
-    const timers = require("node:timers");
-    let pending;
-    const saveState = (event) => {
-      timers.clearTimeout(pending);
-      const sourceWindow = event.target?.ownerDocument?.defaultView ?? this.domWindow;
-      pending = timers.setTimeout(() => {
-        pending = null;
-        const save = () => {
-          if (!this.unloading && !this.#destroyed)
-            Promise.resolve(this.saveState({ isUnloading: false })).catch((error) => {
-              if (error?.code !== "ABORT_ERR")
-                console.error("Unable to save the workspace snapshot", error);
-            });
-        };
-        const window = !sourceWindow.closed ? sourceWindow : this.domWindow;
-        if (window.requestIdleCallback) window.requestIdleCallback(save, { timeout: 1000 });
-        else save();
-      }, this.saveStateDebounceInterval);
-    };
+    const scheduler = new SessionSaveScheduler(this.domWindow, () => {
+      if (!this.unloading && !this.#destroyed && !this.#resetting)
+        return this.saveState({ isUnloading: false });
+    });
+    this.#sessionSaves = scheduler;
+    owner.add(scheduler);
     const listen = (document, editorWindow) => {
+      const source = document.defaultView ?? this.domWindow;
+      const saveState = () => scheduler.request(source, this.saveStateDebounceInterval);
       document.addEventListener("mousedown", saveState, { capture: true });
       document.addEventListener("keydown", saveState, { capture: true });
       const lease = new CompositeDisposable(
@@ -818,6 +814,7 @@ class Environment {
       if (editorWindow)
         lease.add(
           editorWindow.onWillDestroy(() => {
+            scheduler.releaseWindow(source);
             owner.remove(lease);
             lease.dispose();
           }),
@@ -826,11 +823,25 @@ class Environment {
     };
     listen(this.document);
     owner.add(
-      new Disposable(() => timers.clearTimeout(pending)),
       this.workspace.observeWindows((window) => {
         if (!window.isMain() && window.getDocument()) listen(window.getDocument(), window);
       }),
     );
+    // Commands and package edits can land long after the last input event.
+    // Observe the document once even if it is displayed in several windows.
+    if (this.enablePersistence) {
+      owner.add(
+        this.workspace.observeTextEditorBuffers((buffer, getEditor) =>
+          buffer.onDidStopChanging(() => {
+            const editor = getEditor();
+            const source =
+              editor &&
+              this.workspace.paneForItem(editor)?.getContainer()?.getWindow()?.getDOMWindow();
+            scheduler.request(source, this.saveStateDebounceInterval);
+          }),
+        ),
+      );
+    }
   }
 
   observeProjectStorage() {
@@ -948,6 +959,7 @@ class Environment {
     const workspace = this.workspace;
     const windowCleanup = workspace.beginWindowCleanup();
     this.#resetting++;
+    this.#initialSession = "ready";
     try {
       capture(() => this.paneItemTransfers.cancelAll());
       // Window recovery may still own the main container after its lost native
@@ -1175,6 +1187,11 @@ class Environment {
   // Call this method when establishing a real application window.
   async startEditorWindow() {
     StartupTime.addMarker("window:environment:start-editor-window:start");
+    // The window accepts input while packages and document owners are still
+    // restoring. A partial layout must never replace its recovery snapshot.
+    const scheduler = this.#sessionSaves;
+    this.#initialSession = "restoring";
+    scheduler?.pause();
 
     this.disposables.add(
       this.applicationDelegate.onDidChangeUserSettings((settings) =>
@@ -1312,6 +1329,10 @@ class Environment {
         this.workspace.endInitialDockRestore();
       }
 
+      if (scheduler === this.#sessionSaves) {
+        this.#initialSession = "ready";
+        scheduler?.resume();
+      }
       this.keymaps.loadUserKeymap();
       if (!this.window.isSafeMode() && fs.isFileSync(this.getUserInitScriptPath())) {
         const startup = this.packages.getPendingInitialActivation();
@@ -1354,7 +1375,11 @@ class Environment {
     });
 
     const output = await Promise.all([
-      loadStatePromise,
+      loadStatePromise.catch((error) => {
+        if (scheduler === this.#sessionSaves && this.#initialSession === "restoring")
+          this.#initialSession = "failed";
+        throw error;
+      }),
       loadHistoryPromise,
       updateProcessEnvPromise,
     ]);
@@ -1382,32 +1407,41 @@ class Environment {
    * ordinary callers receive JSON-compatible text snapshots and history.
    */
   async captureState(options) {
-    await this.workspace.whenWindowOperationsIdle({ prepareToUnload: false });
-    await Promise.all(
-      this.packages.getLoadedPackages().map((pack) => {
-        const state = this.packages.getPackageLifecycleState(pack.name);
-        if (state === "deactivating") return this.packages.deactivatePackage(pack.name);
-        if (state === "activating") return this.packages.activatePackage(pack.name);
-      }),
-    );
+    const captureOptions = { ...options, retainTextSnapshots: true };
     for (let attempt = 0; attempt < 3; attempt++) {
-      await this.workspace.whenFileMovesSettled();
-      const packages = this.packages.getLoadedPackages().filter((pack) => pack.mainInitialized);
-      await Promise.all(packages.map((pack) => pack.mainModule?.prepareToSerialize?.(options)));
       await this.workspace.whenWindowOperationsIdle({ prepareToUnload: false });
-      const current = this.packages.getLoadedPackages().filter((pack) => pack.mainInitialized);
-      if (
-        this.workspace.hasPendingFileMoves() ||
-        packages.length !== current.length ||
-        packages.some((pack) => !current.includes(pack))
-      )
-        continue;
+      const transitions = [];
+      for (const pack of this.packages.getLoadedPackages()) {
+        const state = this.packages.getPackageLifecycleState(pack.name);
+        if (state === "deactivating") transitions.push(this.packages.deactivatePackage(pack.name));
+        if (state === "activating") transitions.push(this.packages.activatePackage(pack.name));
+      }
+      if (transitions.length) await Promise.all(transitions);
+      await this.workspace.whenFileMovesSettled();
+      const prepared = new Map();
+      const preparations = [];
+      const failures = [];
+      for (const pack of this.packages.getLoadedPackages()) {
+        if (!pack.mainInitialized) continue;
+        const generation = this.packages.getPackageLifecycleRecord(pack.name)?.generation;
+        prepared.set(pack, { generation, module: pack.mainModule });
+        if (typeof pack.mainModule?.prepareToSerialize === "function")
+          preparations.push(
+            awaitLifecycleCleanup(failures, () => pack.mainModule.prepareToSerialize(options)),
+          );
+      }
+      if (preparations.length) await Promise.all(preparations);
+      await this.workspace.whenWindowOperationsIdle({ prepareToUnload: false });
+      const current = this.#canCapture(prepared);
+      if (current || failures.some((error) => error?.code !== "ABORT_ERR"))
+        throwLifecycleErrors(failures, "Failed to prepare workspace state");
+      if (!current) continue;
       try {
-        const state = this.serialize(options);
-        if (this.workspace.hasPendingFileMoves()) continue;
-        return options?.retainTextSnapshots
+        const state = this.serialize(captureOptions);
+        const snapshot = options?.retainTextSnapshots
           ? cloneSessionSnapshot(state)
           : portableSessionSnapshot(state);
+        if (this.#canCapture(prepared)) return snapshot;
       } catch (error) {
         if (error.code !== "STATE_SNAPSHOT_CHANGED" || attempt === 2) throw error;
       }
@@ -1415,15 +1449,36 @@ class Environment {
     throw new Error("The workspace changed while its snapshot was being prepared.");
   }
 
+  #canCapture(prepared) {
+    if (this.workspace.hasPendingFileMoves()) return false;
+    let count = 0;
+    for (const pack of this.packages.getLoadedPackages()) {
+      const record = this.packages.getPackageLifecycleRecord(pack.name);
+      if (record?.state === "activating" || record?.state === "deactivating") return false;
+      if (!pack.mainInitialized) continue;
+      const original = prepared.get(pack);
+      if (
+        !original ||
+        original.module !== pack.mainModule ||
+        original.generation !== record?.generation
+      )
+        return false;
+      count++;
+    }
+    return count === prepared.size;
+  }
+
   async #preparePackagesToUnloadWindow(signal) {
     const packages = this.packages
       .getActivePackages()
       .filter((pack) => typeof pack.mainModule?.prepareToUnloadWindow === "function");
-    if (packages.length === 0) return true;
+    if (!packages.length && !this.project.writes.pending) return true;
     const deadline = new AbortController();
     try {
       await Promise.race([
-        Promise.all(packages.map(async (pack) => pack.mainModule.prepareToUnloadWindow(signal))),
+        Promise.all(
+          packages.map(async (pack) => pack.mainModule.prepareToUnloadWindow(signal)),
+        ).then(() => this.project.writes.whenIdle()),
         delay(UNLOAD_PREPARATION_TIMEOUT_MS, undefined, { signal: deadline.signal }).then(() => {
           throw new Error("Timed out waiting for background operations to stop.");
         }),
@@ -1462,14 +1517,24 @@ class Environment {
   }
 
   async prepareToUnloadEditorWindow({ id }) {
+    if (this.#initialSession === "restoring" || this.#resetting || this.#destroyed) return false;
+    const scheduler = this.#sessionSaves;
+    const current = () => scheduler === this.#sessionSaves && !this.#resetting && !this.#destroyed;
+    const canPersist = this.#initialSession === "ready";
+    scheduler?.pause();
     const preparation = new AbortController();
     const save = async (final = false) => {
+      if (!current()) return false;
+      // Failed startup leaves the previous session intact. Use normal
+      // document prompts for any edits still present in the visible window.
+      if (!canPersist) return true;
       try {
         const options = { isUnloading: true };
         if (final) options[FINAL_CLOSE_SNAPSHOT] = true;
         await this.saveState(options);
-        return true;
+        return current();
       } catch (error) {
+        if (!current()) return false;
         console.error(error);
         this.notifications.addError("Unable to save the workspace before closing", {
           detail: error.message,
@@ -1485,10 +1550,11 @@ class Environment {
       const closing =
         !this.workspace ||
         (await this.workspace.confirmClose({
-          windowCloseRequested: true,
+          windowCloseRequested: canPersist,
           projectHasPaths: this.project.getPaths().length > 0,
         }));
 
+      if (!current()) return false;
       if (closing) {
         // Let opt-in packages drain external writers while close can still be
         // declined. After commit, the native window may force teardown.
@@ -1503,6 +1569,10 @@ class Environment {
         try {
           this.#suspendInputForNativeUnload(suspension);
           await this.applicationDelegate.commitWindowUnload(id);
+          if (!current()) {
+            suspension.dispose();
+            return false;
+          }
         } catch (error) {
           this.unloading = false;
           const failures = [error];
@@ -1550,7 +1620,10 @@ class Environment {
     } finally {
       if (!this.unloading) {
         preparation.abort();
-        if (this.workspace) this.workspace.windowLifecycleChanging = false;
+        if (current()) {
+          if (this.workspace) this.workspace.windowLifecycleChanging = false;
+          if (canPersist) scheduler?.resume();
+        }
       }
     }
   }
@@ -1891,10 +1964,11 @@ class Environment {
   #verifyCloseSnapshot(state, options) {
     // Text edits are still possible until the window commits to unloading.
     // Recheck synchronously after SQLite prepares the snapshot's text nodes.
-    if (!this.workspace.hasPendingFileMoves()) {
+    if (!this.workspace.hasPendingFileMoves() && !this.project.writes.pending) {
       const current = cloneSessionSnapshot(this.serialize(options));
       if (
         !this.workspace.hasPendingFileMoves() &&
+        !this.project.writes.pending &&
         sessionSnapshotsEqual(state, current, { compareTextByContent: true })
       )
         return;

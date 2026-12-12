@@ -996,28 +996,23 @@ describe("Environment", () => {
       });
 
       spyOn(lumineEnv, "saveState");
+      lumineEnv.saveStateDebounceInterval = 5;
 
       let mousedown = new MouseEvent("mousedown");
       lumineEnv.document.dispatchEvent(mousedown);
+      await conditionPromise(() => idleCallbacks.length > 0, "a queued snapshot");
       expect(lumineEnv.saveState).not.toHaveBeenCalled();
       spyOn(lumineEnv.applicationDelegate, "commitWindowUnload").and.resolveTo();
       await lumineEnv.prepareToUnloadEditorWindow({ id: "close", reason: "close" });
       expect(lumineEnv.saveState).toHaveBeenCalledWith({ isUnloading: true });
 
-      await conditionPromise(
-        () => idleCallbacks.length > 0,
-        "the workspace snapshot idle callback",
-      );
       idleCallbacks.shift()();
       expect(lumineEnv.saveState.calls.count()).toBe(2);
 
       mousedown = new MouseEvent("mousedown");
       lumineEnv.document.dispatchEvent(mousedown);
-      await conditionPromise(
-        () => idleCallbacks.length > 0,
-        "the workspace snapshot idle callback",
-      );
-      idleCallbacks.shift()();
+      await wait(25);
+      expect(idleCallbacks).toHaveLength(0);
       expect(lumineEnv.saveState.calls.count()).toBe(2);
 
       lumineEnv.destroy();
@@ -2502,6 +2497,38 @@ describe("Environment", () => {
     };
 
     afterEach(() => environment?.destroy());
+
+    it("keeps a partial restore out of automatic saves, project switches and native close", async () => {
+      jasmine.useRealClock();
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      env.saveStateDebounceInterval = 5;
+      const restoring = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      spyOn(env.packages, "activate").and.resolveTo();
+      spyOn(env, "deserialize").and.callFake(() => {
+        restoring.resolve();
+        return release.promise;
+      });
+      const write = spyOn(env, "persistState").and.resolveTo();
+      const opening = env.startEditorWindow();
+      try {
+        await restoring.promise;
+        env.document.dispatchEvent(new KeyboardEvent("keydown"));
+        await wait(25);
+        expect(await env.prepareToUnloadEditorWindow({ id: "partial" })).toBeFalse();
+        await expectAsync(env.saveState()).toBeRejectedWith(
+          jasmine.objectContaining({ code: "ABORT_ERR" }),
+        );
+        await expectAsync(env.project.setState([__dirname])).toBeRejectedWith(
+          jasmine.objectContaining({ code: "ABORT_ERR" }),
+        );
+        expect(write).not.toHaveBeenCalled();
+      } finally {
+        release.resolve();
+        await opening;
+      }
+      await conditionPromise(() => write.calls.count() === 1, "the deferred checkpoint");
+    });
 
     for (const alreadyInitialized of [false, true]) {
       const initialization = alreadyInitialized ? "already initialized" : "initialized at startup";
