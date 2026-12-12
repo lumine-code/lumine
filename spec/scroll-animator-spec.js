@@ -51,6 +51,15 @@ describe("ScrollAnimator", () => {
       animator.step(now);
     }
 
+    function onNextPublishedFrame(callback) {
+      const publish = component.updateScrollAnimationFrame;
+      component.updateScrollAnimationFrame = function (changes) {
+        this.updateScrollAnimationFrame = publish;
+        publish.call(this, changes);
+        callback();
+      };
+    }
+
     function runUntilDone(maxFrames = 1000) {
       let frames = 0;
       while (animator.isAnimating() && frames < maxFrames) {
@@ -95,10 +104,97 @@ describe("ScrollAnimator", () => {
       expect(windows[1].cancelAnimationFrame).not.toHaveBeenCalled();
       const initial = component.scrollTop;
       animator.scrollBy({ y: 100, duration: 120 });
+      // An already dispatched callback can arrive after cancellation.
+      windows[0].callbacks[1](100 + 2 * FRAME);
+      expect(windows[1].callbacks.length).toBe(1);
+      expect(component.scrollTop).toBe(initial);
       windows[1].callbacks[0](10000 + FRAME);
       expect(component.scrollTop).toBeGreaterThan(initial);
       expect(component.scrollTop).toBeLessThan(initial + 100);
       animator.cancel();
+    });
+
+    it("leaves no scheduled frame when a start observer cancels the glide", () => {
+      component.element.emitter.on("did-start-scroll-animation", () => animator.cancel());
+      animator.scrollBy({ y: 100, duration: 120 });
+      expect(animator.isAnimating()).toBeFalse();
+      expect(rafCallbacks).toEqual([]);
+      expect(animator.frameHandle).toBeNull();
+    });
+
+    it("stops a glide when its editor loses the window and resumes on the new clock", () => {
+      component.element.ownerDocument = { defaultView: { closed: false } };
+      animator.scrollBy({ y: 120, duration: 120 });
+      component.element.ownerDocument = { defaultView: null };
+      rafCallbacks[0](80);
+      expect(component.scrollTop).toBe(0);
+      expect(animator.isAnimating()).toBeFalse();
+      expect(animator.scrollBy({ y: 80, duration: 120 })).toBeFalse();
+      component.element.ownerDocument = { defaultView: { closed: false } };
+      animator.scrollBy({ y: 40, duration: 120 });
+      rafCallbacks[1](200);
+      expect(component.scrollTop).toBe(40);
+    });
+
+    it("lets a scroll observer replace a glide without scheduling a second frame", () => {
+      onNextPublishedFrame(() => {
+        animator.cancel();
+        animator.scrollBy({ y: 80, duration: 120 });
+      });
+      animator.scrollBy({ y: 100, duration: 120 });
+      now = FRAME;
+      rafCallbacks[0](now);
+      expect(rafCallbacks.length).toBe(2);
+      const position = component.scrollTop;
+      rafCallbacks[0](now + 200);
+      expect(component.scrollTop).toBe(position);
+      rafCallbacks[1](now + 200);
+      expect(component.scrollTop).toBe(position + 80);
+      expect(animator.isAnimating()).toBeFalse();
+    });
+
+    it("publishes momentum accepted while notifying observers of the final frame", () => {
+      const end = jasmine.createSpy("end");
+      component.element.emitter.on("did-end-scroll-animation", end);
+      onNextPublishedFrame(() => {
+        expect(animator.scrollBy({ x: 10, y: 50, momentum: true })).toBeTrue();
+      });
+      animator.scrollBy({ y: 100, duration: 120 });
+      now = 120;
+      rafCallbacks[0](now);
+      expect(component.scrollTop).toBe(100);
+      expect(component.scrollLeft).toBe(0);
+      expect(end).not.toHaveBeenCalled();
+      expect(rafCallbacks.length).toBe(2);
+      rafCallbacks[1](now + FRAME);
+      expect(component.scrollTop).toBe(150);
+      expect(component.scrollLeft).toBe(10);
+      expect(end).toHaveBeenCalledTimes(1);
+    });
+
+    it("retires the old frame before a finish observer retargets the glide", () => {
+      onNextPublishedFrame(() => animator.scrollBy({ y: 50, duration: 120 }));
+      animator.scrollBy({ y: 100, duration: 120 });
+      animator.finish();
+      expect(canceledHandles).toEqual([1]);
+      expect(rafCallbacks.length).toBe(2);
+      rafCallbacks[0](60);
+      expect(component.scrollTop).toBe(100);
+      expect(rafCallbacks.length).toBe(2);
+      expect(animator.frameHandle).toBe(2);
+      rafCallbacks[1](120);
+      expect(component.scrollTop).toBe(150);
+      expect(animator.isAnimating()).toBeFalse();
+    });
+
+    it("keeps a single frame when a start observer finishes and a scroll observer retargets", () => {
+      component.element.emitter.once("did-start-scroll-animation", () => animator.finish());
+      onNextPublishedFrame(() => animator.scrollBy({ y: 50, duration: 120 }));
+      animator.scrollBy({ y: 100, duration: 120 });
+      expect(rafCallbacks.length).toBe(1);
+      rafCallbacks[0](120);
+      expect(component.scrollTop).toBe(150);
+      expect(animator.isAnimating()).toBeFalse();
     });
 
     it("glides to the requested position and lands exactly on target", () => {

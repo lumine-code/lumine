@@ -4,6 +4,7 @@ const LineTopIndex = require("./line-top-index");
 const TextEditor = require("./text-editor");
 const PendingScrollAnchor = require("./pending-scroll-anchor");
 const ScrollAnimator = require("./scroll-animator");
+const AnimationFrame = require("./animation-frame");
 const { originForOffset, physicalExtent } = require("./scroll-coordinate-space");
 const { idleDisposals } = require("./idle-disposal-queue");
 const { mayReorderText } = require("./text-utils");
@@ -304,6 +305,8 @@ module.exports = class TextEditorComponent {
   update(props) {
     if (props.model !== this.props.model) {
       const previousProps = this.props;
+      this.stopDragging?.();
+      if (this.props.model !== previousProps.model) return;
       this.destroyBlockDecorations();
       // A nested same-model update is a no-op. Only a real replacement with
       // fresh ownership supersedes the model change currently being applied.
@@ -3211,7 +3214,7 @@ module.exports = class TextEditorComponent {
       this.refs.verticalScrollbar?.scrollbar.endDrag();
       this.refs.horizontalScrollbar?.scrollbar.endDrag();
       this.highlightsComponent?.cancelFlashes();
-      this.stopDragging?.call(this);
+      this.stopDragging?.();
       this.focused = false;
       this.stopCursorBlinking();
       this.debouncedResumeCursorBlinking.cancel();
@@ -4000,43 +4003,39 @@ module.exports = class TextEditorComponent {
   }
 
   handleMouseDragUntilMouseUp({ didDrag, didStopDragging }) {
-    let dragging = false;
+    this.stopDragging?.();
+    const dragWindow = this.window;
+    const { model } = this.props;
+    const frame = new AnimationFrame();
     let lastMousemoveEvent;
 
-    const animationFrameLoop = () => {
-      this.window.requestAnimationFrame(() => {
-        if (dragging && this.visible) {
-          // IntersectionObserver reports visibility changes asynchronously. A
-          // pane can therefore lose its layout while `visible` is still true;
-          // avoid hit-testing text nodes whose client rects have disappeared.
-          if (this.isVisible()) didDrag(lastMousemoveEvent);
-          animationFrameLoop();
-        }
-      });
+    const advance = () => {
+      if (!this.visible || this.window !== dragWindow || model.isDestroyed()) return stop();
+      // IntersectionObserver can lag behind a layout change. Keep the loop
+      // alive but avoid hit-testing text nodes whose rects have disappeared.
+      if (this.isVisible()) didDrag(lastMousemoveEvent);
+      frame.schedule(dragWindow, advance);
     };
 
-    function didMouseMove(event) {
+    const didMouseMove = (event) => {
       lastMousemoveEvent = event;
-      if (!dragging) {
-        dragging = true;
-        animationFrameLoop();
-      }
-    }
+      if (!frame.pending) frame.schedule(dragWindow, advance);
+    };
 
-    const dragWindow = this.window;
-    function didMouseUp() {
+    const stop = () => {
+      if (this.stopDragging !== stop) return;
       this.stopDragging = null;
+      frame.dispose();
       dragWindow.removeEventListener("mousemove", didMouseMove);
-      dragWindow.removeEventListener("mouseup", didMouseUp, { capture: true });
-      if (dragging) {
-        dragging = false;
-        didStopDragging();
-      }
-    }
+      dragWindow.removeEventListener("mouseup", stop, { capture: true });
+      dragWindow.removeEventListener("blur", stop);
+      if (lastMousemoveEvent && !model.isDestroyed()) didStopDragging();
+    };
 
+    this.stopDragging = stop;
     dragWindow.addEventListener("mousemove", didMouseMove);
-    dragWindow.addEventListener("mouseup", didMouseUp, { capture: true });
-    this.stopDragging = didMouseUp;
+    dragWindow.addEventListener("mouseup", stop, { capture: true });
+    dragWindow.addEventListener("blur", stop);
   }
 
   autoscrollOnMouseDrag({ clientX, clientY }, verticalOnly = false) {

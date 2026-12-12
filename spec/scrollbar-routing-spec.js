@@ -275,6 +275,35 @@ describe("Scrollbar event routing", () => {
     expect(visibility).toHaveBeenCalledTimes(1);
   });
 
+  it("retires a queued write when the scrollport changed documents after measurement", async () => {
+    const first = await fixture({ deferWrites: true });
+    const second = await fixture();
+    const { element, controller } = first.port();
+    await first.flush();
+    controller.refresh();
+    await first.flush({ writes: false });
+    second.document.body.appendChild(second.document.adoptNode(element));
+    first.drainWrites();
+    expect(controller.destroyed).toBeTrue();
+    expect(first.manager.controllers.has(element)).toBeFalse();
+    expect(controller.layer.isConnected).toBeFalse();
+  });
+
+  it("remeasures a moved port before publishing its new overlay geometry", async () => {
+    const current = await fixture({ deferWrites: true });
+    const { element, controller } = current.port();
+    const next = current.node();
+    await current.flush();
+    const previous = controller.geometry;
+    controller.refresh();
+    await current.flush({ writes: false });
+    next.appendChild(element);
+    current.drainWrites();
+    expect(controller.geometry).toBe(previous);
+    await current.flush();
+    expect(controller.geometry.scrollAncestors[0]).toBe(next);
+  });
+
   it("retires routes on removal and unregisters the manager's document listeners", async () => {
     const current = await fixture();
     const port = current.port();

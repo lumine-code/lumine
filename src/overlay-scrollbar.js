@@ -744,6 +744,20 @@ function createScrollbarRuntime() {
 
     write(snapshot) {
       if (this.destroyed || !snapshot) return;
+      // A pane transfer may move the scrollport after the read phase. Never
+      // install its old overlay or input routes into the new document.
+      if (
+        !this.element.isConnected ||
+        this.element.ownerDocument !== this.manager.document ||
+        !this.manager.document.defaultView
+      ) {
+        this.destroy();
+        return;
+      }
+      if ((snapshot.scrollAncestors[0] ?? null) !== this.element.parentElement) {
+        this.manager.invalidate(this, true);
+        return;
+      }
       for (const [property, state] of this.endStyles) {
         const value = this.element.style.getPropertyValue(property);
         const priority = this.element.style.getPropertyPriority(property);
