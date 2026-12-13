@@ -2384,6 +2384,167 @@ describe("SelectList", () => {
       return view;
     }
 
+    function actionPicker() {
+      return lumine.workspace
+        .getElement()
+        .querySelector(".select-list-actions lumine-input-dialog")
+        ?.getModel();
+    }
+
+    async function inspectActions(query, count, optionsForIndex) {
+      const names = Array.from({ length: count }, (_, i) => `spec:inspect-${100 + i}`);
+      repeatableList("stay", () => {}, {
+        supportsKeepOpen: false,
+        commands: Object.fromEntries(names.map((name) => [name, () => {}])),
+        actions: names.map((command, index) => ({
+          command,
+          context: "item",
+          disposition: "stay",
+          ...optionsForIndex(index),
+        })),
+      });
+      await host.showActions();
+      const picker = actionPicker();
+      if (query) await picker.setQuery(query);
+      const scroller = picker.getElement().querySelector("ol.list-group");
+      scroller.style.cssText = "max-height: 100px; overflow-y: auto";
+      return { names, picker, scroller };
+    }
+
+    for (const query of ["", "inspect"]) {
+      const mode = query ? "filtered" : "unfiltered";
+
+      it(`keeps the scrolled Actions viewport during ${mode} availability refreshes`, async () => {
+        let enabled = true;
+        const { names, picker, scroller } = await inspectActions(query, 40, (index) => ({
+          enabled: () => index !== 3 || enabled,
+        }));
+        await picker.selectItemById(names[1]);
+        const first = scroller.firstElementChild;
+        picker.setScrollTop(360);
+        const top = picker.getScrollTop();
+        expect(top).toBeGreaterThan(0);
+
+        lumine.commands.invalidateAvailability();
+        await flushMicrotasks();
+        await conditionPromise(() => !picker.isFiltering());
+        await new Promise(requestAnimationFrame);
+        expect(scroller.firstElementChild).toBe(first);
+        expect(picker.getScrollTop()).toBe(top);
+
+        enabled = false;
+        lumine.commands.invalidateAvailability();
+        await conditionPromise(() => scroller.querySelector('[aria-disabled="true"]'));
+        await new Promise(requestAnimationFrame);
+        expect(picker.getScrollTop()).toBe(top);
+        expect(picker.getSelectedItemId()).toBe(names[1]);
+        expect(picker.getQuery()).toBe(query);
+
+        await picker.selectNext();
+        expect(picker.getSelectedItemId()).toBe(names[2]);
+        expect(picker.getScrollTop()).toBeLessThan(top);
+
+        await picker.selectFirst();
+        picker.setScrollTop(top);
+        await picker.setQuery(query ? "inspec" : "inspect");
+        expect(picker.getSelectedItemId()).toBe(names[0]);
+        expect(picker.getScrollTop()).toBe(0);
+      });
+
+      it(`keeps the ${mode} Actions viewport when the selected action disappears`, async () => {
+        let hidden = null;
+        const { names, picker, scroller } = await inspectActions(query, 40, (index) => ({
+          when: () => index !== hidden,
+        }));
+        await picker.selectFirst();
+        picker.setScrollTop(360);
+        const top = picker.getScrollTop();
+        expect(top).toBeGreaterThan(0);
+
+        // The first fallback already has a row. The second one must be mounted again.
+        for (const [removed, selected] of [
+          [0, 1],
+          [1, 0],
+          [null, 0],
+        ]) {
+          hidden = removed;
+          lumine.commands.invalidateAvailability();
+          await flushMicrotasks();
+          await conditionPromise(() => !picker.isFiltering());
+          await new Promise(requestAnimationFrame);
+          expect(picker.getDisplayedItems().length).toBe(removed == null ? 40 : 39);
+          expect(picker.getSelectedItemId()).toBe(names[selected]);
+          expect(scroller.firstElementChild.classList.contains("selected")).toBeTrue();
+          expect(picker.getScrollTop()).toBe(top);
+        }
+        await picker.selectNext();
+        expect(picker.getSelectedItemId()).toBe(names[1]);
+        expect(picker.getScrollTop()).toBeLessThan(top);
+      });
+
+      it(`keeps expanded ${mode} Actions pages when availability changes`, async () => {
+        let enabled = true;
+        const { names, picker, scroller } = await inspectActions(query, 120, (index) => ({
+          enabled: () => index !== 3 || enabled,
+        }));
+        expect(picker.getDisplayedItems().length).toBe(99);
+        await picker.showMore();
+        await picker.selectFirst();
+        picker.setScrollTop(scroller.scrollHeight);
+        const top = picker.getScrollTop();
+        expect(top).toBeGreaterThan(0);
+
+        enabled = false;
+        lumine.commands.invalidateAvailability();
+        await conditionPromise(() => scroller.querySelector('[aria-disabled="true"]'));
+        await new Promise(requestAnimationFrame);
+        expect(picker.getSelectedItemId()).toBe(names[0]);
+        expect(picker.getDisplayedItems().length).toBe(120);
+        expect(scroller.querySelector(".show-more-item")).toBeNull();
+        expect(picker.getScrollTop()).toBe(top);
+      });
+    }
+
+    it("consumes right-clicks inside Actions without opening another level", async () => {
+      const used = jasmine.createSpy("used");
+      repeatableList("stay", used);
+      await host.showActions();
+      const picker = actionPicker();
+      const selected = picker.getSelectedItemId();
+      const trail = lumine.workspace.getModalTrail();
+      const request = spyOn(picker, "requestActions").and.callThrough();
+      const row = picker.getElement().querySelector('[role="option"]:not(.selected)');
+      const event = new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true });
+      row.dispatchEvent(event);
+      expect(event.defaultPrevented).toBeTrue();
+      expect(request).not.toHaveBeenCalled();
+      expect(picker.hasAvailableActions()).toBeFalse();
+      expect(picker.getAvailableActions()).toEqual([]);
+      expect(await picker.host.showActions()).toBeFalse();
+      expect(picker.getSelectedItemId()).toBe(selected);
+      expect(lumine.workspace.getModalTrail()).toEqual(trail);
+      expect(used).not.toHaveBeenCalled();
+      await picker.confirmSelection();
+      expect(used).toHaveBeenCalledTimes(1);
+      expect(host.isVisible()).toBeTrue();
+    });
+
+    it("returns to the original list after right-clicking an action and toggling Actions", async () => {
+      repeatableList();
+      const rightClick = (row) =>
+        row.dispatchEvent(
+          new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true }),
+        );
+      rightClick(find('[role="option"]:nth-child(2)'));
+      await conditionPromise(() => actionPicker()?.host.isVisible());
+      const picker = actionPicker();
+      rightClick(picker.getElement().querySelector('[role="option"]'));
+      await lumine.commands.dispatch(picker.getQueryEditor().getElement(), "select-list:actions");
+      expect(host.isVisible()).toBeTrue();
+      expect(view.getSelectedItem()).toBe("two");
+      expect(picker.host.isVisible()).toBeFalse();
+    });
+
     it("uses the selected item's name and description only for presentation and forwarding", async () => {
       const command = "spec:use-item";
       const used = jasmine.createSpy("used");

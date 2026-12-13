@@ -14,6 +14,7 @@ describe("ModalActionService", () => {
 
     update(options) {
       this.updates.push(options);
+      if ("status" in options) this.status = options.status;
       return Promise.resolve();
     }
 
@@ -28,8 +29,13 @@ describe("ModalActionService", () => {
     }
 
     setStatus(status) {
+      this.status = status;
       this.statuses.push(status);
       return Promise.resolve();
+    }
+
+    getStatus() {
+      return this.status;
     }
 
     destroy() {
@@ -102,7 +108,7 @@ describe("ModalActionService", () => {
         commandRegistry.element = element;
         commandRegistry.listeners = listeners;
         return new Disposable(() => {
-          commandRegistry.listeners = null;
+          if (commandRegistry.listeners === listeners) commandRegistry.listeners = null;
         });
       }),
     };
@@ -111,7 +117,7 @@ describe("ModalActionService", () => {
         keymapManager.source = source;
         keymapManager.bindings = bindings;
         return new Disposable(() => {
-          keymapManager.bindings = null;
+          if (keymapManager.bindings === bindings) keymapManager.bindings = null;
         });
       }),
     };
@@ -160,6 +166,17 @@ describe("ModalActionService", () => {
       picker.updates[0].sections.map(({ items }) => items.map(({ command }) => command)),
     ).toEqual([["spec:open", "spec:split"], ["spec:copy"]]);
     expect(pickerHost.showOptions).toEqual({ crumb: "Actions" });
+  });
+
+  it("refuses to make the shared picker its own owner", async () => {
+    const owner = { runAction() {} };
+    const actions = [action("spec:open")];
+    await service.show({ owner, actions, context: {} });
+    expect(await service.show({ owner: pickerHost, actions, context: {} })).toBe(false);
+    expect(service.owner).toBe(owner);
+    expect(picker.updates.length).toBe(1);
+    expect(service.release(owner)).toBe(true);
+    expect(pickerHost.isVisible()).toBe(false);
   });
 
   it("uses the model for data and the host for modal lifecycle", async () => {
@@ -328,6 +345,110 @@ describe("ModalActionService", () => {
     await service.show({ owner, actions: [action("spec:open")], context: {} });
     pickerHost.emitter.emit("did-cancel");
     expect(owner.cancel).toHaveBeenCalledWith("action-picker");
+  });
+
+  describe("refreshing the open menu", () => {
+    const command = "spec:open";
+    let owner, current, generation;
+
+    beforeEach(async () => {
+      current = action(command, { description: "Open the original item." });
+      owner = { getAvailableActions: () => [{ ...current }] };
+      await service.show({ owner, actions: [current], context: { itemId: "first" } });
+      generation = service.showGeneration;
+      current = action(command, { description: "Open the updated item." });
+    });
+
+    const refresh = () => service.refreshActionStates(owner, generation);
+
+    it("updates shortcut ownership as actions disappear and return", async () => {
+      const selector = ".select-list-actions lumine-text-editor[mini]";
+      current = action(command, { commandKeystrokes: ["ctrl-o"] });
+      await refresh();
+      expect(keymapManager.bindings[selector]).toEqual({ "ctrl-o": command });
+      owner.getAvailableActions = () => [];
+      await refresh();
+      expect(keymapManager.bindings).toBeNull();
+      expect(commandRegistry.listeners[command]).toBeUndefined();
+      owner.getAvailableActions = () => [current];
+      await refresh();
+      expect(keymapManager.bindings[selector]).toEqual({ "ctrl-o": command });
+      current = action(command, { commandKeystrokes: ["alt-o"] });
+      await refresh();
+      expect(keymapManager.bindings[selector]).toEqual({ "alt-o": command });
+    });
+
+    it("retries a failed update on the next invalidation and stops after success", async () => {
+      const render = Promise.withResolvers();
+      const update = spyOn(picker, "update").and.returnValue(render.promise);
+      const pending = refresh();
+      // Registering the changed commands can invalidate the same menu again
+      // before rendering finishes. That notification must not mask the failure.
+      const duplicate = refresh();
+      render.reject(new Error("Update failed"));
+      await Promise.all([pending, duplicate]);
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(picker.statuses).toEqual([{ type: "error", message: "Update failed" }]);
+
+      update.and.callThrough();
+      await refresh();
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(picker.updates.at(-1).sections[0].items).toEqual([current]);
+      expect(picker.getStatus()).toBeNull();
+      expect(commandRegistry.listeners[command].description).toBe(current.description);
+      await refresh();
+      expect(update).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps a newer refresh when an earlier update in the same menu fails late", async () => {
+      const earlier = Promise.withResolvers();
+      const update = spyOn(picker, "update").and.returnValue(earlier.promise);
+      const pending = refresh();
+      expect(update).toHaveBeenCalledTimes(1);
+      update.and.callThrough();
+      current = action(command, { enabled: false, description: "Open the latest item." });
+      await refresh();
+
+      earlier.reject(new Error("Late failure"));
+      await pending;
+      expect(picker.statuses).toEqual([]);
+      expect(picker.updates.at(-1).sections[0].items).toEqual([current]);
+      expect(commandRegistry.listeners[command].description).toBe(current.description);
+      expect(commandRegistry.listeners[command].isAvailable()).toBe(false);
+      await refresh();
+      expect(update).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps a newer warning when a failed refresh recovers", async () => {
+      const update = spyOn(picker, "update").and.rejectWith(new Error("Update failed"));
+      await refresh();
+      const warning = { type: "warning", message: "This command is unavailable." };
+      await picker.setStatus(warning);
+      update.and.callThrough();
+      await refresh();
+      expect(picker.getStatus()).toBe(warning);
+      expect(picker.updates.at(-1).sections[0].items).toEqual([current]);
+    });
+
+    it("ignores a late failure and delayed invalidations from a replaced owner", async () => {
+      const earlier = Promise.withResolvers();
+      const update = spyOn(picker, "update").and.returnValue(earlier.promise);
+      const pending = refresh();
+      expect(update).toHaveBeenCalledTimes(1);
+      update.and.callThrough();
+      const other = action(command, { description: "Open the second item." });
+      const replacement = { getAvailableActions: () => [{ ...other }] };
+      await service.show({ owner: replacement, actions: [other], context: { itemId: "second" } });
+
+      earlier.reject(new Error("Previous owner failed"));
+      await pending;
+      await refresh();
+      await service.refreshActionStates(replacement, service.showGeneration);
+      expect(service.owner).toBe(replacement);
+      expect(picker.statuses).toEqual([]);
+      expect(commandRegistry.listeners[command].description).toBe(other.description);
+      expect(update).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("ignores a stale show after a newer owner wins the shared picker", async () => {

@@ -19,6 +19,8 @@ Return an object synchronously and keep the function free of side effects. The r
 
 The Actions picker uses this wording for display, search and the forwarded command. Availability checks and dispatch use the command ID without calling `presentation`.
 
+The Actions menu tracks changes to its commands while it is open. A background update keeps the current query, expanded pages and scroll position. If the selected command disappears, selection moves to the next row at the same position, or the last remaining row. Right-clicking an action leaves the menu open. Actions do not have their own submenu.
+
 ## Completion policy
 
 The list owns whether it supports the mode. Pass `supportsKeepOpen: false` to `buildSelectList` or `addSelectList` for a surface that always completes one choice, or already stays open by its own contract. The default is `true`. An opted-out list hides the toggle from Actions, disables its F12 command and rejects `setKeepOpen(true)`. `supportsKeepOpen()` reports the capability. Updating the option to `false` immediately switches the mode off; enabling support again leaves it off until the user chooses it.

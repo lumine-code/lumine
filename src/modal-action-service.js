@@ -1,5 +1,6 @@
 "use strict";
 
+const { isDeepStrictEqual } = require("node:util");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const { humanizeKeystroke } = require("@lumine-code/underscore-plus");
 const changeAffectsTarget = require("./command-availability-change");
@@ -29,14 +30,17 @@ module.exports = class ModalActionService {
     this.context = null;
     this.pendingOwner = null;
     this.showGeneration = 0;
-    this.actionStateGeneration = 0;
+    this.requestedActions = null;
+    this.refreshError = null;
+    this.refreshPending = null;
     this.actionCommands = null;
     this.destroyed = false;
   }
 
   async show({ owner, actions, context, infoMessage = null }) {
     if (this.destroyed) throw new Error("ModalActionService has been destroyed.");
-    if (!owner || !Array.isArray(actions) || actions.length === 0) return false;
+    if (!owner || owner === this.pickerHost || !Array.isArray(actions) || actions.length === 0)
+      return false;
 
     const picker = this.getPicker();
     const generation = ++this.showGeneration;
@@ -58,17 +62,10 @@ module.exports = class ModalActionService {
     this.pendingOwner = null;
     this.owner = owner;
     this.context = capturedContext;
+    this.requestedActions = actions;
     this.actionCommands = actions.map(({ command }) => command);
     this.actionsByCommand = new Map(actions.map((action) => [action.command, action]));
 
-    const keyBindings = {};
-    for (const action of actions) {
-      for (const keystrokes of action.commandKeystrokes ?? []) {
-        if (!Object.prototype.hasOwnProperty.call(keyBindings, keystrokes)) {
-          keyBindings[keystrokes] = action.command;
-        }
-      }
-    }
     this.registerForwarders(actions);
     const registrations = [];
     if (this.commandRegistry.onDidChange) {
@@ -78,13 +75,6 @@ module.exports = class ModalActionService {
           if (!changeAffectsTarget(change, source)) return;
           if (change?.target && changeAffectsTarget(change, picker.getElement())) return;
           this.scheduleActionStateRefresh(owner, generation);
-        }),
-      );
-    }
-    if (Object.keys(keyBindings).length > 0) {
-      registrations.push(
-        this.keymapManager.add("core:modal-action-service", {
-          ".select-list-actions lumine-text-editor[mini]": keyBindings,
         }),
       );
     }
@@ -114,7 +104,11 @@ module.exports = class ModalActionService {
 
   registerForwarders(actions) {
     const forwarders = {};
+    const keyBindings = {};
     for (const action of actions) {
+      for (const keystrokes of action.commandKeystrokes ?? []) {
+        if (!Object.hasOwn(keyBindings, keystrokes)) keyBindings[keystrokes] = action.command;
+      }
       forwarders[action.command] = {
         ...(action.displayName ? { displayName: action.displayName } : {}),
         ...(action.description ? { description: action.description } : {}),
@@ -125,8 +119,23 @@ module.exports = class ModalActionService {
         },
       };
     }
+    const next = new CompositeDisposable(
+      this.commandRegistry.add(this.picker.getElement(), forwarders),
+    );
+    try {
+      if (Object.keys(keyBindings).length > 0) {
+        next.add(
+          this.keymapManager.add("core:modal-action-service", {
+            ".select-list-actions lumine-text-editor[mini]": keyBindings,
+          }),
+        );
+      }
+    } catch (error) {
+      next.dispose();
+      throw error;
+    }
     this.commandForwarders?.dispose();
-    this.commandForwarders = this.commandRegistry.add(this.picker.getElement(), forwarders);
+    this.commandForwarders = next;
   }
 
   sectionsForActions(actions) {
@@ -152,10 +161,16 @@ module.exports = class ModalActionService {
   }
 
   scheduleActionStateRefresh(owner, generation) {
-    if (this.refreshPending) return;
-    this.refreshPending = true;
+    if (
+      this.owner !== owner ||
+      generation !== this.showGeneration ||
+      this.refreshPending === generation
+    )
+      return;
+    this.refreshPending = generation;
     queueMicrotask(() => {
-      this.refreshPending = false;
+      if (this.refreshPending !== generation) return;
+      this.refreshPending = null;
       void this.refreshActionStates(owner, generation).catch(() => {});
     });
   }
@@ -164,31 +179,49 @@ module.exports = class ModalActionService {
     if (this.owner !== owner || this.showGeneration !== showGeneration || !this.actionCommands) {
       return;
     }
-    const generation = ++this.actionStateGeneration;
+    let request = this.requestedActions;
+    const isCurrent = () =>
+      this.owner === owner &&
+      this.showGeneration === showGeneration &&
+      this.requestedActions === request;
     try {
       const current = new Map(
         owner.getAvailableActions(this.context).map((action) => [action.command, action]),
       );
+      if (!isCurrent()) return;
       const actions = this.actionCommands.map((command) => current.get(command)).filter(Boolean);
-      // An item replaced under the same ID can supply different wording.
-      const changed = actions.some(({ command, displayName, description }) => {
-        const previous = this.actionsByCommand.get(command);
-        return previous?.displayName !== displayName || previous?.description !== description;
+      // Coalesce identical notifications even during filtering. Only publish
+      // new forwarders after the latest request has successfully rendered.
+      if (isDeepStrictEqual(actions, request)) return;
+      request = actions;
+      this.requestedActions = actions;
+      await this.picker.update({
+        sections: this.sectionsForActions(actions),
+        itemUpdateOptions: { selection: { mode: "preserve-position" }, preserveViewport: true },
+        ...(this.refreshError && this.picker.getStatus() === this.refreshError && { status: null }),
       });
+      if (!isCurrent()) return;
+      this.refreshError = null;
+      // Hidden rows must release their shortcuts. Enabled state alone is
+      // checked live and does not require replacing registrations.
+      const changed =
+        actions.length !== this.actionsByCommand.size ||
+        actions.some((action) => {
+          const previous = this.actionsByCommand.get(action.command);
+          return (
+            !previous ||
+            previous.displayName !== action.displayName ||
+            previous.description !== action.description ||
+            !isDeepStrictEqual(previous.commandKeystrokes, action.commandKeystrokes)
+          );
+        });
       if (changed) this.registerForwarders(actions);
       this.actionsByCommand = new Map(actions.map((action) => [action.command, action]));
-      await this.picker.update({ sections: this.sectionsForActions(actions) });
     } catch (error) {
-      if (
-        this.owner === owner &&
-        this.showGeneration === showGeneration &&
-        this.actionStateGeneration === generation
-      ) {
-        await this.picker.setStatus({
-          type: "error",
-          message: error?.message ?? String(error),
-        });
-      }
+      if (!isCurrent()) return;
+      this.requestedActions = null;
+      this.refreshError = { type: "error", message: error?.message ?? String(error) };
+      await this.picker.setStatus(this.refreshError);
     }
   }
 
@@ -219,6 +252,8 @@ module.exports = class ModalActionService {
             context: "item",
             disposition: "stay",
             primary: true,
+            // Confirm the owner's action without advertising a nested Actions menu.
+            when: ({ source }) => source === "primary",
           },
         ],
         getItemId: (action) => action.command,
@@ -346,7 +381,9 @@ module.exports = class ModalActionService {
     this.context = null;
     this.actionCommands = null;
     this.actionsByCommand = null;
-    this.actionStateGeneration++;
+    this.requestedActions = null;
+    this.refreshError = null;
+    this.refreshPending = null;
     if (clearPicker && this.picker && !this.picker.isDestroyed?.()) {
       void this.picker
         .update({ sections: [], query: "", infoMessage: null, status: null })

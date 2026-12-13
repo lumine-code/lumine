@@ -1898,6 +1898,7 @@ class SelectList extends InputDialog {
   }
 
   didContextMenuItem(itemIndex) {
+    if (this.props.internalActionPalette) return true;
     if (this.isFiltering()) return false;
     this.selectIndex(itemIndex);
     if (!this.host) return false;
