@@ -457,7 +457,8 @@ module.exports = class WorkspaceCenter {
    * @public
    * @status extended
    *
-   * @returns {Boolean} Whether any document window in this center holds a pane item.
+   * Check for pane items across the main and detached windows.
+   * @returns {Boolean} True if any document window in this center holds a pane item.
    */
   hasPaneItems() {
     for (const container of this.containers.keys()) {

@@ -1661,6 +1661,7 @@ module.exports = class Pane {
    * `savePendingChanges(beforeSave)` can queue the save behind its current
    * edits and await `beforeSave()` immediately before writing.
    *
+   * @param {PaneItemSaveBatch} [saves] - Save batch that avoids writing shared documents twice.
    * @returns {Promise<Array<*>>} that resolves when all items have been saved.
    * @category Saving Items
    */

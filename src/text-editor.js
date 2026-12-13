@@ -5252,7 +5252,8 @@ module.exports = class TextEditor {
    * @public
    * @status extended
    *
-   * @returns {Boolean} Whether at least one selection contains text.
+   * Check all selections for selected text.
+   * @returns {Boolean} True if at least one selection contains text.
    */
   hasNonEmptySelection() {
     return this.selections.some((selection) => !selection.isEmpty());

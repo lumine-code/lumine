@@ -916,7 +916,8 @@ module.exports = class Dock {
    * @public
    * @status extended
    *
-   * @returns {Boolean} Whether any pane in this dock holds an item, even when hidden.
+   * Check for pane items even when the dock is hidden.
+   * @returns {Boolean} True if at least one pane in this dock holds an item.
    */
   hasPaneItems() {
     return this.paneContainer.hasPaneItems();

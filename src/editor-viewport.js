@@ -13,6 +13,8 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
+   * Configure how the observer measures and reports editor viewports.
    * @param {Object} [options] - Viewport observation settings.
    * @param {Number} [options.margin=50] - Extra buffer rows on either side.
    * @param {Number} [options.delay=150] - Milliseconds to wait after scrolling.
@@ -43,6 +45,8 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
+   * Subscribe to the visible buffer range on reveal and after scrolling settles.
    * @param {Function} callback - Receives `{ editor, range }` with inclusive buffer rows.
    * @returns {Disposable} A subscription to settled updates.
    */
@@ -53,6 +57,8 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
+   * Subscribe to viewport changes as they happen.
    * @param {Function} callback - Receives `{ editor }` for immediate local updates.
    * @returns {Disposable} A subscription to viewport changes.
    */
@@ -63,6 +69,7 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
    * Start tracking a non-mini editor until it is destroyed or unwatched.
    * @param {TextEditor} editor - The editor to observe.
    * @param {Function} [onDestroy] - Called after removing a destroyed editor.
@@ -222,6 +229,8 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
+   * Measure the visible buffer rows with the requested margin.
    * @param {TextEditor} editor - The editor to measure.
    * @param {Number} [margin] - Override the configured buffer row margin.
    * @returns {Array<Number>} The first and last buffer row, or `[0, 0]` when disabled.
@@ -233,6 +242,8 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
+   * Measure the buffer range only while the watched editor is visible.
    * @param {TextEditor} editor - The watched editor to measure.
    * @returns {Array<Number>|null} A padded range, or `null` while the view is hidden.
    */
@@ -243,6 +254,7 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
    * Stop tracking an editor and cancel any pending notification.
    * @param {TextEditor} editor - The editor to release.
    */
@@ -260,6 +272,7 @@ module.exports = class EditorViewport {
   /**
    * @public
    * @status public
+   *
    * Release all tracked editors and subscriptions.
    */
   dispose() {

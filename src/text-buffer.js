@@ -949,6 +949,7 @@ class TextBuffer {
    * @public
    * @status extended
    *
+   * Get the revision of this buffer's backing path.
    * @returns {Number} A buffer-local revision that changes before observers
    *   receive a change to the backing path. Saving to the same path keeps it.
    */

@@ -13,6 +13,8 @@ module.exports = class AnimationFrame {
   /**
    * @public
    * @status extended
+   *
+   * Check whether a frame has been requested.
    * @returns {Boolean} Whether a callback is waiting for its frame.
    */
   get pending() {

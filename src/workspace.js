@@ -4403,7 +4403,13 @@ module.exports = class Workspace extends Model {
     return _.flatten(this.getPaneContainers().map((container) => container.getPaneItems()));
   }
 
-  /** @public Returns whether any pane in this workspace contains an item. */
+  /**
+   * @public
+   * @status extended
+   *
+   * Check whether any pane in this workspace contains an item.
+   * @returns {Boolean} True if at least one pane has an item.
+   */
   hasPaneItems() {
     return this.getPaneContainers().some((container) => container.hasPaneItems());
   }
@@ -4411,6 +4417,8 @@ module.exports = class Workspace extends Model {
   /**
    * @public
    * @status extended
+   *
+   * Find all attached pane items with the given URI.
    * @param {String} uri - The exact non-empty URI returned by a pane item.
    * @returns {Array<Object>} A fresh array of matching live items in workspace order.
    * @category Pane Items
@@ -4422,6 +4430,8 @@ module.exports = class Workspace extends Model {
   /**
    * @public
    * @status extended
+   *
+   * Find the first attached pane item with the given URI.
    * @param {String} uri - The exact non-empty URI returned by a pane item.
    * @returns {Object|undefined} The first matching live item in workspace order.
    * @category Pane Items
@@ -4433,6 +4443,8 @@ module.exports = class Workspace extends Model {
   /**
    * @public
    * @status extended
+   *
+   * Look up a pane item by its singleton key.
    * @param {String} key - A resource key returned by an item's getSingletonKey().
    * @returns {Object|undefined} The attached item owning this key, if any.
    * @category Pane Items
@@ -4522,6 +4534,7 @@ module.exports = class Workspace extends Model {
    * @public
    * @status extended
    *
+   * Find all open pane editors that share a buffer.
    * @param {TextBuffer} buffer - A document shared by one or more views.
    * @returns {Array<TextEditor>} Open pane editors for this buffer in workspace order.
    * @category Text Editors
@@ -4534,6 +4547,7 @@ module.exports = class Workspace extends Model {
    * @public
    * @status extended
    *
+   * Find an open pane editor by ID.
    * @param {Number|String} id - An editor ID or its string representation.
    * @returns {TextEditor|undefined} The open pane editor with this ID.
    * @category Text Editors

@@ -307,6 +307,8 @@ module.exports = class PaneContainer {
   /**
    * @public
    * @status extended
+   *
+   * Check whether the current layout contains a pane.
    * @param {Pane} pane - A pane whose membership to check.
    * @returns {Boolean} Whether the pane belongs to the current layout.
    */
@@ -404,7 +406,8 @@ module.exports = class PaneContainer {
    * @public
    * @status extended
    *
-   * @returns {Boolean} Whether any pane in this container holds an item.
+   * Check for items across the panes in this container.
+   * @returns {Boolean} True if at least one pane holds an item.
    * @category Pane Items
    */
   hasPaneItems() {
