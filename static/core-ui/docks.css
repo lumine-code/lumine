@@ -1,5 +1,30 @@
 /* Dock -------------- */
 
+/* Keep the requested size when the window shrinks or a second dock opens.
+   The wrapper is positioned independently, so it must follow the mask's limit. */
+lumine-workspace-axis.horizontal {
+  container-type: size;
+  --side-dock-max-width: 50cqw;
+
+  &:has(> lumine-panel-container.left > lumine-dock > .lumine-dock-open):has(
+      > lumine-panel-container.right > lumine-dock > .lumine-dock-open
+    ) {
+    --side-dock-max-width: 33cqw;
+  }
+}
+
+.lumine-dock-inner.lumine-dock-open {
+  &:is(.left, .right) > .lumine-dock-mask,
+  &:is(.left, .right) > .lumine-dock-mask > .lumine-dock-content-wrapper {
+    max-width: var(--side-dock-max-width);
+  }
+
+  &.bottom > .lumine-dock-mask,
+  &.bottom > .lumine-dock-mask > .lumine-dock-content-wrapper {
+    max-height: 50cqh;
+  }
+}
+
 /* The actual dock element is used as a kind of placeholder in the DOM, relative
    to which its children can be positioned. */
 lumine-dock {

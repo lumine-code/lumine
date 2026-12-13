@@ -1,4 +1,27 @@
 const SPLITS = new Set(["left", "right", "up", "down"]);
+const DOCK_EDGE_SIZE = 16;
+
+// Only the edge facing the editor can grow. A bottom dock's tab strip has
+// its own insertion target, so measure its band from the top of the content.
+function dockSplitForPoint(location, container, pane, content, x, y) {
+  switch (location) {
+    case "left":
+      return pane.right === container.right && x >= container.right - DOCK_EDGE_SIZE
+        ? "right"
+        : null;
+    case "right":
+      return pane.left === container.left && x <= container.left + DOCK_EDGE_SIZE ? "left" : null;
+    case "bottom":
+      return pane.top === container.top && y <= content.top + DOCK_EDGE_SIZE ? "up" : null;
+  }
+  return null;
+}
+
+function boundsForDockSplit(rect, split, size) {
+  const { left, top, width, height } = rect;
+  if (split === "up") return { left, top: top - size, width, height: size };
+  return { left: split === "right" ? rect.right : left - size, top, width: size, height };
+}
 
 function splitForPoint(rect, x, y) {
   if (!rect || rect.width <= 0 || rect.height <= 0) return null;
@@ -32,4 +55,4 @@ function boundsForSplit(rect, split) {
   return bounds;
 }
 
-module.exports = { SPLITS, splitForPoint, boundsForSplit };
+module.exports = { SPLITS, splitForPoint, boundsForSplit, dockSplitForPoint, boundsForDockSplit };

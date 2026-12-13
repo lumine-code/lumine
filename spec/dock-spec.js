@@ -533,6 +533,100 @@ describe("Dock", () => {
     });
   });
 
+  describe("dock size limits", () => {
+    let root, originalStyle, left, right, bottom;
+
+    beforeEach(() => {
+      root = lumine.workspace.getElement();
+      originalStyle = root.style.cssText;
+      root.style.cssText = "position: fixed; top: 0; left: 0; width: 800px; height: 500px;";
+      jasmine.attachToDOM(root);
+      left = lumine.workspace.getLeftDock();
+      right = lumine.workspace.getRightDock();
+      bottom = lumine.workspace.getBottomDock();
+    });
+
+    afterEach(() => {
+      root.style.cssText = originalStyle;
+    });
+
+    function expectWidth(dock, width) {
+      expect(dock.getElement().offsetWidth).toBe(width);
+      expect(dock.refs.wrapperElement.offsetWidth).toBe(width);
+    }
+
+    it("caps one side at 50% and both at 33% each as docks and the workspace change", () => {
+      bottom.setState({ visible: true, size: 180 });
+      left.setState({ visible: true, size: 550 });
+      expectWidth(left, 400);
+
+      right.setState({ visible: true, size: 600 });
+      expectWidth(left, 264);
+      expectWidth(right, 264);
+      expect(root.verticalAxis.offsetWidth).toBe(272);
+
+      root.style.width = "1000px";
+      expectWidth(left, 330);
+      expectWidth(right, 330);
+      expect(bottom.getElement().offsetHeight).toBe(180);
+
+      left.hide();
+      expectWidth(right, 500);
+      root.style.width = "1400px";
+      expectWidth(right, 600);
+    });
+
+    it("caps the bottom dock at half the height available above the footer", () => {
+      const item = document.createElement("div");
+      item.style.height = "40px";
+      const footer = lumine.workspace.addFooterPanel({ item });
+      bottom.setState({ visible: true, size: 280 });
+      expect(root.verticalAxis.offsetHeight).toBe(460);
+      expect(bottom.getElement().offsetHeight).toBe(230);
+      expect(bottom.refs.wrapperElement.offsetHeight).toBe(230);
+
+      footer.hide();
+      expect(bottom.getElement().offsetHeight).toBe(250);
+      root.style.height = "640px";
+      expect(bottom.getElement().offsetHeight).toBe(280);
+    });
+
+    it("releases the opposite side's limit when a temporary drag target closes", () => {
+      left.setState({ visible: true, size: 365 });
+      right.handleToggleButtonDragEnter();
+      try {
+        expectWidth(left, 264);
+        expectWidth(right, 264);
+      } finally {
+        right.draggedOut();
+      }
+      expectWidth(left, 365);
+    });
+
+    it("limits manual resizing even when the pointer travels well past the maximum", () => {
+      function dragGrip(dock, position) {
+        const grip = dock.getElement().querySelector(".lumine-dock-resize-handle");
+        const bounds = grip.getBoundingClientRect();
+        grip.dispatchEvent(
+          new MouseEvent("mousedown", { clientX: bounds.left, clientY: bounds.top, buttons: 1 }),
+        );
+        window.dispatchEvent(new MouseEvent("mousemove", { ...position, buttons: 1 }));
+        window.dispatchEvent(new MouseEvent("mouseup"));
+      }
+
+      left.setState({ visible: true, size: 150 });
+      dragGrip(left, { clientX: 700 });
+      expectWidth(left, 400);
+      right.setState({ visible: true, size: 150 });
+      dragGrip(right, { clientX: 100 });
+      expectWidth(right, 264);
+      expectWidth(left, 264);
+      bottom.setState({ visible: true, size: 150 });
+      dragGrip(bottom, { clientY: 40 });
+      expect(bottom.getElement().offsetHeight).toBe(250);
+    });
+  });
+
   describe("resize handle hit testing", () => {
     let workspace, controllers;
 
@@ -917,8 +1011,10 @@ describe("Dock", () => {
         expect(dockElement.offsetWidth).toBe(item.getPreferredWidth());
       });
 
-      it("resizes a horizontally-oriented dock to the current item's preferred width", async () => {
-        jasmine.attachToDOM(lumine.workspace.getElement());
+      it("resizes a bottom dock to the current item's preferred height", async () => {
+        const root = lumine.workspace.getElement();
+        root.style.height = "700px";
+        jasmine.attachToDOM(root);
 
         const item = {
           element: document.createElement("div"),
@@ -1066,7 +1162,9 @@ describe("Dock", () => {
       ["bottom", "getBottomDock", "offsetHeight", 157],
     ]) {
       it(`reserves the preferred ${location} dock size before adding the item`, () => {
-        jasmine.attachToDOM(lumine.workspace.getElement());
+        const root = lumine.workspace.getElement();
+        root.style.height = "500px";
+        jasmine.attachToDOM(root);
         const dock = lumine.workspace[getDock]();
         let preferredSize = preferred;
         const item = {

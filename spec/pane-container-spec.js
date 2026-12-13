@@ -50,6 +50,53 @@ describe("PaneContainer", () => {
     expect(container.hasPaneItems()).toBeFalse();
   });
 
+  it("adds a full column next to stacked dock panes and restores the stack on cancellation", () => {
+    const container = new PaneContainer({ ...params, location: "left" });
+    try {
+      const top = container.getRoot();
+      const bottom = top.splitDown({ activate: false });
+      const stack = container.getRoot();
+      top.setFlexScale(0.75);
+      bottom.setFlexScale(1.25);
+      const before = container.serialize();
+
+      const column = bottom.splitAtContainerEdge("right", { activate: false });
+      expect(container.getRoot().getOrientation()).toBe("horizontal");
+      expect(container.getRoot().getChildren()).toEqual([stack, column]);
+      expect(container.getActivePane()).toBe(top);
+
+      column.destroy();
+      expect(container.getRoot()).toBe(stack);
+      expect(container.serialize()).toEqual(before);
+    } finally {
+      container.destroy();
+    }
+  });
+
+  it("inserts a full row above a nested row on the existing dock axis", () => {
+    const container = new PaneContainer({ ...params, location: "bottom" });
+    try {
+      const left = container.getRoot();
+      const bottom = left.splitDown({ activate: false });
+      const root = container.getRoot();
+      const right = left.splitRight({ activate: false });
+      const row = left.getParent();
+      row.setFlexScale(1.25);
+      bottom.setFlexScale(0.75);
+      const before = container.serialize();
+
+      const top = right.splitAtContainerEdge("up", { activate: false, flexScale: 1.25 });
+      expect(container.getRoot()).toBe(root);
+      expect(root.getChildren()).toEqual([top, row, bottom]);
+      expect(root.getChildren().map((child) => child.getFlexScale())).toEqual([1.25, 1.25, 0.75]);
+
+      top.destroy();
+      expect(container.serialize()).toEqual(before);
+    } finally {
+      container.destroy();
+    }
+  });
+
   describe("::paneForItem()", () => {
     it("finds live membership without copying item lists", () => {
       const container = new PaneContainer(params);

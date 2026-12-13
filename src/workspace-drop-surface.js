@@ -2,9 +2,30 @@ const { Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const AnimationFrame = require("./animation-frame");
 const { nativeSummary } = require("./workspace-drop-protocol");
 const { SPLITS, splitForPoint, boundsForSplit } = require("./workspace-drop-geometry");
+
 function paneForElement(element) {
   return element?.closest?.("lumine-pane")?.getModel?.() ?? null;
 }
+
+// The divider and its toggle are outside the pane container. Project a hit
+// onto the adjacent pane, leaving the reveal button on a hidden dock alone.
+function paneAtDockDivider(event) {
+  const divider = event.target?.closest?.(
+    ".lumine-dock-resize-handle-resizable, .lumine-dock-toggle-button-visible",
+  );
+  const container = divider
+    ?.closest("lumine-dock")
+    ?.querySelector(".lumine-dock-resize-handle-resizable + lumine-pane-container");
+  if (!container) return;
+  const bounds = container.getBoundingClientRect();
+  const x = Math.max(bounds.left, Math.min(event.clientX, bounds.right));
+  const y = Math.max(bounds.top, Math.min(event.clientY, bounds.bottom));
+  return [...container.querySelectorAll("lumine-pane")].find((pane) => {
+    const rect = pane.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  });
+}
+
 // A physical document owns its drag preview and capture listeners. Source
 // sessions, provider contracts and commit acknowledgements stay in the workspace.
 module.exports = class WorkspaceDropSurface {
@@ -128,7 +149,7 @@ module.exports = class WorkspaceDropSurface {
         throw Object.assign(new Error("The destination editor window has closed."), {
           code: "ABORT_ERR",
         });
-      if (prepared.allowSplit === false) context.candidateSplit = null;
+      if (prepared.allowSplit === false) context.candidateSplit = context.dockSplit = null;
 
       let result;
       if (typeof claim.provider.perform === "function") {
@@ -136,8 +157,9 @@ module.exports = class WorkspaceDropSurface {
       } else {
         result = await claim.provider.drop({ ...context, prepared });
       }
-      if (context.createdPane?.isAlive?.() && context.createdPane.getItems().length === 0) {
-        context.createdPane.destroy();
+      if (context.createdPane?.isAlive?.()) {
+        if (context.createdPane.getItems().length === 0) context.createdPane.destroy();
+        else if (context.dockSplit) context.dockSplit.dock.applyEdgeSplit(context.dockSplit);
       }
       claim.target.adapter?.onDropFinished?.({ ...context, result });
       this.clearActiveClaim(claim);
@@ -163,7 +185,7 @@ module.exports = class WorkspaceDropSurface {
   }
 
   findClaim(event, payload) {
-    for (const target of this.targetCandidates(event)) {
+    for (const target of this.targetCandidates(event, payload.offer)) {
       const context = this.contextForTarget(event, target, payload);
       if (!context) continue;
       for (const { provider } of this.manager.providers) {
@@ -178,14 +200,14 @@ module.exports = class WorkspaceDropSurface {
           context.offer.allowedLocations;
         if (locations?.length && !locations.includes(context.location)) continue;
         if (target.adapter?.canDrop?.({ ...context, proposal, provider }) === false) continue;
-        if (proposal.allowSplit === false) context.candidateSplit = null;
+        if (proposal.allowSplit === false) context.candidateSplit = context.dockSplit = null;
         return { target, provider, proposal, context };
       }
     }
     return null;
   }
 
-  targetCandidates(event) {
+  targetCandidates(event, offer) {
     const path = event.composedPath?.() || this.eventPath(event.target);
     const candidates = this.manager.targets
       .filter(
@@ -197,7 +219,9 @@ module.exports = class WorkspaceDropSurface {
         const depth = path.indexOf(a.element) - path.indexOf(b.element);
         return depth || b.priority - a.priority || a.order - b.order;
       });
-    const paneElement = path.find((element) => element?.matches?.("lumine-pane"));
+    const paneElement =
+      path.find((element) => element?.matches?.("lumine-pane")) ??
+      (offer.kind === "pane-item" && paneAtDockDivider(event));
     const paneFallbackAllowed =
       candidates.length === 0 || candidates.some((target) => target.adapter?.allowPaneFallback);
     if (paneElement && paneFallbackAllowed) {
@@ -225,12 +249,17 @@ module.exports = class WorkspaceDropSurface {
     const dropElement = target.adapter?.dropElement || itemViews || target.element;
     const rect = dropElement.getBoundingClientRect();
     let candidateSplit = null;
-    const sourceIsOnlyItemHere =
-      offer.source?.onlyItem &&
-      offer.source.windowId === this.manager.windowService.getId() &&
-      offer.source.paneId === pane.id;
-    if (target.builtin && pane.getItems().length > 0 && !sourceIsOnlyItemHere) {
-      candidateSplit = splitForPoint(rect, event.clientX, event.clientY);
+    let dockSplit = null;
+    const closingPaneId =
+      offer.source?.onlyItem && offer.source.windowId === this.manager.windowService.getId()
+        ? offer.source.paneId
+        : null;
+    if (target.builtin && pane.getItems().length > 0 && closingPaneId !== pane.id) {
+      if (location !== "center" && offer.kind === "pane-item") {
+        const dock = this.manager.workspace.paneContainers[location];
+        dockSplit = dock.planEdgeSplit(pane, rect, event, closingPaneId);
+      }
+      candidateSplit = dockSplit?.direction ?? splitForPoint(rect, event.clientX, event.clientY);
     }
     let context = {
       manager: this.manager,
@@ -247,6 +276,7 @@ module.exports = class WorkspaceDropSurface {
       surface: target.adapter?.surface || "custom",
       index: pane.getActiveItemIndex() + 1,
       candidateSplit,
+      dockSplit,
     };
     const additions =
       typeof target.adapter === "function"
@@ -260,8 +290,16 @@ module.exports = class WorkspaceDropSurface {
     context.resolvePane = ({ allowSplit = true, split = context.candidateSplit } = {}) => {
       if (context.resolvedPane) return context.resolvedPane;
       if (!allowSplit || !SPLITS.has(split)) return (context.resolvedPane = context.pane);
-      const method = `split${split[0].toUpperCase()}${split.slice(1)}`;
-      context.createdPane = context.pane[method]({ activate: false });
+      if (context.dockSplit?.direction === split) {
+        context.createdPane = context.pane.splitAtContainerEdge(split, {
+          activate: false,
+          flexScale: context.dockSplit.flexScale,
+        });
+      } else {
+        context.dockSplit = null;
+        const method = `split${split[0].toUpperCase()}${split.slice(1)}`;
+        context.createdPane = context.pane[method]({ activate: false });
+      }
       return (context.resolvedPane = context.createdPane);
     };
     return context;
@@ -297,8 +335,9 @@ module.exports = class WorkspaceDropSurface {
       return this.hideOverlay();
     }
     const split = proposal.allowSplit === false ? null : context.candidateSplit;
-    const rect = context.dropElement.getBoundingClientRect();
-    const bounds = boundsForSplit(rect, split);
+    const bounds =
+      context.dockSplit?.bounds ??
+      boundsForSplit(context.dropElement.getBoundingClientRect(), split);
     // Move a fixed-size, text-free rectangle instead of laying out and painting
     // a new box for every preview. Keep fractional pane bounds intact.
     const transform = `translate(${bounds.left}px, ${bounds.top}px) scale(${bounds.width}, ${bounds.height})`;

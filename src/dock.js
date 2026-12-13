@@ -5,6 +5,7 @@ const AnimationFrame = require("./animation-frame");
 const PaneContainer = require("./pane-container");
 const { beginLayoutDrag, onDidLoseLayoutFocus } = require("./layout-drag");
 const { isItemAllowedInLocation } = require("./pane-item-locations");
+const { dockSplitForPoint, boundsForDockSplit } = require("./workspace-drop-geometry");
 
 const $ = etch.dom;
 const MINIMUM_SIZE = 100;
@@ -389,6 +390,62 @@ module.exports = class Dock {
     }
   }
 
+  // CSS resolves the same limits for restored sizes, live resizing and drops.
+  maximumSize() {
+    const style = this.element.ownerDocument.defaultView.getComputedStyle(this.refs.wrapperElement);
+    const limit = parseFloat(this.location === "bottom" ? style.maxHeight : style.maxWidth);
+    return Number.isFinite(limit) ? limit : Infinity;
+  }
+
+  // Preview against the current layout. Changing size while dragging would move
+  // the edge out from under the pointer and switch back to an ordinary split.
+  planEdgeSplit(pane, content, event, closingPaneId) {
+    if (!this.isContentVisible() || !this.element?.isConnected) return null;
+    const container = this.paneContainer.getElement().getBoundingClientRect();
+    const direction = dockSplitForPoint(
+      this.location,
+      container,
+      pane.getElement().getBoundingClientRect(),
+      content,
+      event.clientX,
+      event.clientY,
+    );
+    if (!direction) return null;
+
+    const { anchor } = pane.containerEdge(direction);
+    const root = this.paneContainer.getRoot();
+    // Moving the only tab out of an existing column (row) replaces it.
+    // An empty pane nested inside a stack doesn't remove the whole column.
+    if (
+      closingPaneId != null &&
+      anchor !== root &&
+      root.getChildren().some((child) => !child.orientation && child.id === closingPaneId)
+    )
+      return null;
+
+    const dimension = this.widthOrHeight;
+    const rect = this.element.getBoundingClientRect();
+    const available = this.maximumSize() - rect[dimension];
+    if (available < MINIMUM_SIZE) return null;
+    const edgeSize = anchor.getElement().getBoundingClientRect()[dimension];
+    if (edgeSize <= 0) return null;
+    const growth = Math.min(available, Math.max(MINIMUM_SIZE, edgeSize));
+    return {
+      dock: this,
+      direction,
+      bounds: boundsForDockSplit(container, direction, growth),
+      flexScale: (anchor === root ? 1 : anchor.getFlexScale()) * (growth / edgeSize),
+      previousSize: this.state.size,
+      size: rect[dimension] + growth,
+    };
+  }
+
+  applyEdgeSplit(plan) {
+    // A transfer can complete asynchronously after the user resizes a dock.
+    if (!this.destroyed && this.state.size === plan.previousSize)
+      this.setState({ size: plan.size });
+  }
+
   handleMouseMove(event) {
     if (event.buttons === 0) {
       // We missed the mouseup event. For some reason it happens on Windows
@@ -417,7 +474,8 @@ module.exports = class Dock {
     // Read geometry and synchronously commit only the newest pointer position
     // once per frame. Programmatic sizing still uses setState immediately.
     const rect = this.element.getBoundingClientRect();
-    this.setState({ size: this.resizeSizeAt(rect, position) + this.resizeGrabOffset });
+    const size = this.resizeSizeAt(rect, position) + this.resizeGrabOffset;
+    this.setState({ size: Math.min(this.maximumSize(), Math.max(MINIMUM_SIZE, size)) });
   }
 
   resizeSizeAt(rect, { clientX, clientY }) {

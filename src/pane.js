@@ -1901,26 +1901,42 @@ module.exports = class Pane {
     return this.split("vertical", "after", params);
   }
 
-  split(orientation, side, params) {
+  // An edge drop adds a whole column or row, even when the pane under
+  // the pointer is only one part of a nested split.
+  containerEdge(direction) {
+    const orientation = direction === "left" || direction === "right" ? "horizontal" : "vertical";
+    const side = direction === "left" || direction === "up" ? "before" : "after";
+    const root = this.container.getRoot();
+    const anchor =
+      root.orientation === orientation ? root.children.at(side === "before" ? 0 : -1) : root;
+    return { orientation, side, anchor };
+  }
+
+  splitAtContainerEdge(direction, params) {
+    const { orientation, side, anchor } = this.containerEdge(direction);
+    return this.split(orientation, side, params, anchor);
+  }
+
+  split(orientation, side, params, anchor = this) {
     this.container?.assertMutable?.();
     const incomingItems = (params?.items || []).filter(Boolean);
     this.container.assertItemsAvailable(incomingItems, null);
     for (const item of incomingItems) assertItemLocation(item, this.container.getLocation());
     return this.transactActiveState(() => {
       let axis;
-      if (this.parent.orientation !== orientation) {
-        const previousParent = this.parent;
+      if (anchor.parent.orientation !== orientation) {
+        const previousParent = anchor.parent;
         axis = new PaneAxis(
           {
             container: this.container,
             orientation,
-            children: [this],
-            flexScale: this.flexScale,
+            children: [anchor],
+            flexScale: anchor.flexScale,
           },
           this.viewRegistry,
         );
-        previousParent.replaceChild(this, axis);
-        this.setFlexScale(1);
+        previousParent.replaceChild(anchor, axis);
+        anchor.setFlexScale(1);
       }
 
       const newPane = new Pane(
@@ -1937,13 +1953,13 @@ module.exports = class Pane {
       );
 
       try {
-        if (side === "before") this.parent.insertChildBefore(this, newPane);
-        else this.parent.insertChildAfter(this, newPane);
+        if (side === "before") anchor.parent.insertChildBefore(anchor, newPane);
+        else anchor.parent.insertChildAfter(anchor, newPane);
       } catch (error) {
         if (
           axis &&
           !newPane.getContainer() &&
-          this.parent === axis &&
+          anchor.parent === axis &&
           axis.getChildren().length === 1
         ) {
           completeCleanup(
