@@ -147,6 +147,30 @@ describe("Workspace pane item lookup", () => {
     }
   });
 
+  it("releases valid observers when an optional hook returns no subscription", () => {
+    const item = view("tool://optional");
+    delete item.getSingletonKey;
+    const dispose = jasmine.createSpy("dispose");
+    item.onDidChangeURI = () => undefined;
+    item.onDidChangePath = () => new Disposable(dispose);
+    pane.addItem(item);
+    pane.removeItem(item, false);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(workspace.getPaneItemsForURI(item.uri)).toEqual([]);
+  });
+
+  it("rejects an invalid subscription at registration and releases previous observers", () => {
+    const item = view("tool://invalid");
+    delete item.getSingletonKey;
+    const dispose = jasmine.createSpy("dispose");
+    item.onDidChangeURI = () => new Disposable(dispose);
+    item.onDidChangePath = () => ({});
+    expect(() => pane.addItem(item)).toThrowError(TypeError, "Expected a pane item disposable.");
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(workspace.paneForItem(item)).toBeUndefined();
+    expect(workspace.getPaneItemsForURI(item.uri)).toEqual([]);
+  });
+
   it("releases a partially registered view when its path subscription fails", () => {
     const item = view("tool://broken");
     const dispose = jasmine.createSpy("dispose");

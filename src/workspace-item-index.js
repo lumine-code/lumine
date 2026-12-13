@@ -50,15 +50,18 @@ module.exports = class WorkspaceItemIndex {
       if (pane) this.workspace.didChangePaneItemURI(item, pane);
       else this.refresh(item);
     };
+    const observe = (subscribe) => {
+      if (typeof subscribe !== "function") return;
+      const subscription = subscribe.call(item, changed);
+      if (subscription == null) return;
+      if (!Disposable.isDisposable(subscription))
+        throw new TypeError("Expected a pane item disposable.");
+      subscriptions.push(subscription);
+    };
     try {
       this.#read(entry);
-      if (typeof item.onDidChangeURI === "function")
-        subscriptions.push(item.onDidChangeURI(changed));
-      if (
-        typeof item.onDidChangePath === "function" &&
-        item.onDidChangePath !== item.onDidChangeURI
-      )
-        subscriptions.push(item.onDidChangePath(changed));
+      observe(item.onDidChangeURI);
+      if (item.onDidChangePath !== item.onDidChangeURI) observe(item.onDidChangePath);
     } catch (error) {
       completeCleanup([release], "Unable to register pane item observers", [error]);
     }
