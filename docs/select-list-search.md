@@ -33,6 +33,8 @@ Use `await list.setItems(items, { selection: { mode: "preserve-position" } })` t
 
 The list publishes the selected row together with the updated results. Overlapping refreshes for the same query use the last published selection until the current result is ready. Changing the query or ending the host session retires the outstanding selection request.
 
+For background updates, pass `preserveViewport: true` to `setItems()`, `setSections()` or `refresh()`. This keeps expanded pages and lets the user keep scrolling during filtering. The list skips scrolling to the selected row, even if another row takes its place. The browser limits the offset to the space remaining when a list shrinks. Explicit navigation, a new query or a fresh session reveals the selection as usual.
+
 ## Immutable source snapshots
 
 A frozen `items` array opts into immutable snapshot semantics: its entries, item IDs and searchable fields must remain unchanged. Publishing that same array again reuses the source records and worker preparation. Publish a new array and new objects for changed entries when the data changes. Ordinary mutable arrays retain replacement semantics, including callers that mutate an array before submitting it again. Public `getItems()` always returns an independent array.

@@ -912,6 +912,40 @@ describe("SelectList worker search", () => {
     expect(list.getSelectedItem()).toBe("match-a");
   });
 
+  it("keeps expanded pages and the latest scroll through overlapping passive refreshes", async () => {
+    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    const items = Array.from({ length: 140 }, (_, i) => `match-${100 + i}`);
+    host = lumine.workspace.addSelectList({ items });
+    list = host.getModel();
+    await host.show();
+    await list.setQuery("match");
+    await list.showMore();
+    await list.selectFirst();
+    const scroller = list.getElement().querySelector("ol.list-group");
+    scroller.style.cssText = "max-height:100px; overflow-y:auto";
+    scroller.scrollTop = 200;
+    const { started, release } = pauseNextMatch();
+    const options = { selection: { mode: "preserve-position" }, preserveViewport: true };
+    const pending = list.setItems(items.slice(1), options);
+    try {
+      await started;
+      scroller.scrollTop = 490;
+      const top = scroller.scrollTop;
+      expect(top).toBeGreaterThan(200);
+      await list.setItems(items.slice(2), options);
+      expect(list.getSelectedItem()).toBe(items[2]);
+      expect(list.getDisplayedItems().length).toBe(138);
+      expect(list.getScrollTop()).toBe(top);
+    } finally {
+      release();
+      await pending;
+    }
+    const refresh = list.refresh(options);
+    await Promise.all([refresh, list.setQuery("mat")]);
+    expect(list.getDisplayedItems().length).toBe(99);
+    expect(list.getScrollTop()).toBe(0);
+  });
+
   it("publishes a cleared selection when a query with no matches supersedes a refresh", async () => {
     list = lumine.workspace.buildSelectList({ items: ["match-a", "match-b", "match-c"] });
     await list.setQuery("match");

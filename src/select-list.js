@@ -136,6 +136,8 @@ class SelectList extends InputDialog {
     this.filteringProgressTimer = null;
     this.filteringProgressVisible = false;
     this.renderedItemsTree = null;
+    this.preserveViewport = false;
+    this.pendingSelectionReveal = null;
     this.recentRevision = 0;
     this.recentLoadGeneration = 0;
     this.recentSaveQueue = null;
@@ -578,11 +580,8 @@ class SelectList extends InputDialog {
     this.model.update(
       overflow ? { sections: this.props.overflowSections } : { items: this.props.items },
     );
-    while (this.model.getDisplayedCount() < displayedCount && this.model.hasMore()) {
-      this.model.showMore();
-    }
     this.overflowSectionsActive = overflow;
-    this.resetRenderedItems();
+    this.resetRenderedItems({ displayedCount });
     this.syncModelState();
     this.publishSelectionChange(previousSelection, "layout");
     await super.updateComponent();
@@ -632,6 +631,7 @@ class SelectList extends InputDialog {
 
   endSession() {
     super.endSession();
+    this.pendingSelectionReveal = null;
     if (this.queryWork?.selection.previous) this.cancelQueryWork();
   }
 
@@ -711,6 +711,7 @@ class SelectList extends InputDialog {
    * @private
    */
   async destroyNow() {
+    this.pendingSelectionReveal = null;
     this.cancelQueryWork();
     this.matching.clear();
     this.renderedItemsTree = null;
@@ -911,9 +912,39 @@ class SelectList extends InputDialog {
     else editorElement.removeAttribute("aria-activedescendant");
   }
 
-  resetRenderedItems() {
+  resetRenderedItems({ displayedCount = 0, preserveViewport = false } = {}) {
+    while (displayedCount > this.model.getDisplayedCount() && this.model.hasMore()) {
+      this.model.showMore();
+    }
+    this.preserveViewport = preserveViewport;
+    this.pendingSelectionReveal = null;
     this.listItems = null;
     this.matchIndicesMap = new Map();
+  }
+
+  // Keep the rendered page range through overlapping source refreshes. A
+  // worker can temporarily have no model results while the old rows are live.
+  viewportForRefresh() {
+    if (this.queryWork) return this.queryWork.selection.viewport;
+    if (!this.listItems && !this.preserveViewport) return;
+    // Navigation may already have selected a row but not yet reached its frame.
+    return {
+      displayedCount: this.model.getDisplayedCount(),
+      preserveViewport: !this.pendingSelectionReveal,
+    };
+  }
+
+  // Schedule one reveal per list, after Etch has attached the selected row.
+  // Replacing the results retires any pending reveal from the previous rows.
+  scheduleSelectionReveal() {
+    if (this.pendingSelectionReveal) return;
+    const reveal = () => {
+      if (this.pendingSelectionReveal !== reveal) return;
+      this.pendingSelectionReveal = null;
+      if (!this.destroyed) this.scrollToSelectedItem();
+    };
+    etch.getScheduler().updateDocument(reveal);
+    this.pendingSelectionReveal = reveal;
   }
 
   commandsForElement() {
@@ -1080,6 +1111,12 @@ class SelectList extends InputDialog {
       "recentIds" in modelChanges;
     const searchInWorker =
       changesModel && !recentsOnly && this.shouldSearchInWorker(nextProps, modelChanges.query);
+    const viewport =
+      props.itemUpdateOptions?.preserveViewport === true &&
+      itemsChanged &&
+      !("query" in modelChanges || "selection" in props || identityChanged)
+        ? this.viewportForRefresh()
+        : undefined;
     const preservePosition = modelChanges.initialSelection?.mode === PRESERVE_POSITION.mode;
     const replacesPending = changesModel && !recentsOnly && this.queryWork?.selection.previous;
     const querySelection =
@@ -1092,6 +1129,7 @@ class SelectList extends InputDialog {
               (!this.getQueryStatus().available || String(props.query ?? "") !== this.getQuery()),
           )
         : null;
+    if (searchInWorker) querySelection.viewport = viewport;
     if (changesModel) {
       let selectionAnchor;
       if (searchInWorker && querySelection.initial) {
@@ -1193,7 +1231,7 @@ class SelectList extends InputDialog {
 
     if (changesModel || "selection" in props || props.itemUpdateOptions) {
       this.showMoreSelected = false;
-      this.resetRenderedItems();
+      this.resetRenderedItems(viewport);
       this.syncModelState();
       if (
         !startsBeforeObservers &&
@@ -1400,6 +1438,7 @@ class SelectList extends InputDialog {
    * @param {Array<*>} items - Replacement source.
    * @param {Object} [options] - Selection behavior for this update.
    * @param {Object} [options.selection] - Override selection with {mode: "first"}, {mode: "none"}, {mode: "preserve-position"}, or {id}. Preserve-position keeps the selected stable ID or selects its prior filtered index, capped at the last result.
+   * @param {Boolean} [options.preserveViewport=false] - Keep expanded pages and skip automatic scrolling to the selection during a passive refresh of the same query.
    * @returns {Promise<void>}
    */
   setItems(items, options = {}) {
@@ -1414,6 +1453,7 @@ class SelectList extends InputDialog {
    * @param {Array<Object>} sections - Section records with a required non-null primitive id and items array; additional section metadata is retained.
    * @param {Object} [options] - Selection behavior for this update.
    * @param {Object} [options.selection] - Selection options accepted by setItems.
+   * @param {Boolean} [options.preserveViewport=false] - Keep expanded pages and the scroll position as in setItems.
    * @returns {Promise<void>}
    */
   setSections(sections, options = {}) {
@@ -1506,7 +1546,7 @@ class SelectList extends InputDialog {
       const className = ["list-group"].concat(this.props.itemsClassList || []).join(" ");
       // Result changes reveal the selection; action and status renders preserve
       // the viewport the user may have scrolled away from it.
-      const revealSelection = this.listItems == null;
+      if (this.listItems == null && !this.preserveViewport) this.scheduleSelectionReveal();
 
       this.listItems = this.items.map((item, index) => {
         const record = this.displayedRecords[index];
@@ -1526,7 +1566,6 @@ class SelectList extends InputDialog {
           key: this.domIdForIndex(index),
           element: this.prepareItemElement(this.resolveElement(item, opts), index, selected),
           selected: selected,
-          revealSelection,
           onclick: (event) => this.didClickItem(index, event),
           onmiddleclick: () => this.selectIndex(index),
           oncontextmenu: () => this.didContextMenuItem(index),
@@ -1773,7 +1812,7 @@ class SelectList extends InputDialog {
           : { id: selection.retainId, index: -1 },
       );
       this.showMoreSelected = false;
-      this.resetRenderedItems();
+      this.resetRenderedItems(selection.viewport);
       this.syncModelState();
       if (highlights)
         for (const { id, indexes } of highlights)
@@ -1891,23 +1930,13 @@ class SelectList extends InputDialog {
     if (!this.model.hasMore()) return false;
     const previousSelection = this.selectionSnapshot();
     const revealIndex = this.model.getDisplayedCount();
-    const scroller = this.component?.refs?.items;
-    const scrollTop = scroller ? scroller.scrollTop : 0;
-
     this.model.showMore();
     this.model.selectIndex(revealIndex);
     this.showMoreSelected = false;
-    this.resetRenderedItems();
+    this.resetRenderedItems({ preserveViewport: !followSelection });
     this.syncModelState();
     this.publishSelectionChange(previousSelection, "pagination");
     await this.updateComponent();
-
-    // The ol persists across the update, and the selection's own
-    // scroll-into-view runs inside it; putting the viewport back last is what
-    // makes the pressed-button paths stable.
-    if (!followSelection && this.component?.refs?.items) {
-      this.component.refs.items.scrollTop = scrollTop;
-    }
     return true;
   }
 
@@ -2096,7 +2125,6 @@ class SelectList extends InputDialog {
     component.update({
       element: this.prepareItemElement(this.resolveElement(item, opts), index, selected),
       selected: selected,
-      revealSelection: true,
       onclick: (event) => this.didClickItem(index, event),
       onmiddleclick: () => this.selectIndex(index),
       oncontextmenu: () => this.didContextMenuItem(index),
@@ -2236,17 +2264,19 @@ class SelectList extends InputDialog {
     this.publishSelectionChange(previous, reason);
     this.refreshItemActionsIndicator();
 
-    if (updateComponent) {
-      if (this.listItems) {
-        if (previous.uiIndex >= 0) this.renderItemAtIndex(previous.uiIndex);
-        if (this.selectionIndex >= 0) this.renderItemAtIndex(this.selectionIndex);
-        return etch.getScheduler().getNextUpdatePromise();
-      } else {
-        return this.updateComponent();
-      }
-    } else {
-      return Promise.resolve();
+    if (!updateComponent) return Promise.resolve();
+    return this.renderSelection(previous);
+  }
+
+  renderSelection(previous) {
+    if (!this.listItems) {
+      this.preserveViewport = false;
+      return this.updateComponent();
     }
+    if (previous.uiIndex >= 0) this.renderItemAtIndex(previous.uiIndex);
+    if (this.selectionIndex >= 0) this.renderItemAtIndex(this.selectionIndex);
+    this.scheduleSelectionReveal();
+    return etch.getScheduler().getNextUpdatePromise();
   }
 
   /**
@@ -2266,13 +2296,8 @@ class SelectList extends InputDialog {
     this.syncModelState();
     this.publishSelectionChange(previous);
     this.refreshItemActionsIndicator();
-    if (this.model.getDisplayedCount() !== previousDisplayedCount || !this.listItems) {
-      this.resetRenderedItems();
-      return this.updateComponent();
-    }
-    if (previous.uiIndex >= 0) this.renderItemAtIndex(previous.uiIndex);
-    if (this.selectionIndex >= 0) this.renderItemAtIndex(this.selectionIndex);
-    return etch.getScheduler().getNextUpdatePromise();
+    if (this.model.getDisplayedCount() !== previousDisplayedCount) this.resetRenderedItems();
+    return this.renderSelection(previous);
   }
 
   /**
@@ -2620,7 +2645,6 @@ class ListItemView {
       this.element.removeEventListener("click", this.didClick);
       this.element.removeEventListener("contextmenu", this.didContextMenu);
     });
-    etch.getScheduler().updateDocument(this.scrollIntoViewIfNeeded.bind(this));
   }
 
   mouseDown(event) {
@@ -2683,9 +2707,6 @@ class ListItemView {
     this.onclick = props.onclick;
     this.onmiddleclick = props.onmiddleclick;
     this.oncontextmenu = props.oncontextmenu;
-    if (props.revealSelection) {
-      etch.getScheduler().updateDocument(this.scrollIntoViewIfNeeded.bind(this));
-    }
   }
 
   scrollIntoViewIfNeeded() {

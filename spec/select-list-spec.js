@@ -823,6 +823,26 @@ describe("SelectList", () => {
       expect(scroller.scrollTop).toBeGreaterThan(0);
     });
 
+    it("keeps the viewport independent of selection on a passive source refresh", async () => {
+      const items = Array.from({ length: 40 }, (_, index) => `row-${index}`);
+      const scroller = await showNaturalRows(items);
+      scroller.scrollTop = 360;
+      const top = scroller.scrollTop;
+      await view.setItems(items.slice(1), { preserveViewport: true });
+      expect(view.getSelectedItem()).toBe("row-1");
+      expect(scroller.scrollTop).toBe(top);
+      await view.refresh({ preserveViewport: true });
+      expect(scroller.scrollTop).toBe(top);
+      await view.selectNext();
+      expect(scroller.scrollTop).toBeLessThan(top);
+
+      scroller.scrollTop = top;
+      const move = view.selectNext();
+      await Promise.all([move, view.refresh({ preserveViewport: true })]);
+      expect(view.getSelectedItem()).toBe("row-3");
+      expect(scroller.scrollTop).toBeLessThan(top);
+    });
+
     it("keeps the label at a stable position while stepping past either viewport edge", async () => {
       const scroller = await showNaturalRows(
         Array.from({ length: 40 }, (_, index) => `row-${index}`),
