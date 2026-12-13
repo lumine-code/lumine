@@ -92,6 +92,19 @@ describe("command availability follows model state", () => {
     expect(changes).toHaveBeenCalledWith(undefined);
   });
 
+  it("disables Save All in a native menu snapshot without listing empty panes", () => {
+    registrations.push(lumine.menu.loadPlatformItems());
+    const workspace = lumine.workspace;
+    const container = workspace.getMainWindow().getEditorContainer();
+    const scan = spyOn(container, "getPanes").and.callThrough();
+    const menu = lumine.menu.prepareNativeTemplate(workspace.getElement());
+    const saveAll = menu
+      .flatMap((row) => row.submenu ?? [])
+      .find((row) => row.command === "window:save-all");
+    expect(saveAll.enabled).toBeFalse();
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it("invalidates Save All when a non-active custom pane item is added", async () => {
     const pane = lumine.workspace.getActivePane();
     await lumine.workspace.open();

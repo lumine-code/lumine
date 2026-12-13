@@ -452,8 +452,10 @@ module.exports = function ({
         isAvailable() {
           return this.getModel()
             .getPaneContainers()
-            .some((container) =>
-              container.getPanes().some((pane) => pane.getItemsToSave().length > 0),
+            .some(
+              (container) =>
+                container.hasPaneItems() &&
+                container.getPanes().some((pane) => pane.getItemsToSave().length > 0),
             );
         },
         didDispatch() {
