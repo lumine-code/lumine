@@ -109,6 +109,53 @@ module.exports = class StyleManager {
     return this.styleElements.slice();
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Register generated CSS at package priority in every current and future
+   * editor window. Append one complete rule at a time with `insertRule(css)`.
+   * This preserves existing rules and loaded fonts between insertions.
+   * Use `clear()` to rebuild the set and `dispose()` to remove it everywhere.
+   *
+   * @param {String} name - A diagnostic label for the style elements.
+   * @returns {Object} A handle with insertRule(), clear() and dispose().
+   * @category Managing Style Sheets
+   */
+  addDynamicStyleSheet(name) {
+    const element = document.createElement("style");
+    element.dataset.dynamicStyle = name;
+    element.priority = 0;
+    element.setAttribute("priority", element.priority);
+
+    // CSSOM edits never reach the text nodes copied by cloneNode. Keep a
+    // document-independent rule list even when no presentation is mounted.
+    const source = new CSSStyleSheet();
+    const sheets = new Set([source]);
+    element.attachSheet = (sheet) => {
+      for (const rule of source.cssRules) sheet.insertRule(rule.cssText, sheet.cssRules.length);
+      sheets.add(sheet);
+      return new Disposable(() => sheets.delete(sheet));
+    };
+    this.addStyleElement(element);
+    const registration = new Disposable(() => {
+      this.removeStyleElement(element);
+      sheets.clear();
+    });
+    return {
+      insertRule(rule) {
+        // Validate in the source first. A malformed rule never reaches a window.
+        for (const sheet of sheets) sheet.insertRule(rule, sheet.cssRules.length);
+      },
+      clear() {
+        for (const sheet of sheets) {
+          while (sheet.cssRules.length) sheet.deleteRule(sheet.cssRules.length - 1);
+        }
+      },
+      dispose: () => registration.dispose(),
+    };
+  }
+
   addStyleSheet(source, params = {}) {
     let styleElement;
     let updated;

@@ -5,7 +5,7 @@ class StylesElement extends HTMLElement {
     super();
     this.subscriptions = new CompositeDisposable();
     this.emitter = new Emitter();
-    this.styleElementClonesByOriginalElement = new WeakMap();
+    this.styleElementClonesByOriginalElement = new Map();
     this.context = null;
   }
 
@@ -22,13 +22,13 @@ class StylesElement extends HTMLElement {
   }
 
   connectedCallback() {
-    let left;
-    this.context = (left = this.getAttribute("context")) != null ? left : undefined;
+    if (this.styleManager) this.subscribe();
   }
 
   disconnectedCallback() {
     this.subscriptions.dispose();
     this.subscriptions = new CompositeDisposable();
+    this.clearStyles();
   }
 
   connectedMoveCallback() {}
@@ -38,7 +38,7 @@ class StylesElement extends HTMLElement {
   }
 
   attributeChangedCallback(attrName) {
-    if (attrName === "context") {
+    if (attrName === "context" && this.styleManager && this.isConnected) {
       return this.contextChanged();
     }
   }
@@ -48,7 +48,13 @@ class StylesElement extends HTMLElement {
     if (this.styleManager == null) {
       throw new Error("Must pass a styleManager parameter when initializing a StylesElement");
     }
+    if (this.isConnected) this.subscribe();
+  }
 
+  // A style clone has a CSSStyleSheet only after insertion in a live document.
+  // Start observing there, including when an existing host is reconnected.
+  subscribe() {
+    this.context = this.getAttribute("context");
     this.subscriptions.add(
       this.styleManager.observeStyleElements(this.styleElementAdded.bind(this)),
     );
@@ -60,14 +66,14 @@ class StylesElement extends HTMLElement {
     );
   }
 
-  contextChanged() {
-    if (this.subscriptions == null) {
-      return;
+  clearStyles() {
+    for (const original of this.styleElementClonesByOriginalElement.keys()) {
+      this.styleElementRemoved(original);
     }
+  }
 
-    for (let child of Array.from(Array.prototype.slice.call(this.children))) {
-      this.styleElementRemoved(child);
-    }
+  contextChanged() {
+    this.clearStyles();
     this.context = this.getAttribute("context");
     for (let styleElement of Array.from(this.styleManager.getStyleElements())) {
       this.styleElementAdded(styleElement);
@@ -97,19 +103,17 @@ class StylesElement extends HTMLElement {
     }
 
     this.insertBefore(styleElementClone, insertBefore);
+    if (styleElement.attachSheet) {
+      styleElementClone.sheetSubscription = styleElement.attachSheet(styleElementClone.sheet);
+    }
     this.emitter.emit("did-add-style-element", styleElementClone);
   }
 
   styleElementRemoved(styleElement) {
-    let left;
-    if (!this.styleElementMatchesContext(styleElement)) {
-      return;
-    }
-
-    const styleElementClone =
-      (left = this.styleElementClonesByOriginalElement.get(styleElement)) != null
-        ? left
-        : styleElement;
+    const styleElementClone = this.styleElementClonesByOriginalElement.get(styleElement);
+    if (!styleElementClone) return;
+    this.styleElementClonesByOriginalElement.delete(styleElement);
+    styleElementClone.sheetSubscription?.dispose();
     styleElementClone.remove();
     this.emitter.emit("did-remove-style-element", styleElementClone);
   }

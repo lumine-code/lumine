@@ -142,6 +142,8 @@ Answers are cached per target, with paths in a bounded LRU and names and kinds i
 
 Resetting the window clears every package-supplied provider and re-subscribes, so a provider is re-registered rather than surviving in name only.
 
+The icon cache is shared across windows. For generated glyphs, call `lumine.styles.addDynamicStyleSheet("my-icons")` once and append each font or glyph with `sheet.insertRule(css)`. Core applies the rules to every open window and replays them when a window opens, even if a cached descriptor skips `iconFor`. Call `sheet.clear()` before rebuilding the set and `sheet.dispose()` on deactivation. A style inserted directly into `document.head` reaches only that document.
+
 **Ship ink, not geometry.** The editor owns every icon's box — a `--ui-icon-size` square, `line-height` equal to its height, `vertical-align: text-bottom` — declared once in the base stylesheet and advertised as `--icon-contract: box` on the document root. A provider that inserts its own glyph rules should emit only ink: `font-family`, `content`, color, a `font-size` (ideally as a ratio of `--ui-icon-size` so a resized icon column scales the glyph), and at most a small `translate` nudge. Probe the token to keep one package working on editors from before the contract, where self-contained geometry is still needed:
 
 ```js

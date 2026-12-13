@@ -200,6 +200,35 @@ describe("Auxiliary editor windows", () => {
     }
   });
 
+  it("shares generated rules with existing and future windows and releases them on close", async () => {
+    const workspace = lumine.workspace;
+    const first = await workspace.openEditorWindow({ show: false });
+    const styles = lumine.styles.addDynamicStyleSheet("window-spec");
+    const selector = 'style[data-dynamic-style="window-spec"]';
+    const value = (doc) =>
+      doc.defaultView.getComputedStyle(doc.body).getPropertyValue("--window-spec");
+    try {
+      styles.insertRule("body { --window-spec: first; }");
+      const second = await workspace.openEditorWindow({ show: false });
+      const docs = [document, first.getDocument(), second.getDocument()];
+      expect(docs.map(value)).toEqual(["first", "first", "first"]);
+      styles.insertRule("body { --window-spec: second; }");
+      expect(docs.map(value)).toEqual(["second", "second", "second"]);
+      await workspace.closeEditorWindow(first);
+      styles.clear();
+      expect(value(document)).toBe("");
+      expect(value(second.getDocument())).toBe("");
+      styles.insertRule("body { --window-spec: current; }");
+      expect(value(second.getDocument())).toBe("current");
+    } finally {
+      styles.dispose();
+    }
+    expect(document.querySelector(selector)).toBeNull();
+    expect(
+      workspace.getWindows().every((win) => !win.getDocument().querySelector(selector)),
+    ).toBeTrue();
+  });
+
   it("aligns matching status-bar icons and text across presentation documents", async () => {
     const workspace = lumine.workspace;
     jasmine.attachToDOM(workspace.getElement());

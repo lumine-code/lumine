@@ -257,7 +257,7 @@ class Application {
         this.setStyleProperty("--icon-image", `url("${descriptor.source}")`);
         break;
       case "svg": {
-        const svg = document.createElementNS(SVG_NAMESPACE, "svg");
+        const svg = this.element.ownerDocument.createElementNS(SVG_NAMESPACE, "svg");
         svg.setAttribute("class", "icon-glyph");
         if (descriptor.viewBox) svg.setAttribute("viewBox", descriptor.viewBox);
         svg.innerHTML = descriptor.svg;
@@ -265,7 +265,7 @@ class Application {
         break;
       }
       case "letter": {
-        const span = document.createElement("span");
+        const span = this.element.ownerDocument.createElement("span");
         span.className = "icon-letter-glyph";
         span.textContent = descriptor.letter;
         this.appendChild(span);

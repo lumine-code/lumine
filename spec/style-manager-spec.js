@@ -52,6 +52,64 @@ describe("StyleManager", () => {
     });
   });
 
+  describe("::addDynamicStyleSheet(name)", () => {
+    const selector = 'style[data-dynamic-style="spec"]';
+    let host;
+    let rules;
+
+    beforeEach(() => {
+      host = styleManager.buildStylesElement();
+      rules = styleManager.addDynamicStyleSheet("spec");
+    });
+
+    afterEach(() => {
+      rules.dispose();
+      host.remove();
+    });
+
+    it("preserves the package cascade and existing CSS rules during incremental updates", () => {
+      const font = '@font-face { font-family: Spec; src: local("Arial"); }';
+      rules.insertRule(font);
+      styleManager.addStyleSheet("a { color: red; }", { priority: 2 });
+      styleManager.addStyleSheet("a { color: black; }", { priority: -1 });
+      document.head.append(host);
+      const style = host.querySelector(selector);
+      expect(host.children[1]).toBe(style);
+      const first = style.sheet.cssRules[0];
+      expect(first.type).toBe(CSSRule.FONT_FACE_RULE);
+      expect(() => rules.insertRule("invalid")).toThrow();
+      rules.insertRule(".spec-glyph::before { content: 'x'; }");
+      expect(style.sheet.cssRules.length).toBe(2);
+      expect(style.sheet.cssRules[0]).toBe(first);
+      expect(updateEvents).toEqual([]);
+      rules.clear();
+      expect(style.sheet.cssRules.length).toBe(0);
+      rules.dispose();
+      expect(host.querySelector(selector)).toBeNull();
+      expect(host.children.length).toBe(2);
+    });
+
+    it("releases disconnected sheets and replays only current rules when the host returns", () => {
+      document.head.append(host);
+      rules.insertRule(".old { color: red; }");
+      const retired = host.querySelector(selector).sheet;
+      host.remove();
+      rules.clear();
+      rules.insertRule(".current { color: blue; }");
+      expect(retired.cssRules[0].selectorText).toBe(".old");
+      document.head.append(host);
+      const current = host.querySelector(selector).sheet;
+      expect(current.cssRules.length).toBe(1);
+      expect(current.cssRules[0].selectorText).toBe(".current");
+      host.setAttribute("context", "isolated");
+      expect(host.querySelector(selector)).toBeNull();
+      rules.insertRule(".next { color: green; }");
+      expect(current.cssRules.length).toBe(1);
+      host.removeAttribute("context");
+      expect(host.querySelector(selector).sheet.cssRules.length).toBe(2);
+    });
+  });
+
   describe("::addStyleSheet(source, params)", () => {
     it("adds a style sheet based on the given source and returns a disposable allowing it to be removed", () => {
       const disposable = styleManager.addStyleSheet("a {color: red}");

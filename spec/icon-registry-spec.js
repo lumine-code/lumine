@@ -630,6 +630,18 @@ describe("IconRegistry", () => {
         expect(svg.getAttribute("viewBox")).toBe("0 0 16 16");
       });
 
+      it("creates glyphs in the target document's realm", () => {
+        const frame = document.createElement("iframe");
+        container.appendChild(frame);
+        const node = frame.contentDocument.createElement("span");
+        frame.contentDocument.body.append(node);
+        registry.applyTo(node, { kind: "macro" });
+        expect(node.firstElementChild instanceof frame.contentWindow.HTMLSpanElement).toBeTrue();
+        registry.addProvider(provider(() => Icon.svg("<path d='M0 0'/>")));
+        registry.applyTo(node, { path: "/a" });
+        expect(node.firstElementChild instanceof frame.contentWindow.SVGSVGElement).toBeTrue();
+      });
+
       it("leaves no residue when the kind changes", () => {
         let descriptor = Icon.image("data:image/png;base64,AAAA");
         registry.addProvider(provider(() => descriptor));
