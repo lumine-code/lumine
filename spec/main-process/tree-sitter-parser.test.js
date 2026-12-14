@@ -386,7 +386,7 @@ test("an interrupted incremental parse retains newly included injection content"
   }
 });
 
-test("changed boundary hints retain incremental reuse when their source coverage is identical", async () => {
+test("changed boundary hints retain incremental reuse when their source coverage is identical", async (t) => {
   const parser = new DocumentParser(language);
   const control = new Parser().setLanguage(language);
   let controlSeed, controlTree;
@@ -411,6 +411,7 @@ test("changed boundary hints retain incremental reuse when their source coverage
       },
     ];
     const parse = parser.parser.parse.bind(parser.parser);
+    const reset = t.mock.method(parser.parser, "reset");
     const seeds = [];
     let interrupted = false;
     let firstSliceSuspended = false;
@@ -433,6 +434,7 @@ test("changed boundary hints retain incremental reuse when their source coverage
     assert.equal(interrupted, true);
     assert.equal(firstSliceSuspended, true, "The first native parse suspended");
     assert.ok(seeds.length > 1, "The parser resumed after suspension");
+    assert.equal(reset.mock.callCount(), 0, "The native parser resumed without a reset");
     assert.ok(seeds[0], "The parser received an incremental seed");
     assert.notEqual(seeds[0], previous);
     assert.ok(
