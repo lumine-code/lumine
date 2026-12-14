@@ -8185,35 +8185,30 @@ describe("TextEditorComponent", () => {
         });
 
         it("maps mouse positions through pending scroll on the physical-pixel grid", () => {
-          const originalPixelRatio = window.devicePixelRatio;
-          try {
-            window.devicePixelRatio = 2;
-            const { component } = buildComponent({
-              width: 200,
-              height: 200,
-            });
-            const { scrollContainer } = component.refs;
-            const { top, left, width, height } = scrollContainer.getBoundingClientRect();
-            const mousePosition = {
-              clientX: left + width / 2,
-              clientY: top + height / 2,
-            };
-            const initialPosition = component.pixelPositionForMouseEvent(mousePosition);
+          spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(2);
+          const { component } = buildComponent({
+            width: 200,
+            height: 200,
+          });
+          const { scrollContainer } = component.refs;
+          const { top, left, width, height } = scrollContainer.getBoundingClientRect();
+          const mousePosition = {
+            clientX: left + width / 2,
+            clientY: top + height / 2,
+          };
+          const initialPosition = component.pixelPositionForMouseEvent(mousePosition);
 
-            component.setScrollTop(0.26);
-            component.setScrollLeft(0.26);
-            const pendingPosition = component.pixelPositionForMouseEvent(mousePosition);
+          component.setScrollTop(0.26);
+          component.setScrollLeft(0.26);
+          const pendingPosition = component.pixelPositionForMouseEvent(mousePosition);
 
-            expect(pendingPosition.top - initialPosition.top).toBe(0.5);
-            expect(pendingPosition.left - initialPosition.left).toBe(0.5);
+          expect(pendingPosition.top - initialPosition.top).toBe(0.5);
+          expect(pendingPosition.left - initialPosition.left).toBe(0.5);
 
-            component.updateContentScrollTransform();
-            const renderedPosition = component.pixelPositionForMouseEvent(mousePosition);
-            expect(renderedPosition.top).toBeCloseTo(pendingPosition.top, 10);
-            expect(renderedPosition.left).toBeCloseTo(pendingPosition.left, 10);
-          } finally {
-            window.devicePixelRatio = originalPixelRatio;
-          }
+          component.updateContentScrollTransform();
+          const renderedPosition = component.pixelPositionForMouseEvent(mousePosition);
+          expect(renderedPosition.top).toBeCloseTo(pendingPosition.top, 10);
+          expect(renderedPosition.left).toBeCloseTo(pendingPosition.left, 10);
         });
 
         for (const [description, dragOffset, forcesTileMeasurement] of [

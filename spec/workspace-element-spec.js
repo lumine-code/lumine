@@ -724,7 +724,6 @@ describe("WorkspaceElement", () => {
 
   describe("editor font styling", () => {
     let editor, editorElement, workspaceElement;
-    let originalPixelRatio = window.devicePixelRatio;
 
     beforeEach(async () => {
       await lumine.workspace.open("sample.js");
@@ -733,10 +732,6 @@ describe("WorkspaceElement", () => {
       jasmine.attachToDOM(workspaceElement);
       editor = lumine.workspace.getActiveTextEditor();
       editorElement = editor.getElement();
-    });
-
-    afterEach(() => {
-      window.devicePixelRatio = originalPixelRatio;
     });
 
     it("updates the font-size based on the 'editor.fontSize' config value", async () => {
@@ -804,9 +799,7 @@ describe("WorkspaceElement", () => {
     it("adjusts the line-height to a value that is appropriate for the display's pixel density (when the value is given in pixels)", async () => {
       jasmine.useRealClock();
       const initialLineHeight = editor.getLineHeightInPixels();
-      // It's weird that browsers expose this as a writable getter, but we'll
-      // reset it to its original value when the tests are done.
-      window.devicePixelRatio = 2;
+      spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(2);
       lumine.config.set("editor.fontSize", 16);
       lumine.config.set("editor.lineHeight", "27.2px");
       await conditionPromise(() => {
@@ -823,9 +816,7 @@ describe("WorkspaceElement", () => {
     it("adjusts the line-height to a value that is appropriate for the display's pixel density (when the value is given as a bare number and needs rounding)", async () => {
       jasmine.useRealClock();
       const initialLineHeight = editor.getLineHeightInPixels();
-      // It's weird that browsers expose this as a writable getter, but we'll
-      // reset it to its original value when the tests are done.
-      window.devicePixelRatio = 2;
+      spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(2);
       lumine.config.set("editor.fontSize", 16);
       lumine.config.set("editor.lineHeight", 1.7);
       await conditionPromise(() => {
@@ -845,9 +836,7 @@ describe("WorkspaceElement", () => {
     it("respects the specified 'editor.lineHeight' when the value is more exotic", async () => {
       jasmine.useRealClock();
       const initialLineHeight = editor.getLineHeightInPixels();
-      // It's weird that browsers expose this as a writable getter, but we'll
-      // reset it to its original value when the tests are done.
-      window.devicePixelRatio = 2;
+      spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(2);
       lumine.config.set("editor.fontSize", 16);
       lumine.config.set("editor.lineHeight", "1.7em");
       await conditionPromise(() => {
