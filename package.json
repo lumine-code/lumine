@@ -207,6 +207,11 @@
     "prettier": "^3.10.3",
     "sinon": "22.1.0"
   },
+  "overrides": {
+    "@electron/rebuild@4.2.1": {
+      "node-gyp": "13.2.0"
+    }
+  },
   "allowScripts": {
     "github:lumine-code/keyboard-layout#4433d8aca4f41c52f1a897681e32a70318ef7148": true,
     "github:lumine-code/fs-admin#4b1ca6f2a03545657ac3b03f06c211b998c0a141": true,
