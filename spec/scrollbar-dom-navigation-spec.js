@@ -39,6 +39,54 @@ describe("DOM scrollbar navigation", () => {
     return controller.activity.active;
   }
 
+  it("retains the pointer path through nested native scrolling until the mouse moves", async () => {
+    element.style.cssText =
+      "position:fixed;left:40px;top:40px;width:240px;height:140px;overflow:auto;z-index:10000";
+    const inner = document.createElement("ol");
+    inner.style.cssText = "padding:0;margin:0;width:180px;height:100px;overflow:auto";
+    const items = Array.from({ length: 20 }, (_, i) => {
+      const item = document.createElement("li");
+      item.style.height = "20px";
+      item.textContent = String(i);
+      return item;
+    });
+    inner.append(...items);
+    content.appendChild(inner);
+    const nested = lumine.scrollbars.attach(inner);
+    const move = (x, y) =>
+      ipcRenderer.invoke("lumine:window", "sendInputEvent", { type: "mouseMove", x, y });
+    const marker = "data-scroll-hover-muted";
+    try {
+      await move(90, 90);
+      await waitForFrames(() => inner.matches(":hover"), { frames: 60 });
+      const first = document.elementFromPoint(90, 90);
+      expect(items).toContain(first);
+      element.scrollTop = 10;
+      await waitForFrames(() => element.hasAttribute(marker), { frames: 60 });
+      inner.scrollTop = 80;
+      await waitForFrames(() => nested.scrollTop === 80, { frames: 60 });
+      const next = document.elementFromPoint(90, 90);
+      expect(next).not.toBe(first);
+      next.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, clientX: 90, clientY: 90 }),
+      );
+      expect(first.hasAttribute("data-scroll-hover")).toBeTrue();
+      expect(next.hasAttribute("data-scroll-hover")).toBeFalse();
+      expect(element.hasAttribute(marker)).toBeTrue();
+      await move(91, 90);
+      await waitForFrames(() => !element.hasAttribute(marker), { frames: 60 });
+      expect(first.hasAttribute("data-scroll-hover")).toBeFalse();
+      inner.scrollTop = 40;
+      await waitForFrames(() => inner.hasAttribute(marker), { frames: 60 });
+      nested.dispose();
+      expect(inner.hasAttribute(marker)).toBeFalse();
+      expect(next.hasAttribute("data-scroll-hover")).toBeFalse();
+    } finally {
+      nested.dispose();
+      await move(5, 5);
+    }
+  });
+
   it("owns line, page, edge and horizontal commands with boundary activity", async () => {
     for (const command of ["core:move-up", "core:page-up", "core:move-to-top"]) {
       await lumine.commands.dispatch(element, command);

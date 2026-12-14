@@ -915,7 +915,10 @@ function createScrollbarRuntime() {
       const moved = top !== this.scrollTop || left !== this.scrollLeft;
       this.scrollTop = top;
       this.scrollLeft = left;
-      if (moved) this.positionVersion++;
+      if (moved) {
+        this.positionVersion++;
+        this.manager.holdScrollHover(this.element);
+      }
       if (this.geometry) {
         this.vertical.updatePosition(top);
         this.horizontal.updatePosition(
@@ -1056,6 +1059,7 @@ function createScrollbarRuntime() {
       this.activity?.dispose();
       this.activity = null;
       this.manager.removeRouting(this);
+      if (this.manager.hoverPort === this.element) this.manager.releaseScrollHover();
       this.observer.disconnect();
       this.layer.removeEventListener("wheel", this.wheel);
       this.vertical.destroy();
@@ -1098,18 +1102,38 @@ function createScrollbarRuntime() {
       this.roots = new Set([document.body]);
       this.listeners = {
         scroll: (event) => {
-          this.controllers.get(event.target)?.syncPosition();
+          const port = event.target;
+          const controller = this.controllers.get(port);
+          if (controller) controller.syncPosition();
+          // Lists inside editor overlays can use native scrolling without
+          // participating in automatic scrollbar discovery.
+          else if (port.matches?.("ol, ul, [role=listbox], [role=grid], [role=tree]"))
+            this.holdScrollHover(port);
           const dependents = this.scrollDependents.get(event.target);
           if (dependents) for (const controller of dependents) this.invalidate(controller);
         },
-        pointerover: (event) => this.syncVisibility(event),
+        pointerover: (event) => {
+          if (!this.pointerTarget && !this.hoverPort) this.trackPointer(event);
+          this.syncVisibility(event);
+        },
         pointerout: (event) => this.syncVisibility(event),
+        pointermove: (event) => this.trackPointer(event),
       };
       for (const [name, callback] of Object.entries(this.listeners))
         document.addEventListener(name, callback, true);
       this.resize = () => this.refresh();
       this.window.addEventListener("resize", this.resize);
       this.mutations = new this.window.MutationObserver((records) => {
+        const pointer = this.pointerTarget;
+        if (pointer && (!pointer.isConnected || pointer.ownerDocument !== document)) {
+          this.pointerTarget = null;
+          // A list may replace its rows while the port itself stays mounted.
+          while (this.hoverPath?.length && !this.hoverScope.contains(this.hoverPath[0]))
+            this.hoverPath.shift().removeAttribute("data-scroll-hover");
+        }
+        const port = this.hoverPort;
+        if (port && (!port.isConnected || port.ownerDocument !== document))
+          this.releaseScrollHover();
         const affected = new Map();
         const stylesChanged = new Set();
         const ignored = new Set();
@@ -1189,6 +1213,42 @@ function createScrollbarRuntime() {
         ],
       });
       this.schedule();
+    }
+
+    // Scrolling can generate boundary events and retarget CSS :hover under
+    // a stationary mouse. Only actual motion chooses another item. Native
+    // scrolling, click targets and selection remain independent of this path.
+    trackPointer(event) {
+      if (event.pointerType === "touch") return;
+      if (event.clientX === this.pointerX && event.clientY === this.pointerY) return;
+      this.pointerX = event.clientX;
+      this.pointerY = event.clientY;
+      this.pointerTarget = event.target;
+      if (this.hoverPort) this.releaseScrollHover();
+    }
+
+    holdScrollHover(port) {
+      if (this.hoverScope?.contains(port)) return;
+      // Some views paint their sticky headers alongside the scrolling list.
+      const parent = port.parentElement;
+      const scope = parent?.hasAttribute("data-scroll-hover-scope") ? parent : port;
+      if (!scope.matches(":hover")) return;
+      if (this.hoverPort) this.releaseScrollHover();
+      this.hoverPort = port;
+      this.hoverScope = scope;
+      this.hoverPath = [];
+      scope.setAttribute("data-scroll-hover-muted", "");
+      if (!this.pointerTarget || !scope.contains(this.pointerTarget)) return;
+      for (let node = this.pointerTarget; node && node !== scope; node = node.parentElement) {
+        this.hoverPath.push(node);
+        node.setAttribute("data-scroll-hover", "");
+      }
+    }
+
+    releaseScrollHover() {
+      for (const node of this.hoverPath) node.removeAttribute("data-scroll-hover");
+      this.hoverScope.removeAttribute("data-scroll-hover-muted");
+      this.hoverScope = this.hoverPort = this.hoverPath = null;
     }
 
     nearestController(node) {
@@ -1440,6 +1500,8 @@ function createScrollbarRuntime() {
       this.pending?.dispose?.();
       this.writeRequest?.dispose?.();
       this.mutations.disconnect();
+      if (this.hoverPort) this.releaseScrollHover();
+      this.pointerTarget = null;
       this.window.removeEventListener("resize", this.resize);
       for (const [name, callback] of Object.entries(this.listeners))
         this.document.removeEventListener(name, callback, true);

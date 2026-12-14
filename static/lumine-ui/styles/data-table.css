@@ -211,7 +211,12 @@
       background-color: transparent;
     }
 
-    &:is(:hover, [data-context-menu-hover]) > td {
+    &:is(
+        :hover:where(:not([data-scroll-hover-muted] *)),
+        [data-scroll-hover],
+        [data-context-menu-hover]
+      )
+      > td {
       background-color: color-mix(
         in srgb,
         var(--data-table-row-tint, var(--data-grid-text-color)) 8%,
@@ -227,7 +232,12 @@
       );
     }
 
-    &.current:is(:hover, [data-context-menu-hover]) > td {
+    &.current:is(
+        :hover:where(:not([data-scroll-hover-muted] *)),
+        [data-scroll-hover],
+        [data-context-menu-hover]
+      )
+      > td {
       background-color: color-mix(
         in srgb,
         var(--data-table-row-tint, var(--data-grid-accent-color)) 30%,
