@@ -305,11 +305,36 @@ describe("the theme variable contract", () => {
     }
   });
 
+  const selectListSource = fs.readFileSync(
+    path.join(repoRoot, "static", "lumine-ui", "styles", "select-list.css"),
+    "utf8",
+  );
+
+  it("paints retained hover only on unselected list rows", () => {
+    const host = document.createElement("div");
+    jasmine.attachToDOM(host);
+    const root = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = selectListSource;
+    root.innerHTML = `
+      <div class="select-list" style="--select-list-hover-tint: red">
+        <ol class="list-group" data-scroll-hover-muted><li></li></ol>
+      </div>`;
+    root.appendChild(style);
+    const row = root.querySelector("li");
+    const background = () => getComputedStyle(row).backgroundImage;
+    expect(background()).toBe("none");
+    for (const marker of ["data-scroll-hover", "data-context-menu-hover"]) {
+      row.setAttribute(marker, "");
+      expect(background()).withContext(marker).toContain("linear-gradient");
+      row.classList.add("selected");
+      expect(background()).withContext(marker).toBe("none");
+      row.classList.remove("selected");
+      row.removeAttribute(marker);
+    }
+  });
+
   it("owns shared select-list presentation in the static UI layer", () => {
-    const selectListSource = fs.readFileSync(
-      path.join(__dirname, "..", "static", "lumine-ui", "styles", "select-list.css"),
-      "utf8",
-    );
     const textSource = fs.readFileSync(
       path.join(__dirname, "..", "static", "lumine-ui", "styles", "text.css"),
       "utf8",
@@ -328,7 +353,7 @@ describe("the theme variable contract", () => {
 
     expect(textSource).toContain(".character-match");
     expect(selectListSource).not.toContain(".character-match");
-    expect(selectListSource).toContain("&:is(:hover, [data-context-menu-hover]):not(.selected)");
+    expect(selectListSource).toContain(":hover:where(:not([data-scroll-hover-muted] *))");
     expect(selectListSource).toContain('> li.select-list-separator[role="separator"]');
     // SelectList's geometry specs verify the separator's visible weight and
     // spacing; their CSS values follow the owning display's pixel grid.
