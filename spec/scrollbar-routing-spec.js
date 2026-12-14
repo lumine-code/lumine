@@ -121,6 +121,71 @@ describe("Scrollbar event routing", () => {
     );
   }
 
+  it("discovers editor popups without visiting rendered lines or embedded editor content", async () => {
+    const { document, manager, node, flush } = await fixture();
+    const items = node();
+    items.className = "item-views";
+    const editor = document.createElement("lumine-text-editor");
+    editor.dataset.scrollbar = "auto";
+    editor.style.cssText = "display:block;overflow:auto";
+    const viewport = node(editor, "overflow:auto");
+    const popup = document.createElement("lumine-overlay");
+    popup.style.cssText = "position:fixed;top:10px;left:10px";
+    const port = node(popup, "width:140px;height:60px;overflow:auto");
+    node(port, "height:200px");
+    const embedded = editor.cloneNode(true);
+    port.append(embedded);
+    const excluded = node(port, "overflow:auto");
+    excluded.dataset.scrollbar = "none";
+    node(excluded, "overflow:auto");
+    editor.append(popup);
+    items.append(editor);
+    await flush();
+    expect([...manager.controllers.keys()]).toEqual([port]);
+    const controller = manager.controllers.get(port);
+    expect(controller.geometry.layout).toBe("gutter");
+    expect(controller.geometry.canScrollVertically).toBeTrue();
+
+    const scan = spyOn(manager, "scan").and.callThrough();
+    node(viewport, "overflow:auto");
+    node(embedded.firstElementChild, "overflow:auto");
+    popup.style.left = "80px";
+    await flush();
+    expect(scan).not.toHaveBeenCalled();
+
+    const late = node(port, "height:35px;overflow:auto");
+    await flush();
+    expect(manager.controllers.has(late)).toBeTrue();
+    popup.remove();
+    await flush();
+    expect(manager.controllers.size).toBe(0);
+    expect(controller.layer.isConnected).toBeFalse();
+    editor.append(popup);
+    await flush();
+    expect([...manager.controllers.keys()]).toEqual([port, late]);
+  });
+
+  it("reveals inline tracks with a popup hidden during layout without needing a resize", async () => {
+    const { document, window, manager, node, flush } = await fixture();
+    const style = document.createElement("style");
+    style.textContent = "lumine-overlay[data-pending] { visibility: hidden }";
+    document.head.append(style);
+    const editor = document.createElement("lumine-text-editor");
+    document.body.append(editor);
+    const popup = document.createElement("lumine-overlay");
+    popup.style.position = "fixed";
+    popup.dataset.pending = "";
+    const port = node(popup, "height:60px;width:180px;overflow:auto");
+    node(port, "height:300px");
+    editor.append(popup);
+    await flush();
+    const { thumb } = manager.controllers.get(port).vertical;
+    expect(window.getComputedStyle(thumb).visibility).toBe("hidden");
+    delete popup.dataset.pending;
+    expect(window.getComputedStyle(thumb).visibility).toBe("visible");
+    expect(thumb.getBoundingClientRect().height).toBeGreaterThan(0);
+  });
+
   it("visits only the hovered owner among many unrelated scrollports", async () => {
     const current = await fixture();
     const ports = Array.from({ length: 40 }, () => current.port());

@@ -509,15 +509,16 @@ describe("Shared overlay scrollbars", () => {
     expect(element.scrollTop).toBe(0);
   });
 
-  it("reserves space only for overflowing inline axes and hides empty tracks", () => {
+  it("reserves space only for overflowing inline axes and detaches an empty gutter", () => {
     const { element, content, controller } = scrollport({ layout: "gutter" });
     content.style.cssText = "width:100%;height:20px";
     measure(controller);
     const visibility = (bar) => getComputedStyle(bar.element).visibility;
     expect(element.clientWidth).toBe(300);
     expect(element.clientHeight).toBe(180);
-    expect(visibility(controller.vertical)).toBe("hidden");
-    expect(visibility(controller.horizontal)).toBe("hidden");
+    expect(controller.layer.parentNode).toBeNull();
+    expect(controller.vertical.element.isConnected).toBeFalse();
+    expect(controller.horizontal.element.isConnected).toBeFalse();
     content.style.height = "1000px";
     measure(controller);
     expect(element.clientWidth).toBe(290);
@@ -543,8 +544,9 @@ describe("Shared overlay scrollbars", () => {
     measure(controller);
     expect(element.clientWidth).toBe(300);
     expect(element.clientHeight).toBe(180);
-    expect(visibility(controller.vertical)).toBe("hidden");
-    expect(visibility(controller.horizontal)).toBe("hidden");
+    expect(controller.layer.parentNode).toBeNull();
+    expect(controller.vertical.element.isConnected).toBeFalse();
+    expect(controller.horizontal.element.isConnected).toBeFalse();
   });
 
   it("reports the same full-height gutter track before and after attaching bordered content", () => {
@@ -920,6 +922,44 @@ describe("Shared overlay scrollbars", () => {
         lumine.views.readDocument(() => lumine.views.updateDocument(resolve)),
       );
   };
+
+  it("discovers horizontal scrollbars on wide block tables without wrapping their rows", async () => {
+    const host = document.createElement("article");
+    host.style.cssText = "position:absolute;left:40px;top:40px;width:220px";
+    const table = document.createElement("table");
+    table.style.cssText = "display:block;width:max-content;max-width:100%;overflow:auto";
+    const row = table.insertRow();
+    const cell = row.insertCell();
+    cell.textContent = "short";
+    host.append(table);
+    jasmine.attachToDOM(host);
+    fixtures.push(host);
+    await flush();
+    expect(host.lastElementChild).toBe(table);
+    cell.textContent = "documentation".repeat(60);
+    await flush();
+    expect(table.scrollWidth).toBeGreaterThan(table.clientWidth);
+    expect(table.classList.contains("lumine-scrollport-gutter")).toBeTrue();
+    const thumb = host.querySelector(".horizontal.is-scrollable > .scrollbar-thumb");
+    expect(thumb).not.toBeNull();
+    expect(table.rows[0]).toBe(row);
+    expect(table.querySelector("[data-scrollbar-chrome]")).toBeNull();
+    // A renderer can retain the table while syncing its attributes and
+    // siblings with pristine Markdown output.
+    table.removeAttribute("class");
+    table.removeAttribute("style");
+    table.style.cssText = "display:block;width:max-content;max-width:100%;overflow:auto";
+    host.replaceChildren(table);
+    await flush();
+    expect(table.classList.contains("lumine-scrollport-gutter")).toBeTrue();
+    expect(host.querySelectorAll(".horizontal.is-scrollable")).toHaveSize(1);
+    cell.textContent = "short";
+    await flush();
+    expect(host.lastElementChild).toBe(table);
+    table.remove();
+    await flush();
+    expect(host.querySelector("[data-scrollbar-chrome]")).toBeNull();
+  });
 
   it("skips detached icon cleanup but discovers the row when mounted again", async () => {
     const { content, controller } = scrollport();

@@ -76,7 +76,7 @@ function createScrollbarRuntime() {
     let primary = !!item && !gutter;
     if (
       element.closest(
-        ".panel.modal,[role='dialog'],[role='menu'],[role='listbox'],.select-list,.popover,.tooltip",
+        "lumine-overlay,.panel.modal,[role='dialog'],[role='menu'],[role='listbox'],.select-list,.popover,.tooltip",
       )
     )
       primary = false;
@@ -287,9 +287,11 @@ function createScrollbarRuntime() {
   }
 
   const candidates =
-    "div,section,article,main,nav,aside,pre,ul,ol,textarea,dialog,[data-scrollbar],[data-scrollbar-kind],[data-scrollbar-layout],[data-scrollbar-z-index]";
+    "div,section,article,main,nav,aside,pre,ul,ol,textarea,dialog,.dialog-form,table,[data-scrollbar],[data-scrollbar-kind],[data-scrollbar-layout],[data-scrollbar-z-index]";
+  // The editor mounts overlays alongside its rendering container. Prune that
+  // container before visiting any lines, tokens or virtual editor scrollbars.
   const excluded =
-    "lumine-text-editor,.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
+    "lumine-text-editor > :not(lumine-overlay),.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
   const owners = new WeakMap();
   let nextAnchorId = 0;
 
@@ -418,7 +420,13 @@ function createScrollbarRuntime() {
       // Re-evaluate authored CSS only after style, theme or border-box changes.
       // Restore all affected ports before the manager's shared read phase;
       // ordinary content mutations and scrolling never need this baseline probe.
-      if (this.paddingStyleDirty) this.paddingProbe = this.restorePadding();
+      if (this.paddingStyleDirty) {
+        // A renderer can reconcile a mounted element from fresh markup.
+        // Restore our classes before measuring the reserved gutter.
+        this.element.classList.toggle("lumine-scrollport", true);
+        this.element.classList.toggle("lumine-scrollport-gutter", this.layout === "gutter");
+        this.paddingProbe = this.restorePadding();
+      }
       this.paddingStyleDirty = false;
     }
 
@@ -665,7 +673,13 @@ function createScrollbarRuntime() {
           parent.scrollLeft,
         top: rect.top + element.clientTop - parentRect.top - parent.clientTop + parent.scrollTop,
         clip: `inset(${Math.max(0, clipTop)}px ${Math.max(0, clipRight)}px ${Math.max(0, clipBottom)}px ${Math.max(0, clipLeft)}px)`,
-        visible: rect.width > 0 && rect.height > 0 && style.visibility !== "hidden",
+        // A popup can hide its whole subtree while measuring, then reveal it
+        // through a CSS state change without resizing. Let its layer inherit
+        // that visibility when both share the same hidden containing block.
+        visible:
+          rect.width > 0 &&
+          rect.height > 0 &&
+          (style.visibility !== "hidden" || (gutter && styleFor(parent).visibility === "hidden")),
         persistent,
         edge,
         verticalSize: size,
@@ -825,7 +839,15 @@ function createScrollbarRuntime() {
       }
       const old = this.geometry;
       this.geometry = snapshot;
-      if (snapshot.followSibling) {
+      // An empty gutter contributes no controls. Keep the controller observing
+      // size changes without inserting a hidden sibling after authored content.
+      if (
+        snapshot.layout === "gutter" &&
+        !snapshot.canScrollVertically &&
+        !snapshot.canScrollHorizontally
+      ) {
+        this.layer.remove();
+      } else if (snapshot.followSibling) {
         if (this.element.nextSibling !== this.layer)
           snapshot.parent.insertBefore(this.layer, this.element.nextSibling);
       } else if (
@@ -1105,8 +1127,7 @@ function createScrollbarRuntime() {
           const port = event.target;
           const controller = this.controllers.get(port);
           if (controller) controller.syncPosition();
-          // Lists inside editor overlays can use native scrolling without
-          // participating in automatic scrollbar discovery.
+          // Unmanaged lists can still use native scrolling.
           else if (port.matches?.("ol, ul, [role=listbox], [role=grid], [role=tree]"))
             this.holdScrollHover(port);
           const dependents = this.scrollDependents.get(event.target);
@@ -1153,7 +1174,12 @@ function createScrollbarRuntime() {
             }
             continue;
           }
-          if (record.type === "attributes" && this.isChromeAttribute(record)) continue;
+          if (record.type === "attributes") {
+            // Moving a fixed overlay also moves its tracks. The renderer writes
+            // these coordinates on every placement, even with unchanged content.
+            if (target.localName === "lumine-overlay" && record.attributeName === "style") continue;
+            if (this.isChromeAttribute(record)) continue;
+          }
           relevant = true;
           const controller = this.nearestController(target);
           if (controller) {
@@ -1269,7 +1295,15 @@ function createScrollbarRuntime() {
     // Mount/unmount owns only this class and the native chrome override. Ignore
     // those mutations while still observing authored changes on a scrollport.
     isChromeAttribute(record) {
+      const controller = this.controllers.get(record.target);
       if (record.attributeName === "class") {
+        if (
+          controller &&
+          (!record.target.classList.contains("lumine-scrollport") ||
+            record.target.classList.contains("lumine-scrollport-gutter") !==
+              (controller.layout === "gutter"))
+        )
+          return false;
         const withoutChrome = (value) =>
           value
             .split(/\s+/)
@@ -1285,7 +1319,6 @@ function createScrollbarRuntime() {
       }
       if (record.attributeName !== "style") return false;
       this.attributeStyle ??= this.document.createElement("span").style;
-      const controller = this.controllers.get(record.target);
       const endStyles = controller?.endStyles || this.retiredEndStyles.get(record.target);
       if (controller)
         for (const [property, state] of controller.endStyles)
@@ -1338,6 +1371,7 @@ function createScrollbarRuntime() {
     scan(root) {
       if (!root?.isConnected || root.closest(excluded)) return;
       const inspect = (element) => {
+        if (element.localName === "lumine-text-editor") return;
         const current = this.controllers.get(element);
         if (current) {
           // A same-document move can preserve size while changing containing

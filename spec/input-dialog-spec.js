@@ -38,6 +38,39 @@ describe("InputDialog", () => {
     view = null;
   });
 
+  it("keeps a tall prompt's scrollbar in the dialog gutter under modal theme rules", async () => {
+    const contentElement = document.createElement("div");
+    contentElement.style.minHeight = "300vh";
+    createHostedInputDialog({ contentElement });
+    const panel = host.getPanel().getElement();
+    const theme = document.createElement("style");
+    theme.textContent = "lumine-panel.modal > * { position: relative; }";
+    document.head.append(theme);
+    try {
+      await host.show();
+      const dialog = view.getElement();
+      await waitForFrames(() => dialog.classList.contains("lumine-scrollport-gutter"), {
+        frames: 30,
+        description: "input dialog scrollbar",
+      });
+      expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
+      const selector = ":scope > [data-scrollbar-chrome] > .vertical.is-scrollable";
+      await waitForFrames(() => panel.querySelector(selector)?.getClientRects().length, {
+        frames: 30,
+        description: "visible dialog track",
+      });
+      const track = panel.querySelector(selector);
+      const bounds = dialog.getBoundingClientRect();
+      const rail = track.getBoundingClientRect();
+      expect(rail.top).toBeCloseTo(bounds.top, 0);
+      expect(rail.right).toBeCloseTo(bounds.right, 0);
+      expect(rail.height).toBeCloseTo(bounds.height, 0);
+      expect(getComputedStyle(track).cursor).toBe("default");
+    } finally {
+      theme.remove();
+    }
+  });
+
   describe("bounded selection prefills", () => {
     let editor;
 

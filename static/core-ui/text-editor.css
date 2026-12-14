@@ -222,5 +222,7 @@ lumine-overlay {
   contain: layout style; /* contain_except_size_paint */
   position: fixed;
   display: block;
-  z-index: 4;
+  /* Above pane and dock resize grips and dock toggles. The editor orders
+     overlapping decorations by priority within this layer. */
+  z-index: 12;
 }

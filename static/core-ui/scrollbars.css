@@ -84,7 +84,8 @@ lumine-text-editor ::-webkit-scrollbar-thumb {
 .lumine-scrollport-gutter::-webkit-scrollbar-button {
   display: none !important;
 }
-.lumine-scrollbar-overlay {
+/* Keep generated tracks out of flow when a theme positions every modal child. */
+.lumine-scrollbar-overlay[data-scrollbar-chrome] {
   position: absolute;
   z-index: 10;
   pointer-events: none;
