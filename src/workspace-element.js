@@ -180,7 +180,6 @@ class WorkspaceElement extends HTMLElement {
     this.handleDragStart = this.handleDragStart.bind(this);
     this.handleDragEnd = this.handleDragEnd.bind(this);
     this.handleDrop = this.handleDrop.bind(this);
-    this.handleCtrlWheel = this.handleCtrlWheel.bind(this);
 
     this.model = model;
     this.viewRegistry = viewRegistry;
@@ -206,7 +205,6 @@ class WorkspaceElement extends HTMLElement {
       new Disposable(() => {
         this.paneContainer.removeEventListener("mouseenter", this.handleCenterEnter);
         this.paneContainer.removeEventListener("mouseleave", this.handleCenterLeave);
-        this.removeEventListener("wheel", this.handleCtrlWheel, { capture: true });
         window.removeEventListener("mousemove", this.handleEdgesMouseMove);
         this.handleEdgesMouseMove.cancel();
         window.removeEventListener("dragend", this.handleDockDragEnd);
@@ -226,12 +224,8 @@ class WorkspaceElement extends HTMLElement {
     this.initializeContent();
     this.observeTextEditorFontConfig();
 
-    this.paneContainer = this.model.getCenter().paneContainer.getElement();
-    this.verticalAxis.appendChild(this.paneContainer);
+    this.attachPaneContainer(this.model.getCenter().paneContainer.getElement());
     this.addEventListener("focus", this.handleFocus.bind(this));
-    // Capture phase, so a handled ctrl+wheel never reaches the editor's own
-    // wheel handler.
-    this.addEventListener("wheel", this.handleCtrlWheel, { capture: true, passive: false });
 
     window.addEventListener("dragstart", this.handleDragStart);
     window.addEventListener("mousemove", this.handleEdgesMouseMove);
@@ -268,8 +262,7 @@ class WorkspaceElement extends HTMLElement {
     this.classList.add("workspace", "auxiliary-workspace");
     this.setAttribute("tabindex", -1);
     this.initializeContent();
-    this.paneContainer = this.editorWindow.getEditorContainer().getElement();
-    this.verticalAxis.appendChild(this.paneContainer);
+    this.attachPaneContainer(this.editorWindow.getEditorContainer().getElement());
     const panels = this.editorWindow.getPanelContainers();
     this.panelContainers = Object.fromEntries(
       Object.entries(panels).map(([location, container]) => [location, container.getElement()]),
@@ -277,14 +270,20 @@ class WorkspaceElement extends HTMLElement {
     this.insertBefore(this.panelContainers.header, this.horizontalAxis);
     this.append(this.panelContainers.footer, this.panelContainers.modal);
     this.addEventListener("focus", this.handleFocus.bind(this));
-    this.addEventListener("wheel", this.handleCtrlWheel, { capture: true, passive: false });
-    this.subscriptions.add(
-      new Disposable(() =>
-        this.removeEventListener("wheel", this.handleCtrlWheel, { capture: true }),
-      ),
-    );
     this.observeTextEditorFontConfig();
     return this;
+  }
+
+  attachPaneContainer(container) {
+    this.paneContainer = container;
+    this.verticalAxis.appendChild(container);
+    // Capture before the editor handles Ctrl+wheel. The non-passive listener
+    // only belongs over the center panes, leaving native dock scrolling alone.
+    const handleWheel = this.handleCtrlWheel.bind(this);
+    container.addEventListener("wheel", handleWheel, { capture: true, passive: false });
+    this.subscriptions.add(
+      new Disposable(() => container.removeEventListener("wheel", handleWheel, true)),
+    );
   }
 
   destroy() {

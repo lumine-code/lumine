@@ -852,6 +852,31 @@ describe("WorkspaceElement", () => {
   });
 
   describe("panel containers", () => {
+    it("keeps the Ctrl-wheel capture listener off panels in both window types", async () => {
+      jasmine.useRealClock();
+      const main = lumine.workspace.getElement();
+      jasmine.attachToDOM(main);
+      const extra = await lumine.workspace.openEditorWindow({ show: false });
+      try {
+        const getConfig = spyOn(lumine.config, "get").and.callThrough();
+        for (const root of [main, extra.getElement()]) {
+          const event = new root.ownerDocument.defaultView.WheelEvent("wheel", {
+            ctrlKey: true,
+            deltaY: 50,
+            bubbles: true,
+            cancelable: true,
+          });
+          getConfig.calls.reset();
+          for (const panel of Object.values(root.panelContainers)) panel.dispatchEvent(event);
+          expect(getConfig).not.toHaveBeenCalledWith("editor.ctrlWheelScrollsAllPanes");
+          root.paneContainer.dispatchEvent(event);
+          expect(getConfig).toHaveBeenCalledWith("editor.ctrlWheelScrollsAllPanes");
+        }
+      } finally {
+        await lumine.workspace.discardEditorWindows();
+      }
+    });
+
     it("inserts panel container elements in the correct places in the DOM", () => {
       const workspaceElement = lumine.workspace.getElement();
 
