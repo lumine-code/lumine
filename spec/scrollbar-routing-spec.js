@@ -185,6 +185,21 @@ describe("Scrollbar event routing", () => {
     expect(port.controller.layer.classList.contains("is-revealed")).toBeFalse();
   });
 
+  it("leaves row hover to a local scope while still updating its scrollbar", async () => {
+    const current = await fixture();
+    const { owner, element, content, controller } = current.port();
+    owner.dataset.scrollHoverScope = "local";
+    await current.flush();
+    current.hovered.add(owner);
+    current.pointer(content, "pointerover");
+    element.scrollTop = 100;
+    current.scroll(element);
+    expect(controller.vertical.metrics.position).toBe(100);
+    expect(controller.layer.classList.contains("is-revealed")).toBeTrue();
+    expect(owner.hasAttribute("data-scroll-hover-muted")).toBeFalse();
+    expect(owner.querySelector("[data-scroll-hover]")).toBeNull();
+  });
+
   it("updates an own position once and invalidates only descendant portal geometry", async () => {
     const current = await fixture();
     const outer = current.port();

@@ -1232,6 +1232,9 @@ function createScrollbarRuntime() {
       // Some views paint their sticky headers alongside the scrolling list.
       const parent = port.parentElement;
       const scope = parent?.hasAttribute("data-scroll-hover-scope") ? parent : port;
+      // Large lists can own hover on individual rows. Marking their common
+      // ancestors would invalidate styles for the entire mounted subtree.
+      if (scope.getAttribute("data-scroll-hover-scope") === "local") return;
       if (!scope.matches(":hover")) return;
       if (this.hoverPort) this.releaseScrollHover();
       this.hoverPort = port;
