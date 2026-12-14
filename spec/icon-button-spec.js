@@ -49,12 +49,28 @@ describe("Core icon buttons", () => {
 
     toolbarButton.focus();
     expect(toolbarButton.matches(":focus-visible")).toBeTrue();
+    expect(getComputedStyle(toolbarButton).outlineStyle).not.toBe("none");
     expect(getComputedStyle(toolbarButton, "::before").scale).toBe("none");
 
     glyph.style.transition = "none";
     button.focus();
     expect(button.matches(":focus-visible")).toBeTrue();
     expect(getComputedStyle(glyph).scale).toBe("1.08");
+  });
+
+  it("uses the icon itself for focus feedback on images and disclosures", () => {
+    const forcedColors = window.matchMedia("(forced-colors: active)").matches;
+    const image = document.createElement("img");
+    image.alt = "";
+    button.focus();
+    expect(button.matches(":focus-visible")).toBeTrue();
+    for (const icon of [image, glyph]) {
+      button.classList.toggle("icon-button-disclosure", icon === glyph);
+      button.replaceChildren(icon);
+      icon.style.transition = "none";
+      expect(getComputedStyle(icon).scale).toBe("1.08");
+      expect(getComputedStyle(button).outlineStyle).toBe(forcedColors ? "solid" : "none");
+    }
   });
 
   it("animates enlargement for both glyphs and images when reduced motion is off", () => {
