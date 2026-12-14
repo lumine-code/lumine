@@ -116,7 +116,7 @@
     "tinyglobby": "^0.2.17",
     "title-bar": "github:lumine-code/title-bar#48383696e8eeb30469e22e104553566762fbb815",
     "tree-view": "github:lumine-code/tree-view#10972ce0267fe4c89affd1e2bfd3a9d088b339d3",
-    "web-tree-sitter": "0.27.2",
+    "web-tree-sitter": "0.27.3",
     "whitespace": "github:lumine-code/whitespace#cec36cd10656e2b2e71ff7ecb70abae6f405e8f9",
     "winattr": "^4.0.0",
     "window-title": "github:lumine-code/window-title#9b8377bc739c3cd3486ce9cb72003ada6ac36b76",

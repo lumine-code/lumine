@@ -388,15 +388,35 @@ test("an interrupted incremental parse retains newly included injection content"
 
 test("changed boundary hints retain incremental reuse when their source coverage is identical", async () => {
   const parser = new DocumentParser(language);
+  const control = new Parser().setLanguage(language);
+  let controlSeed, controlTree;
   try {
     const line = "const value = 1;\n",
       source = line.repeat(300);
     const previous = parser.parseSync(source);
     const text = source.slice(0, 6) + "w" + source.slice(7);
+    const edits = [{ startIndex: 6, oldEndIndex: 7, newText: "w" }];
+    const includedRanges = [
+      {
+        startIndex: 0,
+        startPosition: { row: 0, column: 0 },
+        endIndex: line.length,
+        endPosition: { row: 1, column: 0 },
+      },
+      {
+        startIndex: line.length,
+        startPosition: { row: 1, column: 0 },
+        endIndex: text.length,
+        endPosition: { row: 300, column: 0 },
+      },
+    ];
     const parse = parser.parser.parse.bind(parser.parser);
+    const seeds = [];
     let interrupted = false;
-    parser.parser.parse = (input, oldTree, options) =>
-      parse(input, oldTree, {
+    let firstSliceSuspended = false;
+    parser.parser.parse = (input, oldTree, options) => {
+      seeds.push(oldTree);
+      const result = parse(input, oldTree, {
         ...options,
         progressCallback() {
           if (!interrupted && oldTree) {
@@ -406,29 +426,42 @@ test("changed boundary hints retain incremental reuse when their source coverage
           return false;
         },
       });
-    const tree = await parser.parse(text, {
-      previous,
-      edits: [{ startIndex: 6, oldEndIndex: 7, newText: "w" }],
-      includedRanges: [
-        {
-          startIndex: 0,
-          startPosition: { row: 0, column: 0 },
-          endIndex: line.length,
-          endPosition: { row: 1, column: 0 },
-        },
-        {
-          startIndex: line.length,
-          startPosition: { row: 1, column: 0 },
-          endIndex: text.length,
-          endPosition: { row: 300, column: 0 },
-        },
-      ],
-    });
+      if (seeds.length === 1) firstSliceSuspended = result === null;
+      return result;
+    };
+    const tree = await parser.parse(text, { previous, edits, includedRanges });
     assert.equal(interrupted, true);
+    assert.equal(firstSliceSuspended, true, "The first native parse suspended");
+    assert.ok(seeds.length > 1, "The parser resumed after suspension");
+    assert.ok(seeds[0], "The parser received an incremental seed");
+    assert.notEqual(seeds[0], previous);
+    assert.ok(
+      seeds.every((seed) => seed === seeds[0]),
+      "Resumed slices used the same edited seed",
+    );
     assert.equal(tree.incremental, true);
-    assert.equal(tree.rootNode.lastNamedChild.id, previous.rootNode.lastNamedChild.id);
+
+    // The native parser can rebuild the final statement when it re-lexes EOF.
+    // Compare the resumed parse with the subtree reuse of an uninterrupted parse.
+    controlSeed = DocumentParser.prepareTree(previous, text, { edits });
+    controlTree = control.parse(text, controlSeed, { includedRanges });
+    assert.ok(controlTree, "The uninterrupted native parse completed");
+    const previousIds = previous.rootNode.namedChildren.map((node) => node.id);
+    const reusedStatements = (root) =>
+      root.namedChildren.flatMap((node, index) => (node.id === previousIds[index] ? [index] : []));
+    const controlReuse = reusedStatements(controlTree.rootNode);
+    assert.ok(controlReuse.length > previousIds.length / 3, "The control reused many statements");
+    assert.deepEqual(reusedStatements(tree.rootNode), controlReuse);
+
+    assert.deepEqual(tree.getIncludedRanges(), includedRanges);
+    assert.equal(tree.rootNode.toString(), controlTree.rootNode.toString());
     assert.equal(tree.rootNode.text, text);
+    assert.equal(tree.rootNode.lastNamedChild.endIndex, text.length - 1);
+    assert.equal(previous.rootNode.text, source);
   } finally {
+    controlTree?.delete();
+    controlSeed?.delete();
+    control.delete();
     parser.close();
   }
 });
