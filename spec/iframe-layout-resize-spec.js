@@ -135,16 +135,19 @@ describe("layout resizing with focused embedded content", () => {
         await loadFrame(opaque);
         const grip = dock.getElement().querySelector(".lumine-dock-resize-handle");
         const rect = grip.getBoundingClientRect();
-        // Electron takes integer coordinates. Keep the press inside the painted
-        // pixel instead of rounding the divider's midpoint into the iframe.
+        // Hover reveals the dock toggle over the middle of the divider. Aim
+        // a quarter of the way along it and stay on the painted pixel.
         const x =
-          location === "bottom" ? Math.round(rect.left + rect.width / 2) : Math.ceil(rect.left);
+          location === "bottom" ? Math.round(rect.left + rect.width / 4) : Math.ceil(rect.left);
         const y =
-          location === "bottom" ? Math.ceil(rect.top) : Math.round(rect.top + rect.height / 2);
-        expect(document.elementFromPoint(x, y)).toBe(grip);
+          location === "bottom" ? Math.ceil(rect.top) : Math.round(rect.top + rect.height / 4);
         const nextX = x + (location === "left" ? 60 : location === "right" ? -60 : 0);
         const nextY = y - (location === "bottom" ? 60 : 0);
         await mouse("mouseMove", x, y);
+        await window.waitForFrames(() => grip.matches(":hover"), {
+          description: "native pointer to reach the dock resize handle",
+        });
+        expect(document.elementFromPoint(x, y)).toBe(grip);
         await mouse("mouseDown", x, y, true);
         await window.waitForFrames(isLayoutDragActive, {
           description: "native dock resize to start",
