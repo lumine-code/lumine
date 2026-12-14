@@ -1116,7 +1116,11 @@ function createScrollbarRuntime() {
         let relevant = false;
         for (const record of records) {
           const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-          if (!target || ignored.has(target)) continue;
+          // Disposing a removed row can still emit class and style records
+          // until its parent's childList record is delivered. Only the live
+          // parent needs to be considered for layout and controller cleanup.
+          if (!target?.isConnected || target.ownerDocument !== document || ignored.has(target))
+            continue;
           if (target.closest(excluded)) {
             ignored.add(target);
             if (target.dataset.scrollbar === "none") {
@@ -1144,7 +1148,13 @@ function createScrollbarRuntime() {
               }
           } else {
             for (const node of record.addedNodes)
-              if (node.nodeType === 1 && !node.closest(excluded)) this.addRoot(node);
+              if (
+                node.nodeType === 1 &&
+                node.isConnected &&
+                node.ownerDocument === document &&
+                !node.closest(excluded)
+              )
+                this.addRoot(node);
           }
         }
         if (!relevant) return;

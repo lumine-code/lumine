@@ -921,6 +921,33 @@ describe("Shared overlay scrollbars", () => {
       );
   };
 
+  it("skips detached icon cleanup but discovers the row when mounted again", async () => {
+    const { content, controller } = scrollport();
+    const row = document.createElement("div");
+    const icon = document.createElement("span");
+    icon.className = "icon icon-file";
+    row.appendChild(icon);
+    content.appendChild(row);
+    await flush();
+    const addRoot = spyOn(controller.manager, "addRoot").and.callThrough();
+    row.remove();
+    icon.classList.remove("icon-file");
+    icon.style.color = "red";
+    const temporary = document.createElement("div");
+    content.appendChild(temporary);
+    temporary.remove();
+    await flush();
+    expect(addRoot).not.toHaveBeenCalledWith(icon);
+    expect(addRoot).not.toHaveBeenCalledWith(temporary);
+    row.style.cssText = "height:20px;overflow:auto";
+    content.appendChild(row);
+    await flush();
+    expect(controller.manager.controllers.has(row)).toBeTrue();
+    row.remove();
+    await flush();
+    expect(controller.manager.controllers.has(row)).toBeFalse();
+  });
+
   it("retains authored stacking when a disconnected scrollport gets new chrome", async () => {
     const { fixture, element, controller } = scrollport();
     element.dataset.scrollbarKind = "panel";
