@@ -98,7 +98,19 @@ module.exports = class SelectBoxView {
     const changed = !Object.is(this.selectedValue, value);
     this.selectedValue = value;
     this.renderValue();
-    if (this.popup) this.updateActiveDescendant(index);
+    if (this.popup) {
+      // Only a committed change updates radio indicators. Several options
+      // can represent the same value, so update every matching occurrence.
+      if (changed) {
+        this.optionElements.forEach((option, i) => {
+          const selected = String(Object.is(this.items[i].value, value));
+          if (option.getAttribute("aria-selected") === selected) return;
+          option.setAttribute("aria-selected", selected);
+          option.firstElementChild.dataset.checked = selected;
+        });
+      }
+      this.updateActiveDescendant(index);
+    }
     if (changed && emit) {
       this.emitter.emit("did-change", { value, index, item: this.items[index] });
     }
@@ -221,12 +233,23 @@ module.exports = class SelectBoxView {
         option.classList.add("disabled");
         option.setAttribute("aria-disabled", "true");
       } else {
-        option.addEventListener("mouseenter", () => this.updateActiveDescendant(index));
+        // Scrolling can move a different option under a stationary pointer.
+        // Leave the active descendant alone until the pointer itself moves.
+        option.addEventListener("pointermove", (event) => {
+          if (
+            event.pointerType === "touch" ||
+            this.activeIndex === index ||
+            this.optionElements?.[index] !== option ||
+            this.listElement.hasAttribute("data-scroll-hover-muted")
+          )
+            return;
+          this.updateActiveDescendant(index, { reveal: false });
+        });
         option.addEventListener("mousedown", (event) => event.preventDefault());
         option.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
-          this.commitIndex(index);
+          if (this.optionElements?.[index] === option) this.commitIndex(index);
         });
       }
       return option;
@@ -257,23 +280,17 @@ module.exports = class SelectBoxView {
     return -1;
   }
 
-  updateActiveDescendant(index, { focus = false } = {}) {
-    if (index < 0 || this.items[index]?.disabled) return;
+  updateActiveDescendant(index, { focus = false, reveal = true } = {}) {
+    if (!this.items[index] || this.items[index].disabled) return;
+    if (index !== this.activeIndex)
+      this.optionElements?.[this.activeIndex]?.classList.remove("active");
     this.activeIndex = index;
-    this.optionElements?.forEach((option, optionIndex) => {
-      option.classList.toggle("active", optionIndex === index);
-      option.setAttribute(
-        "aria-selected",
-        Object.is(this.items[optionIndex].value, this.selectedValue) ? "true" : "false",
-      );
-      option.querySelector(".select-box-option-indicator").dataset.checked =
-        option.getAttribute("aria-selected");
-    });
     const option = this.optionElements?.[index];
     if (option) {
+      option.classList.add("active");
       this.element.setAttribute("aria-activedescendant", option.id);
       this.listElement?.setAttribute("aria-activedescendant", option.id);
-      option.scrollIntoView?.({ block: "nearest" });
+      if (reveal) option.scrollIntoView?.({ block: "nearest" });
     }
     if (focus) this.listElement?.focus({ preventScroll: true });
   }

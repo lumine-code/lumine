@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { ipcRenderer } = require("electron");
 const ContextViewManager = require("../src/context-view-manager");
 const SelectBoxView = require("../src/select-box-view");
 
@@ -46,6 +47,26 @@ describe("SelectBox choice state", () => {
 
   function keydown(target, key) {
     target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  }
+
+  function movePointer(target, clientY, pointerType = "mouse") {
+    target.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, pointerType, clientX: 20, clientY }),
+    );
+  }
+
+  function scrollUnderPointer(list, target) {
+    // Synthetic input leaves Chromium's physical hover position unchanged.
+    const matches = list.matches.bind(list);
+    spyOn(list, "matches").and.callFake((selector) => selector === ":hover" || matches(selector));
+    list.style.maxHeight = "76px";
+    target.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, clientX: 20, clientY: 40, deltaY: 240 }),
+    );
+    list.scrollTop = 240;
+    expect(list.scrollTop).toBeGreaterThan(0);
+    list.dispatchEvent(new Event("scroll"));
+    expect(list.hasAttribute("data-scroll-hover-muted")).toBeTrue();
   }
 
   it("keeps the current value marked while keyboard navigation moves to another option", async () => {
@@ -108,7 +129,10 @@ describe("SelectBox choice state", () => {
     const list = selectBox.listElement;
     const rows = [...list.querySelectorAll('[role="option"]')];
 
-    rows[2].dispatchEvent(new MouseEvent("mouseenter"));
+    const reveal = spyOn(rows[2], "scrollIntoView");
+    movePointer(rows[2].querySelector(".select-box-option-label"), 40);
+    expect(list.getAttribute("aria-activedescendant")).toBe(rows[2].id);
+    expect(reveal).not.toHaveBeenCalled();
     expect(rows[0].getAttribute("aria-selected")).toBe("true");
     expect(rows[2].getAttribute("aria-selected")).toBe("false");
     expect(selectBox.value).toBe("alpha");
@@ -120,6 +144,108 @@ describe("SelectBox choice state", () => {
     expect(changes.calls.mostRecent().args[0].index).toBe(2);
     expect(selectBox.popup).toBeNull();
     expect(document.activeElement).toBe(selectBox.element);
+  });
+
+  it("updates only the old and new active rows until the value changes", async () => {
+    const selectBox = createSelectBox({ items: [0, 1, 1, 2, 3], value: 0 });
+    await selectBox.open();
+    const rows = selectBox.optionElements;
+    const mutations = new MutationObserver(() => {});
+    mutations.observe(selectBox.listElement, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "aria-selected", "data-checked"],
+    });
+    try {
+      keydown(selectBox.listElement, "ArrowDown");
+      expect(mutations.takeRecords().map((record) => record.target)).toEqual([rows[0], rows[1]]);
+      selectBox.setValue(1);
+      expect(rows.map((row) => row.getAttribute("aria-selected"))).toEqual([
+        "false",
+        "true",
+        "true",
+        "false",
+        "false",
+      ]);
+      for (const row of rows)
+        expect(row.firstElementChild.dataset.checked).toBe(row.getAttribute("aria-selected"));
+      selectBox.setItems(["new", "replacement"]);
+      rows[1].click();
+      expect(selectBox.value).toBe("new");
+      expect(selectBox.popup).not.toBeNull();
+    } finally {
+      mutations.disconnect();
+    }
+  });
+
+  it("keeps the keyboard choice through a wheel scroll under a stationary pointer", async () => {
+    jasmine.useRealClock();
+    const selectBox = createSelectBox({ items: Array.from({ length: 60 }, (_, i) => i), value: 0 });
+    selectBox.element.style.cssText = "position:fixed;left:40px;top:40px;width:180px";
+    const changes = jasmine.createSpy("changes");
+    selectBox.onDidChange(changes);
+    await selectBox.open();
+    const list = selectBox.listElement;
+    const rows = selectBox.optionElements;
+    list.style.height = "160px";
+    const send = (input) => ipcRenderer.invoke("lumine:window", "sendInputEvent", input);
+    try {
+      let frames = 0;
+      await waitForFrames(() => ++frames >= 4);
+      const bounds = rows[0].getBoundingClientRect();
+      const x = Math.round(bounds.left + 32);
+      const y = Math.round(bounds.top + bounds.height / 2);
+      await send({ type: "mouseMove", x, y });
+      await waitForFrames(() => rows[0].matches(":hover"), { frames: 60 });
+      keydown(list, "ArrowDown");
+      let ended = false;
+      list.addEventListener(
+        "scrollend",
+        () => {
+          ended = true;
+        },
+        { once: true },
+      );
+      await send({ type: "mouseWheel", x, y, deltaX: 0, deltaY: -120, canScroll: true });
+      await waitForFrames(() => ended && list.scrollTop > bounds.height * 2, { frames: 90 });
+      const underPointer = document.elementFromPoint(x, y).closest('[role="option"]');
+      expect(underPointer.classList.contains("active")).toBeFalse();
+      expect(selectBox.value).toBe(0);
+      expect(rows[0].getAttribute("aria-selected")).toBe("true");
+      expect(list.getAttribute("aria-activedescendant")).toBe(rows[1].id);
+      expect(rows[1].classList.contains("active")).toBeTrue();
+      expect(changes).not.toHaveBeenCalled();
+      keydown(list, "Enter");
+      expect(selectBox.value).toBe(1);
+      expect(changes).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(selectBox.element);
+    } finally {
+      await send({ type: "mouseMove", x: 5, y: 5 });
+    }
+  });
+
+  it("resumes pointer navigation after scrolling and leaves touch drags to the scrollport", async () => {
+    const selectBox = createSelectBox();
+    await selectBox.open();
+    const list = selectBox.listElement;
+    const rows = selectBox.optionElements;
+    movePointer(rows[2], 40);
+    scrollUnderPointer(list, rows[2]);
+    rows[3].dispatchEvent(new MouseEvent("mouseenter"));
+    expect(list.getAttribute("aria-activedescendant")).toBe(rows[2].id);
+    movePointer(rows[3], 70, "touch");
+    expect(list.hasAttribute("data-scroll-hover-muted")).toBeTrue();
+    expect(list.getAttribute("aria-activedescendant")).toBe(rows[2].id);
+    movePointer(rows[3], 71);
+    expect(list.hasAttribute("data-scroll-hover-muted")).toBeFalse();
+    expect(list.getAttribute("aria-activedescendant")).toBe(rows[3].id);
+    expect(selectBox.value).toBe("alpha");
+    list.scrollTop = 0;
+    list.dispatchEvent(new Event("scroll"));
+    expect(list.hasAttribute("data-scroll-hover-muted")).toBeTrue();
+    rows[2].dispatchEvent(new PointerEvent("click", { bubbles: true, pointerType: "touch" }));
+    expect(selectBox.value).toBe("gamma");
+    expect(selectBox.popup).toBeNull();
   });
 
   it("lets the indicator, label and remaining row area select the same full-width option", async () => {

@@ -78,8 +78,7 @@
       min-width: 0;
     }
 
-    &.active:not(.disabled),
-    &:hover:not(.disabled) {
+    &.active:not(.disabled) {
       background-color: var(--background-color-highlight);
     }
 
