@@ -502,7 +502,8 @@ test("unbounded scope adjustments reject oversized predicate text instead of omi
   });
 });
 
-test("finite scope adjustments stream huge captures using bounded source reads", async () => {
+test("finite scope adjustments stream huge captures using bounded source reads", async (t) => {
+  t.mock.method(performance, "now", () => 0);
   const f = fixture(65537);
   f.mode.queryCaptureChunkCodeUnits = 8192;
   const reads = [];
