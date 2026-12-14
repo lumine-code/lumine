@@ -93,7 +93,7 @@
     "language-typescript": "github:lumine-code/language-typescript#4f0c81b728cc9f7c1b4d52797a75ba4662ffc097",
     "language-xml": "github:lumine-code/language-xml#c576a71f497cea317f494dea8751eabafd89e5f4",
     "language-yaml": "github:lumine-code/language-yaml#bec7ac1f35a9a856747800aaa9eae777469ebf6c",
-    "launcher": "github:lumine-code/launcher#effe79c3d0018dc66af88505dbe26cf2668f5950",
+    "launcher": "github:lumine-code/launcher#a860f418717837bfd419127a345284526e1baad2",
     "line-ending": "github:lumine-code/line-ending#b47a8b62631d9b57a5e55f9387e2e8ce4203662f",
     "lumine-updater": "github:lumine-code/lumine-updater#5e1c5cfd6b9dbf285e6eb677c4c428c9e91b197f",
     "markdown-it": "^15.0.3",
