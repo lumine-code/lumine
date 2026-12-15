@@ -1,5 +1,6 @@
 const fs = require("@lumine-code/fs-plus");
 const { webUtils } = require("electron");
+const { isPathURI } = require("./path-opener-registry");
 const { uniqueStrings } = require("./workspace-drop-protocol");
 
 function getPathForFile(file) {
@@ -53,6 +54,8 @@ module.exports = class NativePathsDropProvider {
 
     const classified = await Promise.all(
       paths.map(async (filePath) => {
+        // Package documents have an opener but no filesystem entry to stat.
+        if (!isPathURI(filePath)) return { path: filePath, directory: false };
         try {
           const stats = await fs.promises.stat(filePath);
           return { path: filePath, directory: stats.isDirectory() };
@@ -73,6 +76,7 @@ module.exports = class NativePathsDropProvider {
     const openedItems = [];
 
     if (filePaths.length > 0) {
+      const originalItems = new Set(pane.getItems());
       let index = context.index == null ? pane.getActiveItemIndex() + 1 : context.index;
       for (const filePath of filePaths) {
         // Keep the split virtual until an opener has actually produced the
@@ -109,9 +113,12 @@ module.exports = class NativePathsDropProvider {
           index = Math.max(0, Math.min(index, pane.getItems().length));
           openedPane.moveItemToPane(item, pane, index);
         } else {
-          const openedIndex = pane.getItems().indexOf(item);
-          index = Math.max(0, Math.min(index, pane.getItems().length));
-          if (openedIndex < index) index--;
+          const items = pane.getItems();
+          const openedIndex = items.indexOf(item);
+          // The insertion slot already accounts for existing tabs. A newly
+          // opened background tab can land before it without consuming a slot.
+          if (originalItems.has(item) && openedIndex < index) index--;
+          index = Math.max(0, Math.min(index, items.length - 1));
           if (openedIndex !== index) pane.moveItem(item, index);
         }
         openedItems.push(item);

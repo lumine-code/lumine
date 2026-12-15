@@ -609,6 +609,46 @@ describe("WorkspaceDropManager", () => {
     expect(openedPane.getElement().querySelector(":scope > .item-views").children.length).toBe(1);
   });
 
+  it("keeps background opens in drop order in a new split", async () => {
+    pane.addItem(copyableElement());
+    const dataTransfer = new TestDataTransfer();
+    const paths = ["one", "two", "three"].map((name) => `example://document/${name}`);
+    manager.write(dataTransfer, {
+      kind: "paths",
+      items: paths.map((path) => ({ type: "file", path })),
+    });
+    const items = paths.map(() => copyableElement());
+    spyOn(lumine.workspace, "createItemForURI").and.callFake((uri) => items[paths.indexOf(uri)]);
+    await manager.handleDrop(
+      dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45, dispatch: false }),
+    );
+    const split = lumine.workspace.getCenter().getActivePane();
+    expect(split).not.toBe(pane);
+    expect(split.getItems()).toEqual(items);
+    expect(split.getActiveItem()).toBe(items[2]);
+  });
+
+  it("keeps the insertion slot when a drop reuses a tab before it", async () => {
+    const [existing, first, last, added] = Array.from({ length: 4 }, () => copyableElement());
+    pane.addItems([existing, first, last]);
+    pane.activateItem(first);
+    const dataTransfer = new TestDataTransfer();
+    manager.write(dataTransfer, {
+      kind: "tree-entries",
+      items: ["existing.txt", "added.txt"].map((name) => ({
+        type: "file",
+        path: path.join(__dirname, name),
+      })),
+    });
+    spyOn(lumine.workspace, "open").and.callFake((filePath) => {
+      if (path.basename(filePath) === "existing.txt") return existing;
+      pane.addItem(added);
+      return added;
+    });
+    await manager.handleDrop(dragEvent("drop", itemViews, dataTransfer, { dispatch: false }));
+    expect(pane.getItems()).toEqual([first, existing, added, last]);
+  });
+
   it("rolls back a split when none of its dropped files can be opened", async () => {
     pane.addItem(copyableElement("div"));
     const filePath = path.join(__dirname, "fixtures", "sample.js");

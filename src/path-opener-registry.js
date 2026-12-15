@@ -368,4 +368,4 @@ class PathOpenerRegistry {
   }
 }
 
-module.exports = { PathOpenerRegistry, normalizePathOpening };
+module.exports = { PathOpenerRegistry, isPathURI, normalizePathOpening };
