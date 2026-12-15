@@ -1,8 +1,7 @@
 name: Release
 
-# Cutting a release is deliberate and separate from CI. Tests already run on
-# every push to `master` (see ci.yml). This workflow builds, validates and
-# stages the distributable binaries.
+# Verify the tagged commit on every platform before drafting its release.
+# Manual builds and installer audits remain independent of the release gate.
 #
 #   tag vX.Y.Z            build 3-OS binaries -> DRAFT GitHub Release
 #   tag vX.Y.Z-rc.N       same, marked as a pre-release (still a draft)
@@ -32,6 +31,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_ref: ${{ github.sha }}
+      platform: all
+
   build:
     name: Build on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -140,7 +146,7 @@ jobs:
 
   release:
     name: Draft GitHub Release
-    needs: build
+    needs: [build, verify]
     # Only a tag push produces a release; manual dispatch just leaves artifacts.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -150,6 +156,7 @@ jobs:
       - name: Download all build artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: lumine-*
           path: artifacts
       - name: Create draft release with binaries
         env:
