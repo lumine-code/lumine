@@ -20,7 +20,18 @@ describe("Independent edit batches with syntax layers", () => {
       {
         package: "language-python",
         scope: "source.python",
-        line: 'foo = "😀終"\r\nprint(foo)\r\n',
+        // Keep the assignment valid across a newline. During error recovery
+        // Python can parse print(...) as a call or a print_statement depending
+        // on where the parser suspended, even on two fresh parses.
+        line: '(foo) = "😀終"\r\nprint(foo)\r\n',
+      },
+      {
+        package: "language-python",
+        scope: "source.python",
+        // A multiline replacement exposes the invalid token after the comment.
+        // This exercises recovery without the ambiguous print production.
+        line: '(foo) = "😀終"\r\nvisit(foo) # foo?\r\n',
+        recovery: true,
       },
       {
         package: "language-html",
@@ -28,7 +39,7 @@ describe("Independent edit batches with syntax layers", () => {
         line: '<script>const foo = "😀終"; foo;</script><p>foo</p>\r\n',
       },
     ]) {
-      it(`matches a fresh parse, including all node coordinates, for ${fixture.scope} replacing with ${JSON.stringify(replacement)}`, async () => {
+      it(`matches a fresh parse, including all node coordinates, for ${fixture.scope}${fixture.recovery ? " with a trailing comment" : ""} replacing with ${JSON.stringify(replacement)}`, async () => {
         await lumine.packages.activatePackage(fixture.package);
         if (fixture.package === "language-html")
           await lumine.packages.activatePackage("language-javascript");
@@ -55,7 +66,7 @@ describe("Independent edit batches with syntax layers", () => {
         }));
         const mode = buffer.getLanguageMode();
         const notify = mode.bufferDidChangeBatch.bind(mode);
-        const batches = spyOn(mode, "bufferDidChangeBatch").and.callFake((change, count) => {
+        const batches = spyOn(mode, "bufferDidChangeBatch").and.callFake((change, count, edits) => {
           const guarded = Object.create(change);
           for (const name of ["oldText", "newText"])
             Object.defineProperty(guarded, name, {
@@ -63,7 +74,7 @@ describe("Independent edit batches with syntax layers", () => {
                 throw new Error("Parser invalidation must use explicit coordinates");
               },
             });
-          return notify(guarded, count);
+          return notify(guarded, count, edits);
         });
         const applied = [];
         const subscription = buffer.onDidApplyChanges((batch) => applied.push(batch));
@@ -76,6 +87,9 @@ describe("Independent edit batches with syntax layers", () => {
         await actual.whenGrammarSettled();
         await expected.whenGrammarSettled();
         const changedForest = await forest(expected);
+        expect(actual.getText()).toBe(expected.getText());
+        if (fixture.recovery)
+          expect(changedForest.flat(Infinity).includes("ERROR")).toBe(replacement.includes("\n"));
         expect(await forest(actual)).toEqual(changedForest);
         actual.undo();
         await actual.whenGrammarSettled();
