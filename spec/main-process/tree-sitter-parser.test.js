@@ -963,6 +963,73 @@ for (const inserted of ["\n", "\r\n\r\n", "const prefix = '🦉';\n", "/* prefix
     }
   });
 
+test("a fresh Python parse suspended in error recovery matches uninterrupted coordinates", async (t) => {
+  const python = await Language.load(
+    fs.readFileSync(require.resolve("language-python/grammars/python.wasm")),
+  );
+  const source = new PieceTree('longer\r\n = "😀終"\r\nprint(longer\r\n)\r\n'.repeat(80));
+  const parser = new DocumentParser(python);
+  const coordinates = (node) => [
+    node.type,
+    node.startIndex,
+    node.endIndex,
+    node.startPosition,
+    node.endPosition,
+    node.children.map(coordinates),
+  ];
+  try {
+    const expected = coordinates(parser.parseSync(source).rootNode);
+    const parse = parser.parser.parse.bind(parser.parser);
+    let remaining;
+    t.mock.method(parser.parser, "parse", (input, old, options) =>
+      parse(input, old, {
+        ...options,
+        progressCallback: (state) => --remaining === 0 || options.progressCallback(state),
+      }),
+    );
+    for (const boundary of [7, 9, 12, 33, 68]) {
+      remaining = boundary;
+      assert.equal(parser.tryParseSync(source, { deadline: Infinity }), null);
+      assert.deepEqual(coordinates(parser.parseSync(source).rootNode), expected);
+      assert.equal(parser.pending, null);
+    }
+  } finally {
+    parser.close();
+  }
+});
+
+test("a second suspension preserves the first complete recovery tree and releases the native job", (t) => {
+  const parser = new DocumentParser(language);
+  const source = "let = ;\n".repeat(150);
+  const parse = parser.parser.parse.bind(parser.parser);
+  let calls = 0;
+  t.mock.method(performance, "now", () => 0);
+  t.mock.method(parser.parser, "parse", (input, old, options) => {
+    const attempt = ++calls;
+    return parse(input, old, {
+      ...options,
+      progressCallback: () => attempt === 1 || attempt === 3,
+    });
+  });
+  try {
+    const step = () => parser.tryParseSync(source, { deadline: 4 });
+    assert.equal(step(), null);
+    assert.equal(step(), null);
+    const complete = parser.pending.parsedTree;
+    assert.ok(complete.rootNode.hasError);
+    // Publication wraps the native tree in its lifetime owner.
+    const rootId = complete.rootNode.id;
+    const published = step();
+    assert.equal(published.rootNode.id, rootId);
+    assert.equal(published.rootNode.text, source);
+    assert.equal(calls, 3);
+    assert.equal(parser.pending, null);
+    assert.equal(parser.parseSync("let ok = 1;").rootNode.hasError, false);
+  } finally {
+    parser.close();
+  }
+});
+
 test("resumed leading edits preserve Python external-scanner state", async () => {
   const python = await Language.load(
     fs.readFileSync(require.resolve("language-python/grammars/python.wasm")),

@@ -450,7 +450,8 @@ class TreeSitterParser {
       signal?.throwIfAborted();
       if (performance.now() >= deadline) return null;
     }
-    let tree = job.parsedTree;
+    const confirming = job.confirmRecovery;
+    let tree = confirming ? null : job.parsedTree;
     if (!tree) {
       // Resumption keeps the same input callback, but it owns the source only
       // while the native call is executing.
@@ -501,7 +502,20 @@ class TreeSitterParser {
       if (tree !== job.parsedTree) tree?.delete();
       signal.throwIfAborted();
     }
+    if (confirming) {
+      job.confirmRecovery = false;
+      if (tree) {
+        job.parsedTree.delete();
+      } else {
+        // The confirmation ran out of budget. Discard its partial native
+        // state and keep the already complete tree without another attempt.
+        this.parser.reset();
+        tree = job.parsedTree;
+      }
+      job.parsedTree = null;
+    }
     if (!tree) {
+      job.suspended = true;
       if (job.oldTree && !job.resumeSafetyChecked) {
         job.resumeSafetyChecked = true;
         // Parse-boundary hints partition the same source into adjacent ranges.
@@ -540,12 +554,29 @@ class TreeSitterParser {
           // start too. That is an ordinary recorded source edit, not a change
           // to included language ownership; it can keep incremental reuse.
           this.parser.reset();
+          job.suspended = false;
           job.oldTree.delete();
           job.oldTree = null;
           job.incremental = false;
         }
       }
       return null;
+    }
+    // Even a fresh parse can take a different recovery path after a yield
+    // (e.g. Python's print statement versus a call). For a single input chunk
+    // give it one clean slice, preserving both the deadline and the original
+    // result until the replacement finishes. Never replay a valid parse.
+    if (
+      job.suspended &&
+      !confirming &&
+      !job.oldTree &&
+      job.text.length <= PARSE_INPUT_UNITS &&
+      tree.rootNode.hasError
+    ) {
+      job.suspended = false;
+      job.parsedTree = tree;
+      job.confirmRecovery = true;
+      return deadline === Infinity ? this.stepCurrent(job, deadline, signal) : null;
     }
     if (performance.now() >= deadline) {
       job.parsedTree = tree;
