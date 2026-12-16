@@ -2081,12 +2081,17 @@ module.exports = class Pane {
   /**
    * Close the pane unless the user cancels the action via a dialog.
    *
+   * @param {Object} [options] - Optional close guard.
+   * @param {Function} [options.beforeClose] - Run synchronously after approvals. Return false to cancel.
    * @returns {Promise} that resolves once the pane is either closed, or the closing has been cancelled.
    * @private
    */
-  async close() {
+  async close({ beforeClose } = {}) {
     const items = this.getItems();
-    if (!items.length) return this.destroy();
+    if (!items.length) {
+      if (beforeClose?.() === false) return false;
+      return this.destroy();
+    }
     // Run vetoes before asking about shared documents. A cancellation or a
     // new edit during a later prompt leaves the entire pane intact.
     const prepared = await Promise.all(
@@ -2099,6 +2104,7 @@ module.exports = class Pane {
     const entries = items.map((item) => ({ pane: this, item }));
     return confirmItemsClose(this.container?.workspace, entries, {}, () => {
       if (prepared.some((entry) => !entry.canDestroy())) return false;
+      if (beforeClose?.() === false) return false;
       // The final pane stays mounted. Commit the prepared removals directly
       // so destroyItems() cannot run the same listeners and dialogs again.
       if (this.container?.isAlive() && this.container.getPanes().length === 1)

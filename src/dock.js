@@ -15,6 +15,10 @@ const RESIZE_HANDLE_RESIZABLE_CLASS = "lumine-dock-resize-handle-resizable";
 const TOGGLE_BUTTON_VISIBLE_CLASS = "lumine-dock-toggle-button-visible";
 const CURSOR_OVERLAY_VISIBLE_CLASS = "lumine-dock-cursor-overlay-visible";
 
+function canShrink(state) {
+  return (state.size ?? DEFAULT_INITIAL_SIZE) > MINIMUM_SIZE;
+}
+
 /**
  * @public
  * @status extended
@@ -260,6 +264,11 @@ module.exports = class Dock {
     if (contentVisible !== wasContentVisible) {
       this.emitter.emit("did-change-content-visibility", contentVisible);
     }
+    if (contentVisible !== wasContentVisible || canShrink(prevState) !== canShrink(this.state)) {
+      this.paneContainer.workspace?.commandRegistry?.invalidateAvailability({
+        target: this.element,
+      });
+    }
   }
 
   render() {
@@ -440,10 +449,43 @@ module.exports = class Dock {
     };
   }
 
-  applyEdgeSplit(plan) {
-    // A transfer can complete asynchronously after the user resizes a dock.
+  applyPlannedSize(plan) {
+    // A transfer or close can complete after the user resizes a dock.
     if (!this.destroyed && this.state.size === plan.previousSize)
       this.setState({ size: plan.size });
+  }
+
+  // Only a whole column (side docks) or row (bottom dock) can give its
+  // space back to the editor without resizing an unrelated split.
+  canClosePaneAndShrink(pane) {
+    const root = this.paneContainer.getRoot();
+    return (
+      !this.destroyed &&
+      this.isContentVisible() &&
+      canShrink(this.state) &&
+      pane.isAlive() &&
+      pane.getParent() === root &&
+      root.orientation === (this.location === "bottom" ? "vertical" : "horizontal") &&
+      root.hasChild(pane) &&
+      !pane.getItems().some((item) => item.isPermanentDockItem?.())
+    );
+  }
+
+  async closePaneAndShrink(pane) {
+    if (!this.canClosePaneAndShrink(pane)) return;
+    let plan;
+    await pane.close({
+      // Save prompts can outlive a resize, another close or a new split.
+      beforeClose: () => {
+        if (!this.canClosePaneAndShrink(pane) || !this.element?.isConnected) return false;
+        const dimension = this.widthOrHeight;
+        const size = this.element.getBoundingClientRect()[dimension];
+        const removed = pane.getElement().getLayoutElement().getBoundingClientRect()[dimension];
+        if (size <= MINIMUM_SIZE || removed <= 0) return false;
+        plan = { previousSize: this.state.size, size: Math.max(MINIMUM_SIZE, size - removed) };
+      },
+    });
+    if (plan && pane.isDestroyed()) this.applyPlannedSize(plan);
   }
 
   handleMouseMove(event) {

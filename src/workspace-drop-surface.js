@@ -165,7 +165,7 @@ module.exports = class WorkspaceDropSurface {
       }
       if (context.createdPane?.isAlive?.()) {
         if (context.createdPane.getItems().length === 0) context.createdPane.destroy();
-        else if (context.dockSplit) context.dockSplit.dock.applyEdgeSplit(context.dockSplit);
+        else if (context.dockSplit) context.dockSplit.dock.applyPlannedSize(context.dockSplit);
       }
       claim.target.adapter?.onDropFinished?.({ ...context, result });
       this.clearActiveClaim(claim);

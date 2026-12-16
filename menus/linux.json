@@ -1089,6 +1089,12 @@
           "order": 10
         },
         {
+          "label": "Close Pane and Shrink Dock",
+          "command": "dock:close-pane-and-shrink",
+          "group": "close",
+          "order": 20
+        },
+        {
           "label": "Hide Dock",
           "command": "dock:hide",
           "group": "visibility",

@@ -24,6 +24,11 @@ function paneForCommand(workspace, event) {
   return workspace.getActivePane();
 }
 
+function dockForPane(pane) {
+  const container = pane.getContainer();
+  return container?.workspace?.paneContainers[container.getLocation()];
+}
+
 function documentItemForCommand(workspace, event) {
   return event?.context
     ? event.context.documentItem
@@ -562,6 +567,23 @@ module.exports = function ({
             workspace?.getBottomDock(),
           ].find((candidate) => candidate?.getElement() === this);
           return dock?.hide();
+        },
+      },
+    },
+    false,
+  );
+  commandRegistry.add(
+    "lumine-dock lumine-pane",
+    {
+      "dock:close-pane-and-shrink": {
+        description: "Close every tab in this pane and return its space to the editor.",
+        isAvailable() {
+          const pane = this.getModel();
+          return dockForPane(pane)?.canClosePaneAndShrink(pane) ?? false;
+        },
+        didDispatch() {
+          const pane = this.getModel();
+          return dockForPane(pane)?.closePaneAndShrink(pane);
         },
       },
     },

@@ -174,11 +174,97 @@ describe("Dock", () => {
         { label: "Hide Dock", command: "dock:hide" },
         { type: "separator" },
         { label: "Close Pane", command: "pane:close" },
+        { label: "Close Pane and Shrink Dock", command: "dock:close-pane-and-shrink" },
       ]);
       await lumine.commands.dispatch(itemViews, "pane:close");
       expect(emptyPane.isDestroyed()).toBe(true);
       expect(dock.getPanes()).toEqual([occupiedPane]);
       expect(dock.isVisible()).toBe(true);
+    });
+  });
+
+  describe("dock:close-pane-and-shrink", () => {
+    const command = "dock:close-pane-and-shrink";
+    let dock, pane;
+    beforeEach(() => {
+      jasmine.attachToDOM(lumine.workspace.getElement());
+      dock = lumine.workspace.getLeftDock();
+      pane = dock.getActivePane();
+      pane.activateItem(copyableElement("div", ["left"]));
+      dock.setState({ visible: true, size: 300 });
+    });
+
+    it("closes the targeted column without changing the stacked panes beside it", async () => {
+      const column = pane.splitRight({ activate: false });
+      column.setFlexScale(0.7);
+      const below = pane.splitDown({ items: [copyableElement("div", ["left"])] });
+      const width = pane.getElement().getBoundingClientRect().width;
+      expect(lumine.commands.canDispatch(pane.getElement(), command)).toBeFalse();
+      await lumine.commands.dispatch(column.getElement().querySelector(".item-views"), command);
+      expect(dock.getPanes()).toEqual([pane, below]);
+      for (const remaining of dock.getPanes()) {
+        expect(
+          Math.abs(remaining.getElement().getBoundingClientRect().width - width),
+        ).toBeLessThanOrEqual(1);
+      }
+    });
+
+    it("disables closing a single pane, a partial column or a permanent dock item", () => {
+      expect(
+        lumine.commands.canDispatch(
+          lumine.workspace.getCenter().getActivePane().getElement(),
+          command,
+        ),
+      ).toBeFalse();
+      expect(lumine.commands.canDispatch(pane.getElement(), command)).toBeFalse();
+      const below = pane.splitDown();
+      expect(lumine.commands.canDispatch(below.getElement(), command)).toBeFalse();
+      const item = copyableElement("div", ["left"]);
+      item.isPermanentDockItem = () => true;
+      const column = pane.splitAtContainerEdge("right", { items: [item] });
+      expect(lumine.commands.canDispatch(column.getElement(), command)).toBeFalse();
+    });
+
+    it("uses the current size after approval and respects the minimum dock size", async () => {
+      const column = pane.splitRight({ items: [copyableElement("div", ["left"])] });
+      const listener = dock.onWillDestroyPaneItem(() => dock.setState({ size: 160 }));
+      try {
+        await lumine.commands.dispatch(column.getElement(), command);
+        expect(dock.state.size).toBe(100);
+        expect(dock.getPanes()).toEqual([pane]);
+        const other = pane.splitRight();
+        expect(lumine.commands.canDispatch(other.getElement(), command)).toBeFalse();
+      } finally {
+        listener.dispose();
+      }
+    });
+
+    it("keeps every tab and the dock size when a close is vetoed", async () => {
+      const items = [copyableElement("div", ["left"]), copyableElement("div", ["left"])];
+      const column = pane.splitRight({ items });
+      const veto = dock.onWillDestroyPaneItem(({ item, prevent }) => {
+        if (item === items[1]) prevent();
+      });
+      try {
+        await lumine.commands.dispatch(column.getElement(), command);
+        expect(column.getItems()).toEqual(items);
+        expect(dock.state.size).toBe(300);
+      } finally {
+        veto.dispose();
+      }
+    });
+
+    it("does not close the last pane when another column disappears during approval", async () => {
+      const column = pane.splitRight({ items: [copyableElement("div", ["left"])] });
+      const listener = dock.onWillDestroyPaneItem(() => pane.destroy());
+      try {
+        await lumine.commands.dispatch(column.getElement(), command);
+        expect(dock.getPanes()).toEqual([column]);
+        expect(column.getItems()).toHaveLength(1);
+        expect(dock.state.size).toBe(300);
+      } finally {
+        listener.dispose();
+      }
     });
   });
 

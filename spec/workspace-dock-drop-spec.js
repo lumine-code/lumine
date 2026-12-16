@@ -112,6 +112,13 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
         width: before.width,
         height: before.height,
       });
+
+      await lumine.commands.dispatch(destination.getElement(), "dock:close-pane-and-shrink");
+      expect(dock.getPanes()).toEqual([pane]);
+      expectBounds(dock.getElement().getBoundingClientRect(), {
+        width: before.width,
+        height: before.height,
+      });
     });
   }
 
