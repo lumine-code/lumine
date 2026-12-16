@@ -210,6 +210,9 @@
   "overrides": {
     "@electron/rebuild@4.2.1": {
       "node-gyp": "13.2.0"
+    },
+    "app-builder-lib@27.0.0-alpha.17": {
+      "semver@~7.7.3": "$semver"
     }
   },
   "allowScripts": {
