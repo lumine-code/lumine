@@ -115,16 +115,55 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     });
   }
 
-  it("accepts a tab on the toggle covering the middle of the open divider", async () => {
+  it("keeps the preview open across the divider, toggle and icon until drop", async () => {
     const before = startDrag();
     dock.setHovered(true);
     await new Promise((resolve) => lumine.views.readDocument(resolve));
     const x = before.right;
     const y = before.top + before.height / 2;
-    expect(dock.refs.toggleButton.element.contains(drag("dragover", x, y))).toBeTrue();
+    const toggle = dock.refs.toggleButton.element;
+    let previous = drag("dragover", x - 8, y);
+    const hide = spyOn(manager.overlay, "hidePopover").and.callThrough();
+    // Chromium enters the next DOM node before leaving the previous one.
+    for (const [clientX, clientY] of [
+      [x, y - 32],
+      [x, y - 15],
+      [x + 10, y],
+      [x, y - 15],
+      [x, y],
+    ]) {
+      const next = drag("dragenter", clientX, clientY);
+      if (next !== previous) {
+        previous.dispatchEvent(
+          new DragEvent("dragleave", {
+            bubbles: true,
+            dataTransfer,
+            clientX,
+            clientY,
+            relatedTarget: next,
+          }),
+        );
+      }
+      expect(manager.overlay.matches(":popover-open")).toBeTrue();
+      previous = drag("dragover", clientX, clientY);
+    }
+    expect(toggle.contains(previous)).toBeTrue();
+    expect(hide).not.toHaveBeenCalled();
     expectBounds(manager.overlay.getBoundingClientRect(), { left: before.right });
     expect(await drop(x, y)).not.toBe(pane);
     expect(dock.getElement().offsetWidth).toBeGreaterThan(before.width);
+  });
+
+  it("clears the preview when the drag leaves the divider for the document body", () => {
+    const before = startDrag();
+    const grip = drag("dragover", before.right - 1, before.top + before.height / 4);
+    expect(grip.classList.contains("lumine-dock-resize-handle")).toBeTrue();
+    expect(manager.overlay.matches(":popover-open")).toBeTrue();
+    grip.dispatchEvent(
+      new DragEvent("dragleave", { bubbles: true, dataTransfer, relatedTarget: document.body }),
+    );
+    expect(manager.overlay.matches(":popover-open")).toBeFalse();
+    expect(manager.activeClaim).toBeNull();
   });
 
   it("switches between previews at 16px without moving the divider", () => {

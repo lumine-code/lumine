@@ -87,8 +87,13 @@ module.exports = class WorkspaceDropSurface {
     const claim = this.activeClaim;
     if (!claim) return;
     this.setDropEffect(event.dataTransfer, claim.proposal.effect);
-    if (claim.target.element?.contains?.(event.relatedTarget)) return this.leaveFrame.cancel();
-    if (event.relatedTarget == null) {
+    // A dragenter can already have claimed the next node. Dock grips and
+    // toggles belong to the adjacent pane for drops but live outside its DOM.
+    const next = event.relatedTarget;
+    if (next && (next === claim.context.event?.target || claim.target.element?.contains?.(next))) {
+      return this.leaveFrame.cancel();
+    }
+    if (next == null) {
       this.leaveFrame.schedule(this.window, () => {
         if (this.element.ownerDocument.defaultView === this.window) this.clearActiveClaim(claim);
       });
