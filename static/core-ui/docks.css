@@ -138,6 +138,23 @@ lumine-dock {
   visibility: hidden;
 }
 
+/* Keep the status in the accessibility tree and reserve its layout, but
+   don't flash indicators for operations that finish within one short wait. */
+@keyframes lumine-loading-delay {
+  from {
+    opacity: 0;
+  }
+}
+
+.loading-indicator,
+.dock-loading,
+.loading-spinner-tiny,
+.loading-spinner-small,
+.loading-spinner-medium,
+.loading-spinner-large {
+  animation: lumine-loading-delay 200ms step-end;
+}
+
 .dock-loading {
   display: flex;
   min-width: 0;

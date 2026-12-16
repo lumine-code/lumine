@@ -5,6 +5,27 @@ const { waitForFrames } = require("./helpers/async-spec-helpers");
 const getNextUpdatePromise = () => new Promise((resolve) => lumine.views.readDocument(resolve));
 
 describe("Dock", () => {
+  it("reserves loading space but keeps short-lived indicators invisible for 200 ms", () => {
+    const status = lumine.views.createDockLoadingView({ message: "Loading…" });
+    const spinner = document.createElement("span");
+    spinner.className = "loading-spinner-tiny";
+    for (const indicator of [status, spinner]) {
+      jasmine.attachToDOM(indicator);
+      const animation = indicator
+        .getAnimations()
+        .find((a) => a.animationName === "lumine-loading-delay");
+      expect(animation).toBeDefined();
+      animation.pause();
+      animation.currentTime = 199;
+      const height = indicator.getBoundingClientRect().height;
+      expect(height).toBeGreaterThan(0);
+      expect(getComputedStyle(indicator).opacity).toBe("0");
+      animation.currentTime = 200;
+      expect(getComputedStyle(indicator).opacity).toBe("1");
+      expect(indicator.getBoundingClientRect().height).toBe(height);
+    }
+  });
+
   describe("showDockItem", () => {
     function panel(uri) {
       const item = copyableElement("div", ["left", "right"]);
