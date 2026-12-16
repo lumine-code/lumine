@@ -89,6 +89,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.buttons.title] - Plain-text tooltip explaining the button's action.
    * @param {String} [options.description] - An authored Markdown `String` containing a longer explanation and links. Put raw paths and error messages in `detail` instead. By default, this **will not** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
+   * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
    * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'check'`.
@@ -122,6 +123,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.buttons.title] - Plain-text tooltip explaining the button's action.
    * @param {String} [options.description] - An authored Markdown `String` containing a longer explanation and links. Put raw paths and error messages in `detail` instead. By default, this **will not** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
+   * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
    * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'light-bulb'`.
@@ -147,6 +149,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.buttons.title] - Plain-text tooltip explaining the button's action.
    * @param {String} [options.description] - An authored Markdown `String` containing a longer explanation and links. Put raw paths and error messages in `detail` instead. By default, this **will not** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
+   * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
    * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'info'`.
@@ -172,6 +175,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.buttons.title] - Plain-text tooltip explaining the button's action.
    * @param {String} [options.description] - An authored Markdown `String` containing a longer explanation and links. Put raw paths and error messages in `detail` instead. By default, this **will not** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
+   * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
    * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'alert'`.
@@ -197,6 +201,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.buttons.title] - Plain-text tooltip explaining the button's action.
    * @param {String} [options.description] - An authored Markdown `String` containing a longer explanation and links. Put raw paths and error messages in `detail` instead. By default, this **will not** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
+   * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
    * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'flame'`.
@@ -223,6 +228,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.buttons.title] - Plain-text tooltip explaining the button's action.
    * @param {String} [options.description] - An authored Markdown `String` containing a longer explanation and links. Put raw paths and error messages in `detail` instead. By default, this **will not** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
+   * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
    * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'bug'`.

@@ -1,6 +1,7 @@
 const path = require("path");
 const fs = require("fs");
 const { pathToFileURL } = require("url");
+const { renderEditorLines } = require("./highlight-text");
 const MarkdownIt = require("markdown-it");
 
 // Helper Markdown Components
@@ -678,85 +679,16 @@ function makeLumineEditorNonInteractive(editorElement, preElement) {
   }
 }
 
-function convertLumineEditorToStandardElement(editor, preElement) {
-  return new Promise((resolve) => {
-    const controller = new AbortController();
-    const preWasHidden = preElement.hidden;
-    let destroySubscription;
-    let finished = false;
-    preElement.hidden = true;
-
-    const finish = (copyLines) => {
-      // Grammar settlement and editor destruction can race. Exactly one path
-      // owns the DOM replacement and the temporary editor's cleanup.
-      if (finished) return;
-      finished = true;
-      destroySubscription?.dispose();
-      controller.abort();
-
-      try {
-        if (copyLines && !editor.isDestroyed()) {
-          // Build from the display model rather than the editor DOM. A public
-          // HTMLFragment may still be detached, in which case the component
-          // deliberately does not render.
-          editor.update({ unwrappedLineLengthLimit: Infinity });
-          editor.displayLayer.clearSpatialIndex();
-          const replacement = document.createDocumentFragment();
-          for (let row = 0; row < editor.getScreenLineCount(); row++) {
-            const line = document.createElement("div");
-            line.className = "line";
-            const openScopes = [];
-            const scopeElements = [line];
-
-            for (const token of editor.tokensForScreenRow(row)) {
-              let sharedScopeCount = 0;
-              while (
-                sharedScopeCount < openScopes.length &&
-                sharedScopeCount < token.scopes.length &&
-                openScopes[sharedScopeCount] === token.scopes[sharedScopeCount]
-              ) {
-                sharedScopeCount++;
-              }
-              openScopes.length = sharedScopeCount;
-              scopeElements.length = sharedScopeCount + 1;
-
-              for (let index = sharedScopeCount; index < token.scopes.length; index++) {
-                const span = document.createElement("span");
-                span.className = token.scopes[index];
-                scopeElements[scopeElements.length - 1].appendChild(span);
-                openScopes.push(token.scopes[index]);
-                scopeElements.push(span);
-              }
-              scopeElements[scopeElements.length - 1].appendChild(
-                document.createTextNode(token.text),
-              );
-            }
-            replacement.appendChild(line);
-          }
-          preElement.replaceChildren(replacement);
-        }
-      } catch {
-        // Keep the Markdown renderer's original code element when parsing,
-        // rendering, or extracting rendered lines fails.
-      }
-
-      preElement.hidden = preWasHidden;
-      try {
-        if (!editor.isDestroyed()) editor.destroy();
-      } catch {
-        // The source code is already preserved in the original pre element.
-      }
-      resolve();
-    };
-
-    destroySubscription = editor.onDidDestroy(() => finish(false));
-    Promise.resolve()
-      .then(() => editor.whenGrammarSettled({ signal: controller.signal }))
-      .then(
-        (settled) => finish(settled),
-        () => finish(false),
-      );
-  });
+async function convertLumineEditorToStandardElement(editor, preElement) {
+  const preWasHidden = preElement.hidden;
+  preElement.hidden = true;
+  try {
+    const lines = await renderEditorLines(editor);
+    if (lines) preElement.replaceChildren(lines);
+  } finally {
+    preElement.hidden = preWasHidden;
+    if (!editor.isDestroyed()) editor.destroy();
+  }
 }
 
 module.exports = {

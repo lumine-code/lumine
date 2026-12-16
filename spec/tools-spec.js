@@ -330,6 +330,33 @@ describe("Renders Markdown", () => {
   });
 });
 
+describe("lumine.tools.highlightText", () => {
+  it("renders a literal diff including the trailing blank line", async () => {
+    await lumine.packages.activatePackage("language-diff");
+    const text = "+ <new> & **file**\n! changed\n- old/\n";
+    const lines = await lumine.tools.highlightText(text, "source.diff");
+    expect(Array.from(lines.children, (line) => line.textContent).join("\n")).toBe(text);
+    expect(lines.querySelector("new")).toBeNull();
+    expect(lines.querySelector(".syntax--inserted")).not.toBeNull();
+    expect(lines.querySelector(".syntax--changed")).not.toBeNull();
+    expect(lines.querySelector(".syntax--deleted")).not.toBeNull();
+  });
+
+  it("skips missing grammars and disposes pending editors on cancellation", async () => {
+    await lumine.packages.activatePackage("language-json");
+    const build = spyOn(lumine.workspace, "buildTextEditor").and.callThrough();
+    expect(await lumine.tools.highlightText("{}", "source.unregistered")).toBeNull();
+    expect(build).not.toHaveBeenCalled();
+    spyOn(TextEditor.prototype, "whenGrammarSettled").and.returnValue(new Promise(() => {}));
+    const controller = new AbortController();
+    const pending = lumine.tools.highlightText("{}", "source.json", { signal: controller.signal });
+    const editor = build.calls.mostRecent().returnValue;
+    controller.abort();
+    expect(await pending).toBeNull();
+    expect(editor.isDestroyed()).toBeTrue();
+  });
+});
+
 describe("Highlights markdown code blocks", () => {
   let container;
   const codeSource = "const first = 1;\nconst second = 2;";

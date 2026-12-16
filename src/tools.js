@@ -9,12 +9,14 @@
 // `removeDiacritics` under Functions in the API reference, and `fuzzyMatcher`
 // in `fuzzy-matcher.js`.
 const markdown = require("./markdown");
+const { highlightText } = require("./highlight-text");
 const fuzzyMatcher = require("./fuzzy-matcher");
 const { removeDiacritics } = require("./diacritics");
 const { createQuery } = require("./completion-matcher");
 
 module.exports = {
   markdown,
+  highlightText,
   fuzzyMatcher,
   completionMatcher: { createQuery },
   removeDiacritics,
