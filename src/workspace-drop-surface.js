@@ -34,6 +34,7 @@ module.exports = class WorkspaceDropSurface {
     this.leaveFrame = new AnimationFrame();
     this.domSubscriptions = new CompositeDisposable(this.leaveFrame);
     this.activeClaim = null;
+    this.preview = null;
 
     this.element = element;
     const document = this.element.ownerDocument;
@@ -276,6 +277,7 @@ module.exports = class WorkspaceDropSurface {
       target,
       element: target.element,
       dropElement,
+      dropRect: rect,
       pane,
       location,
       surface: target.adapter?.surface || "custom",
@@ -340,13 +342,32 @@ module.exports = class WorkspaceDropSurface {
       return this.hideOverlay();
     }
     const split = proposal.allowSplit === false ? null : context.candidateSplit;
-    const bounds =
-      context.dockSplit?.bounds ??
-      boundsForSplit(context.dropElement.getBoundingClientRect(), split);
+    // Use the same pane measurement as hit testing. An adapter may have
+    // replaced the drop element when it supplied its own context.
+    const element = context.target.builtin ? context.dropElement : null;
+    const rect = element ? context.dropRect : context.dropElement.getBoundingClientRect();
+    const bounds = context.dockSplit?.bounds ?? boundsForSplit(rect, split);
     // Move a fixed-size, text-free rectangle instead of laying out and painting
     // a new box for every preview. Keep fractional pane bounds intact.
     const transform = `translate(${bounds.left}px, ${bounds.top}px) scale(${bounds.width}, ${bounds.height})`;
-    if (this.overlay.style.transform !== transform) this.overlay.style.transform = transform;
+    // The dock edge and the adjacent half of the pane share a split direction
+    // but preview different destinations on opposite sides of the divider.
+    const zone = context.dockSplit ? "dock-edge" : split;
+    const previous = this.preview;
+    const samePane =
+      previous?.element === element &&
+      previous.rect.left === rect.left &&
+      previous.rect.top === rect.top &&
+      previous.rect.width === rect.width &&
+      previous.rect.height === rect.height;
+    if (!samePane || previous.zone !== zone || previous.transform !== transform) {
+      this.overlay.classList.toggle(
+        "changing-zone",
+        !!element && samePane && previous.zone !== zone,
+      );
+      if (previous?.transform !== transform) this.overlay.style.transform = transform;
+      this.preview = { element, rect, zone, transform };
+    }
     // The top layer keeps the preview above every pane item's own stacking
     // contexts and makes these viewport bounds independent of containment.
     if (this.overlay.isConnected && !this.overlay.matches(":popover-open")) {
@@ -356,7 +377,8 @@ module.exports = class WorkspaceDropSurface {
   }
 
   hideOverlay() {
-    this.overlay?.classList.remove("visible");
+    this.preview = null;
+    this.overlay?.classList.remove("visible", "changing-zone");
     if (this.overlay?.matches(":popover-open")) this.overlay.hidePopover();
   }
 

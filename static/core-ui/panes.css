@@ -267,11 +267,19 @@ html.lumine-layout-dragging :is(iframe, webview, embed, object) {
   opacity: 0;
   pointer-events: none;
   background: var(--text-color);
-  transition: opacity 0.2s ease-out;
 
   &.visible {
     opacity: 0.1;
     will-change: transform;
+    transition: opacity var(--lumine-reveal-transition);
+
+    @starting-style {
+      opacity: 0;
+    }
+
+    &.changing-zone {
+      transition-property: opacity, transform;
+    }
   }
 
   &::backdrop {

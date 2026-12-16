@@ -98,6 +98,95 @@ describe("workspace drop preview rendering", () => {
     return { rect, dataTransfer };
   }
 
+  function transitionFor(property) {
+    return manager.overlay.getAnimations().find((a) => a.transitionProperty === property);
+  }
+
+  function startLeftTransition() {
+    // Exercise motion even when the test machine requests reduced motion.
+    manager.overlay.style.setProperty("--lumine-reveal-transition", "120ms ease-out");
+    const { rect, dataTransfer } = showFullPreview();
+    expect(transitionFor("opacity")).toBeDefined();
+    expect(transitionFor("transform")).toBeUndefined();
+    const x = rect.left + 5;
+    const y = rect.top + rect.height / 2;
+    dispatchDrag("dragover", item, dataTransfer, x, y);
+    const motion = transitionFor("transform");
+    motion.pause();
+    motion.currentTime = 60;
+    return { rect, dataTransfer, x, y, motion };
+  }
+
+  it("fades in and retargets the same pane without restarting on repeated dragover", () => {
+    const overlay = manager.overlay;
+    const { rect, dataTransfer, x, y, motion } = startLeftTransition();
+    const midway = overlay.getBoundingClientRect();
+    expect(midway.width).toBeGreaterThan(rect.width / 2);
+    expect(midway.width).toBeLessThan(rect.width);
+    dispatchDrag("dragover", item, dataTransfer, x, y);
+    expect(transitionFor("transform")).toBe(motion);
+
+    dispatchDrag("dragover", item, dataTransfer, rect.left + rect.width / 2, rect.top + 5);
+    expectBounds(overlay.getBoundingClientRect(), midway);
+    transitionFor("transform").finish();
+    expectBounds(overlay.getBoundingClientRect(), { ...rect.toJSON(), height: rect.height / 2 });
+  });
+
+  it("snaps to another pane even during a zone transition", () => {
+    const other = document.createElement("div");
+    const right = pane.splitRight({ items: [other], activate: false });
+    const target = right.getElement().querySelector(":scope > .item-views").getBoundingClientRect();
+    const { dataTransfer } = startLeftTransition();
+    dispatchDrag(
+      "dragover",
+      other,
+      dataTransfer,
+      target.left + target.width / 2,
+      target.top + target.height / 2,
+    );
+    expect(transitionFor("transform")).toBeUndefined();
+    expectBounds(manager.overlay.getBoundingClientRect(), target);
+  });
+
+  it("snaps to a resized pane when its new bounds change the zone under the pointer", () => {
+    const { rect, dataTransfer, y } = startLeftTransition();
+    workspaceElement.style.width = `${rect.width / 2}px`;
+    const resized = itemViews.getBoundingClientRect();
+    const x = resized.left + resized.width / 2;
+    dispatchDrag("dragover", item, dataTransfer, x, y);
+    expect(transitionFor("transform")).toBeUndefined();
+    expectBounds(manager.overlay.getBoundingClientRect(), resized);
+    dispatchDrag("dragover", item, dataTransfer, resized.left + 5, y);
+    expect(transitionFor("transform")).toBeDefined();
+  });
+
+  it("uses the drop position and closes immediately during a transition", async () => {
+    const { rect, dataTransfer, y } = startLeftTransition();
+    dispatchDrag("drop", item, dataTransfer, rect.right - 5, y);
+    expect(manager.overlay.matches(":popover-open")).toBeFalse();
+    expect(manager.overlay.getAnimations()).toEqual([]);
+    await conditionPromise(() => !manager.activeClaim, "tree file drop");
+    const [left, right] = pane.getParent().getChildren();
+    expect(left).toBe(pane);
+    expect(right.getActiveItem().getPath()).toBe(filePath);
+  });
+
+  it("shows the destination immediately when animations are disabled", () => {
+    workspaceElement.classList.add("disable-animations");
+    try {
+      const { rect, dataTransfer } = showFullPreview();
+      expect(manager.overlay.getAnimations()).toEqual([]);
+      dispatchDrag("dragover", item, dataTransfer, rect.left + 5, rect.top + rect.height / 2);
+      expect(manager.overlay.getAnimations()).toEqual([]);
+      expectBounds(manager.overlay.getBoundingClientRect(), {
+        ...rect.toJSON(),
+        width: rect.width / 2,
+      });
+    } finally {
+      workspaceElement.classList.remove("disable-animations");
+    }
+  });
+
   it("paints above pane controls and indicators without intercepting the drag", () => {
     controls.focus();
     expect(document.activeElement).toBe(controls);

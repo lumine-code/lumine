@@ -1,5 +1,5 @@
 const SPLITS = new Set(["left", "right", "up", "down"]);
-const DOCK_EDGE_SIZE = 16;
+const DOCK_EDGE_SIZE = 20;
 
 // Only the edge facing the editor can grow. A bottom dock's tab strip has
 // its own insertion target, so measure its band from the top of the content.

@@ -166,16 +166,59 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     expect(manager.activeClaim).toBeNull();
   });
 
-  it("switches between previews at 16px without moving the divider", () => {
-    startDrag();
+  for (const [location, edge, opposite] of [
+    ["left", "right", "left"],
+    ["right", "left", "right"],
+    ["bottom", "top", "bottom"],
+  ]) {
+    it(`animates across the 20px edge of the ${location} dock without moving the divider`, () => {
+      root.style.setProperty("--lumine-reveal-transition", "120ms ease-out");
+      startDrag(location);
+      const content = pane.getElement().querySelector(":scope > .item-views");
+      const rect = content.getBoundingClientRect();
+      const hover = (inset) => {
+        if (location === "bottom") {
+          drag("dragover", rect.left + rect.width / 2, rect.top + inset);
+        } else {
+          const x = location === "left" ? rect.right - inset : rect.left + inset;
+          drag("dragover", x, rect.top + rect.height / 2);
+        }
+      };
+      hover(21);
+      const inside = manager.overlay.getBoundingClientRect();
+      expect(inside[edge]).toBe(rect[edge]);
+      for (const inset of [20, 21]) {
+        hover(inset);
+        const motion = manager.overlay
+          .getAnimations()
+          .find((a) => a.transitionProperty === "transform");
+        expect(motion).toBeDefined();
+        motion.pause();
+        motion.currentTime = 60;
+        const midway = manager.overlay.getBoundingClientRect();
+        expect(Math.min(midway[edge], midway[opposite])).toBeLessThan(rect[edge]);
+        expect(Math.max(midway[edge], midway[opposite])).toBeGreaterThan(rect[edge]);
+        motion.finish();
+        const preview = manager.overlay.getBoundingClientRect();
+        if (inset === 20) expect(preview[opposite]).toBe(rect[edge]);
+        else expect(preview[edge]).toBe(rect[edge]);
+        expect(content.getBoundingClientRect()[edge]).toBe(rect[edge]);
+      }
+    });
+  }
+
+  it("expands the dock when dropped before the preview reaches the edge", async () => {
+    root.style.setProperty("--lumine-reveal-transition", "120ms ease-out");
+    const before = startDrag();
     const { right } = pane.getElement().getBoundingClientRect();
-    for (const inset of [17, 16, 17]) {
-      drag("dragover", right - inset, 100);
-      const preview = manager.overlay.getBoundingClientRect();
-      if (inset === 16) expect(preview.left).toBe(right);
-      else expect(preview.right).toBe(right);
-      expect(pane.getElement().getBoundingClientRect().right).toBe(right);
-    }
+    drag("dragover", right - 24, 100);
+    expect(manager.overlay.getBoundingClientRect().right).toBe(right);
+    drag("dragover", right - 8, 100);
+    expect(manager.overlay.getBoundingClientRect().left).toBeLessThan(right);
+    const destination = await drop(right - 8, 100);
+    expect(dock.getPanes()).toEqual([pane, destination]);
+    expectBounds(destination.getElement().getBoundingClientRect(), { left: before.right });
+    expect(dock.getElement().offsetWidth).toBeGreaterThan(before.width);
   });
 
   it("keeps a single tab in its own pane even at the edge", async () => {
