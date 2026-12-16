@@ -96,7 +96,7 @@
     "launcher": "github:lumine-code/launcher#69dd0cb94627f1d13b8aa9b16b8a6bcfdc1ec6b3",
     "line-ending": "github:lumine-code/line-ending#170a5bf98f5b2b94320761ebcd54cfebd1cf8dd7",
     "lumine-updater": "github:lumine-code/lumine-updater#328160e5f0c5e5ac3059947562b602655896aa54",
-    "markdown-it": "^15.0.3",
+    "markdown-it": "^15.1.0",
     "markdown-it-emoji": "^3.1.0",
     "metadata": "github:lumine-code/metadata#49cd0dc68810a79964111f987e173e1702a7ebcc",
     "normalize-package-data": "9.0.0",
