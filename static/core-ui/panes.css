@@ -111,6 +111,12 @@ lumine-pane-container {
      than the editor canvas. */
   lumine-pane:not(lumine-dock lumine-pane) {
     --empty-pane-content-offset: min(8rem, 18%);
+
+    /* Drags over the logo and tips reach this surface. Keep it available for
+       focus and drops without starting a native selection. */
+    > .item-views:empty {
+      user-select: none;
+    }
   }
 
   lumine-pane:not(lumine-dock lumine-pane) > .item-views:empty::before,

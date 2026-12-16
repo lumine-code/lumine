@@ -69,6 +69,15 @@ describe("PaneElement", function () {
       expect(watermarkStyle().content).toBe('""');
     });
 
+    it("blocks native selection on the empty surface while keeping it a drop target", function () {
+      const surface = paneElement.itemViews;
+      expect(getComputedStyle(surface).userSelect).toBe("none");
+      expect(getComputedStyle(surface).pointerEvents).toBe("auto");
+
+      pane.addItem(copyableElement("div"));
+      expect(getComputedStyle(surface).userSelect).not.toBe("none");
+    });
+
     it("does not show the mark in a dock pane", function () {
       const dock = document.createElement("lumine-dock");
       containerElement.remove();
