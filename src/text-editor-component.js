@@ -673,11 +673,10 @@ module.exports = class TextEditorComponent {
     if (this.remeasureAllBlockDecorations) {
       this.remeasureAllBlockDecorations = false;
 
-      const decorations = this.props.model.getDecorations();
-      for (let i = 0; i < decorations.length; i++) {
-        const decoration = decorations[i];
-        const marker = decoration.getMarker();
-        if (marker.isValid() && decoration.isType("block")) {
+      // Only a viewport width change requests this pass. Keep new blocks and
+      // explicit invalidations queued, including width-independent spacers.
+      for (const [decoration, state] of this.blockDecorationStates) {
+        if (state.element && decoration.getProperties().heightDependsOnWidth !== false) {
           this.blockDecorationsToMeasure.add(decoration);
         }
       }

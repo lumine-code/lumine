@@ -4142,6 +4142,37 @@ describe("TextEditorComponent", () => {
       restoreDefaultScheduler();
     });
 
+    it("keeps unchanged highlight regions attached as the selection moves", async () => {
+      const { component, element, editor } = buildComponent();
+      const marker = editor.markScreenRange([
+        [1, 2],
+        [1, 10],
+      ]);
+      editor.decorateMarker(marker, { type: "highlight", class: "word-diff" });
+      await component.getNextUpdatePromise();
+      const region = element.querySelector(".highlight.word-diff .region");
+      expect(region).not.toBeNull();
+      editor.setSelectedScreenRange([
+        [1, 1],
+        [1, 6],
+      ]);
+      await component.getNextUpdatePromise();
+      expect(element.querySelector(".highlight.word-diff .region")).toBe(region);
+      expect(element.querySelector(".highlight.selection .region")).not.toBeNull();
+      marker.setScreenRange([
+        [1, 3],
+        [1, 8],
+      ]);
+      await component.getNextUpdatePromise();
+      expectHighlightRegionsToSpanRange(
+        component,
+        element.querySelectorAll(".highlight.word-diff .region"),
+        1,
+        3,
+        8,
+      );
+    });
+
     it("renders single-line highlights", async () => {
       const { component, element, editor } = buildComponent();
       const marker = editor.markScreenRange([
@@ -6832,6 +6863,36 @@ describe("TextEditorComponent", () => {
         component.didResize();
         assertLinesAreAlignedWithLineNumbers(component);
       }
+    });
+
+    it("skips width-independent blocks on resize but honors explicit height changes", async () => {
+      const { editor, component, element } = buildComponent({ autoHeight: false, width: 800 });
+      const spacer = document.createElement("div");
+      spacer.style.height = "18px";
+      const fixed = editor.decorateMarker(editor.markScreenPosition([1, 0]), {
+        type: "block",
+        item: spacer,
+        heightDependsOnWidth: false,
+      });
+      const content = document.createElement("div");
+      content.textContent = "wrapping block";
+      const flexible = editor.decorateMarker(editor.markScreenPosition([2, 0]), {
+        type: "block",
+        item: content,
+      });
+      await component.getNextUpdatePromise();
+      expect(component.heightsByBlockDecoration.get(fixed)).toBe(18);
+      const resize = spyOn(component.lineTopIndex, "resizeBlock").and.callThrough();
+      element.style.width = "400px";
+      component.didResize();
+      const measured = resize.calls.allArgs().map(([decoration]) => decoration);
+      expect(measured).toContain(flexible);
+      expect(measured).not.toContain(fixed);
+
+      spacer.style.height = "32px";
+      component.invalidateBlockDecorationDimensions(fixed);
+      await component.getNextUpdatePromise();
+      expect(component.heightsByBlockDecoration.get(fixed)).toBe(32);
     });
 
     it("bases the width of the block decoration measurement area on the editor scroll width", async () => {

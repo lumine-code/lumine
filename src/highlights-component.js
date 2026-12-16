@@ -80,6 +80,7 @@ module.exports = class HighlightsComponent {
       for (let i = 0, length = oldProps.highlightDecorations.length; i < length; i++) {
         const oldHighlight = oldProps.highlightDecorations[i];
         const newHighlight = newProps.highlightDecorations[i];
+        if (oldHighlight.key !== newHighlight.key) return true;
         if (oldHighlight.className !== newHighlight.className) return true;
         if (newHighlight.flashRequested) return true;
         if (oldHighlight.startRects !== newHighlight.startRects) return true;
@@ -107,12 +108,24 @@ class HighlightComponent {
   }
 
   update(newProps) {
-    const rangeChanged =
-      this.props.screenRange && !this.props.screenRange.isEqual(newProps.screenRange);
+    const previous = this.props;
+    const rangeChanged = !previous.screenRange.isEqual(newProps.screenRange);
     if (rangeChanged) this.cancelFlashes();
 
     this.props = newProps;
-    this.renderRegions();
+    // Every selection frame measures fresh client rects for all visible
+    // highlights. Keep unchanged regions attached while the selection moves.
+    if (
+      rangeChanged ||
+      previous.className !== newProps.className ||
+      previous.lineHeight !== newProps.lineHeight ||
+      previous.renderOriginTop !== newProps.renderOriginTop ||
+      previous.startPixelTop !== newProps.startPixelTop ||
+      previous.endPixelTop !== newProps.endPixelTop ||
+      !sameHorizontalRects(previous.startRects, newProps.startRects) ||
+      !sameHorizontalRects(previous.endRects, newProps.endRects)
+    )
+      this.renderRegions();
     if (newProps.flashRequested) this.performFlash();
   }
 
@@ -167,11 +180,7 @@ class HighlightComponent {
     }
   }
 
-  // Rebuilds the region children from the current props. The containing
-  // HighlightsComponent only calls in when the highlight actually changed, so
-  // recreating the handful of region nodes is cheap. The root class name is
-  // only written when its computed value changes so that in-progress flash
-  // classes added by performFlash survive unrelated updates.
+  // Only write a changed class name so in-progress flashes survive geometry updates.
   renderRegions() {
     const { className, screenRange, lineHeight, startRects, endRects } = this.props;
     const startPixelTop = this.props.startPixelTop - (this.props.renderOriginTop || 0);
@@ -268,6 +277,16 @@ class HighlightComponent {
 
     this.element.replaceChildren(...children);
   }
+}
+
+function sameHorizontalRects(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].left !== b[i].left || a[i].width !== b[i].width || a[i].right !== b[i].right)
+      return false;
+  }
+  return true;
 }
 
 function buildRegion(className, style) {
