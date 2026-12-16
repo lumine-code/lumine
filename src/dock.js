@@ -1163,6 +1163,9 @@ class DockToggleButton {
       { className: classList.join(" ") },
       $.div(
         {
+          // The divider and window edge are different anchors. Start at the
+          // new anchor in the final state, preserving transitions on hover.
+          key: this.props.dockIsVisible ? "hide" : "show",
           ref: "innerElement",
           className: `lumine-dock-toggle-button-inner ${this.props.location}`,
           on: {

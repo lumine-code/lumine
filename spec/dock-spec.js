@@ -348,6 +348,39 @@ describe("Dock", () => {
   });
 
   describe("when a dock is hidden", () => {
+    for (const [location, edge, opposite] of [
+      ["left", "right", "left"],
+      ["right", "left", "right"],
+      ["bottom", "top", "bottom"],
+    ]) {
+      it(`does not flash the ${location} toggle at the window edge after a click`, async () => {
+        jasmine.attachToDOM(lumine.workspace.getElement());
+        const dock = lumine.workspace.paneContainers[location];
+        dock.getElement().style.setProperty("--lumine-reveal-transition", "120ms ease-out");
+        dock.show();
+        dock.setHovered(true);
+        await getNextUpdatePromise();
+        const toggle = dock.refs.toggleButton;
+        const transitions = () => toggle.element.getAnimations({ subtree: true });
+        for (const animation of transitions()) animation.finish();
+        toggle.refs.innerElement.click();
+        expect(dock.isVisible()).toBeFalse();
+        const boundary = toggle.element.getBoundingClientRect()[opposite];
+        for (const time of [0, 60, 120]) {
+          for (const animation of transitions()) {
+            animation.pause();
+            animation.currentTime = time;
+          }
+          const cap = toggle.refs.innerElement.getBoundingClientRect()[edge];
+          const exposed = (cap - boundary) * (location === "left" ? 1 : -1);
+          expect(exposed).withContext(`at ${time}ms`).toBeLessThanOrEqual(0);
+        }
+        dock.setHovered(true);
+        await getNextUpdatePromise();
+        expect(transitions().some((a) => a.transitionProperty === "transform")).toBeTrue();
+      });
+    }
+
     it("transfers focus back to the active center pane if the dock had focus", () => {
       jasmine.attachToDOM(lumine.workspace.getElement());
       const dock = lumine.workspace.getLeftDock();
