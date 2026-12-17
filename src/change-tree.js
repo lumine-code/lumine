@@ -136,22 +136,32 @@ function build(values, start = 0, end = values.length) {
 }
 
 class ChangeTree {
-  #root;
+  #root = null;
+  #values = null;
   constructor(values = []) {
-    this.#root = build(values);
+    // Bulk patches are often read, composed and saved without a single
+    // structural mutation. Keep the ordered leaves flat until a splice.
+    if (values.length) this.#values = values.slice();
+  }
+  #materialize() {
+    if (!this.#values) return;
+    this.#root = build(this.#values);
+    this.#values = null;
   }
   get length() {
-    return count(this.#root);
+    return this.#values?.length ?? count(this.#root);
   }
   copy() {
     const result = new ChangeTree();
     result.#root = this.#root;
+    result.#values = this.#values;
     return result;
   }
-  *[Symbol.iterator]() {
-    yield* walk(this.#root);
+  [Symbol.iterator]() {
+    return this.#values ? this.#values[Symbol.iterator]() : walk(this.#root);
   }
   at(index) {
+    if (this.#values) return this.#values.at(index);
     if (index < 0) index += this.length;
     if (index < 0 || index >= this.length) return undefined;
     let node = this.#root;
@@ -166,6 +176,16 @@ class ChangeTree {
     return node.value;
   }
   lowerBound(predicate) {
+    if (this.#values) {
+      let lo = 0,
+        hi = this.#values.length;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (predicate(this.#values[mid])) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
+    }
     let node = this.#root,
       offset = 0;
     if (!node) return 0;
@@ -180,17 +200,26 @@ class ChangeTree {
     return offset + (predicate(node.value) ? 0 : 1);
   }
   slice(start = 0, end = this.length) {
+    if (this.#values) return this.#values.slice(start, end);
     return Array.from(walk(this.#root, start, end));
   }
   map(callback) {
     return this.slice().map(callback);
   }
   splice(start, removed, inserted = []) {
+    if (start === 0 && removed === this.length) {
+      this.#root = null;
+      this.#values = inserted.length ? inserted.slice() : null;
+      return;
+    }
+    this.#materialize();
     const [before, rest] = split(this.#root, start);
     const [, after] = split(rest, removed);
     this.#root = join(join(before, build(inserted)), after);
   }
   shiftSuffix(start, oldBefore, oldAfter, newBefore, newAfter) {
+    if (start >= this.length) return;
+    this.#materialize();
     const [before, after] = split(this.#root, start);
     const oldRows = oldBefore ? oldAfter.row - oldBefore.row : 0;
     const newRows = newBefore ? newAfter.row - newBefore.row : 0;

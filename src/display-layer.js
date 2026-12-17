@@ -540,12 +540,34 @@ class DisplayLayer {
       .map((marker) => marker.id);
   }
 
+  // Committed point markers already lie inside the document. An indexed
+  // row without wraps, folds or tabs only needs character-boundary clipping.
+  translateCursorPosition(position, options) {
+    const { row, column } = position;
+    if (
+      this.spatialIndex.getChangeCount() === 0 &&
+      row < this.indexedBufferRowCount &&
+      !this.layoutState.unwrapped &&
+      this.tabCounts.get(row) === 0 &&
+      this.hasStandardCharacterWidth()
+    ) {
+      const source = this.buffer.getTextSnapshot();
+      const code = source.charCodeAt(source.lineStart(row) + column);
+      if (column === 0 || (code < 128 && code !== 32)) return position;
+    }
+    return this.translateBufferPosition(position, options);
+  }
+
   translateBufferPosition(bufferPosition, options) {
     bufferPosition = this.buffer.clipPosition(bufferPosition);
     this.populateSpatialIndexIfNeeded(bufferPosition.row + 1, Infinity);
 
     const clipDirection = (options && options.clipDirection) || "closest";
-    const columnDelta = this.getClipColumnDelta(bufferPosition, clipDirection);
+    const columnDelta = this.getClipColumnDelta(
+      bufferPosition,
+      clipDirection,
+      options?.atomicSoftTabs,
+    );
     if (columnDelta !== 0) {
       bufferPosition = Point(bufferPosition.row, bufferPosition.column + columnDelta);
     }
@@ -604,7 +626,7 @@ class DisplayLayer {
     const packed = new Uint32Array(clipped.length * 2);
     for (let index = 0; index < clipped.length; index++) {
       const point = clipped[index];
-      const delta = this.getClipColumnDelta(point, clipDirection);
+      const delta = this.getClipColumnDelta(point, clipDirection, options?.atomicSoftTabs);
       if (delta !== 0) clipped[index] = Point(point.row, point.column + delta);
       packed[index * 2] = clipped[index].row;
       packed[index * 2 + 1] = clipped[index].column;
@@ -672,7 +694,11 @@ class DisplayLayer {
       return this.buffer.getEndPosition();
     }
 
-    const columnDelta = this.getClipColumnDelta(bufferPosition, clipDirection);
+    const columnDelta = this.getClipColumnDelta(
+      bufferPosition,
+      clipDirection,
+      options?.atomicSoftTabs,
+    );
     if (columnDelta !== 0) {
       return Point(bufferPosition.row, bufferPosition.column + columnDelta);
     } else {
@@ -766,7 +792,7 @@ class DisplayLayer {
       : translateWrappedTabs(this, targetScreenPosition, tabCount, false, clipDirection);
   }
 
-  getClipColumnDelta(bufferPosition, clipDirection) {
+  getClipColumnDelta(bufferPosition, clipDirection, atomicSoftTabs = this.atomicSoftTabs) {
     const { row, column } = bufferPosition;
     // A line start cannot split a character pair or sit inside a soft tab.
     if (column === 0) return 0;
@@ -782,7 +808,7 @@ class DisplayLayer {
 
     // Clip atomic soft tabs...
 
-    if (!this.atomicSoftTabs) return 0;
+    if (!atomicSoftTabs) return 0;
 
     if (column * this.ratioForCharacter(" ") > this.softWrapColumn) {
       return 0;
@@ -1203,7 +1229,7 @@ class DisplayLayer {
   // end of its line needs no clip delta at all: the character there is a line
   // terminator or the buffer's end, which is never the second element of an
   // atomic pair and never a space, so both of its branches return zero.
-  translateScreenColumnBlock(startRow, endRow, startColumn, endColumn) {
+  translateScreenColumnBlock(startRow, endRow, startColumn, endColumn, options) {
     this.populateSpatialIndexIfNeeded(this.buffer.getLineCount(), endRow + 1);
     const maxRow = this.screenLineLengths.length - 1;
     const hunks = this.spatialIndex.getChangesInNewRange(Point(startRow, 0), Point(endRow + 1, 0));
@@ -1236,11 +1262,11 @@ class DisplayLayer {
         this.tabCounts.get(row) > 0
       ) {
         const bufferRange = Range(
-          this.translateScreenPosition(Point(row, startColumn)),
-          this.translateScreenPosition(Point(row, endColumn)),
+          this.translateScreenPosition(Point(row, startColumn), options),
+          this.translateScreenPosition(Point(row, endColumn), options),
         );
         const screenColumn = bufferRange.isEmpty()
-          ? this.translateBufferPosition(bufferRange.start).column
+          ? this.translateBufferPosition(bufferRange.start, options).column
           : null;
         results.push({ bufferRange, screenColumn });
         continue;
@@ -1251,10 +1277,18 @@ class DisplayLayer {
       let column1 = startColumn < 0 ? 0 : Math.min(startColumn, lineLength);
       let column2 = endColumn < 0 ? 0 : Math.min(endColumn, lineLength);
       if (column1 < lineLength) {
-        column1 += this.getClipColumnDelta(Point(bufferRow, column1), "closest");
+        column1 += this.getClipColumnDelta(
+          Point(bufferRow, column1),
+          "closest",
+          options?.atomicSoftTabs,
+        );
       }
       if (column2 < lineLength) {
-        column2 += this.getClipColumnDelta(Point(bufferRow, column2), "closest");
+        column2 += this.getClipColumnDelta(
+          Point(bufferRow, column2),
+          "closest",
+          options?.atomicSoftTabs,
+        );
       }
       const bufferRange = Range(Point(bufferRow, column1), Point(bufferRow, column2));
       results.push({ bufferRange, screenColumn: column1 === column2 ? column1 : null });
@@ -1800,6 +1834,26 @@ class DisplayLayer {
 
       const foldEndsByColumn = folds[bufferRow];
 
+      // Standard ASCII rows without tabs or folds have unit width. If
+      // they overflow, the existing delimiter scanner can place the wraps.
+      const plainAscii =
+        !foldEndsByColumn &&
+        this.hasStandardCharacterWidth() &&
+        this.hasStandardWrapBoundary() &&
+        !/[^ -~]/.test(bufferLine);
+      if (plainAscii && bufferLineLength <= this.softWrapColumn) {
+        insertedScreenLineLengths.push(bufferLineLength);
+        insertedTabCounts.push(0);
+        insertedScreenLineStartFlags.push(currentScreenLineStartFlags);
+        if (bufferLineLength > rightmostInsertedScreenPosition.column) {
+          rightmostInsertedScreenPosition.row = screenRow;
+          rightmostInsertedScreenPosition.column = bufferLineLength;
+        }
+        bufferRow++;
+        screenRow++;
+        continue;
+      }
+
       // With wrapping disabled and no fold beginning on this row, display and
       // buffer columns differ only at hard tabs. The general character loop
       // still asks the width and wrap-boundary callbacks about every code unit,
@@ -1904,12 +1958,18 @@ class DisplayLayer {
         continue;
       }
 
-      if (!foldEndsByColumn && canUseAsciiEventFastPath(this, bufferLine, asciiWrapBoundaryMode)) {
+      const eventMode =
+        plainAscii && asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_NONE
+          ? this.isWrapBoundary === isWordStart
+            ? ASCII_WRAP_BOUNDARY_WHITESPACE
+            : ASCII_WRAP_BOUNDARY_STANDARD
+          : asciiWrapBoundaryMode;
+      if (!foldEndsByColumn && canUseAsciiEventFastPath(this, bufferLine, eventMode)) {
         screenRow = populateSpatialIndexForAsciiEventLine(
           this,
           bufferLine,
           screenRow,
-          asciiWrapBoundaryMode,
+          eventMode,
           pendingSpatialSplices,
           insertedScreenLineLengths,
           insertedTabCounts,

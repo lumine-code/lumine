@@ -11,6 +11,8 @@ const PendingScrollAnchor = require("./pending-scroll-anchor");
 const DecorationManager = require("./decoration-manager");
 const Cursor = require("./cursor");
 const Selection = require("./selection");
+const mergeRanges = require("./selection-merge");
+const mutateSelections = require("./text-editor-multicursor");
 const RowOperations = require("./text-editor-row-operations");
 const { leadingIndentation } = require("./text-source-helpers");
 const NullGrammar = require("./null-grammar");
@@ -302,6 +304,7 @@ module.exports = class TextEditor {
     this.cursorsByMarkerId = new Map();
     this.selections = [];
     this.selectionListGeneration = 0;
+    this.selectionIntent = 0;
     this.batchedSelectionRemovals = null;
     this.hasTerminatedPendingState = false;
 
@@ -1125,6 +1128,16 @@ module.exports = class TextEditor {
     if (this.buffer.atomicEditContext) this.buffer.assertCanEdit();
     if (!this.alive) return;
     this.alive = false;
+    if (this.columnSelection) {
+      return require("./complete-cleanup")(
+        [() => this.columnSelection.cancel(), () => this.#disposeEditor()],
+        "Editor and column selection cleanup failed",
+      );
+    }
+    this.#disposeEditor();
+  }
+
+  #disposeEditor() {
     this.takeInitialScrollAnchor()?.dispose();
     // Release the attached component while it is still reachable from the
     // element. DOM removal may happen later, after these references are cleared.
@@ -1316,6 +1329,167 @@ module.exports = class TextEditor {
     return this.emitter.on("did-change-selection-buffer-range", callback);
   }
 
+  /**
+   * @public
+   * @status experimental
+   *
+   * Read the current drag geometry without enumerating selections. The
+   * immutable anchor and head are screen positions, including virtual space.
+   * bufferPosition is the moving head clipped to actual text. The rectangle
+   * describes intent and can span rows too short to produce a selection.
+   *
+   * @returns {Object|null} A snapshot with kind, anchor, head, bufferPosition and preserve, or null outside a preview.
+   */
+  getSelectionPreview() {
+    return this.selectionPreview ?? null;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Observe preview changes before the selection list is materialized.
+   * The final null follows publication or cancellation. A preview never
+   * emits committed cursor events or changes the targets of editor queries.
+   *
+   * @param {Function} callback - Receives the current snapshot or null.
+   * @returns {Disposable} Subscription to preview changes.
+   */
+  onDidChangeSelectionPreview(callback) {
+    return this.emitter.on("did-change-selection-preview", callback);
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Get inclusive runs of rows that would receive cursors or selected text.
+   * Skips short lines and includes retained selections. Buffer rows retain
+   * repeated cursors on wrapped lines. The result is shared across observers.
+   * @returns {Object|null} Immutable cursorRows and selectionRows in screen coordinates,
+   * bufferRows in buffer coordinates, lastCursorRow and lastSelection on screen,
+   * cursorCount, activeRange in buffer coordinates and reversed, or null
+   * when the gesture leaves the current selection unchanged.
+   */
+  getSelectionPreviewRows() {
+    return this.columnSelection?.previewRows() ?? null;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Read the active selection and cursor count for a status display.
+   * During a gesture this uses the same clipped ranges as publication.
+   * @returns {Object} Buffer range, head, tail and cursorCount.
+   */
+  getDisplaySelection() {
+    const preview = this.getSelectionPreviewRows();
+    const selection = preview ? null : this.getLastSelection();
+    const range = preview?.activeRange ?? selection.getBufferRange();
+    const reversed = preview?.reversed ?? selection.isReversed();
+    return {
+      range,
+      head: reversed ? range.start : range.end,
+      tail: reversed ? range.end : range.start,
+      cursorCount: preview?.cursorCount ?? this.getCursorCount(),
+    };
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Observe both committed selections and temporary previews. Read the
+   * latest display selection in the view's next scheduled update.
+   * @param {Function} callback - Signals that the display needs an update.
+   * @returns {Disposable} Subscription to both event sources.
+   */
+  onDidChangeDisplaySelection(callback) {
+    return new CompositeDisposable(
+      this.selectionsMarkerLayer.onDidUpdate(callback),
+      this.onDidChangeSelectionPreview(callback),
+    );
+  }
+
+  setSelectionPreview(preview) {
+    this.selectionPreview = preview;
+    if (this.isAlive()) this.emitter.emit("did-change-selection-preview", preview);
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Read the moving preview head or the last committed cursor for a view
+   * that follows the current symbol or section.
+   * @returns {Point} Buffer position of the displayed cursor.
+   */
+  getDisplayCursorBufferPosition() {
+    return this.selectionPreview ? this.getDisplaySelection().head : this.getCursorBufferPosition();
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Follow one display position across preview and committed cursor changes.
+   * While a block is being published its intermediate cursors are skipped.
+   * @param {Function} callback - Receives the new buffer position.
+   * @returns {Disposable} Subscription to display cursor changes.
+   */
+  onDidChangeDisplayCursorBufferPosition(callback) {
+    let last = this.getDisplayCursorBufferPosition();
+    const update = () => {
+      if (!this.isAlive() || !this.cursors.length) return;
+      const position = this.getDisplayCursorBufferPosition();
+      if (last.isEqual(position)) return;
+      last = position;
+      callback(position);
+    };
+    return new CompositeDisposable(
+      this.onDidChangeSelectionPreview(update),
+      this.onDidChangeSelectionSet(update),
+    );
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Observe the complete set of committed selections. Synchronous editor
+   * transactions and decoration batches coalesce changes into one signal.
+   * Individual cursor and selection events still fire in their original order.
+   * @param {Function} callback - Receives textChanged (all changes followed
+   * text edits) and rangesChanged (membership or unoriented ranges changed).
+   * @returns {Disposable} Subscription to selection changes.
+   */
+  onDidChangeSelectionSet(callback) {
+    return this.emitter.on("did-change-selection-set", callback);
+  }
+
+  batchSelectionChanges(fn) {
+    if (this.selectionBatch) return fn();
+    this.selectionBatch = true;
+    try {
+      return fn();
+    } finally {
+      this.selectionBatch = false;
+      const change = this.pendingSelectionChange;
+      this.pendingSelectionChange = null;
+      if (change && this.isAlive()) this.emitter.emit("did-change-selection-set", change);
+    }
+  }
+
+  selectionSetChanged(event) {
+    if (!this.emitter.listenerCountForEventName("did-change-selection-set")) return;
+    const change = this.pendingSelectionChange ?? { textChanged: true, rangesChanged: false };
+    change.textChanged &&= event?.textChanged === true;
+    change.rangesChanged ||= !event || !event.oldBufferRange.isEqual(event.newBufferRange);
+    if (this.selectionBatch) this.pendingSelectionChange = change;
+    else this.emitter.emit("did-change-selection-set", change);
+  }
+
   hasSelectionScreenObservers() {
     return (
       this.emitter.listenerCountForEventName("did-change-cursor-position") > 0 ||
@@ -1469,7 +1643,8 @@ module.exports = class TextEditor {
    * Calls your `callback` after text has been inserted.
    * Called once per published insertion. Worker-backed automatic indentation is
    * prepared before publication, including Enter, typing and multiline paste.
-   * Cancelled preparation emits no insertion.
+   * Cancelled preparation emits no insertion. Independent single-line multicursor
+   * edits publish in buffer order after the whole batch has been applied.
    *
    * @param {Function} callback
    * @param {Object} callback.event - event `Object`
@@ -1549,6 +1724,15 @@ module.exports = class TextEditor {
 
   emitWillPublishTextInsertion(event, target = this) {
     if (!this.emitter.listenerCountForEventName("will-publish-text-insertion")) return;
+    // Ordinary string insertions only carry two data properties. Keep
+    // descriptor copying for lazy, source-backed events.
+    if (!("textSource" in event)) {
+      this.emitter.emit(
+        "will-publish-text-insertion",
+        Object.defineProperty({ ...event }, "editor", { value: target, enumerable: true }),
+      );
+      return;
+    }
     this.emitter.emit(
       "will-publish-text-insertion",
       Object.defineProperties(
@@ -1602,7 +1786,8 @@ module.exports = class TextEditor {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeCursors(callback) {
-    this.getCursors().forEach(callback);
+    this.createLastSelectionIfNeeded();
+    this.cursors.slice().forEach(callback);
     return this.onDidAddCursor(callback);
   }
 
@@ -1646,7 +1831,8 @@ module.exports = class TextEditor {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeSelections(callback) {
-    this.getSelections().forEach(callback);
+    this.createLastSelectionIfNeeded();
+    this.selections.slice().forEach(callback);
     return this.onDidAddSelection(callback);
   }
 
@@ -2663,6 +2849,7 @@ module.exports = class TextEditor {
    * @returns {Array<Range>|Boolean|undefined|Promise} The inserted range for each selection, or a promise when automatic indentation requires syntax preparation. Await it before reading the result or issuing dependent edits. Returns false on cancellation, or undefined when a read-only editor refuses the edit.
    */
   insertText(text, options = {}) {
+    this.commitSelectionPreview();
     if (!this.ensureWritable("insertText", options)) return;
     options = { ...options };
     const prepared = require("./text-editor-prepared-indent");
@@ -2721,7 +2908,7 @@ module.exports = class TextEditor {
       : null;
     let result;
     try {
-      result = this.mutateSelectedText((selection) => {
+      const insert = (selection) => {
         const range = selection.insertText(text, insertionOptions);
         if (batchNewlineIndent) {
           const marker = this.markBufferPosition(range.end);
@@ -2737,7 +2924,11 @@ module.exports = class TextEditor {
         this.emitWillPublishTextInsertion(didInsertEvent);
         this.emitter.emit("did-insert-text", didInsertEvent);
         return range;
-      }, groupingInterval);
+      };
+      result = mutateSelections(this, insert, groupingInterval, {
+        text,
+        options: insertionOptions,
+      });
     } catch (error) {
       for (const marker of indentMarkers) marker.destroy();
       throw error;
@@ -2884,8 +3075,12 @@ module.exports = class TextEditor {
    * @param {Boolean} [options.bypassReadOnly] - Must be `true` to modify a read-only editor. (default: false)
    */
   delete(options = {}) {
+    this.commitSelectionPreview();
     if (!this.ensureWritable("delete", options)) return;
-    return this.mutateSelectedText((selection) => selection.delete(options));
+    return mutateSelections(this, (selection) => selection.delete(options), 0, {
+      step: 1,
+      options,
+    });
   }
 
   /**
@@ -2899,8 +3094,12 @@ module.exports = class TextEditor {
    * @param {Boolean} [options.bypassReadOnly] - Must be `true` to modify a read-only editor. (default: false)
    */
   backspace(options = {}) {
+    this.commitSelectionPreview();
     if (!this.ensureWritable("backspace", options)) return;
-    return this.mutateSelectedText((selection) => selection.backspace(options));
+    return mutateSelections(this, (selection) => selection.backspace(options), 0, {
+      step: -1,
+      options,
+    });
   }
 
   /**
@@ -2917,13 +3116,7 @@ module.exports = class TextEditor {
    * @returns {Array<*>|undefined} The callback result for each selection, or undefined when the transaction is aborted.
    */
   mutateSelectedText(fn, groupingInterval = 0) {
-    return this.transact(groupingInterval, () => {
-      return this.mergeIntersectingSelections(() => {
-        const selections = this.getSelectionsOrderedByBufferPosition();
-        const mutate = () => selections.map((selection, index) => fn(selection, index));
-        return selections.length >= 64 ? this.buffer.batchMarkerHistory(mutate) : mutate();
-      });
-    });
+    return mutateSelections(this, fn, groupingInterval);
   }
 
   // Move lines intersecting the most recent selection or multiple selections
@@ -3919,6 +4112,7 @@ module.exports = class TextEditor {
     const buffer = this.buffer;
     const revision = buffer.getTextRevision();
     const bypassReadOnly = options?.bypassReadOnly;
+    const intent = this.selectionIntent;
     let currentSelections;
     if (selections) {
       if (selections !== this.selections && selections.some((selection) => selection.destroyed))
@@ -3940,7 +4134,7 @@ module.exports = class TextEditor {
       this.buffer === buffer &&
       (bypassReadOnly || !this.isReadOnly()) &&
       buffer.getTextRevision() === revision &&
-      (!currentSelections || currentSelections());
+      (!currentSelections || (this.selectionIntent === intent && currentSelections()));
   }
 
   /**
@@ -4009,7 +4203,7 @@ module.exports = class TextEditor {
     } else {
       options.groupingInterval = groupingInterval;
     }
-    return this.buffer.transact(options, fn);
+    return this.batchSelectionChanges(() => this.buffer.transact(options, fn));
   }
 
   /**
@@ -4214,10 +4408,64 @@ module.exports = class TextEditor {
    * @param {Number} endRow - The last screen row of the block, inclusive. Must be at least `startRow`.
    * @param {Number} startColumn - The screen column of the block's first edge.
    * @param {Number} endColumn - The screen column of the block's second edge. May be less than `startColumn`; the two are translated in the order given.
+   * @param {Object} [options] - Pass `atomicSoftTabs: false` to address individual spaces.
    * @returns {Array} of `{bufferRange, screenColumn}` objects, one per screen row, where `bufferRange` is a {@link Range} and `screenColumn` is a `Number` or `null`.
    */
-  bufferRangesForScreenColumnBlock(startRow, endRow, startColumn, endColumn) {
-    return this.displayLayer.translateScreenColumnBlock(startRow, endRow, startColumn, endColumn);
+  bufferRangesForScreenColumnBlock(startRow, endRow, startColumn, endColumn, options) {
+    return this.displayLayer.translateScreenColumnBlock(
+      startRow,
+      endRow,
+      startColumn,
+      endColumn,
+      options,
+    );
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Preview a screen-column block without modifying the committed selections.
+   * Call update(screenPoint, {preserve}) while dragging, then commit() or cancel().
+   * The optional preserve flag can change between the two corners. A new
+   * session, external selection change or layout change cancels the preview.
+   * Typing, deleting and pasting commit it before resolving their targets.
+   *
+   * @param {Point|Array<Number>|Object} anchor - Fixed corner in screen coordinates.
+   * @param {Object} [options] - Preview options.
+   * @param {Boolean} [options.preserve=false] - Keep the existing selections.
+   * @param {Function} [options.onWillCommit] - Resolve any pending pointer move synchronously.
+   * @param {Function} [options.onDidEnd] - Called once after commit or cancellation.
+   * @returns {Object} Session with update, commit and cancel methods.
+   */
+  beginColumnSelection(anchor, options) {
+    if (!this.isAlive()) throw new Error("Cannot select in a destroyed editor");
+    const ColumnSelection = require("./column-selection");
+    const previous = this.columnSelection;
+    const session = new ColumnSelection(this, anchor, options);
+    // Install first. If an end observer starts a newer gesture, it retires
+    // this session in turn and remains the sole owner.
+    this.columnSelection = session;
+    this.selectionIntent++;
+    try {
+      previous?.cancel();
+    } catch (error) {
+      session.cancel();
+      throw error;
+    }
+    return session;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Resolve a pending gesture before an input handler reads its targets.
+   * Safe to call again when forwarding the same input to the editor.
+   * @returns {void}
+   */
+  commitSelectionPreview() {
+    this.columnSelection?.commit();
   }
 
   /**
@@ -4416,7 +4664,7 @@ module.exports = class TextEditor {
    * @returns {*} The callback result.
    */
   batchDecorations(callback) {
-    return this.decorationManager.batch(callback);
+    return this.batchSelectionChanges(() => this.decorationManager.batch(callback));
   }
 
   // Deprecated: Get all the decorations within a screen row range on the default
@@ -4777,7 +5025,8 @@ module.exports = class TextEditor {
    * @returns {Array<Point>} The cursor positions in creation order.
    */
   getCursorScreenPositions() {
-    return this.getCursors().map((cursor) => cursor.getScreenPosition());
+    this.createLastSelectionIfNeeded();
+    return this.cursors.map((cursor) => cursor.getScreenPosition());
   }
 
   /**
@@ -5257,7 +5506,20 @@ module.exports = class TextEditor {
    * @returns {Boolean} True if at least one selection contains text.
    */
   hasNonEmptySelection() {
-    return this.selections.some((selection) => !selection.isEmpty());
+    return (
+      !this.hasDistinctPointSelections() &&
+      this.selections.some((selection) => !selection.isEmpty())
+    );
+  }
+
+  hasDistinctPointSelections() {
+    const layer = this.selectionsMarkerLayer.bufferMarkerLayer;
+    return (
+      !this.buffer.atomicEditContext &&
+      this.selections.length > 0 &&
+      layer.index.hasDistinctPointRows &&
+      layer.getMarkerCount() === this.selections.length
+    );
   }
 
   /**
@@ -5376,10 +5638,11 @@ module.exports = class TextEditor {
     if (!bufferRanges.length) throw new Error("Passed an empty array to setSelectedBufferRanges");
 
     const selections = this.getSelections();
-    this.destroySelections(selections.slice(bufferRanges.length));
     const selectionOptions = { ...options, autoscroll: false };
 
     this.mergeIntersectingSelections(selectionOptions, () => {
+      if (selections.length > bufferRanges.length)
+        this.destroySelections(selections.slice(bufferRanges.length));
       for (let i = 0; i < bufferRanges.length; i++) {
         let bufferRange = bufferRanges[i];
         bufferRange = Range.fromObject(bufferRange);
@@ -5417,7 +5680,8 @@ module.exports = class TextEditor {
    * @returns {Array<Range>} The selection ranges in creation order.
    */
   getSelectedScreenRanges() {
-    return this.getSelections().map((selection) => selection.getScreenRange());
+    this.createLastSelectionIfNeeded();
+    return this.selections.map((selection) => selection.getScreenRange());
   }
 
   /**
@@ -5453,10 +5717,11 @@ module.exports = class TextEditor {
     if (!screenRanges.length) throw new Error("Passed an empty array to setSelectedScreenRanges");
 
     const selections = this.getSelections();
-    this.destroySelections(selections.slice(screenRanges.length));
     const selectionOptions = { ...options, autoscroll: false };
 
     this.mergeIntersectingSelections(selectionOptions, () => {
+      if (selections.length > screenRanges.length)
+        this.destroySelections(selections.slice(screenRanges.length));
       for (let i = 0; i < screenRanges.length; i++) {
         let screenRange = screenRanges[i];
         screenRange = Range.fromObject(screenRange);
@@ -6080,12 +6345,15 @@ module.exports = class TextEditor {
    * @param {Range|Array|Object} bufferRange - A {@link Range} or range-compatible `Array`.
    * @param {Object} [options] - Intersection options.
    * @param {Boolean} [options.forMerge=false] - Adjacent nonempty ranges stay separate when merging.
+   * @param {Boolean} [options.includePreview=false] - Test the displayed selections during a gesture.
    * @returns {Boolean}
    */
-  selectionIntersectsBufferRange(bufferRange, { forMerge = false } = {}) {
-    this.createLastSelectionIfNeeded();
+  selectionIntersectsBufferRange(bufferRange, { forMerge = false, includePreview = false } = {}) {
     const range = Range.fromObject(bufferRange);
     const excludeEnds = forMerge && !range.isEmpty();
+    if (includePreview && this.getSelectionPreviewRows())
+      return this.columnSelection.intersectsBufferRange(range, excludeEnds);
+    this.createLastSelectionIfNeeded();
     const intersects = (selection) =>
       selection.getBufferRange().intersectsWith(range, excludeEnds && !selection.isEmpty());
     // Narrow the candidates through the marker index for large selections.
@@ -6149,12 +6417,17 @@ module.exports = class TextEditor {
     compactInPlace(this.selections, doomedSelections);
     this.selectionListGeneration++;
 
-    this.batchedSelectionRemovals = doomedSelections;
-    try {
-      for (const selection of doomed) selection.destroy();
-    } finally {
-      this.batchedSelectionRemovals = null;
-    }
+    this.batchDecorations(() => {
+      this.batchedSelectionRemovals = doomedSelections;
+      try {
+        require("./complete-cleanup")(
+          doomed.map((selection) => () => selection.destroy()),
+          "Selection destruction failed",
+        );
+      } finally {
+        this.batchedSelectionRemovals = null;
+      }
+    });
   }
 
   // Selections Private
@@ -6209,18 +6482,12 @@ module.exports = class TextEditor {
   // Merges intersecting selections. If passed a function, it executes
   // the function with merging suppressed, then merges intersecting selections
   // afterward.
-  mergeIntersectingSelections(...args) {
-    return this.mergeSelections(...args, (previousSelection, currentSelection) => {
-      const exclusive = !currentSelection.isEmpty() && !previousSelection.isEmpty();
-      return previousSelection.intersectsWith(currentSelection, exclusive);
-    });
+  mergeIntersectingSelections(options, fn) {
+    return this.mergeSelections(false, options, fn);
   }
 
-  mergeSelectionsOnSameRows(...args) {
-    return this.mergeSelections(...args, (previousSelection, currentSelection) => {
-      const screenRange = currentSelection.getScreenRange();
-      return previousSelection.intersectsScreenRowRange(screenRange.start.row, screenRange.end.row);
-    });
+  mergeSelectionsOnSameRows(options, fn) {
+    return this.mergeSelections(true, options, fn);
   }
 
   // Runs the function with selection merging suppressed, and merges nothing
@@ -6241,16 +6508,18 @@ module.exports = class TextEditor {
 
     if (this.suppressSelectionMerging) return fn();
 
-    this.suppressSelectionMerging = true;
-    let result;
-    try {
-      result = fn();
-    } finally {
-      this.suppressSelectionMerging = false;
-    }
-    this.createLastSelectionIfNeeded();
-    this.restoreSelectionCreationOrder();
-    return result;
+    return this.batchSelectionChanges(() => {
+      this.suppressSelectionMerging = true;
+      let result;
+      try {
+        result = fn();
+      } finally {
+        this.suppressSelectionMerging = false;
+      }
+      this.createLastSelectionIfNeeded();
+      this.restoreSelectionCreationOrder();
+      return result;
+    });
   }
 
   // Marker IDs retain their creation order through undo/redo. A revived older
@@ -6264,41 +6533,48 @@ module.exports = class TextEditor {
     this.selectionOrderNeedsRestore = false;
   }
 
-  mergeSelections(...args) {
-    return this.buffer.batchMarkerLayerUpdates(() => {
-      const mergePredicate = args.pop();
-      let fn = args.pop();
-      let options = args.pop();
-      if (typeof fn !== "function") {
-        options = fn;
-        fn = () => {};
-      }
-
-      if (this.suppressSelectionMerging) return fn();
-
+  mergeSelections(sameRows, options, fn) {
+    if (typeof options === "function") {
+      fn = options;
+      options = undefined;
+    }
+    if (this.suppressSelectionMerging) return fn?.();
+    return this.batchDecorations(() => {
       // Restored on the way out however the callback leaves: a throw used to
       // strand the flag set, which silently disables merging for the rest of this
       // editor's life rather than failing where the fault is.
       this.suppressSelectionMerging = true;
       let result;
       try {
-        result = fn();
+        result = fn?.();
       } finally {
         this.suppressSelectionMerging = false;
       }
 
+      if (!sameRows && this.hasDistinctPointSelections()) return result;
       let selections = this.getSelectionsOrderedByBufferPosition();
       // Coordinated publication defers marker-destroy events. The marker layer
       // already excludes these markers while their view objects await cleanup.
       if (this.buffer.atomicEditContext)
         selections = selections.filter((selection) => !selection.marker.isDestroyed());
-      let lastSelection = selections.shift();
-      for (const selection of selections) {
-        if (mergePredicate(lastSelection, selection)) {
-          lastSelection.merge(selection, options);
-        } else {
-          lastSelection = selection;
+      if (selections.length > 1) {
+        const plan = selections.map((selection) => ({
+          selection,
+          range: selection.getBufferRange(),
+        }));
+        mergeRanges(plan, sameRows ? this.displayLayer : null);
+        const removed = [];
+        for (const entry of plan) {
+          if (entry.removed) removed.push(entry.selection);
+          else if (entry.merged && !entry.selection.destroyed) {
+            entry.selection.setBufferRange(entry.range, { autoscroll: false, ...options });
+          }
         }
+        // During atomic publication marker destruction is deferred. Its view
+        // lists must stay intact until the destruction events arrive.
+        if (this.buffer.atomicEditContext) {
+          for (const selection of removed) selection.destroy();
+        } else if (removed.length) this.destroySelections(removed);
       }
 
       return result;
@@ -6318,8 +6594,11 @@ module.exports = class TextEditor {
       this.selectionOrderNeedsRestore = true;
     this.selections.push(selection);
     this.selectionListGeneration++;
-    const selectionBufferRange = selection.getBufferRange();
-    this.mergeIntersectingSelections({ preserveFolds: options.preserveFolds });
+    let selectionBufferRange;
+    if (!this.suppressSelectionMerging) {
+      selectionBufferRange = selection.getBufferRange();
+      this.mergeIntersectingSelections({ preserveFolds: options.preserveFolds });
+    }
 
     if (selection.destroyed) {
       for (selection of this.getSelections()) {
@@ -6328,6 +6607,7 @@ module.exports = class TextEditor {
     } else {
       this.emitter.emit("did-add-cursor", cursor);
       this.emitter.emit("did-add-selection", selection);
+      this.selectionSetChanged();
       return selection;
     }
   }
@@ -6349,6 +6629,7 @@ module.exports = class TextEditor {
       [
         () => this.emitter.emit("did-remove-cursor", selection.cursor),
         () => this.emitter.emit("did-remove-selection", selection),
+        () => this.selectionSetChanged(),
       ],
       "Selection removal observers failed",
     );
@@ -6382,6 +6663,7 @@ module.exports = class TextEditor {
   selectionBufferRangeChanged(event) {
     this.component?.didChangeSelectionRange(event);
     this.emitter.emit("did-change-selection-buffer-range", event);
+    this.selectionSetChanged(event);
   }
 
   createLastSelectionIfNeeded() {
@@ -6819,6 +7101,7 @@ module.exports = class TextEditor {
    */
   applyOvertype() {
     if (!this.overtypeMode) return;
+    this.commitSelectionPreview();
     for (const selection of this.getSelections()) {
       if (selection.isEmpty() && !selection.cursor.isAtEndOfLine()) {
         selection.selectRight();
@@ -7804,6 +8087,7 @@ module.exports = class TextEditor {
    * @returns {Promise|Boolean|undefined} A promise when clipboard reading or indentation is asynchronous, false when an observer cancels a synchronous paste, or undefined on synchronous completion or refusal.
    */
   pasteText(options = {}) {
+    this.commitSelectionPreview();
     if (!this.ensureWritable("parseText", options)) return;
     const isCurrent = this.captureTextMutationGuard(options);
     const clipboard = options.clipboard || this.constructor.clipboard;
@@ -7824,7 +8108,7 @@ module.exports = class TextEditor {
 
       const pendingIndents = [];
       try {
-        this.mutateSelectedText((selection, index) => {
+        const pasteSelection = (selection, index) => {
           let fullLine, indentBasis, text, insertedSource;
           if (metadata.selections && metadata.selections.length === this.getCursorCount()) {
             ({ text, indentBasis, fullLine } = metadata.selections[index]);
@@ -7923,7 +8207,8 @@ module.exports = class TextEditor {
             : { text, range };
           this.emitWillPublishTextInsertion(event);
           this.emitter.emit("did-insert-text", event);
-        });
+        };
+        mutateSelections(this, pasteSelection, 0, { text: clipboardText, metadata, options });
       } catch (error) {
         for (const { marker } of pendingIndents) marker.destroy();
         throw error;

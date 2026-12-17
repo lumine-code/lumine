@@ -60,6 +60,34 @@ describe("Independent edit batches", () => {
     });
   }
 
+  it("keeps the saved-file patch exact through repeated column insertions and undo", () => {
+    const actual = build(),
+      expected = build();
+    const base = actual.buffer.getTextSnapshot();
+    for (const text of ["x", "z", "😀"]) {
+      const edits = Array.from({ length: 128 }, (_, row) => ({
+        range: [
+          [row, 2],
+          [row, 2],
+        ],
+        text,
+      }));
+      actual.buffer.setTextInIndependentRanges(edits);
+      scalar(expected.buffer, edits);
+      expect(state(actual)).toEqual(state(expected));
+      const restored = new TextBuffer(source);
+      buffers.push(restored);
+      restored.buffer.deserializeChanges(actual.buffer.buffer.serializeChanges());
+      expect(restored.getText()).toBe(actual.buffer.getText());
+    }
+    expect(base.toString()).toBe(source);
+    for (let i = 0; i < 3; i++) actual.buffer.undo();
+    expect(actual.buffer.getText()).toBe(source);
+    expect(actual.buffer.buffer.isModified()).toBeFalse();
+    for (let i = 0; i < 3; i++) actual.buffer.redo();
+    expect(state(actual)).toEqual(state(expected));
+  });
+
   it("commits text and display once while preserving granular events, marker states and undo/redo", () => {
     const actual = build(),
       expected = build();

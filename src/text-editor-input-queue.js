@@ -63,32 +63,31 @@ function runTextInput(editor, input, operation) {
 // edits have published. Otherwise Enter followed by typing/backspace operates
 // on the old cursor and cancels the still-preparing newline.
 function dispatchEditorInput(editor, operation, input) {
+  // Package advice and overtype inspect the targets before insertText runs.
+  editor.commitSelectionPreview();
+  const intent = editor.selectionIntent;
   const invoke = () => {
-    if (editor.isDestroyed?.()) return;
+    if (editor.isDestroyed?.() || editor.selectionIntent !== intent) return false;
     return input ? runTextInput(editor, input, operation) : operation();
   };
   if (prepared.activeInput(editor) != null) return invoke();
   const version = prepared.notifyInput(editor);
   const previous = pending.get(editor);
   const dispatch = () => prepared.withInput(editor, version, invoke);
-  // A cancelled preparation leaves newer cursor/text state in place. Keys
-  // already waiting behind it must not be replayed against that new intent.
-  const result = previous
-    ? previous.then(
-        (result) => (result === false ? false : dispatch()),
-        () => false,
-      )
-    : dispatch();
+  // Failed preparation cancels the keys already queued for those targets.
+  // An input that arrived after a new gesture belongs to the new targets.
+  const resume = (result) => (result === false && previous.intent === intent ? false : dispatch());
+  const result = previous ? previous.task.then(resume, () => resume(false)) : dispatch();
   if (!result?.then) return result;
   const task = Promise.resolve(result).finally(() => {
-    if (pending.get(editor) === task) pending.delete(editor);
+    if (pending.get(editor)?.task === task) pending.delete(editor);
   });
-  pending.set(editor, task);
+  pending.set(editor, { task, intent });
   task.catch(() => {});
   return task;
 }
 dispatchEditorInput.pendingFor = (editor) =>
-  prepared.activeInput(editor) == null ? pending.get(editor) : null;
+  prepared.activeInput(editor) == null ? pending.get(editor)?.task : null;
 dispatchEditorInput.isApplyingTextInput = isApplyingTextInput;
 dispatchEditorInput.capturePublication = (editor) => {
   const input = textInputs.get(editor);

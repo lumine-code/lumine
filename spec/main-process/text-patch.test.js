@@ -205,3 +205,52 @@ test("text-bearing patch snapshots keep their own lazy text caches", () => {
     assert.equal(Object.isFrozen(second), true);
   }
 });
+
+test("grouped typing coalesces same-row replacements and backspaces without changing input patches", () => {
+  const edit = (column, oldText, newText) =>
+    Patch.fromIndependentChanges(
+      Array.from({ length: 1400 }, (_, row) => ({
+        oldStart: { row, column },
+        oldEnd: { row, column: column + oldText.length },
+        newStart: { row, column },
+        newEnd: { row, column: column + newText.length },
+        oldText,
+        newText,
+      })),
+    );
+  const first = edit(2, "", "x");
+  const typed = Patch.compose([first, edit(3, "", "y")]);
+  assert.deepEqual(typed.serialize(), edit(2, "", "xy").serialize());
+  assert.deepEqual(first.serialize(), edit(2, "", "x").serialize());
+  const replaced = Patch.compose([typed, edit(1, "axyb", "zz")]);
+  assert.deepEqual(replaced.serialize(), edit(1, "ab", "zz").serialize());
+  assert.equal(Patch.compose([typed, edit(2, "xy", "")]).getChangeCount(), 0);
+});
+
+test("packed soft wraps preserve prefix, suffix and independent copies through later splices", () => {
+  for (const folds of [true, false]) {
+    const batch = new Patch({ mergeAdjacentChanges: false });
+    const scalar = new Patch({ mergeAdjacentChanges: false });
+    const p = (row, column = 0) => ({ row, column });
+    for (const patch of [batch, scalar]) {
+      patch.splice(p(1, 2), p(1, 5), p(0, 1));
+      patch.splice(p(190, 2), p(3, 5), p(0, 1));
+    }
+    const packed = [];
+    for (let i = 0; i < 100; i++) {
+      const deletion = folds && i === 60 ? 1 : 0;
+      packed.push(5 + i * 2, 9, deletion, 0, 1, i % 4);
+      scalar.splice(p(5 + i * 2, 9), p(deletion), p(1, i % 4));
+    }
+    batch.spliceMany(Uint32Array.from(packed));
+    assert.deepEqual(batch.getChanges(), scalar.getChanges());
+    const copy = batch.copy();
+    const original = scalar.getChanges();
+    for (const patch of [batch, scalar]) {
+      patch.spliceOld(p(4), p(38), p(50));
+      patch.splice(p(100, 5), p(3), p(1, 2));
+    }
+    assert.deepEqual(batch.getChanges(), scalar.getChanges());
+    assert.deepEqual(copy.getChanges(), original);
+  }
+});

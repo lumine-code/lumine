@@ -134,6 +134,97 @@ class Patch {
     return patch;
   }
 
+  // A repeated multicursor keystroke often extends one existing patch per
+  // row. Draft deltas arrive in reverse order. If even one fails to touch
+  // its corresponding hunk, fall back to ordinary patch composition.
+  composeRowEdits(deltas) {
+    if (!this.#merge || this.coordinateMap || deltas.length !== this.#changes.length) return null;
+    return this.#composeRowEdits((index) => {
+      const { oldRange, newRange, removed, inserted } = deltas[deltas.length - 1 - index];
+      return {
+        oldStart: oldRange.start,
+        oldEnd: oldRange.end,
+        newStart: newRange.start,
+        newEnd: newRange.end,
+        oldSource: removed,
+        newSource: inserted,
+      };
+    });
+  }
+
+  #composeRowEdits(changeAt) {
+    const records = [];
+    let index = 0;
+    let previousRow = -1;
+    let prior;
+    for (const h of this.#changes) {
+      const {
+        oldStart: start,
+        oldEnd: end,
+        newStart,
+        newEnd,
+        oldSource: removed,
+        newSource: inserted,
+      } = changeAt(index++);
+      if (
+        !h.oldSource ||
+        !h.newSource ||
+        !removed ||
+        !inserted ||
+        start.row <= previousRow ||
+        start.row !== end.row ||
+        start.row !== newEnd.row ||
+        compare(start, newStart) !== 0 ||
+        h.oldStart.column !== h.newStart.column ||
+        start.row !== h.newStart.row ||
+        start.row !== h.newEnd.row ||
+        start.row !== h.oldStart.row ||
+        start.row !== h.oldEnd.row ||
+        start.column > h.newEnd.column ||
+        end.column < h.newStart.column
+      )
+        return null;
+      previousRow = start.row;
+      const left = Math.max(0, h.newStart.column - start.column);
+      const right = Math.max(0, end.column - h.newEnd.column);
+      let oldSource = h.oldSource;
+      if (left) oldSource = append(removed.subtext(0, left), oldSource);
+      if (right) oldSource = append(oldSource, removed.subtext(removed.length - right));
+      // Equal repeated inserts share immutable sources both in the original
+      // batch and after grouping. They need only one concatenation.
+      const from = Math.max(0, start.column - h.newStart.column);
+      const to = Math.min(h.newSource.length, end.column - h.newStart.column);
+      if (
+        prior?.source !== h.newSource ||
+        prior.from !== from ||
+        prior.to !== to ||
+        prior.inserted !== inserted
+      ) {
+        prior = {
+          source: h.newSource,
+          from,
+          to,
+          inserted,
+          result: h.newSource.replace(from, to, inserted),
+        };
+      }
+      const newSource = prior.result;
+      if (oldSource.equals(newSource)) continue;
+      const column = h.newStart.column - left;
+      records.push({
+        oldStart: { row: start.row, column: h.oldStart.column - left },
+        oldEnd: { row: start.row, column: h.oldEnd.column + right },
+        newStart: { row: start.row, column },
+        newEnd: { row: start.row, column: column + newSource.length },
+        oldSource,
+        newSource,
+      });
+    }
+    const patch = new Patch({ discardIdentityChanges: this.#discardIdentities });
+    patch.#changes = new ChangeTree(records);
+    return patch;
+  }
+
   #project(position, axis, end = false) {
     const from = axis === "new" ? "new" : "old";
     const to = from === "new" ? "old" : "new";
@@ -321,9 +412,40 @@ class Patch {
     this.#changes.splice(first, 0, records);
   }
 
+  // A reflow often replaces a whole block of soft wraps. These are
+  // insertions in screen order. Project them back through the preceding
+  // edge, shifting any retained suffix just once. Overlaps, folds and
+  // coincident boundaries keep the general splice semantics.
+  #insertWraps(values) {
+    const start = { row: values[0], column: values[1] };
+    const first = this.#changes.lowerBound((h) => compare(h.newStart, start) >= 0);
+    let prior = first ? this.#changes.at(first - 1) : null;
+    const suffix = this.#changes.at(first);
+    const records = [];
+    for (let i = 0; i < values.length; i += 6) {
+      if (values[i + 2] || values[i + 3] || values[i + 4] !== 1 || values[i] === 0xffffffff)
+        return false;
+      const newStart = { row: values[i], column: values[i + 1] };
+      if (prior && compare(newStart, prior.newEnd) <= 0) return false;
+      const oldStart = prior ? shift(newStart, prior.newEnd, prior.oldEnd) : point(newStart);
+      if (suffix && compare(oldStart, suffix.oldStart) >= 0) return false;
+      const newEnd = { row: newStart.row + 1, column: values[i + 5] };
+      prior = { oldStart, oldEnd: oldStart, newStart, newEnd, oldSource: null, newSource: null };
+      records.push(prior);
+    }
+    if (suffix) {
+      const shifted = shift(suffix.oldStart, prior.oldEnd, prior.newEnd);
+      this.#changes.shiftSuffix(first, null, null, suffix.newStart, shifted);
+    }
+    this.#changes.splice(first, 0, records);
+    return true;
+  }
+
   spliceMany(values) {
     if (!(values instanceof Uint32Array) || values.length % 6)
       throw new TypeError("Invalid packed splices");
+    if (values.length >= 64 * 6 && !this.#merge && !this.coordinateMap && this.#insertWraps(values))
+      return;
     for (let i = 0; i < values.length; i += 6)
       this.splice(
         { row: values[i], column: values[i + 1] },
@@ -364,7 +486,12 @@ class Patch {
     return this.#inRange(start, end, "new");
   }
   #before(position, axis) {
-    const index = lowerBound(this.#changes, (h) => compare(h[`${axis}Start`], position) > 0) - 1;
+    const index =
+      this.#changes.lowerBound(
+        axis === "old"
+          ? (h) => compare(h.oldStart, position) > 0
+          : (h) => compare(h.newStart, position) > 0,
+      ) - 1;
     return index < 0 ? undefined : snapshot(this.#changes.at(index));
   }
   changeForOldPosition(position) {
@@ -496,6 +623,22 @@ class Patch {
           ),
         )
       : undefined;
+    if (!coordinateMap && patches.length === 2) {
+      const [before, after] = patches;
+      if (
+        before.#merge &&
+        after.#merge &&
+        before.#changes.length >= 64 &&
+        before.#changes.length === after.#changes.length
+      ) {
+        const changes = after.#changes[Symbol.iterator]();
+        const combined = before.#composeRowEdits(() => changes.next().value);
+        if (combined) {
+          combined.#discardIdentities = false;
+          return combined;
+        }
+      }
+    }
     // Multicursor transactions produce one patch per selection. When those
     // splices are ordered and disjoint, recover original coordinates once
     // instead of repeatedly inserting them into the growing history tree.

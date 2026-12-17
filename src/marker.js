@@ -335,11 +335,15 @@ class Marker {
    * @returns {Boolean|undefined} Whether the marker changed, or `undefined` when no update is attempted.
    */
   clearTail() {
-    const headPosition = this.getHeadPosition();
+    if (!this.tailed && !this.reversed) return false;
+    return this.collapseToPoint(this.getHeadPosition());
+  }
+
+  collapseToPoint(position) {
     return this.update(this.getRange(), {
       tailed: false,
       reversed: false,
-      range: Range(headPosition, headPosition),
+      range: Range(position, position),
     });
   }
 
@@ -782,6 +786,20 @@ class Marker {
     return this.toString();
   }
 
+  matchesEventState(sr, sc, er, ec) {
+    const state = this.previousEventState;
+    return (
+      state &&
+      state.valid === this.valid &&
+      state.tailed === this.tailed &&
+      state.reversed === this.reversed &&
+      sr === state.range.start.row &&
+      sc === state.range.start.column &&
+      er === state.range.end.row &&
+      ec === state.range.end.column
+    );
+  }
+
   emitChangeEvent(currentRange, textChanged, propertiesChanged, origin = "edit") {
     if (!this.hasChangeObservers) return;
     if (
@@ -810,10 +828,12 @@ class Marker {
 
     if (
       !propertiesChanged &&
-      oldState.valid === this.valid &&
-      oldState.tailed === this.tailed &&
-      oldState.reversed === this.reversed &&
-      oldState.range.compare(currentRange) === 0
+      this.matchesEventState(
+        currentRange.start.row,
+        currentRange.start.column,
+        currentRange.end.row,
+        currentRange.end.column,
+      )
     ) {
       return false;
     }

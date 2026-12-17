@@ -317,15 +317,20 @@ module.exports = class Selection {
    * @public
    * @status public
    *
-   * Clears the selection, moving the marker to the head.
+   * Clears the selection, moving the marker to the head by default.
    *
-   * @param {Object} [options] - with the following keys:
+   * @param {Object} [options] - Selection options.
+   * @param {Boolean} [options.toEnd=false] - Collapse at the end even for a reversed range.
    * @param {Boolean} [options.autoscroll] - indicating whether to autoscroll to the new range. Defaults to `true` if this is the most recently added selection, `false` otherwise.
    * @param {String|Number|Array<Number>} [options.mode] - Scroll mode; see {@link TextEditor#scrollToScreenRange}.
    */
   clear(options) {
     this.goalScreenRange = null;
-    if (!this.retainSelection) this.marker.clearTail();
+    if (!this.retainSelection) {
+      if (options?.toEnd && this.marker.hasTail()) {
+        this.marker.bufferMarker.collapseToPoint(this.marker.getEndBufferPosition());
+      } else this.marker.clearTail();
+    }
     const autoscroll =
       options && options.autoscroll != null ? options.autoscroll : this.isLastSelection();
     if (autoscroll) this.autoscroll({ mode: options?.mode });
@@ -1705,7 +1710,14 @@ module.exports = class Selection {
       this.editor.selectionBufferRangeChanged(event);
     }
 
-    if (!hasScreenPositions) return;
+    // Cursor listeners can require screen points without anyone consuming
+    // selection ranges. Avoid projecting both endpoints again in that case.
+    if (
+      !hasScreenPositions ||
+      (!this.emitter.listenerCountForEventName("did-change-range") &&
+        !this.editor.emitter.listenerCountForEventName("did-change-selection-range"))
+    )
+      return;
 
     const rangeChangedEvent = {
       oldBufferRange: new Range(oldHeadBufferPosition, oldTailBufferPosition),

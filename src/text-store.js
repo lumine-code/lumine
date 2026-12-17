@@ -371,7 +371,7 @@ class TextStore {
   #saveSequence = 0;
   #lastSaved = 0;
   #resetGeneration = 0;
-  #lines = new Map();
+  #lines = [];
   #lastLine = null;
   #wordIndex;
 
@@ -404,20 +404,22 @@ class TextStore {
 
   #line(row) {
     if (!Number.isInteger(row) || row < 0 || row >= this.getLineCount()) return undefined;
-    let line = this.#lines.get(row);
-    if (line) return line;
+    // A dense edit streams through many more rows than the cache holds.
+    // Replace the collided slot directly, keeping the same 256-row bound.
+    const slot = row % 256;
+    let line = this.#lines[slot];
+    if (line?.row === row) return line;
     const text = this.#text;
     const start = text.lineStart(row);
     const last = row === text.lineCount - 1;
     const end = last ? text.length : text.lineStart(row + 1);
     const ending = last ? "" : text.charCodeAt(end - 2) === 13 ? "\r\n" : "\n";
-    line = { start, length: end - start - ending.length, ending };
-    if (this.#lines.size === 256) this.#lines.delete(this.#lines.keys().next().value);
-    this.#lines.set(row, line);
+    line = { row, start, length: end - start - ending.length, ending };
+    this.#lines[slot] = line;
     return line;
   }
   #invalidateLines() {
-    this.#lines.clear();
+    this.#lines.length = 0;
     this.#lastLine = null;
   }
   lineEndingForRow(row) {
@@ -601,17 +603,40 @@ class TextStore {
 
   // Offsets address one source snapshot. The facade validates the independent-edit
   // contract; storage shares untouched pieces and publishes only one root.
-  prepareEdits(edits) {
+  prepareEdits(edits, column = null) {
     const revision = this.#revision;
-    const draft = this.#document.begin();
-    try {
-      draft.replaceAll(edits);
-    } catch (error) {
-      draft.abort();
-      throw error;
+    let snapshot, deltas, draft;
+    if (column) {
+      // Offsets and row coordinates have already been paired by TextBuffer.
+      // Keep just the reverse journal needed for dirty tracking and the word
+      // index. Like preparePublication, install the completed root at commit.
+      const inserted = asText(column[0].newText);
+      const removed = asText("");
+      const replacements = [];
+      deltas = new Array(edits.length);
+      for (let i = 0; i < edits.length; i++) {
+        const { start, end } = edits[i];
+        const { newStart, newEnd } = column[i];
+        replacements.push({ start, end, text: inserted });
+        deltas[edits.length - 1 - i] = {
+          oldRange: { start: newStart, end: newStart },
+          newRange: { start: newStart, end: newEnd },
+          removed,
+          inserted,
+        };
+      }
+      snapshot = this.#text.replaceAll(replacements);
+    } else {
+      draft = this.#document.begin();
+      try {
+        draft.replaceAll(edits);
+      } catch (error) {
+        draft.abort();
+        throw error;
+      }
+      snapshot = draft.text;
+      deltas = draft.changeSet.changes;
     }
-    const snapshot = draft.text;
-    const deltas = draft.changeSet.changes;
     let active = true;
     return {
       snapshot,
@@ -627,25 +652,34 @@ class TextStore {
         let changes =
           this.#changes.getChangeCount() === 0
             ? Patch.fromIndependentChanges(
-                deltas
-                  .slice()
-                  .reverse()
-                  .map((delta) => {
-                    const newStart = traverse(newEnd, distance(delta.oldRange.start, oldEnd));
-                    oldEnd = delta.oldRange.end;
-                    newEnd = traverse(newStart, extent(delta.inserted));
-                    return {
-                      oldStart: delta.oldRange.start,
-                      oldEnd: delta.oldRange.end,
-                      newStart,
-                      newEnd,
-                      oldTextSource: delta.removed,
-                      newTextSource: delta.inserted,
-                    };
-                  }),
+                column ??
+                  deltas
+                    .slice()
+                    .reverse()
+                    .map((delta) => {
+                      const newStart = traverse(newEnd, distance(delta.oldRange.start, oldEnd));
+                      oldEnd = delta.oldRange.end;
+                      newEnd = traverse(newStart, extent(delta.inserted));
+                      return {
+                        oldStart: delta.oldRange.start,
+                        oldEnd: delta.oldRange.end,
+                        newStart,
+                        newEnd,
+                        oldTextSource: delta.removed,
+                        newTextSource: delta.inserted,
+                      };
+                    }),
                 { discardIdentityChanges: true },
               )
             : null;
+        // With an empty saved revision all changes are a single insertion.
+        // Reuse the published root rather than splicing that insertion once
+        // per cursor to reconstruct the exact same text.
+        if (!changes && this.#base.length === 0) {
+          changes = livePatch();
+          changes.splice(zero, zero, extent(snapshot), this.#base, snapshot);
+        }
+        if (!changes && deltas.length >= 64) changes = this.#changes.composeRowEdits(deltas);
         if (!changes) {
           changes = this.#changes.copy();
           for (const delta of deltas) {
@@ -658,7 +692,8 @@ class TextStore {
             );
           }
         }
-        draft.commit();
+        if (draft) draft.commit();
+        else this.#document = new DocumentCore(snapshot, { historyLimit: 0 });
         this.#wordIndex?.invalidateBatch(deltas);
         this.#changes = changes;
         this.#invalidateLines();
@@ -666,7 +701,7 @@ class TextStore {
       },
       dispose: () => {
         active = false;
-        draft.abort();
+        draft?.abort();
       },
     };
   }

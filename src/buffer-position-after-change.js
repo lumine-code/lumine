@@ -1,19 +1,25 @@
 const { compare, traverse, traversal } = require("./point-helpers");
 
-module.exports = function bufferPositionAfterChange(position, change, projectionEdits) {
+module.exports = function bufferPositionAfterChange(
+  position,
+  change,
+  projectionEdits,
+  right = true,
+) {
   if (Array.isArray(projectionEdits)) {
     for (const { oldStart, oldEnd, newEnd } of projectionEdits) {
       if (compare(position, oldStart) < 0) break;
-      position = positionThroughEdit(position, oldStart, oldEnd, newEnd);
+      position = positionThroughEdit(position, oldStart, oldEnd, newEnd, right);
     }
     return position;
   }
-  if (projectionEdits) return projectionEdits.mapPoint(position, true);
+  if (projectionEdits) return projectionEdits.mapPoint(position, right);
   return positionThroughEdit(
     position,
     change.oldRange.start,
     change.oldRange.end,
     change.newRange.end,
+    right,
   );
 };
 
@@ -23,19 +29,24 @@ module.exports = function bufferPositionAfterChange(position, change, projection
 module.exports.indexIndependentEdits = function indexIndependentEdits(changes) {
   let touchingEnds;
   return {
-    mapPoint(position) {
-      if (compare(position, changes[0].oldStart) < 0) return position;
+    mapPoint(position, right = true) {
+      const afterStart = (change) => {
+        const order = compare(position, change.oldStart);
+        return order > 0 || (right && order === 0);
+      };
+      if (!afterStart(changes[0])) return position;
       let low = 1;
       let high = changes.length;
       while (low < high) {
         const middle = (low + high) >>> 1;
-        if (compare(changes[middle].oldStart, position) <= 0) low = middle + 1;
+        if (afterStart(changes[middle])) low = middle + 1;
         else high = middle;
       }
 
       const index = low - 1;
       const { oldEnd, newEnd } = changes[index];
       if (compare(position, oldEnd) >= 0) return traverse(newEnd, traversal(position, oldEnd));
+      if (!right) return changes[index].newStart;
       const cachedEnd = touchingEnds?.get(index);
       if (cachedEnd) return cachedEnd;
       const next = changes[index + 1];
@@ -62,8 +73,9 @@ function cacheRightEndOfTouchingEdits(changes, first, ends) {
   return end;
 }
 
-function positionThroughEdit(position, start, oldEnd, newEnd) {
-  if (compare(position, start) < 0) return position;
-  if (compare(position, oldEnd) < 0) return newEnd;
+function positionThroughEdit(position, start, oldEnd, newEnd, right) {
+  const order = compare(position, start);
+  if (order < 0 || (!right && order === 0)) return position;
+  if (compare(position, oldEnd) < 0) return right ? newEnd : start;
   return traverse(newEnd, traversal(position, oldEnd));
 }

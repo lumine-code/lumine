@@ -191,3 +191,70 @@ test("affinity changes and cached or unresolved removals preserve lazy coordinat
     Array.from({ length: 64 }, (_, i) => i + 1).filter((id) => id !== 31 && id !== 40),
   );
 });
+
+test("isolated row moves retain endpoint affinity, lazy shifts and interval bounds", () => {
+  const index = new MarkerIndex();
+  for (let id = 1; id <= 128; id++) {
+    index.insert(id, point(id, 2), point(id, 2));
+    index.setExclusive(id, true);
+  }
+  index.splice(point(0), point(0), point(4));
+  const order = index.snapshotUniqueStartOrder();
+  for (let id = 128; id >= 1; id--) {
+    const row = id + 4;
+    assert.equal(index.moveWithinIsolatedRow(id, point(row, 6), point(row, 6)), true);
+    assert.deepEqual([...index.findIntersecting(point(row, 6), point(row, 6))], [id]);
+    assert.deepEqual([...index.findIntersecting(point(row, 2), point(row, 2))], []);
+    index.splice(point(row, 6), point(0), point(0, 3));
+    assert.deepEqual(index.getStart(id), point(row, 9));
+  }
+  assert.equal(order.isCurrent(), false);
+  index.insert(201, point(10, 1), point(12, 2));
+  assert.equal(index.moveWithinIsolatedRow(7, point(11), point(11)), false);
+  assert.equal(index.moveWithinIsolatedRow(6, point(10), point(10)), false);
+  assert.equal(index.moveWithinIsolatedRow(8, point(12), point(12)), false);
+  assert.equal(index.moveWithinIsolatedRow(9, point(13), point(14)), false);
+  assert.deepEqual(index.getEnd(7), point(11, 9));
+});
+
+test("batch point splices match independent edits after lazy shifts and reject partial matches", () => {
+  const build = () => {
+    const index = new MarkerIndex();
+    for (let id = 199; id >= 0; id--) {
+      index.insert(id, point(id + 1, 4), point(id + 1, 4));
+      index.setExclusive(id, true);
+    }
+    index.splice(point(0), point(0), point(3));
+    return index;
+  };
+  const actual = build(),
+    scalar = build();
+  const changes = Array.from({ length: 200 }, (_, i) => ({
+    oldStart: point(i + 4, i % 2 ? 4 : 2),
+    oldEnd: point(i + 4, 4),
+    newEnd: point(i + 4, 5 + (i % 4)),
+  }));
+  const before = actual.snapshotUniqueStartOrder();
+  const invalid = changes.with(-1, { ...changes.at(-1), oldEnd: point(203, 9) });
+  assert.equal(actual.splicePointRows(invalid), null);
+  assert.deepEqual(actual.dump(), scalar.dump());
+  assert.equal(before.isCurrent(), true);
+  assert.deepEqual(actual.splicePointRows(changes), before.ids);
+  assert.equal(before.isCurrent(), false);
+  for (const { oldStart, oldEnd, newEnd } of changes)
+    scalar.splice(
+      oldStart,
+      point(0, oldEnd.column - oldStart.column),
+      point(0, newEnd.column - oldStart.column),
+    );
+  assert.deepEqual(actual.dump(), scalar.dump());
+  assert.equal(actual.hasDistinctPointRows, true);
+  for (let i = 4; i < 204; i += 3) {
+    assert.deepEqual(
+      actual.findIntersecting(point(i, 6), point(i + 1, 6)),
+      scalar.findIntersecting(point(i, 6), point(i + 1, 6)),
+    );
+  }
+  actual.insert(300, point(4, 4), point(4, 4));
+  assert.equal(actual.hasDistinctPointRows, false);
+});

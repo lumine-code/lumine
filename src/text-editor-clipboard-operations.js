@@ -13,6 +13,7 @@ function copySelections(
     bypassReadOnly = false,
   } = {},
 ) {
+  editor.commitSelectionPreview();
   const buffer = editor.getBuffer();
   const isCurrent = editor.captureTextMutationGuard({ bypassReadOnly: !cut || bypassReadOnly });
   const revision = buffer.getTextRevision();

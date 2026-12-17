@@ -38,6 +38,7 @@ const { confirmSave, sameSavePath } = require("./save-confirmation");
 const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
 const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
 const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
+const validatedRanges = Symbol("validated independent ranges");
 const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
 const BLANK_ROW_READ_UNITS = 4096;
 
@@ -1768,11 +1769,7 @@ class TextBuffer {
     edits,
     { expectedRevision = this.getTextRevision(), normalizeLineEndings = false } = {},
   ) {
-    this.assertCanEdit();
-    if (expectedRevision !== this.getTextRevision())
-      throw Object.assign(new Error("Edit plan no longer matches the buffer revision"), {
-        code: "ERR_STALE_EDIT",
-      });
+    this.#assertEditRevision(expectedRevision);
     const planned = edits
       .map(({ range, text }) => {
         range = this.clipRange(range);
@@ -1801,8 +1798,34 @@ class TextBuffer {
       if (previous.end.compare(current.start) > 0 || previous.start.isEqual(current.start))
         throw new RangeError("Independent edit ranges overlap");
     }
+    return this.#applyPlannedEdits(planned);
+  }
+
+  #assertEditRevision(expectedRevision) {
+    this.assertCanEdit();
+    if (expectedRevision !== this.getTextRevision())
+      throw Object.assign(new Error("Edit plan no longer matches the buffer revision"), {
+        code: "ERR_STALE_EDIT",
+      });
+  }
+
+  // The editor already owns a transaction and has matched each range to a
+  // distinct live row. A nested checkpoint would publish marker callbacks
+  // before the editor can collapse tails and track its insertion events.
+  applySelectionEdits(edits, expectedRevision) {
+    this.#assertEditRevision(expectedRevision);
+    if (this.transactCallDepth === 0) throw new Error("Selection edits require a transaction");
+    return this.#applyPlannedEdits(edits, true);
+  }
+
+  #applyPlannedEdits(planned, inTransaction = false) {
     const source = this.getTextSnapshot();
     const changes = planned.filter(({ range, text }) => {
+      if (
+        range.start.row === range.end.row &&
+        range.end.column - range.start.column !== text.length
+      )
+        return true;
       const start = source.offsetAt(range.start);
       const end = source.offsetAt(range.end);
       if (end - start !== text.length) return true;
@@ -1812,8 +1835,8 @@ class TextBuffer {
       return !previous.equals(text instanceof PieceTree ? text : new PieceTree(text));
     });
     if (!changes.length) return false;
-    return this.transact(() => {
-      if (!this.tryApplyIndependentEdits(changes, true)) {
+    const apply = () => {
+      if (!this.tryApplyIndependentEdits(changes, true, "edit", validatedRanges)) {
         let oldEnd = Point.ZERO,
           newEnd = Point.ZERO;
         for (const { range, text } of changes) {
@@ -1840,7 +1863,8 @@ class TextBuffer {
         }
       }
       return true;
-    });
+    };
+    return inTransaction ? apply() : this.transact(apply);
   }
 
   /**
@@ -2020,7 +2044,7 @@ class TextBuffer {
     return result.count;
   }
 
-  tryApplyIndependentEdits(edits, recordHistory, origin = "edit") {
+  tryApplyIndependentEdits(edits, recordHistory, origin = "edit", validation) {
     if (this.presentationTransfer) return false;
     const requiresIntermediateText = () =>
       Object.values(this.markerLayers).some(
@@ -2029,16 +2053,8 @@ class TextBuffer {
       );
     if (edits.length < 64 || requiresIntermediateText()) return false;
 
-    // The fast small-string batch can stay compact, but no participant may
-    // force a document-sized string just to discover it needs the scalar path.
-    if (
-      edits.some(
-        ({ range, text }) =>
-          typeof text !== "string" || this.getTextLengthInRange(range) > 1024 * 1024,
-      )
-    )
-      return false;
-
+    // Check the materialization budget below using the same physical
+    // offsets that the storage batch will consume.
     const source = this.getTextSnapshot();
     const changes = [];
     const canonicalChanges = [];
@@ -2052,7 +2068,7 @@ class TextBuffer {
     let affectedRows = 0;
     for (const planned of edits) {
       const { range, text } = planned;
-      const oldRange = this.clipRange(range);
+      const oldRange = validation === validatedRanges ? range : this.clipRange(range);
       if (
         typeof text !== "string" ||
         !Number.isInteger(oldRange.start.row) ||
@@ -2065,12 +2081,13 @@ class TextBuffer {
             previousRange.start.compare(oldRange.start) >= 0))
       )
         return false;
-      const index = this.characterIndexForPosition(oldRange.start);
+      const index = source.lineStart(oldRange.start.row) + oldRange.start.column;
       const oldEndIndex =
         oldRange.start.row === oldRange.end.row
           ? index + oldRange.end.column - oldRange.start.column
           : this.characterIndexForPosition(oldRange.end);
-      const oldText = source.slice(index, oldEndIndex);
+      if (oldEndIndex - index > 1024 * 1024) return false;
+      const oldText = oldEndIndex === index ? "" : source.slice(index, oldEndIndex);
       if (Object.hasOwn(planned, "oldText") && planned.oldText !== oldText) return false;
       const leftUnit =
         previousRange && index === endIndex ? previousOutputLastUnit : source.charCodeAt(index - 1);
@@ -2087,23 +2104,19 @@ class TextBuffer {
       if (changes.length === 0) firstIndex = endIndex = index;
       storageEdits.push({ start: index, end: oldEndIndex, text });
       endIndex = oldEndIndex;
-      const newStart = previousRange
-        ? previousNewEnd.traverse(oldRange.start.traversalFrom(previousRange.end))
-        : oldRange.start;
+      const sameRowCoordinates =
+        !previousRange ||
+        (previousRange.end.row === previousNewEnd.row &&
+          oldRange.start.row > previousRange.end.row);
+      const newStart = sameRowCoordinates
+        ? oldRange.start.copy()
+        : previousNewEnd.traverse(oldRange.start.traversalFrom(previousRange.end));
       const newExtent = textExtent(text);
       const newEnd = newStart.traverse(newExtent);
       affectedRows += Math.max(oldRange.end.row - oldRange.start.row, newExtent.row) + 1;
-      canonicalChanges.push({
-        oldStart: oldRange.start,
-        oldEnd: oldRange.end,
-        newStart,
-        newEnd,
-        oldText,
-        newText: text,
-      });
-      changes.push({
+      const change = {
         oldStart: newStart,
-        oldEnd: newStart.traverse(oldRange.getExtent()),
+        oldEnd: oldRange.isEmpty() ? newStart : newStart.traverse(oldRange.getExtent()),
         newStart,
         newEnd,
         oldText,
@@ -2111,7 +2124,20 @@ class TextBuffer {
         startIndex: index + offset,
         oldEndIndex: oldEndIndex + offset,
         newEndIndex: index + offset + text.length,
-      });
+      };
+      canonicalChanges.push(
+        sameRowCoordinates
+          ? change
+          : {
+              oldStart: oldRange.start,
+              oldEnd: oldRange.end,
+              newStart,
+              newEnd,
+              oldText,
+              newText: text,
+            },
+      );
+      changes.push(change);
       offset += text.length - oldText.length;
       previousRange = oldRange;
       previousNewEnd = newEnd;
@@ -2138,7 +2164,17 @@ class TextBuffer {
         ? this.languageMode
         : null;
     const range = new Range(canonicalChanges[0].oldStart, canonicalChanges.at(-1).oldEnd);
-    const edit = this.buffer.prepareEdits(storageEdits);
+    // A column of literal insertions has identical buffer and draft
+    // coordinates. Share its validated row plan with the text store.
+    const column = changes.every(
+      (change, i) =>
+        change.oldText === "" &&
+        change.newText.length > 0 &&
+        change.newText === changes[0].newText &&
+        change.oldStart.row === change.newEnd.row &&
+        (!i || changes[i - 1].oldStart.row < change.oldStart.row),
+    );
+    const edit = this.buffer.prepareEdits(storageEdits, column ? changes : null);
     const wasApplying = this.applyingEdit;
     try {
       this.applyingEdit = true;
@@ -2170,7 +2206,28 @@ class TextBuffer {
       if (recordHistory) this.historyProvider.pushPatch(patch);
       const updateErrors = [];
       const historyLayers = Object.values(this.markerLayers);
-      for (const layer of historyLayers) layer.beginHistoryBatch();
+      // One edit per row only moves local markers. Keep incremental history
+      // updates there, even when the text itself is applied in a single batch.
+      // Shared rows and line shifts can move the same marker many times.
+      const deferColumns = changes.some(
+        ({ oldStart, oldEnd, newEnd }, index) =>
+          oldStart.row !== oldEnd.row ||
+          oldStart.row !== newEnd.row ||
+          (index > 0 && oldStart.row === changes[index - 1].oldEnd.row),
+      );
+      // Only a batch-aware language mode can wait for all point updates.
+      // Other modes may inspect the intermediate markers on each splice.
+      let scalarLayers;
+      if (!deferColumns && batchLanguageMode) {
+        scalarLayers = [];
+        for (const layer of historyLayers) {
+          if (!layer.getMarkerCount() || layer.spliceSelectionRows(changes))
+            this.markerLayersWithPendingUpdateEvents.add(layer);
+          else scalarLayers.push(layer);
+        }
+      }
+      const syntaxEvents = batchLanguageMode ? [] : null;
+      for (const layer of historyLayers) layer.beginHistoryBatch(deferColumns);
       try {
         for (const change of changes) {
           this._textRevision++;
@@ -2190,9 +2247,11 @@ class TextBuffer {
           this.changesSinceLastStoppedChangingEvent.push(change);
           this.changeOriginsSinceLastDidChangeTextEvent.add(origin);
           this.recordAppliedChange(event);
+          syntaxEvents?.push(event);
+          if (scalarLayers?.length === 0) continue;
           const oldExtent = oldRange.getExtent();
           const newExtent = newRange.getExtent();
-          for (const layer of Object.values(this.markerLayers)) {
+          for (const layer of scalarLayers ?? Object.values(this.markerLayers)) {
             try {
               layer.splice(oldRange.start, oldExtent, newExtent, change.newText);
             } catch (error) {
@@ -2208,15 +2267,11 @@ class TextBuffer {
           }
         }
       } finally {
-        for (const layer of historyLayers) layer.endHistoryBatch();
+        for (const layer of historyLayers) layer.endHistoryBatch(deferColumns);
       }
       if (batchLanguageMode) {
         try {
-          batchLanguageMode.bufferDidChangeBatch(
-            displayChange,
-            changes.length,
-            changes.map((change) => this.changeEventForPreparedEdit(change, origin)),
-          );
+          batchLanguageMode.bufferDidChangeBatch(displayChange, changes.length, syntaxEvents);
         } catch (error) {
           updateErrors.push(error);
         }
@@ -2442,7 +2497,9 @@ class TextBuffer {
     if (this.emitter.listenerCountForEventName("did-apply-changes") > 0) {
       if (!this.appliedChanges?.length) this.appliedChangesBeforeRevision = this._textRevision - 1;
       (this.appliedChanges ||= []).push(
-        Object.freeze(Object.defineProperties({}, Object.getOwnPropertyDescriptors(change))),
+        Object.isFrozen(change)
+          ? change
+          : Object.freeze(Object.defineProperties({}, Object.getOwnPropertyDescriptors(change))),
       );
     }
   }
@@ -3024,8 +3081,8 @@ class TextBuffer {
 
   // Follow source edits without including a presentation position in marker
   // plans or undo state. Savepoints restore existing trackers on rollback.
-  trackTransactionPosition(position) {
-    const tracker = { position, dispose: () => this.transactionPositions.delete(tracker) };
+  trackTransactionPosition(position, project) {
+    const tracker = { position, project, dispose: () => this.transactionPositions.delete(tracker) };
     (this.transactionPositions ??= new Set()).add(tracker);
     return tracker;
   }
@@ -3034,7 +3091,11 @@ class TextBuffer {
     if (!this.transactionPositions?.size) return;
     const bufferPositionAfterChange = require("./buffer-position-after-change");
     for (const tracker of this.transactionPositions) {
-      tracker.position = bufferPositionAfterChange(tracker.position, change, projectionEdits);
+      tracker.position = (tracker.project ?? bufferPositionAfterChange)(
+        tracker.position,
+        change,
+        projectionEdits,
+      );
     }
   }
 
@@ -5731,15 +5792,14 @@ class ChangeEvent {
       changes.length === 1 && changes[0].oldTextSource && changes[0].newTextSource
         ? changes[0]
         : null;
+    const current = single ? null : buffer.getTextSnapshot();
     const newTextSource =
       single?.newTextSource ??
-      buffer
-        .getTextSnapshot()
-        .subtext(this.startIndex, indexForPatchPoint(buffer, this.newRange.end));
+      current.subtext(this.startIndex, indexForPatchPoint(buffer, this.newRange.end));
     const inverse = single
       ? null
       : changes.map((change) => {
-          const start = indexForPatchPoint(buffer, change.newStart) - this.startIndex;
+          const start = current.offsetAt(change.newStart) - this.startIndex;
           return {
             start,
             end: start + (change.newTextSource?.length ?? change.newText.length),

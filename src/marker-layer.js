@@ -498,6 +498,31 @@ class MarkerLayer {
   /**
    * @category Private TextBuffer Interface
    */
+  spliceSelectionRows(changes) {
+    if (
+      this.role !== "selections" ||
+      this.trackRanges ||
+      this.destroyInvalidatedMarkers ||
+      this.markersById.size !== changes.length ||
+      this.historyShadowDirty ||
+      this.historyColumnBatchDepth
+    )
+      return false;
+    for (const marker of this.markersById.values()) {
+      if (marker.hasTail() || marker.invalidate !== "never") return false;
+    }
+    const ids = this.index.splicePointRows(changes);
+    if (!ids) return false;
+    for (const layer of this.displayMarkerLayers) layer.bufferMarkerRangesDidChange();
+    if (this.historyShadow) {
+      for (let i = 0; i < ids.length; i++) {
+        const { row, column } = changes[i].newEnd;
+        this.historyShadow.set(ids[i], { sr: row, sc: column, er: row, ec: column });
+      }
+    }
+    return true;
+  }
+
   splice(start, oldExtent, newExtent, newText, options) {
     // Empty layers have no coordinates or invalidation state to update. The
     // buffer still schedules their transaction-level did-update notification.
@@ -862,22 +887,25 @@ class MarkerLayer {
   emitChangeEvents(snapshot, origin = "edit") {
     // Runs with the end-of-transaction snapshot on every transact, so a lazy
     // snapshot is read per listener id rather than materialized wholesale.
-    const rangeFor = (id) => {
-      if (snapshot == null) return undefined;
-      if (snapshot.__lazyMarkerSnapshot) {
-        const entry = snapshot.ranges.get(id);
-        return entry && Range(Point(entry.sr, entry.sc), Point(entry.er, entry.ec));
-      }
-      return snapshot[id]?.range;
-    };
+    const ranges = snapshot?.__lazyMarkerSnapshot ? snapshot.ranges : null;
     let completed = false;
     try {
-      this.markersWithChangeListeners.forEach(function (marker) {
-        if (!marker.isDestroyed()) {
-          // event handlers could destroy markers
-          return marker.emitChangeEvent(rangeFor(marker.id), true, false, origin);
-        }
-      });
+      for (const marker of this.markersWithChangeListeners) {
+        if (marker.isDestroyed()) continue;
+        const entry = ranges?.get(marker.id);
+        // The inner transaction may already have published this snapshot.
+        // Reuse the comparison without constructing the same point twice.
+        if (
+          entry &&
+          this.index.hasDistinctPointRows &&
+          marker.matchesEventState(entry.sr, entry.sc, entry.er, entry.ec)
+        )
+          continue;
+        const range = entry
+          ? Range(Point(entry.sr, entry.sc), Point(entry.er, entry.ec))
+          : snapshot?.[marker.id]?.range;
+        marker.emitChangeEvent(range, true, false, origin);
+      }
       completed = true;
     } finally {
       // A throwing listener aborts the iteration, leaving later DisplayMarker
@@ -987,16 +1015,17 @@ class MarkerLayer {
     let { start, end } = Range.fromObject(range);
     start = this.delegate.clipPosition(start);
     end = this.delegate.clipPosition(end);
-    this.index.remove(id);
-    const inserted = this.index.insert(id, start, end);
-    this.index.setExclusive(id, this.markersById.get(id)?.isExclusive() ?? false);
+    if (!this.index.moveWithinIsolatedRow(id, start, end)) {
+      this.index.remove(id);
+      this.index.insert(id, start, end);
+      this.index.setExclusive(id, this.markersById.get(id)?.isExclusive() ?? false);
+    }
     this.historyShadow?.set(id, {
       sr: start.row,
       sc: start.column,
       er: end.row,
       ec: end.column,
     });
-    return inserted;
   }
 
   setMarkerIsExclusive(id, exclusive) {

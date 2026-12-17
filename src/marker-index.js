@@ -192,6 +192,7 @@ class MarkerIndex {
   #nodes = new Map();
   #seed;
   #readGeneration = 0;
+  #distinctPointRows = false;
 
   constructor(seed = 1) {
     this.#seed = seed >>> 0 || 1;
@@ -204,6 +205,7 @@ class MarkerIndex {
 
   #node(id) {
     const node = this.#nodes.get(id);
+    if (node?.readGeneration === this.#readGeneration) return node;
     if (!node) throw new RangeError(`Unknown marker ${id}`);
     const ancestors = [];
     // A resolved ancestor has already passed every pending suffix shift to
@@ -223,12 +225,105 @@ class MarkerIndex {
   }
 
   #invalidateReadGeneration() {
+    this.#distinctPointRows = false;
     if (this.#readGeneration === Number.MAX_SAFE_INTEGER) {
       for (const node of this.#nodes.values()) node.readGeneration = -1;
       this.#readGeneration = 0;
     } else {
       this.#readGeneration++;
     }
+  }
+
+  // Column edits keep the tree order when exactly one marker touches
+  // the row. Check crossing intervals as well as neighboring starts, and
+  // push lazy suffix shifts before inspecting children.
+  #isolatedRow(row) {
+    let node = this.#root;
+    while (node) {
+      push(node);
+      if (node.start.row > row) node = node.left;
+      else if (node.start.row < row) {
+        if (node.end.row >= row || node.left?.maxEnd.row >= row) return null;
+        node = node.right;
+      } else {
+        if (
+          node.end.row !== row ||
+          node.left?.maxEnd.row >= row ||
+          node.right?.minStart.row === row
+        )
+          return null;
+        return node;
+      }
+    }
+    return null;
+  }
+
+  #refreshPath(node) {
+    while (node) {
+      update(node);
+      node.readGeneration = this.#readGeneration;
+      node = node.parent;
+    }
+  }
+
+  get hasDistinctPointRows() {
+    return this.#distinctPointRows;
+  }
+
+  // A column of exclusive points at the ends of independent edits moves
+  // to their new ends without changing tree order. Validate the entire
+  // correspondence before writing. No partial fast path on a mismatch.
+  splicePointRows(changes) {
+    if (!changes.length || this.#nodes.size !== changes.length) return null;
+    const ids = [];
+    let previous = -1,
+      matched = true;
+    visit(this.#root, (node) => {
+      if (!matched) return;
+      const { oldStart, oldEnd, newEnd } = changes[ids.length];
+      if (
+        !node.exclusive ||
+        node.start.row <= previous ||
+        oldStart.row !== oldEnd.row ||
+        oldEnd.row !== newEnd.row ||
+        compare(node.start, oldEnd) !== 0 ||
+        compare(node.end, oldEnd) !== 0
+      ) {
+        matched = false;
+        return;
+      }
+      ids.push(node.id);
+      previous = node.start.row;
+    });
+    if (!matched) return null;
+    this.#invalidateReadGeneration();
+    const generation = this.#readGeneration;
+    let i = 0;
+    function move(node) {
+      if (!node) return;
+      move(node.left);
+      node.start = node.end = copy(changes[i++].newEnd);
+      node.readGeneration = generation;
+      move(node.right);
+      update(node);
+    }
+    move(this.#root);
+    this.#distinctPointRows = true;
+    return ids;
+  }
+
+  moveWithinIsolatedRow(id, start, end) {
+    if (start.row !== end.row) return false;
+    const node = this.#isolatedRow(start.row);
+    if (!node || node.id !== id) return false;
+    validate(start);
+    validate(end);
+    if (compare(start, end) > 0) throw new RangeError("Marker end precedes start");
+    this.#invalidateReadGeneration();
+    node.start = copy(start);
+    node.end = copy(end);
+    this.#refreshPath(node);
+    return true;
   }
 
   insert(id, start, end) {
@@ -450,6 +545,14 @@ class MarkerIndex {
     this.#invalidateReadGeneration();
     const oldEnd = traverse(start, oldExtent),
       newEnd = traverse(start, newExtent);
+    if (!oldExtent.row && !newExtent.row) {
+      const node = this.#isolatedRow(start.row);
+      if (node && compare(node.end, start) >= 0 && compare(node.start, oldEnd) <= 0) {
+        const flags = spliceMarker(node, start, oldEnd, newEnd, zero(oldExtent));
+        this.#refreshPath(node);
+        return new Uint32Array([node.id, flags]);
+      }
+    }
     const [before, after] = split(this.#root, (node) => compare(node.start, oldEnd) <= 0);
     const touched = intersections(before, start, oldEnd);
     let updated = before;

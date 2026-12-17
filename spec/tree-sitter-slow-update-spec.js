@@ -49,6 +49,48 @@ describe("Large-buffer syntax update policy", () => {
     }
   });
 
+  it("coalesces independent row batches and lets explicit syntax demand wake the latest revision", async () => {
+    jasmine.useRealClock();
+    await lumine.packages.activatePackage("language-javascript");
+    const editor = await lumine.workspace.open();
+    try {
+      const buffer = editor.getBuffer();
+      editor.setText("const value=0;\n".repeat(256));
+      editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
+      await editor.whenGrammarSettled();
+      const mode = buffer.getLanguageMode();
+      const original = mode.shouldParseSynchronously();
+      const apply = (text) =>
+        buffer.setTextInIndependentRanges(
+          Array.from({ length: 256 }, (_, row) => ({
+            range: [
+              [row, 6],
+              [row, 6],
+            ],
+            text,
+          })),
+        );
+      apply("x");
+      const pending = mode.pendingRootUpdatePromise;
+      expect(pending).toBeTruthy();
+      apply("a");
+      expect(mode.pendingRootUpdatePromise).toBe(pending);
+      expect(mode.shouldParseSynchronously()).toBeFalse();
+      const release = mode.acquireInputParsePriority(0);
+      try {
+        expect(mode.pendingRootUpdatePromise).toBeNull();
+        await editor.whenGrammarSettled();
+      } finally {
+        release();
+      }
+      expect(mode.rootLanguageLayer.tree.revision).toBe(buffer.getTextRevision());
+      expect(mode.tree.input).toBe("const axvalue=0;\n".repeat(256));
+      expect(mode.shouldParseSynchronously()).toBe(original);
+    } finally {
+      editor.destroy();
+    }
+  }, 30000);
+
   it("cancels queued root work when the editor closes", async () => {
     jasmine.useRealClock();
     await lumine.packages.activatePackage("language-javascript");

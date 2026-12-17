@@ -706,7 +706,12 @@ class TreeSitterLanguageMode {
       change = Object.create(change, { skipPresentation: { value: true } });
     }
     this.bufferDidChange(change);
-    if (this.rootLanguageLayer) this.transactionChangeCount += count - 1;
+    if (this.rootLanguageLayer) {
+      this.transactionChangeCount += count - 1;
+      // These batches already require a fresh parse. Let rapid edits share
+      // the same quiet window as large documents, even in a short file.
+      if (count >= TreeSitterParser.bulkEditLimit) this.lastBulkEditAt = performance.now();
+    }
   }
 
   bufferDidChange(change) {
@@ -920,14 +925,21 @@ class TreeSitterLanguageMode {
   }
 
   waitForRootUpdate() {
-    if (
-      this.useAsyncParsing &&
+    if (!this.useAsyncParsing) return null;
+    const coalesceLarge =
       this.deferLargeBufferUpdates &&
       this.coalesceLargeBufferEdits &&
-      this.buffer.getLength() >= LARGE_BUFFER_ASYNC_THRESHOLD &&
+      this.buffer.getLength() >= LARGE_BUFFER_ASYNC_THRESHOLD;
+    const coalesceBulk = this.lastBulkEditAt != null;
+    if (
+      (coalesceLarge || coalesceBulk) &&
       this.inputParsePriority(this.inputParseDemand?.revision) == null
     ) {
-      const deadline = this.lastLargeBufferEditAt + SLOW_PARSE_COALESCE_MS;
+      const deadline =
+        Math.max(
+          coalesceLarge ? this.lastLargeBufferEditAt : 0,
+          coalesceBulk ? this.lastBulkEditAt : 0,
+        ) + SLOW_PARSE_COALESCE_MS;
       const remaining = deadline - performance.now();
       if (remaining > 0) {
         // Keep the owning layer transaction alive, but create no new parse
@@ -1043,6 +1055,7 @@ class TreeSitterLanguageMode {
       if (revision !== this.buffer.getTextRevision()) return;
       this.resolveNextTransactionPromise();
       this.transactionChangeCount = 0;
+      this.lastBulkEditAt = null;
       this.autoIndentRequests = 0;
     };
     const presentation = !error && this.presentation.flush();
@@ -2819,6 +2832,7 @@ class TreeSitterLanguageMode {
     return (
       !this.useAsyncParsing ||
       (this.synchronousUpdates &&
+        this.lastBulkEditAt == null &&
         !(this.deferLargeBufferUpdates && this.buffer.getLength() >= LARGE_BUFFER_ASYNC_THRESHOLD))
     );
   }

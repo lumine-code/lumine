@@ -2155,14 +2155,20 @@ module.exports = class TextEditorComponent {
     this.textDecorationState.boundaries.length = 0;
     this.textDecorationState.cursorAnchors.clear();
 
+    const { model } = this.props;
+    const session = model.columnSelection;
+    this.columnPreview = session?.end
+      ? session.screenEntries(this.getRenderedStartRow(), this.getRenderedEndRow() - 1)
+      : null;
     const decorationsByMarker =
-      this.props.model.decorationManager.decorationPropertiesByMarkerForScreenRowRange(
+      model.decorationManager.decorationPropertiesByMarkerForScreenRowRange(
         this.getRenderedStartRow(),
         this.getRenderedEndRow(),
       );
     const batch = this.getUnobservedDecorationScreenRanges(decorationsByMarker);
 
     decorationsByMarker.forEach((decorations, marker) => {
+      const selectionMarker = this.columnPreview && marker.layer === model.selectionsMarkerLayer;
       const entry = batch?.ranges.get(marker);
       const displayLayer = this.props.model.displayLayer;
       const canUseBatch =
@@ -2181,9 +2187,26 @@ module.exports = class TextEditorComponent {
       const reversed = marker.isReversed();
       for (let i = 0; i < decorations.length; i++) {
         const decoration = decorations[i];
+        if (selectionMarker) {
+          if (decoration.type === "line" && decoration.class === "cursor-line") continue;
+          if (
+            decoration.type === "cursor" ||
+            (decoration.type === "highlight" && decoration.class === "selection")
+          )
+            continue;
+        }
         this.addDecorationToRender(decoration.type, decoration, marker, screenRange, reversed);
       }
     });
+
+    if (this.columnPreview) {
+      let index = 0;
+      for (const { screenRange, reversed } of this.columnPreview) {
+        const key = "column-" + index++;
+        this.addHighlightDecorationToMeasure({ class: "selection" }, screenRange, key);
+        this.addCursorDecorationToMeasure({}, key, screenRange, reversed);
+      }
+    }
 
     for (const element of previouslyRenderedBlockDecorationElements) {
       if (!this.renderedBlockDecorationElements.has(element)) {
@@ -2219,7 +2242,8 @@ module.exports = class TextEditorComponent {
     let markers;
     let points;
     decorationsByMarker.forEach((_decorations, marker) => {
-      if (marker.hasChangeObservers || marker.isDestroyed()) return;
+      if (marker.hasChangeObservers || marker.isDestroyed() || marker.layer.projectionOptions)
+        return;
       // Cached-only decoration sets need neither iterator-result objects nor
       // empty arrays/maps. Stamp the first uncached read before calling it.
       if (!batch) {
@@ -2525,8 +2549,14 @@ module.exports = class TextEditorComponent {
     const { model } = this.props;
     model.createLastSelectionIfNeeded();
     const ranges = [];
-    for (const selection of model.selections) {
-      if (!selection.isEmpty()) ranges.push(selection.getScreenRange());
+    if (this.columnPreview) {
+      for (const { screenRange } of this.columnPreview) {
+        if (!screenRange.isEmpty()) ranges.push(screenRange);
+      }
+    } else {
+      for (const selection of model.selections) {
+        if (!selection.isEmpty()) ranges.push(selection.getScreenRange());
+      }
     }
     this.blockDecorationSelectionRanges = ranges;
     if (ranges.length < 2) return ranges;
@@ -3565,6 +3595,7 @@ module.exports = class TextEditorComponent {
     const model = this.props.model;
     return model.dispatchTextInput({ kind: "paste" }, () => {
       const publish = require("./text-editor-input-queue").capturePublication(model);
+      const isCurrent = model.captureTextMutationGuard(editorOptions);
       return model.transact(model.getUndoGroupingInterval(), () => {
         const handledByProvider =
           !skipPasteProviders &&
@@ -3573,7 +3604,7 @@ module.exports = class TextEditorComponent {
             options: editorOptions,
           });
         const pasteDefault = (handled) =>
-          handled ? true : publish(() => model.pasteText(editorOptions));
+          handled || (isCurrent() && publish(() => model.pasteText(editorOptions)));
         return isPromise(handledByProvider)
           ? handledByProvider.then(pasteDefault)
           : pasteDefault(handledByProvider);
@@ -3662,6 +3693,9 @@ module.exports = class TextEditorComponent {
       );
       const options = nativeOperation?.options || {};
       const { skipPasteProviders, ...editorOptions } = options;
+      const model = this.props.model;
+      model.commitSelectionPreview();
+      const isCurrent = model.captureTextMutationGuard(editorOptions);
       const handledByProvider =
         !skipPasteProviders &&
         this.handlePasteProviders({
@@ -3671,10 +3705,10 @@ module.exports = class TextEditorComponent {
         });
       event.preventDefault();
       const pasteDefault = (handled) => {
-        if (!handled) {
-          const model = this.props.model;
-          return model.dispatchTextInput({ kind: "paste" }, () =>
-            model.pasteText({ ...editorOptions, clipboard }),
+        if (!handled && isCurrent()) {
+          return model.dispatchTextInput(
+            { kind: "paste" },
+            () => isCurrent() && model.pasteText({ ...editorOptions, clipboard }),
           );
         }
       };
@@ -3715,6 +3749,7 @@ module.exports = class TextEditorComponent {
       // will replace the original non accented character with the selected
       // alternative.
       if (this.accentedCharacterMenuIsOpen) {
+        this.props.model.commitSelectionPreview();
         this.props.model.selectLeft();
       }
 
@@ -3809,6 +3844,7 @@ module.exports = class TextEditorComponent {
       return;
     }
 
+    this.props.model.commitSelectionPreview();
     this.compositionCheckpoint = this.props.model.createCheckpoint();
     if (this.accentedCharacterMenuIsOpen) {
       this.props.model.selectLeft();
@@ -4876,7 +4912,7 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  screenPositionForPixelPosition({ top, left }) {
+  screenPositionForPixelPosition({ top, left }, options) {
     this.flushBlockProjection();
     const { model } = this.props;
     const row = Math.min(this.rowForPixelPosition(top), model.getApproximateScreenLineCount() - 1);
@@ -4961,7 +4997,7 @@ module.exports = class TextEditorComponent {
       // of paired characters. Only test candidates that could win.
       const canUse = (column) => {
         column += startColumn;
-        const clipped = model.clipScreenPosition([row, column]);
+        const clipped = model.clipScreenPosition([row, column], options);
         return clipped.row === row && clipped.column === column;
       };
       const column = closestCaretColumnForTextNodes(

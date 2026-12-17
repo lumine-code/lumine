@@ -616,6 +616,7 @@ class PieceTree {
     integer(end, "End", this.length);
     if (end < start) throw new RangeError("End precedes start");
     if (start === 0 && end === this.length) return this;
+    if (start === end) return PieceTree.#fromRoot(null);
     const [, rest] = split(this.#root, start);
     return PieceTree.#fromRoot(split(rest, end - start)[0]);
   }

@@ -432,6 +432,49 @@ class TextEditorElement extends HTMLElement {
     return viewport ? top - component.getScrollTop() : top;
   }
 
+  /**
+   * @public
+   * @status experimental
+   *
+   * Resolve a pointer against rendered text, counting spaces beyond line ends.
+   * @param {MouseEvent} event - Pointer in this element's window.
+   * @returns {Object} Screen row and column, including virtual space.
+   */
+  screenPositionForColumnSelection(event) {
+    const component = this.getComponent();
+    const pixel = component.pixelPositionForMouseEvent(event);
+    const { row, column } = component.screenPositionForPixelPosition(pixel, {
+      atomicSoftTabs: false,
+    });
+    const editor = this.getModel();
+    const length = editor.lineLengthForScreenRow(row);
+    const width = editor.getDefaultCharWidth();
+    if (column < length || !width) return { row, column };
+    const left =
+      component.pixelLeftForRowAndColumn(row, length) ??
+      component.pixelPositionForScreenPosition({ row, column: length }).left ??
+      length * width;
+    return { row, column: length + Math.max(0, Math.round((pixel.left - left) / width)) };
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Advance drag scrolling before resolving the pointer, then flush the
+   * combined update if scrolling moved the viewport.
+   * @param {MouseEvent} event - Most recent drag event.
+   * @param {Function} update - Synchronous callback receiving whether the viewport moved.
+   * @returns {Boolean} Whether another scroll frame is needed.
+   */
+  updateDragScroll(event, update) {
+    const component = this.getComponent();
+    const moved = component.autoscrollOnMouseDrag(event);
+    update(moved);
+    if (moved && this.component === component) component.updateSync();
+    return moved;
+  }
+
   screenPositionForPixelPosition(pixelPosition) {
     return this.getComponent().screenPositionForPixelPosition(pixelPosition);
   }

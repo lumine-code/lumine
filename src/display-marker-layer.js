@@ -14,6 +14,9 @@ class DisplayMarkerLayer {
   constructor(displayLayer, bufferMarkerLayer, ownsBufferMarkerLayer) {
     this.displayLayer = displayLayer;
     this.bufferMarkerLayer = bufferMarkerLayer;
+    // Screen input snaps to tab stops. Committed selections already have
+    // exact buffer coordinates, including columns inside a soft tab.
+    if (bufferMarkerLayer.role === "selections") this.projectionOptions = { atomicSoftTabs: false };
     this.ownsBufferMarkerLayer = ownsBufferMarkerLayer;
     this.id = this.bufferMarkerLayer.id;
     this.bufferMarkerLayer.displayMarkerLayers.add(this);
@@ -366,11 +369,11 @@ class DisplayMarkerLayer {
    * @category Private
    */
 
-  translateBufferPosition(bufferPosition, options) {
+  translateBufferPosition(bufferPosition, options = this.projectionOptions) {
     return this.displayLayer.translateBufferPosition(bufferPosition, options);
   }
 
-  translateBufferRange(bufferRange, options) {
+  translateBufferRange(bufferRange, options = this.projectionOptions) {
     return this.displayLayer.translateBufferRange(bufferRange, options);
   }
 

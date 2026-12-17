@@ -445,6 +445,9 @@ class DisplayMarker {
   }
 
   isBufferRangeEmpty() {
+    // During column insertion the individual position caches are still dirty.
+    // The index has already proved that every live range is a point.
+    if (this.layer.bufferMarkerLayer.index.hasDistinctPointRows) return true;
     this.refreshBufferPositionCacheIfNeeded();
     return this.hasCurrentBufferPositionCache()
       ? this.oldHeadBufferPosition.isEqual(this.oldTailBufferPosition)
@@ -858,7 +861,10 @@ class DisplayMarker {
     // selection snapshot, and an earlier listener can move the BufferMarker
     // reentrantly before this listener receives a direct event.
     const newHeadBufferPosition = this.bufferMarker.getHeadPosition();
-    const newTailBufferPosition = this.bufferMarker.getTailPosition();
+    const pointRows = textChanged && this.layer.bufferMarkerLayer.index.hasDistinctPointRows;
+    const newTailBufferPosition = pointRows
+      ? newHeadBufferPosition.copy()
+      : this.bufferMarker.getTailPosition();
     const deferScreenChange =
       Boolean(markerChange || textChanged) &&
       this.canDeferScreenChange(newHeadBufferPosition, newTailBufferPosition);
@@ -875,7 +881,12 @@ class DisplayMarker {
         canReuseScreenPosition && newHeadBufferPosition.isEqual(this.oldHeadBufferPosition);
       newHeadScreenPosition = reuseHead
         ? this.oldHeadScreenPosition
-        : this.layer.translateBufferPosition(newHeadBufferPosition);
+        : pointRows
+          ? this.layer.displayLayer.translateCursorPosition(
+              newHeadBufferPosition,
+              this.layer.projectionOptions,
+            )
+          : this.layer.translateBufferPosition(newHeadBufferPosition);
       if (canReuseScreenPosition && newTailBufferPosition.isEqual(this.oldTailBufferPosition)) {
         newTailScreenPosition = this.oldTailScreenPosition;
       } else if (!reuseHead && newTailBufferPosition.isEqual(newHeadBufferPosition)) {
@@ -896,7 +907,7 @@ class DisplayMarker {
     const unchanged =
       isValid === this.wasValid &&
       hasTail === this.hadTail &&
-      isEqual(newProperties, this.oldProperties) &&
+      (newProperties === this.oldProperties || isEqual(newProperties, this.oldProperties)) &&
       newHeadBufferPosition.isEqual(this.oldHeadBufferPosition) &&
       newTailBufferPosition.isEqual(this.oldTailBufferPosition) &&
       (deferScreenChange ||
@@ -937,14 +948,18 @@ class DisplayMarker {
     if (deferScreenChange) {
       this.layer.displayLayer.notifyObserversIfMarkerScreenPositionsChanged(origin);
     } else {
-      Object.assign(changeEvent, {
-        oldHeadScreenPosition: this.oldHeadScreenPosition ?? newHeadScreenPosition,
-        newHeadScreenPosition,
-        oldTailScreenPosition: this.oldTailScreenPosition ?? newTailScreenPosition,
-        newTailScreenPosition,
-      });
-      this.oldHeadScreenPosition = newHeadScreenPosition.freeze();
-      this.oldTailScreenPosition = newTailScreenPosition.freeze();
+      changeEvent.oldHeadScreenPosition = this.oldHeadScreenPosition ?? newHeadScreenPosition;
+      changeEvent.newHeadScreenPosition = newHeadScreenPosition;
+      changeEvent.oldTailScreenPosition = this.oldTailScreenPosition ?? newTailScreenPosition;
+      changeEvent.newTailScreenPosition = newTailScreenPosition;
+      this.oldHeadScreenPosition =
+        newHeadScreenPosition === newHeadBufferPosition
+          ? newHeadScreenPosition
+          : newHeadScreenPosition.freeze();
+      this.oldTailScreenPosition =
+        newTailScreenPosition === newTailBufferPosition
+          ? newTailScreenPosition
+          : newTailScreenPosition.freeze();
     }
     this.stampPositionCacheGenerations();
 

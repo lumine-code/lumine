@@ -638,3 +638,53 @@ test("the real TextBuffer edit, marker and undo path never loads Superstring", (
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test("repeated independent row edits serialize the same saved-state patch as individual splices", () => {
+  const base = "0123456789\r\n".repeat(90);
+  const store = new TextStore(base);
+  const reference = new TextStore(base);
+  const apply = (first, last, text) => {
+    const source = store.getTextSnapshot();
+    const edits = Array.from({ length: 80 }, (_, row) => ({
+      start: source.lineStart(row) + first,
+      end: source.lineStart(row) + last,
+      text,
+    }));
+    store.prepareEdits(edits).commit();
+    for (let row = 79; row >= 0; row--)
+      reference.setTextInRange({ start: { row, column: first }, end: { row, column: last } }, text);
+    assert.equal(store.getText(), reference.getText());
+    assert.deepEqual(store.serializeChanges(), reference.serializeChanges());
+    const restored = new TextStore(base);
+    restored.deserializeChanges(store.serializeChanges());
+    assert.equal(restored.getText(), store.getText());
+  };
+  apply(3, 3, "x");
+  apply(4, 4, "abc");
+  apply(4, 6, "xy");
+  apply(3, 7, "");
+  assert.equal(store.isModified(), false);
+  apply(4, 6, "P");
+  apply(3, 6, "abc");
+  apply(5, 7, "");
+  apply(0, 0, "z");
+  apply(0, 1, "");
+});
+test("a new document retains one insertion across repeated row edits and restores from disk state", () => {
+  const store = new TextStore();
+  store.setText("abc\n".repeat(80));
+  for (const column of [1, 2, 3]) {
+    const source = store.getTextSnapshot();
+    store
+      .prepareEdits(
+        Array.from({ length: 80 }, (_, row) => {
+          const start = source.lineStart(row) + column;
+          return { start, end: start, text: "x" };
+        }),
+      )
+      .commit();
+  }
+  const restored = new TextStore();
+  restored.deserializeChanges(store.serializeChanges());
+  assert.equal(restored.getText(), "axxxbc\n".repeat(80));
+});
