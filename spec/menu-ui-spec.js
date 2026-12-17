@@ -1356,7 +1356,7 @@ describe("HTML menu UI", () => {
     selectBox.onDidChange((event) => (change = event));
     await selectBox.open();
     const list = document.querySelector(".select-box-list");
-    expect(list.style.width).toBe("320px");
+    expect(list.getBoundingClientRect().width).toBe(320);
     expect(list.style.fontSize).toBe("19px");
     expect(getComputedStyle(list.querySelector(".select-box-option")).fontSize).toBe("19px");
     document.querySelectorAll(".select-box-option")[1].click();

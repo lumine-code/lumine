@@ -118,7 +118,7 @@ class ContextViewHandle {
     const viewportHeight = this.manager.window.innerHeight;
     const edgePadding = this.options.edgePadding ?? 8;
     const gap = this.options.gap ?? 2;
-    const maxWidth = Math.max(1, viewportWidth - edgePadding * 2);
+    const maxWidth = Math.max(1, Math.floor(viewportWidth - edgePadding * 2));
     let placement = this.options.placement ?? "below";
     let maxHeight = Math.max(1, viewportHeight - edgePadding * 2);
     if (this.options.fixedPlacement) {
@@ -128,8 +128,9 @@ class ContextViewHandle {
           : Math.max(1, viewportHeight - anchor.bottom - gap - edgePadding);
     }
     this.surface.style.maxHeight = `${Math.floor(maxHeight)}px`;
-    if (this.options.matchAnchorWidth) {
-      this.surface.style.width = `${Math.min(anchor.width, maxWidth)}px`;
+    this.surface.style.maxWidth = `${maxWidth}px`;
+    if (this.options.minAnchorWidth) {
+      this.surface.style.minWidth = `${Math.min(anchor.width, maxWidth)}px`;
     }
     const rect = this.surface.getBoundingClientRect();
     const width = rect.width;
@@ -159,7 +160,6 @@ class ContextViewHandle {
     }
     this.surface.style.left = `${Math.round(left)}px`;
     this.surface.style.top = `${Math.round(top)}px`;
-    this.surface.style.maxWidth = `${Math.floor(maxWidth)}px`;
     this.surface.dataset.placement = placement;
     this.surface.dataset.alignment = alignment;
     this.options.onLayout?.({ left, top, width, height, placement, alignment, anchor });

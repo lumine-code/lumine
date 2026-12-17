@@ -69,6 +69,47 @@ describe("SelectBox choice state", () => {
     expect(list.hasAttribute("data-scroll-hover-muted")).toBeTrue();
   }
 
+  it("widens the option list to fit a longer label than the selected value", async () => {
+    const selectBox = createSelectBox({
+      items: ["Short", "A considerably longer option label"],
+      value: "Short",
+    });
+    selectBox.element.style.cssText = "position:fixed;left:40px;top:40px;width:100px";
+    await selectBox.open();
+
+    const label = selectBox.optionElements[1].querySelector(".select-box-option-label");
+    const width = selectBox.listElement.getBoundingClientRect().width;
+    expect(width).toBeGreaterThan(selectBox.element.getBoundingClientRect().width);
+    expect(width).toBeLessThan(window.innerWidth - 16);
+    expect(label.scrollWidth).toBe(label.clientWidth);
+
+    selectBox.setItems(["Short"]);
+    expect(selectBox.listElement.getBoundingClientRect().width).toBe(
+      selectBox.element.getBoundingClientRect().width,
+    );
+  });
+
+  it("keeps a wide option list within both viewport edges", async () => {
+    const selectBox = createSelectBox({ items: ["Short", "Long ".repeat(1000)], value: "Short" });
+    selectBox.element.style.cssText = "position:fixed;right:16px;top:40px;width:100px";
+    await selectBox.open();
+
+    const { left, right } = selectBox.listElement.getBoundingClientRect();
+    expect(left).toBe(8);
+    expect(right).toBe(window.innerWidth - 8);
+    const label = selectBox.optionElements[1].querySelector(".select-box-option-label");
+    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+    expect(getComputedStyle(label).textOverflow).toBe("ellipsis");
+  });
+
+  it("caps the option list even when the anchor is wider than the viewport", async () => {
+    const selectBox = createSelectBox();
+    selectBox.element.style.cssText = "position:fixed;left:40px;top:40px;width:120vw";
+    await selectBox.open();
+
+    expect(selectBox.listElement.getBoundingClientRect().width).toBe(window.innerWidth - 16);
+  });
+
   it("keeps the current value marked while keyboard navigation moves to another option", async () => {
     const selectBox = createSelectBox();
     const changes = jasmine.createSpy("changes");

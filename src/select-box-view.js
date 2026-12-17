@@ -152,7 +152,7 @@ module.exports = class SelectBoxView {
       this.popup = contextViews.show({
         ownerElement: this.element,
         anchor: this.options.popupAnchor ?? this.element,
-        matchAnchorWidth: true,
+        minAnchorWidth: true,
         fixedPlacement: true,
         placement: "below",
         alignment: "start",
