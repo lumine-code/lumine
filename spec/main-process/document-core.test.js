@@ -485,3 +485,44 @@ test("random transactions including exceptions and history branches match a stri
     document.getTextSnapshot().inspect();
   }
 });
+
+test("dense replacements retain indexes across compacted fragments and untouched subtrees", () => {
+  const source = ("ab \t\r\n" + "😃 x\n").repeat(8200);
+  const original = new PieceTree(source);
+  const edits = [
+    { start: 0, end: 0, text: "\ud800" },
+    { start: 1, end: 3, text: "\udc00" },
+    { start: 4, end: 5, text: "\r" },
+    { start: 8, end: 9, text: "q".repeat(1025) },
+    { start: 99, end: 101, text: "large".repeat(15000) },
+    { start: source.length - 4, end: source.length, text: " \t" },
+  ];
+  for (let i = 0; i < 1800; i++) {
+    const start = source.length - 32768 + i * 11;
+    edits.push({ start, end: start + (i % 3), text: ["", "\r", "\n", "🦉", "\t "][i % 5] });
+  }
+  const expected = [];
+  let at = 0;
+  for (const edit of edits.slice().sort((a, b) => a.start - b.start)) {
+    expected.push(source.slice(at, edit.start), edit.text);
+    at = edit.end;
+  }
+  const text = expected.join("");
+  const tree = original.replaceAll(edits);
+  const flat = new PieceTree(text);
+  assert.equal(original.toString(), source);
+  assert.equal(tree.toString(), text);
+  assert.deepEqual(tree.getLineEndings(), flat.getLineEndings());
+  assert.equal(tree.hasAstral, flat.hasAstral);
+  assert.equal(tree.lineCount, flat.lineCount);
+  for (let row = 0; row < tree.lineCount; row++) {
+    const start = flat.lineStart(row);
+    const end = row + 1 === flat.lineCount ? text.length : flat.lineStart(row + 1) - 1;
+    assert.equal(tree.lineStart(row), start);
+    assert.deepEqual(tree.positionAt(end), flat.positionAt(end));
+    assert.equal(
+      tree.trailingHorizontalWhitespace(start, end),
+      flat.trailingHorizontalWhitespace(start, end),
+    );
+  }
+});

@@ -71,6 +71,27 @@ class Patch {
     this.#discardIdentities = discardIdentityChanges;
   }
 
+  // TextBuffer has already checked that these are equal single-line
+  // insertions on distinct, increasing rows. Reuse the store's immutable
+  // fragments and keep a single start point for all three coincident ends.
+  static fromColumnInsertions(column, inserted, removed) {
+    const patch = new Patch();
+    patch.#changes = new ChangeTree(
+      column.map(({ newStart, newEnd }) => {
+        const start = point(newStart);
+        return {
+          oldStart: start,
+          oldEnd: start,
+          newStart: start,
+          newEnd: point(newEnd),
+          oldSource: removed,
+          newSource: inserted,
+        };
+      }),
+    );
+    return patch;
+  }
+
   static fromIndependentChanges(changes, { discardIdentityChanges = false } = {}) {
     const records = [],
       texts = new Map();
@@ -134,12 +155,11 @@ class Patch {
     return patch;
   }
 
-  // A repeated multicursor keystroke often extends one existing patch per
-  // row. Draft deltas arrive in reverse order. If even one fails to touch
-  // its corresponding hunk, fall back to ordinary patch composition.
+  // Draft deltas arrive in reverse order. Merge the two ordered streams in
+  // the coordinates of the document just before this keystroke.
   composeRowEdits(deltas) {
-    if (!this.#merge || this.coordinateMap || deltas.length !== this.#changes.length) return null;
-    return this.#composeRowEdits((index) => {
+    if (!this.#merge || this.coordinateMap) return null;
+    return this.#composeRowEdits(deltas.length, (index) => {
       const { oldRange, newRange, removed, inserted } = deltas[deltas.length - 1 - index];
       return {
         oldStart: oldRange.start,
@@ -152,12 +172,42 @@ class Patch {
     });
   }
 
-  #composeRowEdits(changeAt) {
+  #composeRowEdits(count, changeAt) {
+    // When the existing patch dwarfs the edits, logarithmic splices cost
+    // less than copying the entire patch for each keystroke.
+    if (this.#changes.length > count * Math.ceil(Math.log2(this.#changes.length + 1))) return null;
     const records = [];
-    let index = 0;
-    let previousRow = -1;
-    let prior;
-    for (const h of this.#changes) {
+    const existing = this.#changes[Symbol.iterator]();
+    const advance = () => {
+      let h = existing.next().value;
+      // History can include identities. Match the first stage of compose()
+      // before deciding which existing change an edit touches.
+      if (!this.#discardIdentities) {
+        while (h?.oldSource && h.newSource && h.oldSource.equals(h.newSource))
+          h = existing.next().value;
+      }
+      return h;
+    };
+    let next = advance();
+    let previous, lastEdit, prior;
+
+    // Only the most recent row edit can move a subsequent hunk. Keep the
+    // unshifted end as the anchor for mapping new edits back to saved text.
+    const retain = () => {
+      const h = next;
+      previous = h;
+      next = advance();
+      if (lastEdit && h.newStart.row === lastEdit.oldEnd.row) {
+        records.push({
+          ...h,
+          newStart: shift(h.newStart, lastEdit.oldEnd, lastEdit.newEnd),
+          newEnd: shift(h.newEnd, lastEdit.oldEnd, lastEdit.newEnd),
+        });
+      } else records.push(h);
+    };
+
+    for (let index = 0; index < count; index++) {
+      const edit = changeAt(index);
       const {
         oldStart: start,
         oldEnd: end,
@@ -165,26 +215,45 @@ class Patch {
         newEnd,
         oldSource: removed,
         newSource: inserted,
-      } = changeAt(index++);
+      } = edit;
+      if (
+        !removed ||
+        !inserted ||
+        (lastEdit && start.row <= lastEdit.oldStart.row) ||
+        start.row !== end.row ||
+        start.row !== newEnd.row ||
+        compare(start, newStart) !== 0
+      )
+        return null;
+      while (next && compare(next.newEnd, start) < 0) retain();
+      lastEdit = edit;
+
+      if (!next || compare(next.newStart, end) > 0) {
+        if (!removed.equals(inserted)) {
+          records.push({
+            oldStart: previous ? shift(start, previous.newEnd, previous.oldEnd) : point(start),
+            oldEnd: previous ? shift(end, previous.newEnd, previous.oldEnd) : point(end),
+            newStart: point(newStart),
+            newEnd: point(newEnd),
+            oldSource: removed,
+            newSource: inserted,
+          });
+        }
+        continue;
+      }
+
+      const h = next;
+      previous = h;
+      next = advance();
+      // A replacement spanning several hunks or inside a multiline
+      // insertion needs the general splice algorithm.
       if (
         !h.oldSource ||
         !h.newSource ||
-        !removed ||
-        !inserted ||
-        start.row <= previousRow ||
-        start.row !== end.row ||
-        start.row !== newEnd.row ||
-        compare(start, newStart) !== 0 ||
-        h.oldStart.column !== h.newStart.column ||
-        start.row !== h.newStart.row ||
-        start.row !== h.newEnd.row ||
-        start.row !== h.oldStart.row ||
-        start.row !== h.oldEnd.row ||
-        start.column > h.newEnd.column ||
-        end.column < h.newStart.column
+        h.newStart.row !== h.newEnd.row ||
+        (next && compare(next.newStart, end) <= 0)
       )
         return null;
-      previousRow = start.row;
       const left = Math.max(0, h.newStart.column - start.column);
       const right = Math.max(0, end.column - h.newEnd.column);
       let oldSource = h.oldSource;
@@ -212,14 +281,15 @@ class Patch {
       if (oldSource.equals(newSource)) continue;
       const column = h.newStart.column - left;
       records.push({
-        oldStart: { row: start.row, column: h.oldStart.column - left },
-        oldEnd: { row: start.row, column: h.oldEnd.column + right },
+        oldStart: { row: h.oldStart.row, column: h.oldStart.column - left },
+        oldEnd: { row: h.oldEnd.row, column: h.oldEnd.column + right },
         newStart: { row: start.row, column },
         newEnd: { row: start.row, column: column + newSource.length },
         oldSource,
         newSource,
       });
     }
+    while (next) retain();
     const patch = new Patch({ discardIdentityChanges: this.#discardIdentities });
     patch.#changes = new ChangeTree(records);
     return patch;
@@ -524,10 +594,10 @@ class Patch {
     }
     return result;
   }
-  copy() {
+  copy({ discardIdentityChanges = this.#discardIdentities } = {}) {
     const patch = new Patch({
       mergeAdjacentChanges: this.#merge,
-      discardIdentityChanges: this.#discardIdentities,
+      discardIdentityChanges,
     });
     patch.#changes = this.#changes.copy();
     patch.coordinateMap = this.coordinateMap;
@@ -625,14 +695,9 @@ class Patch {
       : undefined;
     if (!coordinateMap && patches.length === 2) {
       const [before, after] = patches;
-      if (
-        before.#merge &&
-        after.#merge &&
-        before.#changes.length >= 64 &&
-        before.#changes.length === after.#changes.length
-      ) {
+      if (before.#merge && after.#merge && after.#changes.length >= 64) {
         const changes = after.#changes[Symbol.iterator]();
-        const combined = before.#composeRowEdits(() => changes.next().value);
+        const combined = before.#composeRowEdits(after.#changes.length, () => changes.next().value);
         if (combined) {
           combined.#discardIdentities = false;
           return combined;

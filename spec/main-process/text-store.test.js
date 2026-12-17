@@ -688,3 +688,31 @@ test("a new document retains one insertion across repeated row edits and restore
   restored.deserializeChanges(store.serializeChanges());
   assert.equal(restored.getText(), "axxxbc\n".repeat(80));
 });
+
+test("one unrelated unsaved edit does not force a splice per cursor", (t) => {
+  const original = "0123456789\r\n".repeat(1002);
+  const store = new TextStore(original);
+  store.setTextInRange({ start: { row: 1001, column: 1 }, end: { row: 1001, column: 1 } }, "!");
+  const splice = t.mock.method(Patch.prototype, "splice");
+  for (const [column, text] of [
+    [6, "a"],
+    [7, "b"],
+    [1, "x"],
+    [2, "y"],
+  ]) {
+    const source = store.getTextSnapshot();
+    const edits = Array.from({ length: 1000 }, (_, row) => {
+      const start = source.lineStart(row) + column;
+      return { start, end: start, text };
+    });
+    store.prepareEdits(edits).commit();
+  }
+  assert.equal(splice.mock.callCount(), 0);
+  assert.equal(
+    store.getText(),
+    "0xy12345ab6789\r\n".repeat(1000) + "0123456789\r\n0!123456789\r\n",
+  );
+  const restored = new TextStore(original);
+  restored.deserializeChanges(store.serializeChanges());
+  assert.equal(restored.getText(), store.getText());
+});

@@ -1698,7 +1698,18 @@ module.exports = class Selection {
       }
     }
 
-    if (bufferChanged) {
+    // A point that moved during a text edit contributes to the batch signal.
+    // Only individual range observers need a pair of Range objects. Check
+    // after cursor callbacks, which can move the selection or install a listener.
+    if (
+      textChanged &&
+      headMoved &&
+      this.editor.hasDistinctPointSelections() &&
+      !this.emitter.listenerCountForEventName("did-change-buffer-range") &&
+      !this.editor.emitter.listenerCountForEventName("did-change-selection-buffer-range")
+    ) {
+      this.editor.selectionSetChanged(true);
+    } else if (bufferChanged) {
       const event = {
         oldBufferRange: new Range(oldHeadBufferPosition, oldTailBufferPosition),
         newBufferRange: this.getBufferRange(),

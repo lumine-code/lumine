@@ -1481,11 +1481,11 @@ module.exports = class TextEditor {
     }
   }
 
-  selectionSetChanged(event) {
+  selectionSetChanged(textChanged = false, rangesChanged = true) {
     if (!this.emitter.listenerCountForEventName("did-change-selection-set")) return;
     const change = this.pendingSelectionChange ?? { textChanged: true, rangesChanged: false };
-    change.textChanged &&= event?.textChanged === true;
-    change.rangesChanged ||= !event || !event.oldBufferRange.isEqual(event.newBufferRange);
+    change.textChanged &&= textChanged;
+    change.rangesChanged ||= rangesChanged;
     if (this.selectionBatch) this.pendingSelectionChange = change;
     else this.emitter.emit("did-change-selection-set", change);
   }
@@ -6663,7 +6663,10 @@ module.exports = class TextEditor {
   selectionBufferRangeChanged(event) {
     this.component?.didChangeSelectionRange(event);
     this.emitter.emit("did-change-selection-buffer-range", event);
-    this.selectionSetChanged(event);
+    this.selectionSetChanged(
+      event.textChanged,
+      !event.oldBufferRange.isEqual(event.newBufferRange),
+    );
   }
 
   createLastSelectionIfNeeded() {

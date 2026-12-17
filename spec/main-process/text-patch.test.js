@@ -254,3 +254,85 @@ test("packed soft wraps preserve prefix, suffix and independent copies through l
     assert.deepEqual(copy.getChanges(), original);
   }
 });
+
+test("compose two row batches with gaps, preceding line changes and multiple edits on each row", (t) => {
+  const count = 128;
+  const source = "0123456789abcdefghij\n".repeat(count + 4);
+  const base = new Patch();
+  const p = (row, column) => ({ row, column });
+  // Insert an unrelated line, then place independent edits on either side
+  // of the column, including some touching the incoming replacements.
+  base.splice(p(0, 0), position(""), position("extra\n"), "", "extra\n");
+  for (let row = 1; row <= count; row++) {
+    if (row % 3 === 0) base.splice(p(row, 12), position("c"), position("ZZ"), "c", "ZZ");
+    if (row % 4 === 0) base.splice(p(row, 4), position("4"), position(""), "4", "");
+    if (row % 5 === 0) base.splice(p(row, 0), position(""), position("A"), "", "A");
+  }
+  base.splice(p(count + 1, 1), position("1"), position("ZZ"), "1", "ZZ");
+  const saved = base.serialize();
+  const current = replay(source, base);
+  const lines = current.split("\n");
+  const changes = Array.from({ length: count }, (_, index) => {
+    const row = index + 1;
+    return {
+      oldStart: p(row, 4),
+      oldEnd: p(row, 6),
+      newStart: p(row, 4),
+      newEnd: p(row, 5),
+      oldText: lines[row].slice(4, 6),
+      newText: "X",
+    };
+  });
+  const after = Patch.fromIndependentChanges(changes);
+  const reference = base.copy();
+  for (const h of changes)
+    reference.splice(h.newStart, position(h.oldText), position(h.newText), h.oldText, h.newText);
+  const scalar = t.mock.method(Patch.prototype, "splice");
+  const merged = Patch.compose([base, after]);
+  assert.equal(scalar.mock.callCount(), 0);
+  assert.deepEqual(merged.serialize(), reference.serialize());
+  const result = replay(source, merged);
+  assert.equal(result, replay(current, after));
+  assert.equal(replay(result, merged.invert()), source);
+  assert.deepEqual(base.serialize(), saved);
+});
+
+test("row composition agrees with scalar splices across random earlier edits", () => {
+  const source = "0123456789abcdefghij\n".repeat(90);
+  for (let seed = 1; seed <= 12; seed++) {
+    const random = rng(seed);
+    const base = new Patch({ discardIdentityChanges: true });
+    const lines = source.split("\n");
+    for (let i = 0; i < 96; i++) {
+      const row = random(90),
+        column = random(14);
+      const oldText = lines[row].slice(column, column + random(3));
+      const newText = ["", "Q", "😀", "xy"][random(4)];
+      base.splice({ row, column }, position(oldText), position(newText), oldText, newText);
+      lines[row] =
+        lines[row].slice(0, column) + newText + lines[row].slice(column + oldText.length);
+    }
+    const start = lines.join("\n");
+    assert.equal(replay(source, base), start);
+    const edits = Array.from({ length: 80 }, (_, row) => {
+      const column = random(13);
+      const oldText = lines[row].slice(column, column + random(4));
+      const newText = ["xyz", "Y", "", "🦉"][random(4)];
+      return {
+        oldStart: { row, column },
+        oldEnd: { row, column: column + oldText.length },
+        newStart: { row, column },
+        newEnd: { row, column: column + newText.length },
+        oldText,
+        newText,
+      };
+    });
+    const batch = Patch.fromIndependentChanges(edits);
+    const expected = base.copy();
+    for (const h of edits)
+      expected.splice(h.newStart, position(h.oldText), position(h.newText), h.oldText, h.newText);
+    const composed = Patch.compose([base, batch]);
+    assert.deepEqual(composed.serialize(), expected.serialize(), "seed " + seed);
+    assert.equal(replay(source, composed), replay(start, batch));
+  }
+});

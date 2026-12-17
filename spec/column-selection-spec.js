@@ -775,6 +775,37 @@ describe("Independent multicursor edits", () => {
     expect(state()).toEqual(after);
   }, 30000);
 
+  it("reports point moves to the set observer and honors range listeners installed by cursor callbacks", async () => {
+    jasmine.useRealClock();
+    await lumine.packages.activatePackage("language-javascript");
+    editor = new TextEditor({ autoIndent: false });
+    editor.setText("const x=1;\n".repeat(128));
+    editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
+    await editor.whenGrammarSettled();
+    const drag = editor.beginColumnSelection([0, 6]);
+    drag.update([127, 6]);
+    drag.commit();
+    const changed = jasmine.createSpy("set");
+    editor.onDidChangeSelectionSet(changed);
+    const ranges = spyOn(editor, "selectionBufferRangeChanged").and.callThrough();
+    editor.insertText("a");
+    expect(editor.hasDistinctPointSelections()).toBeTrue();
+    expect(changed).toHaveBeenCalledOnceWith({ textChanged: true, rangesChanged: true });
+    expect(ranges).not.toHaveBeenCalled();
+
+    const active = editor.getLastSelection();
+    const moved = jasmine.createSpy("range");
+    active.cursor.onDidChangeBufferPosition(() => active.onDidChangeBufferRange(moved));
+    editor.insertText("b");
+    expect(moved).toHaveBeenCalledTimes(1);
+    expect(moved.calls.first().args[0].newBufferRange).toEqual([
+      [127, 8],
+      [127, 8],
+    ]);
+    expect(changed).toHaveBeenCalledTimes(2);
+    await editor.whenGrammarSettled();
+  });
+
   it("uses screen clipping for surrogate pairs and soft tabs", () => {
     const batch = setup("    \u{1f601}z", 4);
     editor.update({ atomicSoftTabs: true, tabLength: 4 });

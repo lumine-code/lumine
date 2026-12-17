@@ -2204,7 +2204,9 @@ class TextBuffer {
       };
       this.prepareDisplayLayersForChange(displayChange, edit.snapshot);
       const patch = recordHistory
-        ? (TextPatch.fromIndependentChanges(canonicalChanges) ?? patchFromChanges(changes))
+        ? (edit.columnPatch ??
+          TextPatch.fromIndependentChanges(canonicalChanges) ??
+          patchFromChanges(changes))
         : null;
       edit.commit();
       const projectionEdits =
@@ -5808,22 +5810,25 @@ class ChangeEvent {
     const newTextSource =
       single?.newTextSource ??
       current.subtext(this.startIndex, indexForPatchPoint(buffer, this.newRange.end));
-    const inverse = single
-      ? null
-      : changes.map((change) => {
-          const start = current.offsetAt(change.newStart) - this.startIndex;
-          return {
-            start,
-            end: start + (change.newTextSource?.length ?? change.newText.length),
-            text: change.oldTextSource ?? change.oldText,
-          };
-        });
+    // Resolve offsets relative to the immutable event slice only on demand.
+    // Avoid retaining the whole document for a delayed oldText read.
+    const restoreOldText = () => {
+      const inverse = changes.map((change) => {
+        const offset = newTextSource.offsetAt(traversal(change.newStart, start));
+        return {
+          start: offset,
+          end: offset + (change.newTextSource?.length ?? change.newText.length),
+          text: change.oldTextSource ?? change.oldText,
+        };
+      });
+      return newTextSource.replaceAll(inverse);
+    };
     let oldTextSource = single?.oldTextSource,
       oldText,
       newText;
     Object.defineProperties(this, {
       newTextSource: { value: newTextSource },
-      oldTextSource: { get: () => (oldTextSource ??= newTextSource.replaceAll(inverse)) },
+      oldTextSource: { get: () => (oldTextSource ??= restoreOldText()) },
       newText: { get: () => (newText ??= newTextSource.toString()) },
       oldText: { get: () => (oldText ??= this.oldTextSource.toString()) },
     });

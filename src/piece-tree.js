@@ -315,56 +315,70 @@ function collectParts(node, start, end, result) {
     collectParts(node.right, Math.max(0, start - node.left.length), end - node.left.length, result);
 }
 
-function collectNodes(node, start, end, result) {
+function collectNodes(node, start, end, append) {
   if (!node || start >= end) return;
-  if (start === 0 && end === node.length) {
-    result.push(node);
-    return;
-  }
-  if (node.buffer) {
-    result.push(
-      piece(
-        node.buffer,
-        node.start + start,
-        node.start + end,
-        countTrailingWhitespace(node, start, end),
-      ),
-    );
+  if (node.buffer || (start === 0 && end === node.length)) {
+    append(node, start, end);
     return;
   }
   if (start < node.left.length)
-    collectNodes(node.left, start, Math.min(end, node.left.length), result);
+    collectNodes(node.left, start, Math.min(end, node.left.length), append);
   if (end > node.left.length)
-    collectNodes(node.right, Math.max(0, start - node.left.length), end - node.left.length, result);
+    collectNodes(node.right, Math.max(0, start - node.left.length), end - node.left.length, append);
 }
 
-function compactNodes(nodes) {
-  const result = [],
-    pending = [];
+// Keep complete subtrees shared. Adjacent short fragments form one output
+// leaf, so only that leaf needs line, Unicode and whitespace indexes.
+function compactedNodes() {
+  const nodes = [],
+    parts = [];
   let length = 0;
+  let first, firstStart, firstEnd;
+  const retain = (node, start, end) => {
+    nodes.push(
+      start === 0 && end === node.length
+        ? node
+        : piece(
+            node.buffer,
+            node.start + start,
+            node.start + end,
+            countTrailingWhitespace(node, start, end),
+          ),
+    );
+  };
   const flush = () => {
-    if (pending.length === 1) result.push(pending[0]);
-    else if (pending.length)
-      result.push(
-        piece(
-          bufferFor(pending.map((node) => node.buffer.text.slice(node.start, node.end)).join("")),
-        ),
-      );
-    pending.length = 0;
+    if (!length) return;
+    if (parts.length === 0) retain(first, firstStart, firstEnd);
+    else nodes.push(piece(bufferFor(parts.join(""))));
+    parts.length = 0;
     length = 0;
   };
-  for (const node of nodes) {
-    if (!node.buffer || node.length > MERGE_UNITS) {
+  const append = (node, start, end) => {
+    const units = end - start;
+    if (!node.buffer || units > MERGE_UNITS) {
       flush();
-      result.push(node);
-    } else {
-      if (length + node.length > MERGE_UNITS) flush();
-      pending.push(node);
-      length += node.length;
+      retain(node, start, end);
+      return;
     }
-  }
-  flush();
-  return result;
+    if (length + units > MERGE_UNITS) flush();
+    if (!length) {
+      first = node;
+      firstStart = start;
+      firstEnd = end;
+    } else {
+      if (!parts.length)
+        parts.push(first.buffer.text.slice(first.start + firstStart, first.start + firstEnd));
+      parts.push(node.buffer.text.slice(node.start + start, node.start + end));
+    }
+    length += units;
+  };
+  return {
+    append,
+    finish() {
+      flush();
+      return joinNodes(nodes);
+    },
+  };
 }
 
 function joinNodes(nodes, start = 0, end = nodes.length) {
@@ -598,17 +612,15 @@ class PieceTree {
         throw new RangeError("Batch edits overlap or have reversed bounds");
       previous = edit;
     }
-    const nodes = [];
+    const output = compactedNodes();
     let offset = 0;
     for (const { start, end, text } of planned) {
-      collectNodes(this.#root, offset, start, nodes);
-      if (text.#root) nodes.push(text.#root);
+      collectNodes(this.#root, offset, start, output.append);
+      if (text.#root) output.append(text.#root, 0, text.length);
       offset = end;
     }
-    collectNodes(this.#root, offset, this.length, nodes);
-    // Dense batches index each small output block once, instead of repeatedly
-    // re-indexing a growing prefix for every inserted fragment.
-    return PieceTree.#fromRoot(joinNodes(compactNodes(nodes)));
+    collectNodes(this.#root, offset, this.length, output.append);
+    return PieceTree.#fromRoot(output.finish());
   }
 
   subtext(start, end = this.length) {

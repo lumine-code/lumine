@@ -605,13 +605,14 @@ class TextStore {
   // contract; storage shares untouched pieces and publishes only one root.
   prepareEdits(edits, column = null) {
     const revision = this.#revision;
-    let snapshot, deltas, draft;
+    let snapshot, deltas, draft, columnPatch;
     if (column) {
       // Offsets and row coordinates have already been paired by TextBuffer.
       // Keep just the reverse journal needed for dirty tracking and the word
       // index. Like preparePublication, install the completed root at commit.
       const inserted = asText(column[0].newText);
       const removed = asText("");
+      columnPatch = Patch.fromColumnInsertions(column, inserted, removed);
       const replacements = [];
       deltas = new Array(edits.length);
       for (let i = 0; i < edits.length; i++) {
@@ -640,6 +641,7 @@ class TextStore {
     let active = true;
     return {
       snapshot,
+      columnPatch,
       commit: () => {
         if (!active) throw new Error("Prepared edit is closed");
         active = false;
@@ -649,29 +651,33 @@ class TextStore {
           });
         let oldEnd = zero,
           newEnd = zero;
-        let changes =
-          this.#changes.getChangeCount() === 0
-            ? Patch.fromIndependentChanges(
-                column ??
-                  deltas
-                    .slice()
-                    .reverse()
-                    .map((delta) => {
-                      const newStart = traverse(newEnd, distance(delta.oldRange.start, oldEnd));
-                      oldEnd = delta.oldRange.end;
-                      newEnd = traverse(newStart, extent(delta.inserted));
-                      return {
-                        oldStart: delta.oldRange.start,
-                        oldEnd: delta.oldRange.end,
-                        newStart,
-                        newEnd,
-                        oldTextSource: delta.removed,
-                        newTextSource: delta.inserted,
-                      };
-                    }),
+        let changes;
+        if (!this.#changes.getChangeCount()) {
+          // A column only inserts nonempty strings, so no change is an
+          // identity. Reuse history's persistent root with the saved-state
+          // identity policy for future splices.
+          changes = columnPatch
+            ? columnPatch.copy({ discardIdentityChanges: true })
+            : Patch.fromIndependentChanges(
+                deltas
+                  .slice()
+                  .reverse()
+                  .map((delta) => {
+                    const newStart = traverse(newEnd, distance(delta.oldRange.start, oldEnd));
+                    oldEnd = delta.oldRange.end;
+                    newEnd = traverse(newStart, extent(delta.inserted));
+                    return {
+                      oldStart: delta.oldRange.start,
+                      oldEnd: delta.oldRange.end,
+                      newStart,
+                      newEnd,
+                      oldTextSource: delta.removed,
+                      newTextSource: delta.inserted,
+                    };
+                  }),
                 { discardIdentityChanges: true },
-              )
-            : null;
+              );
+        }
         // With an empty saved revision all changes are a single insertion.
         // Reuse the published root rather than splicing that insertion once
         // per cursor to reconstruct the exact same text.
