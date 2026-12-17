@@ -700,7 +700,7 @@ class TreeSitterLanguageMode {
   // Large independent batches already force a fresh parser tree. Invalidate
   // presentation and injection routing once over their affected extent; the
   // document journal still receives every exact splice for revision tracking.
-  bufferDidChangeBatch(change, count, changes) {
+  bufferDidChangeBatch(change, count, changes, { selectionEdit = false } = {}) {
     if (changes) {
       for (const edit of changes) this.highlightCache.edit(edit);
       change = Object.create(change, { skipPresentation: { value: true } });
@@ -708,9 +708,10 @@ class TreeSitterLanguageMode {
     this.bufferDidChange(change);
     if (this.rootLanguageLayer) {
       this.transactionChangeCount += count - 1;
-      // These batches already require a fresh parse. Let rapid edits share
-      // the same quiet window as large documents, even in a short file.
-      if (count >= TreeSitterParser.bulkEditLimit) this.lastBulkEditAt = performance.now();
+      // Coalesce rapid multicursor input. Other batched operations such as
+      // commenting a block and undo still need the warm tree on return.
+      if (selectionEdit && count >= TreeSitterParser.bulkEditLimit)
+        this.lastBulkEditAt = performance.now();
     }
   }
 

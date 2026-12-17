@@ -1815,10 +1815,10 @@ class TextBuffer {
   applySelectionEdits(edits, expectedRevision) {
     this.#assertEditRevision(expectedRevision);
     if (this.transactCallDepth === 0) throw new Error("Selection edits require a transaction");
-    return this.#applyPlannedEdits(edits, true);
+    return this.#applyPlannedEdits(edits, { selectionEdit: true });
   }
 
-  #applyPlannedEdits(planned, inTransaction = false) {
+  #applyPlannedEdits(planned, { selectionEdit = false } = {}) {
     const source = this.getTextSnapshot();
     const changes = planned.filter(({ range, text }) => {
       if (
@@ -1836,7 +1836,12 @@ class TextBuffer {
     });
     if (!changes.length) return false;
     const apply = () => {
-      if (!this.tryApplyIndependentEdits(changes, true, "edit", validatedRanges)) {
+      if (
+        !this.tryApplyIndependentEdits(changes, true, "edit", {
+          validation: validatedRanges,
+          selectionEdit,
+        })
+      ) {
         let oldEnd = Point.ZERO,
           newEnd = Point.ZERO;
         for (const { range, text } of changes) {
@@ -1864,7 +1869,7 @@ class TextBuffer {
       }
       return true;
     };
-    return inTransaction ? apply() : this.transact(apply);
+    return selectionEdit ? apply() : this.transact(apply);
   }
 
   /**
@@ -2044,7 +2049,12 @@ class TextBuffer {
     return result.count;
   }
 
-  tryApplyIndependentEdits(edits, recordHistory, origin = "edit", validation) {
+  tryApplyIndependentEdits(
+    edits,
+    recordHistory,
+    origin = "edit",
+    { validation, selectionEdit = false } = {},
+  ) {
     if (this.presentationTransfer) return false;
     const requiresIntermediateText = () =>
       Object.values(this.markerLayers).some(
@@ -2271,7 +2281,9 @@ class TextBuffer {
       }
       if (batchLanguageMode) {
         try {
-          batchLanguageMode.bufferDidChangeBatch(displayChange, changes.length, syntaxEvents);
+          batchLanguageMode.bufferDidChangeBatch(displayChange, changes.length, syntaxEvents, {
+            selectionEdit,
+          });
         } catch (error) {
           updateErrors.push(error);
         }

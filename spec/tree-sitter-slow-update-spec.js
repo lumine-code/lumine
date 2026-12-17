@@ -49,7 +49,7 @@ describe("Large-buffer syntax update policy", () => {
     }
   });
 
-  it("coalesces independent row batches and lets explicit syntax demand wake the latest revision", async () => {
+  it("coalesces multicursor typing and lets explicit syntax demand wake the latest revision", async () => {
     jasmine.useRealClock();
     await lumine.packages.activatePackage("language-javascript");
     const editor = await lumine.workspace.open();
@@ -60,20 +60,14 @@ describe("Large-buffer syntax update policy", () => {
       await editor.whenGrammarSettled();
       const mode = buffer.getLanguageMode();
       const original = mode.shouldParseSynchronously();
-      const apply = (text) =>
-        buffer.setTextInIndependentRanges(
-          Array.from({ length: 256 }, (_, row) => ({
-            range: [
-              [row, 6],
-              [row, 6],
-            ],
-            text,
-          })),
-        );
-      apply("x");
+      editor.update({ autoIndent: false });
+      const column = editor.beginColumnSelection([0, 6]);
+      column.update([255, 6]);
+      column.commit();
+      editor.insertText("x");
       const pending = mode.pendingRootUpdatePromise;
       expect(pending).toBeTruthy();
-      apply("a");
+      editor.insertText("a");
       expect(mode.pendingRootUpdatePromise).toBe(pending);
       expect(mode.shouldParseSynchronously()).toBeFalse();
       const release = mode.acquireInputParsePriority(0);
@@ -84,7 +78,7 @@ describe("Large-buffer syntax update policy", () => {
         release();
       }
       expect(mode.rootLanguageLayer.tree.revision).toBe(buffer.getTextRevision());
-      expect(mode.tree.input).toBe("const axvalue=0;\n".repeat(256));
+      expect(mode.tree.input).toBe("const xavalue=0;\n".repeat(256));
       expect(mode.shouldParseSynchronously()).toBe(original);
     } finally {
       editor.destroy();

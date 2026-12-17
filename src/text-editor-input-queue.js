@@ -64,7 +64,7 @@ function runTextInput(editor, input, operation) {
 // on the old cursor and cancels the still-preparing newline.
 function dispatchEditorInput(editor, operation, input) {
   // Package advice and overtype inspect the targets before insertText runs.
-  editor.commitSelectionPreview();
+  editor.commitSelectionPreview?.();
   const intent = editor.selectionIntent;
   const invoke = () => {
     if (editor.isDestroyed?.() || editor.selectionIntent !== intent) return false;
