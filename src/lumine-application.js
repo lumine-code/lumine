@@ -1577,6 +1577,8 @@ module.exports = class LumineApplication extends EventEmitter {
       if (!preserveFocus) {
         if (openedWindow.isMinimized()) {
           openedWindow.restore();
+          // Explicitly focus the restored window on Windows.
+          if (process.platform === "win32") openedWindow.focus();
         } else {
           openedWindow.focus();
         }

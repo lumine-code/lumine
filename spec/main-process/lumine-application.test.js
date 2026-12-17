@@ -103,6 +103,34 @@ describe("LumineApplication", function () {
     }
   });
 
+  it("focuses the restored --add target on Windows without activating another window", async function () {
+    const [oldest] = await scenario.launch(parseCommandLine(["a"]));
+    const target = await scenario.open(parseCommandLine(["--new-window", "b"]));
+    const app = scenario.getApplication(0);
+    const focusApplication = sinon.stub(electron.app, "focus");
+    oldest.focus.resetHistory();
+    target.focus.resetHistory();
+    target.isMinimized.returns(true);
+    target.restore = sinon.spy();
+
+    const options = parseCommandLine(["--add", "c"]);
+    options.pathsToOpen = scenario.convertPaths(options.pathsToOpen);
+    options.preserveFocus = false;
+    const opened = await app.openWithOptions(options);
+
+    assert.strictEqual(opened, target);
+    assert.isTrue(target.restore.calledOnce);
+    assert.isFalse(oldest.focus.called);
+    assert.strictEqual(focusApplication.called, process.platform === "darwin");
+    if (process.platform === "win32") {
+      assert.isTrue(target.focus.calledOnce);
+      sinon.assert.callOrder(target.restore, target.focus);
+    } else {
+      assert.isFalse(target.focus.called);
+    }
+    await scenario.assert("[a _] [b,c _]");
+  });
+
   describe("routing while windows are closing", function () {
     it("opens a file in a fresh window instead of the closing focused project", async function () {
       const [closing] = await scenario.launch(parseCommandLine(["a"]));
