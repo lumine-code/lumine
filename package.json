@@ -27,13 +27,13 @@
   "license": "MIT",
   "electronVersion": "45.8.1",
   "dependencies": {
-    "@babel/core": "8.1.7",
+    "@babel/core": "8.1.8",
     "@babel/plugin-proposal-decorators": "8.1.7",
     "@babel/plugin-transform-class-properties": "8.1.5",
     "@babel/plugin-transform-json-strings": "8.1.5",
     "@babel/plugin-transform-private-methods": "8.1.5",
     "@babel/plugin-transform-private-property-in-object": "8.1.5",
-    "@babel/plugin-transform-typescript": "8.1.7",
+    "@babel/plugin-transform-typescript": "8.1.8",
     "@babel/preset-flow": "8.1.7",
     "@babel/preset-react": "8.1.5",
     "@jasminejs/reporters": "1.1.0",
@@ -193,7 +193,7 @@
     "benchmark:text-model-renderer": "npm run test:only -- benchmark/text-model-renderer-spec.js"
   },
   "devDependencies": {
-    "@babel/parser": "^8.1.7",
+    "@babel/parser": "^8.1.8",
     "@electron/asar": "4.3.4",
     "@electron/rebuild": "4.2.1",
     "@eslint/js": "^10.0.1",
