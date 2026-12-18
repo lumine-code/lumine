@@ -342,6 +342,27 @@ describe("lumine.tools.highlightText", () => {
     expect(lines.querySelector(".syntax--deleted")).not.toBeNull();
   });
 
+  it("highlights every diff line beyond the worker's initial viewport", async () => {
+    jasmine.useRealClock();
+    await lumine.packages.activatePackage("language-diff");
+    const execution = lumine.grammars.syntaxExecution;
+    lumine.grammars.syntaxExecution = "worker";
+    try {
+      const markers = ["+", "!", "-"];
+      const scopes = ["inserted", "changed", "deleted"];
+      const rows = Array.from({ length: 322 }, (_, i) => `${markers[i % 3]} assets/file-${i}.png`);
+      const lines = await lumine.tools.highlightText(rows.join("\n"), "source.diff");
+      expect(Array.from(lines.children, (line) => line.textContent)).toEqual(rows);
+      const highlighted = Array.from(
+        lines.children,
+        (line, i) => line.querySelector(`.syntax--${scopes[i % 3]}`)?.textContent,
+      );
+      expect(highlighted).toEqual(rows);
+    } finally {
+      lumine.grammars.syntaxExecution = execution;
+    }
+  });
+
   it("skips missing grammars and disposes pending editors on cancellation", async () => {
     await lumine.packages.activatePackage("language-json");
     const build = spyOn(lumine.workspace, "buildTextEditor").and.callThrough();

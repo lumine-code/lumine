@@ -1,3 +1,6 @@
+const { PAINT_TILE_ROWS } = require("./syntax-worker-protocol");
+const waitWithSignal = require("./wait-with-signal");
+
 /**
  * @public
  * @status public
@@ -32,16 +35,33 @@ async function renderEditorLines(editor, signal) {
   signal?.addEventListener("abort", cancel, { once: true });
   try {
     if (signal?.aborted || editor.isDestroyed()) return null;
-    // Destruction must also finish a render whose grammar never settles.
-    const settled = await Promise.race([
-      editor.whenGrammarSettled({ signal: controller.signal }),
-      new Promise((resolve) => {
-        if (controller.signal.aborted) resolve(false);
-        else controller.signal.addEventListener("abort", () => resolve(false), { once: true });
-      }),
-    ]);
-    if (!settled || controller.signal.aborted) return null;
-    return copyLines(editor);
+    editor.update({ unwrappedLineLengthLimit: Infinity });
+    editor.displayLayer.clearSpatialIndex();
+    const mode = editor.getBuffer().getLanguageMode();
+    const count = editor.getScreenLineCount();
+    const fragment = document.createDocumentFragment();
+    // Inline grammar settlement flushes the requested rows. A worker paints
+    // separately, so copy one batch at a time before its cache can evict it.
+    const batchSize = mode.asynchronousSyntax ? PAINT_TILE_ROWS : count;
+    for (let start = 0; start < count; start += batchSize) {
+      const end = Math.min(start + batchSize, count);
+      editor.displayLayer.prepareHighlightingForScreenRows(start, end, editor, {
+        priority: 1,
+        prefetch: false,
+        maxColumns: Infinity,
+      });
+      if (start === 0) {
+        const settled = editor.whenGrammarSettled({ signal: controller.signal });
+        if (!(await waitWithSignal(settled, controller.signal))) return null;
+      }
+      if (mode.asynchronousSyntax) {
+        await waitWithSignal(mode.refresh(), controller.signal);
+        if (mode.getHighlightingStatus().state !== "ready") return null;
+      }
+      if (controller.signal.aborted || editor.getBuffer().getLanguageMode() !== mode) return null;
+      copyLines(editor, fragment, start, end);
+    }
+    return fragment;
   } catch {
     return null;
   } finally {
@@ -52,17 +72,14 @@ async function renderEditorLines(editor, signal) {
 }
 
 // Detached fragments have no rendered editor DOM. Read the display model directly.
-function copyLines(editor) {
-  editor.update({ unwrappedLineLengthLimit: Infinity });
-  editor.displayLayer.clearSpatialIndex();
-  const replacement = document.createDocumentFragment();
-  for (let row = 0; row < editor.getScreenLineCount(); row++) {
+function copyLines(editor, replacement, start, end) {
+  for (let row = start; row < end; row++) {
     const line = document.createElement("div");
     line.className = "line";
     const openScopes = [];
     const scopeElements = [line];
 
-    for (const token of editor.tokensForScreenRow(row)) {
+    for (const token of editor.tokensForScreenRow(row, { highlightingOwner: editor })) {
       let sharedScopeCount = 0;
       while (
         sharedScopeCount < openScopes.length &&
@@ -85,7 +102,6 @@ function copyLines(editor) {
     }
     replacement.appendChild(line);
   }
-  return replacement;
 }
 
 module.exports = { highlightText, renderEditorLines };
