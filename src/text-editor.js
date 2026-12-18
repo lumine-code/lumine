@@ -255,9 +255,8 @@ module.exports = class TextEditor {
     this.scrollPastEnd = params.scrollPastEnd != null ? params.scrollPastEnd : false;
     this.wheelScrollMultiplier =
       params.wheelScrollMultiplier != null ? params.wheelScrollMultiplier : 0.5;
-    // null means "not managed": editors that no TextEditorFactory configures
-    // (for example editors embedded in package views) follow the global
-    // smooth-scrolling settings instead of silently disabling the feature.
+    // A null override lets editors outside TextEditorFactory, including
+    // embedded package views, follow the global animation settings.
     this.smoothScrolling = params.smoothScrolling != null ? params.smoothScrolling : null;
     this.wheelScrollDuration =
       params.wheelScrollDuration != null ? params.wheelScrollDuration : null;
@@ -266,7 +265,7 @@ module.exports = class TextEditor {
     this.altWheelScrollMultiplier =
       params.altWheelScrollMultiplier != null ? params.altWheelScrollMultiplier : 8;
     this.commandScrollDistance =
-      params.commandScrollDistance != null ? params.commandScrollDistance : 1;
+      params.commandScrollDistance != null ? params.commandScrollDistance : 0.25;
     this.softWrapDebounceInterval =
       params.softWrapDebounceInterval != null ? params.softWrapDebounceInterval : 0;
     this.editorWidthInChars = params.editorWidthInChars;
@@ -686,6 +685,7 @@ module.exports = class TextEditor {
 
   updateSmoothScrolling(value, finish) {
     this.smoothScrolling = value;
+    if (this.component && !this.getSmoothScrolling()) this.component.stopSmoothScrolling();
     if (finish) this.finishUpdate();
   }
 
@@ -8903,7 +8903,7 @@ module.exports = class TextEditor {
    * @public
    * @status experimental
    *
-   * Are mouse wheel and scroll command movements animated?
+   * Is smooth scrolling enabled for wheel input, scroll commands and held Up and Down keys?
    *
    * @returns {Boolean}
    */
@@ -8931,9 +8931,9 @@ module.exports = class TextEditor {
    * @public
    * @status experimental
    *
-   * Maximum animation duration in milliseconds for `editor:scroll-up` and
-   * `editor:scroll-down`. Long movements and existing velocity can shorten it.
-   * A duration of zero scrolls without a glide.
+   * Time in milliseconds for one normal or precise scroll step. With smooth
+   * scrolling enabled, holding either shortcut continues at the same speed.
+   * Zero selects immediate steps with system key repeat.
    *
    * @returns {Number} non-negative duration in milliseconds.
    */
@@ -8959,9 +8959,9 @@ module.exports = class TextEditor {
    * @public
    * @status experimental
    *
-   * Distance scrolled by `editor:scroll-up` and `editor:scroll-down`, measured
-   * in editor heights. Seeded from config; the increase/decrease scroll
-   * distance commands adjust it per editor.
+   * Distance of one normal scroll step in editor heights. Precise scrolling
+   * uses one quarter of this distance over the same duration. Both modes
+   * leave the cursor in place in the document.
    *
    * @returns {Number} positive distance in editor heights.
    */

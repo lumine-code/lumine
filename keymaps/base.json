@@ -98,8 +98,8 @@
     "alt-down": "editor:select-smaller-syntax-node",
     "alt-pageup": "editor:scroll-up",
     "alt-pagedown": "editor:scroll-down",
-    "alt-shift-pageup": "editor:increase-scroll-distance",
-    "alt-shift-pagedown": "editor:decrease-scroll-distance",
+    "alt-shift-pageup": "editor:scroll-up-precisely",
+    "alt-shift-pagedown": "editor:scroll-down-precisely",
     // Sublime Parity
     "tab": "editor:indent",
     "enter": "editor:newline",

@@ -94,7 +94,8 @@ describe("TextEditor", () => {
       try {
         expect(embedded.getWheelScrollMultiplier()).toBe(0.5);
         expect(embedded.getAltWheelScrollMultiplier()).toBe(8);
-        expect(embedded.getCommandScrollDistance()).toBe(1);
+        expect(lumine.config.get("editor.commandScrollDistance")).toBe(0.25);
+        expect(embedded.getCommandScrollDistance()).toBe(0.25);
         lumine.config.set("editor.wheelScrollDuration", 140);
         lumine.config.set("editor.commandScrollDuration", 260);
         lumine.config.set("editor.smoothScrolling", false);

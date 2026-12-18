@@ -109,6 +109,18 @@ A non-mini text editor without an explicit `autoHeight` setting adopts the pane'
 
 Custom center items optionally implement `copy({ signal })` to support another view. Copying silently skips when that method is absent or the optional `canCopy()` returns false. Resource uniqueness independently uses `getSingletonKey()`. The workspace provides the shared focus, move and copy commands; see [Pane items](pane-items.md) for identity, document ownership and lifecycle requirements.
 
+## Scrolling the view
+
+`editor:scroll-up` and `editor:scroll-down` move the viewport by one normal step without changing the cursor or selection. `editor:scroll-up-precisely` and `editor:scroll-down-precisely` move it by one quarter of that distance. The default Alt+Page Up and Alt+Page Down bindings use the normal step. Adding Shift selects the precise step without changing editor settings.
+
+`editor.getCommandScrollDistance()` returns the normal step in editor heights, defaulting to `0.25`. `editor.getCommandScrollDuration()` returns the shared step duration in milliseconds, defaulting to `150`. With smooth scrolling enabled and a positive duration, holding the shortcut scrolls at `1000 * distance / duration` editor heights per second using the active mode's distance. The bound command determines the initial mode, even for custom shortcuts. The first step completes in that mode. Changing Shift during a hold switches to the other mode until Shift returns to its initial state. At zero duration or with smooth scrolling disabled, each command moves one step immediately.
+
+Consecutive commands in the same direction finish each requested step in order, even when different keys alternate between normal and precise steps. A reversal starts from the current view position. Wheel and scrollbar input supersede queued keyboard movement.
+
+The editor tracks the original key press through keymap resolution and the input queue. A command resolved after keyup runs as a single step. During a hold, changing Shift adjusts the speed without dispatching another binding on repeat. Releasing Alt before the page key ends continuous scrolling and suppresses further repeats of that key until you release it.
+
+Use the reveal methods below when a particular location needs to be visible. Holding an arrow key moves the cursor and can scroll the view at a margin. Wheel input and arrow navigation both have timing independent of the scroll commands.
+
 ## Revealing positions
 
 The text editor's `scrollToBufferPosition`, `scrollToScreenPosition`, `scrollToScreenRange`, and `scrollToCursorPosition` methods accept one `mode` option:

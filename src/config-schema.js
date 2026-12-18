@@ -600,7 +600,7 @@ const configSchema = {
       smoothScrolling: {
         title: "Smooth Scrolling",
         description:
-          "Animate wheel scrolling and the editor:scroll-up/down commands with a cubic curve. System momentum keeps its own deceleration.",
+          "Smooth wheel input and scroll commands. Hold Up or Down at a scroll margin to move the text under the cursor. Hold Alt+Page Up or Alt+Page Down to scroll the view without moving the cursor in the document.",
         type: "boolean",
         scopeResolution: "grammar",
         default: true,
@@ -636,24 +636,24 @@ const configSchema = {
         default: 8,
       },
       commandScrollDuration: {
-        title: "Command Scroll Duration (ms)",
+        title: "Scroll Step Duration (ms)",
         description:
-          "Maximum animation duration for editor:scroll-up/down, in milliseconds. Large movements finish sooner. Set 0 to skip interpolation.",
+          "Time for one normal or precise step. Hold the shortcut to continue at the same speed. Set 0 for immediate steps with system key repeat.",
         type: "integer",
         scopeResolution: "grammar",
         minimum: 0,
         maximum: 5000,
-        default: 180,
+        default: 150,
       },
       commandScrollDistance: {
-        title: "Command Scroll Distance (Editor Heights)",
+        title: "Scroll Step Distance (Editor Heights)",
         description:
-          "Distance for editor:scroll-up/down, measured in editor heights. 1 moves one full height. The increase/decrease-scroll-distance commands adjust it per editor without changing this setting.",
+          "Alt+Page Up or Alt+Page Down scrolls this fraction of the editor height. Add Shift for a precise step with one quarter of the distance and speed.",
         type: "number",
         scopeResolution: "grammar",
         minimum: 0.015625,
         maximum: 64,
-        default: 1,
+        default: 0.25,
       },
       ctrlWheelScrollsAllPanes: {
         title: "Ctrl Wheel Scrolls All Panes",

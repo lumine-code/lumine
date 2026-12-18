@@ -156,6 +156,17 @@ class ScrollAnimator {
     return this.requestScroll(x, y, duration, time, true);
   }
 
+  // Return null to settle at the last accepted position. A frame's optional
+  // isDone predicate runs after scroll observers have seen the new position.
+  scrollContinuously(top, stepVertical, release) {
+    if (this.animation) return false;
+    const time = this.prepareRequest();
+    if (time === null) return false;
+    this.targetScrollTop = top;
+    this.start(time, stepVertical, release);
+    return true;
+  }
+
   prepareRequest(timestamp, reset) {
     // A window transfer also changes the time origin for input and frames.
     const window = this.ownerWindow;
@@ -178,11 +189,18 @@ class ScrollAnimator {
       if (!this.animation.window?.closed) this.caf(this.frameHandle);
       this.frameHandle = null;
     }
-    this.lastUpdateTime = null;
-    const wasAnimating = this.isAnimating();
+    this.endAnimation();
+  }
+
+  endAnimation() {
+    const animation = this.animation;
     this.animation = null;
+    this.lastUpdateTime = null;
     this.syncToComponent();
-    if (wasAnimating) this.component.element.emitter.emit("did-end-scroll-animation");
+    if (!animation) return;
+    // An end observer can start a new gesture synchronously.
+    animation.release?.();
+    this.component.element.emitter.emit("did-end-scroll-animation");
   }
 
   // A hidden surface needs no more frames, but retains all accepted motion
@@ -193,7 +211,7 @@ class ScrollAnimator {
     if (this.frameHandle != null && !this.animation.window?.closed) this.caf(this.frameHandle);
     // Publishing the endpoint can synchronously accept another scroll. Keep
     // the lifecycle, but retire callbacks from before this forced publication.
-    this.animation = { window: this.animation.window };
+    this.animation = { window: this.animation.window, release: this.animation.release };
     this.targetScrollTop = this.virtualScrollTop = clamp(
       this.targetScrollTop,
       0,
@@ -380,9 +398,9 @@ class ScrollAnimator {
     return this.component.getScrollLeft();
   }
 
-  start(timestamp) {
+  start(timestamp, stepVertical, release) {
     if (this.animation) return;
-    const animation = { window: this.ownerWindow };
+    const animation = { window: this.ownerWindow, stepVertical, release };
     this.animation = animation;
     this.lastUpdateTime = timestamp;
     this.component.element.emitter.emit("did-start-scroll-animation");
@@ -409,7 +427,18 @@ class ScrollAnimator {
     this.frameHandle = null;
     elapsed = Math.max(0, elapsed);
     this.lastUpdateTime += elapsed;
-    this.advanceMotion(elapsed);
+    let isDone;
+    if (animation.stepVertical) {
+      const frame = animation.stepVertical(elapsed, this.virtualScrollTop, this.targetScrollTop);
+      if (this.animation !== animation) return;
+      const max = this.component.getMaxScrollTop();
+      this.targetScrollTop = clamp(frame?.target ?? this.targetScrollTop, 0, max);
+      this.virtualScrollTop = clamp(frame?.top ?? this.targetScrollTop, 0, max);
+      if (!frame) animation.stepVertical = null;
+      else isDone = frame.isDone;
+    } else {
+      this.advanceMotion(elapsed);
+    }
 
     // Publish one coherent position. Scroll observers can advance the virtual
     // viewport again while either setter or the render callback is running.
@@ -432,14 +461,12 @@ class ScrollAnimator {
     }
     if (this.animation !== animation) return;
 
+    if (isDone?.()) animation.stepVertical = null;
     const unpublished = top !== this.virtualScrollTop || left !== this.virtualScrollLeft;
-    if (unpublished || this.pendingX() !== 0 || this.pendingY() !== 0) {
+    if (animation.stepVertical || unpublished || this.pendingX() !== 0 || this.pendingY() !== 0) {
       this.#scheduleFrame(animation);
     } else {
-      this.animation = null;
-      this.lastUpdateTime = null;
-      this.syncToComponent();
-      this.component.element.emitter.emit("did-end-scroll-animation");
+      this.endAnimation();
     }
   }
 

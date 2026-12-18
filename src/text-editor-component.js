@@ -4,6 +4,7 @@ const LineTopIndex = require("./line-top-index");
 const TextEditor = require("./text-editor");
 const PendingScrollAnchor = require("./pending-scroll-anchor");
 const ScrollAnimator = require("./scroll-animator");
+const KeyboardScroll = require("./keyboard-scroll");
 const AnimationFrame = require("./animation-frame");
 const { originForOffset, physicalExtent } = require("./scroll-coordinate-space");
 const { idleDisposals } = require("./idle-disposal-queue");
@@ -294,6 +295,7 @@ module.exports = class TextEditorComponent {
 
     this.measuredContent = false;
     this.scrollAnimator = new ScrollAnimator(this);
+    this.keyboardScroll = new KeyboardScroll(this);
     this.queryGuttersToRender();
     this.queryMaxLineNumberDigits();
     this.observeBlockDecorations();
@@ -311,6 +313,7 @@ module.exports = class TextEditorComponent {
       // A nested same-model update is a no-op. Only a real replacement with
       // fresh ownership supersedes the model change currently being applied.
       if (this.props.model !== previousProps.model || this.blockDecorationOwner) return;
+      this.keyboardScroll.blur();
       this.takeOverScroll();
       this.pendingScrollLeftColumn = null;
       previousProps.model.component = null;
@@ -583,6 +586,7 @@ module.exports = class TextEditorComponent {
     }
 
     this.updateContentScrollTransform();
+    if (this.keyboardScroll.pin) this.refs.cursorsAndInput.positionPin(this.renderedScrollTop);
     if (vertical) {
       this.refs.gutterContainer.updateScrollTop(this.getScrollTop());
       this.refs.verticalScrollbar.updateScrollPosition(this.getScrollTop());
@@ -876,6 +880,7 @@ module.exports = class TextEditorComponent {
       this.canScrollHorizontally() && this.getHorizontalScrollbarHeight() > 0;
 
     let retryAutoscroll = false;
+    let remeasureCursor = false;
     if (autoscroll && autoscroll.request === this.pendingAutoscroll) {
       this.derivedDimensionsCache = {};
       const { request, screenRange, generation } = autoscroll;
@@ -889,7 +894,16 @@ module.exports = class TextEditorComponent {
         ) {
           this.autoscrollVertically(screenRange, request.options);
         }
-        if (request === this.pendingAutoscroll) this.clearPendingAutoscroll();
+        if (request === this.pendingAutoscroll) {
+          this.clearPendingAutoscroll();
+          // A horizontal correction can cancel an animation. Retarget only
+          // after both axes have settled and the request is still current.
+          if (request.animatedTop != null) {
+            this.keyboardScroll.followCursor(request, screenRange.start.row);
+            // Pinning the line can change its CSS after the horizontal pass.
+            remeasureCursor = this.lineGeometryUpdates.size > 0;
+          }
+        }
       }
     }
 
@@ -898,6 +912,7 @@ module.exports = class TextEditorComponent {
 
     return (
       gutterDimensionsChanged ||
+      remeasureCursor ||
       retryAutoscroll ||
       wasHorizontalScrollbarVisible !== isHorizontalScrollbarVisible ||
       originForOffset(this.getScrollLeft()) !== (this.renderOriginLeft || 0) ||
@@ -1126,7 +1141,13 @@ module.exports = class TextEditorComponent {
     this.updateLineTilesElement();
     this.highlightsComponent.update(this.buildHighlightsProps());
     this.syncLineTiles();
+    if (this.keyboardScroll.pin) {
+      const row = this.props.model.getLastCursor().getScreenRow();
+      this.refs.cursorsAndInput.movePinToLine(this.lineComponentForRow(row));
+    }
     this.refs.cursorsAndInput.update(this.buildCursorsAndInputProps());
+    if (this.keyboardScroll.pin && this.measuredContent)
+      this.refs.cursorsAndInput.positionPin(this.renderedScrollTop);
     this.updateBlockDecorationMeasurementArea();
     this.syncScrollbars();
     this.syncOverlayDecorations();
@@ -3236,6 +3257,7 @@ module.exports = class TextEditorComponent {
   }
 
   didDetach() {
+    this.keyboardScroll.blur();
     if (this.props.model.isDestroyed()) this.takeOverScroll();
     this.disposeScrollbarActivity();
     if (this.attached) {
@@ -3299,6 +3321,7 @@ module.exports = class TextEditorComponent {
   }
 
   didHide() {
+    this.keyboardScroll.blur();
     if (this.visible) {
       this.visible = false;
       this.props.model.setVisible(false);
@@ -3334,6 +3357,7 @@ module.exports = class TextEditorComponent {
   }
 
   didBlurHiddenInput(event) {
+    this.keyboardScroll.blur();
     if (this.element !== event.relatedTarget && !this.element.contains(event.relatedTarget)) {
       this.focused = false;
       this.stopCursorBlinking();
@@ -3408,6 +3432,7 @@ module.exports = class TextEditorComponent {
   // smooth scrolling is enabled. Returns whether the scroll was accepted, so wheel
   // events can chain to outer scroll containers when the editor is at an edge.
   applyWheelScroll(x, y, timestamp, momentum = false, distanceScale = 1) {
+    if (x || y) this.keyboardScroll.interrupt();
     const model = this.props.model;
     const wheelScrollMultiplier = model.getWheelScrollMultiplier();
     const smooth = model.getSmoothScrolling() && !model.isMini();
@@ -3420,8 +3445,15 @@ module.exports = class TextEditorComponent {
     });
   }
 
-  applyScrollDelta(x, y, { smooth, ...animation }) {
+  stopSmoothScrolling() {
+    if (this.pendingAutoscroll?.direction) this.pendingAutoscroll.direction = 0;
+    if (this.keyboardScroll.pin) this.scrollAnimator.finish();
+    else if (this.scrollAnimator.isAnimating()) this.scrollAnimator.cancel();
+  }
+
+  applyScrollDelta(x, y, { smooth, page, ...animation }) {
     if (x === 0 && y === 0) return false;
+    if (page && this.scrollAnimator.isAnimating()) this.scrollAnimator.cancel();
     if (y !== 0 && (this.pendingScrollAnchor || this.pendingReflowScrollAnchor)) {
       // The delta is relative to the reading position in the new geometry.
       // Settle that position before taking over from the pending anchor.
@@ -3433,7 +3465,9 @@ module.exports = class TextEditorComponent {
     if (smooth) {
       const request = this.pendingAutoscroll;
       const intent = this.scrollIntentVersion;
-      const accepted = this.scrollAnimator.scrollBy({ x, y, ...animation });
+      const accepted = page
+        ? this.keyboardScroll.startPage(page, y)
+        : this.scrollAnimator.scrollBy({ x, y, ...animation });
       // Starting a glide can synchronously notify observers. A newer reveal
       // from that notification owns the viewport by the time we return here.
       if (accepted && request === this.pendingAutoscroll && intent === this.scrollIntentVersion)
@@ -3529,11 +3563,13 @@ module.exports = class TextEditorComponent {
   didDragScrollbar({ dragging, orientation }) {
     this.syncScrollbarVisibility();
     if (!dragging) return;
+    this.keyboardScroll.interrupt();
     this.takeOverScroll({ horizontalOnly: orientation === "horizontal" });
     this.scrollAnimator.cancel();
   }
 
   didScrollScrollbar({ orientation, position }) {
+    this.keyboardScroll.interrupt();
     this.takeOverScroll({ horizontalOnly: orientation === "horizontal" });
     this.scrollAnimator.cancel();
     let scrollPositionChanged = false;
@@ -3723,6 +3759,7 @@ module.exports = class TextEditorComponent {
   }
 
   didTextInput(event) {
+    if (this.keyboardScroll.pin) this.scrollAnimator.finish();
     const kind = this.compositionCheckpoint ? "composition" : "insert";
     if (this.compositionCheckpoint) {
       this.props.model.revertToCheckpoint(this.compositionCheckpoint);
@@ -3781,6 +3818,7 @@ module.exports = class TextEditorComponent {
   // keypress, meaning we're *holding* the _same_ key we initially pressed.
   // Got that?
   didKeydown(event) {
+    this.keyboardScroll.keydown(event);
     // Stop dragging when user interacts with the keyboard. This prevents
     // unwanted selections in the case edits are performed while selecting text
     // at the same time. Modifier keys are exempt to preserve the ability to
@@ -3815,6 +3853,7 @@ module.exports = class TextEditorComponent {
   }
 
   didKeyup(event) {
+    this.keyboardScroll.keyup(event);
     if (this.lastKeydownBeforeKeypress && this.lastKeydownBeforeKeypress.code === event.code) {
       this.lastKeydownBeforeKeypress = null;
     }
@@ -3831,6 +3870,7 @@ module.exports = class TextEditorComponent {
   //   4. compositionend fired
   //   5. textInput fired; event.data == the completion string
   didCompositionStart() {
+    if (this.keyboardScroll.pin) this.scrollAnimator.finish();
     // Workaround for Chromium not preventing composition events when
     // preventDefault is called on the keydown event that precipitated them.
     if (this.lastKeydown && this.lastKeydown.defaultPrevented) {
@@ -3862,6 +3902,7 @@ module.exports = class TextEditorComponent {
   }
 
   didMouseDownOnContent(event) {
+    this.keyboardScroll.interrupt();
     const { model } = this.props;
     const { target, button, detail, ctrlKey, shiftKey, metaKey } = event;
     const platform = this.getPlatform();
@@ -3971,6 +4012,7 @@ module.exports = class TextEditorComponent {
   }
 
   didMouseDownOnLineNumberGutter(event) {
+    this.keyboardScroll.interrupt();
     const { model } = this.props;
     const { target, button, ctrlKey, shiftKey, metaKey } = event;
 
@@ -4202,8 +4244,10 @@ module.exports = class TextEditorComponent {
     this.pendingScrollLeftColumn = null;
     const position = target?.bufferPosition;
     const tracker = position && this.props.model.getBuffer().trackTransactionPosition(position);
-    this.pendingAutoscroll = { ...autoscroll, target, tracker };
-    if (this.scrollAnimator.isAnimating()) this.scrollAnimator.cancel();
+    const direction = target?.cursor ? this.keyboardScroll.direction : 0;
+    this.pendingAutoscroll = { ...autoscroll, target, tracker, direction };
+    if (this.scrollAnimator.isAnimating() && this.keyboardScroll.pin?.direction !== direction)
+      this.scrollAnimator.cancel();
     this.scheduleUpdate();
   }
 
@@ -4312,6 +4356,7 @@ module.exports = class TextEditorComponent {
   }
 
   autoscrollVertically(screenRange, options) {
+    if (this.pendingAutoscroll) this.pendingAutoscroll.animatedTop = null;
     const screenRangeTop = this.pixelPositionAfterBlocksForRow(screenRange.start.row);
     const screenRangeBottom =
       this.pixelPositionAfterBlocksForRow(screenRange.end.row) + this.getLineHeight();
@@ -4363,14 +4408,56 @@ module.exports = class TextEditorComponent {
     const relativeTop = rangeTop - this.getScrollTop();
 
     if (relativeTop < Math.min(topOffset, bottomOffset)) {
-      this.setAutoscrollTop(rangeTop - topOffset);
+      this.setAutoscrollTop(rangeTop - topOffset, margin);
     } else if (relativeTop > Math.max(topOffset, bottomOffset)) {
-      this.setAutoscrollTop(rangeTop - bottomOffset);
+      this.setAutoscrollTop(rangeTop - bottomOffset, margin);
     }
   }
 
-  setAutoscrollTop(top) {
+  setAutoscrollTop(top, margin = 0) {
+    const request = this.pendingAutoscroll;
+    if (
+      request?.direction &&
+      this.visible &&
+      top >= 0 &&
+      Math.round(top) <= this.getMaxScrollTop()
+    ) {
+      const distance = (top - this.getScrollTop()) * request.direction;
+      // Keep the real insertion row on screen even during a burst of input.
+      if (distance > 0 && distance <= margin) {
+        request.animatedTop = top;
+        return;
+      }
+    }
     return this.setScrollTop(top);
+  }
+
+  lineComponentForRow(row) {
+    const screenLine = this.renderedScreenLineForRow(row);
+    return this.lineComponentsByScreenLineId.get(screenLine?.id);
+  }
+
+  pinCursor(row, y) {
+    this.refs.cursorsAndInput.pinCursor(
+      this.refs,
+      this.lineComponentForRow(row),
+      y,
+      this.getLineHeight(),
+    );
+  }
+
+  releaseCursorPin() {
+    if (!this.refs.cursorsAndInput.releasePin()) return;
+    // A pending reveal or a measurement in progress already owns the next pass.
+    if (
+      this.measuredContent &&
+      !this.pendingAutoscroll &&
+      this.attached &&
+      this.visible &&
+      !this.suppressUpdates &&
+      !this.props.model.isDestroyed()
+    )
+      this.updateSync();
   }
 
   autoscrollHorizontally(screenRange, options, target) {
@@ -5506,6 +5593,7 @@ module.exports = class TextEditorComponent {
 
   didChangeSelectionRange(event) {
     const { model } = this.props;
+    if (this.keyboardScroll.pin && !this.keyboardScroll.direction) this.scrollAnimator.cancel();
 
     if (this.getPlatform() === "linux") {
       // Buffer edits move selections to follow their text; they are not a new

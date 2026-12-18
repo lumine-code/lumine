@@ -144,6 +144,32 @@ lumine-text-editor {
     }
   }
 
+  /* The text and line numbers scroll behind a fixed highlight during a
+     repeated vertical cursor movement. Keep embedded editors independent. */
+  .pinned-cursor-line,
+  [data-pinned-cursor] > .gutter-container::after {
+    position: absolute;
+    pointer-events: none;
+    inset-inline: 0;
+    top: var(--pinned-cursor-top);
+    height: var(--pinned-cursor-height);
+  }
+
+  [data-pinned-cursor] > .gutter-container::after {
+    content: "";
+    z-index: 1;
+    background: var(--syntax-cursor-line-background-color, transparent);
+  }
+
+  [data-pinned-cursor] > .gutter-container > div > .gutter .line-number.active-line-number {
+    --syntax-gutter-background-color-selected: transparent;
+    --syntax-gutter-text-color-selected: var(--syntax-gutter-text-color);
+  }
+
+  .editor-content-viewport > .pinned-cursor-line + div {
+    background-color: transparent !important;
+  }
+
   .fold-marker {
     contain: layout size paint style; /* contain_all */
     cursor: default;

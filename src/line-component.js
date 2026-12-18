@@ -65,10 +65,7 @@ module.exports = class LineComponent {
     this.updateHorizontalPosition(newProps);
     if (this.props.lineDecoration !== newProps.lineDecoration) {
       this.props.lineDecoration = newProps.lineDecoration;
-      this.element.className = this.buildClassName();
-      // A theme can change the font or ligatures on the active row.
-      this.invalidateTextGeometry();
-      this.queueShapingUpdate();
+      this.updateLineClass();
     }
 
     if (this.props.screenRow !== newProps.screenRow) {
@@ -490,10 +487,27 @@ module.exports = class LineComponent {
     (this.cursorAnchors ??= new Map()).set(column, anchor);
   }
 
+  setCursorLinePinned(pinned) {
+    if (!this.ownsElement()) return;
+    this.cursorLinePinned = pinned;
+    return this.updateLineClass();
+  }
+
+  updateLineClass() {
+    const className = this.buildClassName();
+    if (this.element.className === className) return false;
+    this.element.className = className;
+    // Theme rules for the cursor line can change spacing, fonts and ligatures.
+    this.invalidateTextGeometry();
+    this.queueShapingUpdate();
+    return true;
+  }
+
   buildClassName() {
     const { lineDecoration } = this.props;
     let className = "line";
     if (lineDecoration != null) className = className + " " + lineDecoration;
+    if (this.cursorLinePinned) return className.replace(/ cursor-line(?= |$)/g, "");
     return className;
   }
 };

@@ -56,6 +56,57 @@ module.exports = class CursorsAndInputComponent {
     this.lastClassName = className;
   }
 
+  pinCursor({ clientContainer, contentViewport }, line, y, height) {
+    const doc = this.element.ownerDocument;
+    const band = doc.createElement("div");
+    if (line?.element.classList.contains("cursor-line")) {
+      // Measure just the theme's cursor style in the same tile. The real row
+      // may also have diff, diagnostic or other package decorations.
+      band.className = "line cursor-line";
+      line.element.parentElement.appendChild(band);
+      const style = doc.defaultView.getComputedStyle(band);
+      band.style.boxShadow = style.boxShadow;
+      band.style.backgroundColor = style.backgroundColor;
+    }
+    band.className = "pinned-cursor-line";
+    // Draw behind the text so even a fully opaque theme color leaves glyphs visible.
+    contentViewport.prepend(band);
+    clientContainer.setAttribute("data-pinned-cursor", "");
+    clientContainer.style.setProperty("--pinned-cursor-top", y + "px");
+    clientContainer.style.setProperty("--pinned-cursor-height", height + "px");
+    this.pin = { y, band, clientContainer };
+    this.movePinToLine(line);
+  }
+
+  movePinToLine(line) {
+    if (!this.pin) return;
+    if (this.pin.line !== line) {
+      this.pin.line?.setCursorLinePinned(false);
+      this.pin.line = line;
+      line?.setCursorLinePinned(true);
+    }
+  }
+
+  positionPin(renderedScrollTop) {
+    if (!this.pin || !this.props.hiddenInputPosition) return;
+    // Counter the snapped content transform on both the caret and the IME input.
+    const offset = this.pin.y + renderedScrollTop - this.props.hiddenInputPosition.pixelTop;
+    this.element.style.translate = `0 ${offset}px`;
+  }
+
+  releasePin() {
+    if (!this.pin) return;
+    const { band, clientContainer, line } = this.pin;
+    const geometryChanged = line?.setCursorLinePinned(false);
+    this.pin = null;
+    this.element.style.translate = "";
+    clientContainer.removeAttribute("data-pinned-cursor");
+    clientContainer.style.removeProperty("--pinned-cursor-top");
+    clientContainer.style.removeProperty("--pinned-cursor-height");
+    band.remove();
+    return geometryChanged;
+  }
+
   getCursorsClassName() {
     return this.props.cursorsBlinkedOff ? "cursors blink-off" : "cursors";
   }

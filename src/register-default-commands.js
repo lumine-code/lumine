@@ -917,11 +917,11 @@ module.exports = function ({
   commandRegistry.add(
     "lumine-text-editor:not([mini])",
     stopEventPropagation(notificationManager, {
-      "core:move-up": function () {
-        return this.moveUp();
+      "core:move-up": function (event) {
+        return this.component.keyboardScroll.moveCursorVertically(-1, event.originalEvent);
       },
-      "core:move-down": function () {
-        return this.moveDown();
+      "core:move-down": function (event) {
+        return this.component.keyboardScroll.moveCursorVertically(1, event.originalEvent);
       },
       "core:move-to-top": function () {
         return this.moveToTop();
@@ -1077,30 +1077,30 @@ module.exports = function ({
         },
       },
       "editor:scroll-up": {
-        description: "Scroll the view up, leaving the cursor where it is.",
-        didDispatch: function () {
-          return scrollEditorByPage(this, -1);
+        description: "Scroll up one step without moving the cursor in the document.",
+        didDispatch: function (event) {
+          return this.component.keyboardScroll.scrollByPage(-1, event.originalEvent);
         },
       },
       "editor:scroll-down": {
-        description: "Scroll the view down, leaving the cursor where it is.",
-        didDispatch: function () {
-          return scrollEditorByPage(this, 1);
+        description: "Scroll down one step without moving the cursor in the document.",
+        didDispatch: function (event) {
+          return this.component.keyboardScroll.scrollByPage(1, event.originalEvent);
         },
       },
-      "editor:increase-scroll-distance": {
-        description: "Double how far the scroll commands move, up to 64 screens.",
-        didDispatch: function () {
-          return this.update({
-            commandScrollDistance: Math.min(64, this.getCommandScrollDistance() * 2),
+      "editor:scroll-up-precisely": {
+        description: "Scroll up a quarter of the normal step without moving the cursor.",
+        didDispatch: function (event) {
+          return this.component.keyboardScroll.scrollByPage(-1, event.originalEvent, {
+            precise: true,
           });
         },
       },
-      "editor:decrease-scroll-distance": {
-        description: "Halve how far the scroll commands move, down to a 64th.",
-        didDispatch: function () {
-          return this.update({
-            commandScrollDistance: Math.max(0.015625, this.getCommandScrollDistance() / 2),
+      "editor:scroll-down-precisely": {
+        description: "Scroll down a quarter of the normal step without moving the cursor.",
+        didDispatch: function (event) {
+          return this.component.keyboardScroll.scrollByPage(1, event.originalEvent, {
+            precise: true,
           });
         },
       },
@@ -1217,10 +1217,15 @@ var stopEventPropagation = function (notificationManager, commandListeners) {
   const newCommandListeners = {};
   for (let commandName in commandListeners) {
     const newline = /^editor:newline(?:-above|-below)?$/.test(commandName);
+    const scrollPage = /^editor:scroll-(?:up|down)(?:-precisely)?$/.test(commandName);
+    const keyboardScroll =
+      scrollPage || commandName === "core:move-up" || commandName === "core:move-down";
     const scrollbarNavigation =
+      scrollPage ||
       /^(?:core:(?:move-|select-|page-)|editor:(?:move-|select-|add-selection-))/.test(
         commandName,
-      ) || /^editor:scroll-(?:up|down|to-cursor|to-zone)$/.test(commandName);
+      ) ||
+      /^editor:scroll-(?:to-cursor|to-zone)$/.test(commandName);
     newCommandListeners[commandName] = rewrapCommandListener(
       commandListeners[commandName],
       (didDispatch) =>
@@ -1230,7 +1235,22 @@ var stopEventPropagation = function (notificationManager, commandListeners) {
           return require("./settle-editor-command")(
             () => {
               const model = this.getModel();
-              const operation = () => didDispatch.call(model, event);
+              const component = model.component;
+              if (scrollPage)
+                component?.keyboardScroll.claimPageKey(event.originalEvent, commandName);
+              const scrollVersion = keyboardScroll && component?.keyboardScroll.inputVersion;
+              const operation = () => {
+                // A queued command belongs to the original view and model.
+                if (
+                  keyboardScroll &&
+                  (!component ||
+                    model.component !== component ||
+                    component.props.model !== model ||
+                    component.keyboardScroll.inputVersion !== scrollVersion)
+                )
+                  return;
+                return didDispatch.call(model, event);
+              };
               return newline
                 ? model.dispatchTextInput({ kind: "insert", text: "\n" }, operation)
                 : require("./text-editor-input-queue")(model, operation);
@@ -1305,18 +1325,4 @@ var copyPathToClipboard = function (editor, project, clipboard, relative) {
     }
     clipboard.write(filePath);
   }
-};
-
-var scrollEditorByPage = function (editor, direction) {
-  const element = editor.getElement();
-  if (!element) return;
-  const component = element.getComponent();
-  const deltaY = direction * element.offsetHeight * editor.getCommandScrollDistance();
-
-  // Rapid repeated commands restart the glide from the current position.
-  component.applyScrollDelta(0, deltaY, {
-    smooth: editor.getSmoothScrolling(),
-    duration: editor.getCommandScrollDuration(),
-    reset: true,
-  });
 };
