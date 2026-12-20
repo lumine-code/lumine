@@ -1045,12 +1045,9 @@ module.exports = class RepositoryRegistry {
       ready,
       complete: (confirmedRenames = []) => {
         completion ||= (async () => {
-          try {
-            await ready;
-            await this.fileChangeValidationTail;
-          } finally {
-            this.fileMoves.delete(move);
-          }
+          await ready;
+          await this.fileChangeValidationTail;
+          move.reconciling = true;
           if (this.destroyed) return;
           const affected = known.filter(
             (record) =>
@@ -1108,6 +1105,7 @@ module.exports = class RepositoryRegistry {
               continue;
             await this.resolveForPath(candidate, { refresh: true });
           }
+          this.fileMoves.delete(move);
           await this.discoverRepositoriesForFileChanges(
             plannedRenames.map(({ newPath, isDirectory }) => ({
               action: "created",
@@ -1145,15 +1143,17 @@ module.exports = class RepositoryRegistry {
     };
   }
 
-  isFileMoveDestination(filePath) {
+  isFileMoveDestination(filePath, { includeReconciliation = true } = {}) {
     if (!filePath) return false;
     const candidates = pathAliases(filePath);
-    return [...this.fileMoves].some((move) =>
-      move.destinations.some((destinations) =>
-        destinations.some((destination) =>
-          candidates.some((candidate) => pathContainsNormalized(destination, candidate)),
+    return [...this.fileMoves].some(
+      (move) =>
+        (includeReconciliation || !move.reconciling) &&
+        move.destinations.some((destinations) =>
+          destinations.some((destination) =>
+            candidates.some((candidate) => pathContainsNormalized(destination, candidate)),
+          ),
         ),
-      ),
     );
   }
 
@@ -2530,12 +2530,16 @@ module.exports = class RepositoryRegistry {
     // An explicit move's destination may contain a half-copied .git directory.
     // Keep it out of automatic discovery until the worker confirms the result.
     return events.flatMap((event) => {
-      if (!this.isFileMoveDestination(event.path) && !this.isFileMoveDestination(event.oldPath))
-        return [event];
-      if (event.oldPath && !this.isFileMoveDestination(event.oldPath)) {
+      // Creation notices from the copy can arrive during explicit discovery.
+      // Destructive or changed topology still invalidates an in-flight lookup.
+      const options = { includeReconciliation: event.action === "created" && !event.oldPath };
+      const pathIsMoving = this.isFileMoveDestination(event.path, options);
+      const oldPathIsMoving = this.isFileMoveDestination(event.oldPath, options);
+      if (!pathIsMoving && !oldPathIsMoving) return [event];
+      if (event.oldPath && !oldPathIsMoving) {
         return [{ ...event, action: "deleted", path: event.oldPath, oldPath: undefined }];
       }
-      if (event.path && !this.isFileMoveDestination(event.path)) {
+      if (event.path && !pathIsMoving) {
         return [{ ...event, action: "created", oldPath: undefined }];
       }
       return [];

@@ -4030,6 +4030,58 @@ describe("RepositoryRegistry", () => {
       expect(registry.isFileMoveDestination(destinationPath)).toBe(false);
     });
 
+    it("registers the confirmed copy when destination creation notices arrive during discovery", async () => {
+      registry.config = config({ "git.watchDiscovery": false, "git.scanDepth": 0 });
+      const { rename, transaction } = begin();
+      await transaction.ready;
+      const copied = copyRepository();
+      fs.rmSync(originalPath, { recursive: true });
+
+      const lookup = project.repositoryForPathFromProviders.bind(project);
+      const lateCreated = [destinationPath, path.join(destinationPath, ".git")];
+      spyOn(project, "repositoryForPathFromProviders").and.callFake(async (filePath, options) => {
+        const repository = await lookup(filePath, options);
+        if (filePath === destinationPath && lateCreated.length) {
+          await registry.handleProjectFileChanges([
+            { action: "created", kind: "directory", path: lateCreated.shift() },
+          ]);
+        }
+        return repository;
+      });
+
+      await transaction.complete([rename]);
+      expect(lateCreated).toHaveSize(1);
+      expect(original.isDestroyed()).toBe(true);
+      expect(registry.getForPath(destinationPath)).toBe(copied);
+      expect(registry.isFileMoveDestination(destinationPath)).toBe(false);
+    });
+
+    it("does not register a copied repository removed during explicit discovery", async () => {
+      registry.config = config({ "git.watchDiscovery": false, "git.scanDepth": 0 });
+      const { rename, transaction } = begin();
+      await transaction.ready;
+      const copied = copyRepository();
+      fs.rmSync(originalPath, { recursive: true });
+
+      const lookup = project.repositoryForPathFromProviders.bind(project);
+      spyOn(project, "repositoryForPathFromProviders").and.callFake(async (filePath, options) => {
+        const repository = await lookup(filePath, options);
+        if (filePath === destinationPath && repository === copied) {
+          fs.rmSync(destinationPath, { recursive: true });
+          await registry.handleProjectFileChanges([
+            { action: "deleted", kind: "directory", path: destinationPath },
+          ]);
+        }
+        return repository;
+      });
+
+      await transaction.complete([rename]);
+      expect(fs.existsSync(destinationPath)).toBe(false);
+      expect(original.isDestroyed()).toBe(true);
+      expect(registry.getForPath(destinationPath)).toBeNull();
+      expect(registry.isFileMoveDestination(destinationPath)).toBe(false);
+    });
+
     it("discovers a surviving destination copy after partial cleanup leaves the source", async () => {
       const { transaction } = begin();
       await transaction.ready;
