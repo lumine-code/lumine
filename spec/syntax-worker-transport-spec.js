@@ -1,5 +1,6 @@
 const Client = require("../src/syntax-worker-client");
 const { environment } = require("../src/syntax-worker-environment");
+const KeyboardScroll = require("../src/keyboard-scroll");
 const Service = require("../src/syntax-worker-service");
 const TextBuffer = require("../src/text-buffer");
 const path = require("node:path");
@@ -131,6 +132,7 @@ describe("Syntax worker transport", () => {
         updateSync: jasmine.createSpy("paint"),
         scheduleUpdate: jasmine.createSpy("schedule"),
       });
+      component.keyboardScroll = new KeyboardScroll(component);
       for (const position of [100, 200, 300]) {
         component.didScrollScrollbar({ orientation, position });
         expect(component.updateSync).toHaveBeenCalledTimes(positions.length);
@@ -140,6 +142,7 @@ describe("Syntax worker transport", () => {
         [orientation, 200],
         [orientation, 300],
       ]);
+      expect(component.keyboardScroll.inputVersion).toBe(3);
       expect(component.scrollAnimator.cancel).toHaveBeenCalledTimes(3);
       expect(component.scheduleUpdate).not.toHaveBeenCalled();
       if (orientation === "vertical") expect(component.settlingScrollAnchor).toBeNull();
@@ -319,8 +322,10 @@ describe("Syntax worker transport", () => {
       setScrollLeft: jasmine.createSpy("setScrollLeft").and.returnValue(false),
       updateSync: jasmine.createSpy("updateSync"),
     });
+    component.keyboardScroll = new KeyboardScroll(component);
     for (const orientation of ["vertical", "horizontal"])
       component.didScrollScrollbar({ orientation, position: 100 });
+    expect(component.keyboardScroll.inputVersion).toBe(2);
     expect(component.scrollAnimator.cancel).toHaveBeenCalledTimes(2);
     expect(component.setScrollTop).toHaveBeenCalledOnceWith(100);
     expect(component.setScrollLeft).toHaveBeenCalledOnceWith(100);
