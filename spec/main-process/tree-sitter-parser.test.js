@@ -575,7 +575,6 @@ function localInjectionDocument({ error = false } = {}) {
 }
 
 function observeLocalInjectionReplay(t, onFirstEdit) {
-  const { Tree } = require("web-tree-sitter");
   const parser = new DocumentParser(language);
   const fresh = new DocumentParser(language);
   const { source, reader, range, replace } = localInjectionDocument();
@@ -585,7 +584,8 @@ function observeLocalInjectionReplay(t, onFirstEdit) {
     fresh.close();
   });
   const { text } = reader.capture();
-  const previous = parser.parseSync(text, { includedRanges: [range(text)] });
+  const previousRanges = [range(text)];
+  const previous = parser.parseSync(text, { includedRanges: previousRanges });
   replace({ count: 512 });
   const snapshot = reader.capture(previous);
   assert.equal(snapshot.edits.length, 512);
@@ -595,23 +595,29 @@ function observeLocalInjectionReplay(t, onFirstEdit) {
   const edited = [];
   const deleted = [];
   const seeds = [];
-  const edit = Tree.prototype.edit;
-  const dispose = Tree.prototype.delete;
-  t.mock.method(Tree.prototype, "edit", function (change) {
-    edit.call(this, change);
-    edited.push(this);
-    if (edited.length === 1) onFirstEdit();
-  });
-  t.mock.method(Tree.prototype, "delete", function () {
-    deleted.push(this);
-    return dispose.call(this);
+  const copy = previous.copy;
+  // Idle disposal can delete unrelated published trees between parse slices.
+  t.mock.method(previous, "copy", function () {
+    const tree = copy.call(this);
+    const edit = tree.edit;
+    const dispose = tree.delete;
+    t.mock.method(tree, "edit", function (change) {
+      edit.call(this, change);
+      edited.push(this);
+      if (edited.length === 1) onFirstEdit();
+    });
+    t.mock.method(tree, "delete", function () {
+      deleted.push(this);
+      return dispose.call(this);
+    });
+    return tree;
   });
   const parse = parser.parser.parse.bind(parser.parser);
   t.mock.method(parser.parser, "parse", (input, oldTree, config) => {
     seeds.push(oldTree);
     return parse(input, oldTree, config);
   });
-  return { parser, previous, source, options, expected, edited, deleted, seeds };
+  return { parser, previous, previousRanges, source, options, expected, edited, deleted, seeds };
 }
 
 function assertPartialReplayDiscarded({ edited, deleted, seeds, previous }) {
@@ -622,7 +628,7 @@ function assertPartialReplayDiscarded({ edited, deleted, seeds, previous }) {
 }
 
 function assertFreshLocalInjection(
-  { source, previous, options, expected, edited, deleted, seeds },
+  { source, previous, previousRanges, options, expected, edited, deleted, seeds },
   actual,
 ) {
   assert.equal(edited.length, 1);
@@ -632,6 +638,7 @@ function assertFreshLocalInjection(
   assert.equal(actual.incremental, false);
   assert.deepEqual(actual.getIncludedRanges(), expected.getIncludedRanges());
   assert.equal(actual.rootNode.toString(), expected.rootNode.toString());
+  assert.deepEqual(previous.getIncludedRanges(), previousRanges, "the original tree stays intact");
   assert.equal(previous.input, source);
 }
 
