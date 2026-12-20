@@ -366,7 +366,9 @@ describe("TextBuffer deferred file observation", () => {
     spyOn(handles[0], "dispose").and.callFake(() => closed.reject(failure));
 
     try {
-      await expectAsync(buffer.beginFileOperation({ releaseWatch: true })).toBeRejectedWith(failure);
+      await expectAsync(buffer.beginFileOperation({ releaseWatch: true })).toBeRejectedWith(
+        failure,
+      );
     } finally {
       await buffer.endFileOperation();
     }

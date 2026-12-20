@@ -212,35 +212,30 @@ describe("file document moves", () => {
 
   it("waits for repository observer metadata reads before moving the fixture", async () => {
     const target = path.join(root, "dir", "a.txt");
-    const realpath = fs.promises.realpath.bind(fs.promises);
-    let signalRead;
-    let releaseRead;
-    const started = new Promise((resolve) => {
-      signalRead = resolve;
-    });
-    const release = new Promise((resolve) => {
-      releaseRead = resolve;
-    });
-    let intercepted = false;
-    spyOn(fs.promises, "realpath").and.callFake(async (filePath, ...options) => {
-      if (filePath === target && !intercepted) {
-        intercepted = true;
-        signalRead();
-        await release;
+    const project = lumine.project;
+    const lookup = project.repositoryForPathFromProviders.bind(project);
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    // Providers can share metadata reads or move them to their own process.
+    // Hold the discovery at the boundary the fixture actually needs to drain.
+    spyOn(project, "repositoryForPathFromProviders").and.callFake(async (filePath, options) => {
+      if (filePath === target && options?.refresh) {
+        started.resolve();
+        await release.promise;
       }
-      return realpath(filePath, ...options);
+      return lookup(filePath, options);
     });
     // RepositoryPathObserver uses this public entry rather than discoverForPath.
-    const discovery = lumine.project.repositoryRegistry.resolveForPath(target, { refresh: true });
+    const discovery = project.repositoryRegistry.resolveForPath(target, { refresh: true });
     const drained = jasmine.createSpy("repository setup drained");
     let finishing;
     try {
-      await started;
+      await started.promise;
       finishing = finishRepositorySetup().then(drained);
       await new Promise(setImmediate);
       expect(drained).not.toHaveBeenCalled();
     } finally {
-      releaseRead();
+      release.resolve();
       await Promise.all([discovery, finishing]);
     }
     expect(drained).toHaveBeenCalled();
