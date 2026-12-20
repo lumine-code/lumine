@@ -103,17 +103,37 @@ module.exports = class DOMPageScroll extends PageScroll {
     );
   }
 
-  // Register the request itself. A keyboard step can arrive while Chromium
-  // is preparing the first frame, before the viewport emits "scroll".
   scrollTo(options) {
     if (this.listeners.signal.aborted) return;
     this.interrupt();
-    const request = this.viewport.scrollTo(options);
-    this.nativeScroll = request;
-    request?.then(() => {
-      if (this.nativeScroll === request) this.nativeScroll = null;
+    const scroll = (target) => {
+      const request = this.viewport.scrollTo(target);
+      this.nativeScroll = request;
+      request?.then(() => {
+        if (this.nativeScroll === request) this.nativeScroll = null;
+      });
+      return request;
+    };
+    if (options?.behavior !== "smooth") return scroll(options);
+
+    // Keep an owned reveal cancellable until its first frame. Before the
+    // compositor moves, an instant write of the current offset can be a no-op.
+    const owner = this.window;
+    if (!owner) return Promise.resolve({ interrupted: true });
+    const target = { ...options };
+    const pending = (this.pendingReveal = Promise.withResolvers());
+    this.frame.schedule(owner, () => {
+      if (this.pendingReveal !== pending) return;
+      if (this.window !== owner || !this.element.isConnected || !this.viewport.isConnected)
+        return this.interrupt();
+      this.pendingReveal = null;
+      try {
+        pending.resolve(scroll(target));
+      } catch (error) {
+        pending.reject(error);
+      }
     });
-    return request;
+    return pending.promise;
   }
 
   get movedExternally() {
@@ -170,8 +190,6 @@ module.exports = class DOMPageScroll extends PageScroll {
           if (this.completion === completion) this.cancel();
         });
       }
-      // Even at an edge an instant write must cancel a native reveal that
-      // has been requested but has not emitted its first scroll event yet.
       this.move(canScroll ? this.position + step : top);
       return;
     }
@@ -205,6 +223,8 @@ module.exports = class DOMPageScroll extends PageScroll {
 
   cancel() {
     this.frame.cancel();
+    this.pendingReveal?.resolve({ interrupted: true });
+    this.pendingReveal = null;
     this.page = null;
     this.completion?.resolve();
     this.completion = null;

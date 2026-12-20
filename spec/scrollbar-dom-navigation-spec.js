@@ -85,6 +85,32 @@ describe("DOM scrollbar navigation", () => {
     expect(binding.active).toBeFalse();
   });
 
+  it("cancels a pending native reveal at the scroll boundary before handing it to Chromium", async () => {
+    const scroller = lumine.scrollbars.createPageScroller(element);
+    const nativeScroll = spyOn(element, "scrollTo").and.callThrough();
+    const reveal = { top: 500, behavior: "smooth" };
+    try {
+      const first = scroller.scrollTo(reveal);
+      scroller.scroll(null, -1);
+      expect(await first).toEqual({ interrupted: true });
+      await scroller.finished;
+      expect(element.scrollTop).toBe(0);
+      expect(nativeScroll).not.toHaveBeenCalledWith(reveal);
+
+      scroller.scrollTo({ top: 250, behavior: "instant" });
+      expect(element.scrollTop).toBe(250);
+      scroller.scrollTo({ top: 0, behavior: "auto" });
+      expect(element.scrollTop).toBe(0);
+
+      const second = scroller.scrollTo(reveal);
+      scroller.dispose();
+      expect(await second).toEqual({ interrupted: true });
+      expect(nativeScroll).not.toHaveBeenCalledWith(reveal);
+    } finally {
+      scroller.dispose();
+    }
+  });
+
   it("starts a fresh step if another command moved the port between frames", async () => {
     enableMotion();
     lumine.config.set("editor.commandScrollDuration", 50);
