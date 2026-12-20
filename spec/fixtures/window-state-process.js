@@ -156,7 +156,7 @@ app
     });
     traceNativeTransitions(window);
     const state = store.track(window, name);
-    await window.loadURL("about:blank");
+    // Native window state can be restored before any renderer navigation.
     const snapshot = store.read(name);
     const shown = change(window, "show", () => {}, () => window.isVisible());
     const restored = snapshot?.fullScreen
@@ -379,5 +379,6 @@ app
   .catch((error) => {
     console.error(`WINDOW_STATE_TRACE ${JSON.stringify(nativeTrace)}`);
     console.error(error);
+    for (const window of BrowserWindow.getAllWindows()) window.destroy();
     app.exit(1);
   });

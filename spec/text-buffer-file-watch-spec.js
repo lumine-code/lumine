@@ -22,9 +22,11 @@ describe("TextBuffer deferred file observation", () => {
     watchReady = Promise.resolve();
     globalThis.lumine = {
       fileWatchClient: {
-        watchFile() {
+        watchFile(filePath) {
           const handle = {
+            path: filePath,
             ready: watchReady,
+            closed: Promise.resolve(),
             onDidChange(callback) {
               this.change = callback;
               return { dispose() {} };
@@ -311,6 +313,67 @@ describe("TextBuffer deferred file observation", () => {
     }
     expect(buffer.fileWatchOperationDepth).toBe(0);
     expect(buffer.getText()).toBe("after operation");
+  });
+
+  it("waits for native watch release and restores observation at the final path", async () => {
+    const oldPath = path.join(directory, "before.txt");
+    const newPath = path.join(directory, "after.txt");
+    fs.writeFileSync(oldPath, "before");
+    buffer = await TextBuffer.load(oldPath);
+    await buffer.getFileWatchStartPromise();
+    const originalWatcher = handles[0];
+    const closed = Promise.withResolvers();
+    originalWatcher.closed = closed.promise;
+    spyOn(originalWatcher, "dispose");
+
+    let prepared = false;
+    await buffer.beginFileOperation();
+    const preparation = buffer.beginFileOperation({ releaseWatch: true }).then(() => {
+      prepared = true;
+    });
+    try {
+      await conditionPromise(() => originalWatcher.dispose.calls.any(), "watch close requested");
+      expect(prepared).toBe(false);
+      closed.resolve();
+      await preparation;
+      expect(prepared).toBe(true);
+      fs.renameSync(oldPath, newPath);
+      buffer.setPath(newPath);
+      fs.writeFileSync(newPath, "changed during move");
+    } finally {
+      closed.resolve();
+      await preparation;
+      await buffer.endFileOperation();
+      expect(handles.length).toBe(1);
+      await buffer.endFileOperation();
+    }
+
+    expect(handles.map((handle) => handle.path)).toEqual([oldPath, newPath]);
+    expect(buffer.getText()).toBe("changed during move");
+    fs.writeFileSync(newPath, "changed after move");
+    handles[1].invalidate();
+    await conditionPromise(() => buffer.getText() === "changed after move", "watch active again");
+  });
+
+  it("rejects preparation if the native watch could not close and reobserves the original path", async () => {
+    const filePath = path.join(directory, "watch-close-error.txt");
+    fs.writeFileSync(filePath, "unchanged");
+    buffer = await TextBuffer.load(filePath);
+    await buffer.getFileWatchStartPromise();
+    const closed = Promise.withResolvers();
+    handles[0].closed = closed.promise;
+    const failure = new Error("Native watch could not close");
+    spyOn(handles[0], "dispose").and.callFake(() => closed.reject(failure));
+
+    try {
+      await expectAsync(buffer.beginFileOperation({ releaseWatch: true })).toBeRejectedWith(
+        failure,
+      );
+    } finally {
+      await buffer.endFileOperation();
+    }
+    expect(handles.map((handle) => handle.path)).toEqual([filePath, filePath]);
+    expect(buffer.getText()).toBe("unchanged");
   });
 
   function prepareWorkspaceMove(registry, move) {

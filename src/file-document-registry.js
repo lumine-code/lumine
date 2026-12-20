@@ -160,6 +160,9 @@ module.exports = class FileDocumentRegistry {
       return spellings.get(filePath);
     };
     const planned = requested.map((move) => ({ ...move, oldPath: resolve(move.oldPath) }));
+    const directorySources = planned
+      .filter(({ isDirectory }) => isDirectory)
+      .map(({ oldPath }) => oldPath);
     const paths = [
       ...requested,
       ...planned.map((move) => ({ ...move, newPath: resolve(move.newPath) })),
@@ -193,13 +196,18 @@ module.exports = class FileDocumentRegistry {
     const prepare = async () => {
       for (let pass = 0; pass < MAX_PREPARATION_PASSES; pass++) {
         const beginnings = [];
-        for (const { entry } of affected) {
+        for (const { entry, original } of affected) {
           const descriptor = entry.descriptor;
           if (begun.has(descriptor.owner) || this.documents.get(descriptor.owner) !== entry)
             continue;
           begun.set(descriptor.owner, descriptor);
           try {
-            beginnings.push(Promise.resolve(descriptor.beginFileOperation?.()));
+            const movesParentDirectory = directorySources.some(
+              (directory) => relativeWithin(directory, original) !== null,
+            );
+            beginnings.push(
+              Promise.resolve(descriptor.beginFileOperation?.({ movesParentDirectory })),
+            );
           } catch (error) {
             beginnings.push(Promise.reject(error));
             break;
