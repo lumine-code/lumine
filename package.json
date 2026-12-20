@@ -27,7 +27,7 @@
   "license": "MIT",
   "electronVersion": "45.8.2",
   "dependencies": {
-    "@babel/core": "8.1.8",
+    "@babel/core": "8.1.9",
     "@babel/plugin-proposal-decorators": "8.1.7",
     "@babel/plugin-transform-class-properties": "8.1.5",
     "@babel/plugin-transform-json-strings": "8.1.5",
@@ -96,7 +96,7 @@
     "launcher": "github:lumine-code/launcher#7a6537d38168057abca59e814f9f4fe1b991ffcb",
     "line-ending": "github:lumine-code/line-ending#83f60c4998b2ad81fc69564b9d0c5880b33786f8",
     "lumine-updater": "github:lumine-code/lumine-updater#f8cf498ae07f8e3ab36a0d526152bafdc052873c",
-    "markdown-it": "^15.1.0",
+    "markdown-it": "^15.1.1",
     "markdown-it-emoji": "^3.1.0",
     "metadata": "github:lumine-code/metadata#3f296161a50b606811fb597932efd43e28f1fea5",
     "normalize-package-data": "9.0.0",
@@ -111,7 +111,7 @@
     "status-bar": "github:lumine-code/status-bar#3731c983e2acd006272ed08e7181207ad2d7e70b",
     "styleguide": "github:lumine-code/styleguide#8d992124a9385674dd47493ec9e8311d22b85685",
     "tabs": "github:lumine-code/tabs#d243bccefd3f0700e358e2daee52a5b25f9eee9c",
-    "tar": "8.1.9",
+    "tar": "8.1.10",
     "timecop": "github:lumine-code/timecop#a7553d23950fa92f08ceabd6ec05726d6f652b66",
     "tinyglobby": "^0.2.17",
     "title-bar": "github:lumine-code/title-bar#646fd7ee9ffc7856c31c99759e9347181637d5a0",
@@ -193,7 +193,7 @@
     "benchmark:text-model-renderer": "npm run test:only -- benchmark/text-model-renderer-spec.js"
   },
   "devDependencies": {
-    "@babel/parser": "^8.1.8",
+    "@babel/parser": "^8.1.9",
     "@electron/asar": "4.3.4",
     "@electron/rebuild": "4.2.1",
     "@eslint/js": "^10.0.1",
