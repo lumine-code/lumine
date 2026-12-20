@@ -780,6 +780,14 @@ const configSchema = {
         type: "string",
         default: "",
       },
+      diffAlgorithm: {
+        title: "Diff Algorithm",
+        description:
+          "Choose how Git matches lines in patches and editor gutters. Auto uses Git's diff.algorithm when configured and patience otherwise. Default leaves the choice to Git.",
+        type: "string",
+        enum: ["auto", "default", "myers", "minimal", "patience", "histogram"],
+        default: "auto",
+      },
       scanDepth: {
         title: "Repository Scan Depth",
         description:

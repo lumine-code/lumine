@@ -124,7 +124,7 @@ describe("git-host system Git contract", () => {
             relativePosixPath: "a.txt",
             headOid: head,
             text: "changed\n",
-            ignoreEolWhitespace: false,
+            ignoreCrAtEol: false,
           },
           {},
         ),

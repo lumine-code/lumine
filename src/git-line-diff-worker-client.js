@@ -1,7 +1,6 @@
 const { Worker } = require("node:worker_threads");
 const { EventEmitter } = require("node:events");
 const { setTimeout, clearTimeout } = require("node:timers");
-const COMPARISON_BUDGET_MS = 250;
 const WORKER_WATCHDOG_MS = 1500;
 const MAX_SOURCE_LENGTH = 32 * 1024 * 1024;
 
@@ -58,8 +57,7 @@ function createLineDiffWorker() {
 }
 
 // A single lazy worker keeps CPU work off git-host's dispatch loop and bounds
-// the number of inputs copied to a worker at once. A watchdog also covers
-// tokenization and result assembly, which jsdiff's comparison timer excludes.
+// the number of inputs copied to a worker at once.
 module.exports = class GitLineDiffWorker {
   constructor({ createWorker = createLineDiffWorker, watchdogMs = WORKER_WATCHDOG_MS } = {}) {
     this.createWorker = createWorker;
@@ -71,7 +69,7 @@ module.exports = class GitLineDiffWorker {
     this.closed = false;
   }
 
-  request(oldSource, newSource, { signal, ignoreEolWhitespace } = {}) {
+  request(oldSource, newSource, { signal, ignoreCrAtEol, previous } = {}) {
     if (this.closed || signal?.aborted) return Promise.reject(abortError());
     if (oldSource.length > MAX_SOURCE_LENGTH || newSource.length > MAX_SOURCE_LENGTH) {
       return Promise.reject(lineDiffBudgetError());
@@ -82,7 +80,7 @@ module.exports = class GitLineDiffWorker {
         message: {
           oldSource,
           newSource,
-          options: { ignoreEolWhitespace, timeout: COMPARISON_BUDGET_MS },
+          options: { ignoreCrAtEol, previous },
         },
         resolve,
         reject,
@@ -106,7 +104,7 @@ module.exports = class GitLineDiffWorker {
     const worker = this.createWorker();
     worker.on("message", (hunks) => {
       if (this.worker !== worker || !this.active) return;
-      this.settleActive(hunks === null ? lineDiffBudgetError() : null, hunks);
+      this.settleActive(null, hunks);
       this.pump();
     });
     worker.on("error", (error) => this.retireWorker(worker, error));

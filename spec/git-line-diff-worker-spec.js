@@ -6,16 +6,16 @@ describe("Git line diff worker", () => {
 
   afterEach(() => client?.dispose());
 
-  it("preserves zero-length ranges and converts Git blobs off the host thread", async () => {
+  it("converts blobs off the host thread and defers ambiguous ranges to Git", async () => {
     client = new GitLineDiffWorker();
     expect(
       await client.request(Buffer.from("gone\r\nsame\r\n"), "same\nadded\n", {
-        ignoreEolWhitespace: true,
+        ignoreCrAtEol: true,
       }),
-    ).toEqual([
-      { oldStart: 1, oldLines: 1, newStart: 0, newLines: 0 },
-      { oldStart: 3, oldLines: 0, newStart: 2, newLines: 1 },
-    ]);
+    ).toBeFalse();
+    expect(
+      await client.request(Buffer.from("gone\r\nsame\r\n"), "", { ignoreCrAtEol: true }),
+    ).toEqual([{ oldStart: 1, oldLines: 2, newStart: 0, newLines: 0 }]);
   });
 
   it("retires the Chromium transport on messageerror and finishes queued work in a new worker", async () => {

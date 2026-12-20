@@ -1,58 +1,69 @@
-const { diffLines } = require("diff");
-
-// Compute context-free line-diff hunks between a baseline blob and buffer text as
-// `{oldStart, oldLines, newStart, newLines}`. jsdiff's Myers algorithm gives the
-// expected hunk boundaries; pure deletions need one adjustment because jsdiff
-// reports the new-side start one line later than Git's unified-diff convention.
-// The gutter view anchors its removed marker to the preceding line using that
-// convention, so deletion starts are corrected here.
-//
-// * `oldText` The baseline contents, or null when the path is absent there.
-// * `newText` The current buffer contents.
-// * `ignoreEolWhitespace` When true (win32, matching git-repository.js), ignore
-//   end-of-line whitespace so an LF-in-HEAD vs CRLF-in-buffer file is not
-//   reported as fully modified.
-function computeLineDiffHunks(oldText, newText, { ignoreEolWhitespace = false, timeout } = {}) {
-  let a = oldText ?? "";
-  let b = newText;
-  if (ignoreEolWhitespace) {
-    // Strip trailing whitespace (spaces, tabs, CR) at each line end. Line count
-    // is preserved, so hunk line numbers still map to buffer rows.
-    // Start at the beginning of a whitespace run so a long interior run is
-    // checked once instead of retrying the same suffix at each character.
-    a = a.replace(/(^|[^ \t\r\n])[ \t\r]+$/gm, "$1");
-    b = b.replace(/(^|[^ \t\r\n])[ \t\r]+$/gm, "$1");
-  }
-
-  const changes = diffLines(a, b, { timeout });
-  if (!changes) return null;
-
-  // Combine adjacent additions and removals into zero-context hunks. Use the
-  // counts directly instead of materializing patch text that the gutter drops.
-  const hunks = [];
-  let oldLine = 1;
-  let newLine = 1;
-  let hunk = null;
-  function finishHunk() {
-    if (!hunk) return;
-    if (hunk.newLines === 0) hunk.newStart--;
-    hunks.push(hunk);
-    hunk = null;
-  }
-
-  for (const { added, removed, count } of changes) {
-    if (added || removed) {
-      hunk ??= { oldStart: oldLine, oldLines: 0, newStart: newLine, newLines: 0 };
-      if (added) hunk.newLines += count;
-      else hunk.oldLines += count;
-    } else {
-      finishHunk();
-    }
-    if (!added) oldLine += count;
-    if (!removed) newLine += count;
-  }
-  finishHunk();
-  return hunks;
+function countLines(text) {
+  let count = text.endsWith("\n") ? 0 : 1;
+  for (let i = 0; i < text.length; i++) if (text[i] === "\n") count++;
+  return count;
 }
 
-module.exports = { computeLineDiffHunks };
+// Called only for unequal strings. A missing line or a different suffix
+// means Git must choose an alignment.
+function singleReplacement(a, b) {
+  let line = 1;
+  let index = 0;
+  while (a.charCodeAt(index) === b.charCodeAt(index)) {
+    if (a.charCodeAt(index) === 10) line++;
+    index++;
+  }
+  if (index === a.length || index === b.length) return false;
+  const oldEnd = a.indexOf("\n", index);
+  const newEnd = b.indexOf("\n", index);
+  if ((oldEnd === -1) !== (newEnd === -1)) return false;
+  if (
+    oldEnd >= 0 &&
+    (a.length - oldEnd !== b.length - newEnd || a.slice(oldEnd) !== b.slice(newEnd))
+  )
+    return false;
+  return { line, index, oldEnd, newEnd };
+}
+
+// Changing a unique unmatched line to another unique unmatched line leaves
+// Git's equality comparisons intact. Preserve indentation and blank lines as
+// well, because the indent heuristic uses both when positioning hunks.
+function preservesAlignment(baseline, previous, current) {
+  if (previous === current) return true;
+  const change = singleReplacement(previous, current);
+  if (!change) return false;
+  const { index, oldEnd, newEnd } = change;
+  const start = index === 0 ? 0 : previous.lastIndexOf("\n", index - 1) + 1;
+  const before = previous.slice(start, oldEnd < 0 ? undefined : oldEnd).replace(/\r$/, "");
+  const after = current.slice(start, newEnd < 0 ? undefined : newEnd).replace(/\r$/, "");
+  if (!before.trim() || !after.trim() || before.match(/^\s*/)[0] !== after.match(/^\s*/)[0])
+    return false;
+  if (baseline.includes(before) || baseline.includes(after)) return false;
+  const prefix = previous.slice(0, start);
+  const suffix = oldEnd < 0 ? "" : previous.slice(oldEnd);
+  return (
+    !prefix.includes(before) &&
+    !prefix.includes(after) &&
+    !suffix.includes(before) &&
+    !suffix.includes(after)
+  );
+}
+
+// Return false only when a fresh Git comparison is required.
+function simpleLineDiff(a, b, { ignoreCrAtEol = false, previous } = {}) {
+  a ??= "";
+  if (a === b) return [];
+  if (!a) return [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: countLines(b) }];
+  if (!b) return [{ oldStart: 1, oldLines: countLines(a), newStart: 0, newLines: 0 }];
+  if (previous != null && preservesAlignment(a, previous, b)) return "reuse";
+  if (ignoreCrAtEol) {
+    a = a.replace(/\r\n/g, "\n");
+    b = b.replace(/\r\n/g, "\n");
+    if (a === b) return [];
+  }
+  const change = singleReplacement(a, b);
+  if (!change) return false;
+  return [{ oldStart: change.line, oldLines: 1, newStart: change.line, newLines: 1 }];
+}
+
+module.exports = { simpleLineDiff };

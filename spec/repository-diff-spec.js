@@ -5,6 +5,7 @@ const temp = require("@lumine-code/fs-temp").track();
 
 const { parseDiffFileStatuses, parseDiffPatch } = require("../src/repository-diff");
 const GitRepositoryDiffProvider = require("../src/git-repository-diff-provider");
+const SystemGitService = require("../src/system-git-service");
 const GitRepositoryOperationProvider = require("../src/git-repository-operation-provider");
 const CoreGitRepository = require("../src/git-repository");
 const { discoverRepositoryDescriptorAsync } = require("../src/git-repository-descriptor");
@@ -23,6 +24,60 @@ async function runFixtureGit(provider, args, workingDirectory, options) {
 }
 
 describe("repository diff", () => {
+  it("reuses multi-hunk Git results across typing without mixing algorithms or baselines", async () => {
+    const descriptor = { gitDirectory: "/repo/.git", workingDirectory: "/repo" };
+    const service = new SystemGitService({
+      assertRepositoryDescriptorAvailable: async () => descriptor,
+    });
+    const rows = Array.from({ length: 40000 }, (_, i) => `const row_${i} = compute(value, 200);\n`);
+    const baseline = Buffer.from(rows.join(""));
+    rows[2] = "first replacement\n";
+    const compare = (text, source = baseline, algorithm = "patience") => {
+      rows[37000] = text + "\n";
+      return service.lineDiff(source, rows.join(""), { descriptor, algorithm });
+    };
+    const expected = [3, 37001].map((line) => ({
+      oldStart: line,
+      oldLines: 1,
+      newStart: line,
+      newLines: 1,
+    }));
+    const git = spyOn(service.diffProvider, "getBufferHunks").and.resolveTo(expected);
+    try {
+      for (let i = 0; i < 6; i++) expect(await compare("second replacement" + i)).toEqual(expected);
+      expect(git).toHaveBeenCalledTimes(1);
+      await compare("second replacement6", baseline, "myers");
+      expect(git).toHaveBeenCalledTimes(2);
+      await compare("second replacement7", Buffer.from(baseline), "myers");
+      expect(git).toHaveBeenCalledTimes(3);
+      service.invalidateDiffs(descriptor.gitDirectory);
+      await compare("second replacement8", baseline, "myers");
+      expect(git).toHaveBeenCalledTimes(4);
+      expect(await compare("const row_37000 = compute(value, 200);", baseline, "myers")).toEqual([
+        expected[0],
+      ]);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it("uses patience as the auto fallback and respects explicit algorithm choices", async () => {
+    const service = new SystemGitService({});
+    const config = spyOn(service, "readConfig").and.resolveTo({ "diff.algorithm": null });
+    try {
+      const repo = { gitDirectory: "repo" };
+      expect(await service.resolveDiffAlgorithm(repo, "auto")).toBe("patience");
+      expect(await service.resolveDiffAlgorithm(repo, "auto")).toBe("patience");
+      expect(await service.resolveDiffAlgorithm(repo, "default")).toBe("default");
+      expect(await service.resolveDiffAlgorithm(repo, "minimal")).toBe("minimal");
+      expect(config).toHaveBeenCalledTimes(1);
+      config.and.resolveTo({ "diff.algorithm": "myers" });
+      expect(await service.resolveDiffAlgorithm({ gitDirectory: "other" }, "auto")).toBe("default");
+    } finally {
+      service.dispose();
+    }
+  });
+
   it("ignores stat-only changes while keeping literal paths, binary changes and renames", () => {
     const output = [
       ":100644 100644 1111111 0000000 M",
@@ -324,6 +379,36 @@ describe("repository diff", () => {
       expect(fs.existsSync(calls[5].options.env.GIT_OBJECT_DIRECTORY)).toBe(false);
     });
 
+    it("keeps live text on stdin and cleans up the baseline even when Git fails", async () => {
+      let baseline;
+      const run = jasmine.createSpy("run").and.callFake(async (args, _cwd, options) => {
+        baseline = args.at(-2);
+        expect(args.at(-1)).toBe("-");
+        expect(args).toContain("--diff-algorithm=histogram");
+        expect(fs.readFileSync(baseline, "utf8")).toBe("original\n");
+        expect(options.stdin).toBe("live\ntext\n");
+        throw new Error("comparison failed");
+      });
+      const comparison = new GitRepositoryDiffProvider({ runner: { run } });
+      await expectAsync(
+        comparison.getBufferHunks("/repo", "original\n", "live\ntext\n", "histogram", {}),
+      ).toBeRejectedWithError("comparison failed");
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(path.dirname(baseline))).toBeFalse();
+    });
+
+    it("passes only supported algorithm overrides to Git", async () => {
+      const endpoints = { from: { type: "index" }, to: { type: "worktree" } };
+      for (const algorithm of ["myers", "minimal", "patience", "histogram"]) {
+        await provider.getDiffOutput("/repo", { ...endpoints, algorithm });
+        expect(calls.at(-1).args).toContain(`--diff-algorithm=${algorithm}`);
+      }
+      await expectAsync(
+        provider.getDiffOutput("/repo", { ...endpoints, algorithm: "invalid" }),
+      ).toBeRejectedWithError(TypeError);
+      expect(calls.length).toBe(4);
+    });
+
     it("disables rename detection when detectRenames is false", async () => {
       await provider.getDiffOutput("/repo", {
         from: { type: "index" },
@@ -507,6 +592,58 @@ describe("repository diff", () => {
 
     afterEach(() => {
       if (repo && !repo.isDestroyed()) repo.destroy();
+    });
+
+    it("uses the same algorithm for index patches and live editor hunks", async () => {
+      const blocks = (count, label) =>
+        Array.from({ length: count }, (_, i) => ["", "text(", label + i, ")"]).flat();
+      const section = Array.from({ length: 10 }, (_, i) => "section " + i);
+      const file = path.join(workingDirectory, "file.txt");
+      const start = ["preamble", "start"];
+      const original = [...start, ...section, ...blocks(8, "old"), "last", ""].join("\n");
+      const text = [
+        ...start,
+        ...blocks(8, "inserted"),
+        ...section,
+        ...blocks(2, "new"),
+        "last",
+        "",
+      ].join("\n");
+      fs.writeFileSync(file, original);
+      await operations.stageFiles(["file.txt"]);
+      fs.writeFileSync(file, text);
+      await operations.setConfig("diff.algorithm", "myers");
+      await repo.refreshStatusSnapshot();
+      const previous = lumine.config.get("git.diffAlgorithm");
+      try {
+        for (const algorithm of ["auto", "default", "myers", "minimal", "patience", "histogram"]) {
+          lumine.config.set("git.diffAlgorithm", algorithm);
+          const patch = await repo.getDiff({ paths: ["file.txt"], context: 0 });
+          const hunks = await repo.getLineDiffsAsync(file, text, { base: "index" });
+          expect(hunks)
+            .withContext(algorithm)
+            .toEqual(
+              patch.files[0].hunks.map(({ oldStart, oldLines, newStart, newLines }) => ({
+                oldStart: oldStart + (oldLines === 0 ? 1 : 0),
+                oldLines,
+                newStart,
+                newLines,
+              })),
+            );
+          if (algorithm === "histogram" || algorithm === "patience") {
+            expect(hunks[0]).toEqual({ oldStart: 3, oldLines: 0, newStart: 3, newLines: 32 });
+          } else {
+            expect(hunks[0].oldLines).toBeGreaterThan(0);
+          }
+        }
+        expect(await repo.getLineDiffsAsync(file, original, { base: "index" })).toEqual([]);
+        expect(
+          await repo.getLineDiffsAsync(file, "unsaved\n" + original, { base: "index" }),
+        ).toEqual([{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1 }]);
+        expect(fs.readFileSync(file, "utf8")).toBe(text);
+      } finally {
+        lumine.config.set("git.diffAlgorithm", previous);
+      }
     });
 
     it("reads only names and statuses for literal paths with large changes", async () => {

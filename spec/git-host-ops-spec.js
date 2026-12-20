@@ -143,7 +143,7 @@ describe("git-host ops", () => {
       relativePosixPath: "f.txt",
       headOid: "abc",
       text: "a\nB\n",
-      ignoreEolWhitespace: true,
+      ignoreCrAtEol: true,
     };
 
     expect(await ops.lineDiff(payload, {})).toEqual([

@@ -103,9 +103,8 @@ module.exports = function createGitHostOps(
     readRemotes: (payload, context) =>
       invoke("readRemotes", (service) => service.readRemotes(payload.descriptor, context)),
 
-    // Cache immutable baseline blobs, then compute line diffs without reopening
-    // the repository for subsequent buffer edits. Mutable index expressions are
-    // only a fallback before the first status snapshot identifies the blob.
+    // Reuse immutable baseline blobs across edits. Mutable index expressions
+    // are only a fallback before the first status snapshot identifies the blob.
     lineDiff: async (payload, { signal }) => {
       const {
         descriptor,
@@ -117,7 +116,8 @@ module.exports = function createGitHostOps(
         baselineKnownMissing = false,
         skipMissingBaseline = false,
         text,
-        ignoreEolWhitespace,
+        ignoreCrAtEol,
+        algorithm,
       } = payload;
       if (base !== "head" && base !== "index") {
         throw new TypeError(`Unsupported line diff baseline: ${base}`);
@@ -156,7 +156,9 @@ module.exports = function createGitHostOps(
       if (skipMissingBaseline && blob == null) return [];
       return invoke("lineDiff", (service) =>
         service.lineDiff(blob?.content ?? "", text, {
-          ignoreEolWhitespace,
+          descriptor,
+          algorithm,
+          ignoreCrAtEol,
           signal,
         }),
       );

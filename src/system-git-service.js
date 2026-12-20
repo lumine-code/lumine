@@ -232,10 +232,28 @@ module.exports = class SystemGitService {
     this.historyProvider = new GitRepositoryHistoryProvider({ runner });
     this.submodulePathsByWorkingDirectory = new Map();
     this.lineDiffWorker = new GitLineDiffWorker();
+    this.diffAlgorithms = new Map();
+    this.recentLineDiffs = new Map();
+    this.diffGeneration = 0;
   }
 
   dispose() {
+    this.invalidateDiffs();
     this.lineDiffWorker.dispose();
+  }
+
+  invalidateDiffs(directory) {
+    // A read already in flight must not repopulate invalidated entries.
+    this.diffGeneration++;
+    if (directory == null) {
+      this.diffAlgorithms.clear();
+      this.recentLineDiffs.clear();
+      return;
+    }
+    this.diffAlgorithms.delete(directory);
+    for (const [source, entry] of this.recentLineDiffs) {
+      if (entry.directory === directory) this.recentLineDiffs.delete(source);
+    }
   }
 
   async validatedRepositoryOptions(descriptor, operation, options) {
@@ -346,6 +364,7 @@ module.exports = class SystemGitService {
         this.snapshot(descriptor, request, validatedOptions),
       );
     }
+    this.invalidateDiffs(descriptor.gitDirectory);
     const { signal, ...options } = requestOptions;
     const workingDirectory = workingDirectoryFor(descriptor);
     const bare = descriptor.workingDirectory == null;
@@ -395,6 +414,22 @@ module.exports = class SystemGitService {
     return result;
   }
 
+  async resolveDiffAlgorithm(descriptor, algorithm, options) {
+    if (algorithm !== "auto") return algorithm;
+    // Both comparisons run in the repository. Omit the override when Git
+    // already has a preference, including one set through an included file.
+    const key = descriptor.gitDirectory;
+    const cached = this.diffAlgorithms.get(key);
+    if (cached) return cached;
+    const generation = this.diffGeneration;
+    const config = await this.readConfig(descriptor, ["diff.algorithm"], options);
+    const result = config["diff.algorithm"] == null ? "patience" : "default";
+    if (generation !== this.diffGeneration) return result;
+    if (this.diffAlgorithms.size >= 128) this.diffAlgorithms.clear();
+    this.diffAlgorithms.set(key, result);
+    return result;
+  }
+
   async diff(descriptor, request, requestOptions = {}) {
     if (!requestOptions[VALIDATED_REPOSITORY_DESCRIPTOR]) {
       return this.readRepository(descriptor, "diff", requestOptions, (validatedOptions) =>
@@ -403,11 +438,19 @@ module.exports = class SystemGitService {
     }
     const { signal, maxBytes } = requestOptions;
     const format = request.format || "structured";
-    const output = await this.diffProvider.getDiffOutput(workingDirectoryFor(descriptor), request, {
-      signal,
-      maxBuffer: maxBytes,
-      repositoryDescriptor: requestOptions.repositoryDescriptor,
-    });
+    const algorithm =
+      format === "name-status"
+        ? undefined
+        : await this.resolveDiffAlgorithm(descriptor, request.algorithm, requestOptions);
+    const output = await this.diffProvider.getDiffOutput(
+      workingDirectoryFor(descriptor),
+      { ...request, algorithm },
+      {
+        signal,
+        maxBuffer: maxBytes,
+        repositoryDescriptor: requestOptions.repositoryDescriptor,
+      },
+    );
     if (format === "name-status") {
       return assertDiffWithinLimit(
         { schemaVersion: 1, files: parseDiffFileStatuses(output, request) },
@@ -634,8 +677,59 @@ module.exports = class SystemGitService {
     return parseRemotes(output);
   }
 
-  lineDiff(oldSource, newSource, options) {
-    return this.lineDiffWorker.request(oldSource, newSource, options);
+  async lineDiff(oldSource, newSource, { descriptor, algorithm = "auto", ...options }) {
+    // Let the worker reject oversized input and handle unambiguous edits
+    // before starting Git. Empty sides can always be compared in memory.
+    const directory = descriptor.gitDirectory;
+    const generation = this.diffGeneration;
+    const cached = this.recentLineDiffs.get(oldSource);
+    const previous =
+      cached &&
+      cached.directory === directory &&
+      cached.algorithm === algorithm &&
+      cached.ignoreCrAtEol === options.ignoreCrAtEol
+        ? cached.text
+        : undefined;
+    const simple = await this.lineDiffWorker.request(oldSource, newSource, {
+      ...options,
+      previous,
+    });
+    options.signal?.throwIfAborted();
+    if (simple === "reuse") {
+      if (this.recentLineDiffs.get(oldSource) === cached) return cached.hunks;
+    } else if (simple !== false) return simple;
+    const hunks = await this.readRepository(descriptor, "lineDiff", options, async (validated) => {
+      const selected = await this.resolveDiffAlgorithm(descriptor, algorithm, validated);
+      return this.diffProvider.getBufferHunks(
+        workingDirectoryFor(descriptor),
+        oldSource,
+        newSource,
+        selected,
+        validated,
+      );
+    });
+    // Keep at most one HEAD/index pair. Immutable blob identity comes from
+    // GitBlobCache. Never keep a large one-off API response or failed read.
+    options.signal?.throwIfAborted();
+    if (
+      generation === this.diffGeneration &&
+      Buffer.isBuffer(oldSource) &&
+      oldSource.length <= 4 * 1024 * 1024 &&
+      newSource.length <= 2 * 1024 * 1024 &&
+      hunks.length <= 8192
+    ) {
+      this.recentLineDiffs.delete(oldSource);
+      if (this.recentLineDiffs.size >= 2)
+        this.recentLineDiffs.delete(this.recentLineDiffs.keys().next().value);
+      this.recentLineDiffs.set(oldSource, {
+        directory,
+        algorithm,
+        ignoreCrAtEol: options.ignoreCrAtEol,
+        text: newSource,
+        hunks,
+      });
+    }
+    return hunks;
   }
 
   async exec({ workingDirectory, args, options = {}, raw }, { signal } = {}) {
@@ -734,7 +828,11 @@ module.exports = class SystemGitService {
           { signal },
         ),
     };
-    return new GitRepositoryOperations(backend, descriptor)[name](...operationArgs);
+    const result = new GitRepositoryOperations(backend, descriptor)[name](...operationArgs);
+    if (name === "setConfig" || name === "unsetConfig") {
+      return result.finally(() => this.invalidateDiffs());
+    }
+    return result;
   }
 
   initializeRepository({ directoryPath, options }, { signal } = {}) {

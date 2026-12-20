@@ -40,7 +40,9 @@ const subscription = lumine.repositories.observeForPath(
 
 The observer owns discovery delivery, repository retention, routing changes and initial readiness. It reports unresolved paths with `ready: false` and a completed lookup with `ready: true`, including a `null` repository. Dispose it with the owning view. A consumer that renders later snapshot changes subscribes to the repository itself; the path observer does not duplicate rendering events. Large trees and tab bars can retain their own shared rendering scheduler.
 
-## Read changed file metadata
+## Read diffs and changed file metadata
+
+`repository.getDiff()` and `repository.getLineDiffsAsync()` use the same **Settings > Git > Diff Algorithm** preference (`git.diffAlgorithm`). The initial value `auto` honors Git's effective `diff.algorithm` and otherwise selects `patience`. Choose `default` to leave the choice to Git, or select `myers`, `minimal`, `patience` or `histogram`. Either API accepts an `algorithm` override for a single comparison. These choices leave Git configuration unchanged.
 
 Use `repository.getDiff({from, to, paths, format: "name-status"})` to get changed file paths, statuses and rename or copy similarity without building a patch. Pass `paths` when the caller needs only part of the comparison, such as a list of unmerged files. Files whose contents and modes already match the baseline are omitted even if the index still reports a worktree change.
 
@@ -50,9 +52,9 @@ Use `repository.checkIgnoredPaths(paths, {signal})` to match live ignore rules a
 
 ## Read line diffs
 
-`repository.getLineDiffsAsync(path, text, {base: "head", signal})` compares the current buffer with the last commit. Use `base: "index"` to compare it with the staged version. The Git host reads the baseline and delegates comparison to a dedicated worker that returns line hunks in the buffer's coordinates. The default is `"head"`. A file absent from the selected baseline, including a new file on an unborn branch, is compared with empty text. HEAD comparisons resolve the original path of a staged rename. A comparison that exceeds its input or computation budget rejects with `ERR_GIT_LINE_DIFF_TOO_LARGE`.
+`repository.getLineDiffsAsync(path, text, {base: "head", signal})` compares the current buffer with the last commit. Use `base: "index"` to compare it with the staged version. A worker handles identical text, empty sides and single-line replacements in memory. For other edits the Git host compares a temporary copy of the baseline with buffer text supplied to Git through standard input. The result uses buffer coordinates with zero context. A file absent from the selected baseline, including a new file on an unborn branch, is compared with empty text. HEAD comparisons resolve the original path of a staged rename. A comparison that exceeds its input or computation budget rejects with `ERR_GIT_LINE_DIFF_TOO_LARGE`.
 
-Status entries expose `headBlobOid` and `indexBlobOid`, with `null` when the corresponding baseline has no file. Use the index identity when caching unstaged line diffs: staging new contents can change `indexBlobOid` while the status remains `MM` and the editor buffer stays unchanged. Subscribe to `onDidChangeStatusSnapshot`, include the relevant baseline identities in the cache key, and validate them before applying an asynchronous result. Dispose the subscription and cancel outstanding requests with the owning view.
+Status entries expose `headBlobOid` and `indexBlobOid`, with `null` when the corresponding baseline has no file. Staging new contents can change `indexBlobOid` while the status remains `MM` and the editor buffer stays unchanged. Subscribe to status changes and `git.diffAlgorithm` changes, include the relevant baseline identities and algorithm in the cache key, and validate them before applying an asynchronous result. Dispose subscriptions and cancel outstanding requests with the owning view.
 
 The shared status snapshot verifies ordinary worktree modifications against the index using Git's clean filters and line-ending rules. A file whose normalized content and mode still match the index has no unstaged change, even when Git's cached checkout size reports one. Staged changes remain independent. Background verification and patch reads do not refresh or lock the index; failed verification or a concurrent file or index change preserves the original dirty status.
 

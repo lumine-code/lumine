@@ -6,6 +6,20 @@ const { assertGitRevision } = require("./git-revision");
 
 const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
+function algorithmArgs(algorithm) {
+  if (algorithm == null || algorithm === "default") return [];
+  if (!["myers", "minimal", "patience", "histogram"].includes(algorithm)) {
+    throw new TypeError(`Unsupported diff algorithm: ${algorithm}`);
+  }
+  return [`--diff-algorithm=${algorithm}`];
+}
+
+function lineDiffBudgetError() {
+  return Object.assign(new Error("The line diff exceeded its comparison budget"), {
+    code: "ERR_GIT_LINE_DIFF_TOO_LARGE",
+  });
+}
+
 function endpointDescription(endpoint) {
   return endpoint?.type || String(endpoint);
 }
@@ -81,6 +95,60 @@ module.exports = class GitRepositoryDiffProvider {
     this.runner = runner || new GitRunner({ execute });
   }
 
+  async getBufferHunks(workingDirectory, baseline, text, algorithm, options) {
+    const limit = 32 * 1024 * 1024;
+    if (baseline.length > limit || text.length > limit) throw lineDiffBudgetError();
+    const args = [
+      "diff",
+      "--no-index",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--text",
+      "--unified=0",
+      "--inter-hunk-context=0",
+      ...algorithmArgs(algorithm),
+    ];
+    if (options.ignoreCrAtEol) args.push("--ignore-cr-at-eol");
+    // Git accepts only one stdin. Only the already tracked baseline goes on
+    // disk. Unsaved editor contents never enter the worktree or object store.
+    const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "lumine-line-diff-"));
+    const source = path.join(directory, "baseline");
+    const deadline = AbortSignal.timeout(1500);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    try {
+      await fs.promises.writeFile(source, baseline, { mode: 0o600, signal });
+      const patch = await this.runner.run([...args, "--", source, "-"], workingDirectory, {
+        ...options,
+        signal,
+        stdin: text,
+        maxBuffer: 2 * limit,
+        allowedExitCodes: [0, 1],
+      });
+      const hunks = [];
+      // Only a hunk header starts with @@. Changed text has a +/- prefix.
+      // Insertions use the next old line in the gutter API. Deletions keep
+      // Git's zero-length new range, including row zero at the start.
+      for (const match of patch.matchAll(/(?:^|\n)@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/g)) {
+        const oldLines = Number(match[2] ?? 1);
+        hunks.push({
+          oldStart: Number(match[1]) + (oldLines === 0 ? 1 : 0),
+          oldLines,
+          newStart: Number(match[3]),
+          newLines: Number(match[4] ?? 1),
+        });
+      }
+      return hunks;
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      if (deadline.aborted || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+        throw lineDiffBudgetError();
+      throw error;
+    } finally {
+      await fs.promises.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+
   async getDiffOutput(workingDirectory, request, options = {}) {
     const from = validateEndpoint(request.from);
     const to = validateEndpoint(request.to);
@@ -104,6 +172,7 @@ module.exports = class GitRepositoryDiffProvider {
         : ["--src-prefix=a/", "--dst-prefix=b/", `--unified=${request.context ?? 3}`]),
     ];
     if (request.ignoreWhitespace) args.push("--ignore-all-space");
+    args.push(...algorithmArgs(request.algorithm));
     if (request.diffFilter) args.push(`--diff-filter=${request.diffFilter}`);
 
     let allowedExitCodes = [0];

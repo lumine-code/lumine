@@ -15,6 +15,10 @@ const completeCleanup = require("./complete-cleanup");
 // notification storm as each repository's background refresh fails.
 const gitExecutableWarningsByManager = new WeakMap();
 
+function configuredDiffAlgorithm() {
+  return globalThis.lumine?.config?.get("git.diffAlgorithm") ?? "auto";
+}
+
 function deepFreeze(value) {
   if (
     value == null ||
@@ -1842,6 +1846,7 @@ module.exports = class GitRepository {
    * @param {Number} [options.context=3] - Context lines.
    * @param {Boolean} [options.ignoreWhitespace=false] - Ignore all whitespace.
    * @param {Boolean} [options.detectRenames=true] - Detect renames.
+   * @param {String} [options.algorithm] - Override git.diffAlgorithm for this request (auto, default, myers, minimal, patience or histogram).
    * @param {String} [options.diffFilter] - A Git diff-filter value.
    * @param {"structured"|"patch"|"both"|"name-status"} [options.format="structured"] -
    *   Select structured files, raw patch text, both, or file metadata only.
@@ -1858,6 +1863,7 @@ module.exports = class GitRepository {
     context = 3,
     ignoreWhitespace = false,
     detectRenames = true,
+    algorithm = configuredDiffAlgorithm(),
     diffFilter = null,
     format = "structured",
     maxBytes = 10 * 1024 * 1024,
@@ -1877,7 +1883,17 @@ module.exports = class GitRepository {
       (client, descriptor, requestSignal) =>
         client.getDiff(
           descriptor,
-          { from, to, paths, context, ignoreWhitespace, detectRenames, diffFilter, format },
+          {
+            from,
+            to,
+            paths,
+            context,
+            ignoreWhitespace,
+            detectRenames,
+            algorithm,
+            diffFilter,
+            format,
+          },
           { maxBytes, signal: requestSignal },
         ),
       { signal },
@@ -2213,11 +2229,21 @@ module.exports = class GitRepository {
    * @param {String} text - The `String` buffer contents to compare.
    * @param {Object} [options] - Diff options.
    * @param {"head"|"index"} [options.base="head"] - The comparison baseline.
+   * @param {String} [options.algorithm] - Override git.diffAlgorithm as for getDiff().
    * @param {Boolean} [options.skipMissingBaseline=false] - Return no hunks when the baseline path is absent, while retaining additions to an existing empty file.
    * @param {AbortSignal} [options.signal] - Cancellation signal.
    * @returns {Promise<Array<Object>>} resolving to an `Array` of hunk `Objects`, each with `oldStart`, `newStart`, `oldLines`, and `newLines`.
    */
-  getLineDiffsAsync(filePath, text, { base = "head", skipMissingBaseline = false, signal } = {}) {
+  getLineDiffsAsync(
+    filePath,
+    text,
+    {
+      base = "head",
+      skipMissingBaseline = false,
+      algorithm = configuredDiffAlgorithm(),
+      signal,
+    } = {},
+  ) {
     if (base !== "head" && base !== "index") {
       throw new TypeError(`Unsupported line diff baseline: ${base}`);
     }
@@ -2250,8 +2276,9 @@ module.exports = class GitRepository {
           baselinePath,
           baselineKnownMissing,
           skipMissingBaseline,
+          algorithm,
           text,
-          ignoreEolWhitespace: process.platform === "win32",
+          ignoreCrAtEol: process.platform === "win32",
           signal: requestSignal,
         }),
       { signal },
