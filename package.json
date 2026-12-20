@@ -61,7 +61,7 @@
     "dompurify": "^3.5.1",
     "encoding-selector": "github:lumine-code/encoding-selector#9df2fc78c4423cfbba7a38482dfcf859d7d40403",
     "focus-trap": "8.2.6",
-    "git-chunk": "github:lumine-code/git-chunk#590ddbdabe9e3c88c03371cdd7fe78be4a56440c",
+    "git-chunk": "github:lumine-code/git-chunk#ff52a6e70dfdf951927f0b93ffc62029accfa917",
     "github-slugger": "2.0.0",
     "go-to-line": "github:lumine-code/go-to-line#14b0eea2799fc8979120c55392bf86aab0b25906",
     "grammar-selector": "github:lumine-code/grammar-selector#c4a95178a6eeff0da8b5503f8ec493d19919a9db",
