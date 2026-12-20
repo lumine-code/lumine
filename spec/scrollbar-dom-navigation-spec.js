@@ -363,7 +363,8 @@ describe("DOM scrollbar navigation", () => {
     }
   });
 
-  it("keeps the first navigation intent after adoption before the destination layout scan", async () => {
+  async function checkNavigationAfterAdoption(command) {
+    lumine.config.set("editor.smoothScrolling", false);
     content.style.width = "100px";
     for (let pass = 0; pass < 3; pass++) controller.write(controller.read());
     const inner = document.createElement("div");
@@ -408,10 +409,11 @@ describe("DOM scrollbar navigation", () => {
       const dimensions = ["clientWidth", "clientHeight", "scrollWidth", "scrollHeight"].map(
         (property) => spyOnProperty(element, property, "get").and.callThrough(),
       );
-      await lumine.commands.dispatch(element, "core:move-down");
+      await lumine.commands.dispatch(element, command);
       const adopted = destination.controllers.get(element);
       expect(adopted).toBeDefined();
-      expect(dimensions.every((measurement) => measurement.calls.count() === 0)).toBeTrue();
+      if (command === "core:move-down")
+        expect(dimensions.every((measurement) => measurement.calls.count() === 0)).toBeTrue();
       expect(element.scrollTop).toBeGreaterThan(0);
       if (!adopted) return;
       for (let pass = 0; pass < 8; pass++) {
@@ -431,7 +433,12 @@ describe("DOM scrollbar navigation", () => {
       lumine.scrollbars.releaseDocument(targetDocument);
       frame.remove();
     }
-  });
+  }
+
+  for (const command of ["core:move-down", "core:scroll-down"]) {
+    it(`keeps the first ${command} intent after adoption before the destination layout scan`, () =>
+      checkNavigationAfterAdoption(command));
+  }
 
   it("leaves inert documents unavailable until their content belongs to a window", () => {
     const inert = document.implementation.createHTMLDocument("inert scrollport");

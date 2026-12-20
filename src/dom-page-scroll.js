@@ -84,6 +84,11 @@ module.exports = class DOMPageScroll extends PageScroll {
   }
 
   revealScrollbars() {
+    // Adoption can precede the destination document's next layout scan.
+    const controller = this.manager.documents
+      .get(this.viewport.ownerDocument)
+      ?.controllers.get(this.viewport);
+    if (!controller || controller.destroyed) this.manager.attach(this.viewport);
     this.manager.reveal(this.viewport);
   }
 
