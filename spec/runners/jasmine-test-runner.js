@@ -4,6 +4,7 @@ const temp = require("@lumine-code/fs-temp");
 const path = require("path");
 const { ConsoleReporter } = require("@jasminejs/reporters");
 const ListReporter = require("../helpers/jasmine-list-reporter");
+const { setTimeout: nativeTimeout, clearTimeout: clearNativeTimeout } = require("node:timers");
 const focusTestWindow = require("../../src/focus-test-window");
 
 temp.track();
@@ -219,6 +220,7 @@ const loadSpecsAndRunThem = (logFile, headless, testPaths, cleanupSpecHome) => {
     // Add the reporter and register the promise resolve as a callback
     jasmineEnv.addReporter(warningsReporter);
     jasmineEnv.addReporter(buildMetadataReporter());
+    if (headless && process.env.CI) jasmineEnv.addReporter(buildDiagnosticReporter());
     jasmineEnv.addReporter(buildReporter({ logFile, headless }));
     // A headless run owns a command-line process. Exit only after the output
     // reporter has printed its final summary, but do it synchronously: a
@@ -305,6 +307,43 @@ const getRegisteredSpecs = () => {
   visit(jasmine.getEnv().topSuite());
   return specs;
 };
+
+// Use real timers even when the spec installs a fake clock. A stalled spec
+// may never reach the list reporter's specDone callback.
+function buildDiagnosticReporter() {
+  let timer;
+  const report = (spec, phase) => {
+    process.stderr.write(
+      "Spec diagnostic " +
+        JSON.stringify({
+          phase,
+          spec: spec.fullName,
+          pid: process.pid,
+          platform: process.platform,
+          arch: process.arch,
+          focused: document.hasFocus(),
+          visibility: document.visibilityState,
+          activeElement: document.activeElement?.localName,
+          width: window.innerWidth,
+          height: window.innerHeight,
+          scale: window.devicePixelRatio,
+        }) +
+        "\n",
+    );
+  };
+  return {
+    specStarted(spec) {
+      timer = nativeTimeout(() => report(spec, "still running after 30s"), 30000);
+    },
+    specDone(spec) {
+      clearNativeTimeout(timer);
+      if (spec.status === "failed") report(spec, "failed");
+    },
+    jasmineDone() {
+      clearNativeTimeout(timer);
+    },
+  };
+}
 
 const buildMetadataReporter = () => {
   return {
