@@ -1,0 +1,214 @@
+const AnimationFrame = require("./animation-frame");
+const PageScroll = require("./page-scroll");
+
+// A view can own focus on its root while a child owns the native scroll offset.
+module.exports = class DOMPageScroll extends PageScroll {
+  constructor(manager, element, options = {}) {
+    super();
+    this.manager = manager;
+    this.element = element;
+    this.options = options;
+    this.viewport = options.viewport ?? element;
+    this.scrolling = false;
+    this.published = null;
+    this.frame = new AnimationFrame();
+    this.listeners = new AbortController();
+    const { signal } = this.listeners;
+    this.viewport.addEventListener("scroll", () => (this.scrolling = true), { signal });
+    this.viewport.addEventListener("scrollend", () => (this.scrolling = false), { signal });
+    element.addEventListener(
+      "keydown",
+      (event) => {
+        if (this.owner && this.owner !== this.window) this.interrupt();
+        this.keydown(event);
+      },
+      { signal },
+    );
+    element.addEventListener("keyup", (event) => this.keyup(event), { signal });
+    element.addEventListener(
+      "focusout",
+      (event) => {
+        // A view may move focus from replaceable content to its stable scrollport.
+        if (event.relatedTarget === this.viewport && this.viewport.contains(event.target)) return;
+        this.interrupt();
+      },
+      { signal },
+    );
+    for (const type of ["wheel", "pointerdown"]) {
+      element.addEventListener(type, () => this.interrupt(), {
+        capture: true,
+        passive: true,
+        signal,
+      });
+    }
+  }
+
+  get window() {
+    return this.element.ownerDocument.defaultView;
+  }
+
+  get active() {
+    return this.completion != null;
+  }
+
+  get finished() {
+    return this.completion?.promise ?? Promise.resolve();
+  }
+
+  beginMotion() {
+    this.completion = Promise.withResolvers();
+    this.watchWindow();
+  }
+
+  setting(name) {
+    return this.manager.environment.config.get("editor." + name, this.options.getScope?.() ?? {});
+  }
+
+  get smoothScrolling() {
+    if (this.motionWindow !== this.window) {
+      this.motionWindow = this.window;
+      this.reducedMotion = this.window.matchMedia("(prefers-reduced-motion: reduce)");
+    }
+    return this.setting("smoothScrolling") && !this.reducedMotion.matches;
+  }
+
+  get stepDuration() {
+    return this.setting("commandScrollDuration");
+  }
+
+  get stepDistance() {
+    const height =
+      this.options.getHeight?.() ??
+      this.viewport.clientHeight - this.manager.getGeometry(this.viewport).scrollEndInset;
+    return Math.max(0, height) * this.setting("commandScrollDistance");
+  }
+
+  revealScrollbars() {
+    this.manager.reveal(this.viewport);
+  }
+
+  canScroll(direction) {
+    const port = this.viewport;
+    if (direction < 0) return port.scrollTop > 0;
+    const maximum = port.scrollHeight - port.clientHeight;
+    // At fractional zoom the native limit can be just below the integer
+    // extent. Stop once the requested position has reached that extent.
+    return (
+      port.scrollTop < maximum && (port.scrollTop !== this.published || this.position < maximum)
+    );
+  }
+
+  // Register the request itself. A keyboard step can arrive while Chromium
+  // is preparing the first frame, before the viewport emits "scroll".
+  scrollTo(options) {
+    if (this.listeners.signal.aborted) return;
+    this.interrupt();
+    const request = this.viewport.scrollTo(options);
+    this.nativeScroll = request;
+    request?.then(() => {
+      if (this.nativeScroll === request) this.nativeScroll = null;
+    });
+    return request;
+  }
+
+  get movedExternally() {
+    return this.published !== null && this.viewport.scrollTop !== this.published;
+  }
+
+  scroll(event, direction, { precise = false } = {}) {
+    if (this.listeners.signal.aborted || !this.element.isConnected || !this.viewport.isConnected)
+      return;
+    if (this.owner && this.owner !== this.window) this.interrupt();
+    event?.stopPropagation?.();
+    // A view command can change scrollTop between frames. Retire only the
+    // stale motion, keeping the new keydown available to start a fresh step.
+    if (this.page && this.movedExternally) this.cancel();
+    this.claimPageKey(event?.originalEvent, event?.type);
+    this.revealScrollbars();
+    this.scrollByPage(direction, event?.originalEvent, { precise });
+  }
+
+  interrupt() {
+    this.published = null;
+    super.interrupt();
+  }
+
+  move(top) {
+    const port = this.viewport;
+    const maximum = port.scrollHeight - port.clientHeight;
+    this.position = Math.max(0, Math.min(top, maximum));
+    port.scrollTo({ top: top >= maximum ? port.scrollHeight : top, behavior: "instant" });
+    this.published = port.scrollTop;
+    this.options.onScroll?.();
+  }
+
+  applyStep(step, page) {
+    this.cancel();
+    if (!step || !this.viewport.clientHeight) return;
+    this.options.onStart?.();
+    const top = this.viewport.scrollTop;
+    if (top !== this.published) this.position = top;
+    const owner = this.window;
+    // Chromium can deliver one last compositor delta after a native smooth
+    // reveal is stopped. Only take over that frame if scrolling was underway.
+    const takeover = this.scrolling || this.nativeScroll != null;
+    const canScroll = this.canScroll(step);
+    if (!page || !canScroll) {
+      if (takeover) {
+        this.beginMotion();
+        const completion = this.completion;
+        this.frame.schedule(owner, () => {
+          if (this.completion !== completion) return;
+          if (this.window !== owner || !this.element.isConnected || !this.viewport.isConnected)
+            return this.interrupt();
+          if (this.movedExternally) this.move(this.position);
+          if (this.completion === completion) this.cancel();
+        });
+      }
+      // Even at an edge an instant write must cancel a native reveal that
+      // has been requested but has not emitted its first scroll event yet.
+      this.move(canScroll ? this.position + step : top);
+      return;
+    }
+    this.viewport.scrollTo({ top, behavior: "instant" });
+    this.published = takeover ? null : top;
+
+    this.beginMotion();
+    const advance = this.pageMotion(page);
+    let time = owner.performance.now();
+    const draw = (timestamp) => {
+      if (this.page !== page) return;
+      if (
+        this.window !== owner ||
+        !this.element.isConnected ||
+        !this.viewport.isConnected ||
+        !this.viewport.clientHeight ||
+        this.movedExternally
+      )
+        return this.interrupt();
+      const elapsed = Math.max(0, timestamp - time);
+      time += elapsed;
+      const frame = advance(elapsed, this.position);
+      if (!frame) return this.cancel();
+      this.move(frame.top);
+      if (this.page !== page) return;
+      if (frame.isDone()) this.cancel();
+      else this.frame.schedule(owner, draw);
+    };
+    this.frame.schedule(owner, draw);
+  }
+
+  cancel() {
+    this.frame.cancel();
+    this.page = null;
+    this.completion?.resolve();
+    this.completion = null;
+    this.stopWatchingIfIdle();
+  }
+
+  dispose() {
+    this.interrupt();
+    this.listeners.abort();
+    this.frame.dispose();
+  }
+};

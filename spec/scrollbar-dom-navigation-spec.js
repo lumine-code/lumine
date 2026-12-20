@@ -39,6 +39,207 @@ describe("DOM scrollbar navigation", () => {
     return controller.activity.active;
   }
 
+  function sendKey(target, type, key, options = {}) {
+    const event = new KeyboardEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      altKey: true,
+      code: key,
+      key,
+      ...options,
+    });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  function enableMotion() {
+    lumine.config.set("editor.smoothScrolling", true);
+    const media = window.matchMedia.bind(window);
+    spyOn(window, "matchMedia").and.callFake((query) =>
+      query === "(prefers-reduced-motion: reduce)" ? { matches: false } : media(query),
+    );
+  }
+
+  it("reports step completion across queued taps, interruption and disposal", async () => {
+    enableMotion();
+    element.focus();
+    const tap = () => {
+      sendKey(element, "keydown", "PageDown");
+      sendKey(element, "keyup", "PageDown");
+    };
+    expect(binding.active).toBeFalse();
+    await binding.finished;
+    tap();
+    const first = binding.finished;
+    tap();
+    expect(binding.active).toBeTrue();
+    expect(binding.finished).toBe(first);
+    binding.interrupt();
+    await first;
+    expect(binding.active).toBeFalse();
+    tap();
+    const next = binding.finished;
+    expect(next).not.toBe(first);
+    binding.dispose();
+    await next;
+    expect(binding.active).toBeFalse();
+  });
+
+  it("starts a fresh step if another command moved the port between frames", async () => {
+    enableMotion();
+    lumine.config.set("editor.commandScrollDuration", 50);
+    const scroller = lumine.scrollbars.createPageScroller(element, { getHeight: () => 120 });
+    const frames = [];
+    spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => frames.push(callback));
+    try {
+      scroller.scroll(null, 1);
+      const old = scroller.finished;
+      frames.shift()(window.performance.now() + 20);
+      expect(element.scrollTop).toBe(12);
+      element.scrollTop = 500;
+      scroller.scroll(null, 1);
+      expect(scroller.finished).not.toBe(old);
+      // The cancelled frame may already have been copied to the browser queue.
+      for (const draw of frames.splice(0)) draw(window.performance.now() + 50);
+      expect(scroller.active).toBeFalse();
+      expect(element.scrollTop).toBe(530);
+      await old;
+    } finally {
+      scroller.dispose();
+    }
+  });
+
+  it("finishes a held step at a fractional native limit", async () => {
+    enableMotion();
+    binding.dispose();
+    const scroller = lumine.scrollbars.createPageScroller(element);
+    // At 110% zoom the last physical pixel can precede the rounded CSS limit.
+    const limit = element.scrollHeight - element.clientHeight - 0.1;
+    spyOnProperty(element, "scrollTop", "get").and.returnValue(limit);
+    const frames = [];
+    spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => frames.push(callback));
+    try {
+      const key = sendKey(element, "keydown", "PageDown");
+      scroller.scroll({ originalEvent: key, type: "test:step" }, 1);
+      const finished = scroller.finished;
+      frames.shift()(window.performance.now() + 25);
+      expect(scroller.active).toBeFalse();
+      expect(frames.length).toBe(0);
+      await finished;
+    } finally {
+      sendKey(element, "keyup", "PageDown");
+      scroller.dispose();
+    }
+  });
+
+  for (const stepsOnly of [false, true]) {
+    it(`binds normal and precise steps locally with stepsOnly=${stepsOnly}`, async () => {
+      binding.dispose();
+      binding = lumine.scrollbars.bindNavigation(element, { stepsOnly });
+      lumine.config.set("editor.smoothScrolling", false);
+      element.focus();
+      const height = element.clientHeight - lumine.scrollbars.getGeometry(element).scrollEndInset;
+      expect(lumine.commands.canDispatch(element, "core:page-down")).toBe(!stepsOnly);
+      expect(sendKey(element, "keydown", "PageDown").defaultPrevented).toBeTrue();
+      sendKey(element, "keyup", "PageDown");
+      expect(element.scrollTop).toBeNear(height / 4);
+      expect(revealed()).toBeTrue();
+      const top = element.scrollTop;
+      sendKey(element, "keydown", "PageUp", { shiftKey: true });
+      sendKey(element, "keyup", "PageUp");
+      expect(element.scrollTop).toBeNear(top - height / 16);
+      const before = element.scrollTop;
+      await lumine.commands.dispatch(element, "core:scroll-down-precisely");
+      expect(element.scrollTop).toBeNear(before + height / 16);
+      const input = document.createElement("input");
+      content.appendChild(input);
+      input.focus({ preventScroll: true });
+      expect(lumine.commands.canDispatch(input, "core:scroll-down")).toBeFalse();
+      expect(sendKey(input, "keydown", "PageDown").defaultPrevented).toBeFalse();
+      binding.dispose();
+      expect(lumine.commands.canDispatch(element, "core:scroll-down")).toBeFalse();
+    });
+  }
+
+  for (const smooth of [false, true]) {
+    it(`carries fractional scroll steps between taps with smooth scrolling ${smooth}`, () => {
+      lumine.config.set("editor.smoothScrolling", smooth);
+      lumine.config.set("editor.commandScrollDistance", 1 / 64);
+      lumine.config.set("editor.commandScrollDuration", 50);
+      const scroller = lumine.scrollbars.createPageScroller(element, { getHeight: () => 64 });
+      const frames = [];
+      spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => frames.push(callback));
+      const tap = (direction) => {
+        scroller.scroll(null, direction, { precise: true });
+        if (frames.length) frames.shift()(window.performance.now() + 50);
+        expect(frames.length).toBe(0);
+      };
+      try {
+        for (let i = 0; i < 16; ++i) tap(1);
+        expect(element.scrollTop).toBe(4);
+        tap(1);
+        element.scrollTop = 100;
+        tap(1);
+        expect(element.scrollTop).toBe(100);
+        for (let i = 0; i < 5; ++i) tap(-1);
+        expect(element.scrollTop).toBe(99);
+      } finally {
+        scroller.dispose();
+      }
+    });
+  }
+
+  it("uses the frame clock across steps, precision changes, release and interruption", () => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:200px;height:120px;overflow:auto";
+    port.innerHTML = '<div style="height:2000px"></div>';
+    element.appendChild(port);
+    const scroller = lumine.scrollbars.createPageScroller(element, {
+      viewport: port,
+      getHeight: () => 120,
+    });
+    const start = window.performance.now();
+    enableMotion();
+    const frames = [];
+    spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => {
+      expect(owner).toBe(window);
+      frames.push(callback);
+    });
+    const tick = (time) => frames.shift()(start + time);
+    const lease = lumine.commands.add(port, { "test:page": (event) => scroller.scroll(event, 1) });
+    const keys = lumine.keymaps.add(
+      "page-scroll-test",
+      { ".test-page-target": { "ctrl-f8": "test:page" } },
+      1000,
+    );
+    port.classList.add("test-page-target");
+    const down = () => sendKey(port, "keydown", "F8", { altKey: false, ctrlKey: true });
+    try {
+      down();
+      for (let ms = 25; ms <= 300; ms += 25) tick(ms);
+      expect(port.scrollTop).toBeNear(60);
+      sendKey(port, "keydown", "Shift", { shiftKey: true, altKey: false, ctrlKey: true });
+      for (let ms = 325; ms <= 500; ms += 25) tick(ms);
+      expect(port.scrollTop).toBeNear(70);
+      sendKey(port, "keyup", "F8");
+      tick(525);
+      expect(port.scrollTop).toBeNear(70);
+      expect(frames.length).toBe(0);
+      down();
+      port.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 10 }));
+      tick(550);
+      expect(port.scrollTop).toBeNear(70);
+      down();
+      scroller.dispose();
+      tick(575);
+      expect(port.scrollTop).toBeNear(70);
+    } finally {
+      scroller.dispose();
+      lease.dispose();
+      keys.dispose();
+    }
+  });
+
   it("retains the pointer path through nested native scrolling until the mouse moves", async () => {
     element.style.cssText =
       "position:fixed;left:40px;top:40px;width:240px;height:140px;overflow:auto;z-index:10000";

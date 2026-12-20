@@ -127,20 +127,47 @@ module.exports = class ScrollbarManager {
    * @status public
    *
    * Bind shared viewport navigation to a read-only DOM scrollport.
-   * Owns scoped arrow, page, document-edge and Space bindings while leaving controls, editable content and nested scrollports to their own handlers. Accepted navigation reveals transient chrome even at a boundary; wheel, rendering and automatic scrolling remain quiet.
-   * @param {HTMLElement} element - Actual HTML content scrollport. Use navigationCommands for lists with their own selection model.
-   * @returns {Disposable} Dispose with the view to remove its commands and key bindings. A scrollport has one navigation owner.
+   * Owns scoped arrow, page, document-edge, Space and normal and precise scroll step bindings. Controls, editable content and nested scrollports keep their own handlers.
+   * @param {HTMLElement} element - Focusable HTML scrollport or the focus owner of a custom list.
+   * @param {Object} [options] - Keyboard navigation options.
+   * @param {Boolean} [options.stepsOnly] - Bind only Alt+Page Up/Down and their precise Shift variants.
+   * @param {HTMLElement} [options.viewport] - Child scrollport when focus stays on the containing view.
+   * @param {Function} [options.onStart] - Cancel view-specific automatic scrolling before a scroll step.
+   * @returns {Disposable} Navigation binding. Its active flag tracks scroll steps and its finished promise resolves when the current movement ends or is interrupted. Call interrupt() before other view navigation and dispose() at teardown.
    * @category DOM Surfaces
    */
-  bindNavigation(element) {
+  bindNavigation(element, options = {}) {
     if (this.navigationBindings.has(element))
       throw new Error("Scrollbar navigation is already bound to this scrollport.");
-    this.attach(element);
+    this.attach(options.viewport ?? element);
     const { bindNavigation, createKeymap } = require("./scrollbar-navigation");
     this.navigationKeymap ??= createKeymap(this.environment.keymaps);
-    const binding = bindNavigation(this, element, ++this.nextNavigationId);
+    const binding = bindNavigation(this, element, ++this.nextNavigationId, options);
     this.navigationBindings.set(element, binding);
     return binding;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Create a scroll step controller for a view with its own commands and keymaps.
+   * Call scroll(event, direction, { precise }) from a command with direction -1 or 1.
+   * Use scrollTo(options) for native reveals so a step can supersede them before their first frame.
+   * Call interrupt() before other navigation and dispose() when the view is destroyed.
+   * @param {HTMLElement} element - Keyboard focus owner or its containing view.
+   * @param {Object} [options] - View-specific scrolling hooks.
+   * @param {HTMLElement} [options.viewport] - Native scrollport, defaulting to the focus owner.
+   * @param {Function} [options.getHeight] - Return the visible height in pixels.
+   * @param {Function} [options.getScope] - Return the scope options for editor settings.
+   * @param {Function} [options.onStart] - Prepare the view for a new movement.
+   * @param {Function} [options.onScroll] - Update the view after each scroll.
+   * @returns {Object} Controller with scroll(), interrupt() and dispose(). Its active flag tracks scroll steps and its finished promise resolves when the current movement ends or is interrupted.
+   * @category DOM Surfaces
+   */
+  createPageScroller(element, options) {
+    const DOMPageScroll = require("./dom-page-scroll");
+    return new DOMPageScroll(this, element, options);
   }
 
   /**
