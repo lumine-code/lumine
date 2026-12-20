@@ -1053,7 +1053,10 @@ module.exports = class Workspace extends Model {
         owner: buffer,
         getPath: () => buffer.getFileMovePath(),
         setPath: (target) => buffer.relocateFile(target),
-        beginFileOperation: () => buffer.beginFileOperation(),
+        beginFileOperation: ({ movesParentDirectory }) =>
+          buffer.beginFileOperation({
+            releaseWatch: process.platform === "win32" && movesParentDirectory,
+          }),
         endFileOperation: () => buffer.endFileOperation(),
       });
       buffer.onDidDestroy(() => registration.dispose());

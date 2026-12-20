@@ -238,6 +238,8 @@ class TextBuffer {
     this.pathRevision = 0;
     this.indexedPath = undefined;
     this.fileSubscriptions = null;
+    this.nativeFileWatcher = null;
+    this.fileWatchClosedForMove = null;
     this.oldFileSubscriptions = null;
     this.stoppedChangingTimeout = null;
     this.emitter = new Emitter();
@@ -1061,6 +1063,8 @@ class TextBuffer {
       this.oldFileSubscriptions?.dispose();
       this.fileSubscriptions = null;
       this.oldFileSubscriptions = null;
+      this.nativeFileWatcher = null;
+      this.usesNativeFileWatch = false;
       this.reconcileWatchedFile = null;
       this.fileWatchStartPromise = Promise.resolve();
     }
@@ -5220,7 +5224,7 @@ class TextBuffer {
     if (lossyRead || this.lossyBackingFile?.file === file) this.lossyBackingFile = lossyRead;
   }
 
-  async beginFileOperation() {
+  async beginFileOperation({ releaseWatch = false } = {}) {
     this.fileWatchOperationDepth++;
     this.fileOperationGeneration++;
     // Let an active write finish before a worker can move or rewrite its file.
@@ -5234,11 +5238,26 @@ class TextBuffer {
     // The worker may still be resolving this path while observation is arming.
     // Finish that preparation before the caller starts moving the file.
     await this.fileWatchStartPromise;
+    if (releaseWatch && !this.fileWatchClosedForMove) {
+      // On Windows a native watch on a descendant can block a parent move.
+      // Wait until the worker has closed the watch before allowing disk work.
+      this.nativeFileWatcher?.dispose();
+      this.fileWatchClosedForMove = this.nativeFileWatcher?.closed ?? Promise.resolve();
+    }
+    if (this.fileWatchClosedForMove) await this.fileWatchClosedForMove;
   }
 
   async endFileOperation() {
     this.fileWatchOperationDepth = Math.max(0, this.fileWatchOperationDepth - 1);
     if (this.fileWatchOperationDepth === 0) {
+      const needsWatch = this.fileWatchClosedForMove && this.usesNativeFileWatch;
+      this.fileWatchClosedForMove = null;
+      if (needsWatch && this.file && !this.destroyed) {
+        this.subscribeToFile();
+        // Arming the new watch also reconciles changes made while it was closed.
+        await this.fileWatchStartPromise;
+        return;
+      }
       await this.fileWatchStartPromise;
       await this.reconcileWatchedFile?.();
     }
@@ -5246,6 +5265,9 @@ class TextBuffer {
 
   subscribeToFile() {
     const file = this.file;
+    const hasCustomWatch = file.onDidChange || file.onDidDelete || file.onDidRename;
+    this.nativeFileWatcher = null;
+    this.usesNativeFileWatch = !hasCustomWatch && typeof file.getPath === "function";
     let disposed = false;
     this.reconcileWatchedFile = null;
     if (this.fileSubscriptions) {
@@ -5406,7 +5428,7 @@ class TextBuffer {
     const reconcileWatchedFile = () => reconcile().catch(reportWatchError);
     this.reconcileWatchedFile = reconcileWatchedFile;
 
-    if (this.file.onDidChange || this.file.onDidDelete || this.file.onDidRename) {
+    if (hasCustomWatch) {
       // A custom data source (see `setFile`) supplies its own change
       // notifications; wire them straight through to the on-disk handlers.
       if (this.file.onDidChange) this.fileSubscriptions.add(this.file.onDidChange(onDidChange));
@@ -5419,11 +5441,11 @@ class TextBuffer {
           }),
         );
       }
-      this.watchedFilePath = null;
-    } else if (typeof this.file.getPath === "function") {
+    } else if (this.usesNativeFileWatch && !this.fileWatchClosedForMove) {
       const watcher = this.fileWatchClient
         ? this.fileWatchClient.watchFile(file.getPath())
         : watchFile(file.getPath());
+      this.nativeFileWatcher = watcher;
       // Catch up changes that raced with watcher startup before exposing the
       // watcher as ready. Otherwise callers can write immediately after
       // awaiting this promise while the startup reload still owns an older
