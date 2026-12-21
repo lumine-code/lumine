@@ -2804,6 +2804,17 @@ describe("TextEditorComponent", () => {
   describe("smooth scrolling", () => {
     const FRAME = 1000 / 60;
     const wheelScrollMultiplier = 0.3;
+    let motionPreference;
+
+    beforeEach(() => {
+      // The host can request reduced motion, including in remote desktop
+      // sessions. Exercise both settings explicitly on every platform.
+      motionPreference = { matches: false };
+      const matchMedia = window.matchMedia.bind(window);
+      spyOn(window, "matchMedia").and.callFake((query) =>
+        query === "(prefers-reduced-motion: reduce)" ? motionPreference : matchMedia(query),
+      );
+    });
 
     function buildSmoothComponent(params = {}) {
       const result = buildComponent({
@@ -2921,7 +2932,7 @@ describe("TextEditorComponent", () => {
 
     it("respects reduced motion for ordinary wheel steps", () => {
       const { component } = buildSmoothComponent();
-      spyOn(component.window, "matchMedia").and.returnValue({ matches: true });
+      motionPreference.matches = true;
       component.didMouseWheel({ deltaY: 100, preventDefault() {} });
       component.scrollAnimator.advance(FRAME);
       expect(component.getScrollTop()).toBeNear(100 * wheelScrollMultiplier);
