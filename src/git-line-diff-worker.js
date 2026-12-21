@@ -5,8 +5,44 @@ function toText(source) {
   return Buffer.from(source.buffer, source.byteOffset, source.byteLength).toString("utf8");
 }
 
+// Either side of a free-form comparison can be unsaved. Give Git only
+// per-comparison line IDs, preserving equality, indentation and blank lines.
+function encodeLines(left, right) {
+  const ids = new Map();
+  let rows = 0;
+  function encode(text) {
+    const result = [];
+    for (let start = 0; start < text.length;) {
+      if (++rows > 262144) return null;
+      const end = text.indexOf("\n", start);
+      const line = text.slice(start, end === -1 ? text.length : end);
+      const indent = /^[ \t]*/.exec(line)[0];
+      if (indent.length === line.length) result.push(line);
+      else {
+        let id = ids.get(line);
+        if (id === undefined) {
+          id = ids.size;
+          ids.set(line, id);
+        }
+        result.push(indent + id);
+      }
+      if (end === -1) break;
+      result.push("\n");
+      start = end + 1;
+    }
+    return result.join("");
+  }
+  const before = encode(left);
+  if (before == null) return null;
+  const after = encode(right);
+  return after == null ? null : { before, after };
+}
+
 function compute({ oldSource, newSource, options }) {
-  return simpleLineDiff(toText(oldSource), toText(newSource), options);
+  const left = toText(oldSource);
+  const right = toText(newSource);
+  const simple = simpleLineDiff(left, right, options);
+  return simple === false && options.encodeLines ? encodeLines(left, right) : simple;
 }
 
 if (require.main === module) {

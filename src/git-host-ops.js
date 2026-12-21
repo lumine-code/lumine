@@ -103,6 +103,11 @@ module.exports = function createGitHostOps(
     readRemotes: (payload, context) =>
       invoke("readRemotes", (service) => service.readRemotes(payload.descriptor, context)),
 
+    compareText: ({ descriptor, oldText, newText, algorithm, timeoutMs }, { signal }) =>
+      invoke("compareText", (service) =>
+        service.compareText(descriptor, oldText, newText, { algorithm, timeoutMs, signal }),
+      ),
+
     // Reuse immutable baseline blobs across edits. Mutable index expressions
     // are only a fallback before the first status snapshot identifies the blob.
     lineDiff: async (payload, { signal }) => {

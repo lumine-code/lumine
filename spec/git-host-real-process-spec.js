@@ -129,6 +129,20 @@ describe("git-host real process", () => {
     }
   });
 
+  it("compares two independent multi-chunk strings in the real host without a repository", async () => {
+    const shared = "treść 😀\n".repeat(40000);
+    const hunks = await host.request("compareText", {
+      descriptor: null,
+      algorithm: "patience",
+      oldText: "before\n" + shared + "end\n",
+      newText: "after\n" + shared + "added\nend\n",
+    });
+    expect(hunks).toEqual([
+      { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 },
+      { oldStart: 40002, oldLines: 0, newStart: 40002, newLines: 1 },
+    ]);
+  });
+
   it("boots the worker and transports CLI results, buffers, and errors", async () => {
     const descriptor = await copyRepository();
 

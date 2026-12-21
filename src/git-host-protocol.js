@@ -45,6 +45,7 @@ const GitHostOperations = Object.freeze({
   checkIgnoredPaths: true,
   readRemotes: true,
   lineDiff: true,
+  compareText: true,
   operation: true,
   initialize: true,
   clone: true,

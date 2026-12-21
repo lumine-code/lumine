@@ -3,21 +3,21 @@ const os = require("os");
 const path = require("path");
 const GitRunner = require("./git-runner");
 const { assertGitRevision } = require("./git-revision");
+const {
+  AUTO_FALLBACK,
+  MAX_SOURCE_LENGTH,
+  ALGORITHMS,
+  lineDiffBudgetError,
+} = require("./git-diff-options");
 
 const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
 function algorithmArgs(algorithm) {
   if (algorithm == null || algorithm === "default") return [];
-  if (!["myers", "minimal", "patience", "histogram"].includes(algorithm)) {
+  if (!ALGORITHMS.includes(algorithm)) {
     throw new TypeError(`Unsupported diff algorithm: ${algorithm}`);
   }
   return [`--diff-algorithm=${algorithm}`];
-}
-
-function lineDiffBudgetError() {
-  return Object.assign(new Error("The line diff exceeded its comparison budget"), {
-    code: "ERR_GIT_LINE_DIFF_TOO_LARGE",
-  });
 }
 
 function endpointDescription(endpoint) {
@@ -96,8 +96,8 @@ module.exports = class GitRepositoryDiffProvider {
   }
 
   async getBufferHunks(workingDirectory, baseline, text, algorithm, options) {
-    const limit = 32 * 1024 * 1024;
-    if (baseline.length > limit || text.length > limit) throw lineDiffBudgetError();
+    if (baseline.length > MAX_SOURCE_LENGTH || text.length > MAX_SOURCE_LENGTH)
+      throw lineDiffBudgetError();
     const args = [
       "diff",
       "--no-index",
@@ -107,24 +107,44 @@ module.exports = class GitRepositoryDiffProvider {
       "--text",
       "--unified=0",
       "--inter-hunk-context=0",
-      ...algorithmArgs(algorithm),
     ];
     if (options.ignoreCrAtEol) args.push("--ignore-cr-at-eol");
-    // Git accepts only one stdin. Only the already tracked baseline goes on
-    // disk. Unsaved editor contents never enter the worktree or object store.
+    // Git accepts only one stdin. The temporary side is a tracked baseline
+    // or a list of anonymous line IDs for a free-form text comparison.
+    const timeoutMs = options.timeoutMs ?? 1500;
+    const deadline =
+      timeoutMs > 0 ? AbortSignal.timeout(Math.min(2147483647, Math.ceil(timeoutMs))) : null;
+    const signal =
+      options.signal && deadline
+        ? AbortSignal.any([options.signal, deadline])
+        : (options.signal ?? deadline ?? undefined);
     const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "lumine-line-diff-"));
     const source = path.join(directory, "baseline");
-    const deadline = AbortSignal.timeout(1500);
-    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
     try {
+      if (!workingDirectory && algorithm === "auto") {
+        const configured = await this.runner.runResult(
+          ["config", "--get", "diff.algorithm"],
+          directory,
+          {
+            signal,
+            allowedExitCodes: [0, 1],
+          },
+        );
+        algorithm = configured.exitCode === 0 ? "default" : AUTO_FALLBACK;
+      }
+      args.push(...algorithmArgs(algorithm));
       await fs.promises.writeFile(source, baseline, { mode: 0o600, signal });
-      const patch = await this.runner.run([...args, "--", source, "-"], workingDirectory, {
-        ...options,
-        signal,
-        stdin: text,
-        maxBuffer: 2 * limit,
-        allowedExitCodes: [0, 1],
-      });
+      const patch = await this.runner.run(
+        [...args, "--", source, "-"],
+        workingDirectory ?? directory,
+        {
+          ...options,
+          signal,
+          stdin: text,
+          maxBuffer: 2 * MAX_SOURCE_LENGTH,
+          allowedExitCodes: [0, 1],
+        },
+      );
       const hunks = [];
       // Only a hunk header starts with @@. Changed text has a +/- prefix.
       // Insertions use the next old line in the gutter API. Deletions keep
@@ -141,7 +161,7 @@ module.exports = class GitRepositoryDiffProvider {
       return hunks;
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      if (deadline.aborted || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      if (deadline?.aborted || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
         throw lineDiffBudgetError();
       throw error;
     } finally {

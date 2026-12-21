@@ -24,6 +24,58 @@ async function runFixtureGit(provider, args, workingDirectory, options) {
 }
 
 describe("repository diff", () => {
+  it("compares standalone text across the streaming threshold and supports cancellation", async () => {
+    const shared = "unchanged\n".repeat(30000);
+    const before = "old\n" + shared + "end\n";
+    const after = "new\n" + shared + "more\nend\n";
+    expect(await lumine.repositories.compareText(before, after, { algorithm: "patience" })).toEqual(
+      [
+        { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 },
+        { oldStart: 30002, oldLines: 0, newStart: 30002, newLines: 1 },
+      ],
+    );
+    const controller = new AbortController();
+    controller.abort();
+    await expectAsync(
+      lumine.repositories.compareText(before, after, { signal: controller.signal }),
+    ).toBeRejected();
+  });
+
+  it("rejects oversized or invalid standalone requests before dispatch", async () => {
+    const repository = { repositoryHostRequest: jasmine.createSpy("request") };
+    await expectAsync(
+      lumine.repositories.compareText("x".repeat(32 * 1024 * 1024 + 1), "", { repository }),
+    ).toBeRejectedWith(jasmine.objectContaining({ code: "ERR_GIT_LINE_DIFF_TOO_LARGE" }));
+    await expectAsync(
+      lumine.repositories.compareText("a", "a", { repository, algorithm: "unknown" }),
+    ).toBeRejectedWithError(TypeError);
+    await expectAsync(
+      lumine.repositories.compareText("a", "b", { repository, timeoutMs: -1 }),
+    ).toBeRejectedWithError(RangeError);
+    expect(repository.repositoryHostRequest).not.toHaveBeenCalled();
+  });
+
+  it("only sends anonymous line identities to Git for unsaved text", async () => {
+    const service = new SystemGitService({});
+    const compare = spyOn(service.diffProvider, "getBufferHunks").and.resolveTo([]);
+    try {
+      await service.compareText(
+        null,
+        "old draft\n  common\n\nold draft\n",
+        "new draft\n  common\n\nnew draft\n",
+        { algorithm: "histogram" },
+      );
+      expect(compare.calls.mostRecent().args.slice(0, 4)).toEqual([
+        null,
+        "0\n  1\n\n0\n",
+        "2\n  1\n\n2\n",
+        "histogram",
+      ]);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it("reuses multi-hunk Git results across typing without mixing algorithms or baselines", async () => {
     const descriptor = { gitDirectory: "/repo/.git", workingDirectory: "/repo" };
     const service = new SystemGitService({
@@ -620,6 +672,9 @@ describe("repository diff", () => {
           lumine.config.set("git.diffAlgorithm", algorithm);
           const patch = await repo.getDiff({ paths: ["file.txt"], context: 0 });
           const hunks = await repo.getLineDiffsAsync(file, text, { base: "index" });
+          expect(await lumine.repositories.compareText(original, text, { repository: repo }))
+            .withContext(algorithm)
+            .toEqual(hunks);
           expect(hunks)
             .withContext(algorithm)
             .toEqual(

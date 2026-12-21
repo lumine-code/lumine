@@ -414,6 +414,7 @@ function prepareReplyStream(operation, result) {
 
 const REQUEST_STREAM_PATHS = Object.freeze({
   lineDiff: Object.freeze([["text"]]),
+  compareText: Object.freeze([["oldText"], ["newText"]]),
   exec: Object.freeze([["options", "stdin"]]),
   execRepository: Object.freeze([["options", "stdin"]]),
   writeRepositoryCommandOutput: Object.freeze([["options", "stdin"]]),

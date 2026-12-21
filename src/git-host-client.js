@@ -77,6 +77,14 @@ module.exports = class GitHostClient {
     return this.request("lineDiff", { descriptor, ...payload }, { signal });
   }
 
+  compareText(descriptor, oldText, newText, { algorithm, timeoutMs, signal }) {
+    return this.request(
+      "compareText",
+      { descriptor, oldText, newText, algorithm, timeoutMs },
+      { signal },
+    );
+  }
+
   getConfigValues(descriptor, keys, options = {}) {
     const { signal } = splitSignal(options);
     return this.request("readConfig", { descriptor, keys }, { signal });

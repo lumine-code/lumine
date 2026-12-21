@@ -18,6 +18,7 @@ const {
 const { parseHead, parseRefsSnapshot, parseRemotes } = require("./repository-refs-snapshot");
 const { parseStatusSnapshot } = require("./repository-status-snapshot");
 const GitLineDiffWorker = require("./git-line-diff-worker-client");
+const { AUTO_FALLBACK } = require("./git-diff-options");
 const { assertGitRevision } = require("./git-revision");
 const RepositoryResourceQueue = require("./repository-resource-queue");
 const { REPOSITORY_SAFE_DIRECTORY } = require("./git-runner");
@@ -423,7 +424,7 @@ module.exports = class SystemGitService {
     if (cached) return cached;
     const generation = this.diffGeneration;
     const config = await this.readConfig(descriptor, ["diff.algorithm"], options);
-    const result = config["diff.algorithm"] == null ? "patience" : "default";
+    const result = config["diff.algorithm"] == null ? AUTO_FALLBACK : "default";
     if (generation !== this.diffGeneration) return result;
     if (this.diffAlgorithms.size >= 128) this.diffAlgorithms.clear();
     this.diffAlgorithms.set(key, result);
@@ -675,6 +676,28 @@ module.exports = class SystemGitService {
       this.refsProvider.getRemotes(workingDirectoryFor(descriptor), options),
     );
     return parseRemotes(output);
+  }
+
+  async compareText(descriptor, oldText, newText, { algorithm, timeoutMs, signal }) {
+    const result = await this.lineDiffWorker.request(oldText, newText, {
+      signal,
+      encodeLines: true,
+    });
+    signal?.throwIfAborted();
+    if (Array.isArray(result)) return result;
+    const compare = (directory, selected, options) =>
+      this.diffProvider.getBufferHunks(directory, result.before, result.after, selected, {
+        ...options,
+        timeoutMs,
+      });
+    if (!descriptor) return compare(null, algorithm, { signal });
+    return this.readRepository(descriptor, "compareText", { signal }, async (validated) =>
+      compare(
+        workingDirectoryFor(descriptor),
+        await this.resolveDiffAlgorithm(descriptor, algorithm, validated),
+        validated,
+      ),
+    );
   }
 
   async lineDiff(oldSource, newSource, { descriptor, algorithm = "auto", ...options }) {

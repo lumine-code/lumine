@@ -7,6 +7,7 @@ const statusPathChanges = require("./repository-status-path-changes");
 const { EMPTY_REFS_SNAPSHOT } = require("./repository-refs-snapshot");
 const { relativize: relativizePath } = require("./repository-paths");
 const { assertGitRevision } = require("./git-revision");
+const { configuredDiffAlgorithm } = require("./git-diff-options");
 const { isRepositoryUnavailableError } = require("./git-error");
 const completeCleanup = require("./complete-cleanup");
 
@@ -14,10 +15,6 @@ const completeCleanup = require("./complete-cleanup");
 // warning by its NotificationManager so one broken git.path does not produce a
 // notification storm as each repository's background refresh fails.
 const gitExecutableWarningsByManager = new WeakMap();
-
-function configuredDiffAlgorithm() {
-  return globalThis.lumine?.config?.get("git.diffAlgorithm") ?? "auto";
-}
 
 function deepFreeze(value) {
   if (

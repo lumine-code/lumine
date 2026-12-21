@@ -1,5 +1,11 @@
 const { isRepositoryUnavailableError } = require("./git-error");
 const GitHostClient = require("./git-host-client");
+const {
+  configuredDiffAlgorithm,
+  MAX_SOURCE_LENGTH,
+  ALGORITHMS,
+  lineDiffBudgetError,
+} = require("./git-diff-options");
 const RepositoryOperationManager = require("./repository-operation-manager");
 const RepositorySelection = require("./repository-selection");
 const completeCleanup = require("./complete-cleanup");
@@ -928,6 +934,48 @@ module.exports = class RepositoryRegistry {
    */
   getBufferStatusSummary(filePath, { repository = this.getForPath(filePath), ...options } = {}) {
     return bufferGitStatus(repository, filePath, options);
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Compare two strings without reading either side from the worktree.
+   * Returns zero-context hunks in the same coordinates as getLineDiffsAsync.
+   *
+   * @param {String} oldText - Baseline text.
+   * @param {String} newText - Current text.
+   * @param {Object} [options] - Comparison options.
+   * @param {GitRepository} [options.repository] - Use this repository's Git configuration.
+   * @param {String} [options.algorithm] - Override git.diffAlgorithm for this comparison.
+   * @param {Number} [options.timeoutMs=0] - Git comparison timeout in milliseconds, or zero for no deadline.
+   * @param {AbortSignal} [options.signal] - Cancel superseded work.
+   * @returns {Promise<Array<Object>>} Line hunks with oldStart, oldLines, newStart and newLines.
+   */
+  async compareText(
+    oldText,
+    newText,
+    { repository, algorithm = configuredDiffAlgorithm(), timeoutMs = 0, signal } = {},
+  ) {
+    signal?.throwIfAborted();
+    if (typeof oldText !== "string" || typeof newText !== "string")
+      throw new TypeError("Expected two text strings");
+    if (oldText.length > MAX_SOURCE_LENGTH || newText.length > MAX_SOURCE_LENGTH)
+      throw lineDiffBudgetError();
+    if (algorithm !== "default" && algorithm !== "auto" && !ALGORITHMS.includes(algorithm))
+      throw new TypeError(`Unsupported diff algorithm: ${algorithm}`);
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0)
+      throw new RangeError("Invalid comparison timeout");
+    if (oldText === newText) return [];
+    const read = (client, descriptor, requestSignal) =>
+      client.compareText(descriptor, oldText, newText, {
+        algorithm,
+        timeoutMs,
+        signal: requestSignal,
+      });
+    return repository
+      ? repository.repositoryHostRequest(read, { signal })
+      : read(new GitHostClient(), null, signal);
   }
 
   /**

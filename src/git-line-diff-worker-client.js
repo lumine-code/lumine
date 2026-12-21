@@ -2,18 +2,12 @@ const { Worker } = require("node:worker_threads");
 const { EventEmitter } = require("node:events");
 const { setTimeout, clearTimeout } = require("node:timers");
 const WORKER_WATCHDOG_MS = 1500;
-const MAX_SOURCE_LENGTH = 32 * 1024 * 1024;
+const { MAX_SOURCE_LENGTH, lineDiffBudgetError } = require("./git-diff-options");
 
 function abortError() {
   return Object.assign(new Error("The Git line diff was aborted"), {
     name: "AbortError",
     code: "ABORT_ERR",
-  });
-}
-
-function lineDiffBudgetError() {
-  return Object.assign(new Error("The line diff exceeded its comparison budget"), {
-    code: "ERR_GIT_LINE_DIFF_TOO_LARGE",
   });
 }
 
@@ -69,7 +63,7 @@ module.exports = class GitLineDiffWorker {
     this.closed = false;
   }
 
-  request(oldSource, newSource, { signal, ignoreCrAtEol, previous } = {}) {
+  request(oldSource, newSource, { signal, ignoreCrAtEol, previous, encodeLines } = {}) {
     if (this.closed || signal?.aborted) return Promise.reject(abortError());
     if (oldSource.length > MAX_SOURCE_LENGTH || newSource.length > MAX_SOURCE_LENGTH) {
       return Promise.reject(lineDiffBudgetError());
@@ -80,7 +74,7 @@ module.exports = class GitLineDiffWorker {
         message: {
           oldSource,
           newSource,
-          options: { ignoreCrAtEol, previous },
+          options: { ignoreCrAtEol, previous, encodeLines },
         },
         resolve,
         reject,
@@ -104,7 +98,7 @@ module.exports = class GitLineDiffWorker {
     const worker = this.createWorker();
     worker.on("message", (hunks) => {
       if (this.worker !== worker || !this.active) return;
-      this.settleActive(null, hunks);
+      this.settleActive(hunks === null ? lineDiffBudgetError() : null, hunks);
       this.pump();
     });
     worker.on("error", (error) => this.retireWorker(worker, error));

@@ -155,6 +155,14 @@ describe("git-host protocol", () => {
     ).toBe(false);
   });
 
+  it("streams both sides of standalone text comparisons", () => {
+    const text = "a".repeat(2 * 1024 * 1024);
+    const plan = prepareRequestStream("compareText", { oldText: text, newText: text + "b" });
+    expect(plan.streams.map((s) => s.name)).toEqual(["compareText.oldText", "compareText.newText"]);
+    expect(plan.payload.oldText).toBe("");
+    expect(plan.payload.newText).toBe("");
+  });
+
   it("keeps one explicit registry of supported operations", () => {
     expect(Object.keys(GitHostOperations).sort()).toEqual(
       [
@@ -170,6 +178,7 @@ describe("git-host protocol", () => {
         "fileMode",
         "history",
         "lineDiff",
+        "compareText",
         "operation",
         "initialize",
         "clone",
