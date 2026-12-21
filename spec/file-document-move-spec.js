@@ -434,9 +434,12 @@ describe("file document moves", () => {
     const closing = Promise.withResolvers();
     const finishClose = Promise.withResolvers();
     const createWriteStream = fs.createWriteStream;
+    let writeStream;
+    const watchClosed = jasmine.createSpy("file watch closed");
+    if (process.platform === "win32") buffer.nativeFileWatcher.closed.then(watchClosed);
     spyOn(fs, "createWriteStream").and.callFake((target, options) => {
       if (target !== oldPath) return createWriteStream(target, options);
-      return createWriteStream(target, {
+      writeStream = createWriteStream(target, {
         ...options,
         fs: {
           open: fs.open,
@@ -450,6 +453,7 @@ describe("file document moves", () => {
           },
         },
       });
+      return writeStream;
     });
     editor.setText("saved snapshot");
     const saving = editor.save();
@@ -460,7 +464,10 @@ describe("file document moves", () => {
       editor.setText("saved snapshot with a later edit");
       transaction = lumine.workspace.beginFileMove([move]);
       const ready = jasmine.createSpy("move ready");
-      transaction.ready.then(ready, () => {});
+      transaction.ready.then(
+        () => ready(writeStream.closed, watchClosed.calls.count()),
+        () => {},
+      );
       later = expectAsync(editor.save()).toBeRejectedWithError(SaveCancelledError);
       finishWrite.resolve();
       await closing.promise;
@@ -470,8 +477,21 @@ describe("file document moves", () => {
 
       finishClose.resolve();
       await Promise.all([saving, later, transaction.ready]);
+      // Check the actual close events at readiness, before any filesystem
+      // delay could mask a writer or watch that the transaction failed to drain.
+      expect(ready).toHaveBeenCalledOnceWith(true, process.platform === "win32" ? 1 : 0);
       const digest = buffer.serialize().digestWhenLastPersisted;
-      await fs.promises.rename(oldDirectory, newDirectory);
+      // Windows can briefly deny a directory rename while another process
+      // inspects the just-written file. Only retry that external fixture step.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await fs.promises.rename(oldDirectory, newDirectory);
+          break;
+        } catch (error) {
+          if (process.platform !== "win32" || error.code !== "EPERM" || attempt >= 4) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+        }
+      }
       await expectAsync(editor.save()).toBeRejectedWithError(SaveCancelledError);
       expect(fs.existsSync(oldDirectory)).toBeFalse();
       await transaction.complete([move]);
