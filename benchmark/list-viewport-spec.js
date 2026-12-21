@@ -60,9 +60,8 @@ function run(port, viewport, hz, precise) {
       const deltaY = sequence[pulse % sequence.length] * (pulse < 36 ? 1 : -1);
       const direct = input.isDirect({ deltaY, timeStamp: next }, window);
       if (direct !== precise) wrongMode++;
-      animator.scrollBy({ y: deltaY / 2, duration: 120, timestamp: next, direct });
-      if (precise)
-        predicted = Math.max(0, Math.min(client.getMaxScrollTop(), predicted + deltaY / 2));
+      animator.scrollBy({ y: deltaY, duration: 120, timestamp: next, direct });
+      if (precise) predicted = Math.max(0, Math.min(client.getMaxScrollTop(), predicted + deltaY));
       pulse++;
       next += 8;
     }

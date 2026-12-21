@@ -106,17 +106,28 @@ describe("DOM scrollbar navigation", () => {
       expect(paint).not.toHaveBeenCalled();
     });
 
+    it("keeps the original wheel distance when the text editor multiplier changes", async () => {
+      enableMotion();
+      for (const multiplier of [0.1, 0.5, 3]) {
+        lumine.config.set("editor.wheelScrollMultiplier", multiplier);
+        const start = element.scrollTop;
+        expect(wheel(100)).toBeTrue();
+        await binding.finished;
+        expect(element.scrollTop - start).toBeNear(100);
+      }
+    });
+
     it("respects popup direction and leaves clipped axes alone", async () => {
       element.style.direction = "rtl";
       expect(wheel(0, { deltaX: -12 })).toBeTrue();
       await binding.finished;
-      expect(element.scrollLeft).toBeNear(-6);
+      expect(element.scrollLeft).toBeNear(-12);
       element.style.overflowX = "hidden";
       expect(wheel(0, { deltaX: -12 })).toBeFalse();
       expect(wheel(12)).toBeTrue();
       await binding.finished;
-      expect(element.scrollLeft).toBeNear(-6);
-      expect(element.scrollTop).toBeNear(6);
+      expect(element.scrollLeft).toBeNear(-12);
+      expect(element.scrollTop).toBeNear(12);
     });
 
     it("retains fractional deltas across frames and paints both axes together", async () => {
@@ -129,8 +140,8 @@ describe("DOM scrollbar navigation", () => {
         await finished;
         expect(paint).toHaveBeenCalledTimes(frame + 1);
       }
-      expect(element.scrollTop).toBeNear(5);
-      expect(element.scrollLeft).toBeNear(8);
+      expect(element.scrollTop).toBeNear(10);
+      expect(element.scrollLeft).toBeNear(16);
       expect(controller.scrollTop).toBe(element.scrollTop);
       expect(controller.scrollLeft).toBe(element.scrollLeft);
       expect(paint).toHaveBeenCalledWith(element.scrollTop, element.scrollLeft);
@@ -140,7 +151,7 @@ describe("DOM scrollbar navigation", () => {
       lumine.config.set("editor.smoothScrolling", false);
       expect(wheel(2, { deltaMode: 1, altKey: true })).toBeTrue();
       await binding.finished;
-      expect(element.scrollTop).toBeNear(80);
+      expect(element.scrollTop).toBeNear(160);
       expect(paint).toHaveBeenCalledTimes(1);
     });
 
@@ -171,7 +182,7 @@ describe("DOM scrollbar navigation", () => {
       target.dispatchEvent(
         new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 10 }),
       );
-    lumine.config.set("editor.wheelScrollMultiplier", 1);
+    lumine.config.set("editor.wheelScrollMultiplier", 2);
     expect(send(content)).toBeTrue();
     element.setAttribute("data-scroll-wheel", "");
     manager.scan(element);
@@ -219,12 +230,12 @@ describe("DOM scrollbar navigation", () => {
         );
       expect(wheel()).toBeFalse();
       await inner.wheelBinding.finished;
-      expect(child.scrollTop).toBeNear(6);
+      expect(child.scrollTop).toBeNear(12);
       expect(element.scrollTop).toBe(0);
       child.scrollTop = child.scrollHeight;
       expect(wheel()).toBeFalse();
       await outer.finished;
-      expect(element.scrollTop).toBeNear(6);
+      expect(element.scrollTop).toBeNear(12);
     } finally {
       inner.dispose();
       outer.dispose();
@@ -233,7 +244,7 @@ describe("DOM scrollbar navigation", () => {
 
   it("keeps compressed table deltas fractional until a single frame is published", async () => {
     binding.dispose();
-    lumine.config.set("editor.wheelScrollMultiplier", 1);
+    lumine.config.set("editor.wheelScrollMultiplier", 2);
     const repaint = jasmine.createSpy();
     binding = lumine.scrollbars.bindNavigation(element, {
       wheel: { getVerticalScale: () => 0.125 },

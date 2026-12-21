@@ -143,15 +143,14 @@ module.exports = class DOMWheelScroll {
       nav.setting("altWheelScrollMultiplier"),
       process.platform,
     );
-    const gain = nav.setting("wheelScrollMultiplier");
     // Huge canvas tables compress logical rows into a smaller DOM extent.
     // Convert the input distance once, before accumulating subpixel deltas.
     const verticalScale = this.options.getVerticalScale?.() ?? 1;
     const duration = nav.smoothScrolling ? nav.setting("wheelScrollDuration") : 0;
     if (
       this.animator.scrollBy({
-        x: x * gain * this.sign,
-        y: y * gain * verticalScale,
+        x: x * this.sign,
+        y: y * verticalScale,
         timestamp: event.timeStamp,
         direct: direct || !duration,
         duration,

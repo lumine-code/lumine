@@ -1,6 +1,6 @@
 # Scrolling and virtual lists
 
-A scrollport has one wheel owner. For an ordinary scrollable DOM list, set `data-scroll-wheel` on the element with `overflow: auto`. The document scrollbar manager attaches and retires the controller. A view that already binds navigation passes `wheel: true` to `bindNavigation` or `createPageScroller` instead. Use `bindGrid` for CanvasGrid. The editor and DOM scrollports share input classification, timing and distance settings.
+A scrollport has one wheel owner. For an ordinary scrollable DOM list, set `data-scroll-wheel` on the element with `overflow: auto`. The document scrollbar manager attaches and retires the controller. A view that already binds navigation passes `wheel: true` to `bindNavigation` or `createPageScroller` instead. Use `bindGrid` for CanvasGrid. The editor and DOM scrollports share input classification, animation timing and the Alt boost. Lists and panels use the normalized input distance directly. Only text editors apply `editor.wheelScrollMultiplier`.
 
 ## Rendering a large collection
 

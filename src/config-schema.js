@@ -608,7 +608,7 @@ const configSchema = {
       wheelScrollMultiplier: {
         title: "Wheel Scroll Multiplier",
         description:
-          "Distance multiplier for wheel scrolling in editors, lists and panels. 1 keeps the supplied distance and 0.5 halves it. Applies with and without animation.",
+          "Scale wheel distance in text editors only. 1 keeps the supplied distance and 0.5 halves it. Lists and panels keep the original distance.",
         type: "number",
         scopeResolution: "grammar",
         minimum: 0.1,
