@@ -1,0 +1,82 @@
+// WheelEvent has no portable device type. Classify the raw gesture before
+// applying user gain, line height or axis swapping. A fast free-spinning
+// mechanical wheel still produces multiples of a detent, even at high rates.
+const GESTURE_GAP = 160;
+const RAPID_INTERVAL = 40;
+const SMALL_DELTA = 16;
+
+function integral(value) {
+  return Math.abs(value - Math.round(value)) < 0.001;
+}
+
+// A burst may start with two detents, then three. Infer a common step
+// only from small whole multiples so unrelated trackpad deltas don't fit.
+function sharedStep(a, b) {
+  const smaller = Math.min(a, b);
+  const larger = Math.max(a, b);
+  for (let n = 1; n <= 8 && smaller / n >= SMALL_DELTA; n++) {
+    const step = smaller / n;
+    if (integral(larger / step)) return step;
+  }
+  return null;
+}
+
+module.exports = class WheelInput {
+  reducedMotion(owner) {
+    if (!owner) return true;
+    this.media ??= new WeakMap();
+    if (!this.media.has(owner))
+      this.media.set(owner, owner.matchMedia("(prefers-reduced-motion: reduce)"));
+    return this.media.get(owner).matches;
+  }
+
+  isDirect(event, owner) {
+    if (!owner) return true;
+    const x = Math.abs(event.deltaX || 0);
+    const y = Math.abs(event.deltaY || 0);
+    if (!x && !y) return false;
+    const time = event.timeStamp ?? owner.performance.now();
+    const elapsed = time - this.time;
+    const sameWindow = this.owner?.deref() === owner;
+    const continuing =
+      sameWindow && elapsed >= 0 && elapsed < GESTURE_GAP && !this.momentum && this.unit != null;
+    this.momentum = event.momentum;
+    if (!sameWindow) this.owner = new WeakRef(owner);
+    this.time = time;
+    const delta = x || y;
+    if (event.deltaMode) {
+      this.unit = null;
+      this.direct = !!event.momentum;
+      return this.direct;
+    }
+    const step = continuing ? sharedStep(delta, this.unit) : delta;
+    this.unit = step ?? delta;
+    // Browser zoom can make even a discrete wheel step fractional.
+    const fractional = !integral(delta) && !integral(delta * owner.devicePixelRatio);
+    const varying = continuing && elapsed < RAPID_INTERVAL && step == null;
+    this.direct =
+      !!event.momentum ||
+      (continuing && this.direct) ||
+      !!(x && y) ||
+      delta < SMALL_DELTA ||
+      fractional ||
+      varying;
+    return this.direct;
+  }
+
+  read(event, viewport, lineHeight, altMultiplier, platform) {
+    let x = event.deltaX || 0;
+    let y = event.deltaY || 0;
+    const direct = this.isDirect(event, viewport.ownerDocument.defaultView);
+    if (event.deltaMode === 1) {
+      x *= lineHeight;
+      y *= lineHeight;
+    } else if (event.deltaMode === 2) {
+      x *= viewport.offsetWidth;
+      y *= viewport.offsetHeight;
+    }
+    if (platform !== "darwin" && event.shiftKey) [x, y] = [y, x];
+    const distanceScale = event.altKey ? altMultiplier : 1;
+    return { x: x * distanceScale, y: y * distanceScale, distanceScale, direct };
+  }
+};

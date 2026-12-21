@@ -155,6 +155,7 @@
     "benchmark:icons": "node script/benchmark-icons.js",
     "benchmark:text-editor-long-lines": "npm run test:only -- benchmark/text-editor-long-line-input-spec.js",
     "benchmark:text-editor-scroll": "npm run test:only -- benchmark/text-editor-scroll-spec.js",
+    "benchmark:lists": "npm run test:only -- benchmark/list-viewport-spec.js benchmark/select-list-window-spec.js",
     "benchmark:grammar-query-locality": "npm run test:only -- benchmark/tree-sitter-query-locality-spec.js",
     "benchmark:tree-sitter": "npm run test:only -- benchmark/tree-sitter-spec.js",
     "start": "electron --no-sandbox --enable-logging . -f --dev",

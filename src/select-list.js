@@ -4,6 +4,7 @@ const { Disposable } = require("@lumine-code/event-kit");
 const etch = require("@lumine-code/etch");
 const InputDialog = require("./input-dialog");
 const SelectListComponent = require("./select-list-component");
+const SelectListWindow = require("./select-list-window");
 const SelectListModel = require("./select-list-model");
 const { PreparedItems } = require("./dialog-actions");
 const { highlightMatches, createTwoLineItem } = require("./select-list-helpers");
@@ -554,7 +555,7 @@ class SelectList extends InputDialog {
     if (this.destroyed) return;
     this.observeOverflowViewport();
     if (this.props.overflowSections == null) return;
-    const scroller = this.component?.refs?.items;
+    const scroller = this.itemViewport;
     if (!scroller?.isConnected || scroller.clientHeight === 0) return;
 
     let overflow = false;
@@ -589,7 +590,7 @@ class SelectList extends InputDialog {
   }
 
   observeOverflowViewport() {
-    const viewport = this.props.overflowSections != null ? this.component?.refs?.items : null;
+    const viewport = this.props.overflowSections != null ? this.itemViewport : null;
     const window = viewport?.ownerDocument.defaultView;
     if (viewport === this.overflowViewport && window === this.overflowWindow) return;
     this.overflowResizeObserver?.disconnect();
@@ -859,20 +860,21 @@ class SelectList extends InputDialog {
     this.items = this.displayedRecords.map((record) => record.item);
     if (this.model.hasMore()) this.items.push(SHOW_MORE_ITEM);
 
-    this.showMoreSelected = this.showMoreSelected && this.model.hasMore();
-    if (this.showMoreSelected) {
-      this.selectionIndex = this.items.length - 1;
-    } else {
-      const selectedIndex = this.model.getSelectedIndex();
-      this.selectionIndex = selectedIndex < 0 ? undefined : selectedIndex;
-    }
-
     let recentCount = 0;
     while (recentCount < this.displayedRecords.length && this.displayedRecords[recentCount].recent)
       recentCount++;
     this.recentBoundaryIndex =
       recentCount > 0 && recentCount < this.displayedRecords.length ? recentCount : -1;
     this.updateComboboxAttributes();
+    this.syncSelection();
+  }
+
+  // Moving the selection within a displayed page does not change the result
+  // set. Keep its arrays, section boundaries and filtered snapshot intact.
+  syncSelection() {
+    this.showMoreSelected = this.showMoreSelected && this.model.hasMore();
+    const index = this.showMoreSelected ? this.items.length - 1 : this.model.getSelectedIndex();
+    this.selectionIndex = index < 0 ? undefined : index;
     this.updateActiveDescendant();
   }
 
@@ -885,9 +887,9 @@ class SelectList extends InputDialog {
     editorElement.setAttribute("aria-expanded", String(this.hostVisible && hasListbox));
   }
 
-  domIdForIndex(index) {
-    if (this.items[index] === SHOW_MORE_ITEM) return `${this.listBoxId}-show-more`;
-    const record = this.displayedRecords[index];
+  domIdForIndex(index, rows = this) {
+    if (rows.items[index] === SHOW_MORE_ITEM) return `${this.listBoxId}-show-more`;
+    const record = rows.displayedRecords[index];
     if (!record) return null;
     let domId = this.itemDomIds.get(record.id);
     if (!domId) {
@@ -897,9 +899,13 @@ class SelectList extends InputDialog {
     return domId;
   }
 
-  prepareItemElement(element, index, selected) {
-    element.id = this.domIdForIndex(index);
+  prepareItemElement(element, index, selected, rows = this) {
+    element.id = this.domIdForIndex(index, rows);
     element.setAttribute("role", "option");
+    if (SelectListWindow.needed(rows.items.length)) {
+      element.setAttribute("aria-posinset", String(index + 1));
+      element.setAttribute("aria-setsize", String(rows.items.length));
+    }
     element.setAttribute("aria-selected", String(selected));
     return element;
   }
@@ -968,10 +974,8 @@ class SelectList extends InputDialog {
     };
     return {
       ...super.commandsForElement(),
-      ...(this.services.scrollbarManager?.navigationCommands(
-        () => this.component.refs.items,
-        navigation,
-      ) ?? navigation),
+      ...(this.services.scrollbarManager?.navigationCommands(() => this.itemViewport, navigation) ??
+        navigation),
     };
   }
 
@@ -1301,7 +1305,7 @@ class SelectList extends InputDialog {
 
   refreshItemActionsIndicator() {
     super.refreshItemActionsIndicator();
-    this.component?.refs?.items?.setAttribute("aria-busy", String(this.isFiltering()));
+    this.itemViewport?.setAttribute("aria-busy", String(this.isFiltering()));
   }
 
   /** @category Items */
@@ -1507,10 +1511,10 @@ class SelectList extends InputDialog {
     return this.model.getItemId(item);
   }
 
-  hasSectionSeparatorBefore(index) {
-    if (index <= 0 || index >= this.displayedRecords.length) return false;
-    const current = this.displayedRecords[index];
-    const previous = this.displayedRecords[index - 1];
+  hasSectionSeparatorBefore(index, records = this.displayedRecords) {
+    if (index <= 0 || index >= records.length) return false;
+    const current = records[index];
+    const previous = records[index - 1];
     if (current.recent || previous.recent) return false;
     return current.sectionId != null && current.sectionId !== previous.sectionId;
   }
@@ -1541,6 +1545,69 @@ class SelectList extends InputDialog {
     }
   }
 
+  get itemViewport() {
+    return this.component?.refs?.windowedList?.element ?? this.component?.refs?.items;
+  }
+
+  appendItem(children, index, node, rows = this) {
+    // Recents and declared sections own their boundaries; they disappear
+    // automatically while a query flattens the result set.
+    const key =
+      index === rows.recentBoundaryIndex
+        ? "separator:recent"
+        : this.hasSectionSeparatorBefore(index, rows.displayedRecords)
+          ? `separator:section:${String(rows.displayedRecords[index].sectionId)}:${index}`
+          : null;
+    if (key !== null) {
+      children.push(
+        $.li({
+          key,
+          className: "select-list-separator",
+          role: "separator",
+          attributes: {
+            "aria-hidden": "true",
+            "data-overflow-section":
+              rows.overflowSectionsActive && index !== rows.recentBoundaryIndex
+                ? "true"
+                : undefined,
+          },
+        }),
+      );
+    }
+    children.push(node);
+  }
+
+  captureRows() {
+    const { items, displayedRecords, recentBoundaryIndex, overflowSectionsActive, selectionIndex } =
+      this;
+    const { renderItem, search } = this.props;
+    const query = this.getParsedQuery().text;
+    const generation = this.model.getGeneration();
+    const text = this.model._captureFilterText();
+    const options = { algorithm: search?.algorithm, ignoreDiacritics: !!search?.ignoreDiacritics };
+    const cache = this.matchIndicesMap;
+    return {
+      items,
+      displayedRecords,
+      recentBoundaryIndex,
+      overflowSectionsActive,
+      selectionIndex,
+      renderItem,
+      text,
+      matches: (record, key) => {
+        if (!query || !key) return null;
+        const cached = cache.get(record.id);
+        return cached?.text === key
+          ? cached.indexes
+          : this.matching.getMatchIndexes(record.id, key, query, options, generation, () => key);
+      },
+    };
+  }
+
+  itemNode(index, rows) {
+    return $(ListItemView, this.itemProps(index, rows));
+  }
+
   renderItems() {
     if (this.items && this.items.length > 0) {
       const className = ["list-group"].concat(this.props.itemsClassList || []).join(" ");
@@ -1548,60 +1615,32 @@ class SelectList extends InputDialog {
       // the viewport the user may have scrolled away from it.
       if (this.listItems == null && !this.preserveViewport) this.scheduleSelectionReveal();
 
-      this.listItems = this.items.map((item, index) => {
-        const record = this.displayedRecords[index];
-        const selected =
-          item === SHOW_MORE_ITEM
-            ? this.showMoreSelected
-            : Object.is(this.model.getSelectedId(), record.id);
-        const filterKey = this.getFilterKey(item);
-        const opts = { selected, index, filterKey };
-        // Lazy getter - matchIndices only computed when accessed
-        Object.defineProperty(opts, "matchIndices", {
-          get: () => this.getMatchIndices(item, filterKey),
-          enumerable: true,
+      if (SelectListWindow.needed(this.items.length)) {
+        return $(SelectListWindow, {
+          ref: "windowedList",
+          list: this,
+          className,
+          initial: this.preserveViewport
+            ? SelectListWindow.capture(this.component?.refs?.items)
+            : undefined,
         });
-        opts.highlight = (text, indices = opts.matchIndices) => highlightMatches(text, indices);
-        return $(ListItemView, {
-          key: this.domIdForIndex(index),
-          element: this.prepareItemElement(this.resolveElement(item, opts), index, selected),
-          selected: selected,
-          onclick: (event) => this.didClickItem(index, event),
-          onmiddleclick: () => this.selectIndex(index),
-          oncontextmenu: () => this.didContextMenuItem(index),
-        });
-      });
-
-      const children = [];
-      for (let index = 0; index < this.items.length; index++) {
-        // Recents and declared sections own their boundaries; they disappear
-        // automatically while a query flattens the result set.
-        const key =
-          index === this.recentBoundaryIndex
-            ? "separator:recent"
-            : this.hasSectionSeparatorBefore(index)
-              ? `separator:section:${String(this.displayedRecords[index].sectionId)}:${index}`
-              : null;
-        if (key !== null) {
-          children.push(
-            $.li({
-              key,
-              className: "select-list-separator",
-              role: "separator",
-              attributes: {
-                "aria-hidden": "true",
-                "data-overflow-section":
-                  this.overflowSectionsActive && index !== this.recentBoundaryIndex
-                    ? "true"
-                    : undefined,
-              },
-            }),
-          );
-        }
-        children.push(this.listItems[index]);
       }
-
-      return $.ol({ id: this.listBoxId, className, ref: "items", role: "listbox" }, ...children);
+      const children = [];
+      this.listItems = this.items.map((_, index) => {
+        const node = this.itemNode(index);
+        this.appendItem(children, index, node);
+        return node;
+      });
+      return $.ol(
+        {
+          id: this.listBoxId,
+          className,
+          ref: "items",
+          role: "listbox",
+          attributes: { "data-scroll-wheel": "" },
+        },
+        ...children,
+      );
     } else if (!this.hasMessage() && this.props.emptyMessage) {
       return $.div({ ref: "emptyMessage", className: "empty-message" }, this.props.emptyMessage);
     } else {
@@ -2077,13 +2116,12 @@ class SelectList extends InputDialog {
    * @returns {HTMLElement} The resolved element
    * @private
    */
-  resolveElement(item, opts) {
+  resolveElement(item, opts, renderItem = this.props.renderItem) {
     // The component renders its own last row; the consumer's renderer never
     // sees the sentinel.
     if (item === SHOW_MORE_ITEM) {
       return createTwoLineItem({ primary: "Show more…", className: "show-more-item" });
     }
-    const renderItem = this.props.renderItem;
     const result = renderItem
       ? renderItem(item, opts)
       : { primary: opts.highlight(opts.filterKey) };
@@ -2107,29 +2145,40 @@ class SelectList extends InputDialog {
   }
 
   renderItemAtIndex(index) {
-    if (!this.listItems || index < 0 || index >= this.listItems.length) return;
-    const item = this.items[index];
-    const record = this.displayedRecords[index];
-    const selected =
-      item === SHOW_MORE_ITEM
-        ? this.showMoreSelected
-        : Object.is(this.model.getSelectedId(), record.id);
-    const filterKey = this.getFilterKey(item);
+    const component = this.listItems?.[index]?.component;
+    if (component) component.update(this.itemProps(index));
+  }
+
+  itemProps(index, rows = this) {
+    const item = rows.items[index];
+    const record = rows.displayedRecords[index];
+    const selected = index === rows.selectionIndex;
+    const filterKey = rows === this ? this.getFilterKey(item) : record ? rows.text(record) : null;
     const opts = { selected, index, filterKey };
     // Lazy getter - matchIndices only computed when accessed
     Object.defineProperty(opts, "matchIndices", {
-      get: () => this.getMatchIndices(item, filterKey),
+      get: () =>
+        rows === this ? this.getMatchIndices(item, filterKey) : rows.matches(record, filterKey),
       enumerable: true,
     });
     opts.highlight = (text, indices = opts.matchIndices) => highlightMatches(text, indices);
-    const component = this.listItems[index].component;
-    component.update({
-      element: this.prepareItemElement(this.resolveElement(item, opts), index, selected),
+    return {
+      key: this.domIdForIndex(index, rows),
+      element: this.prepareItemElement(
+        this.resolveElement(
+          item,
+          opts,
+          rows === this ? this.props.renderItem : (rows.renderItem ?? null),
+        ),
+        index,
+        selected,
+        rows,
+      ),
       selected: selected,
       onclick: (event) => this.didClickItem(index, event),
       onmiddleclick: () => this.selectIndex(index),
       oncontextmenu: () => this.didContextMenuItem(index),
-    });
+    };
   }
 
   // With an allowed empty selection, that state sits between the two ends
@@ -2261,7 +2310,7 @@ class SelectList extends InputDialog {
       }
     }
 
-    this.syncModelState();
+    this.syncSelection();
     this.publishSelectionChange(previous, reason);
     this.refreshItemActionsIndicator();
 
@@ -2274,8 +2323,11 @@ class SelectList extends InputDialog {
       this.preserveViewport = false;
       return this.updateComponent();
     }
+    if (this.selectionIndex != null)
+      this.component?.refs?.windowedList?.reveal(this.selectionIndex);
     if (previous.uiIndex >= 0) this.renderItemAtIndex(previous.uiIndex);
-    if (this.selectionIndex >= 0) this.renderItemAtIndex(this.selectionIndex);
+    if (this.selectionIndex >= 0 && this.selectionIndex !== previous.uiIndex)
+      this.renderItemAtIndex(this.selectionIndex);
     this.scheduleSelectionReveal();
     return etch.getScheduler().getNextUpdatePromise();
   }
@@ -2294,10 +2346,12 @@ class SelectList extends InputDialog {
     const previousDisplayedCount = this.model.getDisplayedCount();
     this.model.selectItem(item);
     this.showMoreSelected = false;
-    this.syncModelState();
+    const expanded = this.model.getDisplayedCount() !== previousDisplayedCount;
+    if (expanded) this.syncModelState();
+    else this.syncSelection();
     this.publishSelectionChange(previous);
     this.refreshItemActionsIndicator();
-    if (this.model.getDisplayedCount() !== previousDisplayedCount) this.resetRenderedItems();
+    if (expanded) this.resetRenderedItems();
     return this.renderSelection(previous);
   }
 
@@ -2326,7 +2380,7 @@ class SelectList extends InputDialog {
    * @returns {Number}
    */
   getScrollTop() {
-    return this.component?.refs?.items?.scrollTop ?? 0;
+    return this.itemViewport?.scrollTop ?? 0;
   }
 
   /**
@@ -2338,7 +2392,10 @@ class SelectList extends InputDialog {
    * @returns {void}
    */
   setScrollTop(scrollTop) {
-    if (this.component?.refs?.items) this.component.refs.items.scrollTop = scrollTop;
+    if (this.itemViewport) {
+      this.itemViewport.scrollTop = scrollTop;
+      this.component.refs.windowedList?.updateViewport();
+    }
   }
 
   /**
@@ -2367,6 +2424,8 @@ class SelectList extends InputDialog {
    * @returns {Boolean}
    */
   scrollToSelectedItem() {
+    if (this.selectionIndex != null)
+      this.component?.refs?.windowedList?.reveal(this.selectionIndex);
     if (this.selectionIndex == null || !this.listItems?.[this.selectionIndex]) return false;
     this.listItems[this.selectionIndex].component.scrollIntoViewIfNeeded();
     return true;

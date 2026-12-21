@@ -14,11 +14,17 @@ module.exports = class DOMPageScroll extends PageScroll {
     this.frame = new AnimationFrame();
     this.listeners = new AbortController();
     const { signal } = this.listeners;
+    if (options.wheel) {
+      const DOMWheelScroll = require("./dom-wheel-scroll");
+      this.wheel = new DOMWheelScroll(this, options.wheel, signal);
+    }
     this.viewport.addEventListener("scroll", () => (this.scrolling = true), { signal });
     this.viewport.addEventListener("scrollend", () => (this.scrolling = false), { signal });
     element.addEventListener(
       "keydown",
       (event) => {
+        if (this.wheel?.active && !["Alt", "Control", "Shift", "Meta"].includes(event.key))
+          this.interrupt();
         if (this.owner && this.owner !== this.window) this.interrupt();
         this.keydown(event);
       },
@@ -34,13 +40,17 @@ module.exports = class DOMPageScroll extends PageScroll {
       },
       { signal },
     );
-    for (const type of ["wheel", "pointerdown"]) {
-      element.addEventListener(type, () => this.interrupt(), {
-        capture: true,
-        passive: true,
-        signal,
-      });
-    }
+    const capture = { capture: true, passive: true, signal };
+    element.addEventListener("pointerdown", () => this.interrupt(), capture);
+    element.addEventListener(
+      "wheel",
+      () => {
+        // Interrupt a key or reveal, but let repeated pulses retarget the
+        // current wheel gesture. The wheel handler runs after child controls.
+        if (!this.wheel?.active) this.interrupt();
+      },
+      capture,
+    );
   }
 
   get window() {
@@ -164,7 +174,7 @@ module.exports = class DOMPageScroll extends PageScroll {
     this.position = Math.max(0, Math.min(top, maximum));
     port.scrollTo({ top: top >= maximum ? port.scrollHeight : top, behavior: "instant" });
     this.published = port.scrollTop;
-    this.options.onScroll?.();
+    this.options.onScroll?.(this.published, port.scrollLeft);
   }
 
   applyStep(step, page) {
@@ -222,10 +232,15 @@ module.exports = class DOMPageScroll extends PageScroll {
   }
 
   cancel() {
+    this.wheel?.cancel();
     this.frame.cancel();
     this.pendingReveal?.resolve({ interrupted: true });
     this.pendingReveal = null;
     this.page = null;
+    this.endMotion();
+  }
+
+  endMotion() {
     this.completion?.resolve();
     this.completion = null;
     this.stopWatchingIfIdle();

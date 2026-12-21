@@ -278,6 +278,13 @@ module.exports = class SelectListModel {
     return this._recordById.get(id)?.item ?? null;
   }
 
+  // A published window can still scroll while the next source is being
+  // ranked. Resolve text lazily against the original records and cache.
+  _captureFilterText() {
+    const state = { search: this._search, filterTextCache: this._filterTextCache };
+    return (record) => this._filterTextForRecord(record, state);
+  }
+
   getFilterText(item) {
     const record = this._recordForValue(item, {
       recordByItem: this._recordByItem,

@@ -2904,6 +2904,30 @@ describe("TextEditorComponent", () => {
       expect(component.getScrollTop()).toBeNear(20 * wheelScrollMultiplier);
     });
 
+    it("publishes diagonal precision input once per frame without a glide", () => {
+      const { component } = buildSmoothComponent({ text: ("x".repeat(200) + "\n").repeat(300) });
+      const update = spyOn(component, "updateScrollAnimationFrame").and.callThrough();
+      const preventDefault = jasmine.createSpy();
+      for (let i = 0; i < 4; i++)
+        component.didMouseWheel({ deltaX: 3.5, deltaY: 8.25, preventDefault });
+      expect(update).not.toHaveBeenCalled();
+      component.scrollAnimator.advance(FRAME);
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(preventDefault).toHaveBeenCalledTimes(4);
+      expect(component.getScrollLeft()).toBeNear(14 * wheelScrollMultiplier);
+      expect(component.getScrollTop()).toBeNear(33 * wheelScrollMultiplier);
+      expect(component.scrollAnimator.isAnimating()).toBeFalse();
+    });
+
+    it("respects reduced motion for ordinary wheel steps", () => {
+      const { component } = buildSmoothComponent();
+      spyOn(component.window, "matchMedia").and.returnValue({ matches: true });
+      component.didMouseWheel({ deltaY: 100, preventDefault() {} });
+      component.scrollAnimator.advance(FRAME);
+      expect(component.getScrollTop()).toBeNear(100 * wheelScrollMultiplier);
+      expect(component.scrollAnimator.isAnimating()).toBeFalse();
+    });
+
     it("batches system momentum without adding a glide or losing the unfinished wheel target", () => {
       const { component } = buildSmoothComponent();
       const preventDefault = jasmine.createSpy("preventDefault");
@@ -3213,6 +3237,32 @@ describe("TextEditorComponent", () => {
       expect(component.scrollAnimator.isAnimating()).toBe(false);
       expect(frames).toBeGreaterThan(2);
       expect(component.getScrollTop()).toBeNear(targetScrollTop);
+    });
+
+    it("keeps a covered tile through a reversal and replaces it before exposing a missing line", async () => {
+      const { component } = buildSmoothComponent({
+        text: "line\n".repeat(500),
+        height: 510,
+        width: 400,
+      });
+      if (component.updateScheduled) await component.getNextUpdatePromise();
+      const rows = component.getRowsPerTile();
+      const height = component.getLineHeight();
+      component.element.style.height = (rows * 5 + 1) * height + "px";
+      component.didResize();
+      if (component.updateScheduled) await component.getNextUpdatePromise();
+      component.updateSync();
+      const update = spyOn(component, "updateSync").and.callThrough();
+      for (const row of [rows, rows - 1, rows, rows - 1, rows * 3, rows * 2, 0]) {
+        component.scrollAnimator.scrollTo({ top: Math.ceil(row * height), duration: 0 });
+        component.scrollAnimator.advance(FRAME);
+        expect(component.mountedTileStartRow).toBe(component.getRenderedStartRow());
+        expect(component.mountedTileEndRow).toBe(component.getRenderedEndRow());
+        expect(component.mountedTileStartRow).toBeLessThanOrEqual(component.getFirstVisibleRow());
+        expect(component.mountedTileEndRow).toBeGreaterThan(component.getLastVisibleRow());
+        if (row === rows) expect(update).not.toHaveBeenCalled();
+      }
+      expect(update).toHaveBeenCalled();
     });
 
     it("falls back to a complete update when scrolling crosses a tile boundary", () => {

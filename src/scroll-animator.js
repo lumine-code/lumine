@@ -1,5 +1,8 @@
-const CURVE_X1 = 0.42;
-const CURVE_X2 = 0.58;
+// Front-load the acceleration just enough for a 50px detent to move a
+// physical pixel in the first 120 Hz interval. Keep zero starting velocity
+// on reversal and preserve actual velocity when extending a running curve.
+const CURVE_X1 = 0.22;
+const CURVE_X2 = 0.55;
 const RAMP_START = 120; // px
 const RAMP_END = 480; // px
 const MIN_DURATION_RATIO = 0.5;
@@ -101,7 +104,12 @@ function advanceCurve(curve, elapsed, position, target) {
 // publishes it to the component, so a burst of wheel events still renders once
 // per frame. Retargeting samples the current position and analytic velocity.
 class ScrollAnimator {
-  constructor(component, { requestAnimationFrame, cancelAnimationFrame, now } = {}) {
+  constructor(
+    component,
+    { requestAnimationFrame, cancelAnimationFrame, now, onStart, onEnd } = {},
+  ) {
+    this.onStart = onStart ?? (() => component.element.emitter.emit("did-start-scroll-animation"));
+    this.onEnd = onEnd ?? (() => component.element.emitter.emit("did-end-scroll-animation"));
     this.component = component;
     this.raf =
       requestAnimationFrame ||
@@ -138,13 +146,14 @@ class ScrollAnimator {
     y = 0,
     duration,
     momentum = false,
+    direct = momentum,
     reset = false,
     timestamp,
     distanceScale = 1,
   } = {}) {
     const time = this.prepareRequest(timestamp, reset);
     if (time === null) return false;
-    if (momentum) return this.requestMomentumScroll(x, y, time);
+    if (direct) return this.requestDirectScroll(x, y, time);
     return this.requestScroll(x, y, duration, time, false, distanceScale);
   }
 
@@ -200,7 +209,7 @@ class ScrollAnimator {
     if (!animation) return;
     // An end observer can start a new gesture synchronously.
     animation.release?.();
-    this.component.element.emitter.emit("did-end-scroll-animation");
+    this.onEnd();
   }
 
   // A hidden surface needs no more frames, but retains all accepted motion
@@ -299,9 +308,18 @@ class ScrollAnimator {
     return true;
   }
 
-  requestMomentumScroll(x, y, timestamp) {
-    this.translateMomentumAxis(x, true);
-    this.translateMomentumAxis(y, false);
+  rebaseVertical(delta) {
+    this.targetScrollTop += delta;
+    this.virtualScrollTop += delta;
+    if (this.curveY) {
+      this.curveY.position += delta;
+      this.curveY.target += delta;
+    }
+  }
+
+  requestDirectScroll(x, y, timestamp) {
+    this.translateAxis(x, true);
+    this.translateAxis(y, false);
 
     // Momentum can have no unfinished distance but still need a frame: its
     // accepted deltas update the virtual viewport without publishing to DOM.
@@ -317,7 +335,7 @@ class ScrollAnimator {
     return true;
   }
 
-  translateMomentumAxis(delta, horizontal) {
+  translateAxis(delta, horizontal) {
     if (delta === 0) return;
     const targetKey = horizontal ? "targetScrollLeft" : "targetScrollTop";
     const positionKey = horizontal ? "virtualScrollLeft" : "virtualScrollTop";
@@ -403,7 +421,7 @@ class ScrollAnimator {
     const animation = { window: this.ownerWindow, stepVertical, release };
     this.animation = animation;
     this.lastUpdateTime = timestamp;
-    this.component.element.emitter.emit("did-start-scroll-animation");
+    this.onStart();
     if (this.animation === animation) this.#scheduleFrame(animation);
   }
 
@@ -412,6 +430,7 @@ class ScrollAnimator {
     animation.step ??= (time) => {
       if (this.animation !== animation) return;
       if (this.ownerWindow !== animation.window || animation.window?.closed) return this.cancel();
+      if (this.component.prepareScrollFrame?.() === false) return this.cancel();
       this.step(time);
     };
     this.frameHandle = this.raf(animation.step);

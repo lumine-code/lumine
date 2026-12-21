@@ -70,6 +70,8 @@ if (process.platform === "win32") {
 // only be exported when not running as a child node process
 if (process.type === "renderer") {
   lumineExport.AnimationFrame = require("../src/animation-frame");
+  lumineExport.ListGeometry = require("../src/list-geometry");
+  lumineExport.ListViewport = require("../src/list-viewport");
   lumineExport.EditorViewport = require("../src/editor-viewport");
   lumineExport.SourceRequest = require("../src/source-request");
   lumineExport.Task = require("../src/task");

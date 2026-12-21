@@ -413,6 +413,33 @@ describe("SelectList worker search", () => {
     });
   }
 
+  it("keeps a deep published list scrollable while the replacement query waits", async () => {
+    list = lumine.workspace.buildSelectList(options());
+    jasmine.attachToDOM(list.getElement());
+    await list.selectItemById(values[3500]);
+    const port = list.itemViewport;
+    const pending = pauseNextMatch();
+    const query = list.setQuery("sample");
+    try {
+      await pending.started;
+      expect(list.isFiltering()).toBeTrue();
+      port.scrollTop = 30000;
+      port.dispatchEvent(new Event("scroll"));
+      const center = port.scrollTop + port.clientHeight / 2;
+      expect(
+        Array.from(port.querySelectorAll('[role="option"]')).some(
+          (row) => row.offsetTop <= center && row.offsetTop + row.offsetHeight > center,
+        ),
+      ).toBeTrue();
+      expect(port.querySelectorAll("li").length).toBeLessThan(160);
+    } finally {
+      pending.release();
+      await query;
+    }
+    expect(port.isConnected).toBeFalse();
+    expect(list.getMatchCount()).toBe(0);
+  });
+
   it("retains the rendered rows and replaces only the action affordance while filtering", async () => {
     const workspace = lumine.workspace.getElement();
     jasmine.attachToDOM(workspace);

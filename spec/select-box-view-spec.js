@@ -45,6 +45,21 @@ describe("SelectBox choice state", () => {
     return selectBox;
   }
 
+  it("bounds a large choice list, reveals deep values and releases it on replacement", async () => {
+    const items = Array.from({ length: 5000 }, (_, i) => ({ label: "choice " + i, value: i }));
+    const box = createSelectBox({ items, value: 4300 });
+    await box.open();
+    const port = box.listElement;
+    expect(port.querySelectorAll(".select-box-option").length).toBeLessThan(160);
+    expect(port.querySelector(".active").textContent).toBe("choice 4300");
+    box.setValue(4999);
+    expect(box.element.getAttribute("aria-activedescendant")).toBe(box.optionElements[4999].id);
+    const viewport = box.viewport;
+    box.setItems(["short"]);
+    expect(viewport.disposed).toBeTrue();
+    expect(port.querySelectorAll(".select-box-option").length).toBe(1);
+  });
+
   function keydown(target, key) {
     target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   }

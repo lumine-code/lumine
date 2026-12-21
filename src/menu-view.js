@@ -129,7 +129,16 @@ class MenuItemView {
       this.list.onItemPointerEnter(this, event),
     );
     this.element.addEventListener("mouseleave", () => this.list.onItemPointerLeave(this));
-    this.element.addEventListener("mousemove", (event) => event.stopPropagation());
+    this.element.addEventListener("mousemove", (event) => {
+      event.stopPropagation();
+      // Scrolling can move this row under a stationary mouse. Arm it only
+      // when actual pointer motion has released the scrollport's hover lock.
+      if (
+        this.list.deferredPointerItem === this &&
+        !this.list.element.hasAttribute("data-scroll-hover-muted")
+      )
+        this.list.onItemPointerEnter(this, event);
+    });
     this.element.addEventListener("mousedown", (event) => {
       if (event.button !== 0 || !this.isNavigable()) return;
       this.popup.beginMouseSelection(this, event);
@@ -228,6 +237,7 @@ class MenuListView {
     this.parentItem = parentItem;
     this.element = this.popup.document.createElement("div");
     this.element.classList.add("menu-box", "menu-popup-panel");
+    this.element.setAttribute("data-scroll-wheel", "");
     this.element.setAttribute("role", "menu");
     this.element.tabIndex = -1;
     const readItem = createMenuItemReader();
@@ -276,6 +286,8 @@ class MenuListView {
 
   onItemPointerEnter(item, _event) {
     this.clearPointerSelectionTimer();
+    this.deferredPointerItem = this.element.hasAttribute("data-scroll-hover-muted") ? item : null;
+    if (this.deferredPointerItem) return;
     if (!item.isNavigable()) return;
     this.schedulePointerSelection(item);
   }
@@ -285,7 +297,9 @@ class MenuListView {
   }
 
   onItemPointerLeave(item) {
+    if (this.deferredPointerItem === item) this.deferredPointerItem = null;
     this.cancelPointerSelection(item);
+    if (this.element.hasAttribute("data-scroll-hover-muted")) return;
     if (this.selectedItem === item && !item.open && this.selectionSource === "pointer") {
       this.selectItem(null);
     }
@@ -487,6 +501,7 @@ class MenuPopup {
           popup.rootList = rootList;
           popup.lists.push(rootList);
           surface.classList.add("menu-box", "menu-popup-panel");
+          surface.setAttribute("data-scroll-wheel", "");
           surface.replaceChildren(...rootList.items.map((item) => item.element));
           rootList.element = surface;
           surface.setAttribute("role", "menu");

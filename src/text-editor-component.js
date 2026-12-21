@@ -4,6 +4,7 @@ const LineTopIndex = require("./line-top-index");
 const TextEditor = require("./text-editor");
 const PendingScrollAnchor = require("./pending-scroll-anchor");
 const ScrollAnimator = require("./scroll-animator");
+const WheelInput = require("./wheel-input");
 const KeyboardScroll = require("./keyboard-scroll");
 const AnimationFrame = require("./animation-frame");
 const { originForOffset, physicalExtent } = require("./scroll-coordinate-space");
@@ -295,6 +296,7 @@ module.exports = class TextEditorComponent {
 
     this.measuredContent = false;
     this.scrollAnimator = new ScrollAnimator(this);
+    this.wheelInput = new WheelInput();
     this.keyboardScroll = new KeyboardScroll(this);
     this.queryGuttersToRender();
     this.queryMaxLineNumberDigits();
@@ -605,15 +607,10 @@ module.exports = class TextEditorComponent {
   }
 
   mountedTilesCoverViewport() {
-    const firstVisibleRow = this.rowForPixelPosition(this.getScrollTop());
-    const lastVisibleRow = Math.min(
-      this.props.model.getApproximateScreenLineCount() - 1,
-      this.rowForPixelPosition(this.getScrollBottom()),
-    );
     return (
-      this.tileStartRowForRow(firstVisibleRow) === this.mountedTileStartRow &&
-      firstVisibleRow >= this.mountedTileStartRow &&
-      lastVisibleRow < this.mountedTileEndRow
+      this.getRenderedStartRow() === this.mountedTileStartRow &&
+      this.getFirstVisibleRow() >= this.mountedTileStartRow &&
+      this.getLastVisibleRow() < this.mountedTileEndRow
     );
   }
 
@@ -3382,12 +3379,13 @@ module.exports = class TextEditorComponent {
   }
 
   didMouseWheel(event) {
+    if (event.defaultPrevented) return;
     // Visibility notifications are asynchronous. Input on the live editor
     // must reconcile a stale hidden state before scrolling its viewport,
     // just as focus does, so the model and rendered lines advance together.
     if (!this.visible) this.didShow();
-    const { x, y, distanceScale } = this.normalizedWheelDeltas(event);
-    if (this.applyWheelScroll(x, y, event.timeStamp, event.momentum, distanceScale)) {
+    const { x, y, distanceScale, direct } = this.normalizedWheelDeltas(event);
+    if (this.applyWheelScroll(x, y, event.timeStamp, direct, distanceScale)) {
       idleDisposals.didInteract();
       event.preventDefault();
     }
@@ -3399,39 +3397,19 @@ module.exports = class TextEditorComponent {
   // smoothly instead of locking to the dominant axis per event. distanceScale
   // records the gain already applied to those deltas for animation timing.
   normalizedWheelDeltas(event) {
-    let deltaX = event.deltaX || 0;
-    let deltaY = event.deltaY || 0;
-
-    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) {
-      // Fall back to a nominal line height if the wheel event arrives before
-      // the initial measurement.
-      const lineHeight = this.hasInitialMeasurements ? this.getLineHeight() : 16;
-      deltaX *= lineHeight;
-      deltaY *= lineHeight;
-    } else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
-      deltaX *= this.element.offsetWidth;
-      deltaY *= this.element.offsetHeight;
-    }
-
-    if (this.getPlatform() !== "darwin" && event.shiftKey) {
-      const temp = deltaX;
-      deltaX = deltaY;
-      deltaY = temp;
-    }
-
-    const distanceScale = event.altKey ? this.props.model.getAltWheelScrollMultiplier() : 1;
-    if (distanceScale !== 1) {
-      deltaX *= distanceScale;
-      deltaY *= distanceScale;
-    }
-
-    return { x: deltaX, y: deltaY, distanceScale };
+    return this.wheelInput.read(
+      event,
+      this.element,
+      this.hasInitialMeasurements ? this.getLineHeight() : 16,
+      this.props.model.getAltWheelScrollMultiplier(),
+      this.getPlatform(),
+    );
   }
 
   // Applies the configured wheel multiplier to pixel deltas, animating when
   // smooth scrolling is enabled. Returns whether the scroll was accepted, so wheel
   // events can chain to outer scroll containers when the editor is at an edge.
-  applyWheelScroll(x, y, timestamp, momentum = false, distanceScale = 1) {
+  applyWheelScroll(x, y, timestamp, direct = false, distanceScale = 1) {
     if (x || y) this.keyboardScroll.interrupt();
     const model = this.props.model;
     const wheelScrollMultiplier = model.getWheelScrollMultiplier();
@@ -3439,7 +3417,7 @@ module.exports = class TextEditorComponent {
     return this.applyScrollDelta(x * wheelScrollMultiplier, y * wheelScrollMultiplier, {
       smooth,
       duration: smooth ? model.getWheelScrollDuration() : undefined,
-      momentum,
+      direct: direct || (smooth && this.wheelInput.reducedMotion(this.window)),
       timestamp,
       distanceScale,
     });
@@ -3481,7 +3459,10 @@ module.exports = class TextEditorComponent {
     const scrollLeftChanged = x !== 0 && this.setScrollLeft(this.getScrollLeft() + x);
     const scrollTopChanged = y !== 0 && this.setScrollTop(this.getScrollTop() + y);
     if (scrollLeftChanged || scrollTopChanged) {
-      this.updateSync();
+      this.updateScrollAnimationFrame({
+        horizontal: scrollLeftChanged,
+        vertical: scrollTopChanged,
+      });
       return true;
     }
     return false;
@@ -6086,9 +6067,21 @@ module.exports = class TextEditorComponent {
 
   getRenderedStartRow() {
     if (this.derivedDimensionsCache.renderedStartRow == null) {
-      this.derivedDimensionsCache.renderedStartRow = this.tileStartRowForRow(
-        this.getFirstVisibleRow(),
-      );
+      const first = this.tileStartRowForRow(this.getFirstVisibleRow());
+      const rows = this.getRowsPerTile();
+      const mounted = this.mountedTileStartRow;
+      // Reuse the partial tile at the leading edge for a reversal, without
+      // querying extra lines on rapid scrolls. A resized viewport may have
+      // fewer tiles than the previous frame, so check both extents. Keep at
+      // least two full tiles between the two partial edges.
+      this.derivedDimensionsCache.renderedStartRow =
+        mounted != null &&
+        first === mounted + rows &&
+        this.getVisibleTileCount() > 3 &&
+        this.getLastVisibleRow() <
+          Math.min(this.mountedTileEndRow, mounted + rows * this.getVisibleTileCount())
+          ? mounted
+          : first;
     }
 
     return this.derivedDimensionsCache.renderedStartRow;

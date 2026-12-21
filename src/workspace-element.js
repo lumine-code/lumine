@@ -329,7 +329,9 @@ class WorkspaceElement extends HTMLElement {
 
     // Normalize once against the source editor (its line height and element
     // size); each target editor applies its own wheel multiplier and duration.
-    const { x, y, distanceScale } = sourceEditorElement.getComponent().normalizedWheelDeltas(event);
+    const { x, y, distanceScale, direct } = sourceEditorElement
+      .getComponent()
+      .normalizedWheelDeltas(event);
 
     let anyAccepted = false;
     for (const pane of this.editorWindow?.getEditorContainer().getPanes() ??
@@ -338,8 +340,7 @@ class WorkspaceElement extends HTMLElement {
       if (!this.model.isTextEditor(item)) continue;
       const component = item.getElement().getComponent();
       anyAccepted =
-        component.applyWheelScroll(x, y, event.timeStamp, event.momentum, distanceScale) ||
-        anyAccepted;
+        component.applyWheelScroll(x, y, event.timeStamp, direct, distanceScale) || anyAccepted;
     }
     if (anyAccepted) {
       event.preventDefault();

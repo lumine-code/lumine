@@ -1,4 +1,5 @@
 const { Emitter } = require("@lumine-code/event-kit");
+const ListViewport = require("./list-viewport");
 
 let nextSelectBoxId = 0;
 
@@ -169,6 +170,7 @@ module.exports = class SelectBoxView {
           surface.addEventListener("keydown", this.boundListKeyDown);
           return () => {
             surface.removeEventListener("keydown", this.boundListKeyDown);
+            this.disposeViewport();
             this.optionElements = null;
             this.listElement = null;
           };
@@ -199,14 +201,22 @@ module.exports = class SelectBoxView {
     }
   }
 
+  disposeViewport() {
+    this.wheel?.dispose();
+    this.viewport?.dispose();
+    this.wheel = this.viewport = null;
+  }
+
   renderList() {
     if (!this.listElement) return;
+    this.disposeViewport();
     const document = this.listElement.ownerDocument;
     this.listElement.classList.add("select-box-list");
+    this.listElement.toggleAttribute("data-scroll-wheel", this.items.length <= 512);
     this.listElement.id = `${this.id}-listbox`;
     this.listElement.setAttribute("role", "listbox");
     this.listElement.tabIndex = -1;
-    this.optionElements = this.items.map((item, index) => {
+    const createOption = (item, index) => {
       const option = document.createElement("div");
       option.classList.add("select-box-option");
       option.id = `${this.id}-option-${index}`;
@@ -253,8 +263,44 @@ module.exports = class SelectBoxView {
         });
       }
       return option;
-    });
-    this.listElement.replaceChildren(...this.optionElements);
+    };
+    if (this.items.length > 512) {
+      this.optionElements = [];
+      // Include every label in intrinsic width without building every option.
+      const widths = document.createElement("div");
+      widths.setAttribute("aria-hidden", "true");
+      widths.style.cssText =
+        "height:0;overflow:hidden;white-space:pre;visibility:hidden;padding-inline:calc(10px + var(--ui-icon-size,16px)/2 + var(--ui-icon-spacing,4px)/2)";
+      widths.textContent = this.items
+        .map((item) => item.label.replace(/[\t\n\r ]+/g, " "))
+        .join("\n");
+      const body = document.createElement("div");
+      this.listElement.replaceChildren(widths, body);
+      this.viewport = new ListViewport(this.listElement, body, {
+        estimate: 28,
+        pinned: () => [this.items[this.activeIndex]],
+        mount: (item, index) => {
+          const element = createOption(item, index);
+          element.setAttribute("aria-posinset", String(index + 1));
+          element.setAttribute("aria-setsize", String(this.items.length));
+          this.optionElements[index] = element;
+          return {
+            element,
+            destroy: () => {
+              delete this.optionElements[index];
+            },
+          };
+        },
+      });
+      this.viewport.setItems(this.items);
+      this.wheel = lumine.scrollbars.createPageScroller(this.listElement, {
+        wheel: true,
+        onScroll: this.viewport.refresh,
+      });
+    } else {
+      this.optionElements = this.items.map(createOption);
+      this.listElement.replaceChildren(...this.optionElements);
+    }
     this.activeIndex = this.indexForValue(this.selectedValue);
     if (this.activeIndex < 0 || this.items[this.activeIndex]?.disabled) {
       this.activeIndex = this.nextEnabledIndex(this.activeIndex, 1);
@@ -285,12 +331,16 @@ module.exports = class SelectBoxView {
     if (index !== this.activeIndex)
       this.optionElements?.[this.activeIndex]?.classList.remove("active");
     this.activeIndex = index;
+    if (reveal && this.viewport) {
+      this.wheel.interrupt();
+      this.viewport.reveal(index);
+    }
     const option = this.optionElements?.[index];
     if (option) {
       option.classList.add("active");
       this.element.setAttribute("aria-activedescendant", option.id);
       this.listElement?.setAttribute("aria-activedescendant", option.id);
-      if (reveal) option.scrollIntoView?.({ block: "nearest" });
+      if (reveal && !this.viewport) option.scrollIntoView?.({ block: "nearest" });
     }
     if (focus) this.listElement?.focus({ preventScroll: true });
   }

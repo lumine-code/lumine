@@ -135,11 +135,16 @@ function createKeymap(keymaps) {
   });
 }
 
-function bindNavigation(manager, element, id, { stepsOnly, viewport = element, onStart }) {
+function bindNavigation(
+  manager,
+  element,
+  id,
+  { stepsOnly, viewport = element, onStart, onScroll, wheel },
+) {
   const previous = element.getAttribute(ATTRIBUTE);
   if (stepsOnly) id = "steps-" + id;
   element.setAttribute(ATTRIBUTE, id);
-  const scroller = manager.createPageScroller(element, { viewport, onStart });
+  const scroller = manager.createPageScroller(element, { viewport, onStart, onScroll, wheel });
   const commands = Object.fromEntries(
     Object.entries(stepsOnly ? {} : COMMANDS).map(([name, args]) => [
       name,

@@ -62,7 +62,7 @@ lumine-context-view .context-view-surface.menu-box {
     }
 
     &.selected:not(.disabled),
-    &:hover:not(.disabled) {
+    &:is(:hover:where(:not([data-scroll-hover-muted] *)), [data-scroll-hover]):not(.disabled) {
       background-color: var(--background-color-highlight);
     }
 
@@ -116,11 +116,10 @@ lumine-context-view .context-view-surface.menu-box {
     );
   }
 
-  /* While the pointer is inside this list, :hover is the sole visible row
-     state. Selection remains in the model for keyboard navigation and for an
-     open submenu, then becomes visible again when the pointer enters that
-     submenu's separate portal. */
-  &:hover .menu-item.selected:not(:hover) {
+  /* Only the pointer row is highlighted while inside the list. Keep the
+     original target while scrolling under a stationary pointer. */
+  &:hover:not([data-scroll-hover-muted]) .menu-item.selected:not(:hover),
+  &[data-scroll-hover-muted] .menu-item.selected:not([data-scroll-hover]) {
     background-color: transparent;
   }
 

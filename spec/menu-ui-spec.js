@@ -780,6 +780,25 @@ describe("HTML menu UI", () => {
     expect(submenu.element.style.left).toBe(`${parentLeft - 119}px`);
   });
 
+  it("waits for mouse movement before opening a submenu scrolled under the pointer", () => {
+    const popup = showMenuPopup(contextViews, {
+      anchor: target,
+      target,
+      template: [{ label: "Parent", submenu: [{ label: "Child" }] }],
+    });
+    const row = popup.element.querySelector(".menu-item");
+    const list = row.closest(".menu-box");
+    expect(list.hasAttribute("data-scroll-wheel")).toBeTrue();
+    list.setAttribute("data-scroll-hover-muted", "");
+    row.dispatchEvent(new MouseEvent("mouseenter"));
+    advanceClock(300);
+    expect(row.classList).not.toContain("open");
+    list.removeAttribute("data-scroll-hover-muted");
+    row.dispatchEvent(new MouseEvent("mousemove", { clientX: 40, clientY: 50 }));
+    advanceClock(300);
+    expect(row.classList).toContain("open");
+  });
+
   it("delays pointer selection while crossing toward an open submenu", () => {
     const popup = showMenuPopup(contextViews, {
       anchor: target,

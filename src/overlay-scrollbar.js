@@ -287,7 +287,7 @@ function createScrollbarRuntime() {
   }
 
   const candidates =
-    "div,section,article,main,nav,aside,pre,ul,ol,textarea,dialog,.dialog-form,table,[data-scrollbar],[data-scrollbar-kind],[data-scrollbar-layout],[data-scrollbar-z-index]";
+    "div,section,article,main,nav,aside,pre,ul,ol,textarea,dialog,.dialog-form,table,[data-scroll-wheel],[data-scrollbar],[data-scrollbar-kind],[data-scrollbar-layout],[data-scrollbar-z-index]";
   // The editor mounts overlays alongside its rendering container. Prune that
   // container before visiting any lines, tokens or virtual editor scrollbars.
   const excluded =
@@ -332,6 +332,7 @@ function createScrollbarRuntime() {
       // This non-passive listener belongs only to the interactive chrome.
       // Ordinary content scrolling keeps the browser's compositor fast path.
       this.layer.addEventListener("wheel", this.wheel, { passive: false });
+      this.syncWheelBinding();
       this.previousScrollbarWidth = element.style.scrollbarWidth;
       element.classList.add("lumine-scrollport");
       element.style.scrollbarWidth = "none";
@@ -343,6 +344,7 @@ function createScrollbarRuntime() {
           orientation,
           stretchTrack: true,
           onScroll: (position) => {
+            this.wheelBinding?.interrupt();
             // A scrollbar gesture owns its position immediately, including a
             // thumb claim that cancels an authored smooth-scroll animation.
             if (orientation === "vertical")
@@ -931,9 +933,7 @@ function createScrollbarRuntime() {
         for (const callback of this.callbacks) callback(this.publicGeometry);
     }
 
-    syncPosition() {
-      const top = this.element.scrollTop;
-      const left = this.element.scrollLeft;
+    syncPosition(top = this.element.scrollTop, left = this.element.scrollLeft) {
       const moved = top !== this.scrollTop || left !== this.scrollLeft;
       this.scrollTop = top;
       this.scrollLeft = left;
@@ -946,6 +946,18 @@ function createScrollbarRuntime() {
         this.horizontal.updatePosition(
           this.rtl ? this.geometry.scrollWidth - this.geometry.viewportWidth + left : left,
         );
+      }
+    }
+
+    // Declarative list views come and go with their DOM. The document owner
+    // supplies the binding so the isolated output runtime stays independent.
+    syncWheelBinding() {
+      if (!this.manager.bindWheel) return;
+      if (this.element.hasAttribute("data-scroll-wheel")) {
+        this.wheelBinding ??= this.manager.bindWheel(this.element);
+      } else if (this.wheelBinding) {
+        this.wheelBinding.dispose();
+        this.wheelBinding = null;
       }
     }
 
@@ -1057,6 +1069,7 @@ function createScrollbarRuntime() {
 
     reveal() {
       if (this.destroyed) return false;
+      this.wheelBinding?.interrupt();
       this.navigationVersion++;
       if (!this.activity) {
         // A handled expand/navigation can introduce overflow on the next
@@ -1084,6 +1097,8 @@ function createScrollbarRuntime() {
       if (this.manager.hoverPort === this.element) this.manager.releaseScrollHover();
       this.observer.disconnect();
       this.layer.removeEventListener("wheel", this.wheel);
+      this.wheelBinding?.dispose();
+      this.wheelBinding = null;
       this.vertical.destroy();
       this.horizontal.destroy();
       this.layer.remove();
@@ -1106,8 +1121,9 @@ function createScrollbarRuntime() {
   }
 
   class DOMScrollbarManager {
-    constructor({ document, scheduleRead, scheduleWrite } = {}) {
+    constructor({ document, scheduleRead, scheduleWrite, bindWheel } = {}) {
       this.document = document;
+      this.bindWheel = bindWheel;
       this.window = document.defaultView;
       this.scheduleRead =
         scheduleRead ||
@@ -1231,6 +1247,7 @@ function createScrollbarRuntime() {
           "class",
           "style",
           "data-scrollbar",
+          "data-scroll-wheel",
           "data-scrollbar-layout",
           "data-scrollbar-kind",
           "data-scrollbar-z-index",
@@ -1374,6 +1391,7 @@ function createScrollbarRuntime() {
         if (element.localName === "lumine-text-editor") return;
         const current = this.controllers.get(element);
         if (current) {
+          current.syncWheelBinding();
           // A same-document move can preserve size while changing containing
           // block, clipping and panel reveal policy.
           this.invalidate(current, true);

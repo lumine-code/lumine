@@ -46,6 +46,7 @@ module.exports = class ScrollbarManager {
     if (!manager || manager.destroyed) {
       manager = new DOMScrollbarManager({
         document,
+        bindWheel: (port) => this.createPageScroller(port, { wheel: true }),
         scheduleRead: (callback) =>
           this.environment.views.readDocument(() => {
             for (const observation of this.observations) observation.rebind?.();
@@ -63,6 +64,8 @@ module.exports = class ScrollbarManager {
    * @status public
    *
    * Attach shared scrollbar chrome without wrapping or reparenting the scrollport.
+   * A list with the data-scroll-wheel attribute also uses editor wheel input.
+   * Lists that bind navigation directly can supply the wheel option instead.
    * @param {HTMLElement} element - Existing DOM scrollport.
    * @param {Object} [options] - kind (document, panel or inline), layout (overlay or gutter), policy (auto, always or hover), edge (left or right), focusOwner, zIndex and horizontal/vertical axis overrides. Kind selects semantic defaults: persistent document overlays with a separator, transient panel overlays, or reserved always-visible inline gutters. Location supplies the default kind; explicit options or data-scrollbar-kind can select a utility panel even in the center.
    * @returns {Object|null} A controller with refresh() and dispose(), or null for an inert document.
@@ -133,7 +136,12 @@ module.exports = class ScrollbarManager {
    * @param {Boolean} [options.stepsOnly] - Bind only Alt+Page Up/Down and their precise Shift variants.
    * @param {HTMLElement} [options.viewport] - Child scrollport when focus stays on the containing view.
    * @param {Function} [options.onStart] - Cancel view-specific automatic scrolling before a scroll step.
-   * @returns {Disposable} Navigation binding. Its active flag tracks scroll steps and its finished promise resolves when the current movement ends or is interrupted. Call interrupt() before other view navigation and dispose() at teardown.
+   * @param {Boolean|Object} [options.wheel] - Opt into editor wheel settings and frame scheduling on this scrollport.
+   * @param {HTMLElement} [options.wheel.target] - Wheel event boundary, defaulting to the viewport. Include sibling sticky headers when needed.
+   * @param {Function} [options.wheel.getLineHeight] - Return the line step in CSS pixels.
+   * @param {Function} [options.wheel.getVerticalScale] - Return the physical-to-logical height ratio of a compressed scrollport.
+   * @param {Function} [options.onScroll] - Receive actual top and left offsets after an owned wheel frame or scroll step, before paint.
+   * @returns {Disposable} Navigation binding. Its active flag tracks wheel gestures and scroll steps. Its finished promise resolves when the current movement ends or is interrupted. Call interrupt() before other view navigation and dispose() at teardown.
    * @category DOM Surfaces
    */
   bindNavigation(element, options = {}) {
@@ -161,13 +169,46 @@ module.exports = class ScrollbarManager {
    * @param {Function} [options.getHeight] - Return the visible height in pixels.
    * @param {Function} [options.getScope] - Return the scope options for editor settings.
    * @param {Function} [options.onStart] - Prepare the view for a new movement.
-   * @param {Function} [options.onScroll] - Update the view after each scroll.
+   * @param {Boolean|Object} [options.wheel] - Enable the same wheel options as bindNavigation.
+   * @param {Function} [options.onScroll] - Update the view after each scroll with its top and left offsets.
    * @returns {Object} Controller with scroll(), interrupt() and dispose(). Its active flag tracks scroll steps and its finished promise resolves when the current movement ends or is interrupted.
    * @category DOM Surfaces
    */
   createPageScroller(element, options) {
     const DOMPageScroll = require("./dom-page-scroll");
     return new DOMPageScroll(this, element, options);
+  }
+
+  // Canvas grids use a compressed physical scrollbar for very large datasets.
+  // Keep the conversion and the frame handoff identical in every host.
+  bindGrid(grid) {
+    const port = grid.scrollElement;
+    let top = port.scrollTop,
+      left = port.scrollLeft;
+    const scroller = this.createPageScroller(grid.element, {
+      viewport: port,
+      wheel: {
+        target: grid.element,
+        getLineHeight: () => grid.rowHeight || 24,
+        getVerticalScale: () => grid.physicalScrollTop(1),
+      },
+      onScroll: (y, x) => {
+        if (top === y && left === x) return;
+        top = y;
+        left = x;
+        if (grid.paintScrollFrame) grid.paintScrollFrame();
+        else grid.draw();
+      },
+    });
+    const moved = () => {
+      top = port.scrollTop;
+      left = port.scrollLeft;
+    };
+    port.addEventListener("scroll", moved, { passive: true });
+    return new CompositeDisposable(
+      scroller,
+      new Disposable(() => port.removeEventListener("scroll", moved)),
+    );
   }
 
   /**

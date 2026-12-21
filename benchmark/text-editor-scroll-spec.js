@@ -212,7 +212,8 @@ function runWheelScenario(component, scenario) {
         });
         Object.defineProperty(event, "timeStamp", { value: setTime(input.at) });
         const requestedY =
-          component.normalizedWheelDeltas(event).y *
+          event.deltaY *
+          (event.altKey ? component.props.model.getAltWheelScrollMultiplier() : 1) *
           component.props.model.getWheelScrollMultiplier();
         expectedScrollTop = Math.max(
           0,

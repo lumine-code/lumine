@@ -613,6 +613,22 @@ describe("ScrollAnimator", () => {
       expect(component.scrollLeft).toBe(total / 2);
     });
 
+    it("responds within one 120 Hz interval and limits catch-up on a free-spinning wheel", () => {
+      component.maxScrollTop = 5000;
+      let previous = 0;
+      for (let i = 0; i < 30; i++) {
+        animator.scrollBy({ y: 50, duration: 120 });
+        tick(1000 / 120);
+        const distance = component.scrollTop - previous;
+        if (i === 0) expect(distance).toBeGreaterThanOrEqual(1);
+        expect(distance).toBeGreaterThan(0);
+        expect(distance).toBeLessThan(55);
+        previous = component.scrollTop;
+      }
+      runUntilDone();
+      expect(component.scrollTop).toBe(1500);
+    });
+
     it("uses actual elapsed time for the first frame at a high refresh rate", () => {
       now = 1000;
       animator.scrollBy({ y: 100, duration: 120 });

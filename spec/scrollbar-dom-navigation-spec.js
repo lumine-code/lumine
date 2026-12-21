@@ -60,6 +60,195 @@ describe("DOM scrollbar navigation", () => {
     );
   }
 
+  describe("owned wheel gestures", () => {
+    let paint;
+    beforeEach(() => {
+      binding.dispose();
+      paint = jasmine.createSpy();
+      binding = lumine.scrollbars.bindNavigation(element, {
+        wheel: { getLineHeight: () => 20 },
+        onScroll: paint,
+      });
+      lumine.config.set("editor.wheelScrollMultiplier", 0.5);
+      lumine.config.set("editor.altWheelScrollMultiplier", 4);
+    });
+
+    function wheel(deltaY, options = {}) {
+      const event = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        deltaY,
+        ...options,
+      });
+      content.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    it("leaves zoom, non-cancellable events and edges to the parent", () => {
+      content.classList.add("lumine-scrollport");
+      expect(wheel(100)).toBeFalse();
+      content.classList.remove("lumine-scrollport");
+      const field = document.createElement("input");
+      field.type = "range";
+      field.disabled = true;
+      content.append(field);
+      expect(
+        field.dispatchEvent(
+          new WheelEvent("wheel", { deltaY: 30, cancelable: true, bubbles: true }),
+        ),
+      ).toBeTrue();
+      expect(wheel(-100)).toBeFalse();
+      expect(wheel(100, { ctrlKey: true })).toBeFalse();
+      expect(wheel(100, { cancelable: false })).toBeFalse();
+      content.addEventListener("wheel", (e) => e.preventDefault(), { once: true });
+      wheel(100);
+      expect(binding.active).toBeFalse();
+      expect(paint).not.toHaveBeenCalled();
+    });
+
+    it("respects popup direction and leaves clipped axes alone", async () => {
+      element.style.direction = "rtl";
+      expect(wheel(0, { deltaX: -12 })).toBeTrue();
+      await binding.finished;
+      expect(element.scrollLeft).toBeNear(-6);
+      element.style.overflowX = "hidden";
+      expect(wheel(0, { deltaX: -12 })).toBeFalse();
+      expect(wheel(12)).toBeTrue();
+      await binding.finished;
+      expect(element.scrollLeft).toBeNear(-6);
+      expect(element.scrollTop).toBeNear(6);
+    });
+
+    it("retains fractional deltas across frames and paints both axes together", async () => {
+      enableMotion();
+      for (let frame = 0; frame < 4; frame++) {
+        expect(wheel(1.25, { deltaX: 2 })).toBeTrue();
+        const finished = binding.finished;
+        expect(wheel(1.25, { deltaX: 2 })).toBeTrue();
+        expect(binding.finished).toBe(finished);
+        await finished;
+        expect(paint).toHaveBeenCalledTimes(frame + 1);
+      }
+      expect(element.scrollTop).toBeNear(5);
+      expect(element.scrollLeft).toBeNear(8);
+      expect(controller.scrollTop).toBe(element.scrollTop);
+      expect(controller.scrollLeft).toBe(element.scrollLeft);
+      expect(paint).toHaveBeenCalledWith(element.scrollTop, element.scrollLeft);
+    });
+
+    it("applies line units and Alt speed exactly once with motion disabled", async () => {
+      lumine.config.set("editor.smoothScrolling", false);
+      expect(wheel(2, { deltaMode: 1, altKey: true })).toBeTrue();
+      await binding.finished;
+      expect(element.scrollTop).toBeNear(80);
+      expect(paint).toHaveBeenCalledTimes(1);
+    });
+
+    it("yields to external movement, pointer input and disposal before the next frame", async () => {
+      enableMotion();
+      wheel(100);
+      element.scrollTop = 350;
+      await binding.finished;
+      expect(element.scrollTop).toBeNear(350);
+      wheel(100);
+      const interrupted = binding.finished;
+      element.dispatchEvent(new PointerEvent("pointerdown"));
+      await interrupted;
+      expect(binding.active).toBeFalse();
+      wheel(100);
+      const disposed = binding.finished;
+      binding.dispose();
+      await disposed;
+      expect(wheel(100)).toBeFalse();
+      expect(paint).not.toHaveBeenCalled();
+    });
+  });
+
+  it("owns declarative wheel input for the lifetime of a list and its rail", async () => {
+    binding.dispose();
+    const manager = lumine.scrollbars.documents.get(document);
+    const send = (target) =>
+      target.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 10 }),
+      );
+    lumine.config.set("editor.wheelScrollMultiplier", 1);
+    expect(send(content)).toBeTrue();
+    element.setAttribute("data-scroll-wheel", "");
+    manager.scan(element);
+    const wheel = controller.wheelBinding;
+    expect(send(content)).toBeFalse();
+    await wheel.finished;
+    expect(element.scrollTop).toBeNear(10);
+    manager.scan(element);
+    expect(controller.wheelBinding).toBe(wheel);
+    expect(send(controller.layer)).toBeFalse();
+    await wheel.finished;
+    expect(element.scrollTop).toBeNear(20);
+    send(content);
+    lumine.scrollbars.reveal(element);
+    expect(wheel.active).toBeFalse();
+    expect(element.scrollTop).toBeNear(20);
+    element.removeAttribute("data-scroll-wheel");
+    manager.scan(element);
+    expect(send(content)).toBeTrue();
+    element.setAttribute("data-scroll-wheel", "");
+    manager.scan(element);
+    send(content);
+    const pending = controller.wheelBinding.finished;
+    controller.dispose();
+    await pending;
+    expect(send(content)).toBeTrue();
+  });
+
+  it("hands an exhausted list to its parent once, without scaling the gesture twice", async () => {
+    binding.dispose();
+    lumine.config.set("editor.wheelScrollMultiplier", 0.5);
+    const outer = lumine.scrollbars.bindNavigation(element, { wheel: true });
+    const child = document.createElement("div");
+    child.style.cssText = "height:60px;overflow:auto";
+    child.setAttribute("data-scroll-wheel", "");
+    const body = document.createElement("div");
+    body.style.height = "120px";
+    child.append(body);
+    content.append(child);
+    const inner = lumine.scrollbars.attach(child);
+    try {
+      const wheel = () =>
+        body.dispatchEvent(
+          new WheelEvent("wheel", { deltaY: 12, bubbles: true, cancelable: true }),
+        );
+      expect(wheel()).toBeFalse();
+      await inner.wheelBinding.finished;
+      expect(child.scrollTop).toBeNear(6);
+      expect(element.scrollTop).toBe(0);
+      child.scrollTop = child.scrollHeight;
+      expect(wheel()).toBeFalse();
+      await outer.finished;
+      expect(element.scrollTop).toBeNear(6);
+    } finally {
+      inner.dispose();
+      outer.dispose();
+    }
+  });
+
+  it("keeps compressed table deltas fractional until a single frame is published", async () => {
+    binding.dispose();
+    lumine.config.set("editor.wheelScrollMultiplier", 1);
+    const repaint = jasmine.createSpy();
+    binding = lumine.scrollbars.bindNavigation(element, {
+      wheel: { getVerticalScale: () => 0.125 },
+      onScroll: repaint,
+    });
+    for (let i = 0; i < 8; i++)
+      content.dispatchEvent(
+        new WheelEvent("wheel", { deltaX: 1, deltaY: 3, cancelable: true, bubbles: true }),
+      );
+    await binding.finished;
+    expect(element.scrollTop).toBeNear(3);
+    expect(element.scrollLeft).toBeNear(8);
+    expect(repaint).toHaveBeenCalledTimes(1);
+  });
+
   it("reports step completion across queued taps, interruption and disposal", async () => {
     enableMotion();
     element.focus();

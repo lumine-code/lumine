@@ -600,7 +600,7 @@ const configSchema = {
       smoothScrolling: {
         title: "Smooth Scrolling",
         description:
-          "Smooth wheel input and scroll commands. Hold Up or Down at a scroll margin to move the text under the cursor. Hold Alt+Page Up or Alt+Page Down to scroll the view without moving the cursor in the document.",
+          "Animate wheel steps in editors, lists and panels. Precision gestures and system momentum move directly. Also animate scroll commands. Hold Up or Down at a scroll margin to move the text under the cursor. Hold Alt+Page Up or Alt+Page Down to scroll the view without moving the cursor in the document.",
         type: "boolean",
         scopeResolution: "grammar",
         default: true,
@@ -608,7 +608,7 @@ const configSchema = {
       wheelScrollMultiplier: {
         title: "Wheel Scroll Multiplier",
         description:
-          "Distance multiplier for wheel scrolling. 1 keeps the supplied distance; 0.5 halves it. Applies with and without animation.",
+          "Distance multiplier for wheel scrolling in editors, lists and panels. 1 keeps the supplied distance and 0.5 halves it. Applies with and without animation.",
         type: "number",
         scopeResolution: "grammar",
         minimum: 0.1,

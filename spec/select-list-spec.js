@@ -2186,6 +2186,71 @@ describe("SelectList", () => {
       expect(find(".show-more-item")).toBeNull();
     });
 
+    it("keeps displayed records through navigation and renews them only on a page change", async () => {
+      view = bigListView(250);
+      const records = view.displayedRecords;
+      expect(find("ol.list-group").hasAttribute("data-scroll-wheel")).toBeTrue();
+      await view.selectIndex(17);
+      await view.selectItemById("item-020");
+      expect(view.displayedRecords).toBe(records);
+      expect(view.getSelectedIndex()).toBe(20);
+      await view.selectItemById("item-170");
+      expect(view.displayedRecords).not.toBe(records);
+      expect(view.getSelectedIndex()).toBe(170);
+      expect(find("li.selected").getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("bounds mounted rows across deep selections, jumps, mixed heights and a source reset", async () => {
+      const destroyed = jasmine.createSpy();
+      view = bigListView(10000, {
+        renderItem: (item, { index }) => {
+          const element = document.createElement("li");
+          element.style.height = (index % 2 ? 18 : 28) + "px";
+          element.textContent = item;
+          return { element, destroy: destroyed };
+        },
+      });
+      jasmine.attachToDOM(listElement());
+      await view.selectItemById("item-8500");
+      const port = find("ol.list-group");
+      port.style.cssText = "height:200px;overflow:auto;position:relative";
+      view.scrollToSelectedItem();
+      const active = () => view.getQueryEditor().getElement().getAttribute("aria-activedescendant");
+      expect(find("li.selected").id).toBe(active());
+      expect(find("li.selected").textContent).toBe("item-8500");
+      expect(find("li.selected").getAttribute("aria-posinset")).toBe("8501");
+      expect(port.querySelectorAll("li").length).toBeLessThan(160);
+      for (const top of [0, 50000, 140000, 500, 0]) {
+        view.setScrollTop(top);
+        expect(document.getElementById(active())).toBe(find("li.selected"));
+        const options = Array.from(port.querySelectorAll("li[role=option]"));
+        for (const y of [port.scrollTop + 1, port.scrollTop + port.clientHeight - 1])
+          expect(
+            options.some((row) => row.offsetTop <= y && row.offsetTop + row.offsetHeight >= y),
+          ).toBeTrue();
+      }
+      await view.selectIndex(8501);
+      expect(find("li.selected").textContent).toBe("item-8501");
+      expect(destroyed).toHaveBeenCalled();
+      await view.setItems(["small"]);
+      expect(find("li").textContent).toBe("small");
+      expect(port.isConnected).toBeFalse();
+    });
+
+    it("keeps the previous page in place when Show More first enables windowing", async () => {
+      view = bigListView(1000);
+      jasmine.attachToDOM(listElement());
+      for (let i = 0; i < 4; i++) await view.showMore();
+      const port = find("ol.list-group");
+      port.scrollTop = port.scrollHeight;
+      const top = port.scrollTop;
+      expect(top).toBeGreaterThan(0);
+      await view.showMore();
+      expect(view.getScrollTop()).toBeNear(top);
+      expect(find("li.selected").textContent).toBe("item-495");
+      expect(find("ol.list-group").querySelectorAll("li").length).toBeLessThan(160);
+    });
+
     it("moves an off-page selection into view when results are collapsed", async () => {
       view = bigListView(200);
       await view.selectItemById("item-150");
