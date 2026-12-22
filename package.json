@@ -58,7 +58,7 @@
     "deprecation-cop": "github:lumine-code/deprecation-cop#97358be3ad8bfeb8ca62c973f1915fba2be218c9",
     "dev-live-reload": "github:lumine-code/dev-live-reload#d94aaabaccf5ed1cdbadc1caba7892e4e661604c",
     "diff": "^9.0.0",
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.2",
     "encoding-selector": "github:lumine-code/encoding-selector#9df2fc78c4423cfbba7a38482dfcf859d7d40403",
     "focus-trap": "8.2.6",
     "git-chunk": "github:lumine-code/git-chunk#6f149a7ae049b6446db2880d8d99502a3a3d1dce",
@@ -96,7 +96,7 @@
     "launcher": "github:lumine-code/launcher#9d6b2514ebe4790018afe8462dcb0c67183ec927",
     "line-ending": "github:lumine-code/line-ending#8b8fe2cd66dce07eed7262e35a0ab07e7cb6d96e",
     "lumine-updater": "github:lumine-code/lumine-updater#ff42b70ad802446b626078aa6acd887751a48af9",
-    "markdown-it": "^15.1.1",
+    "markdown-it": "^15.2.0",
     "markdown-it-emoji": "^3.1.0",
     "metadata": "github:lumine-code/metadata#ed2878fcbb1b664faae1fde767981b654a7b272a",
     "normalize-package-data": "9.0.0",
@@ -111,7 +111,7 @@
     "status-bar": "github:lumine-code/status-bar#914e678695292ee448344557c1ae3cb0c65ec01c",
     "styleguide": "github:lumine-code/styleguide#7414f90a9a2057af40fed5048633d293930aaf6a",
     "tabs": "github:lumine-code/tabs#0f77dc850e5bd97f8b32721769504744a00b6f42",
-    "tar": "8.1.10",
+    "tar": "8.1.12",
     "timecop": "github:lumine-code/timecop#879fc5892484ef0c3ad9153e63f2dfd0a82e0731",
     "tinyglobby": "^0.2.17",
     "title-bar": "github:lumine-code/title-bar#917bcb81e70c81a74d2637117061ddb3b387dfe3",
@@ -200,7 +200,7 @@
     "@eslint/js": "^10.0.1",
     "dedent": "^1.7.2",
     "electron": "45.8.2",
-    "electron-builder": "27.0.0-alpha.17",
+    "electron-builder": "27.0.0-alpha.18",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-n": "^18.6.0",
@@ -211,9 +211,6 @@
   "overrides": {
     "@electron/rebuild@4.2.1": {
       "node-gyp": "13.2.0"
-    },
-    "app-builder-lib@27.0.0-alpha.17": {
-      "semver@~7.7.3": "$semver"
     }
   },
   "allowScripts": {
