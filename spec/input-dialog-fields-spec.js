@@ -30,6 +30,73 @@ describe("InputDialog named fields", () => {
     );
   }
 
+  it("tracks choices, tab order and read-only state across a mixed form", async () => {
+    const changed = jasmine.createSpy("changed");
+    const submitted = jasmine.createSpy("submitted");
+    await form({
+      fields: [
+        {
+          id: "scope",
+          type: "select",
+          items: ["local", { value: "all", label: "All repositories" }],
+        },
+        fields[0],
+      ],
+    }).show();
+    model.onDidChangeValues(changed);
+    model.onDidConfirm(submitted);
+    const select = model.getFieldElement("scope");
+    expect(document.activeElement).toBe(select);
+    expect(model.getValues().scope).toBe("local");
+    select.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(changed.calls.mostRecent().args[0].id).toBe("scope");
+    expect(model.getValues().scope).toBe("all");
+    press("Tab");
+    expect(model.getFieldElement("name").hasFocus()).toBeTrue();
+    press("Tab", true);
+    expect(document.activeElement).toBe(select);
+    model.setReadOnly(true);
+    expect(select.disabled).toBeTrue();
+    expect(model.getFieldEditor("name").isReadOnly()).toBeTrue();
+    expect(model.canConfirm()).toBeFalse();
+    model.confirm();
+    expect(submitted).not.toHaveBeenCalled();
+    model.setReadOnly(false);
+    expect(() => model.setValues({ scope: "invalid" })).toThrow();
+    model.confirm();
+    expect(submitted.calls.first().args[0].values.scope).toBe("all");
+    host.hide();
+    await host.show();
+    expect(model.getValues().scope).toBe("local");
+    host.restoreQuery();
+    expect(model.getValues().scope).toBe("all");
+  });
+
+  it("validates all fields before dispatching a primary action", async () => {
+    const save = jasmine.createSpy("save");
+    await form({
+      fields: [
+        { id: "name", validate: (value) => (value ? null : "Required.") },
+        {
+          id: "repeat",
+          validate: (value, { name }) => (value === name && value ? null : "Repeat the name."),
+        },
+      ],
+      commands: { "spec:save": save },
+      actions: [{ command: "spec:save", primary: true, context: "dialog", disposition: "stay" }],
+    }).show();
+    await model.confirm();
+    await model.update();
+    expect(model.getElement().querySelectorAll('[role="alert"]').length).toBe(2);
+    expect(save).not.toHaveBeenCalled();
+    model.getFieldEditor("name").setText("example");
+    await model.confirm();
+    expect(model.getFieldElement("repeat").hasFocus()).toBeTrue();
+    model.getFieldEditor("repeat").setText("example");
+    await model.confirm();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects ambiguous declarations, query options, and updates to unknown fields", () => {
     for (const invalid of [[], [{ id: "" }], [fields[0], fields[0]]]) {
       expect(() => lumine.workspace.buildInputDialog({ fields: invalid })).toThrow();

@@ -355,6 +355,7 @@ module.exports = class Workspace extends Model {
     });
     this.viewRegistry = params.viewRegistry;
     this.modalDialogServices = {
+      menuManager: params.menuManager,
       workspace: this,
       config: params.config,
       commandRegistry: params.commandRegistry,
@@ -3999,7 +4000,10 @@ module.exports = class Workspace extends Model {
    * `getElement()`; it has no panel or modal lifecycle.
    *
    * Declare `fields` for a form. Each field has a unique string `id`, optional
-   * `placeholderText`, `infoMessage` and `maxLength` in UTF-16 units. Tab and
+   * `placeholderText`, `infoMessage` and a synchronous `validate(value, values)`
+   * returning an error message or nothing. Text fields accept `maxLength`
+   * in UTF-16 units. Use `type: "select"` and `items` of strings or
+   * {value, label, disabled} records for a single choice. Tab and
    * Shift+Tab cycle through fields. Confirmation and actions receive a frozen
    * `values` record keyed by id. Query options and sources are exclusive to
    * single prompts. Field definitions are fixed for the lifetime of the model.
@@ -4013,7 +4017,8 @@ module.exports = class Workspace extends Model {
    * SelectList. Confirmation is normally a primary action.
    *
    * @param {Object} [options] - The initial InputDialog options.
-   * @param {Array} [options.fields] - Ordered text field definitions. Omit for a query prompt.
+   * @param {Array} [options.fields] - Ordered text or choice fields. Omit for a query prompt.
+   * @param {Boolean} [options.readOnly=false] - Lock all fields and prevent form submission.
    * @param {Object} [options.values] - Initial detached form values keyed by field id.
    * @returns {InputDialog}
    * @category Dialogs

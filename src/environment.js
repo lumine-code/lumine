@@ -501,6 +501,7 @@ class Environment {
      * @type {Workspace}
      */
     this.workspace = new Workspace({
+      menuManager: this.menu,
       config: this.config,
       project: this.project,
       packageManager: this.packages,

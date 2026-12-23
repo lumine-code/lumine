@@ -176,7 +176,7 @@
     "f11": "select-list:restore-query",
     "shift-f10": "select-list:actions"
   },
-  ".input-dialog .dialog-fields lumine-text-editor[mini]": {
+  ".named-fields .dialog-fields lumine-text-editor[mini], .named-fields button:not(.item-actions-indicator)": {
     "tab": "core:focus-next",
     "shift-tab": "core:focus-previous"
   },

@@ -8,7 +8,7 @@ Create the prompt with `lumine.workspace.addInputDialog()`. Supply `headerElemen
 
 Plain InputDialog models carry `dialog-form`, and their modal hosts carry `dialog-panel`. Forms and select lists inherit the same modal width from the active theme. Forms use the full `--ui-panel-padding` around their fields, rather than the denser padding used by pickers. Do not introduce separate sizes for individual forms.
 
-## Named text fields
+## Named fields
 
 Declare a nonempty `fields` array with unique string IDs. Each mini editor appears above its description. A field's `placeholderText` supplies its accessible name, falling back to the ID. The default `maxLength` is 65,536 UTF-16 units per field. Oversized text remains editable and suspends confirmation, actions and value events until it fits again.
 
@@ -36,7 +36,13 @@ Tab and Shift+Tab cycle in declaration order. Enter confirms all fields from any
 
 Read all fields with `getValues()` or observe `onDidChangeValues(({ values }) => …)`. Both expose immutable snapshots. A declared primary action receives `detail.values` instead of the confirmation event. Use `setValues(values)` to replace the whole draft in one change, clearing omitted fields. To change one field, use `getFieldEditor(id).setText(text)`. A new session starts on the first field. Returning from a child modal preserves the draft and focused field. Destroy the host when its owner retires.
 
+Use `type: "select"` and `items` for one choice. Items are strings or objects with a unique string `value`, a `label` and an optional `disabled` flag. The first enabled item is selected when a value is omitted. `getFieldElement(id)` returns a select button or a mini editor element. `getFieldEditor(id)` applies to text fields.
+
+A synchronous `validate(value, values)` on a field returns an error string or nothing. Confirmation runs all validators and focuses the first invalid field. Call `validateFields()` to run the same checks explicitly. Use `setReadOnly(true)` to lock the fields and confirmation while an operation runs. The owner still controls dismissal and any additional buttons.
+
 Field definitions are fixed at creation. Use a single query prompt or SelectList when you need query parsing or a query-driven source.
+
+Buttons in a form's `contentElement` follow its fields in the focus order. Disabled and hidden buttons are skipped. The form keeps Enter activation on a focused button.
 
 ## Mixed controls
 

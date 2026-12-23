@@ -261,7 +261,7 @@ class InputDialogHost {
    */
   focus() {
     this.assertAlive();
-    this.model.inputs.active.editor.getElement().focus();
+    this.model.inputs.element().focus();
   }
 
   /**
@@ -273,10 +273,15 @@ class InputDialogHost {
    */
   restoreQuery() {
     this.assertAlive();
-    if (!this.lastDraft || !Object.values(this.lastDraft).some((text) => text.length)) return false;
+    if (
+      this.model.inputs.readOnly ||
+      !this.lastDraft ||
+      !Object.values(this.lastDraft).some((text) => text.length)
+    )
+      return false;
     if (this.model.inputs.named) {
       this.model.setValues(this.lastDraft);
-      this.model.inputs.active.editor.selectAll();
+      this.model.inputs.active.editor?.selectAll();
     } else this.model.setQuery(this.lastDraft.query, { select: true });
     return true;
   }
@@ -553,7 +558,7 @@ class InputDialogHost {
       if (!this.isCurrentPanelLifecycle(generation, true)) return;
       this.model.refreshItemActionsIndicator();
       if (this.selectOnOpen && (!resuming || !this.model.inputs.named))
-        this.model.inputs.first.editor.selectAll();
+        this.model.inputs.first.editor?.selectAll();
       this.activateFocusTrap();
       this.focus();
       if (!this.isCurrentPanelLifecycle(generation, true)) return;
@@ -613,7 +618,7 @@ class InputDialogHost {
   installFocusPolicy() {
     this.focusPolicy = new ModalPanelFocusPolicy({
       panel: this.panel,
-      initialFocus: () => this.model.inputs.active.editor.getElement(),
+      initialFocus: () => this.model.inputs.element(),
       handlesTab: (target) => this.model.inputs.named && this.model.inputs.forTarget(target),
       focusQuery: () => this.focus(),
       isPending: () => this.model.isActionPending(),

@@ -160,7 +160,7 @@ module.exports = class DialogActionCommands {
         const { actions, readCommand } = this.#presentations;
         const presentation = readCommand(action.command, {
           target,
-          bindingTarget: this.#dialog.inputs.active.editor.getElement(),
+          bindingTarget: this.#dialog.inputs.element(),
           detail: context,
         });
         actions.set(action.command, presentation);
@@ -174,7 +174,7 @@ module.exports = class DialogActionCommands {
 
   #describeAction(action, context, { actions, readCommand }) {
     const target = this.#commandTarget(action, context);
-    const bindingTarget = this.#dialog.inputs.active.editor.getElement();
+    const bindingTarget = this.#dialog.inputs.element();
     const descriptor = actions.has(action.command)
       ? actions.get(action.command)
       : readCommand(action.command, {

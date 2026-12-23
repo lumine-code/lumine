@@ -23,7 +23,7 @@ const SEVERITY_CLASSES = {
  * @public
  * @status experimental
  *
- * Detached text prompt or form with ordered, named mini editors.
+ * Detached text prompt or form with ordered, named text and choice fields.
  *
  * A prompt has one query. A form declares `fields` at construction and exposes
  * named values to observers, confirmation and actions. Its field order is its
@@ -95,8 +95,8 @@ class InputDialog {
     });
     this.disposables = new CompositeDisposable();
     this.materializedDisposables = null;
-    this.inputs = new DialogInputs(this.props, services, () => {
-      if (this.inputs.named) this.didChangeValues();
+    this.inputs = new DialogInputs(this.props, services, (id) => {
+      if (this.inputs.named) this.didChangeValues(id);
       else this.didChangeQuery();
     });
     this.queryBudgetUnavailable = !this.isInputAvailable();
@@ -154,7 +154,7 @@ class InputDialog {
         this.services.tooltipManager.add(this.component.refs.itemActionsIndicator, {
           title: "Actions",
           keyBindingCommand: "select-list:actions",
-          keyBindingTarget: this.inputs.first.editor.getElement(),
+          keyBindingTarget: this.inputs.element(this.inputs.first),
         }),
       );
     }
@@ -178,7 +178,9 @@ class InputDialog {
    * @returns {string[]} Class names for the root element
    */
   rootClasses() {
-    return ["input-dialog", "dialog-form"];
+    return this.inputs.named
+      ? ["input-dialog", "dialog-form", "named-fields"]
+      : ["input-dialog", "dialog-form"];
   }
 
   /** @category DOM Access */
@@ -738,6 +740,12 @@ class InputDialog {
    * @returns {Promise<Object>} An action completion record with command, action, context, signal and status; optional reason/value/error describe the outcome. Unknown commands throw synchronously; action failures reject.
    */
   runAction(command, { source = "api", context = null } = {}) {
+    if (
+      this.inputs.named &&
+      this.dialogActions.actionsByCommand.get(command)?.action.primary &&
+      !this.validateFields()
+    )
+      return Promise.resolve({ command, status: "disabled", reason: "Form unavailable." });
     if (!this.isInputAvailable())
       return Promise.resolve({ command, status: "disabled", reason: this.queryBudgetMessage() });
     const actionContext = context ?? this.getActionContext(source);
@@ -871,8 +879,10 @@ class InputDialog {
       },
     };
     if (this.inputs.named) {
-      defaults["core:focus-next"] = (event) => this.inputs.move(event, 1);
-      defaults["core:focus-previous"] = (event) => this.inputs.move(event, -1);
+      defaults["core:focus-next"] = (event) =>
+        this.inputs.move(event, 1, this.props.contentElement);
+      defaults["core:focus-previous"] = (event) =>
+        this.inputs.move(event, -1, this.props.contentElement);
     }
     return Object.fromEntries(
       Object.entries(defaults).map(([command, didDispatch]) => [
@@ -889,6 +899,7 @@ class InputDialog {
 
   /** @private Confirm follows the declared primary action when one applies. */
   canConfirm() {
+    if (this.inputs.readOnly) return false;
     if (!this.isInputAvailable()) return false;
     if (this.isFiltering()) return false;
     const context = this.currentActionContext(this.getActionContext("primary"));
@@ -911,10 +922,12 @@ class InputDialog {
    * @returns {Promise<Object>|undefined} The primary action completion promise, or undefined after emitting onDidConfirm.
    */
   confirm() {
+    if (this.inputs.readOnly) return;
     if (!this.isInputAvailable()) return;
     if (this.isFiltering()) return;
     const primary = this.dialogActions.getPrimary(this.getActionContext("primary"));
     if (primary) return this.runAction(primary.command, { source: "primary" });
+    if (this.inputs.named && !this.validateFields()) return;
     const input = this.inputs.named ? { values: this.getValues() } : { query: this.getQuery() };
     this.emitter.emit("did-confirm", { dialog: this, ...input });
   }
@@ -926,7 +939,8 @@ class InputDialog {
    * Update one or more documented dialog options.
    * @param {Object} [props] - Partial dialog options. SelectList also accepts the list options described by {@link Workspace#addSelectList}.
    * @param {*} [props.query] - Replace the query text or immutable snapshot.
-   * @param {Object} [props.values] - Replace all named field values. Omitted fields are cleared.
+   * @param {Object} [props.values] - Replace all named field values. Omitted text clears and choices reset to the first enabled item.
+   * @param {Boolean} [props.readOnly] - Lock or unlock named fields and form submission.
    * @param {Number} [props.maxQueryLength=65536] - Query protocol limit in UTF-16 units, from 1 to 1048576. Oversized drafts remain in the editor while processing and actions are unavailable.
    * @param {Boolean} [props.selectQuery] - Select or clear the query selection.
    * @param {Object|null} [props.status] - Status as accepted by setStatus.
@@ -1149,6 +1163,7 @@ class InputDialog {
    * @private
    */
   updateProps(props) {
+    if ("readOnly" in props) this.setReadOnly(props.readOnly);
     if ("values" in props) this.inputs.replace(props.values);
     const limitChanged =
       "maxQueryLength" in props && props.maxQueryLength !== this.props.maxQueryLength;
@@ -1294,17 +1309,18 @@ class InputDialog {
       ...Array.from(this.inputs.fields.values(), (field) => {
         const { editor, messageId, id, maxLength, placeholderText, infoMessage } = field;
         const status =
-          editor.getBuffer().getLength() > maxLength
+          editor && editor.getBuffer().getLength() > maxLength
             ? { type: "error", message: this.queryBudgetMessage(field) }
             : field.status;
-        const element = editor.getElement();
-        const input = element.getInputElement();
+        const element = this.inputs.element(field);
+        const input = editor ? element.getInputElement() : element;
+        if (editor) element.setAttribute("aria-label", placeholderText || id);
         input.setAttribute("aria-label", placeholderText || id);
         input.setAttribute("aria-describedby", messageId);
         input.setAttribute("aria-invalid", String(status?.type === "error"));
         return $.div(
           { className: "dialog-field", attributes: { "data-field": id } },
-          field === this.inputs.first ? this.renderQueryRow(editor) : $(ContentView, { element }),
+          field === this.inputs.first ? this.renderQueryRow(element) : $(ContentView, { element }),
           $.div(
             {
               id: messageId,
@@ -1320,7 +1336,7 @@ class InputDialog {
     );
   }
 
-  renderQueryRow(editor = this.queryEditor) {
+  renderQueryRow(element = this.queryEditor.getElement()) {
     const actionPending = this.pendingActionCommands.size > 0;
     const filtering = this.isFiltering();
     const pending = actionPending || this.shouldShowFilteringProgress();
@@ -1329,7 +1345,7 @@ class InputDialog {
         ref: "queryRow",
         className: `query-row${this.itemActionsAvailable || filtering ? " has-item-actions" : ""}`,
       },
-      $(ContentView, { element: editor.getElement() }),
+      $(ContentView, { element }),
       this.props.internalActionPalette
         ? ""
         : $.button(
@@ -1463,7 +1479,7 @@ class InputDialog {
    * @public
    * @status experimental
    *
-   * Return a frozen record of the current text in all named fields.
+   * Return a frozen record of text and selected values in all named fields.
    * Throws ERR_DIALOG_QUERY_TOO_LARGE before reading text if any field exceeds its limit.
    * @returns {Object}
    */
@@ -1480,7 +1496,7 @@ class InputDialog {
    * @public
    * @status experimental
    *
-   * Replace all field values together, clearing omitted fields.
+   * Replace all field values together. Omitted text clears and choices reset to the first enabled item.
    * @param {Object} values - Text or immutable text snapshots keyed by field id.
    * @returns {Promise<void>} Resolves after rendering.
    */
@@ -1498,7 +1514,61 @@ class InputDialog {
    */
   getFieldEditor(id) {
     this.inputs.requireNamed();
-    return this.inputs.field(id).editor;
+    const field = this.inputs.field(id);
+    if (!field.editor) throw new TypeError("A select field has no text editor.");
+    return field.editor;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Return a named field's mini editor element or select box button.
+   * @param {String} id - Declared field id.
+   * @returns {HTMLElement}
+   */
+  getFieldElement(id) {
+    this.inputs.requireNamed();
+    return this.inputs.element(this.inputs.field(id));
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Lock or unlock the named fields and form submission. The owner controls cancellation.
+   * @param {Boolean} readOnly - Whether to prevent user edits.
+   * @returns {void}
+   */
+  setReadOnly(readOnly) {
+    this.inputs.setReadOnly(readOnly);
+    this.refreshItemActionsIndicator();
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Run synchronous field validators against one snapshot and focus the first error.
+   * Confirmation performs this check automatically.
+   * @returns {Boolean} Whether the form can be submitted.
+   */
+  validateFields() {
+    this.inputs.requireNamed();
+    if (this.inputs.readOnly || !this.isInputAvailable()) return false;
+    const values = this.getValues();
+    let firstError;
+    for (const field of this.inputs.fields.values()) {
+      if (!field.validate) continue;
+      const message = field.validate(values[field.id], values);
+      if (message != null && typeof message !== "string")
+        throw new TypeError("A field validator must return an error string or nothing.");
+      field.status = message ? { type: "error", message } : null;
+      if (message) firstError ??= field.id;
+    }
+    void this.updateComponent();
+    if (firstError) this.focusField(firstError);
+    return !firstError;
   }
 
   /**
@@ -1510,7 +1580,7 @@ class InputDialog {
    * @returns {void}
    */
   focusField(id) {
-    this.getFieldEditor(id).getElement().focus();
+    this.getFieldElement(id).focus();
   }
 
   /**
@@ -1533,7 +1603,7 @@ class InputDialog {
    * @status experimental
    *
    * Observe edits and whole-form replacements while all fields fit their limits.
-   * @param {Function} callback - Receives {dialog, values} once per change.
+   * @param {Function} callback - Receives {dialog, values, id} once per change. The id is null for a whole-form replacement.
    * @returns {Disposable}
    */
   onDidChangeValues(callback) {
@@ -1541,12 +1611,12 @@ class InputDialog {
     return this.emitter.on("did-change-values", callback);
   }
 
-  didChangeValues() {
+  didChangeValues(id = null) {
     this.clearTransientStatus();
     this.refreshItemActionsIndicator();
     void this.updateComponent();
     if (this.isInputAvailable() && this.emitter.listenerCountForEventName("did-change-values"))
-      this.emitter.emit("did-change-values", { dialog: this, values: this.getValues() });
+      this.emitter.emit("did-change-values", { dialog: this, values: this.getValues(), id });
   }
 
   isInputAvailable() {
