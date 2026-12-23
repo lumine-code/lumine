@@ -72,6 +72,21 @@ describe("InputDialog named fields", () => {
     expect(model.getValues().scope).toBe("all");
   });
 
+  it("keeps a locked form open when the focused select becomes disabled", async () => {
+    spyOn(document, "hasFocus").and.returnValue(true);
+    await form({
+      fields: [{ id: "mode", type: "select", items: ["one", "two"] }, fields[0]],
+    }).show();
+    expect(document.activeElement).toBe(model.getFieldElement("mode"));
+    model.setReadOnly(true);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(host.isVisible()).toBeTrue();
+    expect(model.getElement().contains(document.activeElement)).toBeTrue();
+    model.setReadOnly(false);
+    await model.setStatus({ type: "error", message: "Save failed" });
+    expect(host.isVisible()).toBeTrue();
+  });
+
   it("validates all fields before dispatching a primary action", async () => {
     const save = jasmine.createSpy("save");
     await form({

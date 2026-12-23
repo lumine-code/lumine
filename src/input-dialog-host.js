@@ -261,7 +261,7 @@ class InputDialogHost {
    */
   focus() {
     this.assertAlive();
-    this.model.inputs.element().focus();
+    this.model.focusTarget().focus();
   }
 
   /**
@@ -618,7 +618,7 @@ class InputDialogHost {
   installFocusPolicy() {
     this.focusPolicy = new ModalPanelFocusPolicy({
       panel: this.panel,
-      initialFocus: () => this.model.inputs.element(),
+      initialFocus: () => this.model.focusTarget(),
       handlesTab: (target) => this.model.inputs.named && this.model.inputs.forTarget(target),
       focusQuery: () => this.focus(),
       isPending: () => this.model.isActionPending(),

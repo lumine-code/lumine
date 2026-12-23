@@ -1532,6 +1532,20 @@ class InputDialog {
     return this.inputs.element(this.inputs.field(id));
   }
 
+  lockedFocusTarget() {
+    for (const field of this.inputs.fields.values()) {
+      if (field.editor) return field.editor.getElement();
+    }
+    const root = this.getElement();
+    root.tabIndex = -1;
+    return root;
+  }
+
+  focusTarget() {
+    const target = this.inputs.element();
+    return target.disabled ? this.lockedFocusTarget() : target;
+  }
+
   /**
    * @public
    * @status experimental
@@ -1541,6 +1555,16 @@ class InputDialog {
    * @returns {void}
    */
   setReadOnly(readOnly) {
+    // Disabling a focused button drops focus onto the document body. The
+    // modal would interpret that as a dismissal during an asynchronous save.
+    const element = this.component?.element;
+    if (
+      readOnly === true &&
+      element &&
+      this.inputs.active.select?.element === element.ownerDocument.activeElement
+    ) {
+      this.lockedFocusTarget().focus();
+    }
     this.inputs.setReadOnly(readOnly);
     this.refreshItemActionsIndicator();
   }
