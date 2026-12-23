@@ -3990,7 +3990,7 @@ module.exports = class Workspace extends Model {
    * @public
    * @status essential
    *
-   * Create a detached {@link InputDialog} model whose query editor is the value.
+   * Create a detached {@link InputDialog} for one query or an ordered form.
    *
    * This is the base of {@link #buildSelectList} without list semantics, for
    * prompts and save dialogs where the typed text is the answer. Extra DOM goes
@@ -3998,7 +3998,13 @@ module.exports = class Workspace extends Model {
    * `contentElement`. Its renderer and detached element are created lazily by
    * `getElement()`; it has no panel or modal lifecycle.
    *
-   * The message line works exactly as in {@link #buildSelectList}, minus
+   * Declare `fields` for a form. Each field has a unique string `id`, optional
+   * `placeholderText`, `infoMessage` and `maxLength` in UTF-16 units. Tab and
+   * Shift+Tab cycle through fields. Confirmation and actions receive a frozen
+   * `values` record keyed by id. Query options and sources are exclusive to
+   * single prompts. Field definitions are fixed for the lifetime of the model.
+   *
+   * The global message line works as in {@link #buildSelectList}, minus
    * `emptyMessage`: a validation failure is `status: {type: 'error', message}`,
    * and the dialog clears it on the next keystroke by itself.
    *
@@ -4007,6 +4013,8 @@ module.exports = class Workspace extends Model {
    * SelectList. Confirmation is normally a primary action.
    *
    * @param {Object} [options] - The initial InputDialog options.
+   * @param {Array} [options.fields] - Ordered text field definitions. Omit for a query prompt.
+   * @param {Object} [options.values] - Initial detached form values keyed by field id.
    * @returns {InputDialog}
    * @category Dialogs
    */
@@ -4023,8 +4031,13 @@ module.exports = class Workspace extends Model {
    * one-host enforcement and lazy Panel/DOM materialization match
    * {@link #addSelectList}.
    *
+   * Pass `fields` as described by {@link #buildInputDialog} for a form.
+   * Open with `host.show({ values })` to prefill the fields. A fresh opening
+   * clears omitted values. Returning from a child step resumes the draft.
+   *
    * @param {InputDialog|Object} [modelOrOptions] - A detached model or its construction options.
    * @param {Object} [hostOptions] - Options belonging to the modal host only.
+   * @param {EditorWindow} [hostOptions.window] - Window that owns the modal.
    * @param {*} [hostOptions.item] - Panel item; defaults to the model.
    * @param {String} [hostOptions.crumb] - Declared modal-flow label.
    * @param {Boolean} [hostOptions.visible=false] - Show when the host is first materialized.

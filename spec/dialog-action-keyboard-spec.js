@@ -62,4 +62,32 @@ describe("dialog action keyboard activation", () => {
     expect(cancelled).toHaveBeenCalledTimes(1);
     expect(confirmed).not.toHaveBeenCalled();
   });
+
+  jasmine.itWithDocumentFocus(
+    "moves one field per physical Tab inside the modal focus trap",
+    async () => {
+      host = lumine.workspace.addInputDialog({
+        fields: [{ id: "one" }, { id: "two" }, { id: "three" }],
+      });
+      await host.show();
+      const dialog = host.getModel();
+      for (const [id, modifiers] of [
+        ["two", []],
+        ["one", ["shift"]],
+        ["three", ["shift"]],
+        ["one", []],
+      ]) {
+        for (const type of ["keyDown", "keyUp"]) {
+          await ipcRenderer.invoke("lumine:window", "sendInputEvent", {
+            type,
+            keyCode: "Tab",
+            modifiers,
+          });
+        }
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        expect(dialog.getFieldEditor(id).getElement().hasFocus()).withContext(id).toBeTrue();
+      }
+      expect(dialog.getValues()).toEqual({ one: "", two: "", three: "" });
+    },
+  );
 });

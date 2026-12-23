@@ -44,6 +44,7 @@ module.exports = class ModalDialogFactory {
   buildSelectList(options = {}) {
     this.assertAlive();
     validateModelOptions(options);
+    if ("fields" in options) throw new TypeError("SelectList accepts a single query, not fields.");
     const model = new SelectList(options, this.services);
     this.models.add(model);
     return model;

@@ -176,6 +176,10 @@
     "f11": "select-list:restore-query",
     "shift-f10": "select-list:actions"
   },
+  ".input-dialog .dialog-fields lumine-text-editor[mini]": {
+    "tab": "core:focus-next",
+    "shift-tab": "core:focus-previous"
+  },
   ".tool-panel.panel-left, .tool-panel.panel-right": {
     "escape": "tool-panel:unfocus"
   },

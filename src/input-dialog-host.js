@@ -53,9 +53,9 @@ class InputDialogHost {
     this.suspendedByFlow = false;
     this.panelLifecycleGeneration = 0;
     this.openerElement = null;
-    this.lastQuery = "";
-    this.openingQueryProvided = false;
-    this.selectOpeningQuery = true;
+    this.lastDraft = null;
+    this.openingInputProvided = false;
+    this.selectOnOpen = true;
     this.sourcePromise = null;
     this.pendingOpenerElement = null;
 
@@ -69,7 +69,7 @@ class InputDialogHost {
         else this.cancel(reason);
       }),
       model.onDidRequestActions(() => this.consumeUiAction(this.showActions())),
-      model.onDidRequestRestoreQuery(() => this.restoreQuery()),
+      model.onDidRequestRestoreDraft(() => this.restoreQuery()),
       model.onDidRequestDisposition(({ disposition }) => {
         if (disposition === "close" || disposition === "complete") this.hide();
       }),
@@ -150,6 +150,7 @@ class InputDialogHost {
    * Show the modal host and begin a model session.
    * @param {Object} [options]
    * @param {String} [options.query] - Opening query; omitted to reset it.
+   * @param {Object} [options.values] - Opening values keyed by field id. Omitted fields start empty.
    * @param {Boolean} [options.selectQuery=true] - Whether to select the opening query.
    * @param {String|Boolean} [options.crumb] - Modal-flow breadcrumb for this opening.
    * @returns {Promise<void>}
@@ -157,15 +158,15 @@ class InputDialogHost {
   show(options = {}) {
     this.assertAlive();
     validateShowOptions(options);
+    this.model.inputs.validateOptions(options);
     this.options.visible = false;
     this.suspendedByFlow = false;
     if (!this.isVisible()) this.pendingOpenerElement = this.document.activeElement;
     const panelOptions = {};
-    this.openingQueryProvided = Object.prototype.hasOwnProperty.call(options, "query");
-    this.selectOpeningQuery = options.selectQuery !== false;
-    if (this.openingQueryProvided) {
-      this.model.setQuery(options.query == null ? "" : String(options.query));
-    }
+    this.openingInputProvided = "query" in options || "values" in options;
+    this.selectOnOpen = options.selectQuery !== false;
+    if ("values" in options) this.model.setValues(options.values);
+    if ("query" in options) this.model.setQuery(options.query);
     if (Object.prototype.hasOwnProperty.call(options, "crumb")) {
       panelOptions.crumb = options.crumb;
     }
@@ -255,25 +256,28 @@ class InputDialogHost {
    * @public
    * @status experimental
    *
-   * Focus the model's query editor.
+   * Focus the current field or the query editor.
    * @returns {void}
    */
   focus() {
     this.assertAlive();
-    this.model.getQueryEditor().getElement().focus();
+    this.model.inputs.active.editor.getElement().focus();
   }
 
   /**
    * @public
    * @status experimental
    *
-   * Restore and select the query remembered from the previous session.
+   * Restore the previous query or complete form draft and select the active input.
    * @returns {Boolean}
    */
   restoreQuery() {
     this.assertAlive();
-    if (!this.lastQuery?.length) return false;
-    this.model.setQuery(this.lastQuery, { select: true });
+    if (!this.lastDraft || !Object.values(this.lastDraft).some((text) => text.length)) return false;
+    if (this.model.inputs.named) {
+      this.model.setValues(this.lastDraft);
+      this.model.inputs.active.editor.selectAll();
+    } else this.model.setQuery(this.lastDraft.query, { select: true });
     return true;
   }
 
@@ -544,11 +548,12 @@ class InputDialogHost {
       this.emitter.emit("did-change-visible", { host: this, model: this.model, visible: true });
       if (!this.isCurrentPanelLifecycle(generation, true)) return;
       if (!resuming) {
-        this.model.resetForNewSession({ resetQuery: !this.openingQueryProvided });
+        this.model.resetForNewSession({ resetInput: !this.openingInputProvided });
       }
       if (!this.isCurrentPanelLifecycle(generation, true)) return;
       this.model.refreshItemActionsIndicator();
-      if (this.selectOpeningQuery !== false) this.model.selectQuery();
+      if (this.selectOnOpen && (!resuming || !this.model.inputs.named))
+        this.model.inputs.first.editor.selectAll();
       this.activateFocusTrap();
       this.focus();
       if (!this.isCurrentPanelLifecycle(generation, true)) return;
@@ -559,14 +564,14 @@ class InputDialogHost {
         model: this.model,
       });
     } finally {
-      this.openingQueryProvided = false;
-      this.selectOpeningQuery = true;
+      this.openingInputProvided = false;
+      this.selectOnOpen = true;
     }
   }
 
   didHidePanel({ visibilityChanged = true, generation = this.panelLifecycleGeneration } = {}) {
     this.model.endSession();
-    this.lastQuery = this.model.getQueryEditor().getBuffer().getTextSnapshot();
+    this.lastDraft = this.model.inputs.snapshot();
     this.model.cancelSource("dialog-hidden");
     this.model.didChangeHostVisible(false);
     if (visibilityChanged) {
@@ -579,7 +584,7 @@ class InputDialogHost {
   finalizeSession(reason) {
     if (!this.model) return;
     this.model.endSession();
-    this.lastQuery = this.model.getQueryEditor().getBuffer().getTextSnapshot();
+    this.lastDraft = this.model.inputs.snapshot();
     this.model.cancelSource(reason);
     this.model.didChangeHostVisible(false);
   }
@@ -608,7 +613,8 @@ class InputDialogHost {
   installFocusPolicy() {
     this.focusPolicy = new ModalPanelFocusPolicy({
       panel: this.panel,
-      initialFocus: this.model.getQueryEditor().getElement(),
+      initialFocus: () => this.model.inputs.active.editor.getElement(),
+      handlesTab: (target) => this.model.inputs.named && this.model.inputs.forTarget(target),
       focusQuery: () => this.focus(),
       isPending: () => this.model.isActionPending(),
       canDismiss: () => true,
@@ -680,7 +686,7 @@ function validateShowOptions(options) {
     throw new TypeError("Modal host show options must be an object.");
   }
   for (const key of Object.keys(options)) {
-    if (!["query", "selectQuery", "crumb"].includes(key)) {
+    if (!["query", "values", "selectQuery", "crumb"].includes(key)) {
       throw new TypeError(`Unknown modal host show option '${key}'.`);
     }
   }

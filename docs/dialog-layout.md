@@ -1,6 +1,6 @@
 # Dialog layout
 
-Use InputDialog for a single text value and the shared dialog form classes for forms with several fields. Both use mini editors and the active theme's controls, colors and spacing. SelectList retains its own list geometry.
+Use InputDialog for text prompts and forms with several text fields. Use the shared dialog form classes for mixed controls and specialized layouts. Both use mini editors and the active theme's controls, colors and spacing. SelectList retains its own list geometry.
 
 ## Single value
 
@@ -8,7 +8,37 @@ Create the prompt with `lumine.workspace.addInputDialog()`. Supply `headerElemen
 
 Plain InputDialog models carry `dialog-form`, and their modal hosts carry `dialog-panel`. Forms and select lists inherit the same modal width from the active theme. Forms use the full `--ui-panel-padding` around their fields, rather than the denser padding used by pickers. Do not introduce separate sizes for individual forms.
 
-## Several fields
+## Named text fields
+
+Declare a nonempty `fields` array with unique string IDs. Each mini editor appears above its description. A field's `placeholderText` supplies its accessible name, falling back to the ID. The default `maxLength` is 65,536 UTF-16 units per field. Oversized text remains editable and suspends confirmation, actions and value events until it fits again.
+
+```js
+const host = lumine.workspace.addInputDialog({
+  fields: [
+    { id: "name", placeholderText: "Name", infoMessage: "Choose a unique name." },
+    { id: "url", placeholderText: "URL", infoMessage: "Enter an HTTPS address." },
+  ],
+});
+const dialog = host.getModel();
+dialog.onDidConfirm(({ values }) => {
+  if (!values.name.trim()) {
+    dialog.setFieldStatus("name", { type: "error", message: "Enter a name." });
+    dialog.focusField("name");
+    return;
+  }
+  save(values);
+  host.hide();
+});
+host.show({ values: { name: "Documentation" } });
+```
+
+Tab and Shift+Tab cycle in declaration order. Enter confirms all fields from any field. A field status replaces its description until the user edits that field or the owner calls `setFieldStatus(id, null)`. Use `setStatus()` for a message that concerns the entire form.
+
+Read all fields with `getValues()` or observe `onDidChangeValues(({ values }) => …)`. Both expose immutable snapshots. A declared primary action receives `detail.values` instead of the confirmation event. Use `setValues(values)` to replace the whole draft in one change, clearing omitted fields. To change one field, use `getFieldEditor(id).setText(text)`. A new session starts on the first field. Returning from a child modal preserves the draft and focused field. Destroy the host when its owner retires.
+
+Field definitions are fixed at creation. Use a single query prompt or SelectList when you need query parsing or a query-driven source.
+
+## Mixed controls
 
 Place a `dialog-form` inside a modal created with `className: "dialog-panel"`. The same form classes also work inside a pane-local overlay or a modeless floating dialog; those hosts retain their own positioning and dismissal rules.
 

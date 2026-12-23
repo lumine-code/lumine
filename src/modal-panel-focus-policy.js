@@ -14,6 +14,7 @@ module.exports = class ModalPanelFocusPolicy {
     panel,
     initialFocus,
     focusQuery,
+    handlesTab = () => false,
     canDismiss = () => false,
     isPending = () => false,
     dismiss,
@@ -45,10 +46,12 @@ module.exports = class ModalPanelFocusPolicy {
           isKeyForward: (event) =>
             event.key === "Tab" &&
             !event.shiftKey &&
+            !handlesTab(event.target) &&
             !this.contextViews?.containsOwnedElement(this.element, event.target),
           isKeyBackward: (event) =>
             event.key === "Tab" &&
             event.shiftKey &&
+            !handlesTab(event.target) &&
             !this.contextViews?.containsOwnedElement(this.element, event.target),
           clickOutsideDeactivates: (event) =>
             this.canDismiss() && this.isPointerOutsidePanelSurface(event),

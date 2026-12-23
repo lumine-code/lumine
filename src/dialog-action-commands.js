@@ -151,7 +151,7 @@ module.exports = class DialogActionCommands {
   }
 
   isAvailable(action, context) {
-    if (!this.#dialog.getQueryStatus().available) return false;
+    if (!this.#dialog.isInputAvailable()) return false;
     const target = this.#commandTarget(action, context);
     const previous = this.#evaluating;
     this.#evaluating = action.command;
@@ -160,7 +160,7 @@ module.exports = class DialogActionCommands {
         const { actions, readCommand } = this.#presentations;
         const presentation = readCommand(action.command, {
           target,
-          bindingTarget: this.#dialog.queryEditor.getElement(),
+          bindingTarget: this.#dialog.inputs.active.editor.getElement(),
           detail: context,
         });
         actions.set(action.command, presentation);
@@ -174,7 +174,7 @@ module.exports = class DialogActionCommands {
 
   #describeAction(action, context, { actions, readCommand }) {
     const target = this.#commandTarget(action, context);
-    const bindingTarget = this.#dialog.queryEditor.getElement();
+    const bindingTarget = this.#dialog.inputs.active.editor.getElement();
     const descriptor = actions.has(action.command)
       ? actions.get(action.command)
       : readCommand(action.command, {

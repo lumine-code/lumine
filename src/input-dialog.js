@@ -5,21 +5,11 @@ const etch = require("@lumine-code/etch");
 const DialogActions = require("./dialog-actions");
 const DialogActionCommands = require("./dialog-action-commands");
 const DialogSource = require("./dialog-source");
-const { PieceTree } = require("./text-model");
-const normalizeQuery = (value) =>
-  value instanceof PieceTree ? value : value == null ? "" : String(value);
+const DialogInputs = require("./dialog-inputs");
 const InputDialogComponent = require("./input-dialog-component");
 require("./input-dialog-element");
 const $ = etch.dom;
 const MAX_SELECTION_QUERY_LENGTH = 4096;
-const DEFAULT_QUERY_LIMIT = 65536;
-const MAX_QUERY_LIMIT = 1024 * 1024;
-function queryLimit(props) {
-  const value = props.maxQueryLength ?? DEFAULT_QUERY_LIMIT;
-  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_QUERY_LIMIT)
-    throw new RangeError("maxQueryLength must be an integer from 1 to 1048576 UTF-16 units.");
-  return value;
-}
 
 // A status is coloured with the theme's existing text utilities rather than
 // with colours of its own, so it matches every other severity in the editor.
@@ -33,7 +23,12 @@ const SEVERITY_CLASSES = {
  * @public
  * @status experimental
  *
- * Detached query-dialog model with a mini editor and optional custom DOM content.
+ * Detached text prompt or form with ordered, named mini editors.
+ *
+ * A prompt has one query. A form declares `fields` at construction and exposes
+ * named values to observers, confirmation and actions. Its field order is its
+ * focus order. Each field owns an independent description, status and length
+ * limit. Query options and asynchronous query sources belong to prompts only.
  *
  * InputDialog owns query state, messages, sources, commands and actions without
  * any list semantics. SelectList extends it with items, filtering, and
@@ -41,7 +36,7 @@ const SEVERITY_CLASSES = {
  * first called and never inserts that element into the DOM. Use
  * {@link Workspace#addInputDialog} when the dialog needs a modal host.
  *
- * The dialog shows **one** message at a time, from three sources in
+ * The dialog shows one global message at a time, from three sources in
  * precedence order: `loadingMessage` (work in flight), then `status` (an
  * episodic overlay — a validation failure, a warning, a confirmation), then
  * `infoMessage` (the resting line: a prompt, a help text, a stat line). The
@@ -64,7 +59,6 @@ class InputDialog {
 
   constructor(props, services) {
     this.props = { ...(props ?? {}) };
-    queryLimit(this.props);
     this.services = services;
     this.emitter = new Emitter();
     this.statusTimer = null;
@@ -101,20 +95,11 @@ class InputDialog {
     });
     this.disposables = new CompositeDisposable();
     this.materializedDisposables = null;
-    this.queryEditorRegistration = null;
-    this.queryEditor = this.services.textEditorFactory.build({ mini: true });
-    this.disposables.add(this.services.textEditorFactory.maintainConfig(this.queryEditor));
-    if (Object.prototype.hasOwnProperty.call(this.props, "query")) {
-      this.queryEditor.setText(normalizeQuery(this.props.query));
-    }
-    if (this.props.placeholderText) {
-      this.queryEditor.setPlaceholderText(this.props.placeholderText);
-    }
-    // TextEditor changes also include display resets, such as font metrics or
-    // tab-width changes. Only edits to the query text invalidate its status,
-    // selection and source, so observe completed buffer transactions directly.
-    this.disposables.add(this.queryEditor.getBuffer().onDidChangeText(() => this.didChangeQuery()));
-    this.queryBudgetUnavailable = !this.getQueryStatus().available;
+    this.inputs = new DialogInputs(this.props, services, () => {
+      if (this.inputs.named) this.didChangeValues();
+      else this.didChangeQuery();
+    });
+    this.queryBudgetUnavailable = !this.isInputAvailable();
     this.dialogSource.setAvailable(!this.queryBudgetUnavailable);
     this.initializeState();
     this.component = null;
@@ -152,13 +137,24 @@ class InputDialog {
     this.component.element.setModel(this);
     this.component.element.classList.add(...this.rootClasses());
     this.materializedDisposables = new CompositeDisposable(this.registerCommands());
+    if (this.inputs.named) {
+      const element = this.component.element;
+      const rememberFocus = ({ target }) => {
+        const field = this.inputs.forTarget(target);
+        if (field) this.inputs.active = field;
+      };
+      element.addEventListener("focusin", rememberFocus);
+      this.materializedDisposables.add(
+        new Disposable(() => element.removeEventListener("focusin", rememberFocus)),
+      );
+    }
     this.#actionCommands.register(this.props.commands);
     if (this.component.refs.itemActionsIndicator) {
       this.materializedDisposables.add(
         this.services.tooltipManager.add(this.component.refs.itemActionsIndicator, {
           title: "Actions",
           keyBindingCommand: "select-list:actions",
-          keyBindingTarget: this.queryEditor.getElement(),
+          keyBindingTarget: this.inputs.first.editor.getElement(),
         }),
       );
     }
@@ -166,16 +162,11 @@ class InputDialog {
   }
 
   didAttachElement() {
-    if (!this.queryEditorRegistration) {
-      this.queryEditorRegistration = this.services.textEditorRegistry.add(this.queryEditor, {
-        role: "input",
-      });
-    }
+    this.inputs.attach();
   }
 
   didDetachElement() {
-    this.queryEditorRegistration?.dispose();
-    this.queryEditorRegistration = null;
+    this.inputs.detach();
   }
 
   didInitializeElement() {}
@@ -241,8 +232,8 @@ class InputDialog {
     return this.emitter.on("did-request-actions", callback);
   }
 
-  onDidRequestRestoreQuery(callback) {
-    return this.emitter.on("did-request-restore-query", callback);
+  onDidRequestRestoreDraft(callback) {
+    return this.emitter.on("did-request-restore-draft", callback);
   }
 
   onDidRequestDisposition(callback) {
@@ -258,8 +249,8 @@ class InputDialog {
     this.emitter.emit("did-request-actions", { dialog: this });
   }
 
-  requestRestoreQuery() {
-    this.emitter.emit("did-request-restore-query", { dialog: this });
+  requestRestoreDraft() {
+    this.emitter.emit("did-request-restore-draft", { dialog: this });
   }
 
   /**
@@ -340,7 +331,8 @@ class InputDialog {
    * @param {Function} callback - The observer.
    * @param {Object} callback.event
    * @param {InputDialog} callback.event.dialog
-   * @param {String} callback.event.query
+   * @param {String} [callback.event.query] - Prompt text.
+   * @param {Object} [callback.event.values] - Frozen field values for a form.
    * @returns {Disposable} Dispose to unsubscribe.
    */
   onDidConfirm(callback) {
@@ -363,18 +355,20 @@ class InputDialog {
    * @public
    * @status experimental
    *
-   * Clears the query editor text.
+   * Clear the query or all form fields.
    * @returns {void}
    * @category Query
    */
   reset() {
-    this.queryEditor.setText("");
+    if (this.inputs.named) this.inputs.replace({});
+    else this.queryEditor.setText("");
   }
 
   /** @private */
-  resetForNewSession({ resetQuery = true } = {}) {
+  resetForNewSession({ resetInput = true } = {}) {
     this.sessionId++;
-    if (resetQuery) this.reset();
+    this.inputs.active = this.inputs.first;
+    if (resetInput) this.reset();
   }
 
   /** @private Invalidate unfinished UI work when the host ends this session. */
@@ -433,8 +427,7 @@ class InputDialog {
       }
       this.component = null;
     }
-    attempt(() => this.queryEditor.destroy());
-    this.queryEditor = null;
+    attempt(() => this.inputs.destroy());
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
       throw new AggregateError(failures, "Failed to completely destroy the dialog model.");
@@ -472,6 +465,7 @@ class InputDialog {
    * @returns {Promise<void>}
    */
   setSource(source) {
+    this.inputs.validateOptions({ source });
     const previousSource = this.props.source;
     this.props.source = source;
     try {
@@ -542,13 +536,17 @@ class InputDialog {
   }
 
   getActionContext(source = "api") {
-    const { available } = this.getQueryStatus();
+    const available = this.isInputAvailable();
     return {
       dialog: this,
       item: null,
       itemId: null,
-      query: available ? this.getQuery() : null,
-      parsedQuery: available ? this.getParsedQuery() : null,
+      ...(this.inputs.named
+        ? { values: available ? this.getValues() : null }
+        : {
+            query: available ? this.getQuery() : null,
+            parsedQuery: available ? this.getParsedQuery() : null,
+          }),
       opener: this.host?.getOpenerElement() ?? null,
       source,
       sessionId: this.sessionId,
@@ -638,7 +636,8 @@ class InputDialog {
    * @param {InputDialog} [context.dialog] - The dialog model.
    * @param {*} [context.item] - The selected item, or null for an input dialog.
    * @param {*} [context.itemId] - The selected item identity, if any.
-   * @param {String} [context.query] - Raw query text.
+   * @param {String} [context.query] - Raw prompt or list query.
+   * @param {Object} [context.values] - Named form values.
    * @param {Object} [context.parsedQuery] - Parsed {text, data} query.
    * @param {Element|null} [context.opener] - The element that opened the modal host.
    * @param {String} [context.source] - The action invocation source.
@@ -648,7 +647,7 @@ class InputDialog {
    * @returns {Boolean}
    */
   hasAvailableActions(context = this.getActionContext()) {
-    if (!this.getQueryStatus().available) return false;
+    if (!this.isInputAvailable()) return false;
     return !this.isFiltering() && this.dialogActions.hasAvailable(context);
   }
 
@@ -661,7 +660,8 @@ class InputDialog {
    * @param {InputDialog} [context.dialog] - The dialog model.
    * @param {*} [context.item] - The selected item, or null for an input dialog.
    * @param {*} [context.itemId] - The selected item identity, if any.
-   * @param {String} [context.query] - Raw query text.
+   * @param {String} [context.query] - Raw prompt or list query.
+   * @param {Object} [context.values] - Named form values.
    * @param {Object} [context.parsedQuery] - Parsed {text, data} query.
    * @param {Element|null} [context.opener] - The element that opened the modal host.
    * @param {String} [context.source] - The action invocation source.
@@ -669,20 +669,20 @@ class InputDialog {
    * @returns {Array<Object>}
    */
   getAvailableActions(context = this.getActionContext()) {
-    if (!this.getQueryStatus().available) return [];
+    if (!this.isInputAvailable()) return [];
     context = this.currentActionContext(context);
     return this.#actionCommands.presentActions(context);
   }
 
   getActionAvailability(command, context = this.getActionContext()) {
-    if (!this.getQueryStatus().available)
+    if (!this.isInputAvailable())
       return Promise.resolve({ command, status: "disabled", reason: this.queryBudgetMessage() });
     return this.dialogActions.getAvailability(command, context);
   }
 
   /** @private Synchronous effective state for command forwarders. */
   isActionAvailable(command, context = this.getActionContext()) {
-    if (!this.getQueryStatus().available) return false;
+    if (!this.isInputAvailable()) return false;
     context = this.currentActionContext(context);
     if (!this.dialogActions.isLocallyAvailable(command, context)) return false;
     const action = this.dialogActions.actionsByCommand.get(command).action;
@@ -738,7 +738,7 @@ class InputDialog {
    * @returns {Promise<Object>} An action completion record with command, action, context, signal and status; optional reason/value/error describe the outcome. Unknown commands throw synchronously; action failures reject.
    */
   runAction(command, { source = "api", context = null } = {}) {
-    if (!this.getQueryStatus().available)
+    if (!this.isInputAvailable())
       return Promise.resolve({ command, status: "disabled", reason: this.queryBudgetMessage() });
     const actionContext = context ?? this.getActionContext(source);
     const sessionId = actionContext.sessionId ?? this.sessionId;
@@ -866,10 +866,14 @@ class InputDialog {
       },
       "select-list:restore-query": (event) => {
         if (!this.host) return;
-        this.requestRestoreQuery();
+        this.requestRestoreDraft();
         event.stopPropagation();
       },
     };
+    if (this.inputs.named) {
+      defaults["core:focus-next"] = (event) => this.inputs.move(event, 1);
+      defaults["core:focus-previous"] = (event) => this.inputs.move(event, -1);
+    }
     return Object.fromEntries(
       Object.entries(defaults).map(([command, didDispatch]) => [
         command,
@@ -885,7 +889,7 @@ class InputDialog {
 
   /** @private Confirm follows the declared primary action when one applies. */
   canConfirm() {
-    if (!this.getQueryStatus().available) return false;
+    if (!this.isInputAvailable()) return false;
     if (this.isFiltering()) return false;
     const context = this.currentActionContext(this.getActionContext("primary"));
     const primary = this.dialogActions.applicableRecords(context).find((entry) => entry.primary)
@@ -907,12 +911,12 @@ class InputDialog {
    * @returns {Promise<Object>|undefined} The primary action completion promise, or undefined after emitting onDidConfirm.
    */
   confirm() {
-    if (!this.getQueryStatus().available) return;
+    if (!this.isInputAvailable()) return;
     if (this.isFiltering()) return;
     const primary = this.dialogActions.getPrimary(this.getActionContext("primary"));
     if (primary) return this.runAction(primary.command, { source: "primary" });
-    const query = this.getQuery();
-    this.emitter.emit("did-confirm", { dialog: this, query });
+    const input = this.inputs.named ? { values: this.getValues() } : { query: this.getQuery() };
+    this.emitter.emit("did-confirm", { dialog: this, ...input });
   }
 
   /**
@@ -922,6 +926,7 @@ class InputDialog {
    * Update one or more documented dialog options.
    * @param {Object} [props] - Partial dialog options. SelectList also accepts the list options described by {@link Workspace#addSelectList}.
    * @param {*} [props.query] - Replace the query text or immutable snapshot.
+   * @param {Object} [props.values] - Replace all named field values. Omitted fields are cleared.
    * @param {Number} [props.maxQueryLength=65536] - Query protocol limit in UTF-16 units, from 1 to 1048576. Oversized drafts remain in the editor while processing and actions are unavailable.
    * @param {Boolean} [props.selectQuery] - Select or clear the query selection.
    * @param {Object|null} [props.status] - Status as accepted by setStatus.
@@ -952,7 +957,8 @@ class InputDialog {
     if (!props || typeof props !== "object" || Array.isArray(props)) {
       throw new TypeError("Dialog updates must be objects.");
     }
-    if ("maxQueryLength" in props) queryLimit(props);
+    if ("fields" in props) throw new TypeError("Dialog fields are fixed at construction.");
+    this.inputs.validateOptions(props);
     if ("actions" in props) {
       this.dialogActions.validate(this.actionsForCatalog(props.actions ?? []));
     }
@@ -1143,13 +1149,11 @@ class InputDialog {
    * @private
    */
   updateProps(props) {
+    if ("values" in props) this.inputs.replace(props.values);
     const limitChanged =
       "maxQueryLength" in props && props.maxQueryLength !== this.props.maxQueryLength;
     if (limitChanged) this.props.maxQueryLength = props.maxQueryLength;
-    if ("query" in props) {
-      this.queryEditor.setText(normalizeQuery(props.query));
-      // setText triggers didChangeQuery, so derived state refreshes itself
-    }
+    if (limitChanged || "query" in props) this.inputs.updateQuery(props);
 
     if (limitChanged && !("query" in props)) this.didChangeQuery();
 
@@ -1252,7 +1256,7 @@ class InputDialog {
       "lumine-input-dialog",
       {},
       this.renderHeader(),
-      this.renderQueryRow(),
+      this.inputs.named ? this.renderFields() : this.renderQueryRow(),
       this.renderMessageLine(),
       this.renderBody(),
       this.renderContent(),
@@ -1284,7 +1288,39 @@ class InputDialog {
     }
   }
 
-  renderQueryRow() {
+  renderFields() {
+    return $.div(
+      { className: "dialog-body dialog-fields" },
+      ...Array.from(this.inputs.fields.values(), (field) => {
+        const { editor, messageId, id, maxLength, placeholderText, infoMessage } = field;
+        const status =
+          editor.getBuffer().getLength() > maxLength
+            ? { type: "error", message: this.queryBudgetMessage(field) }
+            : field.status;
+        const element = editor.getElement();
+        const input = element.getInputElement();
+        input.setAttribute("aria-label", placeholderText || id);
+        input.setAttribute("aria-describedby", messageId);
+        input.setAttribute("aria-invalid", String(status?.type === "error"));
+        return $.div(
+          { className: "dialog-field", attributes: { "data-field": id } },
+          field === this.inputs.first ? this.renderQueryRow(editor) : $(ContentView, { element }),
+          $.div(
+            {
+              id: messageId,
+              className: status
+                ? `dialog-status ${SEVERITY_CLASSES[status.type] ?? SEVERITY_CLASSES.info}`
+                : "dialog-description",
+              role: status?.type === "error" ? "alert" : "status",
+            },
+            status?.message ?? infoMessage ?? "",
+          ),
+        );
+      }),
+    );
+  }
+
+  renderQueryRow(editor = this.queryEditor) {
     const actionPending = this.pendingActionCommands.size > 0;
     const filtering = this.isFiltering();
     const pending = actionPending || this.shouldShowFilteringProgress();
@@ -1293,7 +1329,7 @@ class InputDialog {
         ref: "queryRow",
         className: `query-row${this.itemActionsAvailable || filtering ? " has-item-actions" : ""}`,
       },
-      $(ContentView, { element: this.queryEditor.getElement() }),
+      $(ContentView, { element: editor.getElement() }),
       this.props.internalActionPalette
         ? ""
         : $.button(
@@ -1377,7 +1413,7 @@ class InputDialog {
    * @private
    */
   renderMessageLine() {
-    if (!this.getQueryStatus().available)
+    if (!this.inputs.named && !this.isInputAvailable())
       return $.div(
         { className: "message-line status text-warning", role: "status" },
         this.queryBudgetMessage(),
@@ -1421,7 +1457,108 @@ class InputDialog {
     return "";
   }
 
+  /** @category Fields */
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Return a frozen record of the current text in all named fields.
+   * Throws ERR_DIALOG_QUERY_TOO_LARGE before reading text if any field exceeds its limit.
+   * @returns {Object}
+   */
+  getValues() {
+    this.inputs.requireNamed();
+    if (!this.isInputAvailable())
+      throw Object.assign(new Error(this.queryBudgetMessage()), {
+        code: "ERR_DIALOG_QUERY_TOO_LARGE",
+      });
+    return this.inputs.values();
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Replace all field values together, clearing omitted fields.
+   * @param {Object} values - Text or immutable text snapshots keyed by field id.
+   * @returns {Promise<void>} Resolves after rendering.
+   */
+  setValues(values) {
+    return this.update({ values });
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Return the mini editor for a named field.
+   * @param {String} id - Declared field id.
+   * @returns {TextEditor}
+   */
+  getFieldEditor(id) {
+    this.inputs.requireNamed();
+    return this.inputs.field(id).editor;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Move focus to a field without replacing its selection.
+   * @param {String} id - Declared field id.
+   * @returns {void}
+   */
+  focusField(id) {
+    this.getFieldEditor(id).getElement().focus();
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Replace the description until this field changes. Pass null to restore it.
+   * @param {String} id - Declared field id.
+   * @param {Object|null} status - A message and an optional info, warning or error type.
+   * @returns {Promise<void>} Resolves after rendering.
+   */
+  setFieldStatus(id, status) {
+    this.inputs.requireNamed();
+    this.inputs.field(id).status = status;
+    return this.updateComponent();
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Observe edits and whole-form replacements while all fields fit their limits.
+   * @param {Function} callback - Receives {dialog, values} once per change.
+   * @returns {Disposable}
+   */
+  onDidChangeValues(callback) {
+    this.inputs.requireNamed();
+    return this.emitter.on("did-change-values", callback);
+  }
+
+  didChangeValues() {
+    this.clearTransientStatus();
+    this.refreshItemActionsIndicator();
+    void this.updateComponent();
+    if (this.isInputAvailable() && this.emitter.listenerCountForEventName("did-change-values"))
+      this.emitter.emit("did-change-values", { dialog: this, values: this.getValues() });
+  }
+
+  isInputAvailable() {
+    return !this.inputs.overLimit();
+  }
+
   /** @category Query */
+
+  get queryEditor() {
+    if (this.inputs.named) throw new TypeError("Use getFieldEditor(id) for a form.");
+    return this.inputs.first?.editor;
+  }
 
   /**
    * @public
@@ -1447,13 +1584,13 @@ class InputDialog {
    */
   getQueryStatus() {
     const length = this.queryEditor.getBuffer().getLength(),
-      maxLength = queryLimit(this.props);
+      maxLength = this.inputs.first.maxLength;
     return Object.freeze({ available: length <= maxLength, length, maxLength });
   }
 
   /** @private */
-  queryBudgetMessage() {
-    return `Query exceeds ${this.getQueryStatus().maxLength} UTF-16 units. Shorten it to resume.`;
+  queryBudgetMessage(field = this.inputs.overLimit()) {
+    return `${this.inputs.named ? "Field" : "Query"} exceeds ${field.maxLength} UTF-16 units. Shorten it to resume.`;
   }
 
   /**
@@ -1549,6 +1686,17 @@ class InputDialog {
       void this.updateComponent();
       return;
     }
+    this.clearTransientStatus();
+    this.emitter.emit("did-change-query", {
+      dialog: this,
+      query: this.getQuery(),
+      parsedQuery: this.getParsedQuery(),
+    });
+    if (!resumed) this.dialogSource.queryChanged();
+    this.refreshItemActionsIndicator();
+  }
+
+  clearTransientStatus() {
     // A status answers the query it was raised for. Leaving it up under the
     // next one is how "Enter a value." ends up sitting below a filled field —
     // every dialog that got this right was clearing it by hand. A status the
@@ -1559,13 +1707,6 @@ class InputDialog {
       this.props.status = null;
       void this.updateComponent();
     }
-    this.emitter.emit("did-change-query", {
-      dialog: this,
-      query: this.getQuery(),
-      parsedQuery: this.getParsedQuery(),
-    });
-    if (!resumed) this.dialogSource.queryChanged();
-    this.refreshItemActionsIndicator();
   }
 }
 

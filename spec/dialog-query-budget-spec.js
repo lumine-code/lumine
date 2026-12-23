@@ -87,7 +87,7 @@ describe("Dialog query input budgets", () => {
     await view.setQuery(source);
     const read = spyOn(view.getQueryEditor(), "getText").and.throwError("must not flatten draft");
     host.hide();
-    expect(host.lastQuery.equals(source)).toBeTrue();
+    expect(host.lastDraft.query.equals(source)).toBeTrue();
     read.and.callThrough();
     await host.show({ query: "new" });
     host.restoreQuery();
