@@ -371,7 +371,8 @@ function createScrollbarRuntime() {
           stylesChanged ||= size !== this.borderBoxSize;
           this.borderBoxSize = size;
         }
-        manager.invalidate(this, stylesChanged);
+        if (stylesChanged) manager.resizePort(this);
+        else manager.invalidate(this);
       });
       this.observeChildren();
       this.refresh();
@@ -1411,6 +1412,27 @@ function createScrollbarRuntime() {
               : NodeFilter.FILTER_SKIP,
       });
       while (walker.nextNode()) inspect(walker.currentNode);
+    }
+
+    // Port resizes arrive after the document scheduler ran. Supersede any
+    // queued snapshot and fit the thumb to the live track before paint.
+    // Content-only observations still share the normal document batch.
+    resizePort(controller) {
+      if (this.destroyed || controller.destroyed) return;
+      this.dirty.delete(controller);
+      controller.layoutVersion++;
+      controller.paddingStyleDirty = true;
+      controller.preservePaddingScrollPosition();
+      controller.prepareRead();
+      let snapshot = controller.read();
+      controller.finishRead(snapshot);
+      if (snapshot?.endPaddingChanged) {
+        // Restoring managed padding can change the native scroll extent.
+        // Measure the final box once, without starting another baseline probe.
+        controller.restorePaddingScrollPosition();
+        snapshot = controller.read();
+      }
+      controller.write(snapshot);
     }
 
     invalidate(controller, stylesChanged = false) {

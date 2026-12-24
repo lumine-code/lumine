@@ -47,6 +47,43 @@ describe("block decoration property lifecycle", () => {
     return model;
   }
 
+  it("patches width-dependent blocks before measurement with wrapping disabled", () => {
+    editor.setSoftWrapped(false);
+    attach();
+    const before = rowTop(3);
+    const block = item(20);
+    decorate({ type: "block", position: "after", item: block });
+    component.updateSync();
+    const subscription = element.onWillMeasureBlockDecorations(() => {
+      block.style.height = element.getWidth() < 400 ? "80px" : "20px";
+    });
+    for (const width of [300, 600]) {
+      element.style.width = width + "px";
+      component.didResize();
+      expect(rowTop(3)).toBe(before + (width === 300 ? 80 : 20));
+    }
+    subscription.dispose();
+    element.style.width = "300px";
+    component.didResize();
+    expect(rowTop(3)).toBe(before + 20);
+  });
+
+  it("measures a batch of growing blocks once before returning to paint", () => {
+    attach();
+    element.setUpdatedSynchronously(false);
+    const blocks = [item(10), item(20)];
+    for (const block of blocks) decorate({ type: "block", position: "after", item: block });
+    component.updateSync();
+    const before = rowTop(14);
+    const update = spyOn(component, "updateSync").and.callThrough();
+    for (const block of blocks) block.style.height = "50px";
+    const entries = blocks.map((target) => ({ target, contentRect: { height: 50 } }));
+    component.didResizeBlockDecorations(entries);
+    expect(rowTop(14)).toBe(before + 70);
+    component.didResizeBlockDecorations(entries);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it("moves a measured block between before and after without changing total height", () => {
     attach();
     const before = rowTop(2);

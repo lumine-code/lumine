@@ -197,6 +197,16 @@ describe("Shared overlay scrollbars", () => {
     return { fixture, element, content, controller };
   }
 
+  it("fits the thumb to a resized track before the next document batch", () => {
+    const { fixture, controller } = scrollport({ policy: "always" });
+    for (const width of [180, 400, 300]) {
+      fixture.style.width = width + "px";
+      controller.manager.resizePort(controller);
+      expect(controller.horizontal.metrics.viewport).toBe(width);
+      expect(controller.horizontal.thumbSize).toBeCloseTo(((width - 10) * width) / 900, 1);
+    }
+  });
+
   it("overlays a DOM scrollport without wrapping content or reserving a native gutter", () => {
     const { fixture, element, content, controller } = scrollport();
     expect(element.parentElement).toBe(fixture);

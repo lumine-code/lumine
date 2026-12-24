@@ -5541,10 +5541,7 @@ describe("TextEditorComponent", () => {
 
       gutterA.getElement().style.width = 100 + "px";
       // Drive the resize directly instead of racing ResizeObserver delivery.
-      // didResizeGutterContainer measures the new gutter width and schedules
-      // the same component update that the observer callback would schedule.
       component.didResizeGutterContainer();
-      await component.getNextUpdatePromise();
       checkScrollContainerLeft();
 
       gutterA.hide();
@@ -6282,7 +6279,6 @@ describe("TextEditorComponent", () => {
         { target: item2, contentRect: { height: item2.getBoundingClientRect().height } },
         { target: item3, contentRect: { height: item3.getBoundingClientRect().height } },
       ]);
-      await component.getNextUpdatePromise();
       expect(component.getRenderedStartRow()).toBe(0);
       expect(component.getRenderedEndRow()).toBe(9);
       expect(component.getScrollHeight()).toBeNear(
@@ -6323,7 +6319,6 @@ describe("TextEditorComponent", () => {
       component.didResizeBlockDecorations([
         { target: item3, contentRect: { height: item3.getBoundingClientRect().height } },
       ]);
-      await component.getNextUpdatePromise();
 
       // make the editor wider, so that the decoration doesn't wrap anymore.
       component.element.style.width =
@@ -6471,12 +6466,10 @@ describe("TextEditorComponent", () => {
 
       item.style.height = "70px";
       component.didResizeBlockDecorations([{ target: item, contentRect: { height: 70 } }]);
-      await component.getNextUpdatePromise();
       expect(topOffset()).toBeNear(expectedOffset);
 
       item.style.height = "15px";
       component.didResizeBlockDecorations([{ target: item, contentRect: { height: 15 } }]);
-      await component.getNextUpdatePromise();
       expect(topOffset()).toBeNear(expectedOffset);
 
       marker.setHeadScreenPosition([14, 0]);
@@ -6535,7 +6528,6 @@ describe("TextEditorComponent", () => {
 
       item.style.height = "50px";
       component.didResizeBlockDecorations([{ target: item, contentRect: { height: 50 } }]);
-      await component.getNextUpdatePromise();
       expect(component.getScrollTop()).toBe(scrollTopBefore);
     });
 
@@ -6595,7 +6587,6 @@ describe("TextEditorComponent", () => {
 
       item.style.height = "60px";
       component.didResizeBlockDecorations([{ target: item, contentRect: { height: 60 } }]);
-      await component.getNextUpdatePromise();
       expect(component.getScrollTop()).toBe(scrollTopBefore);
 
       decoration.destroy();

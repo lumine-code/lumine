@@ -686,6 +686,10 @@ module.exports = class TextEditorComponent {
       // measured with the most recent width.
       if (this.blockDecorationsToMeasure.size > 0) {
         this.updateSyncBeforeMeasuringContent();
+        // A block can depend on the space after a line even when wrapping
+        // is fixed or disabled. Let its owner patch the DOM before sampling
+        // heights, once per editor rather than once per decoration.
+        this.element.emitter.emit("will-measure-block-decorations");
       }
     }
 
@@ -3296,7 +3300,7 @@ module.exports = class TextEditorComponent {
         // detached (e.g. a tab dragged into a split lands in a narrower
         // pane); refresh the container measurements so the reveal frame
         // renders at the real size instead of flashing the stale one.
-        this.measureClientContainerWidth();
+        if (this.measureClientContainerWidth()) this.remeasureAllBlockDecorations = true;
         this.measureClientContainerHeight();
       }
       this.visible = true;
@@ -3533,10 +3537,14 @@ module.exports = class TextEditorComponent {
     // Prevent the component from measuring the gutter dimensions when getting
     // spurious resize events.
     if (this.isVisible() && this.measureGutterDimensions()) {
-      this.gutterContainerResizeObserver.disconnect();
-      this.scheduleUpdate();
+      const observer = this.gutterContainerResizeObserver;
+      observer.disconnect();
+      // Changing a gutter consumes text width just like resizing a pane.
+      this.remeasureAllBlockDecorations = true;
+      this.updateSync();
       process.nextTick(() => {
-        this.gutterContainerResizeObserver.observe(this.refs.gutterContainer.element);
+        if (this.attached && this.gutterContainerResizeObserver === observer)
+          observer.observe(this.refs.gutterContainer.element);
       });
     }
   }
@@ -5777,15 +5785,20 @@ module.exports = class TextEditorComponent {
     // observer must preserve that geometry when asynchronous content grows.
     if (!this.visible && !this.canMeasureOffscreenAutoHeight()) return;
 
+    let changed = false;
     for (let i = 0; i < entries.length; i++) {
       const { target, contentRect } = entries[i];
       const decoration = this.blockDecorationsByElement.get(target);
       if (this.blockDecorationStates.get(decoration)?.element !== target) continue;
       const previousHeight = this.heightsByBlockDecoration.get(decoration);
       if (this.element.contains(target) && contentRect.height !== previousHeight) {
-        this.invalidateBlockDecorationDimensions(decoration);
+        this.blockDecorationsToMeasure.add(decoration);
+        changed = true;
       }
     }
+    // The resized block has already displaced the lines in its own tile.
+    // Move the remaining tiles and gutters in the same paint, in one batch.
+    if (changed) this.updateSync();
   }
 
   invalidateBlockDecorationDimensions(decoration) {

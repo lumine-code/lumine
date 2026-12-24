@@ -185,6 +185,20 @@ class TextEditorElement extends HTMLElement {
    * @public
    * @status extended
    *
+   * Update width-dependent block content after the editor lays out its
+   * lines and before it measures block heights. Patch existing items
+   * synchronously without changing the buffer or forcing an editor update.
+   * @param {Function} callback - Called once per width remeasurement pass.
+   * @returns {Disposable} Subscription to block layout changes.
+   */
+  onWillMeasureBlockDecorations(callback) {
+    return this.emitter.on("will-measure-block-decorations", callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Observe changes to logical scroll extents, viewport size, track lengths or row geometry.
    * Ordinary scroll-position changes do not emit this event.
    * @param {Function} callback - Receives the changed geometry snapshot.
