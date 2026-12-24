@@ -84,6 +84,32 @@ describe("block decoration property lifecycle", () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the gutter and later tiles aligned without observer feedback", async () => {
+    attach();
+    element.setUpdatedSynchronously(false);
+    const block = item(25);
+    decorate({ type: "block", position: "after", item: block });
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    await frame();
+    await frame();
+    const errors = [];
+    const onError = (event) => {
+      if (event.message.includes("ResizeObserver")) errors.push(event.message);
+    };
+    const before = rowTop(14);
+    window.addEventListener("error", onError);
+    try {
+      for (const height of [95, 25]) {
+        block.style.height = height + "px";
+        await frame();
+        expect(rowTop(14)).toBe(before + height - 25);
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+  });
+
   it("moves a measured block between before and after without changing total height", () => {
     attach();
     const before = rowTop(2);

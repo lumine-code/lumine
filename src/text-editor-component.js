@@ -3537,15 +3537,26 @@ module.exports = class TextEditorComponent {
     // Prevent the component from measuring the gutter dimensions when getting
     // spurious resize events.
     if (this.isVisible() && this.measureGutterDimensions()) {
-      const observer = this.gutterContainerResizeObserver;
-      observer.disconnect();
       // Changing a gutter consumes text width just like resizing a pane.
       this.remeasureAllBlockDecorations = true;
+      this.updateSyncWithGutterObserverPaused();
+    }
+  }
+
+  // The gutter spans the document height. Changing a deeper block also
+  // resizes that ancestor, which cannot receive another notification in
+  // this observer delivery. Only its width is an input to editor layout.
+  updateSyncWithGutterObserverPaused() {
+    const observer = this.gutterContainerResizeObserver;
+    observer?.disconnect();
+    try {
       this.updateSync();
-      process.nextTick(() => {
-        if (this.attached && this.gutterContainerResizeObserver === observer)
-          observer.observe(this.refs.gutterContainer.element);
-      });
+    } finally {
+      if (observer)
+        process.nextTick(() => {
+          if (this.attached && this.gutterContainerResizeObserver === observer)
+            observer.observe(this.refs.gutterContainer.element);
+        });
     }
   }
 
@@ -5798,7 +5809,11 @@ module.exports = class TextEditorComponent {
     }
     // The resized block has already displaced the lines in its own tile.
     // Move the remaining tiles and gutters in the same paint, in one batch.
-    if (changed) this.updateSync();
+    if (changed) {
+      // The gutter may have changed width in this very delivery as well.
+      if (this.measureGutterDimensions()) this.remeasureAllBlockDecorations = true;
+      this.updateSyncWithGutterObserverPaused();
+    }
   }
 
   invalidateBlockDecorationDimensions(decoration) {
