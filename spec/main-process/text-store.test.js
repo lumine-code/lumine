@@ -299,8 +299,9 @@ test("reload stays within a fixed child heap while two full document sources rem
 });
 
 test("diff marks deadline fallbacks as coarse while retaining common prefix and suffix", (t) => {
-  const before = "prefix\nbefore\nunchanged\nafter\nsuffix";
-  const after = "prefix\nBEFORE\nunchanged\nAFTER\nsuffix";
+  // Keep the reordered lines complete after trimming the shared prefix and suffix.
+  const before = "prefix\nfirst\nalpha\nbravo\nlast\nsuffix";
+  const after = "prefix\nstart\nbravo\nalpha\nend\nsuffix";
   const store = new TextStore(before);
   assert.notEqual(store.diff(after).isCoarse, true);
   let now = 0;
@@ -311,9 +312,10 @@ test("diff marks deadline fallbacks as coarse while retaining common prefix and 
   const [change] = patch.getChanges();
   assert.equal(patch.getChangeCount(), 1);
   assert.deepEqual(change.oldStart, { row: 1, column: 0 });
-  assert.deepEqual(change.oldEnd, { row: 3, column: 5 });
-  assert.equal(change.oldText, "before\nunchanged\nafter");
-  assert.equal(change.newText, "BEFORE\nunchanged\nAFTER");
+  assert.deepEqual(change.oldEnd, { row: 4, column: 4 });
+  assert.deepEqual(change.newEnd, { row: 4, column: 3 });
+  assert.equal(change.oldText, "first\nalpha\nbravo\nlast");
+  assert.equal(change.newText, "start\nbravo\nalpha\nend");
   assert.equal(store.getText(), before);
   assert.notEqual(store.diff(before).isCoarse, true);
   assert.notEqual(new TextStore("prefix suffix").diff("prefix new suffix").isCoarse, true);
