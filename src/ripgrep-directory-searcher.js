@@ -3,6 +3,7 @@ const { stat, lstat } = require("fs/promises");
 const path = require("path");
 const { toRipgrepGlobArgs } = require("./ignored-names");
 const BoundedJsonLines = require("./bounded-json-lines");
+const RipgrepProcessQueue = require("./ripgrep-process-queue");
 const {
   plans,
   captureLayout,
@@ -225,6 +226,8 @@ function prepareReplacement(result, plan, end, layout, signal) {
 }
 
 module.exports = class RipgrepDirectorySearcher {
+  #queue = new RipgrepProcessQueue();
+
   canSearchDirectory() {
     return true;
   }
@@ -265,19 +268,9 @@ module.exports = class RipgrepDirectorySearcher {
   search(directories, regexp, options) {
     const numPathsFound = { num: 0 };
 
-    const allPromises = directories.map((directory) =>
+    return this.#queue.run(directories, (directory) =>
       this.searchInDirectory(directory, regexp, options, numPathsFound),
     );
-
-    const promise = Promise.all(allPromises);
-
-    promise.cancel = () => {
-      for (const promise of allPromises) {
-        promise.cancel();
-      }
-    };
-
-    return promise;
   }
 
   #spawnSearch(directoryPath, regexp, layout, options) {

@@ -5,8 +5,6 @@ const { plans } = require("./project-search-replacements");
 const RipgrepDirectorySearcher = require("./ripgrep-directory-searcher");
 const Task = require("./task");
 
-const MAX_LITERAL_SEARCHES = 4;
-
 // With multiple roots, a leading segment that names one of them limits the
 // pattern to that root. A bare negated root name excludes it entirely.
 function rootPattern(pattern, rootBasenames) {
@@ -64,26 +62,6 @@ function cancellableSearch(searches) {
     cancelSearches();
   };
   return result;
-}
-
-function searchLiteralTargets(targets, start) {
-  let nextTarget = 0;
-  let stopped = false;
-  const workers = Array.from({ length: Math.min(MAX_LITERAL_SEARCHES, targets.length) }, () => {
-    let active;
-    const worker = (async () => {
-      while (!stopped && nextTarget < targets.length) {
-        active = start(targets[nextTarget++]);
-        await active;
-      }
-    })();
-    worker.cancel = () => {
-      stopped = true;
-      active?.cancel();
-    };
-    return worker;
-  });
-  return cancellableSearch(workers);
 }
 
 function literalTargets(scopes, projectDirectories, ignoredNames) {
@@ -199,15 +177,17 @@ module.exports = class WorkspaceSearch {
         };
       }
       // The v1 provider contract only understands globs and can widen a literal scope.
-      return searchLiteralTargets(targets, ({ directory, relativeDirectory }) =>
-        this.#fallback.search([directory], regex, {
-          ...searchOptions,
-          inclusions,
-          relativeDirectory,
-          didMatch,
-          didSearchPaths:
-            targets.length > 1 ? () => {} : (count) => didSearchPaths(directory, count),
-        }),
+      return cancellableSearch(
+        targets.map(({ directory, relativeDirectory }) =>
+          this.#fallback.search([directory], regex, {
+            ...searchOptions,
+            inclusions,
+            relativeDirectory,
+            didMatch,
+            didSearchPaths:
+              targets.length > 1 ? () => {} : (count) => didSearchPaths(directory, count),
+          }),
+        ),
       );
     }
 

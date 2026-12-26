@@ -1,6 +1,7 @@
 const { spawn } = require("child_process");
 const path = require("path");
 const { AlwaysIgnoredNames, merge, toRipgrepGlobArgs } = require("./ignored-names");
+const RipgrepProcessQueue = require("./ripgrep-process-queue");
 
 // How many paths to accumulate before handing a batch to the caller. Streaming
 // in batches keeps a crawl of a large project from turning into one callback
@@ -28,6 +29,8 @@ const PathsChunkSize = 100;
  * @private
  */
 module.exports = class RipgrepFileCrawler {
+  #queue = new RipgrepProcessQueue();
+
   constructor() {
     this.rgPath = null;
   }
@@ -50,17 +53,9 @@ module.exports = class RipgrepFileCrawler {
    */
   crawl(directoryPaths, options = {}) {
     const emittedPaths = new Set();
-    const crawls = directoryPaths.map((directoryPath) =>
+    return this.#queue.run(directoryPaths, (directoryPath) =>
       this.crawlDirectory(directoryPath, options, emittedPaths),
     );
-
-    const promise = Promise.all(crawls).then(() => undefined);
-    promise.cancel = () => {
-      for (const crawl of crawls) {
-        crawl.cancel();
-      }
-    };
-    return promise;
   }
 
   crawlDirectory(directoryPath, options, emittedPaths) {
@@ -115,7 +110,7 @@ module.exports = class RipgrepFileCrawler {
       let batch = [];
 
       const flush = () => {
-        if (batch.length > 0) {
+        if (!cancelled && batch.length > 0) {
           didFindPaths(batch);
           batch = [];
         }
@@ -136,7 +131,10 @@ module.exports = class RipgrepFileCrawler {
         if (cancelled) return;
         const paths = (remainder + chunk).split("\0");
         remainder = paths.pop();
-        for (const foundPath of paths) found(foundPath);
+        for (const foundPath of paths) {
+          found(foundPath);
+          if (cancelled) break;
+        }
       });
 
       child.stderr.on("data", () => {
