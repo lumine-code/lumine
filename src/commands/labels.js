@@ -76,6 +76,8 @@ function formatCommandName(name) {
  * @status extended
  *
  * Format a package identifier for settings and package lists.
+ *
+ * @memberof require('lumine')
  * @param {String} name - The package name, for example `github-panel`.
  * @returns {String} The display name, for example `GitHub Panel`.
  */
@@ -155,6 +157,8 @@ function formatStroke(stroke, mac) {
  * @status extended
  *
  * Format a normalized key binding or chord for display as plain text.
+ *
+ * @memberof require('lumine')
  * @param {String} keystrokes - One or more space-separated keystrokes.
  * @param {String} [platform=process.platform] - The target platform.
  * @returns {String} The platform-specific keyboard shortcut label.
