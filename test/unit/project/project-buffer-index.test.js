@@ -17,7 +17,12 @@ function createProject(t) {
       maintainLanguageMode: () => new Disposable(),
       maintainRestoredLanguageMode: () => new Disposable(),
     },
-    repositoryRegistry: { attachProject() {}, detachProject() {}, setProjectRoots() {} },
+    repositoryRegistry: {
+      createDiscovery: () => ({ clearRepositoryPathCache() {} }),
+      attachProject() {},
+      detachProject() {},
+      setProjectRoots() {},
+    },
   });
   project.rootDirectories = [{ getPath: () => __dirname }];
   t.after(() => project.destroy());

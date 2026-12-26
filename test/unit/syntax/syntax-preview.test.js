@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const SyntaxPreview = require("../../../src/syntax/worker/syntax-preview");
+const SyntaxPreview = require("../../../src/syntax/worker/host/preview");
 const { selectPreviewWindow } = SyntaxPreview;
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const { PieceTree } = require("../../../src/text/model/text-model");

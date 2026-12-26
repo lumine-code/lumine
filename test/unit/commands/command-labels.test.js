@@ -6,7 +6,7 @@ const {
   formatCommandName,
   formatPackageName,
   formatKeystroke,
-} = require("../../../src/commands/labels");
+} = require("../../../src/commands/presentation/labels");
 
 it("uses the same whole-word vocabulary in package names and command titles", () => {
   for (const [name, expected] of [

@@ -12,7 +12,6 @@ const { watchDirectory } = require("../platform/file-watch/file-watch");
 const DefaultDirectoryProvider = require("./default-directory-provider");
 const DirectoryLookup = require("./directory-lookup");
 const Model = require("../base/model");
-const RepositoryDiscovery = require("../git/repository-discovery");
 const { compile: compileIgnoredNames, merge: mergeIgnoredNames } = require("./ignored-names");
 
 /**
@@ -59,8 +58,7 @@ module.exports = class Project extends Model {
     this.defaultDirectoryProvider = new DefaultDirectoryProvider();
     if (!repositoryRegistry) throw new Error("Project requires a RepositoryRegistry");
     this.repositoryRegistry = repositoryRegistry;
-    this.repositoryDiscovery = new RepositoryDiscovery({
-      registry: repositoryRegistry,
+    this.repositoryDiscovery = repositoryRegistry.createDiscovery({
       isAvailable: () => !this.isDestroyed(),
     });
     this.loadPromisesByPath = Object.create(null);

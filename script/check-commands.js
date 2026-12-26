@@ -58,7 +58,7 @@ const { parse } = require("@babel/parser");
 
 const ROOT = path.join(__dirname, "..");
 const CSON = require("@lumine-code/season");
-const { formatCommandName } = require("../src/commands/labels");
+const { formatCommandName } = require("../src/commands/presentation/labels");
 
 // A command name literal used as an object key or a string argument. The
 // namespace is anchored to the package's own name, so `core:save` written by a

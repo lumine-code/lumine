@@ -80,3 +80,87 @@ test("editor models and operations cannot reach the renderer through lazy import
     assert.match(errors.join("\n"), /cannot import editor\/view/);
   }
 });
+
+test("reject subsystem cycles even when the importing files form no cycle", () => {
+  const sources = {
+    "project/file.js": 'require("../buffer/document")',
+    "buffer/document.js": "",
+    "buffer/save.js": 'require("../tools/format")',
+    "tools/format.js": "",
+    "tools/lookup.js": 'require("../project/roots")',
+    "project/roots.js": "",
+  };
+  const errors = check(sources).join("\n");
+  assert.match(errors, /Subsystem cycle: project -> buffer -> tools -> project/);
+  assert.match(errors, /tools\/lookup.js -> project\/roots.js/);
+  assert.doesNotMatch(errors, /Dependency cycle/);
+});
+
+test("separate the worker host, command presentation and model dependencies", () => {
+  const valid = {
+    "commands/menus/menu.js": 'require("../../ui/list")',
+    "ui/list.js": 'require("../commands/presentation/labels")',
+    "commands/presentation/labels.js": "",
+    "buffer/text.js": 'require("../syntax/grammar")',
+    "syntax/grammar.js": 'require("./worker/client")',
+    "syntax/worker/client.js": 'require.resolve("./bootstrap")',
+    "syntax/worker/bootstrap.js": 'require("./host")',
+    "syntax/worker/host.js": 'require("../../buffer/text"); require("./host/config")',
+    "syntax/worker/host/config.js": 'require("../../../config/config")',
+    "config/config.js": 'require("../syntax/scopes")',
+    "syntax/scopes.js": "",
+  };
+  assert.deepEqual(check(valid), []);
+  for (const [file, request, target] of [
+    ["commands/registry.js", "../ui/list", "ui/list.js"],
+    ["commands/presentation/labels.js", "../registry", "commands/registry.js"],
+    ["commands/builtins.js", "../workspace/pane", "workspace/pane.js"],
+    ["ui/list.js", "../commands/registry", "commands/registry.js"],
+    ["project/project.js", "../git/discovery", "git/discovery.js"],
+    ["session/save.js", "../workspace/item", "workspace/item.js"],
+    ["syntax/mode.js", "../buffer/text", "buffer/text.js"],
+    ["syntax/client.js", "./worker/host", "syntax/worker/host.js"],
+  ]) {
+    const errors = check({ [file]: "require(" + JSON.stringify(request) + ")", [target]: "" });
+    assert.ok(
+      errors.some((e) => e.includes(file) && e.includes(target)),
+      file,
+    );
+  }
+});
+
+test("check paths built from the selected resource root and the current module", () => {
+  const entries = {
+    "main.js": 'require(path.join(resourcePath, "src", "start"))',
+    "start.js": 'require(path.resolve(args.resourcePath, "src", "app/main/start"))',
+    "app/main/start.js":
+      'require.resolve(path.join(this.devResourcePath, "src", "app/renderer/init"))',
+    "app/renderer/init.js": 'readFileSync(path.join(__dirname, "data.js"))',
+    "app/renderer/data.js": "",
+  };
+  assert.deepEqual(check(entries), []);
+  for (const file of Object.keys(entries).slice(1)) {
+    const copy = { ...entries };
+    delete copy[file];
+    assert.match(check(copy).join("\n"), /unresolved module/);
+  }
+  assert.match(
+    check({ "main.js": 'require(path.join(resourcePath, "src", name))' }).join("\n"),
+    /literal path segments/,
+  );
+  assert.deepEqual(check({ "packages/main.js": "require(packagePath)" }), []);
+});
+
+test("follow computed local imports without executing their expressions", () => {
+  for (const request of [
+    'require("./" + "view/component")',
+    'require(path.join(__dirname, "view", "component"))',
+    "import(`./view/component`)",
+  ]) {
+    const errors = check({
+      "editor/model.js": request,
+      "editor/view/component.js": "",
+    });
+    assert.match(errors.join("\n"), /cannot import editor\/view/);
+  }
+});

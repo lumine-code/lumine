@@ -1,5 +1,4 @@
 const NullLanguageMode = require("./null-language-mode");
-const Notification = require("../ui/notification");
 
 const SIZE_LIMIT = Object.freeze({ available: false, reason: "size" });
 
@@ -12,7 +11,7 @@ module.exports = class SuspendedSyntaxLanguageMode extends NullLanguageMode {
   notify(notifications, enable) {
     if (!notifications || this.notification) return;
     let action = enable;
-    const notification = new Notification("warning", "Syntax analysis is paused", {
+    const notification = notifications.createNotification("warning", "Syntax analysis is paused", {
       dismissable: true,
       description: "This document reached the syntax size limit. Editing and saving are available.",
       detail: this.buffer.getPath() || "Untitled document",

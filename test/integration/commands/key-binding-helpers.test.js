@@ -5,7 +5,7 @@ const KeymapManager = require("../../../src/commands/keymaps/keymap-manager");
 const {
   keyBindingsForTarget,
   keyBindingLabelForCommand,
-} = require("../../../src/commands/keymaps/key-binding-helpers");
+} = require("../../../src/commands/presentation/key-bindings");
 
 describe("targeted key binding hints", () => {
   let keymaps, workspace, editor;

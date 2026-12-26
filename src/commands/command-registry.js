@@ -2,8 +2,8 @@
 
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const { calculateSpecificity, validateSelector } = require("./css-selectors");
-const { keyBindingsForTarget } = require("./keymaps/key-binding-helpers");
-const { formatCommandName } = require("./labels");
+const { keyBindingsForTarget } = require("./presentation/key-bindings");
+const { formatCommandName } = require("./presentation/labels");
 
 let SequenceCount = 0;
 

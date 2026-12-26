@@ -21,6 +21,7 @@ const {
 } = require("./diff/diff-options");
 const RepositoryOperationManager = require("./operations/operation-manager");
 const RepositorySelection = require("./repository-selection");
+const RepositoryDiscovery = require("./repository-discovery");
 const completeCleanup = require("../base/complete-cleanup");
 const path = require("path");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
@@ -166,6 +167,12 @@ module.exports = class RepositoryRegistry {
       "^1.0.0",
       (provider) => this.addOperationProvider(provider),
     );
+  }
+
+  // Each project owns a distinct provider cache, even when a window reuses
+  // its registry across a detach and subsequent attachment.
+  createDiscovery({ isAvailable }) {
+    return new RepositoryDiscovery({ registry: this, isAvailable });
   }
 
   attachProject(project) {

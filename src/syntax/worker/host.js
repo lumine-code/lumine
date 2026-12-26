@@ -1,7 +1,7 @@
 const path = require("node:path");
 const resourceRoot = require("../../platform/resource-root");
 const fs = require("node:fs");
-const { SyntaxWorkerConfig } = require("./environment");
+const SyntaxWorkerConfig = require("./host/config");
 const SelectorStore = require("@lumine-code/selector-store");
 const GrammarRegistry = require("../grammar-registry");
 const TreeSitterGrammar = require("../tree-sitter/grammar");
@@ -12,7 +12,7 @@ const TextBuffer = require("../../buffer/text-buffer");
 const runtime = require("../tree-sitter/runtime");
 const { paintTile } = require("../syntax-paint-policy");
 const { windowTile, rangeKey } = require("../syntax-paint-window");
-const SyntaxPreview = require("./syntax-preview");
+const SyntaxPreview = require("./host/preview");
 const { points: analyzePoints } = require("../analysis/operations");
 const { createInputSnapshot, isWhitespaceInsertion } = require("../tree-sitter/input/snapshot");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");

@@ -1,6 +1,6 @@
 const { ipcRenderer } = require("electron");
 const Grim = require("@lumine-code/grim");
-const { isSaveCancellationError } = require("../workspace/panes/pane");
+const { isSaveCancellationError } = require("../buffer/save-errors");
 const { scrollAfterFold } = require("../editor/operations/folding");
 
 function settleSaveCommand(result) {

@@ -2144,6 +2144,22 @@ module.exports = class Workspace extends Model {
     });
   }
 
+  // Project transitions close center items. A document shown both in the
+  // center and in a dock must still participate in the final save check.
+  getRetainedDocumentBufferIds() {
+    const retained = new Set();
+    const registry = this.textEditorRegistry;
+    for (const editor of registry.getEditors()) {
+      if (registry.roleFor(editor) === "document" && !editor.isDestroyed())
+        retained.add(editor.getBuffer().getId());
+    }
+    for (const item of this.getCenter().getPaneItems()) {
+      const editor = fileEditorForItem(item);
+      if (editor) retained.delete(editor.getBuffer().getId());
+    }
+    return retained;
+  }
+
   updateActiveItemGrammarUsage(fileTextEditor, embeddedTextEditor) {
     const activeItem = this.getCenter().getActivePaneItem();
     const desiredEditors = new Set();

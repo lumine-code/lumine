@@ -243,7 +243,12 @@ module.exports = class NotificationManager {
   }
 
   add(type, message, options) {
-    return this.addNotification(new Notification(type, message, options));
+    return this.addNotification(this.createNotification(type, message, options));
+  }
+
+  // A producer can install dismissal handlers before synchronous observers run.
+  createNotification(type, message, options) {
+    return new Notification(type, message, options);
   }
 
   addNotification(notification) {

@@ -2,8 +2,8 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
-const { formatKeystroke } = require("../../commands/labels");
-const changeAffectsTarget = require("../../commands/availability-change");
+const { formatKeystroke } = require("../../commands/presentation/labels");
+const changeAffectsTarget = require("../../commands/presentation/availability-change");
 
 /**
  * Owns the single action picker used by every modal model in one workspace.

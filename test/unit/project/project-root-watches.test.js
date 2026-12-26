@@ -10,7 +10,12 @@ const ProjectDirectory = require("../../../src/project/project-directory");
 function makeProject(t, makeDirectory, options = {}) {
   const project = new Project({
     packageManager: { serviceHub: { consume: () => new Disposable() } },
-    repositoryRegistry: { attachProject() {}, detachProject() {}, setProjectRoots() {} },
+    repositoryRegistry: {
+      createDiscovery: () => ({ clearRepositoryPathCache() {} }),
+      attachProject() {},
+      detachProject() {},
+      setProjectRoots() {},
+    },
     ...options,
   });
   t.after(() => project.destroy());

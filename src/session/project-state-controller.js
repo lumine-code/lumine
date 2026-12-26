@@ -1,7 +1,6 @@
 const fs = require("@lumine-code/fs-plus");
 const { sessionSnapshotsEqual } = require("../buffer/serialized-text");
 const { getProjectStateKey } = require("./project-state-keys");
-const { fileEditorForItem } = require("../workspace/items/item-text-editors");
 
 // Docks belong to the window. A project transition replaces only its center.
 const PROJECT_STATE_LOCATIONS = ["center"];
@@ -15,16 +14,7 @@ function matchesRefreshedCheckpoint(workspace, saved, current) {
   const previous = saved.project.buffers;
   const buffers = current.project.buffers;
   if (!previous?.length || buffers?.length !== previous.length) return false;
-  const retained = new Set();
-  const registry = workspace.textEditorRegistry;
-  for (const editor of registry.getEditors()) {
-    if (registry.roleFor(editor) === "document" && !editor.isDestroyed())
-      retained.add(editor.getBuffer().getId());
-  }
-  for (const item of workspace.getCenter().getPaneItems()) {
-    const editor = fileEditorForItem(item);
-    if (editor) retained.delete(editor.getBuffer().getId());
-  }
+  const retained = workspace.getRetainedDocumentBufferIds();
   if (!retained.size) return false;
   const comparable = buffers.map((buffer, index) => {
     const old = previous[index];

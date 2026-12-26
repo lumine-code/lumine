@@ -1,5 +1,5 @@
 const { Emitter } = require("@lumine-code/event-kit");
-const changeAffectsTarget = require("../availability-change");
+const changeAffectsTarget = require("../presentation/availability-change");
 const {
   keyBindingLabelForMenuItem,
   isMenuItemEnabled,

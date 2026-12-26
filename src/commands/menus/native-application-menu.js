@@ -1,7 +1,7 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const MenuHelpers = require("./menu-helpers");
-const { keyBindingsForTarget, resolveKeyBindingTarget } = require("../keymaps/key-binding-helpers");
-const changeAffectsTarget = require("../availability-change");
+const { keyBindingsForTarget, resolveKeyBindingTarget } = require("../presentation/key-bindings");
+const changeAffectsTarget = require("../presentation/availability-change");
 
 const MENU_FOCUS_SELECTOR = "lumine-context-view, [role='menubar']";
 

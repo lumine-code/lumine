@@ -2,36 +2,56 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { isBuiltin } = require("node:module");
-const { parse } = require("@babel/parser");
+const imports = require("./core-imports");
 
-function imports(source) {
-  const edges = [];
-  function visit(node) {
-    if (!node || typeof node !== "object") return;
-    if (node.type === "CallExpression") {
-      const { callee, arguments: args } = node;
-      const resolve =
-        callee.type === "MemberExpression" &&
-        callee.object.name === "require" &&
-        callee.property.name === "resolve";
-      if ((resolve || callee.name === "require") && args[0]?.type === "StringLiteral")
-        edges.push({ request: args[0].value, resolve });
-    } else if (
-      node.type === "ImportDeclaration" ||
-      node.type === "ImportExpression" ||
-      node.type?.startsWith("Export")
-    ) {
-      if (node.source?.type === "StringLiteral") edges.push({ request: node.source.value });
+// The syntax worker composes its own buffer and configuration. Its client
+// and protocol can be used without loading that composition root.
+function subsystem(file) {
+  if (
+    file === "syntax/worker/bootstrap.js" ||
+    file === "syntax/worker/host.js" ||
+    file.startsWith("syntax/worker/host/")
+  )
+    return "syntax/worker/host";
+  if (file.startsWith("commands/presentation/")) return "commands/presentation";
+  return file.split("/")[0];
+}
+
+function findCycles(graph, report) {
+  const visited = new Set();
+  const active = new Set();
+  function visit(file) {
+    if (active.has(file)) {
+      const stack = [...active];
+      report([...stack.slice(stack.indexOf(file)), file]);
+      return;
     }
-    for (const [key, child] of Object.entries(node)) {
-      if (key === "loc" || key === "extra" || key.endsWith("Comments")) continue;
-      if (Array.isArray(child)) {
-        for (const item of child) if (item?.type) visit(item);
-      } else if (child?.type) visit(child);
+    if (visited.has(file)) return;
+    visited.add(file);
+    active.add(file);
+    for (const next of graph.get(file)?.keys() ?? []) visit(next);
+    active.delete(file);
+  }
+  for (const file of graph.keys()) visit(file);
+}
+
+function checkSubsystems(graph, problems) {
+  const links = new Map();
+  for (const [file, dependencies] of graph) {
+    const from = subsystem(file);
+    for (const target of dependencies) {
+      if (!graph.has(target)) continue;
+      const to = subsystem(target);
+      if (from === to) continue;
+      if (!links.has(from)) links.set(from, new Map());
+      const edges = links.get(from);
+      if (!edges.has(to)) edges.set(to, file + " -> " + target);
     }
   }
-  visit(parse(source, { sourceType: "unambiguous", plugins: ["jsx"] }).program);
-  return edges;
+  findCycles(links, (cycle) => {
+    const examples = cycle.slice(1).map((to, i) => links.get(cycle[i]).get(to));
+    problems.push("Subsystem cycle: " + cycle.join(" -> ") + "\n  " + examples.join("\n  "));
+  });
 }
 
 function checkArchitecture(files) {
@@ -42,6 +62,7 @@ function checkArchitecture(files) {
     const edges = new Set();
     graph.set(file, edges);
     const domain = file.split("/")[0];
+    const layer = subsystem(file);
     const fail = (message) => problems.push(`${file}: ${message}`);
     if (!file.includes("/") && file !== "main.js" && file !== "start.js")
       fail("keep implementation modules in the subsystem that owns them");
@@ -52,7 +73,11 @@ function checkArchitecture(files) {
     )
       workers.add(file);
 
-    for (const { request, resolve } of imports(source)) {
+    for (const { request, resolve, fromRoot, dynamic } of imports(source)) {
+      if (dynamic) {
+        fail("use literal path segments for a core entry point");
+        continue;
+      }
       if (!request.startsWith(".")) {
         if (request === "lumine")
           fail("import the owning module directly instead of loading the package API");
@@ -65,9 +90,9 @@ function checkArchitecture(files) {
         if (request === "electron" || request === "@lumine-code/etch") edges.add(request);
         continue;
       }
-      const relative = path.posix.join(path.posix.dirname(file), request);
+      const relative = path.posix.join(fromRoot ? "." : path.posix.dirname(file), request);
       const target = relative.endsWith(".js") ? relative : relative + ".js";
-      if (relative.startsWith("../")) {
+      if (relative === ".." || relative.startsWith("../")) {
         if (
           !(relative === "../package.json" && domain !== "base" && domain !== "text") &&
           !(file === "packages/package-manager.js" && relative === "../exports/lumine")
@@ -80,6 +105,21 @@ function checkArchitecture(files) {
         continue;
       }
       const to = target.split("/")[0];
+      const targetLayer = subsystem(target);
+      if (layer === "commands/presentation" && targetLayer !== layer && to !== "base")
+        fail("command presentation cannot depend on " + target);
+      if (domain === "ui" && to === "commands" && targetLayer !== "commands/presentation")
+        fail("UI controls may only import command presentation helpers: " + target);
+      if (domain === "commands" && to === "ui" && !file.startsWith("commands/menus/"))
+        fail("command handling cannot import " + target);
+      if (
+        (domain === "project" && to === "git") ||
+        (["session", "commands"].includes(domain) && to === "workspace") ||
+        (layer === "syntax" && ["config", "buffer", "ui"].includes(to))
+      )
+        fail(layer + " cannot depend on " + target);
+      if (!resolve && targetLayer === "syntax/worker/host" && layer !== targetLayer)
+        fail("load the syntax worker through its client: " + target);
       if (domain === "base" && to !== "base") fail("base cannot depend on " + target);
       if (domain === "text" && to !== "text" && to !== "base")
         fail("text cannot depend on " + target);
@@ -104,23 +144,8 @@ function checkArchitecture(files) {
     }
   }
 
-  const visited = new Set();
-  const active = new Set();
-  function visit(file) {
-    if (active.has(file)) {
-      const stack = [...active];
-      problems.push(
-        "Dependency cycle: " + [...stack.slice(stack.indexOf(file)), file].join(" -> "),
-      );
-      return;
-    }
-    if (visited.has(file)) return;
-    visited.add(file);
-    active.add(file);
-    for (const next of graph.get(file) || []) visit(next);
-    active.delete(file);
-  }
-  for (const file of graph.keys()) visit(file);
+  findCycles(graph, (cycle) => problems.push("Dependency cycle: " + cycle.join(" -> ")));
+  checkSubsystems(graph, problems);
 
   for (const entry of workers) {
     const reachable = new Set([entry]);

@@ -1,4 +1,4 @@
-const { formatKeystroke } = require("../labels");
+const { formatKeystroke } = require("./labels");
 
 // Resolve static keymap precedence without dispatching or changing a pending
 // keyboard sequence. A handler can still abort its binding at runtime; a hint

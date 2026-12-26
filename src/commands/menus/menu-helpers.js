@@ -1,7 +1,7 @@
 const {
   keyBindingLabelForCommand,
   resolveKeyBindingTarget,
-} = require("../keymaps/key-binding-helpers");
+} = require("../presentation/key-bindings");
 const { validateSelector } = require("../css-selectors");
 
 const ItemSpecificities = new WeakMap();

@@ -1,6 +1,6 @@
 const { Menu } = require("electron");
 const { isDeepStrictEqual } = require("node:util");
-const { formatKeystroke } = require("../labels");
+const { formatKeystroke } = require("../presentation/labels");
 const MenuHelpers = require("./menu-helpers");
 
 /**

@@ -1,9 +1,9 @@
-const TextBuffer = require("../../buffer/text-buffer");
-const TreeSitterLanguageMode = require("../tree-sitter/language-mode");
-const runtime = require("../tree-sitter/runtime");
-const waitWithSignal = require("../../base/wait-with-signal");
+const TextBuffer = require("../../../buffer/text-buffer");
+const TreeSitterLanguageMode = require("../../tree-sitter/language-mode");
+const runtime = require("../../tree-sitter/runtime");
+const waitWithSignal = require("../../../base/wait-with-signal");
 
-const { PREVIEW_DOCUMENT_UNITS: MAX_UNITS } = require("./protocol");
+const { PREVIEW_DOCUMENT_UNITS: MAX_UNITS } = require("../protocol");
 
 function selectPreviewWindow(source, { startRow, endRow }, { maxUnits = MAX_UNITS } = {}) {
   if (

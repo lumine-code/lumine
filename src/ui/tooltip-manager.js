@@ -1,8 +1,8 @@
 const {
   keyBindingLabelForCommand,
   resolveKeyBindingTarget,
-} = require("../commands/keymaps/key-binding-helpers");
-const { formatKeystroke } = require("../commands/labels");
+} = require("../commands/presentation/key-bindings");
+const { formatKeystroke } = require("../commands/presentation/labels");
 const { Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 let Tooltip = null;
 

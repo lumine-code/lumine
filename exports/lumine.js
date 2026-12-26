@@ -21,7 +21,7 @@ const ServiceSelection = require("../src/packages/service-selection");
 const waitWithSignal = require("../src/base/wait-with-signal");
 const ProjectPathIndex = require("../src/project/project-path-index");
 const classifyPaths = require("../src/project/classify-paths");
-const { formatKeystroke, formatPackageName } = require("../src/commands/labels");
+const { formatKeystroke, formatPackageName } = require("../src/commands/presentation/labels");
 
 const lumineExport = {
   BufferedNodeProcess,
