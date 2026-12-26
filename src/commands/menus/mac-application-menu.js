@@ -1,5 +1,6 @@
 const { Menu } = require("electron");
-const _ = require("@lumine-code/underscore-plus");
+const { isDeepStrictEqual } = require("node:util");
+const { formatKeystroke } = require("../labels");
 const MenuHelpers = require("./menu-helpers");
 
 /**
@@ -41,13 +42,13 @@ module.exports = class MacApplicationMenu {
       this.pendingTemplate = template;
       return;
     }
-    if (_.isEqual(template, this.activeTemplate)) return;
+    if (isDeepStrictEqual(template, this.activeTemplate)) return;
 
     // Electron installs the replacement in the default Cocoa run loop mode.
     // Until then the previous menu can reopen while moving across the menu
     // bar, so leave its visibility hooks alive with its native lifetime.
     this.activeTemplate = template;
-    const menu = Menu.buildFromTemplate(_.deepClone(template));
+    const menu = Menu.buildFromTemplate(MenuHelpers.copyMenuData(template));
     this.menu = menu;
     menu.on("menu-will-show", () => this.setMenuOpen(true, menu));
     menu.on("menu-will-close", () => this.setMenuOpen(false, menu));
@@ -192,15 +193,14 @@ module.exports = class MacApplicationMenu {
         const keystrokes = item.keystrokes;
         if (keystrokes && keystrokes.length > 0) {
           const keystroke = keystrokes[0];
-          if (keystroke.includes(" ")) {
-            item.label += ` [${_.humanizeKeystroke(keystroke)}]`;
-          } else if (
+          if (
+            keystroke.includes(" ") ||
             item.command === "core:paste" ||
             item.command === "editor:paste-without-reformatting"
           ) {
             // Paste must reach Chromium as a keyboard event so ClipboardEvent
             // can expose custom formats.
-            item.label += ` [${_.humanizeKeystroke(keystroke)}]`;
+            item.label += ` [${formatKeystroke(keystroke)}]`;
           } else {
             item.accelerator = MenuHelpers.acceleratorForKeystroke(keystroke);
           }

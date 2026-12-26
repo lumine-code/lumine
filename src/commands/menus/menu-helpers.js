@@ -1,4 +1,3 @@
-const _ = require("@lumine-code/underscore-plus");
 const {
   keyBindingLabelForCommand,
   resolveKeyBindingTarget,
@@ -10,33 +9,57 @@ const reportedStateErrors = new WeakSet();
 
 // Add an item to a menu, ensuring separators are not duplicated.
 function addItemToMenu(item, menu) {
-  const lastMenuItem = _.last(menu);
-  const lastMenuItemIsSpearator = lastMenuItem && lastMenuItem.type === "separator";
-  if (!(item.type === "separator" && lastMenuItemIsSpearator)) {
-    menu.push(item);
-  }
+  if (item.type === "separator" && menu.at(-1)?.type === "separator") return;
+  menu.push(item);
+}
+
+// An application registration owns only supported fields. Its disposable
+// needs just the authored identities: the live submenu can acquire children
+// from other packages before this registration is removed.
+function addApplicationItem(menu, source) {
+  const item = copyMenuItem(source, true);
+  mergeItem(menu, item, Infinity);
+  return removalKey(item);
+}
+
+function removalKey({ id, type, submenu }) {
+  return { id, type, submenu: submenu?.map(removalKey) };
 }
 
 function merge(menu, item, itemSpecificity = Infinity) {
-  item = cloneMenuItem(item);
+  mergeItem(menu, cloneMenuItem(item), itemSpecificity);
+}
+
+// cloneMenuItem already validated and copied the whole contribution. Only
+// recurse into matching submenus, without copying their descendants again.
+function mergeItem(menu, item, itemSpecificity, index) {
   ItemSpecificities.set(item, itemSpecificity);
-  const matchingItemIndex = findMatchingItemIndex(menu, item);
+  const positions = item.submenu == null ? index?.actions : index?.submenus;
+  const matchingItemIndex =
+    positions && item.type !== "separator" && !Number.isNaN(item.id)
+      ? (positions.get(item.id) ?? -1)
+      : findMatchingItemIndex(menu, item);
 
   if (matchingItemIndex === -1) {
+    const at = menu.length;
     addItemToMenu(item, menu);
+    if (positions && at !== menu.length && !positions.has(item.id)) positions.set(item.id, at);
     return;
   }
 
   const matchingItem = menu[matchingItemIndex];
   if (item.submenu != null) {
     if (itemSpecificity !== false && itemSpecificity >= ItemSpecificities.get(matchingItem)) {
-      for (const key of ["group", "order", "groupOrder", "sortBy"]) {
+      for (const key of LAYOUT_KEYS) {
         if (Object.hasOwn(item, key)) matchingItem[key] = item[key];
       }
       ItemSpecificities.set(matchingItem, itemSpecificity);
     }
-    for (let submenuItem of item.submenu) {
-      merge(matchingItem.submenu, submenuItem, itemSpecificity);
+    // A wide contribution would rescan every previous sibling for every
+    // inserted command. Keep this index local to one synchronous merge.
+    const children = item.submenu.length >= 32 ? indexItems(matchingItem.submenu) : null;
+    for (const submenuItem of item.submenu) {
+      mergeItem(matchingItem.submenu, submenuItem, itemSpecificity, children);
     }
   } else if (itemSpecificity !== false && itemSpecificity >= ItemSpecificities.get(matchingItem)) {
     // `false` is the caller's "never override" sentinel — see
@@ -57,7 +80,10 @@ function merge(menu, item, itemSpecificity = Infinity) {
 //   protecting a package's own submenu with the same label. Otherwise an empty
 //   submenu reappears at the end when its package activates again.
 function unmerge(menu, item, structuralIds, parentPath = "") {
-  item = cloneMenuItem(item);
+  unmergeItem(menu, cloneMenuItem(item), structuralIds, parentPath);
+}
+
+function unmergeItem(menu, item, structuralIds, parentPath) {
   const matchingItemIndex = findMatchingItemIndex(menu, item);
   if (matchingItemIndex === -1) {
     return;
@@ -67,7 +93,7 @@ function unmerge(menu, item, structuralIds, parentPath = "") {
   const itemPath = parentPath ? `${parentPath}/${matchingItem.id}` : matchingItem.id;
   if (item.submenu != null) {
     for (let submenuItem of item.submenu) {
-      unmerge(matchingItem.submenu, submenuItem, structuralIds, itemPath);
+      unmergeItem(matchingItem.submenu, submenuItem, structuralIds, itemPath);
     }
   }
 
@@ -77,10 +103,22 @@ function unmerge(menu, item, structuralIds, parentPath = "") {
 
   if (
     matchingItem.submenu == null ||
-    matchingItem.submenu.filter(({ type }) => type !== "separator").length === 0
+    !matchingItem.submenu.some(({ type }) => type !== "separator")
   ) {
     menu.splice(matchingItemIndex, 1);
   }
+}
+
+function indexItems(menu) {
+  const actions = new Map(),
+    submenus = new Map();
+  // The linear search chooses the first occurrence when an authored menu
+  // contains duplicates. An action and submenu may share the same label.
+  for (let i = menu.length - 1; i >= 0; i--) {
+    const item = menu[i];
+    (item.submenu == null ? actions : submenus).set(item.id, i);
+  }
+  return { actions, submenus };
 }
 
 function findMatchingItemIndex(menu, { type, id, submenu }) {
@@ -103,7 +141,31 @@ function normalizeLabel(label) {
   return process.platform === "darwin" ? label : label.replace(/&/g, "");
 }
 
-function cloneMenuItem(item) {
+// Menu records contain callbacks alongside serializable data. Copy the
+// records and arrays at each ownership boundary, preserving function identity.
+function copyMenuData(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(copyMenuData);
+  const copy = { ...value };
+  for (const key of Object.keys(copy)) {
+    if (typeof copy[key] === "object" && copy[key] !== null) copy[key] = copyMenuData(copy[key]);
+  }
+  return copy;
+}
+
+function cloneMenuItem(source) {
+  return copyMenuItem(source, false);
+}
+
+function copyMenuItem(source, application) {
+  const item = {};
+  for (const key of application ? APPLICATION_FIELDS : ITEM_FIELDS) {
+    if (application ? !Object.hasOwn(source, key) : !(key in source)) continue;
+    const value = source[key];
+    if (key === "submenu" && value != null)
+      item.submenu = value.map((child) => copyMenuItem(child, application));
+    else item[key] = application ? copyMenuData(value) : value;
+  }
   if (item.scope != null) {
     if (typeof item.scope !== "string")
       throw new TypeError("Menu item scope must be a CSS selector");
@@ -112,40 +174,7 @@ function cloneMenuItem(item) {
   if (item.commandTarget != null && !["focus", "context"].includes(item.commandTarget)) {
     throw new TypeError("Menu commandTarget must be 'focus' or 'context'");
   }
-  item = _.pick(
-    item,
-    "type",
-    "label",
-    "mnemonic",
-    "id",
-    "enabled",
-    "checked",
-    "visible",
-    "command",
-    "scope",
-    "commandTarget",
-    "submenu",
-    "commandDetail",
-    "keyBindingCommand",
-    "keyBindingTarget",
-    "keyBindingLabel",
-    "role",
-    "accelerator",
-    "group",
-    "order",
-    "groupOrder",
-    "sortBy",
-    "before",
-    "after",
-    "beforeGroupContaining",
-    "afterGroupContaining",
-  );
-  if (item.id === null || item.id === undefined) {
-    item.id = normalizeLabel(item.label);
-  }
-  if (item.submenu != null) {
-    item.submenu = item.submenu.map((submenuItem) => cloneMenuItem(submenuItem));
-  }
+  item.id ??= normalizeLabel(item.label);
   return item;
 }
 
@@ -156,6 +185,29 @@ function cloneMenuItem(item) {
 // and an item written as `after: ["Copy"]` would be ignored by Lumine and moved
 // by Electron.
 const POSITIONING_KEYS = ["before", "after", "beforeGroupContaining", "afterGroupContaining"];
+
+const LAYOUT_KEYS = Object.freeze(["group", "order", "groupOrder", "sortBy"]);
+const APPLICATION_FIELDS = [
+  "type",
+  "label",
+  "mnemonic",
+  "id",
+  "enabled",
+  "checked",
+  "visible",
+  "command",
+  "scope",
+  "commandTarget",
+  "submenu",
+  "commandDetail",
+  "keyBindingCommand",
+  "keyBindingTarget",
+  "keyBindingLabel",
+  "role",
+  "accelerator",
+  ...LAYOUT_KEYS,
+];
+const ITEM_FIELDS = [...APPLICATION_FIELDS, ...POSITIONING_KEYS];
 
 // Remove them once they have done their work, or could never do any.
 function stripPositioningKeys(items) {
@@ -349,6 +401,9 @@ function acceleratorForKeystroke(keystroke) {
 }
 
 module.exports = {
+  LAYOUT_KEYS,
+  addApplicationItem,
+  copyMenuData,
   merge,
   unmerge,
   normalizeLabel,

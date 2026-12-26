@@ -1,5 +1,4 @@
 const path = require("path");
-const _ = require("@lumine-code/underscore-plus");
 const { ipcRenderer } = require("electron");
 const CSON = require("@lumine-code/season");
 const fs = require("@lumine-code/fs-plus");
@@ -155,23 +154,12 @@ module.exports = class MenuManager {
   }
 
   getTemplate() {
-    const template = _.deepClone(this.template);
-    const restoreCoreLayout = (items, parentPath = []) => {
-      for (const item of items) {
-        if (item.type === "separator") continue;
-        const itemPath = [...parentPath, item.id ?? MenuHelpers.normalizeLabel(item.label)];
-        const coreLayout = this.coreLayouts.get(JSON.stringify(itemPath));
-        if (coreLayout) {
-          for (const key of ["group", "order", "groupOrder", "sortBy"]) {
-            if (Object.hasOwn(coreLayout, key)) item[key] = _.deepClone(coreLayout[key]);
-            else delete item[key];
-          }
-        }
-        if (item.submenu) restoreCoreLayout(item.submenu, itemPath);
-      }
-    };
-    restoreCoreLayout(template);
-    return menuLayout(template, { platform: this.platform });
+    // menuLayout creates fresh rows and submenu arrays. Keep that copy and
+    // detach only the nested data it shares with the registration.
+    const items = restoreCoreLayout(this.template, this.coreLayouts);
+    const template = menuLayout(items, { platform: this.platform });
+    detachItemData(template);
+    return template;
   }
 
   ensureContextViewManager(document = globalThis.document) {
@@ -311,23 +299,13 @@ module.exports = class MenuManager {
    * @returns {Disposable} on which `.dispose()` can be called to remove the added menu items.
    */
   add(items) {
-    items = _.deepClone(items);
-    // The application menu has no positioning pass of its own — `sortMenuItems`
-    // is the context menu's. Left in place these would reach Electron's
-    // `Menu.buildFromTemplate`, which reads the same keys against `id` rather
-    // than `command`, so an item could be moved by a rule Lumine never applied.
-    // Stripped after the clone, so a package's own menu object is untouched.
-    MenuHelpers.stripPositioningKeys(items);
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.label == null) {
-        continue; // TODO: Should we emit a warning here?
-      }
-
-      this.merge(this.template, item);
+    const registered = [];
+    for (const item of items) {
+      if (item.label == null) continue;
+      registered.push(this.merge(this.template, item));
     }
     this.update();
-    return new Disposable(() => this.remove(items));
+    return new Disposable(() => this.remove(registered));
   }
 
   remove(items) {
@@ -392,22 +370,24 @@ module.exports = class MenuManager {
       const platformMenuPath = fs.resolve(menusDirPath, process.platform, ["json", "jsonc"]);
       ({ menu } = CSON.readFileSync(platformMenuPath));
     }
-    const rememberSubmenus = (items, parentPath = []) => {
+    const rememberSubmenus = (items, layouts, parentPath = []) => {
       for (const item of items) {
         if (item.type === "separator") continue;
         const id = item.id ?? MenuHelpers.normalizeLabel(item.label);
         const itemPath = [...parentPath, id];
-        this.coreLayouts.set(
-          JSON.stringify(itemPath),
-          _.pick(item, "group", "order", "groupOrder", "sortBy"),
-        );
+        const layout = {};
+        for (const key of MenuHelpers.LAYOUT_KEYS) {
+          if (Object.hasOwn(item, key)) layout[key] = item[key];
+        }
+        layouts.set(id, layout);
         if (item.submenu) {
           this.structuralIds.add(itemPath.join("/"));
-          rememberSubmenus(item.submenu, itemPath);
+          layout.children = new Map();
+          rememberSubmenus(item.submenu, layout.children, itemPath);
         }
       }
     };
-    rememberSubmenus(menu);
+    rememberSubmenus(menu, this.coreLayouts);
     return this.add(menu);
   }
 
@@ -415,7 +395,7 @@ module.exports = class MenuManager {
   // appended to the bottom of existing menus where possible.
   merge(menu, item) {
     this.#packageMenusNeedSort = true;
-    MenuHelpers.merge(menu, item);
+    return MenuHelpers.addApplicationItem(menu, item);
   }
 
   unmerge(menu, item) {
@@ -441,8 +421,7 @@ module.exports = class MenuManager {
   }
 
   #sortPackagesMenu() {
-    const packagesMenu = _.find(
-      this.template,
+    const packagesMenu = this.template.find(
       ({ id }) => MenuHelpers.normalizeLabel(id) === "Packages",
     );
     if (!(packagesMenu && packagesMenu.submenu != null)) {
@@ -485,3 +464,32 @@ module.exports = class MenuManager {
     return this.update();
   }
 };
+
+// Descend only through core-owned paths. A package can share a label at
+// another depth without inheriting a layout or paying for a serialized path.
+function restoreCoreLayout(items, layouts) {
+  if (!layouts?.size) return items;
+  return items.map((item) => {
+    if (item.type === "separator") return item;
+    const layout = layouts.get(item.id ?? MenuHelpers.normalizeLabel(item.label));
+    if (!layout) return item;
+    const copy = { ...item };
+    for (const key of MenuHelpers.LAYOUT_KEYS) {
+      if (Object.hasOwn(layout, key)) copy[key] = layout[key];
+      else delete copy[key];
+    }
+    if (item.submenu) copy.submenu = restoreCoreLayout(item.submenu, layout.children);
+    return copy;
+  });
+}
+
+function detachItemData(items) {
+  for (const item of items) {
+    for (const key of Object.keys(item)) {
+      const value = item[key];
+      if (!value || typeof value !== "object") continue;
+      if (key === "submenu" && Array.isArray(value)) detachItemData(value);
+      else item[key] = MenuHelpers.copyMenuData(value);
+    }
+  }
+}
