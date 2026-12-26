@@ -1,6 +1,7 @@
 const { requireModule } = require("./module-utils");
 const focusTestWindow = require("./focus-test-window");
 const { setTimeout: delay } = require("node:timers/promises");
+const temp = require("@lumine-code/fs-temp");
 
 const HEADLESS_TEARDOWN_TIMEOUT_MS = 5000;
 
@@ -29,6 +30,21 @@ module.exports = async function ({ blobStore }) {
     return true;
   };
   const exitWithStatusCode = async (status) => {
+    // Close the shared file watcher before removing tracked fixtures, including
+    // when a test file throws during registration. Electron can bypass the
+    // renderer's process exit handlers when the main process shuts down.
+    try {
+      await waitForHeadlessTeardown(globalThis.lumine?.fileWatchClient?.close());
+    } catch (error) {
+      console.error("Could not close the test window's file watcher", error);
+      status = 1;
+    }
+    try {
+      temp.cleanupSync();
+    } catch (error) {
+      console.error("Could not remove tracked test fixtures", error);
+      status = 1;
+    }
     try {
       await waitForHeadlessTeardown(flushOutputStreams());
     } catch {
@@ -184,14 +200,7 @@ module.exports = async function ({ blobStore }) {
       legacyTestRunner,
     });
 
-    if (getWindowLoadSettings().headless) {
-      // Package specs may create native file watchers that outlive their
-      // buffers briefly. Stop the shared manager before flushing output and
-      // asking Electron to exit, or a macOS watcher worker can keep an
-      // otherwise-complete headless suite alive indefinitely.
-      await waitForHeadlessTeardown(globalThis.lumine?.fileWatchClient.close());
-      await exitWithStatusCode(statusCode);
-    }
+    if (headless) await exitWithStatusCode(statusCode);
   } catch (error) {
     if (getWindowLoadSettings().headless) {
       console.error(error.stack || error);

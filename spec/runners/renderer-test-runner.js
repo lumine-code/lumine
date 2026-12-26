@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("@lumine-code/fs-plus");
+const temp = require("@lumine-code/fs-temp");
 const { inspect } = require("node:util");
 const { beforeEach, afterEach, describe, it, mock } = require("node:test");
 const runInElectron = require("./node-test-runner");
@@ -22,6 +23,7 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
   );
   if ([...files].some((file) => !/\.test\.jsx?$/.test(file)))
     throw new Error("Run legacy and Node suites separately.");
+  if (headless) temp.track();
   for (const file of files) registerTestModule(file);
   const cleanup = require("../helpers/open-test-environment")(buildEnvironment);
   const errorReporting = require("../helpers/spec-error-reporting")(lumine, { headless });
