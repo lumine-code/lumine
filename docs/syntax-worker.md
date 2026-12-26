@@ -1,6 +1,6 @@
 # Syntax analysis ownership
 
-The editor uses one worker per window to own Tree-sitter parsers, WASM trees, injection layers and queries. The renderer owns the authoritative TextBuffer, selections, undo history and presentation. The production renderer holds no syntax tree. The inline backend remains available for parser tests and controlled performance comparisons. The Jasmine runner defaults to inline for engine-level fixtures; set `LUMINE_SYNTAX_EXECUTION=worker` to run package scenarios against the application backend.
+The editor uses one worker per window to own Tree-sitter parsers, WASM trees, injection layers and queries. The renderer owns the authoritative TextBuffer, selections, undo history and presentation. The production renderer holds no syntax tree. The inline backend remains available for parser tests and controlled performance comparisons. The renderer test runner defaults to inline mode for engine-level fixtures. Set `LUMINE_SYNTAX_EXECUTION=worker` to run package scenarios against the application backend.
 
 The editor manifest declares the optional packages used by integration specs in `specPackages`. A full workspace resolves them from sibling repositories. In a standalone checkout, run `node script/install-spec-packages.js --package . --home <isolated-home>` and run tests with `LUMINE_HOME` pointing at that home. CI provisions it automatically. These test packages remain outside the bundled distribution.
 
