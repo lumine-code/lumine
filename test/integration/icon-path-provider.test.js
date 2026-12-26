@@ -82,7 +82,7 @@ describe("the built-in path icon provider", () => {
       assert.deepEqual(classesFor({ path: "/nope/thing", hints: { directory: true } }), [
         "icon-file-directory",
       ]);
-      assert.ok(!(spy.mock.callCount() > 0));
+      assert.equal(spy.mock.callCount(), 0);
     });
 
     it("skips the disk for a file too", (t) => {
@@ -90,7 +90,7 @@ describe("the built-in path icon provider", () => {
       assert.deepEqual(classesFor({ path: write("a.png"), hints: { directory: false } }), [
         "icon-file-media",
       ]);
-      assert.ok(!(spy.mock.callCount() > 0));
+      assert.equal(spy.mock.callCount(), 0);
     });
 
     // A virtual path — an entry inside an archive — cannot be stat'd, and
@@ -100,7 +100,7 @@ describe("the built-in path icon provider", () => {
       assert.deepEqual(classesFor({ path: "/a.zip/inner/x.png", hints: { virtual: true } }), [
         "icon-file-media",
       ]);
-      assert.ok(!(spy.mock.callCount() > 0));
+      assert.equal(spy.mock.callCount(), 0);
     });
 
     // The order here is the one tree-view used before the registry owned it.

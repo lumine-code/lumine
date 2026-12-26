@@ -1,5 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextEditor = require("../../src/text-editor");
 const TextBuffer = require("../../src/text-buffer");
 const { PieceTree } = require("../../src/text-model");
@@ -26,9 +27,7 @@ describe("Snapshot-backed editor operations", () => {
     testContext.mock.method(
       editor,
       "getTextInBufferRange",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Whole-selection materialization"),
+      mockResults.throws("Whole-selection materialization"),
     );
     editor.duplicateLines();
     const duplicated = buffer.getTextSnapshot();
@@ -216,9 +215,7 @@ describe("Snapshot-backed editor operations", () => {
     testContext.mock.method(
       buffer,
       "getTextInRange",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Whole-range string read"),
+      mockResults.throws("Whole-range string read"),
     );
     assert.equal(
       buffer.setTextInIndependentRanges([{ range: buffer.getRange(), text: source }]),
@@ -426,13 +423,7 @@ describe("Snapshot-backed editor operations", () => {
     const text = indent + word + "   one  two    three\r\n" + indent + "\r\n\u00a0    four";
     const buffer = new TextBuffer(text);
     editor = new TextEditor({ buffer, autoHeight: false });
-    testContext.mock.method(
-      buffer,
-      "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Whole-line read"),
-    );
+    testContext.mock.method(buffer, "lineForRow", mockResults.throws("Whole-line read"));
 
     editor.collapseContentSpaces();
     assert.equal(
@@ -448,13 +439,7 @@ describe("Snapshot-backed editor operations", () => {
     const text = " \t" + tail + "\r\n   two\r\n\t ";
     const buffer = new TextBuffer(text);
     editor = new TextEditor({ buffer, autoHeight: false, tabLength: 4, softTabs: true });
-    testContext.mock.method(
-      buffer,
-      "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Whole-line read"),
-    );
+    testContext.mock.method(buffer, "lineForRow", mockResults.throws("Whole-line read"));
     const options = { commentStrings: { commentStartString: "//" } };
 
     editor.toggleLineCommentsForBufferRows(0, 2, options);
@@ -476,13 +461,7 @@ describe("Snapshot-backed editor operations", () => {
     editor.setCursorBufferPosition([0, row.length]);
     editor.addCursorAtBufferPosition([1, row.length]);
     const original = editor.getCursorBufferPositions();
-    testContext.mock.method(
-      buffer,
-      "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Whole-line read"),
-    );
+    testContext.mock.method(buffer, "lineForRow", mockResults.throws("Whole-line read"));
     const options = { commentStrings: { commentStartString: "/*", commentEndString: "*/" } };
 
     editor.toggleLineCommentsInSelection(options);
@@ -535,13 +514,7 @@ describe("Snapshot-backed editor operations", () => {
       correctSelection: true,
       selection: editor.getLastSelection(),
     };
-    testContext.mock.method(
-      buffer,
-      "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Whole-line reads forbidden"),
-    );
+    testContext.mock.method(buffer, "lineForRow", mockResults.throws("Whole-line reads forbidden"));
     await editor.toggleLineCommentsForBufferRows(0, 0, options);
     assert.equal(buffer.getLength(), source.length + 6);
     assert.equal(buffer.getTextSnapshot().slice(0, 7), "/* text");

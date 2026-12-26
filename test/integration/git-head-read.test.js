@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 const GitRepository = require("../../src/git-repository");
@@ -10,11 +11,7 @@ const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-
 describe("fresh Git HEAD reads", () => {
   it("queries just the symbolic ref and resolved object ID", async (t) => {
     const runner = {
-      run: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(""),
-      ),
+      run: t.mock.fn(mockResults.resolves("")),
     };
     const provider = new GitRepositoryRefsProvider({ runner });
     const signal = new AbortController().signal;

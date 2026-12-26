@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 describe("Auto-indent plans", () => {
   const editors = [];
   beforeEach(async () => {
@@ -71,9 +72,7 @@ describe("Auto-indent plans", () => {
     t.mock.method(
       mode,
       "suggestedIndentForBufferRows",
-      ((value) => () => {
-        return value;
-      })(
+      mockResults.returns(
         new Map([
           [0, null],
           [1, undefined],
@@ -188,9 +187,7 @@ describe("Auto-indent plans", () => {
       t.mock.method(
         mode,
         "atGrammarSettlement",
-        ((value) => () => {
-          return value;
-        })(
+        mockResults.returns(
           new Promise((done) => {
             resolve = done;
           }),
@@ -198,7 +195,7 @@ describe("Auto-indent plans", () => {
       );
       const suggest = t.mock.method(mode, "suggestedIndentForBufferRows");
       const pending = editor.autoIndentBufferRows(0, 2);
-      assert.ok(!(suggest.mock.callCount() > 0));
+      assert.equal(suggest.mock.callCount(), 0);
       if (stale) editor.getBuffer().append("\n// later");
       mode.publicationPending = false;
       resolve();
@@ -218,9 +215,7 @@ describe("Auto-indent plans", () => {
     t.mock.method(
       mode,
       "atTransactionEnd",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({
+      mockResults.resolves({
         range: editor.getBuffer().getRange(),
         autoIndentRequests: 1,
       }),

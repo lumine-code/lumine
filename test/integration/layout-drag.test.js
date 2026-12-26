@@ -42,7 +42,7 @@ describe("layout drags", () => {
     subscription = onDidEndLayoutDrag(ended);
 
     const drag = begin();
-    assert.ok(!(ended.mock.callCount() > 0));
+    assert.equal(ended.mock.callCount(), 0);
 
     drag.dispose();
     assert.equal(ended.mock.callCount(), 1);
@@ -72,7 +72,7 @@ describe("layout drags", () => {
 
     divider.dispose();
     assert.equal(isLayoutDragActive(), true);
-    assert.ok(!(ended.mock.callCount() > 0));
+    assert.equal(ended.mock.callCount(), 0);
 
     dockHandle.dispose();
     assert.equal(isLayoutDragActive(), false);

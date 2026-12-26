@@ -23,14 +23,11 @@ describe("AnimationFrame", () => {
     const delivered = [];
     for (let i = 0; i < 500; i++) frame.schedule(owner, (time) => delivered.push([i, time]));
     assert.equal(frame.pending, true);
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(owner.callbacks),
-      1,
-    );
+    assert.equal(owner.callbacks.length, 1);
     owner.callbacks[0](123);
     assert.deepEqual(delivered, [[499, 123]]);
     assert.equal(frame.pending, false);
-    assert.ok(!(owner.cancelAnimationFrame.mock.callCount() > 0));
+    assert.equal(owner.cancelAnimationFrame.mock.callCount(), 0);
   });
 
   it("cancels against the original owner when moving away and back", (t) => {
@@ -55,8 +52,8 @@ describe("AnimationFrame", () => {
     a.callbacks[0]();
     b.callbacks[0]();
     assert.equal(frame.pending, true);
-    assert.ok(!(old.mock.callCount() > 0));
-    assert.ok(!(fresh.mock.callCount() > 0));
+    assert.equal(old.mock.callCount(), 0);
+    assert.equal(fresh.mock.callCount(), 0);
     a.callbacks[1](2);
     assert.deepEqual(
       fresh.mock.calls.map((call) => call.arguments),
@@ -118,13 +115,10 @@ describe("AnimationFrame", () => {
     subscriptions.dispose();
     frame.dispose();
     frame.schedule(owner, callback);
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(owner.callbacks),
-      2,
-    );
+    assert.equal(owner.callbacks.length, 2);
     assert.equal(owner.cancelAnimationFrame.mock.callCount(), 2);
     for (const fn of owner.callbacks) fn(27);
     assert.equal(frame.pending, false);
-    assert.ok(!(callback.mock.callCount() > 0));
+    assert.equal(callback.mock.callCount(), 0);
   });
 });

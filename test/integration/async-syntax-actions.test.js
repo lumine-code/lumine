@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextEditor = require("../../src/text-editor");
 const Range = require("../../src/range");
 const { setTimeout } = require("node:timers");
@@ -82,11 +83,7 @@ describe("Asynchronous syntax actions", () => {
   });
 
   it("stops redundant queued requests when no larger node exists", async (t) => {
-    const query = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })(gate),
-    );
+    const query = t.mock.fn(mockResults.returns(gate));
     mode.syntaxSelectionRanges = query;
     const pending = Array.from({ length: 8 }, () => editor.selectLargerSyntaxNode());
     release([null]);

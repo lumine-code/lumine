@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const GitRepositoryStatusProvider = require("../../src/git-repository-status-provider");
 const {
   EMPTY_STATUS_SNAPSHOT,
@@ -138,11 +139,7 @@ describe("Repository status snapshots", () => {
 
   it("uses the whole repository and only includes ignored files on request", async (t) => {
     const runner = {
-      run: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })("status"),
-      ),
+      run: t.mock.fn(mockResults.resolves("status")),
     };
     const provider = new GitRepositoryStatusProvider({ runner });
 

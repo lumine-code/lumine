@@ -148,7 +148,7 @@ describe("targeted key binding hints", () => {
       matchesWorkspace.mock.calls.map((call) => call.arguments),
       [[".hint-editor"]],
     );
-    assert.ok(!(dispatch.mock.callCount() > 0));
+    assert.equal(dispatch.mock.callCount(), 0);
     assert.equal(keymaps.queuedKeystrokes, queued);
     assert.equal(keymaps.pendingPartialMatches, pending);
   });

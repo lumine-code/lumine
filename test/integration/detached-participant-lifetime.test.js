@@ -80,6 +80,6 @@ describe("Window participant registration lifetime", () => {
     );
     const attached = t.mock.fn();
     registrations.push(lumine.views.addWindowParticipant(root, { didAttachToWindow: attached }));
-    assert.ok(attached.mock.callCount() > 0);
+    assert.notEqual(attached.mock.callCount(), 0);
   });
 });

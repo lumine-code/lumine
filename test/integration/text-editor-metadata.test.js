@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { TextBuffer, TextEditor } = require("lumine");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -22,9 +23,7 @@ describe("TextEditor metadata", () => {
     t.mock.method(
       editor.buffer,
       "getText",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Metadata must not flatten the buffer"),
+      mockResults.throws("Metadata must not flatten the buffer"),
     );
     assert.partialDeepStrictEqual(rows(), {
       encoding: "utf8",
@@ -50,17 +49,17 @@ describe("TextEditor metadata", () => {
     const changed = t.mock.fn();
     const subscription = editor.onDidChangeMetadata(changed);
     editor.setEncoding("utf16le");
-    assert.ok(changed.mock.callCount() > 0);
+    assert.notEqual(changed.mock.callCount(), 0);
     assert.equal(rows().encoding, "utf16le");
     changed.mock.resetCalls();
     editor.setReadOnly(true);
-    assert.ok(changed.mock.callCount() > 0);
+    assert.notEqual(changed.mock.callCount(), 0);
     assert.equal(rows()["read-only"], true);
     subscription.dispose();
     changed.mock.resetCalls();
     editor.setEncoding("utf8");
     editor.setReadOnly(false);
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
   });
 
   it("invalidates after text settles", (t) => {
@@ -68,7 +67,7 @@ describe("TextEditor metadata", () => {
     const subscription = editor.onDidChangeMetadata(changed);
     editor.setText("updated");
     editor.buffer.emitDidStopChangingEvent();
-    assert.ok(changed.mock.callCount() > 0);
+    assert.notEqual(changed.mock.callCount(), 0);
     assert.equal(rows().length, 7);
     subscription.dispose();
   });
@@ -93,14 +92,14 @@ describe("TextEditor metadata", () => {
       await fs.utimes(filePath, nextDate, nextDate);
       await buffer.reload();
 
-      assert.ok(changed.mock.callCount() > 0);
-      assert.ok(!(textChanged.mock.callCount() > 0));
+      assert.notEqual(changed.mock.callCount(), 0);
+      assert.equal(textChanged.mock.callCount(), 0);
       assert.deepEqual(editor.getMetadata(), before);
       assert.equal((await fs.stat(filePath)).mtime.getTime(), nextDate.getTime());
       subscription.dispose();
       changed.mock.resetCalls();
       await buffer.reload();
-      assert.ok(!(changed.mock.callCount() > 0));
+      assert.equal(changed.mock.callCount(), 0);
       textSubscription.dispose();
     } finally {
       editor.destroy();

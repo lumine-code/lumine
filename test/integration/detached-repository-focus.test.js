@@ -10,6 +10,6 @@ describe("Repository freshness in editor windows", () => {
     const refresh = t.mock.method(lumine.repositories, "handleWindowFocus", () => {});
     const window = extra.getDOMWindow();
     window.dispatchEvent(new window.Event("focus"));
-    assert.ok(refresh.mock.callCount() > 0);
+    assert.notEqual(refresh.mock.callCount(), 0);
   });
 });

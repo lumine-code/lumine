@@ -260,7 +260,7 @@ describe("ConfigFile", () => {
       reads[0](null, { value: "obsolete" });
       reads[1](null, { value: "obsolete" });
       await older;
-      assert.ok(!(updated.mock.callCount() > 0));
+      assert.equal(updated.mock.callCount(), 0);
       reads[2](null, { value: "saved" });
       await Promise.all([newer, update]);
       assert.equal(updated.mock.callCount(), 1);

@@ -296,7 +296,7 @@ describe("block decoration property lifecycle", () => {
     assert.equal(rowTop(2), originalRowTop + 60);
     element.setScrollTop(300);
     block.setAttribute("data-block-decoration-selected", "");
-    assert.ok(!(block.onDeselect.mock.callCount() > 0));
+    assert.equal(block.onDeselect.mock.callCount(), 0);
 
     decoration.destroy();
     component.updateSync();

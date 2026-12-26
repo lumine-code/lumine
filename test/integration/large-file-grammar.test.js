@@ -1,6 +1,7 @@
 const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const fs = require("@lumine-code/fs-plus");
 const Environment = require("../../src/environment");
 const TextBuffer = require("../../src/text-buffer");
@@ -44,13 +45,7 @@ describe("Syntax analysis size limit", () => {
       const pkg = await lumine.packages.activatePackage(name);
       await pkg.resourceLoadPromise;
     }
-    t.mock.method(
-      lumine.applicationDelegate,
-      "confirm",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(0),
-    );
+    t.mock.method(lumine.applicationDelegate, "confirm", mockResults.resolves(0));
   });
 
   afterEach(() => {
@@ -86,14 +81,10 @@ describe("Syntax analysis size limit", () => {
 
   it("does not load or register a file refused at the opening gate", async (t) => {
     reportDiskSize(40 * mebibyte);
-    lumine.applicationDelegate.confirm.mock.mockImplementation(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(1),
-    );
+    lumine.applicationDelegate.confirm.mock.mockImplementation(mockResults.resolves(1));
     const load = t.mock.method(TextBuffer, "load");
     assert.equal(await lumine.workspace.open("sample.js"), undefined);
-    assert.ok(!(load.mock.callCount() > 0));
+    assert.equal(load.mock.callCount(), 0);
     assert.deepEqual(lumine.project.getBuffers(), []);
     assert.deepEqual(pauseWarnings(), []);
   });
@@ -104,7 +95,7 @@ describe("Syntax analysis size limit", () => {
     assert.equal(buffer.getLanguageMode().getGrammar().scopeName, "source.js");
     assert.equal(await buffer.analyzeSyntax(absentAnalysis, "scan"), null);
     assert.equal(pauseWarnings().length, 1);
-    assert.ok(!(lumine.applicationDelegate.confirm.mock.callCount() > 0));
+    assert.equal(lumine.applicationDelegate.confirm.mock.callCount(), 0);
   });
 
   it("pauses at the exact limit when pasting into an initially empty untitled editor", async () => {
@@ -172,7 +163,7 @@ describe("Syntax analysis size limit", () => {
       assert.equal(buffer.getSyntaxSnapshotToken(), null);
       assert.equal(await split.analyzeSyntax(absentAnalysis, "scan"), null);
       if (backend === "worker") {
-        assert.ok(!(sendEdits.mock.callCount() > 0));
+        assert.equal(sendEdits.mock.callCount(), 0);
         assert.equal(mode.session.closed, true);
         assert.equal(
           [...mode.service.sessions.values()].some((entry) => entry.buffer === buffer),
@@ -187,7 +178,7 @@ describe("Syntax analysis size limit", () => {
         (await split.analyzeSyntax(analysis, "rootChildren")).includes("const updated = 2;"),
       );
       assert.equal(editor.isFoldedAtBufferRow(2), true);
-      assert.ok(!(grammarChanged.mock.callCount() > 0));
+      assert.equal(grammarChanged.mock.callCount(), 0);
       assert.deepEqual(
         availabilityChanged.mock.calls.map((call) => call.arguments),
         [[paused], [{ available: true }]],
@@ -219,7 +210,7 @@ describe("Syntax analysis size limit", () => {
     });
 
     assert.equal(editor.getText(), javascript + clipboardText);
-    assert.ok(!(prepareIndent.mock.callCount() > 0));
+    assert.equal(prepareIndent.mock.callCount(), 0);
     assert.deepEqual(editor.getSyntaxAvailability(), paused);
   });
 

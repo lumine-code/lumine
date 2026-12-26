@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const ACCENT_SOURCE_PATH = "lumine://accent-color";
 
 function accentStyleElement() {
@@ -19,9 +20,7 @@ describe("the system accent color", () => {
     t.mock.method(
       lumine.themes.applicationDelegate,
       "invokeApp",
-      ((value) => () => {
-        return value;
-      })(Promise.resolve(null)),
+      mockResults.returns(Promise.resolve(null)),
     );
     lumine.themes.systemAccentColor = null;
   });
@@ -45,7 +44,7 @@ describe("the system accent color", () => {
       lumine.config.set("theme.accentSource", "theme");
       await lumine.themes.refreshSystemAccentColor();
 
-      assert.ok(!(lumine.themes.applicationDelegate.invokeApp.mock.callCount() > 0));
+      assert.equal(lumine.themes.applicationDelegate.invokeApp.mock.callCount(), 0);
     });
   });
 
@@ -166,9 +165,7 @@ describe("the system accent color", () => {
 
     it("reads the starting color from the main process", async () => {
       lumine.themes.applicationDelegate.invokeApp.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve("#0078d4")),
+        mockResults.returns(Promise.resolve("#0078d4")),
       );
 
       await lumine.themes.refreshSystemAccentColor();
@@ -184,15 +181,13 @@ describe("the system accent color", () => {
     it("keeps the theme's accent when the main process cannot answer", async (t) => {
       t.mock.method(console, "warn", () => {});
       lumine.themes.applicationDelegate.invokeApp.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })(Promise.reject(new Error("no accent color here"))),
+        mockResults.returns(Promise.reject(new Error("no accent color here"))),
       );
 
       await lumine.themes.refreshSystemAccentColor();
 
       assert.equal(accentStyleElement(), undefined);
-      assert.ok(console.warn.mock.callCount() > 0);
+      assert.notEqual(console.warn.mock.callCount(), 0);
     });
   });
 });

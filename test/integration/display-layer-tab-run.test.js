@@ -1,5 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextBuffer = require("../../src/text-buffer");
 const Point = require("../../src/point");
 const { isWrapBoundary } = require("../../src/text-utils");
@@ -134,9 +135,7 @@ describe("DisplayLayer tab translation across text runs", () => {
     testContext.mock.method(
       layer.buffer,
       "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Read a whole source line"),
+      mockResults.throws("Read a whole source line"),
     );
     const source = layer.buffer.getTextSnapshot();
     const reads = testContext.mock.method(Object.getPrototypeOf(source), "slice");
@@ -159,9 +158,7 @@ describe("DisplayLayer tab translation across text runs", () => {
     testContext.mock.method(
       layer.buffer,
       "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Read a whole source line"),
+      mockResults.throws("Read a whole source line"),
     );
     const source = layer.buffer.getTextSnapshot();
     const reads = testContext.mock.method(Object.getPrototypeOf(source), "slice");

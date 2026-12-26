@@ -67,7 +67,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
       buffer.setTextInRange(range, text);
       expectedBuffer.setTextInRange(range, text);
 
-      assert.ok(!(update.mock.callCount() > 0));
+      assert.equal(update.mock.callCount(), 0);
       expectGeometryRetained(actual, geometry);
       assert.equal(events.mock.callCount(), 1);
       assert.deepEqual(normalizeEvents(events.mock.calls.at(-1).arguments[0]), [
@@ -110,7 +110,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
         ],
         "A9_zA9_zA9",
       );
-      assert.ok(!(update.mock.callCount() > 0));
+      assert.equal(update.mock.callCount(), 0);
       expectGeometryRetained(pair.actual, geometry);
       expectEquivalentLayouts(pair.actual, pair.expected);
     }
@@ -144,7 +144,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
       "ABC_123",
     );
 
-    for (const update of updates) assert.ok(!(update.mock.callCount() > 0));
+    for (const update of updates) assert.equal(update.mock.callCount(), 0);
     assert.equal(copy.layoutState, pair.actual.layoutState);
     assert.notEqual(copy.cachedScreenLines, pair.actual.cachedScreenLines);
     for (const event of events) assert.equal(event.mock.callCount(), 1);
@@ -188,7 +188,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
       pair.expectedBuffer[operation]();
       expectEquivalentLayouts(pair.actual, pair.expected);
     }
-    assert.ok(!(update.mock.callCount() > 0));
+    assert.equal(update.mock.callCount(), 0);
     assert.equal(events.mock.callCount(), 3);
   });
 
@@ -281,7 +281,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
       const update = testContext.mock.method(pair.actual, "updateSpatialIndex");
       pair.buffer.setTextInRange(range, text);
       pair.expectedBuffer.setTextInRange(range, text);
-      assert.ok(update.mock.callCount() > 0);
+      assert.notEqual(update.mock.callCount(), 0);
       expectEquivalentLayouts(pair.actual, pair.expected);
     });
   }
@@ -311,7 +311,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
       "Z".repeat(9),
     );
     assert.equal(pair.actual.foldsMarkerLayer.getMarkers().length, 0);
-    assert.ok(update.mock.callCount() > 0);
+    assert.notEqual(update.mock.callCount(), 0);
     expectEquivalentLayouts(pair.actual, pair.expected);
   });
 
@@ -337,7 +337,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
         ],
         "ZZ",
       );
-      assert.ok(update.mock.callCount() > 0);
+      assert.notEqual(update.mock.callCount(), 0);
       expectEquivalentLayouts(pair.actual, pair.expected);
     }
   });
@@ -364,7 +364,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
       ],
       "ZZ",
     );
-    assert.ok(!(update.mock.callCount() > 0));
+    assert.equal(update.mock.callCount(), 0);
     regular.displayLayer.reset({ ratioForCharacter: () => 1 });
     assert.equal(regular.displayLayer.hasStandardCharacterWidth(), false);
 
@@ -393,7 +393,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
       ],
       "ZZ",
     );
-    assert.ok(update.mock.callCount() > 0);
+    assert.notEqual(update.mock.callCount(), 0);
     expectEquivalentLayouts(pair.actual, pair.expected);
   });
 
@@ -482,7 +482,7 @@ describe("DisplayLayer geometry-preserving replacements", () => {
         emitHighlighting(pair.buffer);
         emitHighlighting(pair.expectedBuffer);
       }
-      assert.ok(!(update.mock.callCount() > 0));
+      assert.equal(update.mock.callCount(), 0);
       for (let row = 0; row < previousLines.length - 1; row++) {
         assert.equal(pair.actual.cachedScreenLines.get(row), undefined);
       }

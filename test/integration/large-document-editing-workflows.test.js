@@ -388,7 +388,7 @@ describe("Large document editing workflow differentials", () => {
       assert.equal(nativeText, normalizeClipboard("  α😀\r\n"));
       assert.equal(clipboard.metadata.fullLine, true);
       assert.equal(clipboard.metadata.selections, undefined);
-      assert.ok(!(changed.mock.callCount() > 0));
+      assert.equal(changed.mock.callCount(), 0);
       assertEqual(selections(editor), before, "readonly pure copy preserves selections");
     } finally {
       subscription.dispose();
@@ -621,7 +621,7 @@ describe("Large document editing workflow differentials", () => {
     merge.mock.resetCalls();
     try {
       buffer.append("tail");
-      assert.ok(!(merge.mock.callCount() > 0));
+      assert.equal(merge.mock.callCount(), 0);
       assert.equal(buffer.getText(), "xxtail");
     } finally {
       buffer.release();

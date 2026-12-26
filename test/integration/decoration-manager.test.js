@@ -89,7 +89,7 @@ describe("DecorationManager", function () {
       markerDecoration.destroy();
       assert.equal(decorationManager.decorationCountsByLayer.get(layer), 1);
       assert.equal(decorationManager.markerDecorationCountsByLayer.size, 0);
-      assert.ok(!(subscription.dispose.mock.callCount() > 0));
+      assert.equal(subscription.dispose.mock.callCount(), 0);
       assert.deepEqual(
         decorationManager.decorationPropertiesByMarkerForScreenRowRange(0, 1).get(marker),
         [layerDecoration.getProperties()],

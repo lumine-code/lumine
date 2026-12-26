@@ -45,7 +45,7 @@ describe("dialog action keyboard activation", () => {
     const keydown = buildKeydownEvent({ key: "Enter", target: cancel });
     lumine.keymaps.handleKeyboardEvent(keydown);
     assert.equal(keydown.defaultPrevented, false);
-    assert.ok(!(confirmed.mock.callCount() > 0));
+    assert.equal(confirmed.mock.callCount(), 0);
     assert.equal(host.isVisible(), true);
   });
 
@@ -61,7 +61,7 @@ describe("dialog action keyboard activation", () => {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     assert.equal(host.isVisible(), false);
     assert.equal(cancelled.mock.callCount(), 1);
-    assert.ok(!(confirmed.mock.callCount() > 0));
+    assert.equal(confirmed.mock.callCount(), 0);
   });
 
   itWithDocumentFocus("moves one field per physical Tab inside the modal focus trap", async () => {

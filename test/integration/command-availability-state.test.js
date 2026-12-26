@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 describe("command availability follows model state", () => {
   let registrations;
   beforeEach(() => {
@@ -25,9 +26,7 @@ describe("command availability follows model state", () => {
     const confirm = t.mock.method(
       pane.getContainer().getWindow(),
       "confirm",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(0),
+      mockResults.resolves(0),
     );
     const pendingEdit = Promise.withResolvers();
     let fileState = "unmodified";
@@ -48,14 +47,14 @@ describe("command availability follows model state", () => {
 
     const saving = lumine.commands.dispatch(lumine.workspace.element, "core:save");
     assert.equal(item.saveWithPreflight.mock.callCount(), 1);
-    assert.ok(!(confirm.mock.callCount() > 0));
-    assert.ok(!(write.mock.callCount() > 0));
+    assert.equal(confirm.mock.callCount(), 0);
+    assert.equal(write.mock.callCount(), 0);
     fileState = "conflicted";
     pendingEdit.resolve();
     await assert.doesNotReject(saving);
     assert.equal(confirm.mock.callCount(), 1);
     assert.equal(write.mock.callCount(), 1);
-    assert.ok(!(item.save.mock.callCount() > 0));
+    assert.equal(item.save.mock.callCount(), 0);
   });
 
   it("requires a path for copying and a known repository for Checkout HEAD", async () => {
@@ -81,12 +80,12 @@ describe("command availability follows model state", () => {
     const text = t.mock.method(editor, "getText");
     editor.setReadOnly(true);
     await globalThis.flushMicrotasks();
-    assert.ok(changes.mock.callCount() > 0);
-    assert.ok(!(text.mock.callCount() > 0));
+    assert.notEqual(changes.mock.callCount(), 0);
+    assert.equal(text.mock.callCount(), 0);
     changes.mock.resetCalls();
     editor.getBuffer().setPath(require("path").join(process.cwd(), "different-path.txt"));
     await globalThis.flushMicrotasks();
-    assert.ok(changes.mock.callCount() > 0);
+    assert.notEqual(changes.mock.callCount(), 0);
   });
 
   it("keeps local changes targeted and leaves registration changes global", (t) => {
@@ -118,7 +117,7 @@ describe("command availability follows model state", () => {
       .flatMap((row) => row.submenu ?? [])
       .find((row) => row.command === "window:save-all");
     assert.equal(saveAll.enabled, false);
-    assert.ok(!(scan.mock.callCount() > 0));
+    assert.equal(scan.mock.callCount(), 0);
   });
 
   it("invalidates Save All when a non-active custom pane item is added", async (t) => {
@@ -136,7 +135,7 @@ describe("command availability follows model state", () => {
     };
     pane.addItem(item, { activateItem: false });
     await globalThis.flushMicrotasks();
-    assert.ok(changes.mock.callCount() > 0);
+    assert.notEqual(changes.mock.callCount(), 0);
     assert.equal(lumine.commands.canDispatch(lumine.workspace.element, "window:save-all"), true);
   });
 
@@ -149,9 +148,7 @@ describe("command availability follows model state", () => {
       const confirm = t.mock.method(
         pane.getContainer().getWindow(),
         "confirm",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(overwrite ? 0 : 1),
+        mockResults.resolves(overwrite ? 0 : 1),
       );
       const reportError = t.mock.method(pane, "handleSaveError", () => {});
       const pendingEdit = Promise.withResolvers();
@@ -177,16 +174,16 @@ describe("command availability follows model state", () => {
       assert.equal(lumine.commands.canDispatch(target, command), true);
       const saving = lumine.commands.dispatch(target, command);
       assert.equal(item.savePendingChanges.mock.callCount(), 1);
-      assert.ok(!(confirm.mock.callCount() > 0));
-      assert.ok(!(write.mock.callCount() > 0));
+      assert.equal(confirm.mock.callCount(), 0);
+      assert.equal(write.mock.callCount(), 0);
       fileState = "conflicted";
       pending = false;
       pendingEdit.resolve();
       await assert.doesNotReject(saving);
       assert.equal(confirm.mock.callCount(), 1);
       assert.equal(write.mock.callCount(), overwrite ? 1 : 0);
-      assert.ok(!(item.save.mock.callCount() > 0));
-      assert.ok(!(reportError.mock.callCount() > 0));
+      assert.equal(item.save.mock.callCount(), 0);
+      assert.equal(reportError.mock.callCount(), 0);
     });
   }
 
@@ -196,9 +193,7 @@ describe("command availability follows model state", () => {
     const showSaveDialog = t.mock.method(
       owner,
       "showSaveDialog",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({ filePath: "chosen.txt" }),
+      mockResults.resolves({ filePath: "chosen.txt" }),
     );
     const pendingItem = {
       getFileState: () => "unmodified",
@@ -222,8 +217,8 @@ describe("command availability follows model state", () => {
     assert.equal(lumine.commands.canDispatch(pane.getElement(), "pane:save-items"), false);
     assert.equal(lumine.commands.canDispatch(lumine.workspace.element, "window:save-all"), false);
     await assert.deepEqual(await pane.saveItems(), []);
-    assert.ok(!(save.mock.callCount() > 0));
-    assert.ok(!(saveAs.mock.callCount() > 0));
+    assert.equal(save.mock.callCount(), 0);
+    assert.equal(saveAs.mock.callCount(), 0);
 
     pane.addItem({
       ...pendingItem,
@@ -240,7 +235,7 @@ describe("command availability follows model state", () => {
       saveAs.mock.calls.map((call) => call.arguments),
       [["chosen.txt"]],
     );
-    assert.ok(!(pendingItem.savePendingChanges.mock.callCount() > 0));
+    assert.equal(pendingItem.savePendingChanges.mock.callCount(), 0);
   });
 
   it("tolerates custom pane items whose optional subscription methods return nothing", () => {

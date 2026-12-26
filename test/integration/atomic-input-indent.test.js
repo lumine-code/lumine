@@ -545,7 +545,7 @@ describe("Atomic input indentation", () => {
     const publications = [];
     editor.getBuffer().onDidApplyChanges(() => publications.push(editor.getText()));
     for (let i = 0; i < 20; i++) await editor.insertNewline();
-    assert.ok(!(scan.mock.callCount() > 0));
+    assert.equal(scan.mock.callCount(), 0);
     assert.equal(publications.length, 20);
     assert.equal(
       publications.every((text) => text.endsWith("\n\t  ")),
@@ -575,7 +575,7 @@ describe("Atomic input indentation", () => {
     editor.setCursorBufferPosition([0, 0]);
     const scan = testContext.mock.method(mode, "prepareInputIndentation");
     for (let i = 0; i < 20; i++) await dispatchInput(editor, () => editor.insertNewline());
-    assert.ok(!(scan.mock.callCount() > 0));
+    assert.equal(scan.mock.callCount(), 0);
     assert.equal(editor.getText(), "\n".repeat(20) + original);
     assert.deepEqual(editor.getCursorBufferPosition().serialize(), [20, 0]);
     for (let i = 0; i < 20; i++) editor.undo();
@@ -595,7 +595,7 @@ describe("Atomic input indentation", () => {
       .onDidApplyChanges(() => publications.push(editor.getCursorBufferPosition()));
     for (let i = 0; i < 50; i++) await dispatchInput(editor, () => editor.insertNewline());
     sub.dispose();
-    assert.ok(!(scan.mock.callCount() > 0));
+    assert.equal(scan.mock.callCount(), 0);
     assert.equal(publications.length, 50);
     assert.equal(editor.getText(), "\n".repeat(50) + original);
     assert.deepEqual(editor.getCursorBufferPosition().serialize(), [50, 0]);
@@ -608,7 +608,7 @@ describe("Atomic input indentation", () => {
     editor.setCursorBufferPosition([2, 0]);
     const scan = testContext.mock.method(mode, "prepareInputIndentation");
     await editor.insertNewline();
-    assert.ok(scan.mock.callCount() > 0);
+    assert.notEqual(scan.mock.callCount(), 0);
     assert.equal(editor.getText(), "if ready:\n\n\n    value = 1");
   });
 
@@ -742,7 +742,7 @@ describe("Atomic input indentation", () => {
       published.push(editor.lineTextForBufferRow(1));
     });
     await editor.insertNewline();
-    assert.ok(!(streaming.mock.callCount() > 0));
+    assert.equal(streaming.mock.callCount(), 0);
     assert.deepEqual(published, ["    "]);
     assert.equal(
       changes.every((c) => c.oldRange.end.row <= 1 && c.newRange.end.row <= 1),

@@ -1,5 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
@@ -118,11 +119,7 @@ describe("Git write boundaries", () => {
   });
 
   it("rejects repository selectors in bound raw argv, including after config arguments", async (t) => {
-    const runRepositoryRaw = t.mock.fn(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({ exitCode: 0 }),
-    );
+    const runRepositoryRaw = t.mock.fn(mockResults.resolves({ exitCode: 0 }));
     const operations = new GitRepositoryOperations(
       { runRepositoryRaw },
       { workingDirectory: process.cwd() },
@@ -143,7 +140,7 @@ describe("Git write boundaries", () => {
         assert.equal(failure?.code, "ERR_GIT_REPOSITORY_SELECTOR", [...prefix, selector].join(" "));
       }
     }
-    assert.ok(!(runRepositoryRaw.mock.callCount() > 0));
+    assert.equal(runRepositoryRaw.mock.callCount(), 0);
     await operations.executeGit(["log", "--", "--git-dir=filename"]);
     assert.equal(runRepositoryRaw.mock.callCount(), 1);
   });
@@ -214,7 +211,7 @@ describe("Git write boundaries", () => {
     const next = registry.executeGit(["status"], directory, { readOnly: true });
     await Promise.resolve();
     await Promise.resolve();
-    assert.ok(!(bound.mock.callCount() > 0));
+    assert.equal(bound.mock.callCount(), 0);
     finish.resolve();
     assert.equal(await first, "written");
     assert.ok((await next).exitCode === 0);
@@ -225,7 +222,7 @@ describe("Git write boundaries", () => {
         [directory, { refresh: false }],
       ),
     );
-    assert.ok(!(unbound.mock.callCount() > 0));
+    assert.equal(unbound.mock.callCount(), 0);
   });
 
   it("applies branch policy to a raw write after discovering its uncached cwd", async (t) => {
@@ -247,7 +244,7 @@ describe("Git write boundaries", () => {
       .catch((error) => error);
     assert.equal(failure.code, "ERR_GIT_OPERATION_BLOCKED");
     assert.equal(failure.outcome, "not-started");
-    assert.ok(!(transport.mock.callCount() > 0));
+    assert.equal(transport.mock.callCount(), 0);
   });
 
   it("refuses a force push whose confirmation outlives a switch to a protected HEAD", async (t) => {

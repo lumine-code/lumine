@@ -1,5 +1,6 @@
 const { mock, describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { Emitter } = require("@lumine-code/event-kit");
 const { createStylesElement } = require("../../src/styles-element");
 const Pane = require("../../src/pane");
@@ -92,7 +93,7 @@ describe("workspace pane item operations", () => {
     assert.deepEqual(sourcePane.getItems(), [item]);
     assert.deepEqual(dockPane.getItems(), []);
     assert.equal(item.element.parentNode, parent);
-    assert.ok(!(added.mock.callCount() > 0));
+    assert.equal(added.mock.callCount(), 0);
     subscription.dispose();
     sourcePane.moveItemToPane(item, dockPane);
     assert.throws(
@@ -166,14 +167,10 @@ describe("workspace pane item operations", () => {
 
   it("skips disabled copying without reading a lazy copy factory", async (t) => {
     item.canCopy = () => false;
-    const factory = t.mock.fn(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Must stay unloaded"),
-    );
+    const factory = t.mock.fn(mockResults.throws("Must stay unloaded"));
     Object.defineProperty(item, "copy", { get: factory, configurable: true });
     await assert.deepEqual(await workspace.copyPaneItem(item, { splitDirection: "down" }), null);
-    assert.ok(!(factory.mock.callCount() > 0));
+    assert.equal(factory.mock.callCount(), 0);
   });
 
   it("preserves focused descendant input when moving its live pane item", async () => {
@@ -267,7 +264,7 @@ describe("workspace pane item operations", () => {
     assert.equal(sourcePane.getPendingItem(), null);
     assert.equal(targetPane.getPendingItem(), preview);
     assert.ok(targetPane.getItems().includes(preview));
-    assert.ok(!(preview.destroy.mock.callCount() > 0));
+    assert.equal(preview.destroy.mock.callCount(), 0);
     assert.equal(targetPane.getActiveItem(), result.item);
   });
 
@@ -316,8 +313,8 @@ describe("workspace pane item operations", () => {
       assert.equal(workspace.paneForItem(item), sourcePane);
       assert.equal(sourcePane.getPendingItem(), item);
       assert.equal(workspace.paneForItem(owned), targetPane);
-      assert.ok(!(item.destroy.mock.callCount() > 0));
-      assert.ok(!(owned.destroy.mock.callCount() > 0));
+      assert.equal(item.destroy.mock.callCount(), 0);
+      assert.equal(owned.destroy.mock.callCount(), 0);
     });
   }
 
@@ -340,7 +337,7 @@ describe("workspace pane item operations", () => {
     assert.equal(item.copySignal.aborted, true);
     finish(copy);
     await Promise.resolve();
-    assert.ok(copy.destroy.mock.callCount() > 0);
+    assert.notEqual(copy.destroy.mock.callCount(), 0);
     assert.equal(workspace.getCenter().getPanes().length, 2);
   });
 
@@ -387,7 +384,7 @@ describe("workspace pane item operations", () => {
     revision++;
     finish(copy);
     await assert.rejects(operation, { code: "ABORT_ERR" });
-    assert.ok(copy.destroy.mock.callCount() > 0);
+    assert.notEqual(copy.destroy.mock.callCount(), 0);
     assert.equal(workspace.getCenter().getPanes().length, 2);
   });
 
@@ -478,7 +475,7 @@ describe("workspace pane item operations", () => {
     item.terminatePendingState = t.mock.fn(() => item.navigate(item.getURI()));
     const result = await workspace.copyPaneItem(item, { splitDirection: "down" });
     assert.equal(result.pane.getActiveItem(), result.item);
-    assert.ok(item.terminatePendingState.mock.callCount() > 0);
+    assert.notEqual(item.terminatePendingState.mock.callCount(), 0);
     assert.equal(sourcePane.getPendingItem(), null);
   });
 
@@ -520,9 +517,9 @@ describe("workspace pane item operations", () => {
       assert.deepEqual(workspace.getPanes(), panes);
       assert.equal(workspace.getActivePane(), sourcePane);
       assert.equal(sourcePane.getPendingItem(), item);
-      assert.ok(!(copy.mock.callCount() > 0));
-      assert.ok(!(warnings.mock.callCount() > 0));
-      assert.ok(!(errors.mock.callCount() > 0));
+      assert.equal(copy.mock.callCount(), 0);
+      assert.equal(warnings.mock.callCount(), 0);
+      assert.equal(errors.mock.callCount(), 0);
     });
   }
 
@@ -573,7 +570,7 @@ describe("workspace pane item operations", () => {
     assert.equal(frame.contentDocument, contentDocument);
     assert.equal(contentDocument.getElementById("state").value, "retained");
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    assert.ok(!(loads.mock.callCount() > 0));
+    assert.equal(loads.mock.callCount(), 0);
   });
 
   it("keeps nested stylesheet subscriptions live through item and axis moves", async () => {
@@ -624,7 +621,7 @@ describe("workspace pane item operations", () => {
       await workspace.movePaneItem(item, { targetPane });
       const split = targetPane.splitDown({ activate: false });
       split.destroy();
-      assert.ok(!(detached.mock.callCount() > 0));
+      assert.equal(detached.mock.callCount(), 0);
       assert.equal(dialog.queryEditorRegistration, registration);
       assert.equal(lumine.textEditors.roleFor(dialog.getQueryEditor()), "input");
       finish();

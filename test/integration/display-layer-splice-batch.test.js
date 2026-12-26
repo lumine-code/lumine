@@ -66,14 +66,14 @@ describe("DisplayLayer geometry splice batching", () => {
     });
 
     expectEquivalentLayout(batched.layer, sequential.layer);
-    assert.ok(spliceMany.mock.callCount() > 0);
+    assert.notEqual(spliceMany.mock.callCount(), 0);
     assert.equal(spliceMany.mock.calls.at(-1).arguments[0] instanceof Uint32Array, true);
 
     spliceMany.mock.resetCalls();
     batched.buffer.insert([3, 8], " inserted words");
     sequential.buffer.insert([3, 8], " inserted words");
     expectEquivalentLayout(batched.layer, sequential.layer);
-    assert.ok(spliceMany.mock.callCount() > 0);
+    assert.notEqual(spliceMany.mock.callCount(), 0);
   });
 });
 

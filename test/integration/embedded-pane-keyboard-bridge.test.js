@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { EventEmitter } = require("events");
 const KeymapManager = require("../../src/keymap-manager");
 const Bridge = require("../../src/embedded-pane-keyboard-bridge");
@@ -34,9 +35,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     });
     transport = new EventEmitter();
     transport.sendSync = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })({
+      mockResults.returns({
         ok: true,
         focusedFrameId: 123,
         isMainFrame: false,
@@ -89,9 +88,7 @@ describe("embedded pane keyboard renderer bridge", () => {
 
   it("retains a trusted pending candidate until the first native child input binds it", (t) => {
     transport.sendSync.mock.mockImplementation(
-      ((value) => () => {
-        return value;
-      })({ ok: true, pending: true, isMainFrame: true }),
+      mockResults.returns({ ok: true, pending: true, isMainFrame: true }),
     );
     bridge.refresh({ force: true });
     const pending = descriptor();
@@ -104,9 +101,7 @@ describe("embedded pane keyboard renderer bridge", () => {
 
   it("does not retain an unarmed main-frame acknowledgement", () => {
     transport.sendSync.mock.mockImplementation(
-      ((value) => () => {
-        return value;
-      })({ ok: true, pending: false, isMainFrame: true }),
+      mockResults.returns({ ok: true, pending: false, isMainFrame: true }),
     );
     bridge.refresh({ force: true });
     assert.equal(bridge.current, null);
@@ -114,9 +109,7 @@ describe("embedded pane keyboard renderer bridge", () => {
 
   it("does not mistake missing native focus for an armed child frame", () => {
     transport.sendSync.mock.mockImplementation(
-      ((value) => () => {
-        return value;
-      })({ ok: true, focusedFrameId: null, isMainFrame: false }),
+      mockResults.returns({ ok: true, focusedFrameId: null, isMainFrame: false }),
     );
     bridge.refresh({ force: true });
     assert.equal(bridge.current, null);
@@ -161,7 +154,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     bridge.dispatch({ ...command, command: "core:save" });
     bridge.dispatch({ ...command, revision: command.revision + 1 });
     bridge.dispatch({ ...command, hostId: "other-host" });
-    assert.ok(!(keymaps.dispatchCommandEvent.mock.callCount() > 0));
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 0);
   });
 
   it("does not interpret child window messages as keyboard commands", (t) => {
@@ -169,7 +162,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     window.dispatchEvent(
       new MessageEvent("message", { data: descriptor(), source: frame.contentWindow }),
     );
-    assert.ok(!(keymaps.dispatchCommandEvent.mock.callCount() > 0));
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 0);
   });
 
   it("rejects commands after native focus left the registered frame", (t) => {
@@ -179,7 +172,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     field.focus();
     t.mock.method(keymaps, "dispatchCommandEvent", () => {});
     bridge.dispatch(command);
-    assert.ok(!(keymaps.dispatchCommandEvent.mock.callCount() > 0));
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 0);
     assert.equal(bridge.current, null);
   });
 
@@ -188,7 +181,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     t.mock.method(keymaps, "dispatchCommandEvent", () => {});
     keymaps.add("changed", { ".native-frame-test": { "alt-up": "widget:up" } });
     bridge.dispatch(command);
-    assert.ok(!(keymaps.dispatchCommandEvent.mock.callCount() > 0));
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 0);
     const resolver = keymaps.addKeystrokeResolver(() => "x");
     assert.equal(transport.sendSync.mock.calls.at(-1).arguments[1].enabled, false);
     resolver.dispose();
@@ -201,7 +194,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     selected.binding.command = "window:focus-pane-down";
     t.mock.method(keymaps, "dispatchCommandEvent", () => {});
     bridge.dispatch(command);
-    assert.ok(!(keymaps.dispatchCommandEvent.mock.callCount() > 0));
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 0);
     assert.ok(bridge.current.revision > command.revision);
   });
 
@@ -232,7 +225,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     t.mock.method(keymaps, "dispatchCommandEvent", () => {});
     bridge.dispatch(command);
     assert.equal(bridge.current, null);
-    assert.ok(!(keymaps.dispatchCommandEvent.mock.callCount() > 0));
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 0);
     assert.equal(transport.sendSync.mock.calls.at(-1).arguments[1], null);
   });
 });

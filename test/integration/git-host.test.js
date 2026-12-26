@@ -339,7 +339,7 @@ describe("GitHost transport", () => {
     pending.then(settled);
     current().emit("message", { event: "git:reply-end", id });
     await flush();
-    assert.ok(!(settled.mock.callCount() > 0));
+    assert.equal(settled.mock.callCount(), 0);
     await nextImmediate();
 
     assert.equal(await pending, result);
@@ -1032,14 +1032,14 @@ describe("GitHost transport", () => {
     try {
       host.terminate();
       await flush();
-      assert.ok(!(settled.mock.callCount() > 0));
+      assert.equal(settled.mock.callCount(), 0);
 
       // A request started during unload is abandoned too, without forking.
       host
         .request("snapshot", { descriptor: { gitDirectory: "/repo/.git" } })
         .then(settled, settled);
       await flush();
-      assert.ok(!(settled.mock.callCount() > 0));
+      assert.equal(settled.mock.callCount(), 0);
       assert.equal(children.length, 1);
     } finally {
       lumine.unloading = false;
@@ -1058,7 +1058,7 @@ describe("GitHost transport", () => {
     try {
       current().emit("exit");
       await flush();
-      assert.ok(!(settled.mock.callCount() > 0));
+      assert.equal(settled.mock.callCount(), 0);
     } finally {
       lumine.unloading = false;
     }
@@ -1122,7 +1122,7 @@ describe("GitHost transport", () => {
     controller.abort();
     await flush();
 
-    assert.ok(settled.mock.callCount() > 0);
+    assert.notEqual(settled.mock.callCount(), 0);
     assert.equal(host.pending.size, 0);
     assert.deepEqual(current().sent, []);
     await ready();

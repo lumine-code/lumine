@@ -74,7 +74,7 @@ describe("GitRepositoryProvider", () => {
         );
         const result = await provider.repositoryForPath(directory.getPath());
         assert.equal(result instanceof GitRepository, true);
-        assert.ok(!(refreshStatusSnapshot.mock.callCount() > 0));
+        assert.equal(refreshStatusSnapshot.mock.callCount(), 0);
       });
 
       it("resolves with the same GitRepository for different Directory objects in the same repo", async () => {
@@ -171,7 +171,7 @@ describe("GitRepositoryProvider", () => {
         repository,
       );
       assert.equal(provider.getRepositoryForPath(outsidePath), null);
-      assert.ok(!(realpathSync.mock.callCount() > 0));
+      assert.equal(realpathSync.mock.callCount(), 0);
     });
 
     it("releases a discovered repository that no registry claims", async () => {
@@ -198,7 +198,7 @@ describe("GitRepositoryProvider", () => {
 
       provider.sweepUnregisteredRepositories();
 
-      assert.ok(!(destroy.mock.callCount() > 0));
+      assert.equal(destroy.mock.callCount(), 0);
       assert.equal(repository.isDestroyed(), false);
       assert.ok(Object.values(provider.pathToRepository).includes(repository));
 
@@ -206,7 +206,7 @@ describe("GitRepositoryProvider", () => {
       provider.commitRepositoryForPath(repository, repositoryPath);
       provider.sweepUnregisteredRepositories();
 
-      assert.ok(!(destroy.mock.callCount() > 0));
+      assert.equal(destroy.mock.callCount(), 0);
       assert.equal(repository.isDestroyed(), false);
       assert.equal(provider.getRepositoryForPath(repositoryPath), repository);
     });
@@ -303,7 +303,7 @@ describe("GitRepositoryProvider", () => {
 
       assert.notEqual(secondRepository, firstRepository);
       assert.equal(firstRepository.isDestroyed(), false);
-      assert.ok(!(destroyFirst.mock.callCount() > 0));
+      assert.equal(destroyFirst.mock.callCount(), 0);
       assert.equal(provider.getRepositoryForPath(secondWorktree), null);
 
       provider.commitRepositoryForPath(secondRepository, secondWorktree);
@@ -335,7 +335,7 @@ describe("GitRepositoryProvider", () => {
       const destroyAbandoned = t.mock.method(abandonedRepository, "destroy");
       assert.equal(provider.abandonRepositoryForPath(abandonedRepository, staleWorktree), true);
 
-      assert.ok(!(destroyFirst.mock.callCount() > 0));
+      assert.equal(destroyFirst.mock.callCount(), 0);
       assert.equal(firstRepository.isDestroyed(), false);
       assert.equal(destroyAbandoned.mock.callCount(), 1);
       assert.equal(abandonedRepository.isDestroyed(), true);
@@ -357,7 +357,7 @@ describe("GitRepositoryProvider", () => {
       assert.equal(await provider.repositoryForPath(currentWorktree), currentRepository);
       provider.commitRepositoryForPath(currentRepository, currentWorktree);
 
-      assert.ok(!(destroyPending.mock.callCount() > 0));
+      assert.equal(destroyPending.mock.callCount(), 0);
       assert.equal(pendingRepository.isDestroyed(), false);
 
       provider.commitRepositoryForPath(pendingRepository, replacementWorktree);

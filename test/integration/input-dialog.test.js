@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 
 function isCloseTo(actual, expected, precision = 2) {
   if (actual === null || expected === null) throw new TypeError("Expected numbers");
@@ -85,13 +86,7 @@ describe("InputDialog", () => {
 
     beforeEach((t) => {
       editor = lumine.workspace.buildTextEditor();
-      t.mock.method(
-        lumine.workspace,
-        "getActiveTextEditor",
-        ((value) => () => {
-          return value;
-        })(editor),
-      );
+      t.mock.method(lumine.workspace, "getActiveTextEditor", mockResults.returns(editor));
       view = createInputDialog({});
       view.setQuery("previous query");
     });
@@ -106,7 +101,7 @@ describe("InputDialog", () => {
       });
 
       assert.equal(view.setQueryFromSelection(), false);
-      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(read.mock.callCount(), 0);
       assert.equal(view.getQuery(), "previous query");
     });
 
@@ -121,7 +116,7 @@ describe("InputDialog", () => {
       });
 
       assert.equal(view.setQueryFromSelection(), false);
-      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(read.mock.callCount(), 0);
       assert.equal(view.getQuery(), "previous query");
     });
 
@@ -140,7 +135,7 @@ describe("InputDialog", () => {
         throw new Error("unexpected text read");
       });
       assert.equal(view.setQueryFromSelection(), false);
-      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(read.mock.callCount(), 0);
       assert.equal(view.getQuery(), text);
     });
 
@@ -167,7 +162,7 @@ describe("InputDialog", () => {
         throw new Error("unexpected text read");
       });
       assert.equal(view.setQueryFromSelection(), false);
-      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(read.mock.callCount(), 0);
       assert.equal(view.getQuery(), "previous query");
     });
   });
@@ -262,7 +257,7 @@ describe("InputDialog", () => {
       host.show();
       button.focus();
       await new Promise(requestAnimationFrame);
-      assert.ok(!(cancel.mock.callCount() > 0));
+      assert.equal(cancel.mock.callCount(), 0);
       assert.equal(host.isVisible(), true);
     });
 
@@ -590,7 +585,7 @@ describe("InputDialog", () => {
       host.getPanel().hide();
 
       assert.equal(host.isVisible(), true);
-      assert.ok(!(cancel.mock.callCount() > 0));
+      assert.equal(cancel.mock.callCount(), 0);
     });
 
     it("does not continue a stale open cycle after a nested hide and show", (t) => {
@@ -961,7 +956,7 @@ describe("InputDialog", () => {
       const result = await view.confirm();
 
       assert.equal(result.status, "disabled");
-      assert.ok(!(handler.mock.callCount() > 0));
+      assert.equal(handler.mock.callCount(), 0);
       assert.equal(view.getStatus(), null);
     });
 
@@ -987,13 +982,7 @@ describe("InputDialog", () => {
     });
 
     it("awaits an asynchronous confirmation descriptor", async (t) => {
-      const confirm = t.mock.method(
-        lumine.applicationDelegate,
-        "confirm",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(0),
-      );
+      const confirm = t.mock.method(lumine.applicationDelegate, "confirm", mockResults.resolves(0));
       view = createInputDialog({
         commands: { "spec:confirmed": () => {} },
         actions: [
@@ -1015,13 +1004,7 @@ describe("InputDialog", () => {
     });
 
     it("does not open a late confirmation after destruction", async (t) => {
-      const confirm = t.mock.method(
-        lumine.applicationDelegate,
-        "confirm",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(0),
-      );
+      const confirm = t.mock.method(lumine.applicationDelegate, "confirm", mockResults.resolves(0));
       let finishDescriptor;
       view = createInputDialog({
         commands: { "spec:confirmed": () => {} },
@@ -1043,7 +1026,7 @@ describe("InputDialog", () => {
 
       await assert.partialDeepStrictEqual(await running, { status: "aborted" });
       await Promise.resolve();
-      assert.ok(!(confirm.mock.callCount() > 0));
+      assert.equal(confirm.mock.callCount(), 0);
     });
 
     it("contains action failures at the UI command boundary after reporting them", async () => {
@@ -1514,7 +1497,7 @@ describe("InputDialog", () => {
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
 
-        assert.ok(!(cancelled.mock.callCount() > 0));
+        assert.equal(cancelled.mock.callCount(), 0);
         assert.equal(host.isVisible(), true);
       } finally {
         outside.remove();
@@ -1544,7 +1527,7 @@ describe("InputDialog", () => {
       await new Promise(requestAnimationFrame);
 
       assert.equal(event.defaultPrevented, false);
-      assert.ok(click.mock.callCount() > 0);
+      assert.notEqual(click.mock.callCount(), 0);
       assert.deepEqual(cancellations, ["click-outside"]);
       assert.equal(host.isVisible(), false);
       outside.remove();
@@ -1574,7 +1557,7 @@ describe("InputDialog", () => {
 
         assert.equal(press.defaultPrevented, false);
         assert.equal(activateWindowControl.mock.callCount(), 1);
-        assert.ok(!(cancelled.mock.callCount() > 0));
+        assert.equal(cancelled.mock.callCount(), 0);
         assert.equal(host.isVisible(), true);
         assert.equal(view.getElement().contains(document.activeElement), true);
       } finally {
@@ -1589,13 +1572,7 @@ describe("InputDialog", () => {
       host.onDidCancel(({ reason }) => cancellations.push(reason));
       host.show();
       const panelElement = host.getPanel().getElement();
-      t.mock.method(
-        panelElement,
-        "getBoundingClientRect",
-        ((value) => () => {
-          return value;
-        })(panelRect()),
-      );
+      t.mock.method(panelElement, "getBoundingClientRect", mockResults.returns(panelRect()));
 
       panelElement.dispatchEvent(
         new MouseEvent("mousedown", {
@@ -1619,13 +1596,7 @@ describe("InputDialog", () => {
       host.onDidCancel(({ reason }) => cancellations.push(reason));
       host.show();
       const panelElement = host.getPanel().getElement();
-      t.mock.method(
-        panelElement,
-        "getBoundingClientRect",
-        ((value) => () => {
-          return value;
-        })(panelRect()),
-      );
+      t.mock.method(panelElement, "getBoundingClientRect", mockResults.returns(panelRect()));
 
       panelElement.dispatchEvent(
         new MouseEvent("mousedown", {
@@ -1680,7 +1651,7 @@ describe("InputDialog", () => {
       const event = new FocusEvent("focusout", { bubbles: true, relatedTarget: inner });
       view.getElement().dispatchEvent(event);
 
-      assert.ok(!(editorElement.focus.mock.callCount() > 0));
+      assert.equal(editorElement.focus.mock.callCount(), 0);
     });
   });
 

@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const ApplicationService = require("../../src/application-service");
 const getWindowLoadSettings = require("../../src/get-window-load-settings");
 
@@ -14,11 +15,7 @@ describe("ApplicationService", () => {
       appLocale: "pl-PL",
     });
     delegate = {
-      invokeApp: t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      ),
+      invokeApp: t.mock.fn(mockResults.returns(Promise.resolve())),
     };
     service = new ApplicationService(delegate);
   });

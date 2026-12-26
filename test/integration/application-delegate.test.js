@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const ApplicationDelegate = require("../../src/application-delegate");
 
 describe("ApplicationDelegate", function () {
@@ -53,9 +54,7 @@ describe("ApplicationDelegate", function () {
       t.mock.method(
         delegate,
         "invokeApp",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })({
+        mockResults.resolves({
           outcome: "failure",
           error: { message: "Path is unavailable", code: "ENOENT" },
         }),
@@ -85,13 +84,7 @@ describe("ApplicationDelegate", function () {
         owner: "package-generation",
         generation: "renderer-generation",
       };
-      const send = t.mock.method(
-        ipcRenderer,
-        "sendSync",
-        ((value) => () => {
-          return value;
-        })({ ok: true }),
-      );
+      const send = t.mock.method(ipcRenderer, "sendSync", mockResults.returns({ ok: true }));
       delegate.updatePackageResource(request);
       assert.deepEqual(
         send.mock.calls.map((call) => call.arguments),
@@ -105,9 +98,7 @@ describe("ApplicationDelegate", function () {
       t.mock.method(
         ipcRenderer,
         "sendSync",
-        ((value) => () => {
-          return value;
-        })({
+        mockResults.returns({
           error: { message: "Rejected package root" },
         }),
       );
@@ -120,11 +111,7 @@ describe("ApplicationDelegate", function () {
       const { ipcRenderer } = require("electron");
       const delegate = new ApplicationDelegate();
       const request = { id: "unload-request", reason: "close" };
-      const callback = t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(true),
-      );
+      const callback = t.mock.fn(mockResults.resolves(true));
       const existing = new Set(ipcRenderer.listeners("prepare-to-unload"));
       const subscription = delegate.onDidRequestUnload(callback);
       const listener = ipcRenderer
@@ -214,9 +201,7 @@ describe("ApplicationDelegate", function () {
       t.mock.method(
         delegate,
         "invokeApp",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve({ outcome: "success", result: 123 })),
+        mockResults.returns(Promise.resolve({ outcome: "success", result: 123 })),
       );
       const args = ["a file.gra", "&literal"];
       const options = { cwd: "/project" };
@@ -251,9 +236,7 @@ describe("ApplicationDelegate", function () {
       t.mock.method(
         delegate,
         "invokeApp",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve({ outcome: "failure", error })),
+        mockResults.returns(Promise.resolve({ outcome: "failure", error })),
       );
 
       await assert.rejects(delegate.openApplication("/missing/application"), error);
@@ -263,13 +246,7 @@ describe("ApplicationDelegate", function () {
   describe("setSheetOffset", function () {
     it("routes the offset through the fixed window action", async function (t) {
       const applicationDelegate = new ApplicationDelegate();
-      t.mock.method(
-        applicationDelegate,
-        "invokeWindow",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      );
+      t.mock.method(applicationDelegate, "invokeWindow", mockResults.returns(Promise.resolve()));
 
       await applicationDelegate.setSheetOffset(28);
 
@@ -284,13 +261,7 @@ describe("ApplicationDelegate", function () {
   describe("project state adoption", function () {
     it("routes reservations and releases through fixed window actions", async function (t) {
       const applicationDelegate = new ApplicationDelegate();
-      t.mock.method(
-        applicationDelegate,
-        "invokeWindow",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      );
+      t.mock.method(applicationDelegate, "invokeWindow", mockResults.returns(Promise.resolve()));
 
       await applicationDelegate.reserveProjectStateAdoption(["/project"]);
       await applicationDelegate.releaseProjectStateAdoption("reservation-id");

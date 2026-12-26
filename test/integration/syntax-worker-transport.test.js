@@ -50,7 +50,7 @@ describe("Syntax worker transport", () => {
         folds.mock.calls.map((call) => call.arguments),
         [[new Set([0])]],
       );
-      assert.ok(!(colors.mock.callCount() > 0));
+      assert.equal(colors.mock.callCount(), 0);
       WorkerMode.prototype.receive.call(mode, event);
       assert.equal(folds.mock.callCount(), 1);
       WorkerMode.prototype.receive.call(mode, { ...event, folds: [[0, null]] });
@@ -82,9 +82,9 @@ describe("Syntax worker transport", () => {
     try {
       service.receive({ ...current, generation: 2 });
       assert.equal(session.generation, 3);
-      assert.ok(!(listener.mock.callCount() > 0));
+      assert.equal(listener.mock.callCount(), 0);
       service.receive({ ...current, revision: 8 });
-      assert.ok(!(listener.mock.callCount() > 0));
+      assert.equal(listener.mock.callCount(), 0);
       service.receive(current);
       assert.deepEqual(
         listener.mock.calls.map((call) => call.arguments),
@@ -153,7 +153,7 @@ describe("Syntax worker transport", () => {
       ]);
       assert.equal(component.keyboardScroll.inputVersion, 3);
       assert.equal(component.scrollAnimator.cancel.mock.callCount(), 3);
-      assert.ok(!(component.scheduleUpdate.mock.callCount() > 0));
+      assert.equal(component.scheduleUpdate.mock.callCount(), 0);
       if (orientation === "vertical") assert.equal(component.settlingScrollAnchor, null);
     });
 
@@ -190,7 +190,7 @@ describe("Syntax worker transport", () => {
       buffer.setText("x".repeat(65537));
       mode.requestHighlighting.mock.resetCalls();
       assert.equal(WorkerMode.prototype.prepareInitialHighlighting.call(mode), undefined);
-      assert.ok(!(mode.requestHighlighting.mock.callCount() > 0));
+      assert.equal(mode.requestHighlighting.mock.callCount(), 0);
     } finally {
       buffer.destroy();
     }
@@ -348,7 +348,7 @@ describe("Syntax worker transport", () => {
       component.setScrollLeft.mock.calls.map((call) => call.arguments),
       [[100]],
     );
-    assert.ok(!(component.updateSync.mock.callCount() > 0));
+    assert.equal(component.updateSync.mock.callCount(), 0);
   });
 
   it("keeps the current viewport ahead of prefetch during rapid thumb movement", () => {
@@ -478,13 +478,13 @@ describe("Syntax worker transport", () => {
         changes.every((change) => change.origin === "highlight"),
         true,
       );
-      assert.ok(!(merge.mock.callCount() > 0));
+      assert.equal(merge.mock.callCount(), 0);
       Component.prototype.didChangeDisplayLayer.call(component, changes);
       Component.prototype.didChangeDisplayLayer.call(component, [
         { origin: "highlight", newRange: new TextBuffer.Range([90, 0], [100, 0]) },
       ]);
-      assert.ok(!(component.scheduleUpdate.mock.callCount() > 0));
-      assert.ok(!(component.spliceLineTopIndex.mock.callCount() > 0));
+      assert.equal(component.scheduleUpdate.mock.callCount(), 0);
+      assert.equal(component.spliceLineTopIndex.mock.callCount(), 0);
       Component.prototype.didChangeDisplayLayer.call(component, [
         { origin: "highlight", newRange: new TextBuffer.Range([110, 0], [120, 0]) },
       ]);
@@ -571,7 +571,7 @@ describe("Syntax worker transport", () => {
       assert.equal(editor.getSyntaxAvailability().reason, "failure");
       assert.equal(editor.getGrammar(), grammar);
       assert.equal(await editor.whenGrammarSettled(), false);
-      assert.ok(!(console.error.mock.callCount() > 0));
+      assert.equal(console.error.mock.callCount(), 0);
       grammar.definition.treeSitter.grammar = wasm;
       service.invalidateEnvironment();
       assert.equal(editor.retrySyntaxAnalysis(), true);

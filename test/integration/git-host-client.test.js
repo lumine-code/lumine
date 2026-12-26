@@ -1,16 +1,13 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const GitHost = require("../../src/git-host");
 const GitHostClient = require("../../src/git-host-client");
 
 describe("GitHostClient", () => {
   it("preserves line-diff missing-baseline policy across the worker boundary", async (t) => {
     const host = {
-      request: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })([]),
-      ),
+      request: t.mock.fn(mockResults.resolves([])),
     };
     const client = new GitHostClient(host);
     const descriptor = { gitDirectory: "repo/.git", workingDirectory: "repo" };
@@ -45,18 +42,10 @@ describe("GitHostClient", () => {
     const descriptor = { gitDirectory: "repo/.git", workingDirectory: "repo" };
     const signal = new AbortController().signal;
     const firstHost = {
-      request: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })("first"),
-      ),
+      request: t.mock.fn(mockResults.resolves("first")),
     };
     const secondHost = {
-      request: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })("second"),
-      ),
+      request: t.mock.fn(mockResults.resolves("second")),
     };
     const resolveRealHost = GitHost.instance.bind(GitHost);
     let currentHost = firstHost;
@@ -92,9 +81,7 @@ describe("GitHostClient", () => {
   it("asks the worker to decode object contents", async (t) => {
     const host = {
       request: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })([{ oid: "abc", type: "blob", size: 4, content: "text" }]),
+        mockResults.resolves([{ oid: "abc", type: "blob", size: 4, content: "text" }]),
       ),
     };
     const client = new GitHostClient(host);
@@ -114,11 +101,7 @@ describe("GitHostClient", () => {
 
   it("sends output-to-file commands without a renderer buffer", async (t) => {
     const host = {
-      request: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })({ exitCode: 0 }),
-      ),
+      request: t.mock.fn(mockResults.resolves({ exitCode: 0 })),
     };
     const client = new GitHostClient(host);
     const descriptor = {
@@ -155,11 +138,7 @@ describe("GitHostClient", () => {
 
   it("sends repository commands with their exact descriptor", async (t) => {
     const host = {
-      request: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })({ exitCode: 0, stdout: "", stderr: "" }),
-      ),
+      request: t.mock.fn(mockResults.resolves({ exitCode: 0, stdout: "", stderr: "" })),
     };
     const client = new GitHostClient(host);
     const descriptor = {

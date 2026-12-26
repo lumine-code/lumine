@@ -1,5 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const Clipboard = require("../../src/clipboard");
 const clipboardBridge = require("../../src/clipboard-bridge");
@@ -204,26 +205,14 @@ describe("Clipboard", () => {
   describe("images", () => {
     it("reads the image the main process holds", async (t) => {
       const image = { isEmpty: () => false };
-      t.mock.method(
-        clipboardBridge,
-        "readImage",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve(image)),
-      );
+      t.mock.method(clipboardBridge, "readImage", mockResults.returns(Promise.resolve(image)));
 
       assert.equal(await lumine.clipboard.readImage(), image);
     });
 
     it("writes a NativeImage as the PNG bytes the main process expects", async (t) => {
       const png = Buffer.from("png image data");
-      t.mock.method(
-        clipboardBridge,
-        "writeImage",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      );
+      t.mock.method(clipboardBridge, "writeImage", mockResults.returns(Promise.resolve()));
 
       await lumine.clipboard.writeImage({ toPNG: () => png });
       assert.ok(
@@ -236,13 +225,7 @@ describe("Clipboard", () => {
 
     it("writes PNG bytes as they are", async (t) => {
       const png = Buffer.from("png image data");
-      t.mock.method(
-        clipboardBridge,
-        "writeImage",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      );
+      t.mock.method(clipboardBridge, "writeImage", mockResults.returns(Promise.resolve()));
 
       await lumine.clipboard.writeImage(png);
       assert.ok(
@@ -266,13 +249,7 @@ describe("Clipboard", () => {
     });
 
     it("writes through the asynchronous selection clipboard", async (t) => {
-      t.mock.method(
-        clipboardBridge,
-        "writeSelectionText",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      );
+      t.mock.method(clipboardBridge, "writeSelectionText", mockResults.returns(Promise.resolve()));
 
       await lumine.clipboard.writeSelectionText("selected");
       assert.ok(
@@ -281,19 +258,13 @@ describe("Clipboard", () => {
           ["selected"],
         ),
       );
-      assert.ok(!(clipboardBridge.writeText.mock.callCount() > 0));
+      assert.equal(clipboardBridge.writeText.mock.callCount(), 0);
     });
   });
 
   describe("native custom-format data", () => {
     it("writes text and a web custom format through the async clipboard API", async (t) => {
-      t.mock.method(
-        navigator.clipboard,
-        "write",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      );
+      t.mock.method(navigator.clipboard, "write", mockResults.returns(Promise.resolve()));
 
       const written = await lumine.clipboard.writeNativeData(
         "one two",
@@ -319,9 +290,7 @@ describe("Clipboard", () => {
       t.mock.method(
         navigator.clipboard,
         "write",
-        ((value) => () => {
-          return value;
-        })(Promise.reject(new Error("Document is not focused."))),
+        mockResults.returns(Promise.reject(new Error("Document is not focused."))),
       );
 
       const written = await lumine.clipboard.writeNativeData(
@@ -341,9 +310,7 @@ describe("Clipboard", () => {
       t.mock.method(
         navigator.clipboard,
         "read",
-        ((value) => () => {
-          return value;
-        })(
+        mockResults.returns(
           Promise.resolve([
             { types: ["text/plain"] },
             {
@@ -361,16 +328,12 @@ describe("Clipboard", () => {
       const read = t.mock.method(navigator.clipboard, "read", () => {});
 
       read.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve([{ types: ["text/plain"] }])),
+        mockResults.returns(Promise.resolve([{ types: ["text/plain"] }])),
       );
       assert.equal(await lumine.clipboard.readNativeData("application/lumine-probe"), null);
 
       read.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })(
+        mockResults.returns(
           Promise.resolve([
             {
               types: ["web application/lumine-probe"],
@@ -382,9 +345,7 @@ describe("Clipboard", () => {
       assert.equal(await lumine.clipboard.readNativeData("application/lumine-probe"), null);
 
       read.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })(
+        mockResults.returns(
           Promise.resolve([
             {
               types: ["web application/lumine-probe"],
@@ -396,9 +357,7 @@ describe("Clipboard", () => {
       assert.equal(await lumine.clipboard.readNativeData("application/lumine-probe"), null);
 
       read.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })(Promise.reject(new Error("Document is not focused."))),
+        mockResults.returns(Promise.reject(new Error("Document is not focused."))),
       );
       assert.equal(await lumine.clipboard.readNativeData("application/lumine-probe"), null);
     });

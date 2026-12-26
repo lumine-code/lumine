@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const Service = require("../../src/syntax-worker-service");
 const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
 
@@ -52,7 +53,7 @@ describe("Input indentation plans", () => {
     await editor.insertNewline();
     const expected = "class First:\n    \n    field = 1\nclass Second:\n    \n    field = 2";
     assert.equal(plan.mock.callCount(), 1);
-    assert.ok(!(stream.mock.callCount() > 0));
+    assert.equal(stream.mock.callCount(), 0);
     assert.deepEqual(publications, [expected]);
     assert.deepEqual(
       editor.getCursorBufferPositions().map((point) => point.serialize()),
@@ -91,7 +92,7 @@ describe("Input indentation plans", () => {
     await editor.insertText("e");
     assert.equal(plan.mock.callCount(), 1);
     assert.equal(plan.mock.calls.at(-1).arguments[0].options.rowOptions.get(2).edited, true);
-    assert.ok(!(stream.mock.callCount() > 0));
+    assert.equal(stream.mock.callCount(), 0);
     assert.deepEqual(publications, ["if ready:\n    work()\nelse"]);
     editor.undo();
     assert.equal(editor.getText(), original);
@@ -158,7 +159,7 @@ describe("Input indentation plans", () => {
     const plan = t.mock.method(mode, "prepareInputIndentation");
     const stream = t.mock.method(mode, "scanPreparedIndentation");
     await editor.insertNewline();
-    assert.ok(!(plan.mock.callCount() > 0));
+    assert.equal(plan.mock.callCount(), 0);
     assert.equal(stream.mock.callCount(), 1);
     assert.equal(editor.getText(), "value = 1\n\n".repeat(129));
     editor.undo();
@@ -176,7 +177,7 @@ describe("Input indentation plans", () => {
       autoIndent: true,
       clipboard: { readWithMetadata: () => ({ text: "first = 1\nsecond = 2" }) },
     });
-    assert.ok(!(plan.mock.callCount() > 0));
+    assert.equal(plan.mock.callCount(), 0);
     assert.equal(stream.mock.callCount(), 1);
     assert.equal(editor.getText(), "class Record:\n    first = 1\n    second = 2\n");
     editor.undo();
@@ -217,18 +218,12 @@ describe("Input indentation plans", () => {
       const mode = await start(original);
       editor.setCursorBufferPosition([0, Infinity]);
       const before = editor.getSelectedBufferRanges();
-      t.mock.method(
-        mode,
-        "prepareInputIndentation",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(result),
-      );
+      t.mock.method(mode, "prepareInputIndentation", mockResults.resolves(result));
       const stream = t.mock.method(mode, "scanPreparedIndentation");
       const publications = [];
       editor.getBuffer().onDidApplyChanges(() => publications.push(editor.getText()));
       await assert.rejects(editor.insertNewline(), Error);
-      assert.ok(!(stream.mock.callCount() > 0));
+      assert.equal(stream.mock.callCount(), 0);
       assert.deepEqual(publications, []);
       assert.equal(editor.getText(), original);
       assert.deepEqual(editor.getSelectedBufferRanges(), before);

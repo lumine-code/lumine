@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const ShellService = require("../../src/shell-service");
 const path = require("path");
@@ -13,11 +14,7 @@ describe("ShellService", () => {
 
   it("routes an application executable and literal arguments through the delegate", async (t) => {
     const delegate = {
-      openApplication: t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve(42)),
-      ),
+      openApplication: t.mock.fn(mockResults.returns(Promise.resolve(42))),
     };
     const service = new ShellService(delegate);
     const args = ["a file.gra", "&literal", ""];

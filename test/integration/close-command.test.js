@@ -57,7 +57,7 @@ describe("closing the active center document", () => {
       assert.deepEqual(pane.getItems(), [firstItem, item]);
       assert.equal(pane.getActiveItem(), item);
       assert.equal(lumine.workspace.paneContainerForItem(item).isVisible(), true);
-      assert.ok(!(lumine.window.close.mock.callCount() > 0));
+      assert.equal(lumine.window.close.mock.callCount(), 0);
     });
   }
 
@@ -85,7 +85,7 @@ describe("closing the active center document", () => {
       await lumine.commands.dispatch(item.input, "core:close");
       assert.equal(centerItem.isDestroyed(), false);
       assert.deepEqual(lumine.workspace.getRightDock().getPaneItems(), [item]);
-      assert.ok(!(lumine.window.close.mock.callCount() > 0));
+      assert.equal(lumine.window.close.mock.callCount(), 0);
     } finally {
       subscription.dispose();
     }
@@ -99,7 +99,7 @@ describe("closing the active center document", () => {
 
     assert.equal(centerItem.isDestroyed(), true);
     assert.equal(dock.isVisible(), true);
-    assert.ok(!(lumine.window.close.mock.callCount() > 0));
+    assert.equal(lumine.window.close.mock.callCount(), 0);
   });
 
   it("keeps an empty dock split when closing the center document", async () => {
@@ -122,7 +122,7 @@ describe("closing the active center document", () => {
       pressClose(button);
       assert.equal(centerItem.isDestroyed(), true);
       assert.equal(panel.isVisible(), true);
-      assert.ok(!(lumine.window.close.mock.callCount() > 0));
+      assert.equal(lumine.window.close.mock.callCount(), 0);
     } finally {
       panel.destroy();
     }
@@ -137,7 +137,7 @@ describe("closing the active center document", () => {
     try {
       pressClose(input);
       assert.equal(centerItem.isDestroyed(), true);
-      assert.ok(!(cancel.mock.callCount() > 0));
+      assert.equal(cancel.mock.callCount(), 0);
       assert.equal(panel.isVisible(), true);
       lumine.commands.dispatch(input, "core:cancel");
       assert.equal(cancel.mock.callCount(), 1);

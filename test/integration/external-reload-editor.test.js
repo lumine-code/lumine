@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { Readable } = require("stream");
 const { Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../../src/text-buffer");
@@ -80,8 +81,8 @@ describe("external reloads in text editors", () => {
       assert.equal(events[0].origin, "reload");
       assert.equal(events[0].textChanged, true);
     }
-    assert.ok(!(inserted.mock.callCount() > 0));
-    assert.ok(!(autoscroll.mock.callCount() > 0));
+    assert.equal(inserted.mock.callCount(), 0);
+    assert.equal(autoscroll.mock.callCount(), 0);
     assert.ok(renderedEvents.length > 0);
     assert.equal(
       renderedEvents.every((event) => event.origin === "reload"),
@@ -255,9 +256,7 @@ describe("external reloads in text editors", () => {
     const writeSelection = t.mock.method(
       TextEditor.clipboard,
       "writeSelectionText",
-      ((value) => () => {
-        return value;
-      })(Promise.resolve()),
+      mockResults.returns(Promise.resolve()),
     );
     editor.setSelectedBufferRange(
       [
@@ -277,7 +276,7 @@ describe("external reloads in text editors", () => {
     await reload("hello abcdef\nsecond line\n");
     buffer.insert([0, 7], "X");
     await new Promise(setImmediate);
-    assert.ok(!(writeSelection.mock.callCount() > 0));
+    assert.equal(writeSelection.mock.callCount(), 0);
 
     editor.setSelectedBufferRange(
       [
@@ -301,9 +300,7 @@ describe("external reloads in text editors", () => {
     const writeSelection = t.mock.method(
       TextEditor.clipboard,
       "writeSelectionText",
-      ((value) => () => {
-        return value;
-      })(Promise.resolve()),
+      mockResults.returns(Promise.resolve()),
     );
 
     editor.setSelectedBufferRange(

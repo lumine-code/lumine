@@ -27,7 +27,7 @@ describe("DisplayLayer clipping at column zero", () => {
       }
     }
 
-    assert.ok(!(readCharacter.mock.callCount() > 0));
+    assert.equal(readCharacter.mock.callCount(), 0);
   });
 
   it("still projects line starts through folds and soft wraps", (t) => {
@@ -45,7 +45,7 @@ describe("DisplayLayer clipping at column zero", () => {
       assert.deepEqual(layer.translateBufferPosition([4, 0], { clipDirection }), Point(3, 0));
     }
 
-    assert.ok(!(readCharacter.mock.callCount() > 0));
+    assert.equal(readCharacter.mock.callCount(), 0);
   });
 
   it("keeps character-pair, soft-tab and hard-tab clipping away from line starts", () => {
@@ -76,6 +76,6 @@ describe("DisplayLayer clipping at column zero", () => {
       layer.translateBufferPositions(points),
       points.map((_, index) => expected[index % 5]),
     );
-    assert.ok(!(readCharacter.mock.callCount() > 0));
+    assert.equal(readCharacter.mock.callCount(), 0);
   });
 });

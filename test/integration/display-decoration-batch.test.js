@@ -1,6 +1,7 @@
 const { describe, afterEach, mock, it } = require("node:test");
 afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextBuffer = require("../../src/text-buffer");
 const TextEditor = require("../../src/text-editor");
 const TextEditorComponent = require("../../src/text-editor-component");
@@ -63,7 +64,7 @@ describe("Decoration screen-range batches", () => {
       batch.mock.calls.at(-1).arguments[0].length,
       (markers.length - observed.length) * 2,
     );
-    for (const read of observedReads) assert.ok(read.mock.callCount() > 0);
+    for (const read of observedReads) assert.notEqual(read.mock.callCount(), 0);
     for (const marker of markers) assert.deepEqual(ranges.get(marker), expected.get(marker));
   });
 
@@ -72,8 +73,8 @@ describe("Decoration screen-range batches", () => {
     const reads = t.mock.method(markers[0], "getScreenRange");
     const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
     captureRanges();
-    assert.ok(!(batch.mock.callCount() > 0));
-    assert.ok(reads.mock.callCount() > 0);
+    assert.equal(batch.mock.callCount(), 0);
+    assert.notEqual(reads.mock.callCount(), 0);
   });
 
   it("retains cached-only reads without building a position batch", (t) => {
@@ -82,8 +83,8 @@ describe("Decoration screen-range batches", () => {
     const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
     const rangeReads = t.mock.method(markers[0].bufferMarker, "getRange");
     const ranges = captureRanges();
-    assert.ok(!(batch.mock.callCount() > 0));
-    assert.ok(!(rangeReads.mock.callCount() > 0));
+    assert.equal(batch.mock.callCount(), 0);
+    assert.equal(rangeReads.mock.callCount(), 0);
     for (const marker of markers) assert.deepEqual(ranges.get(marker), marker.getScreenRange());
   });
 
@@ -92,10 +93,10 @@ describe("Decoration screen-range batches", () => {
     const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
     editor.displayLayer.reset({ softWrapColumn: Infinity });
     captureRanges();
-    assert.ok(!(batch.mock.callCount() > 0));
+    assert.equal(batch.mock.callCount(), 0);
     editor.displayLayer.reset({ softWrapColumn: 50, ratioForCharacter: () => 1 });
     component.queryDecorationsToRender();
-    assert.ok(!(batch.mock.callCount() > 0));
+    assert.equal(batch.mock.callCount(), 0);
   });
 
   it("re-reads a marker moved reentrantly after the batch was prepared", (t) => {
@@ -165,9 +166,7 @@ describe("Decoration screen-range batches", () => {
     t.mock.method(
       editor.decorationManager,
       "decorationPropertiesByMarkerForScreenRowRange",
-      ((value) => () => {
-        return value;
-      })(decorations),
+      mockResults.returns(decorations),
     );
     const ranges = captureRanges();
     assert.equal(moved, true);
@@ -187,9 +186,7 @@ describe("Decoration screen-range batches", () => {
     t.mock.method(
       editor.decorationManager,
       "decorationPropertiesByMarkerForScreenRowRange",
-      ((value) => () => {
-        return value;
-      })(decorations),
+      mockResults.returns(decorations),
     );
     let toggled = false;
     const ranges = captureRanges((marker) => {

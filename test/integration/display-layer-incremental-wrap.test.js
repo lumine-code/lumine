@@ -69,7 +69,7 @@ describe("DisplayLayer incremental wrapping", () => {
 
     for (let index = 0; index < 5; index++) buffer.insert([0, 20 + index], " ");
 
-    assert.ok(!(scalarSplice.mock.callCount() > 0));
+    assert.equal(scalarSplice.mock.callCount(), 0);
     const [start, removed, inserted] = rowSplice.mock.calls.at(-1).arguments;
     assert.equal(start, 0);
     assert.equal(removed, 13667);

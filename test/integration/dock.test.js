@@ -1249,7 +1249,7 @@ describe("Dock", () => {
       const snapshot = testContext.mock.method(dock.paneContainer, "getPaneItems");
       assert.equal(dock.hasPaneItems(), true);
       assert.equal(dock.getInitialSize(), 218);
-      assert.ok(!(snapshot.mock.callCount() > 0));
+      assert.equal(snapshot.mock.callCount(), 0);
       other.removeItem(item);
       assert.equal(dock.hasPaneItems(), false);
       assert.equal(dock.state.size, null);
@@ -1415,7 +1415,7 @@ describe("Dock", () => {
       assert.ok(dock.refs.wrapperElement.classList.contains("lumine-dock-restoring"));
       assert.ok(dock.getElement().querySelector('.dock-loading[role="status"]'));
       assert.equal(dock.isContentVisible(), false);
-      assert.ok(!(contentChanged.mock.callCount() > 0));
+      assert.equal(contentChanged.mock.callCount(), 0);
 
       dock.endInitialRestore();
 

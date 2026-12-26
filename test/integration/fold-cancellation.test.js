@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextEditor = require("../../src/text-editor");
 const Range = require("../../src/range");
 const { foldOperationsFor } = require("../../src/text-editor-fold-operations");
@@ -35,9 +36,7 @@ describe("Pending fold cancellation", () => {
   it("cancels deferred inline fold recovery when the buffer changes", async (t) => {
     mode.asynchronousSyntax = false;
     const query = (mode.getFoldableRangeContainingPoint = t.mock.fn(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(new QueryBudgetExceeded("timeout")),
+      mockResults.throws(new QueryBudgetExceeded("timeout")),
     ));
     const pending = editor.foldBufferRow(0);
     editor.getBuffer().append("changed");
@@ -50,11 +49,7 @@ describe("Pending fold cancellation", () => {
   it("preserves typed failures for a persistent timeout and structural limit", async (t) => {
     mode.asynchronousSyntax = false;
     const timeout = new QueryBudgetExceeded("timeout");
-    const query = (mode.getFoldableRangeContainingPoint = t.mock.fn(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(timeout),
-    ));
+    const query = (mode.getFoldableRangeContainingPoint = t.mock.fn(mockResults.throws(timeout)));
     await assert.rejects(editor.foldBufferRow(0), (thrown) =>
       require("node:util").isDeepStrictEqual(thrown, timeout),
     );
@@ -62,11 +57,7 @@ describe("Pending fold cancellation", () => {
 
     const limit = new QueryBudgetExceeded("match-limit");
     query.mock.resetCalls();
-    query.mock.mockImplementation(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(limit),
-    );
+    query.mock.mockImplementation(mockResults.throws(limit));
     assert.throws(
       () => editor.foldBufferRow(0),
       (thrown) => require("node:util").isDeepStrictEqual(thrown, limit),
@@ -78,9 +69,7 @@ describe("Pending fold cancellation", () => {
   it("treats a second gutter toggle as cancellation of its pending fold", async (t) => {
     let release;
     mode.getFoldableRangeContainingPoint = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })(
+      mockResults.returns(
         new Promise((resolve) => {
           release = resolve;
         }),

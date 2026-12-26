@@ -1183,7 +1183,7 @@ describe("File watch runtime", () => {
     children.at(-1).engine.emit({ action: "created", path: path.join(directory, "test") });
     second.dispose();
     await client.disposeAll();
-    assert.ok(!(callback.mock.callCount() > 0));
+    assert.equal(callback.mock.callCount(), 0);
     assert.equal(client.isClosed, false);
     const third = client.watchFile(path.join(directory, "third"));
     await third.ready;
@@ -1304,7 +1304,7 @@ describe("File watch runtime", () => {
     handle.onDidChange(callback);
     emit({ id: 1, type: "changes", payload: [], sequence: 7 });
     assert.equal(errors.length, 1);
-    assert.ok(callback.mock.callCount() > 0);
+    assert.notEqual(callback.mock.callCount(), 0);
     await Promise.resolve();
     assert.deepEqual(requests.at(-1), { type: "ack", sequence: 7 });
     await client.close();

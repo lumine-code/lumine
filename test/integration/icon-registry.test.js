@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const fs = require("fs");
 const path = require("path");
 const IconRegistry = require("../../src/icon-registry");
@@ -46,11 +47,7 @@ describe("IconRegistry", () => {
     });
 
     it("stops at the first provider that answers", (t) => {
-      const low = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["low"])),
-      );
+      const low = t.mock.fn(mockResults.returns(Icon.classes(["low"])));
       registry.addProvider(provider(low), { priority: 1 });
       registry.addProvider(
         provider(() => Icon.classes(["high"])),
@@ -58,7 +55,7 @@ describe("IconRegistry", () => {
       );
 
       assert.deepEqual(registry.iconFor({ path: "/a/b.png" }).classes, ["high"]);
-      assert.ok(!(low.mock.callCount() > 0));
+      assert.equal(low.mock.callCount(), 0);
     });
 
     it("orders by priority regardless of registration order", () => {
@@ -122,14 +119,10 @@ describe("IconRegistry", () => {
     });
 
     it("never calls a provider for a type it does not declare", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["k"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["k"])));
       registry.addProvider(provider(spy, { handles: ["kind"] }));
       registry.iconFor({ path: "/a" });
-      assert.ok(!(spy.mock.callCount() > 0));
+      assert.equal(spy.mock.callCount(), 0);
       assert.deepEqual(registry.iconFor({ kind: "class" }).classes, ["k"]);
     });
 
@@ -142,7 +135,7 @@ describe("IconRegistry", () => {
         { priority: 5 },
       );
       assert.deepEqual(registry.iconFor({ path: "/a/b.png" }).classes, ["icon-file-media"]);
-      assert.ok(console.error.mock.callCount() > 0);
+      assert.notEqual(console.error.mock.callCount(), 0);
     });
 
     it("falls back to the built-in answer once a provider is disposed", () => {
@@ -230,16 +223,14 @@ describe("IconRegistry", () => {
         }).classes,
         ["icon-file-symlink-file"],
       );
-      assert.ok(!(lstat.mock.callCount() > 0));
+      assert.equal(lstat.mock.callCount(), 0);
     });
 
     it("inspects a missing path only once before classifying it by name", (t) => {
       const lstat = t.mock.method(
         fs,
         "lstatSync",
-        ((value) => () => {
-          throw typeof value === "string" ? new Error(value) : value;
-        })(Object.assign(new Error("missing"), { code: "ENOENT" })),
+        mockResults.throws(Object.assign(new Error("missing"), { code: "ENOENT" })),
       );
       const filePath = path.resolve("missing.png");
 
@@ -252,20 +243,12 @@ describe("IconRegistry", () => {
       const lstat = t.mock.method(
         fs,
         "lstatSync",
-        ((value) => () => {
-          return value;
-        })({
+        mockResults.returns({
           isDirectory: () => false,
           isSymbolicLink: () => true,
         }),
       );
-      t.mock.method(
-        fs,
-        "statSync",
-        ((value) => () => {
-          return value;
-        })({ isDirectory: () => true }),
-      );
+      t.mock.method(fs, "statSync", mockResults.returns({ isDirectory: () => true }));
 
       assert.deepEqual(registry.iconFor({ path: filePath, hints: { directory: true } }).classes, [
         "icon-file-symlink-directory",
@@ -274,9 +257,7 @@ describe("IconRegistry", () => {
       assert.equal(lstat.mock.callCount(), 1);
 
       lstat.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })({
+        mockResults.returns({
           isDirectory: () => true,
           isSymbolicLink: () => false,
         }),
@@ -303,9 +284,7 @@ describe("IconRegistry", () => {
       const lstat = t.mock.method(
         fs,
         "lstatSync",
-        ((value) => () => {
-          return value;
-        })({
+        mockResults.returns({
           isDirectory: () => true,
           isSymbolicLink: () => false,
         }),
@@ -460,18 +439,14 @@ describe("IconRegistry", () => {
         }).classes,
         ["icon-file-directory"],
       );
-      assert.ok(!(fs.lstatSync.mock.callCount() > 0));
-      assert.ok(!(getForPath.mock.callCount() > 0));
+      assert.equal(fs.lstatSync.mock.callCount(), 0);
+      assert.equal(getForPath.mock.callCount(), 0);
     });
   });
 
   describe("caching", () => {
     it("asks a provider once per distinct target", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["x"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["x"])));
       registry.addProvider(provider(spy));
 
       registry.iconFor({ path: "/a/b.png" });
@@ -482,11 +457,7 @@ describe("IconRegistry", () => {
     // The hint tri-state is part of the key, so a caller that knows and a
     // caller that is guessing never share an answer.
     it("keeps known and unknown hints apart", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["x"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["x"])));
       registry.addProvider(provider(spy));
 
       registry.iconFor({ path: "/a" });
@@ -496,11 +467,7 @@ describe("IconRegistry", () => {
     });
 
     it("ignores context until a provider says it uses it", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["x"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["x"])));
       const disposable = registry.addProvider(provider(spy));
 
       registry.iconFor({ path: "/a", context: "tabs" });
@@ -515,11 +482,7 @@ describe("IconRegistry", () => {
     });
 
     it("re-asks after invalidation", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["x"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["x"])));
       registry.addProvider(provider(spy));
 
       registry.iconFor({ path: "/a" });
@@ -529,11 +492,7 @@ describe("IconRegistry", () => {
     });
 
     it("treats an empty invalidation scope as everything", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["x"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["x"])));
       registry.addProvider(provider(spy));
 
       registry.iconFor({ path: "/a" });
@@ -543,11 +502,7 @@ describe("IconRegistry", () => {
     });
 
     it("invalidates only the named path", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["x"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["x"])));
       registry.addProvider(provider(spy));
 
       registry.iconFor({ path: "/a" });
@@ -559,11 +514,7 @@ describe("IconRegistry", () => {
     });
 
     it("invalidates a whole vocabulary by type", (t) => {
-      const spy = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Icon.classes(["x"])),
-      );
+      const spy = t.mock.fn(mockResults.returns(Icon.classes(["x"])));
       registry.addProvider(provider(spy));
 
       registry.iconFor({ path: "/a" });
@@ -1031,7 +982,7 @@ describe("IconRegistry", () => {
     it("warns about an async provider that cannot report back", (t) => {
       t.mock.method(console, "warn", () => {});
       registry.addProvider(provider(() => null, { async: true }));
-      assert.ok(console.warn.mock.callCount() > 0);
+      assert.notEqual(console.warn.mock.callCount(), 0);
     });
   });
 

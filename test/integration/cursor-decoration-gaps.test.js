@@ -101,7 +101,7 @@ describe("Cursor hit testing across generated decoration content", () => {
         component.getLineHeight() / 2;
       for (let left = begin + 0.25; left < end; left += 0.5)
         assert.deepEqual(component.screenPositionForPixelPosition({ top, left }).toArray(), [0, 5]);
-      assert.ok(!(error.mock.callCount() > 0));
+      assert.equal(error.mock.callCount(), 0);
     });
   }
 
@@ -136,6 +136,6 @@ describe("Cursor hit testing across generated decoration content", () => {
         .toArray(),
       [0, 2],
     );
-    assert.ok(!(error.mock.callCount() > 0));
+    assert.equal(error.mock.callCount(), 0);
   });
 });

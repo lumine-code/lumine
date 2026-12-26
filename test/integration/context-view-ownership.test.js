@@ -34,7 +34,7 @@ describe("Context view ownership", () => {
     assert.equal(handle.closed, true);
     assert.equal(manager.activeHandle, null);
     assert.equal(dispose.mock.callCount(), 1);
-    assert.ok(!(focus.mock.callCount() > 0));
+    assert.equal(focus.mock.callCount(), 0);
   });
 
   it("removes the mounted surface when rendering throws and accepts a later popup", (t) => {
@@ -56,7 +56,7 @@ describe("Context view ownership", () => {
     assert.equal(failed.closed, true);
     assert.equal(failed.element.isConnected, false);
     assert.equal(manager.activeHandle, null);
-    assert.ok(!(changes.mock.callCount() > 0));
+    assert.equal(changes.mock.callCount(), 0);
     const next = manager.show({ render() {} });
     assert.equal(manager.activeHandle, next);
   });
@@ -80,7 +80,7 @@ describe("Context view ownership", () => {
     assert.equal(parent.closed, true);
     assert.equal(parent.element.isConnected, false);
     assert.equal(dispose.mock.callCount(), 1);
-    assert.ok(!(focus.mock.callCount() > 0));
+    assert.equal(focus.mock.callCount(), 0);
     assert.deepEqual(
       changes.mock.calls.map((call) => call.arguments),
       [[child]],
@@ -102,7 +102,7 @@ describe("Context view ownership", () => {
       const render = t.mock.fn();
       const superseded = manager.show({ render });
 
-      assert.ok(!(render.mock.callCount() > 0));
+      assert.equal(render.mock.callCount(), 0);
       assert.equal(previous.element.isConnected, false);
       assert.equal(superseded.closed, true);
       assert.equal(superseded.element.isConnected, false);
@@ -169,7 +169,7 @@ describe("Context view ownership", () => {
     assert.equal(trigger.isConnected, true);
     const restore = t.mock.method(trigger, "focus", () => {});
     handle.close();
-    assert.ok(!(restore.mock.callCount() > 0));
+    assert.equal(restore.mock.callCount(), 0);
   });
 
   it("coalesces layout events in the owner window and discards a closed popup's frame", (t) => {

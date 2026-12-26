@@ -40,7 +40,7 @@ describe("Workspace.observeTextEditorBuffers", () => {
     other.activate();
     right.insertText("b");
     assert.deepEqual(changes, [left, right]);
-    assert.ok(!(enumerate.mock.callCount() > 0));
+    assert.equal(enumerate.mock.callCount(), 0);
     left.destroy();
     assert.equal(getEditor(), right);
     assert.deepEqual(getEditors(), [right]);
@@ -70,7 +70,7 @@ describe("Workspace.observeTextEditorBuffers", () => {
     assert.equal(first(), null);
     assert.equal(second(), editor);
     assert.equal(a.mock.callCount(), 1);
-    assert.ok(!(b.mock.callCount() > 0));
+    assert.equal(b.mock.callCount(), 0);
     editor.destroy();
     assert.equal(a.mock.callCount(), 1);
     assert.equal(b.mock.callCount(), 1);
@@ -118,7 +118,7 @@ describe("Workspace.observeTextEditorBuffers", () => {
         started.mock.calls.map((call) => call.arguments),
         [[editor]],
       );
-      assert.ok(!(released.mock.callCount() > 0));
+      assert.equal(released.mock.callCount(), 0);
     } finally {
       await workspace.attachWindow(extra);
     }
@@ -126,7 +126,7 @@ describe("Workspace.observeTextEditorBuffers", () => {
       started.mock.calls.map((call) => call.arguments),
       [[editor]],
     );
-    assert.ok(!(released.mock.callCount() > 0));
+    assert.equal(released.mock.callCount(), 0);
   });
 
   it("releases a resource returned after its owner stopped observing a new buffer", async (t) => {

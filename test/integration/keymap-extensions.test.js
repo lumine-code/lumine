@@ -22,7 +22,7 @@ describe("keymap-extensions", function () {
   describe("did-load-user-keymap", () =>
     it("fires when user keymap is loaded", function () {
       lumine.keymaps.loadUserKeymap();
-      assert.ok(userKeymapLoaded.mock.callCount() > 0);
+      assert.notEqual(userKeymapLoaded.mock.callCount(), 0);
     }));
 
   it("uses keymap.json as the default path", () => {

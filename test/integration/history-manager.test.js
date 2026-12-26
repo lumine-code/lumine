@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const { HistoryManager, HistoryProject } = require("../../src/history-manager");
 const StateStore = require("../../src/state-store");
@@ -19,11 +20,7 @@ describe("HistoryManager", () => {
     otherStores = [];
     commandDisposable = { dispose: testContext.mock.fn() };
     commandRegistry = { add: testContext.mock.fn() };
-    commandRegistry.add.mock.mockImplementation(
-      ((value) => () => {
-        return value;
-      })(commandDisposable),
-    );
+    commandRegistry.add.mock.mockImplementation(mockResults.returns(commandDisposable));
 
     stateStore = new StateStore("history-manager-test", 1);
     stateStore.initialize({ configDirPath: lumine.getConfigDirPath() });
@@ -80,7 +77,7 @@ describe("HistoryManager", () => {
 
   describe("constructor", () => {
     it("registers the 'clear-project-history' command with its description", () => {
-      assert.ok(commandRegistry.add.mock.callCount() > 0);
+      assert.notEqual(commandRegistry.add.mock.callCount(), 0);
       const cmdCall = commandRegistry.add.mock.calls.at(0).arguments;
       assert.equal(cmdCall.length, 3);
       assert.equal(cmdCall[0], "lumine-workspace");
@@ -134,7 +131,7 @@ describe("HistoryManager", () => {
         historyManager.onDidChangeProjects(didChangeSpy);
         await historyManager.clearProjects();
         assert.ok(historyManager.getProjects().length === 0);
-        assert.ok(didChangeSpy.mock.callCount() > 0);
+        assert.notEqual(didChangeSpy.mock.callCount(), 0);
       });
     });
 
@@ -235,7 +232,7 @@ describe("HistoryManager", () => {
       const beforeCount = historyManager.getProjects().length;
       historyManager.onDidChangeProjects(didChangeSpy);
       await historyManager.addProject(["/test-new"], new Date());
-      assert.ok(didChangeSpy.mock.callCount() > 0);
+      assert.notEqual(didChangeSpy.mock.callCount(), 0);
       assert.equal(historyManager.getProjects().length, beforeCount + 1);
     });
 
@@ -244,7 +241,7 @@ describe("HistoryManager", () => {
       const beforeCount = historyManager.getProjects().length;
       historyManager.onDidChangeProjects(didChangeSpy);
       await historyManager.addProject(["/test"], new Date());
-      assert.ok(didChangeSpy.mock.callCount() > 0);
+      assert.notEqual(didChangeSpy.mock.callCount(), 0);
       assert.equal(historyManager.getProjects().length, beforeCount);
     });
   });
@@ -528,7 +525,7 @@ describe("HistoryManager", () => {
           warning.mock.calls.map((call) => call.arguments),
           [["Unable to save recent project history", failure]],
         );
-        assert.ok(!(unhandled.mock.callCount() > 0));
+        assert.equal(unhandled.mock.callCount(), 0);
         assert.ok(
           !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
             "/failed-auto",

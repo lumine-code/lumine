@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const { waitWithSignal } = require("lumine");
 
@@ -43,7 +44,7 @@ describe("waitWithSignal", () => {
     );
     assert.equal(remove.mock.callCount(), 2);
     controller.abort();
-    assert.ok(!(cancel.mock.callCount() > 0));
+    assert.equal(cancel.mock.callCount(), 0);
   });
 
   it("observes a rejected result returned after synchronous cancellation", async (t) => {
@@ -65,11 +66,7 @@ describe("waitWithSignal", () => {
   it("runs cancellation synchronously and adopts its result even when the provider settles", async (t) => {
     const controller = new AbortController();
     const cleanup = Promise.withResolvers();
-    const cancel = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })(cleanup.promise),
-    );
+    const cancel = t.mock.fn(mockResults.returns(cleanup.promise));
     const pending = waitWithSignal(Promise.resolve("obsolete"), controller.signal, cancel);
     controller.abort("superseded");
     assert.deepEqual(

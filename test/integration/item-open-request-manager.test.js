@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 const ItemOpenRequestManager = require("../../src/item-open-request-manager");
 
@@ -174,11 +175,7 @@ describe("ItemOpenRequestManager", () => {
     const manager = new ItemOpenRequestManager();
     const pane = makePane();
     const cleanupError = new Error("Preview cleanup failed");
-    const cleanup = t.mock.fn(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(cleanupError),
-    );
+    const cleanup = t.mock.fn(mockResults.throws(cleanupError));
     pane.onItemDidTerminatePendingState = () => new Disposable(cleanup);
     const first = activatePreview(manager, pane, "preview://first");
     const second = manager.begin({ uri: "permanent://second" });
@@ -206,21 +203,9 @@ describe("ItemOpenRequestManager", () => {
     const previewError = new Error("Preview cleanup failed");
     const anchorError = new Error("Anchor cleanup failed");
     const destinationError = new Error("Destination cleanup failed");
-    const previewCleanup = t.mock.fn(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(previewError),
-    );
-    const anchorCleanup = t.mock.fn(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(anchorError),
-    );
-    const destinationCleanup = t.mock.fn(
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(destinationError),
-    );
+    const previewCleanup = t.mock.fn(mockResults.throws(previewError));
+    const anchorCleanup = t.mock.fn(mockResults.throws(anchorError));
+    const destinationCleanup = t.mock.fn(mockResults.throws(destinationError));
     anchor.onWillDestroy = () => new Disposable(anchorCleanup);
     destination.onWillDestroy = () => new Disposable(destinationCleanup);
     destination.onItemDidTerminatePendingState = () => new Disposable(previewCleanup);

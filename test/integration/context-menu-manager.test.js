@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const ContextMenuManager = require("../../src/context-menu-manager");
 
 describe("ContextMenuManager", function () {
@@ -8,11 +9,7 @@ describe("ContextMenuManager", function () {
   beforeEach(function (testContext) {
     const resourcePath = lumine.application.getResourcePath();
     menuManager = {
-      showPopup: testContext.mock.fn(
-        ((value) => () => {
-          return value;
-        })({ close() {} }),
-      ),
+      showPopup: testContext.mock.fn(mockResults.returns({ close() {} })),
     };
     contextMenu = new ContextMenuManager({ keymapManager: lumine.keymaps, menuManager });
     contextMenu.initialize({ resourcePath });

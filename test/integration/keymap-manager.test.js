@@ -216,7 +216,7 @@ describe("KeymapManager", function () {
     resolveReady();
     keymapManager.clear();
     await Promise.resolve();
-    assert.ok(handle.dispose.mock.callCount() > 0);
+    assert.notEqual(handle.dispose.mock.callCount(), 0);
     assert.equal(keymapManager.reloadKeymap.mock.callCount(), 0);
   });
   describe("::handleKeyboardEvent(event)", function () {

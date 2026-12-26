@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const WindowService = require("../../src/window-service");
 const AuxiliaryWindowService = require("../../src/auxiliary-window-service");
@@ -26,11 +27,7 @@ describe("WindowService", () => {
         if (action in zoomResults) return Promise.resolve(zoomResults[action]);
         return Promise.resolve();
       }),
-      broadcastToOtherWindows: t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      ),
+      broadcastToOtherWindows: t.mock.fn(mockResults.returns(Promise.resolve())),
       onDidReceiveWindowEvent: t.mock.fn(),
       onDidEnterFullScreen: t.mock.fn(),
       onDidLeaveFullScreen: t.mock.fn(),
@@ -40,11 +37,7 @@ describe("WindowService", () => {
       onDidBlurWindow: t.mock.fn(),
       onDidChangeZoomFactor: t.mock.fn(),
       onDidChangeZoomState: t.mock.fn(),
-      setSheetOffset: t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      ),
+      setSheetOffset: t.mock.fn(mockResults.returns(Promise.resolve())),
     };
     service = new WindowService(delegate);
   });
@@ -63,7 +56,7 @@ describe("WindowService", () => {
     assert.equal(service.isUnloading(), true);
     environment.unloading = false;
     assert.equal(service.isUnloading(), false);
-    assert.ok(!(delegate.invokeWindow.mock.callCount() > 0));
+    assert.equal(delegate.invokeWindow.mock.callCount(), 0);
   });
 
   it("maps state, action, dialog, menu, download, and DevTools calls to fixed actions", async () => {
@@ -268,7 +261,7 @@ describe("AuxiliaryWindowService", () => {
     emit({ id: -17, type: "closed" });
     emit({ id: -17, type: "did-change-zoom-factor", zoomFactor: 1.25 });
     emit({ id: -17, type: "did-change-zoom-state", zoomState: { factor: 1.25, defaultFactor: 1 } });
-    assert.ok(!(callback.mock.callCount() > 0));
+    assert.equal(callback.mock.callCount(), 0);
   });
 
   it("observes applied zoom state only for its own presentation and supports disposal", (t) => {
@@ -320,11 +313,7 @@ describe("AuxiliaryWindowService", () => {
   });
 
   it("ignores zoom mutations and rejects zoom reads after its own presentation closes", async () => {
-    delegate.invokeAuxiliaryWindow.mock.mockImplementation(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(0.5),
-    );
+    delegate.invokeAuxiliaryWindow.mock.mockImplementation(mockResults.resolves(0.5));
     emit({ id: -18, type: "closed" });
     assert.equal(await service.zoomIn(), 0.5);
     assert.deepEqual(
@@ -339,7 +328,7 @@ describe("AuxiliaryWindowService", () => {
     await assert.doesNotReject(service.resetZoom());
     await assert.rejects(service.getZoomFactor(), { code: "CLOSED_WINDOW" });
     await assert.rejects(service.getZoomState(), { code: "CLOSED_WINDOW" });
-    assert.ok(!(delegate.invokeAuxiliaryWindow.mock.callCount() > 0));
+    assert.equal(delegate.invokeAuxiliaryWindow.mock.callCount(), 0);
   });
 
   it("forwards selection and cancellation through its own native identity", async () => {
@@ -366,14 +355,12 @@ describe("AuxiliaryWindowService", () => {
   it("rejects an open dialog after its presentation closes without sending native work", async () => {
     emit({ id: -18, type: "closed" });
     delegate.invokeAuxiliaryWindow.mock.mockImplementation(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({ canceled: true, filePaths: [] }),
+      mockResults.resolves({ canceled: true, filePaths: [] }),
     );
     await service.showOpenDialog();
     delegate.invokeAuxiliaryWindow.mock.resetCalls();
     emit({ id: -17, type: "closed" });
     await assert.rejects(service.showOpenDialog(), { code: "CLOSED_WINDOW" });
-    assert.ok(!(delegate.invokeAuxiliaryWindow.mock.callCount() > 0));
+    assert.equal(delegate.invokeAuxiliaryWindow.mock.callCount(), 0);
   });
 });

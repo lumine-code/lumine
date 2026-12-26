@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 describe("detached presentation DOM boundaries", () => {
   beforeEach(() => {
     attachToDOM(lumine.workspace.getElement());
@@ -14,20 +15,8 @@ describe("detached presentation DOM boundaries", () => {
     await conditionPromise(() => component.hasInitialMeasurements);
     t.mock.getter(window, "devicePixelRatio", () => 1);
     t.mock.getter(extra.getDOMWindow(), "devicePixelRatio", () => 2);
-    t.mock.method(
-      component,
-      "getScrollTop",
-      ((value) => () => {
-        return value;
-      })(0.3),
-    );
-    t.mock.method(
-      component,
-      "getScrollLeft",
-      ((value) => () => {
-        return value;
-      })(0.3),
-    );
+    t.mock.method(component, "getScrollTop", mockResults.returns(0.3));
+    t.mock.method(component, "getScrollLeft", mockResults.returns(0.3));
     component.updateContentScrollTransform();
     assert.equal(component.renderedScrollTop, 0.5);
     assert.equal(component.renderedScrollLeft, 0.5);
@@ -73,13 +62,7 @@ describe("detached presentation DOM boundaries", () => {
       assert.equal(document.activeElement, input);
       panel.hide();
       assert.equal(editor.getElement().contains(document.activeElement), true);
-      t.mock.method(
-        lumine.workspace,
-        "getFocusedWindow",
-        ((value) => () => {
-          return value;
-        })(extra),
-      );
+      t.mock.method(lumine.workspace, "getFocusedWindow", mockResults.returns(extra));
       assert.equal(lumine.workspace.getFocusedTextEditor(), editor);
     } finally {
       panel.destroy();

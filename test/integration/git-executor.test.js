@@ -187,10 +187,10 @@ describe("git executor", () => {
       child.emit("exit", 1, null);
       child.emit("close", 1, null);
       await Promise.resolve();
-      assert.ok(!(completed.mock.callCount() > 0));
+      assert.equal(completed.mock.callCount(), 0);
       sweep.emit("close", 0, null);
       await assert.rejects(pending, { name: "AbortError", code: "ABORT_ERR" });
-      assert.ok(!(child.kill.mock.callCount() > 0));
+      assert.equal(child.kill.mock.callCount(), 0);
     });
 
     it("releases inherited pipes after a failed sweep even if close never arrives", async (t) => {
@@ -229,9 +229,9 @@ describe("git executor", () => {
       const error = await pending.catch((failure) => failure);
       assert.equal(error.code, "ABORT_ERR");
       assert.equal(error.terminationUnverified, undefined);
-      assert.ok(!(spawn.mock.callCount() > 0));
-      assert.ok(!(child.kill.mock.callCount() > 0));
-      assert.ok(!(child.unref.mock.callCount() > 0));
+      assert.equal(spawn.mock.callCount(), 0);
+      assert.equal(child.kill.mock.callCount(), 0);
+      assert.equal(child.unref.mock.callCount(), 0);
     });
 
     for (const [status, closed, uncertain] of [
@@ -253,7 +253,7 @@ describe("git executor", () => {
         const failure = await pending.catch((error) => error);
         assert.equal(failure.code, "ABORT_ERR");
         assert.equal(Boolean(failure.terminationUnverified), uncertain);
-        assert.ok(!(child.kill.mock.callCount() > 0));
+        assert.equal(child.kill.mock.callCount(), 0);
         assert.equal(child.unref.mock.callCount() > 0, uncertain);
       });
     }

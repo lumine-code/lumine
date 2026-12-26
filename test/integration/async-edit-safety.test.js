@@ -187,7 +187,7 @@ describe("Delayed editing operations", () => {
         : editor[command]({ clipboard });
       assert.equal(clipboard.write.mock.callCount(), 1);
       assert.equal(clipboard.write.mock.calls.at(0).arguments[0], "first\nsecond");
-      assert.ok(!(clipboard.flush.mock.callCount() > 0));
+      assert.equal(clipboard.flush.mock.callCount(), 0);
       release();
       await assert.rejects(pending, (thrown) =>
         require("node:util").isDeepStrictEqual(thrown, error),

@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const CommandRegistry = require("../../src/command-registry");
 const KeymapManager = require("../../src/keymap-manager");
 
@@ -51,20 +52,16 @@ describe("Command availability predicates", () => {
     registry.resolveContext = t.mock.fn();
 
     assert.equal(registry.canDispatch(target, "availability:requested"), true);
-    assert.ok(!(unrelated.mock.callCount() > 0));
-    assert.ok(!(outside.mock.callCount() > 0));
-    assert.ok(!(registry.resolveContext.mock.callCount() > 0));
+    assert.equal(unrelated.mock.callCount(), 0);
+    assert.equal(outside.mock.callCount(), 0);
+    assert.equal(registry.resolveContext.mock.callCount(), 0);
   });
 
   it("uses the matching node as this and shares one lazy context between predicate matches", (t) => {
     const detail = { selection: "repository" };
     const context = { window: "invoking window" };
     const calls = [];
-    registry.resolveContext = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })(context),
-    );
+    registry.resolveContext = t.mock.fn(mockResults.returns(context));
     for (const [selector, element, enabled] of [
       [".availability-child", child, false],
       [".availability-root", root, true],
@@ -118,7 +115,7 @@ describe("Command availability predicates", () => {
     });
     const discovered = registry.findCommands({ target });
     assert.ok(discovered.map((command) => command.name).includes("availability:discover"));
-    assert.ok(!(predicate.mock.callCount() > 0));
+    assert.equal(predicate.mock.callCount(), 0);
     assert.equal(
       discovered.find((command) => command.name === "availability:discover").isAvailable,
       undefined,
@@ -150,7 +147,7 @@ describe("Command availability predicates", () => {
 
     await registry.dispatch(target, "availability:many");
     assert.equal(enabled.mock.callCount(), 1);
-    assert.ok(!(disabled.mock.callCount() > 0));
+    assert.equal(disabled.mock.callCount(), 0);
     assert.deepEqual(calls, ["child", "root"]);
   });
 
@@ -162,7 +159,7 @@ describe("Command availability predicates", () => {
     });
     assert.equal(registry.canDispatch(target, "availability:disabled"), false);
     assert.equal(registry.dispatch(target, "availability:disabled"), null);
-    assert.ok(!(handler.mock.callCount() > 0));
+    assert.equal(handler.mock.callCount(), 0);
   });
 
   it("fails closed and reports each invalid predicate only once", (t) => {
@@ -191,7 +188,7 @@ describe("Command availability predicates", () => {
     assert.equal(registry.canDispatch(target, "availability:throws"), false);
     assert.equal(registry.dispatch(target, "availability:throws"), null);
     assert.equal(error.mock.callCount(), 7);
-    assert.ok(!(handler.mock.callCount() > 0));
+    assert.equal(handler.mock.callCount(), 0);
   });
 
   it("lets a disabled binding fall through to another matching binding without a duplicate call", (t) => {
@@ -212,7 +209,7 @@ describe("Command availability predicates", () => {
 
     assert.equal(keymaps.dispatchKeystroke("ctrl-alt-y", target, event), true);
     assert.equal(predicate.mock.callCount(), 1);
-    assert.ok(!(disabled.mock.callCount() > 0));
+    assert.equal(disabled.mock.callCount(), 0);
     assert.equal(fallback.mock.callCount(), 1);
     assert.equal(event.defaultPrevented, true);
   });

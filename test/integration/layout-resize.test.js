@@ -56,7 +56,7 @@ describe("continuous layout resize sessions", () => {
     first.dispose();
     first.dispose();
     assert.equal(isLayoutResizeActive(), true);
-    assert.ok(!(ended.mock.callCount() > 0));
+    assert.equal(ended.mock.callCount(), 0);
     second.dispose();
     assert.equal(isLayoutResizeActive(), false);
     assert.equal(ended.mock.callCount(), 1);
@@ -80,7 +80,7 @@ describe("continuous layout resize sessions", () => {
     assert.equal(isLayoutDragActive(), false);
     assert.equal(document.documentElement.classList.contains("lumine-layout-dragging"), false);
     assert.equal(dragged.mock.callCount(), 1);
-    assert.ok(!(resized.mock.callCount() > 0));
+    assert.equal(resized.mock.callCount(), 0);
     animation.dispose();
     assert.equal(resized.mock.callCount(), 1);
   });

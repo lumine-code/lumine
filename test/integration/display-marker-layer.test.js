@@ -376,8 +376,8 @@ describe("DisplayMarkerLayer", function () {
         [2, 2],
       ]),
     );
-    assert.ok(!(rangeReads.mock.callCount() > 0));
-    assert.ok(!(translations.mock.callCount() > 0));
+    assert.equal(rangeReads.mock.callCount(), 0);
+    assert.equal(translations.mock.callCount(), 0);
 
     buffer.transact(() => {
       buffer.insert([0, 0], "new\n");
@@ -388,7 +388,7 @@ describe("DisplayMarkerLayer", function () {
           [3, 2],
         ]),
       );
-      assert.ok(rangeReads.mock.callCount() > 0);
+      assert.notEqual(rangeReads.mock.callCount(), 0);
     });
 
     rangeReads.mock.resetCalls();
@@ -405,8 +405,8 @@ describe("DisplayMarkerLayer", function () {
         [3, 2],
       ]),
     );
-    assert.ok(!(rangeReads.mock.callCount() > 0));
-    assert.ok(!(translations.mock.callCount() > 0));
+    assert.equal(rangeReads.mock.callCount(), 0);
+    assert.equal(translations.mock.callCount(), 0);
 
     const cachedHead = marker.getHeadBufferPosition();
     cachedHead.column = 99;
@@ -875,7 +875,7 @@ describe("DisplayMarkerLayer", function () {
 
       displayMarkerLayer.destroy();
 
-      assert.ok(destroyListener.mock.callCount() > 0);
+      assert.notEqual(destroyListener.mock.callCount(), 0);
       assert.equal(marker1.isDestroyed(), true);
 
       // Markers states are updated regardless of whether they have an

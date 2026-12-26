@@ -61,7 +61,7 @@ describe("InputDialog named fields", () => {
     assert.equal(model.getFieldEditor("name").isReadOnly(), true);
     assert.equal(model.canConfirm(), false);
     model.confirm();
-    assert.ok(!(submitted.mock.callCount() > 0));
+    assert.equal(submitted.mock.callCount(), 0);
     model.setReadOnly(false);
     assert.throws(() => model.setValues({ scope: "invalid" }));
     model.confirm();
@@ -104,7 +104,7 @@ describe("InputDialog named fields", () => {
     await model.confirm();
     await model.update();
     assert.equal(model.getElement().querySelectorAll('[role="alert"]').length, 2);
-    assert.ok(!(save.mock.callCount() > 0));
+    assert.equal(save.mock.callCount(), 0);
     model.getFieldEditor("name").setText("example");
     await model.confirm();
     assert.equal(model.getFieldElement("repeat").hasFocus(), true);
@@ -217,9 +217,9 @@ describe("InputDialog named fields", () => {
       (error) => error instanceof Error && /exceeds/.test(error.message),
     );
     model.confirm();
-    assert.ok(!(run.mock.callCount() > 0));
-    assert.ok(!(changes.mock.callCount() > 0));
-    assert.ok(!(read.mock.callCount() > 0));
+    assert.equal(run.mock.callCount(), 0);
+    assert.equal(changes.mock.callCount(), 0);
+    assert.equal(read.mock.callCount(), 0);
     read.mock.restore();
     editor.setText("ok");
     await model.confirm();

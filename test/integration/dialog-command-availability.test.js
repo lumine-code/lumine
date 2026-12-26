@@ -42,7 +42,7 @@ describe("Dialog command availability", () => {
     assert.equal(action.disabledReason, null);
     assert.equal((await model.getActionAvailability(command)).status, "disabled");
     assert.equal((await model.confirm()).status, "disabled");
-    assert.ok(!(handler.mock.callCount() > 0));
+    assert.equal(handler.mock.callCount(), 0);
     assert.equal(host.isVisible(), true);
     assert.equal(model.getStatus(), null);
   });
@@ -78,7 +78,7 @@ describe("Dialog command availability", () => {
     await host.show();
     await lumine.commands.dispatch(model.getQueryEditor().getElement(), "core:confirm");
     assert.equal(handler.mock.callCount(), 1);
-    assert.ok(!(defaultConfirm.mock.callCount() > 0));
+    assert.equal(defaultConfirm.mock.callCount(), 0);
   });
 
   it("keeps the existing bindings when a replacement command descriptor is rejected", async (t) => {
@@ -151,7 +151,7 @@ describe("Dialog command availability", () => {
     assert.equal(lumine.commands.canDispatch(picker.getQueryEditor().getElement(), command), false);
     assert.equal(picker.getItems()[0].enabled, false);
     await picker.confirmSelection();
-    assert.ok(!(handler.mock.callCount() > 0));
+    assert.equal(handler.mock.callCount(), 0);
     assert.equal(picker.getStatus(), null);
   });
 
@@ -178,7 +178,7 @@ describe("Dialog command availability", () => {
     const result = await model.confirm();
 
     assert.equal(result.status, "disabled");
-    assert.ok(!(handler.mock.callCount() > 0));
+    assert.equal(handler.mock.callCount(), 0);
     assert.equal(host.isVisible(), true);
     assert.equal(model.getStatus(), null);
   });

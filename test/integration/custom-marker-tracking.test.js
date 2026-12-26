@@ -200,9 +200,9 @@ describe("custom marker range tracking", () => {
     const ranges = spyOnIndex(layer.index, "getRange");
     const dump = spyOnIndex(layer.index, "dump");
     buffer.insert([0, 2], "x");
-    assert.ok(!(find.mock.callCount() > 0));
-    assert.ok(!(ranges.mock.callCount() > 0));
-    assert.ok(!(dump.mock.callCount() > 0));
+    assert.equal(find.mock.callCount(), 0);
+    assert.equal(ranges.mock.callCount(), 0);
+    assert.equal(dump.mock.callCount(), 0);
     assert.ok(
       isEqual(marker.getRange(), [
         [0, 0],
@@ -232,7 +232,7 @@ describe("custom marker range tracking", () => {
       ),
     );
     assert.ok(reads.mock.callCount() < 4);
-    assert.ok(!(dump.mock.callCount() > 0));
+    assert.equal(dump.mock.callCount(), 0);
     buffer.insert([5000, 6], "\n");
     assert.equal(tracker.mock.callCount(), 1);
     assert.ok(
@@ -613,7 +613,7 @@ describe("custom marker range tracking", () => {
       ]);
     });
     assert.equal(buffer.getText(), original);
-    assert.ok(!(consolidated.mock.callCount() > 0));
+    assert.equal(consolidated.mock.callCount(), 0);
     assert.equal(batches.length, 1);
     assert.ok(
       isEqual(

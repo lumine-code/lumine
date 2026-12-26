@@ -202,10 +202,10 @@ describe("Editor overlay scrollbars", () => {
     component.scrollAnimator.advance(1000 / 60);
     assert.equal(vertical.props.scrollTop, component.getScrollTop());
     assert.equal(horizontal.props.scrollLeft, component.getScrollLeft());
-    assert.ok(!(verticalRect.mock.callCount() > 0));
-    assert.ok(!(horizontalRect.mock.callCount() > 0));
-    assert.ok(!(verticalOffset.mock.callCount() > 0));
-    assert.ok(!(horizontalOffset.mock.callCount() > 0));
+    assert.equal(verticalRect.mock.callCount(), 0);
+    assert.equal(horizontalRect.mock.callCount(), 0);
+    assert.equal(verticalOffset.mock.callCount(), 0);
+    assert.equal(horizontalOffset.mock.callCount(), 0);
   });
 
   it("changes theme thickness in place and keeps the chosen logical position", () => {

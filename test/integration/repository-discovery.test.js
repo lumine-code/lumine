@@ -18,7 +18,7 @@ describe("Repository discovery transactions", () => {
     const discovery = new RepositoryDiscovery({ providers: [first, second] });
     assert.equal(await discovery.repositoryForPathFromProviders(__filename), selected);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(!(first.abandonRepositoryForPath.mock.callCount() > 0));
+    assert.equal(first.abandonRepositoryForPath.mock.callCount(), 0);
     assert.deepEqual(
       second.abandonRepositoryForPath.mock.calls.map((call) => call.arguments),
       [[unused, __filename]],

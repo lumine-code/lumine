@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -178,9 +179,7 @@ describe("Git status for buffers", () => {
     t.mock.method(
       repository,
       "getStatusSnapshot",
-      ((value) => () => {
-        return value;
-      })({
+      mockResults.returns({
         initialized: true,
         includesIgnored: false,
       }),

@@ -20,7 +20,7 @@ describe("Column selection sessions", () => {
     const session = editor.beginColumnSelection([0, 2], { onDidEnd: () => ended++ });
     session.update([100, 6]);
     session.update([130, 3]);
-    assert.ok(!(updates.mock.callCount() > 0));
+    assert.equal(updates.mock.callCount(), 0);
     const next = editor.beginColumnSelection([90, 6]);
     assert.equal(ended, 1);
     assert.equal(editor.getLastSelection(), original);
@@ -161,7 +161,7 @@ describe("Column selection sessions", () => {
     finish(true);
     await pending;
     assert.equal(await queued, false);
-    assert.ok(!(replay.mock.callCount() > 0));
+    assert.equal(replay.mock.callCount(), 0);
     assert.equal(editor.getSelectionPreviewRows().cursorCount, 3);
   });
 
@@ -283,7 +283,7 @@ describe("Column selection sessions", () => {
     assert.equal(Object.isFrozen(value), true);
     assert.equal(Object.isFrozen(value.head), true);
     assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 1]);
-    assert.ok(!(moved.mock.callCount() > 0));
+    assert.equal(moved.mock.callCount(), 0);
     assert.equal(preview.mock.callCount(), 1);
     session.commit();
     assert.deepEqual(preview.mock.calls.at(-1).arguments, [null]);
@@ -397,8 +397,8 @@ describe("Column selection sessions", () => {
     next.commit();
     assert.equal(editor.getCursorCount(), 150);
     assert.equal(editor.getLastSelection().getText(), "2345");
-    assert.ok(!(add.mock.callCount() > 0));
-    assert.ok(!(remove.mock.callCount() > 0));
+    assert.equal(add.mock.callCount(), 0);
+    assert.equal(remove.mock.callCount(), 0);
   });
 
   it("selects individual spaces without changing the display layer's atomic tabs setting", () => {
@@ -760,7 +760,7 @@ describe("Independent multicursor edits", () => {
     changed.mock.resetCalls();
     const drag = editor.beginColumnSelection([0, 2]);
     drag.update([9, 2]);
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
     drag.commit();
     assert.equal(changed.mock.callCount(), 1);
     assert.equal(editor.getCursorCount(), 10);
@@ -864,7 +864,7 @@ describe("Independent multicursor edits", () => {
       changed.mock.calls.map((call) => call.arguments),
       [[{ textChanged: true, rangesChanged: true }]],
     );
-    assert.ok(!(ranges.mock.callCount() > 0));
+    assert.equal(ranges.mock.callCount(), 0);
 
     const active = editor.getLastSelection();
     const moved = t.mock.fn();
@@ -900,7 +900,7 @@ describe("Independent multicursor edits", () => {
     editor.addCursorAtBufferPosition([0, 2]);
     editor.insertText("xy");
     assert.equal(editor.lineTextForBufferRow(0), "axybxyc");
-    assert.ok(!(batch.mock.callCount() > 0));
+    assert.equal(batch.mock.callCount(), 0);
   });
 });
 

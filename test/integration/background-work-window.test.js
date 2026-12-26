@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextEditor = require("../../src/text-editor");
 const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
 const Tooltip = require("../../src/tooltip");
@@ -9,7 +10,7 @@ describe("shared background work across presentation windows", () => {
     const idle = t.mock.method(window, "requestIdleCallback", () => 999);
     const editor = new TextEditor();
     try {
-      assert.ok(!(idle.mock.callCount() > 0));
+      assert.equal(idle.mock.callCount(), 0);
     } finally {
       editor.destroy();
     }
@@ -34,9 +35,7 @@ describe("shared background work across presentation windows", () => {
     const focused = t.mock.method(
       lumine.workspace,
       "getFocusedWindow",
-      ((value) => () => {
-        return value;
-      })({
+      mockResults.returns({
         getDOMWindow: () => auxiliary,
       }),
     );
@@ -46,8 +45,8 @@ describe("shared background work across presentation windows", () => {
       { destroyed: false },
       callback,
     );
-    assert.ok(!(mainFrame.mock.callCount() > 0));
-    assert.ok(auxiliary.requestAnimationFrame.mock.callCount() > 0);
+    assert.equal(mainFrame.mock.callCount(), 0);
+    assert.notEqual(auxiliary.requestAnimationFrame.mock.callCount(), 0);
     if (frame) {
       frame();
       idle();
@@ -67,6 +66,6 @@ describe("shared background work across presentation windows", () => {
     tooltip.handleMutations();
     tooltip.destroy();
     await lumine.views.getNextUpdatePromise();
-    assert.ok(!(layout.mock.callCount() > 0));
+    assert.equal(layout.mock.callCount(), 0);
   });
 });

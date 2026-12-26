@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextEditor = require("../../src/text-editor");
 const TextBuffer = require("../../src/text-buffer");
 const { MAX_DOM_EXTENT } = require("../../src/scroll-coordinate-space");
@@ -225,9 +226,7 @@ describe("Large-document selection workflows", () => {
       testContext.mock.method(
         buffer,
         "lineForRow",
-        ((value) => () => {
-          throw typeof value === "string" ? new Error(value) : value;
-        })("workflow materialized giant row"),
+        mockResults.throws("workflow materialized giant row"),
       );
       for (let index = 0; index < 18; index++) {
         const column = index % 3 === 0 ? length : index % 3 === 1 ? 0 : Math.floor(next() * length);

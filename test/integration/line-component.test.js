@@ -155,7 +155,7 @@ describe("LineComponent token markup", () => {
   it("collects HTML text nodes only when a measurement first requests them", (testContext) => {
     const walk = testContext.mock.method(document, "createTreeWalker");
     const component = build("const value = 123;");
-    assert.ok(!(walk.mock.callCount() > 0));
+    assert.equal(walk.mock.callCount(), 0);
     const nodes = component.textNodes;
     assert.equal(nodes.map((node) => node.data).join(""), "const value = 123;");
     assert.equal(walk.mock.callCount(), 1);

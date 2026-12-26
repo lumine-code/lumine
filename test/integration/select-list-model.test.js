@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const SelectListModel = require("../../src/select-list-model");
 
@@ -56,7 +57,7 @@ describe("SelectListModel", () => {
     assert.equal(model.getItemCount(), 1);
     t.mock.method(model, "_recordBuilder");
     model.update({ items });
-    assert.ok(!(model._recordBuilder.mock.callCount() > 0));
+    assert.equal(model._recordBuilder.mock.callCount(), 0);
     assert.equal(model.getItemCount(), 5000);
     const invalid = Object.freeze([{ id: "duplicate" }, { id: "duplicate" }]);
     await assert.rejects(model.prepareItems(invalid));
@@ -324,7 +325,7 @@ describe("SelectListModel", () => {
         search: { getFilterText },
       });
 
-      assert.ok(!(getFilterText.mock.callCount() > 0));
+      assert.equal(getFilterText.mock.callCount(), 0);
       model.update({ query: "a" });
       assert.equal(getFilterText.mock.callCount(), 3);
       model.update({ query: "m" });
@@ -391,11 +392,7 @@ describe("SelectListModel", () => {
 
     it("accepts a custom filter and a replacement object with the same ID", (t) => {
       const replacement = item("b", "Replacement");
-      const filter = t.mock.fn(
-        ((value) => () => {
-          return value;
-        })([replacement]),
-      );
+      const filter = t.mock.fn(mockResults.returns([replacement]));
       const model = new SelectListModel({
         items: [item("a"), item("b")],
         query: "anything",

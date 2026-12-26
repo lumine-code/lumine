@@ -41,18 +41,18 @@ describe("Dialog query input budgets", () => {
     view.getElement();
     assert.ok(view.getElement().textContent.includes("Shorten it to resume"));
     view.confirm();
-    assert.ok(!(confirmed.mock.callCount() > 0));
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(confirmed.mock.callCount(), 0);
+    assert.equal(changed.mock.callCount(), 0);
     assert.throws(
       () => view.getQuery(),
       (error) => error instanceof Error && /Query exceeds/.test(error.message),
     );
-    assert.ok(!(read.mock.callCount() > 0));
+    assert.equal(read.mock.callCount(), 0);
     read.mock.restore();
     await view.setQuery("small");
     assert.equal(view.getQuery(), "small");
     view.confirm();
-    assert.ok(confirmed.mock.callCount() > 0);
+    assert.notEqual(confirmed.mock.callCount(), 0);
     assert.equal(changed.mock.callCount(), 1);
     assert.ok(!view.getElement().textContent.includes("Shorten it to resume"));
   });
@@ -120,7 +120,7 @@ describe("Dialog query input budgets", () => {
     view.getElement();
     parse.mock.resetCalls();
     await view.setQuery(giantSource());
-    assert.ok(!(parse.mock.callCount() > 0));
+    assert.equal(parse.mock.callCount(), 0);
     assert.ok(view.getElement().textContent.includes("Shorten it to resume"));
     await view.update({ items: ["changed"], source: null });
     assert.ok(view.getElement().querySelectorAll("li").length === 0);

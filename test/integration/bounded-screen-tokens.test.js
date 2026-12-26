@@ -37,8 +37,8 @@ describe("Bounded tokens for auxiliary renderers", () => {
     const full = testContext.mock.method(editor.displayLayer, "getScreenLine");
     const window = testContext.mock.method(editor.displayLayer, "getScreenLineWindow");
     const tokens = editor.tokensForScreenRow(0, { maxTokens: 10, maxColumns: 120 });
-    assert.ok(!(full.mock.callCount() > 0));
-    assert.ok(window.mock.callCount() > 0);
+    assert.equal(full.mock.callCount(), 0);
+    assert.notEqual(window.mock.callCount(), 0);
     assert.equal(tokens.map((token) => token.text).join(""), "x".repeat(120));
   });
 
@@ -65,7 +65,7 @@ describe("Bounded tokens for auxiliary renderers", () => {
 
     width.mock.resetCalls();
     assert.equal(layer.requiresScreenLineWindow(0), false);
-    assert.ok(!(width.mock.callCount() > 0));
+    assert.equal(width.mock.callCount(), 0);
     assert.equal(
       editor
         .tokensForScreenRow(0, { maxColumns: 80 })
@@ -133,7 +133,7 @@ describe("Bounded tokens for auxiliary renderers", () => {
       "prepareHighlightingForScreenRows",
     );
     editor.tokensForScreenRow(0, { highlightingOwner: {}, maxColumns: 80 });
-    assert.ok(!(prepare.mock.callCount() > 0));
+    assert.equal(prepare.mock.callCount(), 0);
   });
 
   it("limits an auxiliary owner's long-row highlighting to its token prefix", (testContext) => {

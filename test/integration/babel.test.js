@@ -167,7 +167,7 @@ describe("Babel transpiler support", function () {
     assert.notEqual(fifth, fourth);
     fs.appendFileSync(configPath, "// New preset configuration.\n");
     assert.notEqual(cachePath(), fifth);
-    assert.ok(!(fallbackResolve.mock.callCount() > 0));
+    assert.equal(fallbackResolve.mock.callCount(), 0);
   });
 
   it("preserves static and asynchronous native imports while removing types", () => {
@@ -359,7 +359,7 @@ module.exports = <p>Menu > Settings } Advanced</p>;`;
       const loaded = require("../../spec/fixtures/babel/invalid.js");
 
       assert.equal(loaded.default, 42);
-      assert.ok(!(Babel.compile.mock.callCount() > 0));
+      assert.equal(Babel.compile.mock.callCount(), 0);
     });
 
     it("does not try to log to stdout or stderr while parsing the file", function (t) {
@@ -368,8 +368,8 @@ module.exports = <p>Menu > Settings } Advanced</p>;`;
 
       require("../../spec/fixtures/babel/babel-double-quotes.js");
 
-      assert.ok(!(process.stdout.write.mock.callCount() > 0));
-      assert.ok(!(process.stderr.write.mock.callCount() > 0));
+      assert.equal(process.stdout.write.mock.callCount(), 0);
+      assert.equal(process.stderr.write.mock.callCount(), 0);
     });
   });
 });

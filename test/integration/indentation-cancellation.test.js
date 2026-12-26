@@ -132,7 +132,7 @@ describe("Indentation request cancellation", () => {
 
     reject(new Error("Retired indentation failed"));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.ok(!(console.error.mock.callCount() > 0));
+    assert.equal(console.error.mock.callCount(), 0);
     assert.equal(buffer.getText(), "first\nsecond");
   });
 });

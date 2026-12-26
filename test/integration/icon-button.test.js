@@ -23,7 +23,7 @@ describe("Core icon buttons", () => {
     button.addEventListener("click", click);
     button.disabled = true;
     button.click();
-    assert.ok(!(click.mock.callCount() > 0));
+    assert.equal(click.mock.callCount(), 0);
     assert.equal(getComputedStyle(button).cursor, "not-allowed");
 
     button.hidden = true;

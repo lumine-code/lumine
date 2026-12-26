@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const path = require("path");
 const GitRepository = require("../../src/git-repository");
 const { parseStatusSnapshot } = require("../../src/repository-status-snapshot");
@@ -14,11 +15,7 @@ describe("GitRepository buffer line-diff baselines", () => {
 
   beforeEach((t) => {
     client = {
-      getLineDiffs: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })([]),
-      ),
+      getLineDiffs: t.mock.fn(mockResults.resolves([])),
     };
     repository = new GitRepository(
       {
@@ -127,7 +124,7 @@ describe("GitRepository buffer line-diff baselines", () => {
       (error) =>
         error instanceof TypeError && error.message === "Unsupported line diff baseline: worktree",
     );
-    assert.ok(!(client.getLineDiffs.mock.callCount() > 0));
+    assert.equal(client.getLineDiffs.mock.callCount(), 0);
   });
 
   it("rejects a cancelled result even if the client returns it", async () => {

@@ -82,7 +82,7 @@ describe("GutterContainer", () => {
       newGutter.onDidDestroy(newGutterSpy);
 
       gutterContainer.destroy();
-      assert.ok(newGutterSpy.mock.callCount() > 0);
+      assert.notEqual(newGutterSpy.mock.callCount(), 0);
       assert.deepEqual(gutterContainer.getGutters(), []);
     }));
 });

@@ -1,5 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,10 +24,10 @@ describe("Auxiliary editor windows", () => {
     assert.equal(extra.getElement().getModel(), workspace);
     assert.equal(extra.getDOMWindow().lumine, lumine);
     assert.deepEqual(lumine.project.getPaths(), paths);
-    assert.ok(!(openIndependentWindow.mock.callCount() > 0));
+    assert.equal(openIndependentWindow.mock.callCount(), 0);
     lumine.commands.dispatch(extra.getElement(), "window:new-detached-window");
     await conditionPromise(() => workspace.getWindows().length === 3);
-    assert.ok(!(openIndependentWindow.mock.callCount() > 0));
+    assert.equal(openIndependentWindow.mock.callCount(), 0);
   });
 
   it("keeps an auxiliary window open when an approved document changes during the next save prompt", async (t) => {
@@ -70,9 +71,7 @@ describe("Auxiliary editor windows", () => {
     t.mock.method(
       lumine.workspace,
       "openEditorWindow",
-      ((value) => () => {
-        return Promise.reject(value);
-      })(new Error("Native host unavailable")),
+      mockResults.rejects(new Error("Native host unavailable")),
     );
     const error = t.mock.method(lumine.notifications, "addError", () => {});
     lumine.commands.dispatch(lumine.workspace.getElement(), "window:new-detached-window");
@@ -95,22 +94,10 @@ describe("Auxiliary editor windows", () => {
     it(`initializes its own ${hasFocus ? "focused" : "blurred"} state instead of copying the main window's`, async (t) => {
       const open = window.open.bind(window);
       const sourceClasses = `${document.body.className.replace(/\bis-blurred\b/g, "")} auxiliary-source${hasFocus ? " is-blurred" : ""}`;
-      t.mock.getter(
-        document.body,
-        "className",
-        ((value) => () => {
-          return value;
-        })(sourceClasses),
-      );
+      t.mock.getter(document.body, "className", mockResults.returns(sourceClasses));
       t.mock.method(window, "open", (...args) => {
         const domWindow = open(...args);
-        t.mock.method(
-          domWindow.document,
-          "hasFocus",
-          ((value) => () => {
-            return value;
-          })(hasFocus),
-        );
+        t.mock.method(domWindow.document, "hasFocus", mockResults.returns(hasFocus));
         return domWindow;
       });
 
@@ -174,7 +161,7 @@ describe("Auxiliary editor windows", () => {
 
     await lumine.deserialize(state);
 
-    assert.ok(!(open.mock.callCount() > 0));
+    assert.equal(open.mock.callCount(), 0);
     assert.equal(extra.isDestroyed(), false);
     assert.equal(extra.getDOMWindow(), domWindow);
     assert.equal(extra.persistentId, persistentId);
@@ -530,7 +517,7 @@ describe("Auxiliary editor windows", () => {
     t.mock.method(other, "getURI", () => "other-document");
     lumine.commands.dispatch(workspace.getMainWindow().getElement(), "core:save");
     assert.equal(save.mock.callCount(), 1);
-    assert.ok(!(otherSave.mock.callCount() > 0));
+    assert.equal(otherSave.mock.callCount(), 0);
     lumine.commands.dispatch(workspace.getMainWindow().getElement(), "core:close");
     await conditionPromise(() => main.isDestroyed());
     assert.equal(other.isDestroyed(), false);
@@ -547,20 +534,12 @@ describe("Auxiliary editor windows", () => {
     copy.setCursorBufferPosition([2, 2]);
     extra.getEditorContainer().getActivePane().activateItem(copy, { activatePane: true });
     const state = lumine.serialize({ isUnloading: true });
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(state.project.buffers),
-      1,
-    );
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(
-        state.workspace.paneContainers.center.windows,
-      ),
-      1,
-    );
+    assert.equal(state.project.buffers.length, 1);
+    assert.equal(state.workspace.paneContainers.center.windows.length, 1);
     const id = extra.persistentId;
     await lumine.deserialize(state);
     const windows = workspace.getWindows();
-    assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(windows), 2);
+    assert.equal(windows.length, 2);
     const mainEditor = workspace.getMainWindow().getEditorContainer().getActivePaneItem();
     const extraWindow = windows.find((window) => !window.isMain());
     const extraEditor = extraWindow.getEditorContainer().getActivePaneItem();
@@ -592,7 +571,7 @@ describe("Auxiliary editor windows", () => {
         cancelable: true,
       });
       extra.getDocument().body.dispatchEvent(event);
-      assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(received), 1);
+      assert.equal(received.length, 1);
       assert.equal(received[0].window, extra);
       assert.equal(event.defaultPrevented, true);
     } finally {
@@ -649,15 +628,9 @@ describe("Auxiliary editor windows", () => {
     try {
       const extra = await Promise.race([visibleWindow, detach]);
       const container = extra.getEditorContainer();
-      const confirmClose = t.mock.method(
-        container,
-        "confirmClose",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(false),
-      );
+      const confirmClose = t.mock.method(container, "confirmClose", mockResults.resolves(false));
       assert.equal(await extra.close(), false);
-      assert.ok(!(confirmClose.mock.callCount() > 0));
+      assert.equal(confirmClose.mock.callCount(), 0);
 
       attach = workspace.attachWindow(extra);
       await flushMicrotasks();
@@ -834,17 +807,9 @@ describe("Auxiliary editor windows", () => {
     const mainConfirm = t.mock.method(
       workspace.getMainWindow(),
       "confirm",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(2),
+      mockResults.resolves(2),
     );
-    const extraConfirm = t.mock.method(
-      extra,
-      "confirm",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(2),
-    );
+    const extraConfirm = t.mock.method(extra, "confirm", mockResults.resolves(2));
     assert.notEqual(editor.getFileState(), "unmodified");
     assert.equal(
       editor.shouldPromptToSave({
@@ -863,7 +828,7 @@ describe("Auxiliary editor windows", () => {
       true,
     );
     assert.equal(mainConfirm.mock.callCount(), 1);
-    assert.ok(!(extraConfirm.mock.callCount() > 0));
+    assert.equal(extraConfirm.mock.callCount(), 0);
   });
 
   it("closes an additional view silently while its dirty document stays open elsewhere", async (t) => {
@@ -875,15 +840,9 @@ describe("Auxiliary editor windows", () => {
     const extra = await workspace.openEditorWindow({ show: false });
     const copy = editor.copy();
     extra.getEditorContainer().getActivePane().activateItem(copy);
-    const confirm = t.mock.method(
-      extra,
-      "confirm",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(1),
-    );
+    const confirm = t.mock.method(extra, "confirm", mockResults.resolves(1));
     assert.equal(await extra.close(), true);
-    assert.ok(!(confirm.mock.callCount() > 0));
+    assert.equal(confirm.mock.callCount(), 0);
     assert.equal(copy.isDestroyed(), true);
     assert.equal(editor.getText(), "keep these edits");
     assert.equal(editor.isDestroyed(), false);
@@ -916,12 +875,7 @@ describe("Auxiliary editor windows", () => {
         await lumine.deserialize(state);
         assert.equal(extra.isDestroyed(), true);
         assert.deepEqual(workspace.getWindows(), [workspace.getMainWindow()]);
-        assert.equal(
-          ((item) => item.size ?? item.length ?? Object.keys(item).length)(
-            workspace.getTextEditors(),
-          ),
-          1,
-        );
+        assert.equal(workspace.getTextEditors().length, 1);
         assert.equal(
           workspace.getActiveTextEditor().getText(),
           "preserve a failed host's document",
@@ -951,7 +905,7 @@ describe("Auxiliary editor windows", () => {
             ),
           );
         } else {
-          assert.ok(!(publishBackgroundWarning.mock.callCount() > 0));
+          assert.equal(publishBackgroundWarning.mock.callCount(), 0);
         }
       } finally {
         workspace.notificationManager = notifications;
@@ -1032,24 +986,12 @@ describe("Auxiliary editor windows", () => {
     const workspace = lumine.workspace;
     const main = workspace.getMainWindow();
     const extra = await workspace.openEditorWindow({ show: false });
-    const mainClose = t.mock.method(
-      main,
-      "close",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(true),
-    );
-    const extraClose = t.mock.method(
-      extra,
-      "close",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(true),
-    );
+    const mainClose = t.mock.method(main, "close", mockResults.resolves(true));
+    const extraClose = t.mock.method(extra, "close", mockResults.resolves(true));
     lumine.config.set("core.closeEmptyWindows", true);
     lumine.config.set("core.closeEmptyDetachedWindows", false);
     lumine.commands.dispatch(extra.getElement(), "core:close");
-    assert.ok(!(extraClose.mock.callCount() > 0));
+    assert.equal(extraClose.mock.callCount(), 0);
     lumine.commands.dispatch(main.getElement(), "core:close");
     assert.equal(mainClose.mock.callCount(), 1);
     lumine.config.set("core.closeEmptyWindows", false);
@@ -1070,7 +1012,7 @@ describe("Auxiliary editor windows", () => {
     const mainToggle = t.mock.method(lumine.window, "toggleDevTools", async () => {});
     lumine.commands.dispatch(extra.getElement(), "window:toggle-dev-tools");
     assert.equal(toggle.mock.callCount(), 1);
-    assert.ok(!(mainToggle.mock.callCount() > 0));
+    assert.equal(mainToggle.mock.callCount(), 0);
   });
   it("binds late presentation participants once and removes their transfer participation", async (t) => {
     const workspace = lumine.workspace;
@@ -1095,13 +1037,13 @@ describe("Auxiliary editor windows", () => {
     assert.deepEqual(bound, [workspace.getMainWindow()]);
     const extra = await workspace.detachPane(workspace.paneForItem(item));
     assert.deepEqual(bound, [workspace.getMainWindow(), extra]);
-    assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(changed), 1);
+    assert.equal(changed.length, 1);
     assert.equal(changed[0].state.value, "checkpoint");
     assert.equal(component.ownerDocument, extra.getDocument());
     assert.equal(disposed.mock.callCount(), 1);
     registration.dispose();
     await workspace.attachWindow(extra);
-    assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(changed), 1);
+    assert.equal(changed.length, 1);
     assert.equal(disposed.mock.callCount(), 1);
   });
   it("keeps dock commands on the global editing item while bar and root commands remain local", async (t) => {
@@ -1133,7 +1075,7 @@ describe("Auxiliary editor windows", () => {
     const mainSave = t.mock.method(mainEditor, "save", async () => {});
     lumine.commands.dispatch(root, "core:save");
     assert.equal(saved.mock.callCount(), 1);
-    assert.ok(!(mainSave.mock.callCount() > 0));
+    assert.equal(mainSave.mock.callCount(), 0);
   });
   it("rebinds text editor observers and releases the cursor timer from its original window", async (t) => {
     const workspace = lumine.workspace;
@@ -1172,7 +1114,7 @@ describe("Auxiliary editor windows", () => {
     const cancel = t.mock.method(host, "cancel");
     host.didPointerDown({ target: extra.getDocument().body });
     assert.equal(frames.length, 1);
-    assert.ok(!(mainFrame.mock.callCount() > 0));
+    assert.equal(mainFrame.mock.callCount(), 0);
     frames[0]();
     assert.deepEqual(
       cancel.mock.calls.map((call) => call.arguments),

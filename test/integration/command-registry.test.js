@@ -43,7 +43,7 @@ describe("CommandRegistry", () => {
     registry.add(window, "test:main-window", main);
     await registry.dispatch(root, "test:auxiliary");
     assert.equal(local.mock.callCount(), 1);
-    assert.ok(!(main.mock.callCount() > 0));
+    assert.equal(main.mock.callCount(), 0);
     assert.deepEqual(
       registry.findCommands({ target: root }).map(({ name }) => name),
       ["test:auxiliary"],
@@ -136,7 +136,7 @@ describe("CommandRegistry", () => {
       t.mock.method(dispatchedEvent, "stopPropagation", () => {});
       grandchild.dispatchEvent(dispatchedEvent);
       assert.deepEqual(calls, ["child-1", "child-2"]);
-      assert.ok(dispatchedEvent.stopPropagation.mock.callCount() > 0);
+      assert.notEqual(dispatchedEvent.stopPropagation.mock.callCount(), 0);
     });
 
     it("stops invoking callbacks when .stopImmediatePropagation() is called on the event", (t) => {
@@ -153,7 +153,7 @@ describe("CommandRegistry", () => {
       t.mock.method(dispatchedEvent, "stopImmediatePropagation", () => {});
       grandchild.dispatchEvent(dispatchedEvent);
       assert.deepEqual(calls, ["child-1"]);
-      assert.ok(dispatchedEvent.stopImmediatePropagation.mock.callCount() > 0);
+      assert.notEqual(dispatchedEvent.stopImmediatePropagation.mock.callCount(), 0);
     });
 
     it("forwards .preventDefault() calls from the synthetic event to the original", (t) => {
@@ -162,7 +162,7 @@ describe("CommandRegistry", () => {
       const dispatchedEvent = new CustomEvent("command", { bubbles: true });
       t.mock.method(dispatchedEvent, "preventDefault", () => {});
       grandchild.dispatchEvent(dispatchedEvent);
-      assert.ok(dispatchedEvent.preventDefault.mock.callCount() > 0);
+      assert.notEqual(dispatchedEvent.preventDefault.mock.callCount(), 0);
     });
 
     it("forwards .abortKeyBinding() calls from the synthetic event to the original", (t) => {
@@ -171,7 +171,7 @@ describe("CommandRegistry", () => {
       const dispatchedEvent = new CustomEvent("command", { bubbles: true });
       dispatchedEvent.abortKeyBinding = t.mock.fn();
       grandchild.dispatchEvent(dispatchedEvent);
-      assert.ok(dispatchedEvent.abortKeyBinding.mock.callCount() > 0);
+      assert.notEqual(dispatchedEvent.abortKeyBinding.mock.callCount(), 0);
     });
 
     it("copies non-standard properties from the original event to the synthetic event", () => {
@@ -317,7 +317,7 @@ describe("CommandRegistry", () => {
       assert.equal(registry.canDispatch(grandchild, "test:local"), true);
       assert.equal(registry.canDispatch(child, "test:local"), false);
       assert.equal(registry.canDispatch(grandchild, "test:ancestor"), true);
-      assert.ok(!(handler.mock.callCount() > 0));
+      assert.equal(handler.mock.callCount(), 0);
     });
 
     it("honors mini and read-only exclusions in the registered scope", () => {
@@ -487,7 +487,7 @@ describe("CommandRegistry", () => {
       registry.onDidChange(destroyed);
       registry.destroy();
       registry.clear();
-      assert.ok(!(destroyed.mock.callCount() > 0));
+      assert.equal(destroyed.mock.callCount(), 0);
     });
   });
 
@@ -537,7 +537,7 @@ describe("CommandRegistry", () => {
         matches.mock.calls.map((call) => call.arguments),
         [[".parent"], [".grandchild"]],
       );
-      assert.ok(!(matchesAncestor.mock.callCount() > 0));
+      assert.equal(matchesAncestor.mock.callCount(), 0);
 
       grandchild.classList.remove("grandchild");
       assert.deepEqual(registry.findCommands({ target: grandchild }), [
@@ -686,8 +686,8 @@ describe("CommandRegistry", () => {
       assert.equal(presentation().displayName, "Latest inline");
       latestInline.dispose();
       assert.equal(presentation().displayName, "First selector");
-      assert.ok(!(match.mock.callCount() > 0));
-      assert.ok(!(catalogue.mock.callCount() > 0));
+      assert.equal(match.mock.callCount(), 0);
+      assert.equal(catalogue.mock.callCount(), 0);
     });
 
     it("combines command metadata with deduplicated effective keybindings", (t) => {
@@ -845,8 +845,8 @@ describe("CommandRegistry", () => {
         filter.mock.calls.map((call) => call.arguments).map(([entry]) => entry.name),
         ["namespace:hidden", "namespace:visible"],
       );
-      assert.ok(!(checked.mock.callCount() > 0));
-      assert.ok(!(isAvailable.mock.callCount() > 0));
+      assert.equal(checked.mock.callCount(), 0);
+      assert.equal(isAvailable.mock.callCount(), 0);
     });
   });
 
@@ -882,7 +882,7 @@ describe("CommandRegistry", () => {
       assert.equal(checked.mock.callCount(), 2);
       assert.equal(registry.dispatch(grandchild, command, detail), null);
       assert.equal(isAvailable.mock.callCount(), 3);
-      assert.ok(!(didDispatch.mock.callCount() > 0));
+      assert.equal(didDispatch.mock.callCount(), 0);
       grandchild.classList.remove("grandchild");
       assert.equal(
         registry.createCommandStateReader()(command, { target: grandchild, detail }),
@@ -949,7 +949,7 @@ describe("CommandRegistry", () => {
 
       assert.deepEqual(presentation("namespace:local").keystrokes, ["f11"]);
       assert.deepEqual(presentation("namespace:global").keystrokes, ["ctrl-alt-f11"]);
-      assert.ok(!(fallback.mock.callCount() > 0));
+      assert.equal(fallback.mock.callCount(), 0);
       assert.equal(
         keymapManager.dispatchKeystroke("f11", grandchild, { preventDefault() {} }),
         true,
@@ -1061,12 +1061,12 @@ describe("CommandRegistry", () => {
       registry2.add(".grandchild", "command-1", commandSpy);
 
       grandchild.dispatchEvent(new CustomEvent("command-1", { bubbles: true }));
-      assert.ok(!(commandSpy.mock.callCount() > 0));
+      assert.equal(commandSpy.mock.callCount(), 0);
 
       registry2.attach(parent);
 
       grandchild.dispatchEvent(new CustomEvent("command-1", { bubbles: true }));
-      assert.ok(commandSpy.mock.callCount() > 0);
+      assert.notEqual(commandSpy.mock.callCount(), 0);
     }));
 });
 

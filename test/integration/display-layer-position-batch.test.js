@@ -73,7 +73,7 @@ describe("DisplayLayer buffer-position batches", () => {
     const actual = layer.translateBufferPositions(positions);
     assert.deepEqual(actual, expected);
     assert.equal(packed.mock.callCount(), 1);
-    assert.ok(!(scalar.mock.callCount() > 0));
+    assert.equal(scalar.mock.callCount(), 0);
     actual[0].column = 99;
     assert.deepEqual(actual[1], expected[1]);
     assert.deepEqual(layer.translateBufferPosition(positions[0]), expected[0]);
@@ -88,7 +88,7 @@ describe("DisplayLayer buffer-position batches", () => {
     const clips = t.mock.method(layer.buffer, "clipPosition");
     assert.deepEqual(layer.translateBufferPositions(positions), expected);
     assert.equal(clips.mock.callCount(), positions.length);
-    assert.ok(!(packed.mock.callCount() > 0));
+    assert.equal(packed.mock.callCount(), 0);
     layer.reset({ softWrapColumn: 2 });
     layer.populateSpatialIndexIfNeeded(Infinity, Infinity);
     const smallLookups = watchLookups(layer);
@@ -96,7 +96,7 @@ describe("DisplayLayer buffer-position batches", () => {
       [0, 0],
       [0, 3],
     ]);
-    assert.ok(!(smallLookups.packed.mock.callCount() > 0));
+    assert.equal(smallLookups.packed.mock.callCount(), 0);
     assert.deepEqual(layer.translateBufferPositions([]), []);
   });
 

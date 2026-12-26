@@ -1,5 +1,6 @@
 const { describe, afterEach, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const dedent = require("dedent");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
@@ -64,8 +65,8 @@ describe("GrammarRegistry", () => {
         [[replacement]],
       );
       assert.equal(buffer.getLanguageMode(), mode);
-      assert.ok(!(replace.mock.callCount() > 0));
-      assert.ok(!(rebuild.mock.callCount() > 0));
+      assert.equal(replace.mock.callCount(), 0);
+      assert.equal(rebuild.mock.callCount(), 0);
     });
 
     it("restores normal language mode maintenance after the registry is cleared", () => {
@@ -102,7 +103,7 @@ describe("GrammarRegistry", () => {
       });
 
       grammarRegistry.readGrammar(grammarPath, callback);
-      assert.ok(!(callback.mock.callCount() > 0));
+      assert.equal(callback.mock.callCount(), 0);
 
       assert.throws(
         () => finishRead(null, params),
@@ -119,7 +120,7 @@ describe("GrammarRegistry", () => {
       const callback = testContext.mock.fn();
 
       grammarRegistry.readGrammar("legacy.json", callback);
-      assert.ok(!(callback.mock.callCount() > 0));
+      assert.equal(callback.mock.callCount(), 0);
 
       assert.doesNotThrow(() => finishRead(null, {}));
       assert.equal(callback.mock.callCount(), 1);
@@ -659,7 +660,7 @@ describe("GrammarRegistry", () => {
       const filePathContents = fs.readFileSync(filePath, "utf8");
       testContext.mock.method(fs, "readFileSync");
       assert.equal(lumine.grammars.selectGrammar(filePath, filePathContents).name, "Python");
-      assert.ok(!(fs.readFileSync.mock.callCount() > 0));
+      assert.equal(fs.readFileSync.mock.callCount(), 0);
     });
 
     it("reads omitted contents only once for all candidate grammars", (testContext) => {
@@ -698,7 +699,7 @@ describe("GrammarRegistry", () => {
         "/no/such/file.content-regex-sentinel",
       );
       assert.ok(emptyScore > missingScore);
-      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(read.mock.callCount(), 0);
       assert.equal(stat.mock.callCount(), 1);
     });
 
@@ -964,8 +965,8 @@ describe("GrammarRegistry", () => {
           .length,
         1,
       );
-      assert.ok(!(syncRead.mock.callCount() > 0));
-      assert.ok(!(syncStat.mock.callCount() > 0));
+      assert.equal(syncRead.mock.callCount(), 0);
+      assert.equal(syncStat.mock.callCount(), 0);
     });
 
     it("matches multiline prefixes, whole-document content, custom types and installed preference", async (testContext) => {
@@ -1000,11 +1001,7 @@ describe("GrammarRegistry", () => {
         ["unmatched.unknown", ""],
       ];
       for (const [filePath, contents] of cases) {
-        read.mock.mockImplementation(
-          ((value) => () => {
-            return value;
-          })(Promise.resolve(contents)),
-        );
+        read.mock.mockImplementation(mockResults.returns(Promise.resolve(contents)));
         assert.equal(
           await grammarRegistry.selectGrammarAsync(filePath),
           grammarRegistry.selectGrammar(filePath, contents),
@@ -1064,13 +1061,7 @@ describe("GrammarRegistry", () => {
 
     it("propagates read errors other than missing or non-file paths", async (testContext) => {
       const error = Object.assign(new Error("Access denied"), { code: "EACCES" });
-      testContext.mock.method(
-        fs.promises,
-        "readFile",
-        ((value) => () => {
-          return value;
-        })(Promise.reject(error)),
-      );
+      testContext.mock.method(fs.promises, "readFile", mockResults.returns(Promise.reject(error)));
       await assert.rejects(grammarRegistry.selectGrammarAsync("restricted.py"), (thrown) =>
         require("node:util").isDeepStrictEqual(thrown, error),
       );
@@ -1085,7 +1076,7 @@ describe("GrammarRegistry", () => {
         grammarRegistry.selectGrammarAsync("unused.py", { signal: controller.signal }),
         (thrown) => require("node:util").isDeepStrictEqual(thrown, controller.signal.reason),
       );
-      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(read.mock.callCount(), 0);
     });
 
     it("does not score a file when aborted during its pending read", async (testContext) => {
@@ -1094,9 +1085,7 @@ describe("GrammarRegistry", () => {
       testContext.mock.method(
         fs.promises,
         "readFile",
-        ((value) => () => {
-          return value;
-        })(
+        mockResults.returns(
           new Promise((resolve) => {
             finishRead = resolve;
           }),
@@ -1115,7 +1104,7 @@ describe("GrammarRegistry", () => {
       await assert.rejects(selection, (thrown) =>
         require("node:util").isDeepStrictEqual(thrown, controller.signal.reason),
       );
-      assert.ok(!(score.mock.callCount() > 0));
+      assert.equal(score.mock.callCount(), 0);
     });
 
     it("yields and observes cancellation between scoring slices", async (testContext) => {
@@ -1125,17 +1114,9 @@ describe("GrammarRegistry", () => {
       testContext.mock.method(
         grammarRegistry,
         "getGrammars",
-        ((value) => () => {
-          return value;
-        })(new Array(20).fill(grammar)),
+        mockResults.returns(new Array(20).fill(grammar)),
       );
-      testContext.mock.method(
-        fs.promises,
-        "readFile",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve("")),
-      );
+      testContext.mock.method(fs.promises, "readFile", mockResults.returns(Promise.resolve("")));
       const controller = new AbortController();
       const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
         grammarRegistry.grammarSelection,
@@ -1174,9 +1155,7 @@ describe("GrammarRegistry", () => {
       const read = testContext.mock.method(
         fs.promises,
         "readFile",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve("")),
+        mockResults.returns(Promise.resolve("")),
       );
       const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
         grammarRegistry.grammarSelection,
@@ -1218,9 +1197,7 @@ describe("GrammarRegistry", () => {
       const read = testContext.mock.method(
         fs.promises,
         "readFile",
-        ((value) => () => {
-          return value;
-        })(Promise.resolve("")),
+        mockResults.returns(Promise.resolve("")),
       );
       const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
         grammarRegistry.grammarSelection,

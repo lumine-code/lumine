@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const EditorWindow = require("../../src/editor-window");
 const { Disposable } = require("lumine");
 
@@ -66,18 +67,10 @@ describe("EditorWindow", () => {
     const canceled = { canceled: true, filePaths: [] };
     const services = [
       {
-        showOpenDialog: t.mock.fn(
-          ((value) => () => {
-            return Promise.resolve(value);
-          })(selected),
-        ),
+        showOpenDialog: t.mock.fn(mockResults.resolves(selected)),
       },
       {
-        showOpenDialog: t.mock.fn(
-          ((value) => () => {
-            return Promise.resolve(value);
-          })(canceled),
-        ),
+        showOpenDialog: t.mock.fn(mockResults.resolves(canceled)),
       },
     ];
     const presentations = services.map(
@@ -108,11 +101,7 @@ describe("EditorWindow", () => {
     it(`subscribes to applied zoom state in its ${main ? "main" : "detached"} presentation`, (t) => {
       const subscription = new Disposable();
       const windowService = {
-        onDidChangeZoomState: t.mock.fn(
-          ((value) => () => {
-            return value;
-          })(subscription),
-        ),
+        onDidChangeZoomState: t.mock.fn(mockResults.returns(subscription)),
       };
       const presentation = new EditorWindow({
         workspace: lumine.workspace,
@@ -136,11 +125,7 @@ describe("EditorWindow", () => {
     it(`subscribes to zoom changes in its ${main ? "main" : "detached"} native presentation`, (t) => {
       const subscription = new Disposable();
       const windowService = {
-        onDidChangeZoomFactor: t.mock.fn(
-          ((value) => () => {
-            return value;
-          })(subscription),
-        ),
+        onDidChangeZoomFactor: t.mock.fn(mockResults.returns(subscription)),
       };
       const presentation = new EditorWindow({
         workspace: lumine.workspace,
@@ -163,31 +148,11 @@ describe("EditorWindow", () => {
 
     it(`returns zoom results from its ${main ? "main" : "detached"} native presentation`, async (t) => {
       const windowService = {
-        getZoomFactor: t.mock.fn(
-          ((value) => () => {
-            return Promise.resolve(value);
-          })(1.2),
-        ),
-        getZoomState: t.mock.fn(
-          ((value) => () => {
-            return Promise.resolve(value);
-          })({ factor: 1.2, defaultFactor: 1.1 }),
-        ),
-        zoomIn: t.mock.fn(
-          ((value) => () => {
-            return Promise.resolve(value);
-          })(1.3),
-        ),
-        zoomOut: t.mock.fn(
-          ((value) => () => {
-            return Promise.resolve(value);
-          })(1.2),
-        ),
-        resetZoom: t.mock.fn(
-          ((value) => () => {
-            return Promise.resolve(value);
-          })(1.1),
-        ),
+        getZoomFactor: t.mock.fn(mockResults.resolves(1.2)),
+        getZoomState: t.mock.fn(mockResults.resolves({ factor: 1.2, defaultFactor: 1.1 })),
+        zoomIn: t.mock.fn(mockResults.resolves(1.3)),
+        zoomOut: t.mock.fn(mockResults.resolves(1.2)),
+        resetZoom: t.mock.fn(mockResults.resolves(1.1)),
       };
       const presentation = new EditorWindow({
         workspace: lumine.workspace,

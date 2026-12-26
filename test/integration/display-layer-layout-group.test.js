@@ -50,8 +50,8 @@ describe("DisplayLayer layout groups", () => {
     const sourceProgress = t.mock.method(source, "updateSpatialIndex");
     const copyProgress = t.mock.method(copy, "updateSpatialIndex");
     copy.populateSpatialIndexIfNeeded(Infinity, Infinity);
-    assert.ok(!(sourceProgress.mock.callCount() > 0));
-    assert.ok(copyProgress.mock.callCount() > 0);
+    assert.equal(sourceProgress.mock.callCount(), 0);
+    assert.notEqual(copyProgress.mock.callCount(), 0);
     assert.equal(copy.indexedBufferRowCount, source.indexedBufferRowCount);
     assert.notEqual(copy.cachedScreenLines, source.cachedScreenLines);
     sourceProgress.mock.resetCalls();

@@ -1,5 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextBuffer = require("../../src/text-buffer");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
 
@@ -20,7 +21,7 @@ describe("DisplayLayer sparse unwrapped projection", () => {
     assert.deepEqual(layer.translateBufferPosition([999_999, 1]).toArray(), [999_999, 1]);
     assert.equal(layer.getScreenLineCount(), 1_000_001);
     assert.equal(layer.screenLineLengths.storedCount, 1);
-    assert.ok(!(lineReads.mock.callCount() > 0));
+    assert.equal(lineReads.mock.callCount(), 0);
     const copy = layer.copy();
     assert.deepEqual(
       copy.getScreenLines(999_999, 1_000_001).map((line) => line.lineText),
@@ -63,13 +64,7 @@ describe("DisplayLayer sparse unwrapped projection", () => {
   it("builds bounded windows without materializing giant source lines", (t) => {
     const { buffer, layer } = build(`${"a".repeat(40_000)}\tAB😀CD${"z".repeat(40_000)}`);
     const full = layer.getScreenLine(0).lineText;
-    t.mock.method(
-      buffer,
-      "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("unbounded line read"),
-    );
+    t.mock.method(buffer, "lineForRow", mockResults.throws("unbounded line read"));
     for (const [start, end] of [
       [0, 7],
       [39_998, 40_007],
@@ -147,13 +142,7 @@ describe("DisplayLayer sparse unwrapped projection", () => {
       [0, 1],
       [0, 100_001],
     ]);
-    t.mock.method(
-      buffer,
-      "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("unbounded folded line read"),
-    );
+    t.mock.method(buffer, "lineForRow", mockResults.throws("unbounded folded line read"));
     assert.equal(layer.lineLengthForScreenRow(0), 3);
     assert.equal(layer.requiresScreenLineWindow(0), true);
     assert.equal(layer.getScreenLineWindow(0, 0, 3).lineText, "a⋯z");

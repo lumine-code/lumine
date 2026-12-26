@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 
 function isCloseTo(actual, expected, precision = 2) {
   if (actual === null || expected === null) throw new TypeError("Expected numbers");
@@ -64,11 +65,7 @@ describe("default dock items", () => {
   }
 
   function registerItem(item = buildItem(), placement) {
-    const getItem = mock.fn(
-      ((value) => () => {
-        return value;
-      })(item),
-    );
+    const getItem = mock.fn(mockResults.returns(item));
     const registration = workspace.addDefaultDockItem(getItem, placement);
     return { item, getItem, registration };
   }
@@ -191,7 +188,7 @@ describe("default dock items", () => {
 
     await openDefaults({ hasOpenFiles: true });
 
-    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(getItem.mock.callCount(), 0);
     assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
@@ -237,7 +234,7 @@ describe("default dock items", () => {
 
     registration.dispose();
 
-    assert.ok(!(snapshot.mock.callCount() > 0));
+    assert.equal(snapshot.mock.callCount(), 0);
     assert.equal(dock.isVisible(), false);
     assert.deepEqual(measure(), before);
     await openDefaults({ hasProject: true });
@@ -300,7 +297,7 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(getItem.mock.callCount(), 0);
     assert.equal(workspace.paneForItem(item), undefined);
     assert.equal(workspace.getLeftDock().isVisible(), false);
   });
@@ -309,7 +306,7 @@ describe("default dock items", () => {
     const getItem = t.mock.fn(() => buildItem());
     workspace.addDefaultDockItem(getItem);
 
-    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(getItem.mock.callCount(), 0);
     assert.deepEqual(workspace.getPaneItems(), []);
 
     await openDefaults();
@@ -413,7 +410,7 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(getItem.mock.callCount(), 0);
     assert.equal(workspace.paneForItem(item), undefined);
     assert.deepEqual(workspace.getLeftDock().getPaneItems(), []);
     assert.equal(workspace.getLeftDock().isVisible(), false);
@@ -429,7 +426,7 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(getItem.mock.callCount(), 0);
     assert.equal(workspace.paneForItem(item), undefined);
     assert.deepEqual(workspace.getLeftDock().getPaneItems(), []);
     assert.equal(workspace.getLeftDock().isVisible(), false);
@@ -492,7 +489,7 @@ describe("default dock items", () => {
     await openDefaults({ hasProject: true });
 
     assert.equal(first.getItem.mock.callCount(), 1);
-    assert.ok(!(late.getItem.mock.callCount() > 0));
+    assert.equal(late.getItem.mock.callCount(), 0);
     assert.deepEqual(workspace.getPaneItems(), []);
     assert.equal(workspace.getLeftDock().isVisible(), false);
   });
@@ -515,7 +512,7 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(getItem.mock.callCount(), 0);
     assert.equal(workspace.paneForItem(item), undefined);
     assert.equal(workspace.getLeftDock().isVisible(), false);
   });

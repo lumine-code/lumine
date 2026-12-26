@@ -48,7 +48,7 @@ describe("RipgrepDirectorySearcher", () => {
       ),
       { code: "ERR_PROJECT_SEARCH_RESULT_LIMIT" },
     );
-    assert.ok(!(didMatch.mock.callCount() > 0));
+    assert.equal(didMatch.mock.callCount(), 0);
   });
 
   it("rejects a dense per-file match list explicitly instead of silently truncating it", async (t) => {
@@ -70,6 +70,6 @@ describe("RipgrepDirectorySearcher", () => {
       ),
       { code: "ERR_PROJECT_SEARCH_MATCH_LIMIT" },
     );
-    assert.ok(!(didMatch.mock.callCount() > 0));
+    assert.equal(didMatch.mock.callCount(), 0);
   });
 });

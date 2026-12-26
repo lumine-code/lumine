@@ -1,5 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const TextBuffer = require("../../src/text-buffer");
 const Point = require("../../src/point");
 const { isWrapBoundary } = require("../../src/text-utils");
@@ -189,18 +190,12 @@ describe("DisplayLayer long-line fast paths", () => {
       {},
     );
     const characterReads = testContext.mock.method(buffer, "getCharacterAtPosition");
-    testContext.mock.method(
-      buffer,
-      "lineForRow",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Whole-line read"),
-    );
+    testContext.mock.method(buffer, "lineForRow", mockResults.throws("Whole-line read"));
 
     assert.equal(displayLayer.findTrailingWhitespaceStartColumn(0), 6);
     assert.equal(displayLayer.findTrailingWhitespaceStartColumn(1), 0);
     assert.equal(displayLayer.findTrailingWhitespaceStartColumn(2), 5);
-    assert.ok(!(characterReads.mock.callCount() > 0));
+    assert.equal(characterReads.mock.callCount(), 0);
   });
 });
 

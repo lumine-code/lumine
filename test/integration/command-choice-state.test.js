@@ -60,7 +60,7 @@ describe("Command choice state", () => {
         assert.equal(query.currentTarget, child);
         assert.equal(query.detail, detail);
         assert.equal(Object.isFrozen(query), true);
-        assert.ok(!(registry.resolveContext.mock.callCount() > 0));
+        assert.equal(registry.resolveContext.mock.callCount(), 0);
         assert.equal(query.context, context);
         assert.equal(query.context, context);
         return checked;
@@ -72,8 +72,8 @@ describe("Command choice state", () => {
     assert.deepEqual(state, { type: "radio", checked: false });
     assert.equal(Object.isFrozen(state), true);
     assert.equal(registry.resolveContext.mock.callCount(), 1);
-    assert.ok(!(handler.mock.callCount() > 0));
-    assert.ok(!(available.mock.callCount() > 0));
+    assert.equal(handler.mock.callCount(), 0);
+    assert.equal(available.mock.callCount(), 0);
 
     checked = true;
     registry.resolveContext.mock.resetCalls();
@@ -132,7 +132,7 @@ describe("Command choice state", () => {
     const matches = t.mock.method(target, "webkitMatchesSelector");
 
     assert.equal(registry.getCommandState(name, { target }), null);
-    assert.ok(!(matches.mock.callCount() > 0));
+    assert.equal(matches.mock.callCount(), 0);
 
     const choice = registry.add(".choice-state-target", name, {
       type: "radio",
@@ -140,12 +140,12 @@ describe("Command choice state", () => {
       didDispatch() {},
     });
     assert.deepEqual(registry.getCommandState(name, { target }), { type: "radio", checked: true });
-    assert.ok(matches.mock.callCount() > 0);
+    assert.notEqual(matches.mock.callCount(), 0);
 
     choice.dispose();
     matches.mock.resetCalls();
     assert.equal(registry.getCommandState(name, { target }), null);
-    assert.ok(!(matches.mock.callCount() > 0));
+    assert.equal(matches.mock.callCount(), 0);
   });
 
   it("evaluates state in shared command presentations without leaking its callback", (t) => {
@@ -161,7 +161,7 @@ describe("Command choice state", () => {
     assert.equal(single.type, "checkbox");
     assert.equal(single.enabled, true);
     assert.equal(batch.find((entry) => entry.name === "choice-state:mixed").checked, "mixed");
-    assert.ok(!(registry.resolveContext.mock.callCount() > 0));
+    assert.equal(registry.resolveContext.mock.callCount(), 0);
   });
 
   it("drops older choice metadata when a newer ordinary registration shadows it", () => {
@@ -209,7 +209,7 @@ describe("Command choice state", () => {
 
     await registry.dispatch(target, "choice-state:move-cursor");
     await Promise.resolve();
-    assert.ok(!(changes.mock.callCount() > 0));
+    assert.equal(changes.mock.callCount(), 0);
   });
 
   it("waits for every matching handler before invalidating partially failed choice work", async (t) => {
@@ -233,7 +233,7 @@ describe("Command choice state", () => {
     const failure = new Error("One handler failed");
     rejectFast(failure);
     assert.equal(await caught, failure);
-    assert.ok(!(changes.mock.callCount() > 0));
+    assert.equal(changes.mock.callCount(), 0);
 
     resolveSlow();
     await Promise.allSettled([fast, slow]);
@@ -261,7 +261,7 @@ describe("Command choice state", () => {
       () => registry.handleCommandEvent(event),
       (thrown) => require("node:util").isDeepStrictEqual(thrown, failure),
     );
-    assert.ok(!(changes.mock.callCount() > 0));
+    assert.equal(changes.mock.callCount(), 0);
     await Promise.resolve();
     assert.equal(changes.mock.callCount(), 1);
     assert.equal(changes.mock.calls.at(-1).arguments[0].target, target);

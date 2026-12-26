@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const Service = require("../../src/syntax-worker-service");
 const { setTimeout, clearTimeout } = require("node:timers");
 const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
@@ -57,16 +58,10 @@ describe("Syntax requests waiting for readiness", () => {
         t.mock.method(
           service,
           "ensureEnvironment",
-          ((value) => () => {
-            return value;
-          })(phase === "environment" ? gate : Promise.resolve()),
+          mockResults.returns(phase === "environment" ? gate : Promise.resolve()),
         );
         service.client = {
-          request: t.mock.fn(
-            ((value) => () => {
-              return Promise.resolve(value);
-            })({ revision: 7, generation: 2, value: "ready" }),
-          ),
+          request: t.mock.fn(mockResults.resolves({ revision: 7, generation: 2, value: "ready" })),
           close() {},
         };
         const controller = new AbortController();
@@ -86,7 +81,7 @@ describe("Syntax requests waiting for readiness", () => {
             }),
           ]);
           assert.equal(result, "AbortError");
-          assert.ok(!(service.client.request.mock.callCount() > 0));
+          assert.equal(service.client.request.mock.callCount(), 0);
         } finally {
           clearTimeout(timer);
           release();

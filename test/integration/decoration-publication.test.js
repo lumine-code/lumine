@@ -27,8 +27,8 @@ describe("Decoration publication batches", () => {
         ]);
         decoration.setPropertiesForMarker(marker, { type: "text", class: "token" });
       }
-      assert.ok(!(update.mock.callCount() > 0));
-      assert.ok(!(markers.mock.callCount() > 0));
+      assert.equal(update.mock.callCount(), 0);
+      assert.equal(markers.mock.callCount(), 0);
       return 42;
     });
     assert.equal(result, 42);
@@ -37,14 +37,14 @@ describe("Decoration publication batches", () => {
     assert.equal(schedule.mock.callCount(), 1);
     assert.equal(layer.getMarkerCount(), 100);
     assert.equal(buffer.getTextRevision(), revision);
-    assert.ok(!(checkpoint.mock.callCount() > 0));
+    assert.equal(checkpoint.mock.callCount(), 0);
   });
 
   it("coalesces nested batches, ignores empty batches and flushes applied work on failure", (t) => {
     const update = t.mock.fn();
     editor.onDidUpdateDecorations(update);
     editor.batchDecorations(() => editor.batchDecorations(() => {}));
-    assert.ok(!(update.mock.callCount() > 0));
+    assert.equal(update.mock.callCount(), 0);
     assert.throws(
       () =>
         editor.batchDecorations(() => {
@@ -75,6 +75,6 @@ describe("Decoration publication batches", () => {
         editor.destroy();
       }),
     );
-    assert.ok(!(update.mock.callCount() > 0));
+    assert.equal(update.mock.callCount(), 0);
   });
 });

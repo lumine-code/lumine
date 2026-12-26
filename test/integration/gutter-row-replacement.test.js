@@ -99,7 +99,7 @@ describe("Gutter row replacement", () => {
     const retained = tile.lineNumbersByKey.get(1).element;
     const replace = t.mock.method(tile.element, "replaceChildren");
     container.update(props([1, 2, 3]));
-    assert.ok(!(replace.mock.callCount() > 0));
+    assert.equal(replace.mock.callCount(), 0);
     assert.equal(tile.lineNumbersByKey.get(1).element, retained);
   });
 
@@ -109,7 +109,7 @@ describe("Gutter row replacement", () => {
       tile.element.appendChild(extra);
       const replace = t.mock.method(tile.element, "replaceChildren");
       container.update(props([10, 11, 12]));
-      assert.ok(!(replace.mock.callCount() > 0));
+      assert.equal(replace.mock.callCount(), 0);
       assert.equal(extra.parentNode, tile.element);
     });
   }
@@ -121,6 +121,6 @@ describe("Gutter row replacement", () => {
     assert.equal(document.activeElement, input);
     const replace = t.mock.method(tile.element, "replaceChildren");
     container.update(props([10, 11, 12]));
-    assert.ok(!(replace.mock.callCount() > 0));
+    assert.equal(replace.mock.callCount(), 0);
   });
 });

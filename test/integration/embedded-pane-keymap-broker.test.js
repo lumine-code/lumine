@@ -29,7 +29,7 @@ describe("embedded pane native keymap broker", () => {
     set([{ keystrokes: "alt-z up", command: "pane:split-up-and-move-active-item" }]);
     assert.equal(broker.handleInput(input("x")), false);
     assert.equal(broker.handleInput(input("z", { alt: true })), true);
-    assert.ok(!(dispatch.mock.callCount() > 0));
+    assert.equal(dispatch.mock.callCount(), 0);
     assert.equal(broker.handleInput(input("ArrowUp")), true);
     assert.equal(dispatch.mock.callCount(), 1);
     assert.equal(
@@ -45,8 +45,8 @@ describe("embedded pane native keymap broker", () => {
       { keystrokes: "alt-up", command: "window:focus-pane-up", depth: 1 },
     ]);
     assert.equal(broker.handleInput(input("ArrowLeft")), false);
-    assert.ok(!(dispatch.mock.callCount() > 0));
-    assert.ok(!(replay.mock.callCount() > 0));
+    assert.equal(dispatch.mock.callCount(), 0);
+    assert.equal(replay.mock.callCount(), 0);
   });
 
   it("does not capture an unrelated command's chord prefix", () => {
@@ -56,7 +56,7 @@ describe("embedded pane native keymap broker", () => {
     ]);
     assert.equal(broker.handleInput(input("j", { alt: true })), false);
     assert.equal(broker.handleInput(input("x")), false);
-    assert.ok(!(dispatch.mock.callCount() > 0));
+    assert.equal(dispatch.mock.callCount(), 0);
   });
 
   for (const directive of ["native!", "abort!"]) {
@@ -67,8 +67,8 @@ describe("embedded pane native keymap broker", () => {
       ]);
       assert.equal(broker.handleInput(input("z", { alt: true })), false);
       assert.equal(broker.handleInput(input("ArrowUp")), false);
-      assert.ok(!(dispatch.mock.callCount() > 0));
-      assert.ok(!(replay.mock.callCount() > 0));
+      assert.equal(dispatch.mock.callCount(), 0);
+      assert.equal(replay.mock.callCount(), 0);
     });
   }
 
@@ -78,7 +78,7 @@ describe("embedded pane native keymap broker", () => {
     assert.equal(broker.handleInput(input("x")), false);
     assert.equal(replay.mock.callCount(), 1);
     assert.equal(replay.mock.calls.at(-1).arguments[0].key, "g");
-    assert.ok(!(dispatch.mock.callCount() > 0));
+    assert.equal(dispatch.mock.callCount(), 0);
   });
 
   it("keeps keyup rules and native translation on the shared matcher", () => {
@@ -95,7 +95,7 @@ describe("embedded pane native keymap broker", () => {
     assert.equal(broker.handleInput(input("Alt", { type: "keyUp" })), false);
     assert.equal(broker.handleInput(input("ArrowUp")), true);
     assert.equal(dispatch.mock.callCount(), 1);
-    assert.ok(!(replay.mock.callCount() > 0));
+    assert.equal(replay.mock.callCount(), 0);
   });
 
   it("clears pending ownership when the registered host changes", () => {
@@ -106,7 +106,7 @@ describe("embedded pane native keymap broker", () => {
       revision: 2,
     });
     assert.equal(broker.handleInput(input("ArrowUp")), false);
-    assert.ok(!(dispatch.mock.callCount() > 0));
+    assert.equal(dispatch.mock.callCount(), 0);
   });
 
   it("leaves composition and disabled custom-resolver snapshots native", () => {
@@ -117,7 +117,7 @@ describe("embedded pane native keymap broker", () => {
       revision: 2,
     });
     assert.equal(broker.handleInput(input("ArrowUp", { alt: true })), false);
-    assert.ok(!(dispatch.mock.callCount() > 0));
+    assert.equal(dispatch.mock.callCount(), 0);
   });
 
   it("rejects malformed snapshots without replacing a valid route", () => {

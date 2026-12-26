@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const retainContextMenuHover = require("../../src/context-menu-hover");
 
 describe("context menu source hover", () => {
@@ -84,9 +85,7 @@ describe("context menu source hover", () => {
     t.mock.method(
       lumine.contextMenu.menuManager,
       "showPopup",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("Cannot open popup"),
+      mockResults.throws("Cannot open popup"),
     );
     assert.throws(() => lumine.contextMenu.show(target, []), { message: "Cannot open popup" });
     assert.equal(row.hasAttribute("data-context-menu-hover"), false);

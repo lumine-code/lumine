@@ -61,7 +61,7 @@ describe("git repository descriptor", () => {
     );
 
     assert.notEqual(descriptor, null);
-    assert.ok(!(realpathSync.mock.callCount() > 0));
+    assert.equal(realpathSync.mock.callCount(), 0);
   });
 
   it("discovers the repository from a nested path", async () => {

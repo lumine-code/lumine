@@ -1,5 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const mockResults = require("../../spec/helpers/mock-results");
 const DialogActions = require("../../src/dialog-actions");
 
 describe("DialogActions", () => {
@@ -20,11 +21,7 @@ describe("DialogActions", () => {
   });
 
   beforeEach((t) => {
-    dispatch = t.mock.fn(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })("result"),
-    );
+    dispatch = t.mock.fn(mockResults.resolves("result"));
     hooks = {
       close: t.mock.fn(async () => {}),
       complete: t.mock.fn(async () => {}),
@@ -268,8 +265,8 @@ describe("DialogActions", () => {
       assert.equal(result.status, "success");
       assert.equal(result.value, "done");
       assert.deepEqual(order, ["dispatch", "recent", "close"]);
-      assert.ok(!(hooks.stay.mock.callCount() > 0));
-      assert.ok(!(hooks.push.mock.callCount() > 0));
+      assert.equal(hooks.stay.mock.callCount(), 0);
+      assert.equal(hooks.push.mock.callCount(), 0);
     });
 
     it("passes every explicit disposition to its matching hook after dispatch", async () => {
@@ -301,32 +298,24 @@ describe("DialogActions", () => {
       assert.equal(hidden.reason, "when");
       assert.equal(disabled.status, "disabled");
       assert.equal(disabled.reason, "No permission");
-      assert.ok(!(dispatch.mock.callCount() > 0));
-      assert.ok(!(hooks.stay.mock.callCount() > 0));
+      assert.equal(dispatch.mock.callCount(), 0);
+      assert.equal(hooks.stay.mock.callCount(), 0);
     });
 
     it("does not close or record recents when dispatch declines the action", async () => {
-      dispatch.mock.mockImplementation(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(DialogActions.DECLINED),
-      );
+      dispatch.mock.mockImplementation(mockResults.resolves(DialogActions.DECLINED));
       actions.set([dialogAction("spec:declined", { disposition: "close", recordsRecent: true })]);
 
       const result = await actions.run("spec:declined");
 
       assert.equal(result.status, "disabled");
       assert.equal(result.reason, undefined);
-      assert.ok(!(hooks.close.mock.callCount() > 0));
-      assert.ok(!(hooks.recordRecent.mock.callCount() > 0));
+      assert.equal(hooks.close.mock.callCount(), 0);
+      assert.equal(hooks.recordRecent.mock.callCount(), 0);
     });
 
     it("asks for confirmation only when the descriptor requests it", async (t) => {
-      const confirm = t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(false),
-      );
+      const confirm = t.mock.fn(mockResults.resolves(false));
       await actions.destroy();
       actions = new DialogActions({ dispatch, confirm, hooks });
       actions.set([
@@ -335,7 +324,7 @@ describe("DialogActions", () => {
       ]);
 
       assert.equal((await actions.run("spec:plain")).status, "success");
-      assert.ok(!(confirm.mock.callCount() > 0));
+      assert.equal(confirm.mock.callCount(), 0);
       const cancelled = await actions.run("spec:confirmed");
       assert.equal(cancelled.status, "cancelled");
       assert.deepEqual(confirm.mock.calls.at(-1).arguments[0].confirmation, {
@@ -377,9 +366,9 @@ describe("DialogActions", () => {
       const result = await actions.run("spec:remove", { item: { id: "gone" } });
       assert.equal(result.status, "unavailable");
       assert.equal(result.reason, "missing-item");
-      assert.ok(!(dispatch.mock.callCount() > 0));
-      assert.ok(!(hooks.recordRecent.mock.callCount() > 0));
-      assert.ok(!(hooks.stay.mock.callCount() > 0));
+      assert.equal(dispatch.mock.callCount(), 0);
+      assert.equal(hooks.recordRecent.mock.callCount(), 0);
+      assert.equal(hooks.stay.mock.callCount(), 0);
     });
 
     it("revalidates again after an asynchronous confirmation", async (t) => {
@@ -404,15 +393,13 @@ describe("DialogActions", () => {
       const result = await promise;
       assert.equal(result.status, "unavailable");
       assert.equal(result.reason, "missing-item");
-      assert.ok(!(dispatch.mock.callCount() > 0));
+      assert.equal(dispatch.mock.callCount(), 0);
     });
 
     it("returns the same pending promise for a double submit and dispatches once", async () => {
       let release;
       dispatch.mock.mockImplementation(
-        ((value) => () => {
-          return value;
-        })(new Promise((resolve) => (release = resolve))),
+        mockResults.returns(new Promise((resolve) => (release = resolve))),
       );
       actions.set([dialogAction("spec:slow")]);
 
@@ -458,7 +445,7 @@ describe("DialogActions", () => {
       assert.equal(finishes.length, 1);
       assert.equal(finishes[0].status, "error");
       assert.equal(actions.isPending(), false);
-      assert.ok(!(dispatch.mock.callCount() > 0));
+      assert.equal(dispatch.mock.callCount(), 0);
     });
 
     it("allows a finished action to be restarted from onDidFinish", async () => {
@@ -477,11 +464,7 @@ describe("DialogActions", () => {
 
     it("emits one start and finish event and rethrows dispatch errors", async () => {
       const error = new Error("broken");
-      dispatch.mock.mockImplementation(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(error),
-      );
+      dispatch.mock.mockImplementation(mockResults.rejects(error));
       actions.set([dialogAction("spec:error", { recordsRecent: true })]);
       const starts = [];
       const finishes = [];
@@ -496,8 +479,8 @@ describe("DialogActions", () => {
       assert.equal(finishes.length, 1);
       assert.equal(finishes[0].status, "error");
       assert.equal(finishes[0].error, error);
-      assert.ok(!(hooks.recordRecent.mock.callCount() > 0));
-      assert.ok(!(hooks.stay.mock.callCount() > 0));
+      assert.equal(hooks.recordRecent.mock.callCount(), 0);
+      assert.equal(hooks.stay.mock.callCount(), 0);
     });
 
     it("does not dispatch a registration removed while item resolution is pending", async () => {
@@ -513,7 +496,7 @@ describe("DialogActions", () => {
 
       const result = await promise;
       assert.equal(result.status, "unavailable");
-      assert.ok(!(dispatch.mock.callCount() > 0));
+      assert.equal(dispatch.mock.callCount(), 0);
     });
 
     it("aborts a pending dispatch on idempotent destruction", async () => {
@@ -540,8 +523,8 @@ describe("DialogActions", () => {
         finishes.map(({ status }) => status),
         ["aborted"],
       );
-      assert.ok(!(hooks.recordRecent.mock.callCount() > 0));
-      assert.ok(!(hooks.stay.mock.callCount() > 0));
+      assert.equal(hooks.recordRecent.mock.callCount(), 0);
+      assert.equal(hooks.stay.mock.callCount(), 0);
       assert.deepEqual(actions.getAvailable(), []);
       assert.equal(actions.hasAvailable(), false);
       assert.equal((await actions.run("spec:slow")).status, "destroyed");
@@ -570,7 +553,7 @@ describe("DialogActions", () => {
 
       assert.equal((await runPromise).status, "aborted");
       await destroyPromise;
-      assert.ok(!(dispatch.mock.callCount() > 0));
+      assert.equal(dispatch.mock.callCount(), 0);
     });
   });
 });

@@ -88,7 +88,7 @@ describe("baked build metadata", () => {
       keymaps.add.mock.calls.map((call) => call.arguments),
       [["core:common.json", metadata.keymaps["common.json"], 0, false]],
     );
-    assert.ok(!(keymaps.loadKeymap.mock.callCount() > 0));
+    assert.equal(keymaps.loadKeymap.mock.callCount(), 0);
     assert.deepEqual(
       keymaps.emitter.emit.mock.calls.map((call) => call.arguments),
       [["did-load-bundled-keymaps"]],
