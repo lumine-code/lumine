@@ -38,6 +38,22 @@ function fixture(t, roots = [root], aliases = new Map()) {
   return { index, handles, finish };
 }
 
+test("loads, enumerates and prunes a deep tree without recursion", () => {
+  const tree = new FileIndexDirectoryTree(root);
+  const deepest = under("d/".repeat(9000));
+  const inside = path.join(deepest, "first.txt");
+  const sibling = under("sibling", "next.txt");
+  const direct = under("readme.txt");
+  tree.add(inside);
+  tree.add(sibling);
+  tree.add(direct);
+  assert.deepEqual([...tree.pathsUnder(root)], [direct, inside, sibling]);
+  assert.deepEqual([...tree.pathsUnder(under("d", "d"))], [inside]);
+  for (const file of tree.pathsUnder(root)) tree.delete(file);
+  assert.equal(tree.directories.size, 1);
+  assert.deepEqual([...tree.pathsUnder(root)], []);
+});
+
 test("streams each file into one tree and avoids replaying unchanged paths on refresh", async (t) => {
   const { index, handles, finish } = fixture(t);
   const paths = Array.from({ length: 200 }, (_, i) => under("pkg", "dir" + (i % 4), "file-" + i));

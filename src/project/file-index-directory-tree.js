@@ -12,14 +12,23 @@ module.exports = class FileIndexDirectoryTree {
   ensureDirectory(directoryPath) {
     let directory = this.directories.get(directoryPath);
     if (directory) return directory;
-    const parentPath = path.dirname(directoryPath);
-    const parent =
-      directoryPath === this.rootPath || parentPath === directoryPath
-        ? null
-        : this.ensureDirectory(parentPath);
-    directory = { path: directoryPath, parent, files: new Set(), children: new Set() };
-    this.directories.set(directoryPath, directory);
-    parent?.children.add(directory);
+
+    // Find the closest known ancestor before creating the missing branch.
+    // Path depth is a property of the project, not of the JS call stack.
+    const missing = [];
+    while (!directory) {
+      missing.push(directoryPath);
+      const parent = path.dirname(directoryPath);
+      if (directoryPath === this.rootPath || parent === directoryPath) break;
+      directoryPath = parent;
+      directory = this.directories.get(directoryPath);
+    }
+    while (missing.length) {
+      const parent = directory ?? null;
+      directory = { path: missing.pop(), parent, files: new Set(), children: new Set() };
+      this.directories.set(directory.path, directory);
+      parent?.children.add(directory);
+    }
     return directory;
   }
 
@@ -46,6 +55,16 @@ module.exports = class FileIndexDirectoryTree {
 
   *descendants(directory) {
     yield* directory.files;
-    for (const child of directory.children) yield* this.descendants(child);
+    // Keep live iterators so callers can delete paths during traversal.
+    const stack = [directory.children.values()];
+    while (stack.length) {
+      const next = stack.at(-1).next();
+      if (next.done) {
+        stack.pop();
+        continue;
+      }
+      yield* next.value.files;
+      if (next.value.children.size) stack.push(next.value.children.values());
+    }
   }
 };
