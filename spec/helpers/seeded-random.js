@@ -1,8 +1,16 @@
 const xorshift32 = require("../../src/xorshift32");
 
-module.exports = function createRandom(seed) {
+function seed() {
+  const value = process.env.LUMINE_TEST_SEED ?? process.env.LUMINE_SPEC_SEED;
+  if (value === undefined) return 0x5eed1234;
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw new Error("Invalid test seed " + value);
+  return Number(value);
+}
+
+module.exports = function createRandom(initial = seed()) {
   // Spread adjacent fuzz seeds across the generator's range before the first draw.
-  let state = Math.imul(seed, 0x9e3779b1) >>> 0 || 1;
+  let state = Math.imul(initial, 0x9e3779b1) >>> 0 || 1;
   const sample = () => {
     state = xorshift32(state);
     return state / 0x100000000;
@@ -12,3 +20,4 @@ module.exports = function createRandom(seed) {
   random.floatBetween = (min, max) => min + sample() * (max - min);
   return random;
 };
+module.exports.seed = seed;

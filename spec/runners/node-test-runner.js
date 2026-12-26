@@ -9,11 +9,19 @@ const { setImmediate: nextTurn } = require("node:timers/promises");
 // Electron keeps the event loop alive after the last test. Node's in-process
 // runner finalizes the stream on beforeExit. Invoke just its own finalizer
 // once the outer suite has settled, without emitting a process-wide event.
-module.exports = async function runInElectron(files, { setup, report, timeout = 120000 } = {}) {
+module.exports = async function runInElectron(
+  files,
+  { setup, report, timings, timeout = 120000 } = {},
+) {
   if (!files.length) throw new Error("No test files found.");
+  const randomSeed = process.env.LUMINE_TEST_SEED;
+  const profile = process.env.LUMINE_TEST_PROFILE;
+  const cases = [];
+  const resources = profile && process.getActiveResourcesInfo();
   const existing = new Set(process.listeners("beforeExit"));
   const events = run({
     isolation: "none",
+    randomSeed: randomSeed === undefined ? undefined : Number(randomSeed),
     files: [],
     setup() {
       describe("Lumine", () => {
@@ -50,6 +58,9 @@ module.exports = async function runInElectron(files, { setup, report, timeout = 
       // Results are emitted in declaration order. A skipped suite also counts
       // as a declaration, but an empty file cannot hide behind passing siblings.
       if (type === "test:pass" || type === "test:fail") {
+        if (profile && data.details.type !== "suite" && !data.skip && !data.todo) {
+          cases.push({ name: data.name, file: data.file, ms: data.details.duration_ms });
+        }
         if (data.nesting >= 2 && (data.details.type !== "suite" || data.skip)) declared = true;
         if (data.nesting === 1) {
           if (!declared && type === "test:pass") emptyFiles.push(data.name);
@@ -78,5 +89,13 @@ module.exports = async function runInElectron(files, { setup, report, timeout = 
   if (stalled) throw stalled;
   if (!summary?.counts.tests) throw new Error("The test suite did not report any tests.");
   if (emptyFiles.length) throw new Error("No tests registered by " + emptyFiles.join(", "));
+  if (profile) {
+    const remaining = process.getActiveResourcesInfo();
+    for (const resource of resources) {
+      const index = remaining.indexOf(resource);
+      if (index >= 0) remaining.splice(index, 1);
+    }
+    require("node:fs").writeFileSync(profile, JSON.stringify({ cases, timings, remaining }));
+  }
   return summary;
 };

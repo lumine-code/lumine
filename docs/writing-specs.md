@@ -37,6 +37,10 @@ Prefer the result a user or caller observes. Check call counts, arguments or ord
 
 The renderer exposes two helpers for Node mocks. `globalThis.assertCalledWith(fn, ...args)` checks that at least one call matched the complete argument list by deep strict equality. `globalThis.callArgs(fn)` returns every argument list in order, preserving duplicates and empty calls. For example, `assert.deepEqual(globalThis.callArgs(save), [[path]])` requires exactly one call with one argument.
 
+Prefer a direct callback for a constant return value, such as `t.mock.fn(() => 42)`. When the mock must capture an object, getter or promise during setup, pass `globalThis.mockResult.value(expression)` as the callback. The same object is returned on each invocation. Use `.resolve(value)` for `Promise.resolve`, `.async(value)` for an async function, `.reject(error)` for a rejected promise, `.throw(error)` for a synchronous exception or `.sequence(values)` to consume successive entries from the supplied array.
+
+Keep network boundaries offline by default. Use a local fixture or a transport double and verify the request it receives. For IDE adapter tests that explicitly download or build a managed server, opt in with `LUMINE_TEST_MANAGED_INSTALL=1`. Existing installed runtimes and required CI checks keep their own selection rules.
+
 ## Grammar fixtures
 
 In the renderer, `globalThis.grammarFixtures.open(t, packageName, scopeName)` opens an editor with the requested grammar. For query tests, `load(packageName)` returns the active package's Tree-sitter grammars and `compileQueries(grammars)` checks every declared query. Use `parse(t, descriptorPath, text)` for independent syntax trees. It returns the buffer, mode and grammar after parsing settles and tears down its private registry with the test.
@@ -62,6 +66,8 @@ Node suites use real time by default. Use `t.mock.timers` for controlled clock t
 Run `npm test` in the repository. Packages with both kinds of tests offer `npm run test:unit` and `npm run test:integration`. From the editor, run `window:run-package-specs` to open the integration suite. For a single renderer file, use `lumine --test test/integration/example.test.js`. The launcher uses the source checkout named by `LUMINE_RESOURCE_PATH` or the installed build when unset. See [Install and launch](https://lumine-code.github.io/docs.html#getting-started/install-and-launch).
 
 Leave `CI` unset for local runs. On Windows this keeps the spec window offscreen without throttling animation frames. Use `describeWithDocumentFocus` or `itWithDocumentFocus` for scenarios that require focus. A local window without focus skips these cases. Remote CI must run them.
+
+Set `LUMINE_TEST_SEED` to an unsigned 32-bit integer to replay an editor test order and the seeded random fixtures. Keep regression seeds explicit. Node-only runs use `node --test --test-random-seed=12345 "test/unit/**/*.test.js"` for ordering. Set the environment variable as well when reproducing generated inputs.
 
 Standalone tests, editor integration tests, and main-process tests run separately. Use the same Node assertions and per-test mocks in each environment. Use `npm run test:tooling` in the editor checkout to exercise build and launcher scripts.
 

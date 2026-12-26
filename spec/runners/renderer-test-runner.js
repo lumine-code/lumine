@@ -77,21 +77,30 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
   }
   window.addEventListener("error", onError);
   window.addEventListener("unhandledrejection", onError);
+  const timings = process.env.LUMINE_TEST_PROFILE ? { prepare: 0, reset: 0 } : null;
   try {
     const { counts, success } = await runInElectron([...files], {
+      timings,
       // Long-running benchmarks set explicit per-case deadlines up to an hour.
       timeout: testPaths.some((file) => /(?:^|[\\/])benchmark(?:[\\/]|$)/.test(file))
         ? 65 * 60 * 1000
         : 3 * 60 * 1000,
       setup() {
         if (process.env.CI) beforeEach(() => focusTestWindow());
-        beforeEach((t) => prepareEditor((target, method, fn) => t.mock.method(target, method, fn)));
+        beforeEach((t) => {
+          const start = timings && performance.now();
+          const result = prepareEditor((target, method, fn) => t.mock.method(target, method, fn));
+          if (timings) timings.prepare += performance.now() - start;
+          return result;
+        });
         afterEach(async (t) => {
           try {
             ensureNoDeprecatedFunctionCalls();
           } finally {
             try {
+              const start = timings && performance.now();
               await lumine.reset();
+              if (timings) timings.reset += performance.now() - start;
               await warnIfLeakingPathSubscriptions(t.fullName);
             } finally {
               content.replaceChildren();
@@ -105,7 +114,12 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
           const error = data.details.error;
           write("FAIL " + data.name + "\n" + inspect(error.cause ?? error, { depth: 4 }));
         } else if (type === "test:pass" && data.details.type !== "suite") {
-          write((data.skip ? "SKIP " : data.todo ? "TODO " : "PASS ") + data.name);
+          const reason = data.skip || data.todo;
+          write(
+            (data.skip ? "SKIP " : data.todo ? "TODO " : "PASS ") +
+              data.name +
+              (typeof reason === "string" ? " (" + reason + ")" : ""),
+          );
         }
       },
     });

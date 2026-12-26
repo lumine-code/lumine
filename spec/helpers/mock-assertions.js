@@ -19,4 +19,17 @@ function assertCalledWith(fn, ...expected) {
   }
 }
 
-module.exports = { callArgs, assertCalledWith };
+// Capture the value once, at setup time. In particular, returning an existing
+// promise and resolving a captured value on each call are different contracts.
+const mockResult = Object.freeze({
+  value: (value) => () => value,
+  resolve: (value) => () => Promise.resolve(value),
+  async: (value) => async () => value,
+  reject: (error) => () => Promise.reject(error),
+  throw: (error) => () => {
+    throw typeof error === "string" ? new Error(error) : error;
+  },
+  sequence: (values) => () => values.shift(),
+});
+
+module.exports = { callArgs, assertCalledWith, mockResult };
