@@ -30,6 +30,30 @@ describe("RipgrepDirectorySearcher", () => {
       ],
     );
   });
+  it("uses the original bytes to locate matches after invalid UTF-8", async () => {
+    const directory = fs.realpathSync.native(globalThis.createTempDirectory("ripgrep-invalid-"));
+    const bytes = Buffer.concat([
+      Buffer.from("ε"),
+      Buffer.from([0xff]),
+      Buffer.from(" needle 😀 needle\r\n"),
+    ]);
+    fs.writeFileSync(path.join(directory, "mixed.txt"), bytes);
+    lumine.project.setPaths([directory]);
+    const results = [];
+    await lumine.workspace.scan(/needle/g, {}, (result) => results.push(result));
+    assert.equal(results.length, 1);
+    const line = bytes.toString("utf8").trimEnd();
+    const columns = [line.indexOf("needle"), line.lastIndexOf("needle")];
+    assert.deepEqual(
+      results[0].matches.map((match) => match.range),
+      columns.map((column) => [
+        [0, column],
+        [0, column + 6],
+      ]),
+    );
+    assert.ok(results[0].matches.every((match) => match.lineText === line));
+  });
+
   it("rejects an oversized JSON line explicitly before publishing partial file results", async (t) => {
     const projectDirectory = fs.realpathSync.native(
       globalThis.createTempDirectory("ripgrep-large-line-"),

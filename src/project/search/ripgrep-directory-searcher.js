@@ -116,34 +116,24 @@ function cleanResultLine(resultLine) {
     .replace(/[\r\n]$/, "");
 }
 
-function processUnicodeMatch(match) {
-  const text = getText(match.lines);
-
-  if (text.length === Buffer.byteLength(text)) {
-    // fast codepath for lines that only contain characters of 1 byte length.
-    return;
-  }
-
-  let remainingBuffer = Buffer.from(text);
-  let currentLength = 0;
-  let previousPosition = 0;
-
-  function convertPosition(position) {
-    const currentBuffer = remainingBuffer.slice(0, position - previousPosition);
-    currentLength = currentBuffer.toString().length + currentLength;
-    remainingBuffer = remainingBuffer.slice(position - previousPosition);
-
-    previousPosition = position;
-
-    return currentLength;
-  }
-
-  // Iterate over all the submatches to find the convert the start and end values
-  // (which come as bytes from ripgrep) to character positions.
-  // We can do this because submatches come ordered by position.
+// Ripgrep reports ordered byte offsets. Decode each intervening span once.
+// When a line was sent as base64, re-encoding its replacement characters
+// would shift every match after the first invalid UTF-8 byte.
+function processUnicodeMatch(match, text, bytes) {
+  if (!bytes && text.length === Buffer.byteLength(text)) return;
+  bytes ??= Buffer.from(text);
+  let byte = 0,
+    column = 0;
+  const convert = (position) => {
+    if (position !== byte) {
+      column += bytes.toString("utf8", byte, position).length;
+      byte = position;
+    }
+    return column;
+  };
   for (const submatch of match.submatches) {
-    submatch.start = convertPosition(submatch.start);
-    submatch.end = convertPosition(submatch.end);
+    submatch.start = convert(submatch.start);
+    submatch.end = convert(submatch.end);
   }
 }
 
@@ -403,10 +393,11 @@ module.exports = class RipgrepDirectorySearcher {
               { code: "ERR_PROJECT_SEARCH_MATCH_LIMIT" },
             );
           }
+          const { absolute_offset: offset, lines, submatches } = message.data;
+          const sourceBytes = "text" in lines ? null : Buffer.from(lines.bytes, "base64");
+          const rawLineText = sourceBytes ? sourceBytes.toString("utf8") : lines.text;
           if (pendingPlan && !pendingPlan.error) {
-            const { absolute_offset: offset, lines, submatches } = message.data;
-            const bytes =
-              "text" in lines ? Buffer.from(lines.text) : Buffer.from(lines.bytes, "base64");
+            const bytes = sourceBytes ?? Buffer.from(rawLineText);
             pendingPlan.blocks.push({ offset, bytes });
             try {
               for (const { start, end, replacement } of submatches) {
@@ -420,8 +411,7 @@ module.exports = class RipgrepDirectorySearcher {
               pendingPlan = { error };
             }
           }
-          processUnicodeMatch(message.data);
-          const rawLineText = getText(message.data.lines);
+          processUnicodeMatch(message.data, rawLineText, sourceBytes);
           const firstNewline = rawLineText.indexOf("\n");
           const singleLine =
             firstNewline < 0 || firstNewline === rawLineText.length - 1
