@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createBuffer } = require("../helpers/text-buffer");
@@ -334,42 +333,30 @@ describe("DisplayLayer", () => {
 
         assert.equal(displayLayer.getText(), "   \n ");
 
-        assert.ok(
-          isEqual(
-            displayLayer.translateBufferPosition([0, 3], { clipDirection: "backward" }),
-            [0, 2],
-          ),
+        assert.deepEqual(
+          displayLayer.translateBufferPosition([0, 3], { clipDirection: "backward" }).serialize(),
+          [0, 2],
         );
-        assert.ok(
-          isEqual(
-            displayLayer.translateBufferPosition([0, 3], { clipDirection: "closest" }),
-            [0, 2],
-          ),
+        assert.deepEqual(
+          displayLayer.translateBufferPosition([0, 3], { clipDirection: "closest" }).serialize(),
+          [0, 2],
         );
-        assert.ok(
-          isEqual(
-            displayLayer.translateBufferPosition([0, 3], { clipDirection: "forward" }),
-            [1, 1],
-          ),
+        assert.deepEqual(
+          displayLayer.translateBufferPosition([0, 3], { clipDirection: "forward" }).serialize(),
+          [1, 1],
         );
 
-        assert.ok(
-          isEqual(
-            displayLayer.translateScreenPosition([1, 0], { clipDirection: "backward" }),
-            [0, 2],
-          ),
+        assert.deepEqual(
+          displayLayer.translateScreenPosition([1, 0], { clipDirection: "backward" }).serialize(),
+          [0, 2],
         );
-        assert.ok(
-          isEqual(
-            displayLayer.translateScreenPosition([1, 0], { clipDirection: "closest" }),
-            [0, 2],
-          ),
+        assert.deepEqual(
+          displayLayer.translateScreenPosition([1, 0], { clipDirection: "closest" }).serialize(),
+          [0, 2],
         );
-        assert.ok(
-          isEqual(
-            displayLayer.translateScreenPosition([1, 0], { clipDirection: "forward" }),
-            [0, 4],
-          ),
+        assert.deepEqual(
+          displayLayer.translateScreenPosition([1, 0], { clipDirection: "forward" }).serialize(),
+          [0, 4],
         );
       }
     });
@@ -389,24 +376,24 @@ describe("DisplayLayer", () => {
         JSON.stringify("   abc \n     def\n     gh"),
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.clipScreenPosition([1, 0], {
+      assert.deepEqual(
+        displayLayer
+          .clipScreenPosition([1, 0], {
             clipDirection: "backward",
             skipSoftWrapIndentation: true,
-          }),
-          [1, 5],
-        ),
+          })
+          .serialize(),
+        [1, 5],
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenPosition([1, 0], {
+      assert.deepEqual(
+        displayLayer
+          .translateScreenPosition([1, 0], {
             clipDirection: "backward",
             skipSoftWrapIndentation: true,
-          }),
-          [0, 7],
-        ),
+          })
+          .serialize(),
+        [0, 7],
       );
     });
 

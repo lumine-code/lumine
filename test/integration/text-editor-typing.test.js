@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { createSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -35,11 +34,11 @@ describe("TextEditor", () => {
           const changes = [];
           editor.onDidChangeOvertypeMode((value) => changes.push(value));
           editor.setOvertypeMode(false);
-          assert.ok(isEqual(changes, []));
+          assert.deepEqual(changes, []);
           editor.setOvertypeMode(true);
           editor.setOvertypeMode(true);
           editor.setOvertypeMode(false);
-          assert.ok(isEqual(changes, [true, false]));
+          assert.deepEqual(changes, [true, false]);
         });
       });
 
@@ -77,12 +76,10 @@ describe("TextEditor", () => {
             [0, 3],
           ]);
           editor.applyOvertype();
-          assert.ok(
-            isEqual(editor.getLastSelection().getBufferRange(), [
-              [0, 0],
-              [0, 3],
-            ]),
-          );
+          assert.deepEqual(editor.getLastSelection().getBufferRange().serialize(), [
+            [0, 0],
+            [0, 3],
+          ]);
           editor.insertText("X");
           assert.equal(buffer.lineForRow(0), "X quicksort = function () {");
         });
@@ -109,14 +106,15 @@ describe("TextEditor", () => {
         });
 
         it("replaces the selection with the given text", () => {
-          const range = editor.insertText("xxx");
-          assert.ok(
-            isEqual(range, [
+          const ranges = editor.insertText("xxx");
+          assert.deepEqual(
+            ranges.map((range) => range.serialize()),
+            [
               [
                 [1, 0],
                 [1, 3],
               ],
-            ]),
+            ],
           );
           assert.equal(buffer.lineForRow(1), "xxxvar sort = function(items) {");
         });
@@ -133,8 +131,8 @@ describe("TextEditor", () => {
             assert.equal(buffer.lineForRow(1), "  xxxvarxxx sort = function(items) {");
             const [cursor1, cursor2] = editor.getCursors();
 
-            assert.ok(isEqual(cursor1.getBufferPosition(), [1, 5]));
-            assert.ok(isEqual(cursor2.getBufferPosition(), [1, 11]));
+            assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 5]);
+            assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 11]);
           });
         });
 
@@ -149,8 +147,8 @@ describe("TextEditor", () => {
             assert.equal(buffer.lineForRow(2), "    xxxif (items.length <= 1) return items;");
             const [cursor1, cursor2] = editor.getCursors();
 
-            assert.ok(isEqual(cursor1.getBufferPosition(), [1, 5]));
-            assert.ok(isEqual(cursor2.getBufferPosition(), [2, 7]));
+            assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 5]);
+            assert.deepEqual(cursor2.getBufferPosition().serialize(), [2, 7]);
           });
         });
       });
@@ -173,8 +171,8 @@ describe("TextEditor", () => {
             const [cursor1, cursor2] = editor.getCursors();
             const [selection1, selection2] = editor.getSelections();
 
-            assert.ok(isEqual(cursor1.getScreenPosition(), [0, 5]));
-            assert.ok(isEqual(cursor2.getScreenPosition(), [0, 15]));
+            assert.deepEqual(cursor1.getScreenPosition().serialize(), [0, 5]);
+            assert.deepEqual(cursor2.getScreenPosition().serialize(), [0, 15]);
             assert.ok(selection1.isEmpty());
             assert.ok(selection2.isEmpty());
 
@@ -202,9 +200,9 @@ describe("TextEditor", () => {
             const [selection1, selection2] = editor.getSelections();
 
             assert.ok(selection1.isEmpty());
-            assert.ok(isEqual(selection1.cursor.getBufferPosition(), [1, 3]));
+            assert.deepEqual(selection1.cursor.getBufferPosition().serialize(), [1, 3]);
             assert.ok(selection2.isEmpty());
-            assert.ok(isEqual(selection2.cursor.getBufferPosition(), [2, 3]));
+            assert.deepEqual(selection2.cursor.getBufferPosition().serialize(), [2, 3]);
           });
         });
       });
@@ -301,12 +299,7 @@ describe("TextEditor", () => {
             editor.insertNewline();
 
             assert.equal(buffer.lineForRow(1), "");
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), {
-                row: 2,
-                column: 0,
-              }),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [2, 0]);
           });
         });
 
@@ -321,12 +314,7 @@ describe("TextEditor", () => {
             assert.equal(buffer.lineForRow(1), originalLine.slice(0, 6));
             assert.equal(buffer.lineForRow(2), originalLine.slice(6));
             assert.equal(buffer.lineForRow(3), lineBelowOriginalLine);
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), {
-                row: 2,
-                column: 0,
-              }),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [2, 0]);
           });
         });
 
@@ -340,12 +328,7 @@ describe("TextEditor", () => {
             editor.insertNewline();
 
             assert.equal(buffer.lineForRow(2), "");
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), {
-                row: 2,
-                column: 0,
-              }),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [2, 0]);
           });
         });
       });
@@ -364,8 +347,8 @@ describe("TextEditor", () => {
             assert.equal(editor.lineTextForBufferRow(6), "    while(items.length > 0) {");
 
             const [cursor1, cursor2] = editor.getCursors();
-            assert.ok(isEqual(cursor1.getBufferPosition(), [4, 0]));
-            assert.ok(isEqual(cursor2.getBufferPosition(), [5, 0]));
+            assert.deepEqual(cursor1.getBufferPosition().serialize(), [4, 0]);
+            assert.deepEqual(cursor2.getBufferPosition().serialize(), [5, 0]);
           });
         });
 
@@ -390,8 +373,8 @@ describe("TextEditor", () => {
             assert.equal(editor.lineTextForBufferRow(9), "    }");
 
             const [cursor1, cursor2] = editor.getCursors();
-            assert.ok(isEqual(cursor1.getBufferPosition(), [4, 0]));
-            assert.ok(isEqual(cursor2.getBufferPosition(), [8, 0]));
+            assert.deepEqual(cursor1.getBufferPosition().serialize(), [4, 0]);
+            assert.deepEqual(cursor2.getBufferPosition().serialize(), [8, 0]);
           });
         });
       });

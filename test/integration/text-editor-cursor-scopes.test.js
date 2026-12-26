@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
@@ -20,12 +19,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfNextParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [10, 0]);
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfNextParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
       });
 
       it("moves the cursor before the first line of the next paragraph (CRLF line endings)", () => {
@@ -35,12 +34,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfNextParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [10, 0]);
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfNextParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
       });
     });
 
@@ -50,12 +49,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfPreviousParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfPreviousParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
       });
 
       it("moves the cursor before the first line of the previous paragraph (CRLF line endings)", () => {
@@ -65,12 +64,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfPreviousParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfPreviousParagraph();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
       });
     });
 
@@ -95,28 +94,22 @@ describe("TextEditor", () => {
 
         // in a paragraph
         editor.setCursorBufferPosition([1, 7]);
-        assert.ok(
-          isEqual(editor.getCurrentParagraphBufferRange(), [
-            [0, 0],
-            [2, 8],
-          ]),
-        );
+        assert.deepEqual(editor.getCurrentParagraphBufferRange().serialize(), [
+          [0, 0],
+          [2, 8],
+        ]);
 
         editor.setCursorBufferPosition([7, 1]);
-        assert.ok(
-          isEqual(editor.getCurrentParagraphBufferRange(), [
-            [5, 0],
-            [7, 3],
-          ]),
-        );
+        assert.deepEqual(editor.getCurrentParagraphBufferRange().serialize(), [
+          [5, 0],
+          [7, 3],
+        ]);
 
         editor.setCursorBufferPosition([9, 10]);
-        assert.ok(
-          isEqual(editor.getCurrentParagraphBufferRange(), [
-            [9, 0],
-            [10, 32],
-          ]),
-        );
+        assert.deepEqual(editor.getCurrentParagraphBufferRange().serialize(), [
+          [9, 0],
+          [10, 32],
+        ]);
 
         // between paragraphs
         editor.setCursorBufferPosition([3, 1]);
@@ -152,95 +145,67 @@ describe("TextEditor", () => {
 
         function paragraphBufferRangeForRow(row) {
           editor.setCursorBufferPosition([row, 0]);
-          return editor.getLastCursor().getCurrentParagraphBufferRange();
+          return editor.getLastCursor().getCurrentParagraphBufferRange()?.serialize();
         }
 
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(0), [
-            [0, 0],
-            [0, 29],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(1), [
-            [1, 0],
-            [1, 33],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(2), [
-            [2, 0],
-            [2, 32],
-          ]),
-        );
+        assert.deepEqual(paragraphBufferRangeForRow(0), [
+          [0, 0],
+          [0, 29],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(1), [
+          [1, 0],
+          [1, 33],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(2), [
+          [2, 0],
+          [2, 32],
+        ]);
         assert.ok(!paragraphBufferRangeForRow(3));
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(4), [
-            [4, 0],
-            [7, 4],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(5), [
-            [4, 0],
-            [7, 4],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(6), [
-            [4, 0],
-            [7, 4],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(7), [
-            [4, 0],
-            [7, 4],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(8), [
-            [8, 0],
-            [8, 32],
-          ]),
-        );
+        assert.deepEqual(paragraphBufferRangeForRow(4), [
+          [4, 0],
+          [7, 4],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(5), [
+          [4, 0],
+          [7, 4],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(6), [
+          [4, 0],
+          [7, 4],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(7), [
+          [4, 0],
+          [7, 4],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(8), [
+          [8, 0],
+          [8, 32],
+        ]);
         assert.ok(!paragraphBufferRangeForRow(9));
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(10), [
-            [10, 0],
-            [13, 10],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(11), [
-            [10, 0],
-            [13, 10],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(12), [
-            [10, 0],
-            [13, 10],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(14), [
-            [14, 0],
-            [14, 32],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(15), [
-            [15, 0],
-            [15, 26],
-          ]),
-        );
-        assert.ok(
-          isEqual(paragraphBufferRangeForRow(18), [
-            [17, 0],
-            [19, 3],
-          ]),
-        );
+        assert.deepEqual(paragraphBufferRangeForRow(10), [
+          [10, 0],
+          [13, 10],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(11), [
+          [10, 0],
+          [13, 10],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(12), [
+          [10, 0],
+          [13, 10],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(14), [
+          [14, 0],
+          [14, 32],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(15), [
+          [15, 0],
+          [15, 26],
+        ]);
+        assert.deepEqual(paragraphBufferRangeForRow(18), [
+          [17, 0],
+          [19, 3],
+        ]);
       });
     });
 
@@ -250,12 +215,13 @@ describe("TextEditor", () => {
         editor.addCursorAtBufferPosition([8, 5]);
         editor.addCursorAtBufferPosition([3, 5]);
 
-        assert.ok(
-          isEqual(editor.getCursorScreenPositions(), [
+        assert.deepEqual(
+          editor.getCursorScreenPositions().map((point) => point.serialize()),
+          [
             [0, 0],
             [5, 5],
             [3, 5],
-          ]),
+          ],
         );
       });
     });

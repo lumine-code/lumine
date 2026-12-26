@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const TextEditor = require("../../src/editor/text-editor");
 const { Point } = require("../../src/buffer/text-buffer");
@@ -58,12 +57,12 @@ describe("TextEditorComponent", () => {
       editor.decorateMarker(marker, { type: "line-number", class: "package-decoration" });
       await component.getNextUpdatePromise();
       const firstRow = lineNumberNodeForScreenRow(component, 0);
-      assert.ok(isEqual(activeRows(element), [0]));
+      assert.deepEqual(activeRows(element), [0]);
       assert.ok(firstRow.classList.contains("package-decoration"));
 
       editor.setCursorBufferPosition([1, 1]);
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [1]));
+      assert.deepEqual(activeRows(element), [1]);
       assert.equal(lineNumberNodeForScreenRow(component, 0), firstRow);
       assert.ok(!firstRow.classList.contains("active-line-number"));
       assert.ok(firstRow.classList.contains("package-decoration"));
@@ -77,22 +76,22 @@ describe("TextEditorComponent", () => {
       ];
       editor.setSelectedBufferRange(range);
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [2]));
+      assert.deepEqual(activeRows(element), [2]);
 
       editor.setSelectedBufferRange(range, { reversed: true });
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [0]));
+      assert.deepEqual(activeRows(element), [0]);
     });
 
     it("marks only the primary cursor and promotes the previous one on removal", async () => {
       const { component, element, editor } = buildComponent({ text: "zero\none\ntwo" });
       const primaryCursor = editor.addCursorAtBufferPosition([2, 1]);
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [2]));
+      assert.deepEqual(activeRows(element), [2]);
 
       primaryCursor.destroy();
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [0]));
+      assert.deepEqual(activeRows(element), [0]);
     });
 
     it("keeps the numbered buffer row active on a soft wrap continuation", async () => {
@@ -122,26 +121,26 @@ describe("TextEditorComponent", () => {
       editor.setCursorBufferPosition([20, 0], { autoscroll: false });
       await component.getNextUpdatePromise();
       await setScrollTop(component, 20 * component.getLineHeight());
-      assert.ok(isEqual(activeRows(element), [20]));
+      assert.deepEqual(activeRows(element), [20]);
       assert.equal(customGutter.getElement().querySelector(".active-line-number"), null);
 
       editor.setCursorBufferPosition([21, 0], { autoscroll: false });
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [21]));
+      assert.deepEqual(activeRows(element), [21]);
       await setScrollTop(component, 0);
-      assert.ok(isEqual(activeRows(element), []));
+      assert.deepEqual(activeRows(element), []);
       editor.setCursorBufferPosition([0, 0], { autoscroll: false });
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [0]));
+      assert.deepEqual(activeRows(element), [0]);
 
       const gutter = editor.getLineNumberGutter();
       gutter.hide();
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), []));
+      assert.deepEqual(activeRows(element), []);
       editor.setCursorBufferPosition([1, 0], { autoscroll: false });
       gutter.show();
       await component.getNextUpdatePromise();
-      assert.ok(isEqual(activeRows(element), [1]));
+      assert.deepEqual(activeRows(element), [1]);
 
       editor.update({ mini: true });
       await component.getNextUpdatePromise();
@@ -607,12 +606,10 @@ describe("TextEditorComponent", () => {
 
       await component.getNextUpdatePromise();
 
-      assert.ok(
-        isEqual(editor.getSelectedScreenRange(), [
-          [3, 0],
-          [3, 4],
-        ]),
-      );
+      assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+        [3, 0],
+        [3, 4],
+      ]);
       const selection = element.querySelector(".highlight.selection");
       assert.notEqual(selection, null);
       assert.equal(selection.classList.contains("flash"), false);
@@ -635,12 +632,10 @@ describe("TextEditorComponent", () => {
 
       await component.getNextUpdatePromise();
 
-      assert.ok(
-        isEqual(editor.getSelectedBufferRange(), [
-          [3, 0],
-          [3, 4],
-        ]),
-      );
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+        [3, 0],
+        [3, 4],
+      ]);
       assert.equal(element.querySelector(".highlight.selection").classList.contains("flash"), true);
     });
 
@@ -861,11 +856,9 @@ describe("TextEditorComponent", () => {
 
       await component.getNextUpdatePromise();
       const gutters = component.refs.gutterContainer.element.querySelectorAll(".gutter");
-      assert.ok(
-        isEqual(
-          Array.from(gutters).map((g) => g.getAttribute("gutter-name")),
-          ["a", "b", "c", "line-number", "d", "e"],
-        ),
+      assert.deepEqual(
+        Array.from(gutters).map((g) => g.getAttribute("gutter-name")),
+        ["a", "b", "c", "line-number", "d", "e"],
       );
     });
 
@@ -1058,12 +1051,12 @@ describe("TextEditorComponent", () => {
       const gutterAElement = gutterA.getElement();
       const aNumbers = gutterAElement.querySelectorAll("div.line-number[data-buffer-row]");
       const aLabels = Array.from(aNumbers, (e) => e.textContent);
-      assert.ok(isEqual(aLabels, ["a - 0", "a - 1", "a - 2", "a - 3", "a - 4", "a - 5"]));
+      assert.deepEqual(aLabels, ["a - 0", "a - 1", "a - 2", "a - 3", "a - 4", "a - 5"]);
 
       const gutterBElement = gutterB.getElement();
       const bNumbers = gutterBElement.querySelectorAll("div.line-number[data-buffer-row]");
       const bLabels = Array.from(bNumbers, (e) => e.textContent);
-      assert.ok(isEqual(bLabels, ["b - 0", "b - 1", "b - 2", "b - 3", "b - 4", "b - 5"]));
+      assert.deepEqual(bLabels, ["b - 0", "b - 1", "b - 2", "b - 3", "b - 4", "b - 5"]);
     });
 
     it("only renders fold controls in the default line number gutter", async () => {
@@ -1131,8 +1124,10 @@ describe("TextEditorComponent", () => {
       child.dispatchEvent(mouseDown);
       child.dispatchEvent(mouseMove);
 
-      assert.ok(isEqual(mouseDownEvents, [{ bufferRow: 2, screenRow: 2, domEvent: mouseDown }]));
-      assert.ok(isEqual(mouseMoveEvents, [{ bufferRow: 2, screenRow: 2, domEvent: mouseMove }]));
+      assert.deepEqual(mouseDownEvents, [{ bufferRow: 2, screenRow: 2, domEvent: mouseDown }]);
+      assert.equal(mouseDownEvents[0].domEvent, mouseDown);
+      assert.deepEqual(mouseMoveEvents, [{ bufferRow: 2, screenRow: 2, domEvent: mouseMove }]);
+      assert.equal(mouseMoveEvents[0].domEvent, mouseMove);
 
       const dummy = gutterElement.querySelector(".line-number.dummy");
       dummy.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));

@@ -1,6 +1,5 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual, constant } = require("@lumine-code/underscore-plus");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("node:path");
 const TextBuffer = require("../../src/buffer/text-buffer");
@@ -39,6 +38,13 @@ describe("Workspace", () => {
       assert.equal(editor.getText(), fs.readFileSync(filePath, "utf8"));
     });
 
+    function assertOpenEvent(event, item, uri, index) {
+      const pane = workspace.getActivePane();
+      assert.equal(event.item, item);
+      assert.equal(event.pane, pane);
+      assert.deepEqual(event, { item, pane, uri, index });
+    }
+
     function observeOpen(t) {
       const openEvents = [];
       const subscription = workspace.onDidOpen((event) => openEvents.push(event));
@@ -57,38 +63,27 @@ describe("Workspace", () => {
           editor1 = await workspace.open();
 
           assert.equal(editor1.getPath(), undefined);
-          assert.ok(isEqual(workspace.getActivePane().items, [editor1]));
+          const firstItems = workspace.getActivePane().items;
+          assert.equal(firstItems.length, 1);
+          assert.equal(firstItems[0], editor1);
           assert.equal(workspace.getActivePaneItem(), editor1);
           assert.notEqual(activate.mock.callCount(), 0);
-          assert.ok(
-            isEqual(openEvents, [
-              {
-                uri: undefined,
-                pane: workspace.getActivePane(),
-                item: editor1,
-                index: 0,
-              },
-            ]),
-          );
+          assert.equal(openEvents.length, 1);
+          assertOpenEvent(openEvents[0], editor1, undefined, 0);
 
           openEvents.length = 0;
           activate.mock.resetCalls();
           editor2 = await workspace.open();
 
           assert.equal(editor2.getPath(), undefined);
-          assert.ok(isEqual(workspace.getActivePane().items, [editor1, editor2]));
+          const bothItems = workspace.getActivePane().items;
+          assert.equal(bothItems.length, 2);
+          assert.equal(bothItems[0], editor1);
+          assert.equal(bothItems[1], editor2);
           assert.equal(workspace.getActivePaneItem(), editor2);
           assert.notEqual(activate.mock.callCount(), 0);
-          assert.ok(
-            isEqual(openEvents, [
-              {
-                uri: undefined,
-                pane: workspace.getActivePane(),
-                item: editor2,
-                index: 1,
-              },
-            ]),
-          );
+          assert.equal(openEvents.length, 1);
+          assertOpenEvent(openEvents[0], editor2, undefined, 1);
         });
       });
 
@@ -109,28 +104,10 @@ describe("Workspace", () => {
             assert.notEqual(activate.mock.callCount(), 0);
             const firstDirectory = lumine.project.getDirectories()[0];
             assert.notEqual(firstDirectory, undefined);
-            assert.ok(
-              isEqual(openEvents, [
-                {
-                  uri: firstDirectory.resolve("a"),
-                  item: editor1,
-                  pane: lumine.workspace.getActivePane(),
-                  index: 0,
-                },
-                {
-                  uri: firstDirectory.resolve("b"),
-                  item: editor2,
-                  pane: lumine.workspace.getActivePane(),
-                  index: 1,
-                },
-                {
-                  uri: firstDirectory.resolve("a"),
-                  item: editor1,
-                  pane: lumine.workspace.getActivePane(),
-                  index: 0,
-                },
-              ]),
-            );
+            assert.equal(openEvents.length, 3);
+            assertOpenEvent(openEvents[0], editor1, firstDirectory.resolve("a"), 0);
+            assertOpenEvent(openEvents[1], editor2, firstDirectory.resolve("b"), 1);
+            assertOpenEvent(openEvents[2], editor1, firstDirectory.resolve("a"), 0);
           });
 
           it("finds items in docks", async () => {
@@ -162,12 +139,10 @@ describe("Workspace", () => {
               getElement: () => document.createElement("div"),
             };
             const opener = (uri) => (uri === ITEM_URI ? item : null);
-            t.mock.method(
-              lumine.workspace.itemLocationStore,
-              "load",
-              constant(Promise.resolve("right")),
-            );
-            t.mock.method(lumine.workspace, "getOpeners", constant([opener]));
+            const storedLocation = Promise.resolve("right");
+            t.mock.method(lumine.workspace.itemLocationStore, "load", () => storedLocation);
+            const openers = [opener];
+            t.mock.method(lumine.workspace, "getOpeners", () => openers);
 
             await lumine.workspace.open(ITEM_URI);
 
@@ -208,7 +183,9 @@ describe("Workspace", () => {
             assert.notEqual(firstDirectory, undefined);
             assert.equal(editor.getURI(), firstDirectory.resolve("a"));
             assert.equal(workspace.getActivePaneItem(), editor);
-            assert.ok(isEqual(workspace.getActivePane().items, [editor]));
+            const items = workspace.getActivePane().items;
+            assert.equal(items.length, 1);
+            assert.equal(items[0], editor);
             assert.notEqual(activate.mock.callCount(), 0);
           });
 
@@ -226,7 +203,9 @@ describe("Workspace", () => {
             ]);
 
             assert.deepEqual(editor0, editor1);
-            assert.ok(isEqual(workspace.getActivePane().items, [editor0]));
+            const items = workspace.getActivePane().items;
+            assert.equal(items.length, 1);
+            assert.equal(items[0], editor0);
           });
 
           it("uses the location specified by the model's `getDefaultLocation()` method", async (t) => {
@@ -237,7 +216,8 @@ describe("Workspace", () => {
             };
             const opener = t.mock.fn(() => item);
             const dock = lumine.workspace.getRightDock();
-            t.mock.method(lumine.workspace.itemLocationStore, "load", constant(Promise.resolve()));
+            const storedLocation = Promise.resolve();
+            t.mock.method(lumine.workspace.itemLocationStore, "load", () => storedLocation);
             lumine.workspace.addPathOpener({
               id: "implicit-right-view",
               label: "Right View",
@@ -267,7 +247,8 @@ describe("Workspace", () => {
             t.mock.method(lumine.workspace.itemLocationStore, "load", (uri) =>
               uri === "lumine://test" ? Promise.resolve("right") : Promise.resolve(),
             );
-            t.mock.method(lumine.workspace, "getOpeners", constant([opener]));
+            const openers = [opener];
+            t.mock.method(lumine.workspace, "getOpeners", () => openers);
             assert.equal(dock.getPaneItems().length, 0);
 
             await lumine.workspace.open(ITEM_URI);
@@ -284,7 +265,9 @@ describe("Workspace", () => {
           lumine.workspace.getLeftDock().activate();
           assert.equal(await lumine.workspace.open("a", { searchAllPanes: false }), item);
           assert.equal(lumine.workspace.getActivePaneContainer().getLocation(), "center");
-          assert.ok(isEqual(lumine.workspace.getPaneItems(), [item]));
+          const initialItems = lumine.workspace.getPaneItems();
+          assert.equal(initialItems.length, 1);
+          assert.equal(initialItems[0], item);
 
           lumine.workspace.getActivePane().splitRight();
           lumine.workspace.getLeftDock().activate();
@@ -293,7 +276,10 @@ describe("Workspace", () => {
           });
           assert.notEqual(item2, item);
           assert.equal(lumine.workspace.getActivePaneContainer().getLocation(), "center");
-          assert.ok(isEqual(lumine.workspace.getPaneItems(), [item, item2]));
+          const bothItems = lumine.workspace.getPaneItems();
+          assert.equal(bothItems.length, 2);
+          assert.equal(bothItems[0], item);
+          assert.equal(bothItems[1], item2);
         });
       });
     });
@@ -341,7 +327,9 @@ describe("Workspace", () => {
           assert.notEqual(editor1, undefined);
 
           assert.deepEqual(editor0, editor1);
-          assert.ok(isEqual(workspace.getActivePane().items, [editor0]));
+          const items = workspace.getActivePane().items;
+          assert.equal(items.length, 1);
+          assert.equal(items[0], editor0);
         });
 
         it("activates the pane in the dock with the matching item", async (t) => {
@@ -440,17 +428,22 @@ describe("Workspace", () => {
           });
           await conditionPromise(() => createItem.mock.callCount() === 1);
 
-          assert.ok(isEqual(workspace.getCenter().getPanes(), [anchorPane]));
+          const panes = workspace.getCenter().getPanes();
+          assert.equal(panes.length, 1);
+          assert.equal(panes[0], anchorPane);
 
           resolveItem(item);
           assert.equal(await opening, item);
 
           const openedPane = workspace.paneForItem(item);
           assert.notEqual(openedPane, anchorPane);
-          assert.ok(isEqual(openedPane.getItems(), [item]));
-          assert.ok(
-            isEqual(workspace.getCenter().paneContainer.root.children, [anchorPane, openedPane]),
-          );
+          const items = openedPane.getItems();
+          assert.equal(items.length, 1);
+          assert.equal(items[0], item);
+          const children = workspace.getCenter().paneContainer.root.children;
+          assert.equal(children.length, 2);
+          assert.equal(children[0], anchorPane);
+          assert.equal(children[1], openedPane);
         });
       });
 
@@ -463,7 +456,10 @@ describe("Workspace", () => {
 
           assert.notEqual(pane2, pane1);
           assert.equal(workspace.getActivePane(), pane2);
-          assert.ok(isEqual(workspace.getCenter().paneContainer.root.children, [pane2, pane1]));
+          const children = workspace.getCenter().paneContainer.root.children;
+          assert.equal(children.length, 2);
+          assert.equal(children[0], pane2);
+          assert.equal(children[1], pane1);
         });
 
         it("opens the editor in the leftmost pane of the current pane axis", async () => {
@@ -474,16 +470,18 @@ describe("Workspace", () => {
           let editor = await workspace.open("a", { split: "left" });
 
           assert.equal(workspace.getActivePane(), pane1);
-          assert.ok(isEqual(pane1.items, [editor]));
-          assert.ok(isEqual(pane2.items, []));
+          assert.equal(pane1.items.length, 1);
+          assert.equal(pane1.items[0], editor);
+          assert.deepEqual(pane2.items, []);
 
           // Focus right pane and reopen the file on the left
           pane2.focus();
           editor = await workspace.open("a", { split: "left" });
 
           assert.equal(workspace.getActivePane(), pane1);
-          assert.ok(isEqual(pane1.items, [editor]));
-          assert.ok(isEqual(pane2.items, []));
+          assert.equal(pane1.items.length, 1);
+          assert.equal(pane1.items[0], editor);
+          assert.deepEqual(pane2.items, []);
         });
       });
 
@@ -499,16 +497,17 @@ describe("Workspace", () => {
           const pane4 = workspace.paneForItem(editor);
 
           assert.equal(workspace.getActivePane(), pane4);
-          assert.ok(isEqual(pane1.items, []));
-          assert.ok(isEqual(pane4.items, [editor]));
-          assert.ok(
-            isEqual(workspace.getCenter().paneContainer.root.children, [
-              pane2.parent,
-              pane4,
-              pane1,
-            ]),
-          );
-          assert.ok(isEqual(pane2.parent.children, [pane2, pane3]));
+          assert.deepEqual(pane1.items, []);
+          assert.equal(pane4.items.length, 1);
+          assert.equal(pane4.items[0], editor);
+          const children = workspace.getCenter().paneContainer.root.children;
+          assert.equal(children.length, 3);
+          assert.equal(children[0], pane2.parent);
+          assert.equal(children[1], pane4);
+          assert.equal(children[2], pane1);
+          assert.equal(pane2.parent.children.length, 2);
+          assert.equal(pane2.parent.children[0], pane2);
+          assert.equal(pane2.parent.children[1], pane3);
         });
       });
 
@@ -522,16 +521,18 @@ describe("Workspace", () => {
 
           pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
           assert.equal(workspace.getActivePane(), pane2);
-          assert.ok(isEqual(pane1.items, []));
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.deepEqual(pane1.items, []);
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
 
           // Focus right pane and reopen the file on the right
           pane1.focus();
           editor = await workspace.open("a", { split: "right" });
 
           assert.equal(workspace.getActivePane(), pane2);
-          assert.ok(isEqual(pane1.items, []));
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.deepEqual(pane1.items, []);
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
         });
 
         describe("when a pane axis is the rightmost sibling of the current pane", () => {
@@ -548,7 +549,8 @@ describe("Workspace", () => {
 
             pane4 = workspace.getPanes().filter((p) => p !== pane1)[0];
             assert.equal(workspace.getActivePane(), pane4);
-            assert.ok(isEqual(pane4.items, [editor]));
+            assert.equal(pane4.items.length, 1);
+            assert.equal(pane4.items[0], editor);
             assert.equal(workspace.getCenter().paneContainer.root.children[0], pane1);
             assert.equal(workspace.getCenter().paneContainer.root.children[1], pane4);
           });
@@ -564,7 +566,10 @@ describe("Workspace", () => {
 
           assert.notEqual(pane2, pane1);
           assert.equal(workspace.getActivePane(), pane2);
-          assert.ok(isEqual(workspace.getCenter().paneContainer.root.children, [pane2, pane1]));
+          const children = workspace.getCenter().paneContainer.root.children;
+          assert.equal(children.length, 2);
+          assert.equal(children[0], pane2);
+          assert.equal(children[1], pane1);
         });
 
         it("opens the editor in the topmost pane of the current pane axis", async () => {
@@ -575,16 +580,18 @@ describe("Workspace", () => {
           let editor = await workspace.open("a", { split: "up" });
 
           assert.equal(workspace.getActivePane(), pane1);
-          assert.ok(isEqual(pane1.items, [editor]));
-          assert.ok(isEqual(pane2.items, []));
+          assert.equal(pane1.items.length, 1);
+          assert.equal(pane1.items[0], editor);
+          assert.deepEqual(pane2.items, []);
 
           // Focus bottom pane and reopen the file on the top
           pane2.focus();
           editor = await workspace.open("a", { split: "up" });
 
           assert.equal(workspace.getActivePane(), pane1);
-          assert.ok(isEqual(pane1.items, [editor]));
-          assert.ok(isEqual(pane2.items, []));
+          assert.equal(pane1.items.length, 1);
+          assert.equal(pane1.items[0], editor);
+          assert.deepEqual(pane2.items, []);
         });
       });
 
@@ -600,16 +607,17 @@ describe("Workspace", () => {
           const pane4 = workspace.paneForItem(editor);
 
           assert.equal(workspace.getActivePane(), pane4);
-          assert.ok(isEqual(pane1.items, []));
-          assert.ok(isEqual(pane4.items, [editor]));
-          assert.ok(
-            isEqual(workspace.getCenter().paneContainer.root.children, [
-              pane2.parent,
-              pane4,
-              pane1,
-            ]),
-          );
-          assert.ok(isEqual(pane2.parent.children, [pane2, pane3]));
+          assert.deepEqual(pane1.items, []);
+          assert.equal(pane4.items.length, 1);
+          assert.equal(pane4.items[0], editor);
+          const children = workspace.getCenter().paneContainer.root.children;
+          assert.equal(children.length, 3);
+          assert.equal(children[0], pane2.parent);
+          assert.equal(children[1], pane4);
+          assert.equal(children[2], pane1);
+          assert.equal(pane2.parent.children.length, 2);
+          assert.equal(pane2.parent.children[0], pane2);
+          assert.equal(pane2.parent.children[1], pane3);
         });
       });
 
@@ -623,16 +631,18 @@ describe("Workspace", () => {
 
           pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
           assert.equal(workspace.getActivePane(), pane2);
-          assert.ok(isEqual(pane1.items, []));
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.deepEqual(pane1.items, []);
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
 
           // Focus bottom pane and reopen the file on the right
           pane1.focus();
           editor = await workspace.open("a", { split: "down" });
 
           assert.equal(workspace.getActivePane(), pane2);
-          assert.ok(isEqual(pane1.items, []));
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.deepEqual(pane1.items, []);
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
         });
 
         describe("when a pane axis is the bottommost sibling of the current pane", () => {
@@ -648,7 +658,8 @@ describe("Workspace", () => {
 
             pane4 = workspace.getPanes().filter((p) => p !== pane1)[0];
             assert.equal(workspace.getActivePane(), pane4);
-            assert.ok(isEqual(pane4.items, [editor]));
+            assert.equal(pane4.items.length, 1);
+            assert.equal(pane4.items[0], editor);
             assert.equal(workspace.getCenter().paneContainer.root.children[0], pane1);
             assert.equal(workspace.getCenter().paneContainer.root.children[1], pane2);
           });
@@ -666,7 +677,8 @@ describe("Workspace", () => {
 
           const pane2 = workspace.paneForItem(editor);
           assert.notEqual(pane2, pane1);
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
           assert.equal(workspace.getActivePane(), pane1);
         });
 
@@ -680,7 +692,8 @@ describe("Workspace", () => {
 
           const pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
           assert.notEqual(pane2, undefined);
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
           assert.equal(workspace.getActivePane(), pane1);
         });
 
@@ -694,7 +707,8 @@ describe("Workspace", () => {
 
           const pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
           assert.notEqual(pane2, undefined);
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
           assert.equal(workspace.getActivePane(), pane1);
         });
 
@@ -708,7 +722,8 @@ describe("Workspace", () => {
 
           const pane2 = workspace.paneForItem(editor);
           assert.notEqual(pane2, pane1);
-          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(pane2.items.length, 1);
+          assert.equal(pane2.items[0], editor);
           assert.equal(workspace.getActivePane(), pane1);
         });
       });
@@ -718,38 +733,62 @@ describe("Workspace", () => {
       it("moves the cursor to the indicated location", async () => {
         await workspace.open("a", { initialLine: 1, initialColumn: 5 });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [1, 5]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [1, 5],
+        );
 
         await workspace.open("a", { initialLine: 2, initialColumn: 4 });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 4]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [2, 4],
+        );
 
         await workspace.open("a", { initialLine: 0, initialColumn: 0 });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [0, 0],
+        );
 
         await workspace.open("a", { initialLine: NaN, initialColumn: 4 });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 4]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [0, 4],
+        );
 
         await workspace.open("a", { initialLine: 2, initialColumn: NaN });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 0]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [2, 0],
+        );
 
         await workspace.open("a", {
           initialLine: Infinity,
           initialColumn: Infinity,
         });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 11]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [2, 11],
+        );
 
         await workspace.open("a", { initialLine: null, initialColumn: 4 });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 4]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [0, 4],
+        );
 
         await workspace.open("a", { initialLine: 2, initialColumn: null });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 0]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [2, 0],
+        );
       });
 
       it("does not throw when opened without position options", async () => {
@@ -770,7 +809,10 @@ describe("Workspace", () => {
 
         await workspace.open(filePath, { initialLine: null, initialColumn: null });
 
-        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(
+          workspace.getActiveTextEditor().getCursorBufferPosition().serialize(),
+          [0, 0],
+        );
       });
 
       it("unfolds the fold containing the line", async () => {
@@ -1057,7 +1099,10 @@ describe("Workspace", () => {
         const pane = lumine.workspace.getActivePane();
         pane.activateItem(editor1);
         assert.equal(pane.getItems().length, 2);
-        assert.ok(isEqual(pane.getItems(), [editor1, editor2]));
+        const items = pane.getItems();
+        assert.equal(items.length, 2);
+        assert.equal(items[0], editor1);
+        assert.equal(items[1], editor2);
       });
     });
 

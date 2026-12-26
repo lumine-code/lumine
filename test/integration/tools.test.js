@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -400,7 +399,8 @@ describe("lumine.tools.highlightText", () => {
     const build = t.mock.method(lumine.workspace, "buildTextEditor");
     assert.equal(await lumine.tools.highlightText("{}", "source.unregistered"), null);
     assert.equal(build.mock.callCount(), 0);
-    t.mock.method(TextEditor.prototype, "whenGrammarSettled", constant(new Promise(() => {})));
+    const neverSettled = new Promise(() => {});
+    t.mock.method(TextEditor.prototype, "whenGrammarSettled", () => neverSettled);
     const controller = new AbortController();
     const pending = lumine.tools.highlightText("{}", "source.json", { signal: controller.signal });
     const editor = build.mock.calls.at(-1).result;

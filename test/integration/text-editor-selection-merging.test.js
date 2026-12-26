@@ -1,7 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
-const _ = require("@lumine-code/underscore-plus");
 const { createSampleEditor, recordBulkRemovals } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -23,8 +21,9 @@ describe("TextEditor", () => {
           [2, 4],
         ]);
         editor.splitSelectionsIntoLines();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 3],
               [0, 29],
@@ -37,7 +36,7 @@ describe("TextEditor", () => {
               [2, 0],
               [2, 4],
             ],
-          ]),
+          ],
         );
 
         editor.setSelectedBufferRange([
@@ -45,8 +44,9 @@ describe("TextEditor", () => {
           [1, 10],
         ]);
         editor.splitSelectionsIntoLines();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 3],
               [0, 29],
@@ -55,7 +55,7 @@ describe("TextEditor", () => {
               [1, 0],
               [1, 10],
             ],
-          ]),
+          ],
         );
 
         editor.setSelectedBufferRange([
@@ -63,13 +63,14 @@ describe("TextEditor", () => {
           [0, 3],
         ]);
         editor.splitSelectionsIntoLines();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 0],
               [0, 3],
             ],
-          ]),
+          ],
         );
       });
     });
@@ -98,7 +99,10 @@ describe("TextEditor", () => {
           () => editor.redo(),
         ]) {
           edit();
-          assert.ok(isEqual(editor.getSelectionsOrderedByBufferPosition(), sorted()));
+          const ordered = editor.getSelectionsOrderedByBufferPosition();
+          const expected = sorted();
+          assert.equal(ordered.length, expected.length);
+          for (let i = 0; i < expected.length; i++) assert.equal(ordered[i], expected[i]);
           assert.deepEqual(
             editor.getSelections().map(({ marker }) => marker.id),
             creationOrder,
@@ -123,7 +127,10 @@ describe("TextEditor", () => {
         const order = t.mock.method(markerIndex(), "snapshotUniqueStartOrder");
         const selections = editor.getSelectionsOrderedByBufferPosition();
         assert.notEqual(order.mock.callCount(), 0);
-        assert.ok(isEqual(selections.slice(0, 2), [longer, shorter]));
+        const firstTwo = selections.slice(0, 2);
+        assert.equal(firstTwo.length, 2);
+        assert.equal(firstTwo[0], longer);
+        assert.equal(firstTwo[1], shorter);
         assert.deepEqual(selections, sorted());
       });
 
@@ -171,8 +178,9 @@ describe("TextEditor", () => {
         assert.equal(editor.suppressSelectionMerging, false);
         assert.equal(sorts.mock.callCount(), 0);
         // The overlap survives: nothing merged during, nothing merged after.
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [1, 2],
               [1, 6],
@@ -181,7 +189,7 @@ describe("TextEditor", () => {
               [1, 4],
               [1, 8],
             ],
-          ]),
+          ],
         );
       });
 
@@ -265,13 +273,14 @@ describe("TextEditor", () => {
             [1, 8],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [1, 2],
               [1, 8],
             ],
-          ]),
+          ],
         );
       });
     });
@@ -292,7 +301,7 @@ describe("TextEditor", () => {
             [row, 2],
             [row, 9],
           ]);
-          assert.ok(isEqual(entries[row - startRow].bufferRange, bufferRange), `row ${row}`);
+          assert.deepEqual(entries[row - startRow].bufferRange, bufferRange, `row ${row}`);
           assert.equal(
             entries[row - startRow].screenColumn,
             bufferRange.isEmpty()
@@ -326,28 +335,33 @@ describe("TextEditor", () => {
         return selections;
       };
 
-      const recordRemovals = () => {
+      const recordRemovals = (selections) => {
         const events = [];
-        editor.onDidRemoveCursor((cursor) => events.push(["cursor", cursor.selection]));
-        editor.onDidRemoveSelection((selection) => events.push(["selection", selection]));
+        editor.onDidRemoveCursor((cursor) =>
+          events.push(["cursor", selections.indexOf(cursor.selection)]),
+        );
+        editor.onDidRemoveSelection((selection) =>
+          events.push(["selection", selections.indexOf(selection)]),
+        );
         return events;
       };
 
       it("emits one cursor and one selection event per removal, in order", () => {
         const selections = addSelections(4);
-        const events = recordRemovals();
+        const events = recordRemovals(selections);
 
         editor.destroySelections([selections[1], selections[2]]);
 
-        assert.ok(
-          isEqual(events, [
-            ["cursor", selections[1]],
-            ["selection", selections[1]],
-            ["cursor", selections[2]],
-            ["selection", selections[2]],
-          ]),
-        );
-        assert.ok(isEqual(editor.getSelections(), [selections[0], selections[3]]));
+        assert.deepEqual(events, [
+          ["cursor", 1],
+          ["selection", 1],
+          ["cursor", 2],
+          ["selection", 2],
+        ]);
+        const currentSelections = editor.getSelections();
+        assert.equal(currentSelections.length, 2);
+        assert.equal(currentSelections[0], selections[0]);
+        assert.equal(currentSelections[1], selections[3]);
       });
 
       it("compacts the lists in place rather than replacing them", () => {
@@ -360,8 +374,12 @@ describe("TextEditor", () => {
 
         assert.equal(editor.selections, selectionList);
         assert.equal(editor.cursors, cursorList);
-        assert.ok(isEqual(selectionList, [selections[0], selections[3]]));
-        assert.ok(isEqual(cursorList, [selections[0].cursor, selections[3].cursor]));
+        assert.equal(selectionList.length, 2);
+        assert.equal(selectionList[0], selections[0]);
+        assert.equal(selectionList[1], selections[3]);
+        assert.equal(cursorList.length, 2);
+        assert.equal(cursorList[0], selections[0].cursor);
+        assert.equal(cursorList[1], selections[3].cursor);
       });
 
       it("shows only live survivors to a removal subscriber", () => {
@@ -397,17 +415,18 @@ describe("TextEditor", () => {
 
       it("leaves a lone removal to the ordinary path", () => {
         const selections = addSelections(3);
-        const events = recordRemovals();
+        const events = recordRemovals(selections);
 
         editor.destroySelections([selections[1]]);
 
-        assert.ok(
-          isEqual(events, [
-            ["cursor", selections[1]],
-            ["selection", selections[1]],
-          ]),
-        );
-        assert.ok(isEqual(editor.getSelections(), [selections[0], selections[2]]));
+        assert.deepEqual(events, [
+          ["cursor", 1],
+          ["selection", 1],
+        ]);
+        const currentSelections = editor.getSelections();
+        assert.equal(currentSelections.length, 2);
+        assert.equal(currentSelections[0], selections[0]);
+        assert.equal(currentSelections[1], selections[2]);
       });
 
       it("still removes a selection destroyed from inside a removal event", () => {
@@ -421,40 +440,50 @@ describe("TextEditor", () => {
 
         editor.destroySelections([selections[1], selections[2], selections[3]]);
 
-        assert.ok(isEqual(editor.getSelections(), [selections[4]]));
-        assert.ok(isEqual(editor.selections, [selections[4]]));
+        assert.equal(editor.getSelections().length, 1);
+        assert.equal(editor.getSelections()[0], selections[4]);
+        assert.equal(editor.selections.length, 1);
+        assert.equal(editor.selections[0], selections[4]);
       });
 
       it("ignores selections that are already destroyed", () => {
         const selections = addSelections(4);
         selections[1].destroy();
-        const events = recordRemovals();
+        const events = recordRemovals(selections);
 
         editor.destroySelections([selections[1], selections[2], selections[3]]);
 
-        assert.ok(
-          isEqual(events, [
-            ["cursor", selections[2]],
-            ["selection", selections[2]],
-            ["cursor", selections[3]],
-            ["selection", selections[3]],
-          ]),
-        );
-        assert.ok(isEqual(editor.getSelections(), [selections[0]]));
+        assert.deepEqual(events, [
+          ["cursor", 2],
+          ["selection", 2],
+          ["cursor", 3],
+          ["selection", 3],
+        ]);
+        assert.equal(editor.getSelections().length, 1);
+        assert.equal(editor.getSelections()[0], selections[0]);
       });
 
       it("rescans the lists once for the batch and once per lone removal", (t) => {
-        // The discriminator between the linear and the quadratic shape, with no
-        // clock in it: `_.remove` is the indexOf-and-splice pair, and a batch
-        // must not reach it at all.
         const selections = addSelections(4);
-        const removes = t.mock.method(_, "remove");
+        // MockTracker.method rejects arrays. Observe only these two live lists.
+        function trackSearch(list) {
+          const search = t.mock.fn(list.indexOf);
+          Object.defineProperty(list, "indexOf", { configurable: true, value: search });
+          t.after(() => delete list.indexOf);
+          return search;
+        }
+        const searchSelections = trackSearch(editor.selections);
+        const searchCursors = trackSearch(editor.cursors);
 
         editor.destroySelections([selections[1], selections[2]]);
-        assert.equal(removes.mock.callCount(), 0);
+        assert.equal(searchSelections.mock.callCount(), 0);
+        assert.equal(searchCursors.mock.callCount(), 0);
 
         selections[3].destroy();
-        assert.equal(removes.mock.callCount(), 2);
+        assert.equal(searchSelections.mock.callCount(), 1);
+        assert.equal(searchCursors.mock.callCount(), 1);
+        assert.equal(searchSelections.mock.calls[0].arguments[0], selections[3]);
+        assert.equal(searchCursors.mock.calls[0].arguments[0], selections[3].cursor);
       });
     });
 
@@ -503,7 +532,12 @@ describe("TextEditor", () => {
           [1, 6],
           [1, 10],
         ]);
-        assert.ok(isEqual(editor.getSelections(), [selection, selection2, selection3, selection4]));
+        const currentSelections = editor.getSelections();
+        assert.equal(currentSelections.length, 4);
+        assert.equal(currentSelections[0], selection);
+        assert.equal(currentSelections[1], selection2);
+        assert.equal(currentSelections[2], selection3);
+        assert.equal(currentSelections[3], selection4);
         return [selection, selection2, selection3, selection4];
       };
 
@@ -515,19 +549,19 @@ describe("TextEditor", () => {
         editor.onDidRequestAutoscroll((event) => autoscrollEvents.push(event));
 
         assert.ok(editor.consolidateSelections());
-        assert.ok(isEqual(editor.getSelections(), [lastSelection]));
+        assert.equal(editor.getSelections().length, 1);
+        assert.equal(editor.getSelections()[0], lastSelection);
         assert.ok(!lastSelection.isEmpty());
         assert.ok(!editor.consolidateSelections());
-        assert.ok(isEqual(editor.getSelections(), [lastSelection]));
+        assert.equal(editor.getSelections().length, 1);
+        assert.equal(editor.getSelections()[0], lastSelection);
 
-        assert.ok(
-          isEqual(autoscrollEvents, [
-            {
-              screenRange: lastSelection.getScreenRange(),
-              options: { mode: [0, 100], reversed: false },
-            },
-          ]),
-        );
+        assert.deepEqual(autoscrollEvents, [
+          {
+            screenRange: lastSelection.getScreenRange(),
+            options: { mode: [0, 100], reversed: false },
+          },
+        ]);
       });
     });
 

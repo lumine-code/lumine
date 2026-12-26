@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 const temporaryDirectory = require("../helpers/temp-directory");
 const RepositoryRegistry = require("../../src/git/repository-registry");
@@ -283,7 +282,8 @@ describe("RepositoryRegistry providers", () => {
     it("preserves an earlier same-object registration and cached implementation after a failed duplicate", async (t) => {
       const commit = t.mock.fn(async () => "shared");
       const destroy = t.mock.fn();
-      const create = t.mock.fn(constant({ commit, destroy }));
+      const implementation = { commit, destroy };
+      const create = t.mock.fn(() => implementation);
       const shared = { createRepositoryOperations: create };
       const earlier = registry.addOperationProvider(shared);
       assert.equal(await operations.commit("before"), "shared");
@@ -312,7 +312,8 @@ describe("RepositoryRegistry providers", () => {
     it("keeps a reentrant newer same-object registration at its own priority after an older rollback", async (t) => {
       const sharedCommit = t.mock.fn(async () => "shared");
       const destroy = t.mock.fn();
-      const create = t.mock.fn(constant({ commit: sharedCommit, destroy }));
+      const implementation = { commit: sharedCommit, destroy };
+      const create = t.mock.fn(() => implementation);
       const shared = { createRepositoryOperations: create };
       const earlier = registry.addOperationProvider(shared);
       assert.equal(await operations.commit("before"), "shared");
@@ -386,7 +387,8 @@ describe("RepositoryRegistry providers", () => {
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
-    const create = t.mock.fn(constant({ commit: async () => "created" }));
+    const implementation = { commit: async () => "created" };
+    const create = t.mock.fn(() => implementation);
     const provider = {
       getRepositoryOperationCapabilities: () => ["commit"],
       createRepositoryOperations: create,

@@ -1,7 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { isEqual } = require("@lumine-code/underscore-plus");
 const path = require("node:path");
 const platform = require("../../spec/helpers/platform");
 
@@ -50,19 +49,17 @@ describe("Workspace", () => {
         assert.ok(results.length > 0);
         assert.equal(results[0].filePath, lumine.project.getDirectories()[0].resolve("a"));
         assert.equal(results[0].matches.length, 3);
-        assert.ok(
-          isEqual(results[0].matches[0], {
-            matchText: "aaa",
-            lineText: "aaa bbb",
-            lineTextOffset: 0,
-            range: [
-              [0, 0],
-              [0, 3],
-            ],
-            leadingContextLines: [],
-            trailingContextLines: ["cc aa cc"],
-          }),
-        );
+        assert.deepEqual(results[0].matches[0], {
+          matchText: "aaa",
+          lineText: "aaa bbb",
+          lineTextOffset: 0,
+          range: [
+            [0, 0],
+            [0, 3],
+          ],
+          leadingContextLines: [],
+          trailingContextLines: ["cc aa cc"],
+        });
       });
 
       it("works with with escaped literals (like $ and ^)", async () => {
@@ -75,19 +72,17 @@ describe("Workspace", () => {
         const { filePath, matches } = results[0];
         assert.equal(filePath, lumine.project.getDirectories()[0].resolve("a"));
         assert.equal(matches.length, 1);
-        assert.ok(
-          isEqual(matches[0], {
-            matchText: "$bill",
-            lineText: "dollar$bill",
-            lineTextOffset: 0,
-            range: [
-              [2, 6],
-              [2, 11],
-            ],
-            leadingContextLines: ["cc aa cc"],
-            trailingContextLines: [],
-          }),
-        );
+        assert.deepEqual(matches[0], {
+          matchText: "$bill",
+          lineText: "dollar$bill",
+          lineTextOffset: 0,
+          range: [
+            [2, 6],
+            [2, 11],
+          ],
+          leadingContextLines: ["cc aa cc"],
+          trailingContextLines: [],
+        });
       });
 
       it("works on evil filenames", async () => {
@@ -168,8 +163,8 @@ describe("Workspace", () => {
         assert.equal(matches.length, 1);
         assert.equal(matches[0].matchText, "bbb");
         assert.equal(matches[0].lineText, "aaa bbb");
-        assert.ok(isEqual(matches[0].leadingContextLines, ["alpha"]));
-        assert.ok(isEqual(matches[0].trailingContextLines, ["gamma"]));
+        assert.deepEqual(matches[0].leadingContextLines, ["alpha"]);
+        assert.deepEqual(matches[0].trailingContextLines, ["gamma"]);
         for (const line of [
           matches[0].lineText,
           ...matches[0].leadingContextLines,
@@ -211,19 +206,17 @@ describe("Workspace", () => {
           lumine.project.getDirectories()[0].resolve(path.join("a-dir", "oh-git")),
         );
         assert.equal(matches.length, 1);
-        assert.ok(
-          isEqual(matches[0], {
-            matchText: "",
-            lineText: "bbb aaaa",
-            lineTextOffset: 0,
-            range: [
-              [0, 0],
-              [0, 0],
-            ],
-            leadingContextLines: [],
-            trailingContextLines: [],
-          }),
-        );
+        assert.deepEqual(matches[0], {
+          matchText: "",
+          lineText: "bbb aaaa",
+          lineTextOffset: 0,
+          range: [
+            [0, 0],
+            [0, 0],
+          ],
+          leadingContextLines: [],
+          trailingContextLines: [],
+        });
       });
 
       describe("newlines on regexps", () => {
@@ -239,19 +232,17 @@ describe("Workspace", () => {
             lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
           );
           assert.equal(matches.length, 1);
-          assert.ok(
-            isEqual(matches[0], {
-              matchText: "first\nsecond",
-              lineText: "first\nsecond\\nthird",
-              lineTextOffset: 0,
-              range: [
-                [3, 0],
-                [4, 6],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            }),
-          );
+          assert.deepEqual(matches[0], {
+            matchText: "first\nsecond",
+            lineText: "first\nsecond\\nthird",
+            lineTextOffset: 0,
+            range: [
+              [3, 0],
+              [4, 6],
+            ],
+            leadingContextLines: [],
+            trailingContextLines: [],
+          });
         });
 
         it("returns correctly the context lines", async () => {
@@ -273,19 +264,17 @@ describe("Workspace", () => {
             lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
           );
           assert.equal(matches.length, 1);
-          assert.ok(
-            isEqual(matches[0], {
-              matchText: "first\nsecond",
-              lineText: "first\nsecond\\nthird",
-              lineTextOffset: 0,
-              range: [
-                [3, 0],
-                [4, 6],
-              ],
-              leadingContextLines: ["newline2", "newline3"],
-              trailingContextLines: ["newline4", "newline5"],
-            }),
-          );
+          assert.deepEqual(matches[0], {
+            matchText: "first\nsecond",
+            lineText: "first\nsecond\\nthird",
+            lineTextOffset: 0,
+            range: [
+              [3, 0],
+              [4, 6],
+            ],
+            leadingContextLines: ["newline2", "newline3"],
+            trailingContextLines: ["newline4", "newline5"],
+          });
         });
 
         it("returns multiple results from the same line", async () => {
@@ -303,45 +292,39 @@ describe("Workspace", () => {
             lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
           );
           assert.equal(matches.length, 3);
-          assert.ok(
-            isEqual(matches[0], {
-              matchText: "line1\nne",
-              lineText: "newline1\nnewline2",
-              lineTextOffset: 0,
-              range: [
-                [0, 3],
-                [1, 2],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            }),
-          );
-          assert.ok(
-            isEqual(matches[1], {
-              matchText: "line2\nne",
-              lineText: "newline2\nnewline3",
-              lineTextOffset: 0,
-              range: [
-                [1, 3],
-                [2, 2],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            }),
-          );
-          assert.ok(
-            isEqual(matches[2], {
-              matchText: "line4\nne",
-              lineText: "newline4\nnewline5",
-              lineTextOffset: 0,
-              range: [
-                [5, 3],
-                [6, 2],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            }),
-          );
+          assert.deepEqual(matches[0], {
+            matchText: "line1\nne",
+            lineText: "newline1\nnewline2",
+            lineTextOffset: 0,
+            range: [
+              [0, 3],
+              [1, 2],
+            ],
+            leadingContextLines: [],
+            trailingContextLines: [],
+          });
+          assert.deepEqual(matches[1], {
+            matchText: "line2\nne",
+            lineText: "newline2\nnewline3",
+            lineTextOffset: 0,
+            range: [
+              [1, 3],
+              [2, 2],
+            ],
+            leadingContextLines: [],
+            trailingContextLines: [],
+          });
+          assert.deepEqual(matches[2], {
+            matchText: "line4\nne",
+            lineText: "newline4\nnewline5",
+            lineTextOffset: 0,
+            range: [
+              [5, 3],
+              [6, 2],
+            ],
+            leadingContextLines: [],
+            trailingContextLines: [],
+          });
         });
 
         it("works with escaped newlines", async () => {
@@ -355,19 +338,17 @@ describe("Workspace", () => {
             lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
           );
           assert.equal(matches.length, 1);
-          assert.ok(
-            isEqual(matches[0], {
-              matchText: "second\\nthird",
-              lineText: "second\\nthird",
-              lineTextOffset: 0,
-              range: [
-                [4, 0],
-                [4, 13],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            }),
-          );
+          assert.deepEqual(matches[0], {
+            matchText: "second\\nthird",
+            lineText: "second\\nthird",
+            lineTextOffset: 0,
+            range: [
+              [4, 0],
+              [4, 13],
+            ],
+            leadingContextLines: [],
+            trailingContextLines: [],
+          });
         });
 
         it("matches a regexp ending with a newline", async () => {
@@ -381,19 +362,17 @@ describe("Workspace", () => {
             lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
           );
           assert.equal(matches.length, 1);
-          assert.ok(
-            isEqual(matches[0], {
-              matchText: "newline3\n",
-              lineText: "newline3",
-              lineTextOffset: 0,
-              range: [
-                [2, 0],
-                [3, 0],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            }),
-          );
+          assert.deepEqual(matches[0], {
+            matchText: "newline3\n",
+            lineText: "newline3",
+            lineTextOffset: 0,
+            range: [
+              [2, 0],
+              [3, 0],
+            ],
+            leadingContextLines: [],
+            trailingContextLines: [],
+          });
         });
       });
       describe("pcre2 enabled", () => {
@@ -406,19 +385,17 @@ describe("Workspace", () => {
           const { filePath, matches } = results[0];
           assert.equal(filePath, lumine.project.getDirectories()[0].resolve("a"));
           assert.equal(matches.length, 1);
-          assert.ok(
-            isEqual(matches[0], {
-              matchText: "aa",
-              lineText: "cc aa cc",
-              lineTextOffset: 0,
-              range: [
-                [1, 3],
-                [1, 5],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            }),
-          );
+          assert.deepEqual(matches[0], {
+            matchText: "aa",
+            lineText: "cc aa cc",
+            lineTextOffset: 0,
+            range: [
+              [1, 3],
+              [1, 5],
+            ],
+            leadingContextLines: [],
+            trailingContextLines: [],
+          });
         });
       });
 
@@ -430,19 +407,17 @@ describe("Workspace", () => {
         const { filePath, matches } = results[0];
         assert.equal(filePath, lumine.project.getDirectories()[0].resolve("file-with-unicode"));
         assert.equal(matches.length, 1);
-        assert.ok(
-          isEqual(matches[0], {
-            matchText: "line with unico",
-            lineText: "ДДДДДДДДДДДДДДДДДД line with unicode",
-            lineTextOffset: 0,
-            range: [
-              [0, 19],
-              [0, 34],
-            ],
-            leadingContextLines: [],
-            trailingContextLines: [],
-          }),
-        );
+        assert.deepEqual(matches[0], {
+          matchText: "line with unico",
+          lineText: "ДДДДДДДДДДДДДДДДДД line with unicode",
+          lineTextOffset: 0,
+          range: [
+            [0, 19],
+            [0, 34],
+          ],
+          leadingContextLines: [],
+          trailingContextLines: [],
+        });
       });
 
       it("returns results on files detected as binary", async () => {
@@ -462,19 +437,17 @@ describe("Workspace", () => {
           lumine.project.getDirectories()[0].resolve("file-detected-as-binary"),
         );
         assert.equal(matches.length, 1);
-        assert.ok(
-          isEqual(matches[0], {
-            matchText: "asciiProperty=Foo",
-            lineText: "asciiProperty=Foo",
-            lineTextOffset: 0,
-            range: [
-              [0, 0],
-              [0, 17],
-            ],
-            leadingContextLines: [],
-            trailingContextLines: ["utf8Property=Fòò", "latin1Property=F��"],
-          }),
-        );
+        assert.deepEqual(matches[0], {
+          matchText: "asciiProperty=Foo",
+          lineText: "asciiProperty=Foo",
+          lineTextOffset: 0,
+          range: [
+            [0, 0],
+            [0, 17],
+          ],
+          leadingContextLines: [],
+          trailingContextLines: ["utf8Property=Fòò", "latin1Property=F��"],
+        });
       });
 
       describe("when the core.excludeVcsIgnoredPaths config is used", () => {
@@ -760,7 +733,7 @@ describe("Workspace", () => {
 
           await scan(/aaaa/, {}, ({ filePath }) => resultPaths.push(filePath));
 
-          assert.ok(isEqual(resultPaths.sort(), [file1, file2].sort()));
+          assert.deepEqual(resultPaths.sort(), [file1, file2].sort());
         });
 
         it("adds progress from roots handled by the same built-in searcher", async (t) => {
@@ -769,13 +742,11 @@ describe("Workspace", () => {
 
           await scan(/aaaa/, { onPathsSearched }, ({ filePath }) => resultPaths.push(filePath));
 
-          assert.ok(isEqual(resultPaths.sort(), [file1, file2].sort()));
+          assert.deepEqual(resultPaths.sort(), [file1, file2].sort());
           assert.equal(onPathsSearched.mock.callCount(), 2);
-          assert.ok(
-            isEqual(
-              globalThis.callArgs(onPathsSearched).map(([count]) => count),
-              [1, 2],
-            ),
+          assert.deepEqual(
+            globalThis.callArgs(onPathsSearched).map(([count]) => count),
+            [1, 2],
           );
         });
 
@@ -788,7 +759,7 @@ describe("Workspace", () => {
               }
             });
 
-            assert.ok(isEqual(resultPaths, [file1]));
+            assert.deepEqual(resultPaths, [file1]);
 
             resultPaths = [];
             await scan(/aaaa/, { paths: [path.join("dir", "a-dir")] }, ({ filePath }) => {
@@ -797,7 +768,7 @@ describe("Workspace", () => {
               }
             });
 
-            assert.ok(isEqual(resultPaths, [file1]));
+            assert.deepEqual(resultPaths, [file1]);
 
             resultPaths = [];
             await scan(/aaaa/, { paths: [path.basename(dir2)] }, ({ filePath }) => {
@@ -806,7 +777,7 @@ describe("Workspace", () => {
               }
             });
 
-            assert.ok(isEqual(resultPaths, [file2]));
+            assert.deepEqual(resultPaths, [file2]);
 
             resultPaths = [];
             await scan(
@@ -819,7 +790,7 @@ describe("Workspace", () => {
               },
             );
 
-            assert.ok(isEqual(resultPaths, [file2]));
+            assert.deepEqual(resultPaths, [file2]);
           });
         });
 
@@ -832,7 +803,7 @@ describe("Workspace", () => {
               }
             });
 
-            assert.ok(isEqual(resultPaths, [file1]));
+            assert.deepEqual(resultPaths, [file1]);
           });
         });
 
@@ -845,7 +816,7 @@ describe("Workspace", () => {
               }
             });
 
-            assert.ok(isEqual(resultPaths, [file1]));
+            assert.deepEqual(resultPaths, [file1]);
           });
 
           it("does not apply an exclusion that targets a different root", async () => {
@@ -856,7 +827,7 @@ describe("Workspace", () => {
               }
             });
 
-            assert.ok(isEqual(resultPaths, [file1]));
+            assert.deepEqual(resultPaths, [file1]);
           });
         });
 
@@ -940,7 +911,7 @@ describe("Workspace", () => {
 
             await scan(/aaaa/, { onPathsSearched }, ({ filePath }) => resultPaths.push(filePath));
 
-            assert.ok(isEqual(resultPaths.sort(), [foreignFilePath, file2].sort()));
+            assert.deepEqual(resultPaths.sort(), [foreignFilePath, file2].sort());
             // onPathsSearched should be called once by each DirectorySearcher. The order is not
             // guaranteed, so we can only verify the total number of paths searched is correct
             // after the second call.
@@ -1047,63 +1018,53 @@ describe("Workspace", () => {
       ];
 
       it("returns valid contexts no matter how many lines are requested", async () => {
-        assert.ok(
-          isEqual(await search({}), {
-            leadingContext: [[], [], [], []],
-            trailingContext: [[], [], [], []],
+        assert.deepEqual(await search({}), {
+          leadingContext: [[], [], [], []],
+          trailingContext: [[], [], [], []],
+        });
+
+        assert.deepEqual(
+          await search({
+            leadingContextLineCount: 1,
+            trailingContextLineCount: 1,
           }),
+          {
+            leadingContext: expectedLeadingContext.map((result) => result.slice(-1)),
+            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 1)),
+          },
         );
 
-        assert.ok(
-          isEqual(
-            await search({
-              leadingContextLineCount: 1,
-              trailingContextLineCount: 1,
-            }),
-            {
-              leadingContext: expectedLeadingContext.map((result) => result.slice(-1)),
-              trailingContext: expectedTrailingContext.map((result) => result.slice(0, 1)),
-            },
-          ),
+        assert.deepEqual(
+          await search({
+            leadingContextLineCount: 2,
+            trailingContextLineCount: 2,
+          }),
+          {
+            leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
+            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 2)),
+          },
         );
 
-        assert.ok(
-          isEqual(
-            await search({
-              leadingContextLineCount: 2,
-              trailingContextLineCount: 2,
-            }),
-            {
-              leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
-              trailingContext: expectedTrailingContext.map((result) => result.slice(0, 2)),
-            },
-          ),
+        assert.deepEqual(
+          await search({
+            leadingContextLineCount: 5,
+            trailingContextLineCount: 5,
+          }),
+          {
+            leadingContext: expectedLeadingContext.map((result) => result.slice(-5)),
+            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 5)),
+          },
         );
 
-        assert.ok(
-          isEqual(
-            await search({
-              leadingContextLineCount: 5,
-              trailingContextLineCount: 5,
-            }),
-            {
-              leadingContext: expectedLeadingContext.map((result) => result.slice(-5)),
-              trailingContext: expectedTrailingContext.map((result) => result.slice(0, 5)),
-            },
-          ),
-        );
-
-        assert.ok(
-          isEqual(
-            await search({
-              leadingContextLineCount: 2,
-              trailingContextLineCount: 3,
-            }),
-            {
-              leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
-              trailingContext: expectedTrailingContext.map((result) => result.slice(0, 3)),
-            },
-          ),
+        assert.deepEqual(
+          await search({
+            leadingContextLineCount: 2,
+            trailingContextLineCount: 3,
+          }),
+          {
+            leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
+            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 3)),
+          },
         );
       });
     });

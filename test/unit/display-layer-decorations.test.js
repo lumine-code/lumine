@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/buffer/text-buffer");
@@ -89,7 +88,7 @@ describe("DisplayLayer", () => {
         invisibles: { eol: "¬" },
       });
 
-      assert.ok(isEqual(displayLayer.getText().split("\n"), ["¬", "1¬", "  ¬", ""]));
+      assert.deepEqual(displayLayer.getText().split("\n"), ["¬", "1¬", "  ¬", ""]);
 
       buffer.setLanguageMode(
         new TestLanguageMode([
@@ -288,8 +287,9 @@ describe("DisplayLayer", () => {
         },
       });
 
-      assert.ok(
-        isEqual(displayLayer.getScreenLines(0, 1)[0].tags, [-1, -3, 2, -4, -2, -1, -3, 3, -4, -2]),
+      assert.deepEqual(
+        displayLayer.getScreenLines(0, 1)[0].tags,
+        [-1, -3, 2, -4, -2, -1, -3, 3, -4, -2],
       );
     });
 
@@ -314,15 +314,13 @@ describe("DisplayLayer", () => {
         [3, 2],
       ]);
 
-      assert.ok(
-        isEqual(allChanges, [
-          {
-            oldRange: Range(Point(1, 0), Point(3, 0)),
-            newRange: Range(Point(1, 0), Point(3, 0)),
-            origin: "highlight",
-          },
-        ]),
-      );
+      assert.deepEqual(allChanges, [
+        {
+          oldRange: Range(Point(1, 0), Point(3, 0)),
+          newRange: Range(Point(1, 0), Point(3, 0)),
+          origin: "highlight",
+        },
+      ]);
     });
 
     for (const folded of [false, true]) {
@@ -344,17 +342,17 @@ describe("DisplayLayer", () => {
 
         mode.emitHighlightingChangeEvent(Range(Point(5, 0), Point(6, 1)));
         assert.equal(layer.indexedBufferRowCount, 3);
-        assert.ok(isEqual(changes, []));
-        assert.ok(isEqual(ids(), before));
+        assert.deepEqual(changes, []);
+        assert.deepEqual(ids(), before);
 
         mode.emitHighlightingChangeEvent(Range(Point(1, 0), Point(6, 1)));
         assert.equal(layer.indexedBufferRowCount, 3);
         const affected = Range(Point(firstChangedRow, 0), Point(indexedScreenRows, 0));
-        assert.ok(
-          isEqual(changes, [{ oldRange: affected, newRange: affected, origin: "highlight" }]),
-        );
+        assert.deepEqual(changes, [
+          { oldRange: affected, newRange: affected, origin: "highlight" },
+        ]);
         const after = ids();
-        assert.ok(isEqual(after.slice(0, firstChangedRow), before.slice(0, firstChangedRow)));
+        assert.deepEqual(after.slice(0, firstChangedRow), before.slice(0, firstChangedRow));
         assert.notDeepEqual(after.slice(firstChangedRow), before.slice(firstChangedRow));
         buffer.destroy();
       });
@@ -465,11 +463,11 @@ describe("DisplayLayer", () => {
         buffer.insert([1, 4], "h");
         seekCalls.length = 0;
         const screenLineIds1 = displayLayer.getScreenLines().map((l) => l.id);
-        assert.ok(isEqual(seekCalls, [{ start: Point(0, 0), endRow: 1 }]));
+        assert.deepEqual(seekCalls, [{ start: Point(0, 0), endRow: 1 }]);
         seekCalls.length = 0;
         const screenLineIds2 = displayLayer.getScreenLines().map((l) => l.id);
-        assert.ok(isEqual(seekCalls, []));
-        assert.ok(isEqual(screenLineIds2, screenLineIds1));
+        assert.deepEqual(seekCalls, []);
+        assert.deepEqual(screenLineIds2, screenLineIds1);
       });
     });
   });

@@ -1,6 +1,5 @@
 const { afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const TextBuffer = require("../../src/buffer/text-buffer");
 
 function createBuffer(t, options) {
@@ -33,10 +32,10 @@ function assertChangesEqual(actualChanges, expectedChanges) {
   for (let i = 0; i < actualChanges.length; i++) {
     const actualChange = actualChanges[i];
     const expectedChange = expectedChanges[i];
-    assert.ok(isEqual(actualChange.oldRange, expectedChange.oldRange));
-    assert.ok(isEqual(actualChange.newRange, expectedChange.newRange));
-    assert.deepEqual(actualChange.oldText, expectedChange.oldText);
-    assert.deepEqual(actualChange.newText, expectedChange.newText);
+    assert.deepEqual(actualChange.oldRange.serialize(), expectedChange.oldRange);
+    assert.deepEqual(actualChange.newRange.serialize(), expectedChange.newRange);
+    assert.equal(actualChange.oldText, expectedChange.oldText);
+    assert.equal(actualChange.newText, expectedChange.newText);
   }
 }
 

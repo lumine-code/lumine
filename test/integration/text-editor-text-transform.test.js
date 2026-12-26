@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { createSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -43,12 +42,10 @@ describe("TextEditor", () => {
         ]);
         editor.replaceSelectedText({}, () => "whatnot");
         assert.equal(buffer.lineForRow(0), "var whatnotsort = function () {");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [0, 4],
-            [0, 11],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [0, 4],
+          [0, 11],
+        ]);
       });
     });
   });
@@ -110,11 +107,17 @@ describe("TextEditor", () => {
   describe(".setTabLength(tabLength)", () => {
     it("clips atomic soft tabs to the given tab length", (t) => {
       assert.equal(editor.getTabLength(), 2);
-      assert.ok(isEqual(editor.clipScreenPosition([5, 1], { clipDirection: "forward" }), [5, 2]));
+      assert.deepEqual(
+        editor.clipScreenPosition([5, 1], { clipDirection: "forward" }).serialize(),
+        [5, 2],
+      );
 
       editor.setTabLength(6);
       assert.equal(editor.getTabLength(), 6);
-      assert.ok(isEqual(editor.clipScreenPosition([5, 1], { clipDirection: "forward" }), [5, 6]));
+      assert.deepEqual(
+        editor.clipScreenPosition([5, 1], { clipDirection: "forward" }).serialize(),
+        [5, 6],
+      );
 
       const changeHandler = t.mock.fn();
       editor.onDidChange(changeHandler);
@@ -171,8 +174,8 @@ describe("TextEditor", () => {
       editor.collapseBlankLines();
 
       assert.equal(buffer.getText(), "one\r\n\r\ntwo\r\n");
-      assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
-      assert.ok(isEqual(changes, []));
+      assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 0]);
+      assert.deepEqual(changes, []);
       assert.equal(buffer.undo(), false);
     });
   });
@@ -198,7 +201,7 @@ describe("TextEditor", () => {
       editor.deleteToNextLineContent();
 
       assert.equal(buffer.getText(), "onetwo\nthree");
-      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 3]));
+      assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 3]);
     });
 
     it("uses the logical selection range regardless of selection direction", () => {
@@ -283,7 +286,7 @@ describe("TextEditor", () => {
             editor.lineTextForBufferRow(0),
             "var quicksort = function () { var sort = function(items) {",
           );
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 29]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 29]);
         });
       });
 
@@ -296,7 +299,7 @@ describe("TextEditor", () => {
             editor.lineTextForBufferRow(10),
             "  return sort(Array.apply(this, arguments));",
           );
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [9, 4]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [9, 4]);
         });
       });
 
@@ -316,7 +319,7 @@ describe("TextEditor", () => {
             editor.lineTextForBufferRow(10),
             "return sort(Array.apply(this, arguments));",
           );
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [10, 0]);
         });
       });
     });
@@ -333,12 +336,10 @@ describe("TextEditor", () => {
             editor.lineTextForBufferRow(0),
             "var quicksort = function () { var sort = function(items) {",
           );
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [0, 1],
-              [0, 3],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [0, 1],
+            [0, 3],
+          ]);
         });
       });
 
@@ -353,12 +354,10 @@ describe("TextEditor", () => {
             editor.lineTextForBufferRow(9),
             "  }; return sort(Array.apply(this, arguments)); };",
           );
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [9, 3],
-              [9, 49],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [9, 3],
+            [9, 49],
+          ]);
         });
       });
     });

@@ -2,7 +2,6 @@ const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
-const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 
 const TextBuffer = require("../../src/buffer/text-buffer");
@@ -406,7 +405,8 @@ describe("Project serialization", () => {
         grammarRegistry: { maintainRestoredLanguageMode },
       });
       deserializedProject.setPaths([specRoot]);
-      t.mock.method(TextBuffer, "deserialize", constant(Promise.resolve(buffer)));
+      const deserializedBuffer = Promise.resolve(buffer);
+      t.mock.method(TextBuffer, "deserialize", () => deserializedBuffer);
       t.mock.method(deserializedProject, "subscribeToBuffer");
       t.mock.method(deserializedProject, "setPaths");
       const cancelled = Object.assign(new Error("Restoration cancelled"), { code: "ABORT_ERR" });

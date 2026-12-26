@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
@@ -98,7 +97,7 @@ describe("TextEditor", () => {
           it("bases the new line's indentation on only the preceding line", () => {
             editor.setCursorBufferPosition([6, Infinity]);
             editor.insertText("\n  ");
-            assert.ok(isEqual(editor.getCursorBufferPosition(), [7, 2]));
+            assert.deepEqual(editor.getCursorBufferPosition().serialize(), [7, 2]);
 
             editor.insertNewline();
             assert.equal(editor.lineTextForBufferRow(8), "  ");
@@ -125,7 +124,7 @@ describe("TextEditor", () => {
 
             assert.equal(buffer.lineForRow(0), "  var sort =");
             assert.equal(buffer.lineForRow(1), "   function() {}");
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 2]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 2]);
           });
         });
       });
@@ -184,15 +183,15 @@ describe("TextEditor", () => {
       editor.update({ tabLength: 4, atomicSoftTabs: true });
 
       editor.setCursorScreenPosition([2, 3]);
-      assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 4]));
+      assert.deepEqual(editor.getCursorScreenPosition().serialize(), [2, 4]);
 
       editor.update({ atomicSoftTabs: false });
       editor.setCursorScreenPosition([2, 3]);
-      assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 3]));
+      assert.deepEqual(editor.getCursorScreenPosition().serialize(), [2, 3]);
 
       editor.update({ atomicSoftTabs: true });
       editor.setCursorScreenPosition([2, 3]);
-      assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 4]));
+      assert.deepEqual(editor.getCursorScreenPosition().serialize(), [2, 4]);
     });
   });
 
@@ -235,8 +234,9 @@ describe("TextEditor", () => {
           .map((l) => `    ${l}`)
           .join("\n"),
       );
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [3, 5],
             [3, 5],
@@ -245,7 +245,7 @@ describe("TextEditor", () => {
             [9, 0],
             [14, 0],
           ],
-        ]),
+        ],
       );
 
       // folds are also duplicated
@@ -288,12 +288,10 @@ describe("TextEditor", () => {
           .map((l) => `    ${l}`)
           .join("\n"),
       );
-      assert.ok(
-        isEqual(editor.getSelectedBufferRange(), [
-          [8, 0],
-          [8, 0],
-        ]),
-      );
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+        [8, 0],
+        [8, 0],
+      ]);
     });
 
     it("can duplicate the last line of the buffer", () => {
@@ -315,12 +313,10 @@ describe("TextEditor", () => {
         };
       `.trim(),
       );
-      assert.ok(
-        isEqual(editor.getSelectedBufferRange(), [
-          [13, 0],
-          [14, 2],
-        ]),
-      );
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+        [13, 0],
+        [14, 2],
+      ]);
     });
 
     it("only duplicates lines containing multiple selections once", () => {
@@ -365,8 +361,9 @@ describe("TextEditor", () => {
         dddddd
       `,
       );
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [1, 1],
             [1, 2],
@@ -387,7 +384,7 @@ describe("TextEditor", () => {
             [6, 3],
             [6, 4],
           ],
-        ]),
+        ],
       );
     });
   });

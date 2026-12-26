@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { useFileBuffers, assertChangesEqual } = require("../helpers/text-buffer");
 const { createBuffer, loadBufferSync, loadBuffer } = useFileBuffers();
 
@@ -35,13 +34,11 @@ describe("TextBuffer", () => {
 
           assert.notEqual(changeHandler.mock.callCount(), 0);
           const [event] = globalThis.callArgs(changeHandler)[0];
-          assert.ok(isEqual(event.oldRange, range));
-          assert.ok(
-            isEqual(event.newRange, [
-              [3, 4],
-              [3, 7],
-            ]),
-          );
+          assert.deepEqual(event.oldRange.serialize(), range);
+          assert.deepEqual(event.newRange.serialize(), [
+            [3, 4],
+            [3, 7],
+          ]);
           assert.equal(event.oldText, "");
           assert.equal(event.newText, "foo");
         });
@@ -68,13 +65,11 @@ describe("TextBuffer", () => {
 
           assert.notEqual(changeHandler.mock.callCount(), 0);
           const [event] = globalThis.callArgs(changeHandler)[0];
-          assert.ok(isEqual(event.oldRange, range));
-          assert.ok(
-            isEqual(event.newRange, [
-              [3, 4],
-              [6, 3],
-            ]),
-          );
+          assert.deepEqual(event.oldRange.serialize(), range);
+          assert.deepEqual(event.newRange.serialize(), [
+            [3, 4],
+            [6, 3],
+          ]);
           assert.equal(event.oldText, "");
           assert.equal(event.newText, "foo\n\nbar\nbaz");
         });
@@ -99,13 +94,11 @@ describe("TextBuffer", () => {
 
           assert.notEqual(changeHandler.mock.callCount(), 0);
           const [event] = globalThis.callArgs(changeHandler)[0];
-          assert.ok(isEqual(event.oldRange, range));
-          assert.ok(
-            isEqual(event.newRange, [
-              [3, 4],
-              [3, 4],
-            ]),
-          );
+          assert.deepEqual(event.oldRange.serialize(), range);
+          assert.deepEqual(event.newRange.serialize(), [
+            [3, 4],
+            [3, 4],
+          ]);
           assert.equal(event.oldText, "var");
           assert.equal(event.newText, "");
         });
@@ -125,13 +118,11 @@ describe("TextBuffer", () => {
 
           assert.notEqual(changeHandler.mock.callCount(), 0);
           const [event] = globalThis.callArgs(changeHandler)[0];
-          assert.ok(isEqual(event.oldRange, range));
-          assert.ok(
-            isEqual(event.newRange, [
-              [3, 16],
-              [3, 16],
-            ]),
-          );
+          assert.deepEqual(event.oldRange.serialize(), range);
+          assert.deepEqual(event.newRange.serialize(), [
+            [3, 16],
+            [3, 16],
+          ]);
           assert.equal(event.oldText, "items.shift(), current, left = [], right = [];\n    ");
           assert.equal(event.newText, "");
         });
@@ -171,13 +162,11 @@ describe("TextBuffer", () => {
 
         assert.notEqual(changeHandler.mock.callCount(), 0);
         const [event] = globalThis.callArgs(changeHandler)[0];
-        assert.ok(isEqual(event.oldRange, range));
-        assert.ok(
-          isEqual(event.newRange, [
-            [3, 16],
-            [4, 3],
-          ]),
-        );
+        assert.deepEqual(event.oldRange.serialize(), range);
+        assert.deepEqual(event.newRange.serialize(), [
+          [3, 16],
+          [4, 3],
+        ]);
         assert.equal(event.oldText, oldText);
         assert.equal(event.newText, "foo\nbar");
       });
@@ -220,13 +209,11 @@ describe("TextBuffer", () => {
 
         const [event] = globalThis.callArgs(changeHandler)[0];
         assert.equal(event.newText, newText);
-        assert.ok(isEqual(event.oldRange, expectedPreRange));
-        assert.ok(
-          isEqual(event.newRange, [
-            [0, 0],
-            [1, 14],
-          ]),
-        );
+        assert.deepEqual(event.oldRange.serialize(), expectedPreRange);
+        assert.deepEqual(event.newRange.serialize(), [
+          [0, 0],
+          [1, 14],
+        ]);
       });
     });
 
@@ -249,13 +236,11 @@ describe("TextBuffer", () => {
 
         const [event] = globalThis.callArgs(changeHandler)[0];
         assert.equal(event.newText, newText);
-        assert.ok(isEqual(event.oldRange, expectedPreRange));
-        assert.ok(
-          isEqual(event.newRange, [
-            [0, 0],
-            [1, 8],
-          ]),
-        );
+        assert.deepEqual(event.oldRange.serialize(), expectedPreRange);
+        assert.deepEqual(event.newRange.serialize(), [
+          [0, 0],
+          [1, 8],
+        ]);
       });
     });
   });

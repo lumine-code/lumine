@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
@@ -57,12 +56,10 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [2, 2],
-                  [2, 9],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [2, 2],
+                [2, 9],
+              ]);
               assert.equal(
                 editor.lineTextForBufferRow(2),
                 "    var pivot = items.shift(), current, left = [], right = [];",
@@ -88,12 +85,10 @@ describe("TextEditor", () => {
                   preserveFolds: true,
                 },
               );
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [4, 2],
-                  [4, 9],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [4, 2],
+                [4, 9],
+              ]);
 
               assert.ok(editor.isFoldedAtBufferRow(4));
               assert.ok(editor.isFoldedAtBufferRow(5));
@@ -103,12 +98,10 @@ describe("TextEditor", () => {
 
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [3, 2],
-                  [3, 9],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [3, 2],
+                [3, 9],
+              ]);
               assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
               assert.equal(
                 editor.lineTextForBufferRow(7),
@@ -145,12 +138,10 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [4, 0],
-                  [4, 4],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [4, 0],
+                [4, 4],
+              ]);
               assert.equal(
                 editor.lineTextForBufferRow(4),
                 "    return sort(left).concat(pivot).concat(sort(right));",
@@ -183,12 +174,10 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [2, 2],
-                [3, 9],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [2, 2],
+              [3, 9],
+            ]);
             assert.equal(
               editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
@@ -224,12 +213,10 @@ describe("TextEditor", () => {
 
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [2, 2],
-                  [3, 9],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [2, 2],
+                [3, 9],
+              ]);
               assert.equal(
                 editor.lineTextForBufferRow(2),
                 "    var pivot = items.shift(), current, left = [], right = [];",
@@ -273,12 +260,10 @@ describe("TextEditor", () => {
 
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [3, 2],
-                  [7, 9],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [3, 2],
+                [7, 9],
+              ]);
               assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
               assert.equal(
                 editor.lineTextForBufferRow(7),
@@ -317,12 +302,10 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [2, 2],
-                [3, 0],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [2, 2],
+              [3, 0],
+            ]);
             assert.equal(
               editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
@@ -356,12 +339,10 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [4, 0],
-                [5, 2],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [4, 0],
+              [5, 2],
+            ]);
             assert.equal(
               editor.lineTextForBufferRow(4),
               "    return sort(left).concat(pivot).concat(sort(right));",
@@ -398,8 +379,9 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRanges(), [
+              assert.deepEqual(
+                editor.getSelectedBufferRanges().map((range) => range.serialize()),
+                [
                   [
                     [0, 2],
                     [0, 9],
@@ -412,7 +394,7 @@ describe("TextEditor", () => {
                     [4, 2],
                     [4, 9],
                   ],
-                ]),
+                ],
               );
               assert.equal(editor.lineTextForBufferRow(0), "  var sort = function(items) {");
               assert.equal(editor.lineTextForBufferRow(1), "var quicksort = function () {");
@@ -459,8 +441,9 @@ describe("TextEditor", () => {
 
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRanges(), [
+              assert.deepEqual(
+                editor.getSelectedBufferRanges().map((range) => range.serialize()),
+                [
                   [
                     [1, 2],
                     [1, 9],
@@ -469,7 +452,7 @@ describe("TextEditor", () => {
                     [3, 2],
                     [3, 9],
                   ],
-                ]),
+                ],
               );
 
               assert.equal(
@@ -516,8 +499,9 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRanges(), [
+              assert.deepEqual(
+                editor.getSelectedBufferRanges().map((range) => range.serialize()),
+                [
                   [
                     [4, 0],
                     [4, 3],
@@ -526,7 +510,7 @@ describe("TextEditor", () => {
                     [10, 0],
                     [10, 5],
                   ],
-                ]),
+                ],
               );
               assert.equal(
                 editor.lineTextForBufferRow(4),
@@ -606,8 +590,9 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [2, 2],
                   [2, 9],
@@ -616,7 +601,7 @@ describe("TextEditor", () => {
                   [2, 12],
                   [2, 13],
                 ],
-              ]),
+              ],
             );
             assert.equal(
               editor.lineTextForBufferRow(2),
@@ -644,8 +629,9 @@ describe("TextEditor", () => {
 
             editor.moveLineUp();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [0, 2],
                   [1, 9],
@@ -658,7 +644,7 @@ describe("TextEditor", () => {
                   [4, 2],
                   [4, 9],
                 ],
-              ]),
+              ],
             );
             assert.equal(buffer.getFileState(), "unmodified");
           });
@@ -684,8 +670,9 @@ describe("TextEditor", () => {
 
             editor.moveLineUp();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [0, 2],
                   [1, 9],
@@ -698,7 +685,7 @@ describe("TextEditor", () => {
                   [13, 0],
                   [13, 0],
                 ],
-              ]),
+              ],
             );
           });
         });
@@ -749,12 +736,10 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [3, 2],
-                  [3, 9],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [3, 2],
+                [3, 9],
+              ]);
               assert.equal(
                 editor.lineTextForBufferRow(2),
                 "    var pivot = items.shift(), current, left = [], right = [];",
@@ -789,12 +774,10 @@ describe("TextEditor", () => {
 
               editor.moveLineDown();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [5, 2],
-                  [5, 9],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [5, 2],
+                [5, 9],
+              ]);
               assert.equal(
                 editor.lineTextForBufferRow(4),
                 "    return sort(left).concat(pivot).concat(sort(right));",
@@ -831,12 +814,10 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRange(), [
-                  [7, 0],
-                  [7, 4],
-                ]),
-              );
+              assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+                [7, 0],
+                [7, 4],
+              ]);
               assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
               assert.ok(editor.isFoldedAtBufferRow(3));
               assert.ok(editor.isFoldedAtBufferRow(4));
@@ -870,12 +851,10 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [3, 2],
-                [4, 9],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [3, 2],
+              [4, 9],
+            ]);
             assert.equal(editor.lineTextForBufferRow(2), "    while(items.length > 0) {");
             assert.equal(
               editor.lineTextForBufferRow(3),
@@ -906,12 +885,10 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [3, 2],
-                [4, 0],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [3, 2],
+              [4, 0],
+            ]);
             assert.equal(
               editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
@@ -948,12 +925,10 @@ describe("TextEditor", () => {
 
             editor.moveLineDown();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [4, 2],
-                [5, 9],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [4, 2],
+              [5, 9],
+            ]);
             assert.equal(
               editor.lineTextForBufferRow(3),
               "    return sort(left).concat(pivot).concat(sort(right));",
@@ -997,12 +972,10 @@ describe("TextEditor", () => {
 
             editor.moveLineDown();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [5, 2],
-                [9, 9],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [5, 2],
+              [9, 9],
+            ]);
             assert.equal(editor.lineTextForBufferRow(4), "  };");
             assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
             assert.equal(
@@ -1044,12 +1017,10 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [6, 0],
-                [7, 2],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [6, 0],
+              [7, 2],
+            ]);
             assert.equal(editor.lineTextForBufferRow(2), "    while(items.length > 0) {");
             assert.ok(!editor.isFoldedAtBufferRow(1));
             assert.ok(editor.isFoldedAtBufferRow(2));
@@ -1080,12 +1051,10 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [9, 0],
-                [11, 2],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [9, 0],
+              [11, 2],
+            ]);
             assert.equal(editor.lineTextForBufferRow(9), "");
             assert.equal(
               editor.lineTextForBufferRow(10),
@@ -1117,8 +1086,9 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRanges(), [
+              assert.deepEqual(
+                editor.getSelectedBufferRanges().map((range) => range.serialize()),
+                [
                   [
                     [6, 2],
                     [6, 9],
@@ -1131,7 +1101,7 @@ describe("TextEditor", () => {
                     [2, 2],
                     [2, 9],
                   ],
-                ]),
+                ],
               );
               assert.equal(
                 editor.lineTextForBufferRow(1),
@@ -1226,8 +1196,9 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRanges(), [
+              assert.deepEqual(
+                editor.getSelectedBufferRanges().map((range) => range.serialize()),
+                [
                   [
                     [9, 0],
                     [9, 3],
@@ -1240,7 +1211,7 @@ describe("TextEditor", () => {
                     [2, 2],
                     [2, 6],
                   ],
-                ]),
+                ],
               );
               assert.equal(editor.lineTextForBufferRow(2), "  var sort = function(items) {");
               assert.ok(editor.isFoldedAtBufferRow(3));
@@ -1281,8 +1252,9 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              assert.ok(
-                isEqual(editor.getSelectedBufferRanges(), [
+              assert.deepEqual(
+                editor.getSelectedBufferRanges().map((range) => range.serialize()),
+                [
                   [
                     [7, 0],
                     [7, 4],
@@ -1291,7 +1263,7 @@ describe("TextEditor", () => {
                     [6, 2],
                     [6, 6],
                   ],
-                ]),
+                ],
               );
               assert.equal(editor.lineTextForBufferRow(2), "    while(items.length > 0) {");
               assert.ok(editor.isFoldedAtBufferRow(2));
@@ -1341,8 +1313,9 @@ describe("TextEditor", () => {
 
             editor.moveLineDown();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [5, 2],
                   [5, 9],
@@ -1351,7 +1324,7 @@ describe("TextEditor", () => {
                   [3, 2],
                   [3, 9],
                 ],
-              ]),
+              ],
             );
 
             assert.equal(
@@ -1395,8 +1368,9 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [4, 12],
                   [4, 13],
@@ -1405,7 +1379,7 @@ describe("TextEditor", () => {
                   [4, 2],
                   [4, 9],
                 ],
-              ]),
+              ],
             );
             assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
           });

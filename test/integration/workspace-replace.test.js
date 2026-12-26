@@ -1,6 +1,5 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const path = require("node:path");
 const TextBuffer = require("../../src/buffer/text-buffer");
 const Task = require("../../src/platform/process/task");
@@ -83,7 +82,7 @@ describe("Workspace", () => {
           results.push(result);
         });
 
-        assert.ok(isEqual(results, [{ filePath, replacements: 2 }]));
+        assert.deepEqual(results, [{ filePath, replacements: 2 }]);
         assert.equal(fs.readFileSync(filePath, "utf8"), "X X");
       });
     });
@@ -141,14 +140,12 @@ describe("Workspace", () => {
         );
 
         results.sort((a, b) => a.filePath.localeCompare(b.filePath));
-        assert.ok(
-          isEqual(
-            results,
-            [
-              { filePath: openPath, replacements: 2 },
-              { filePath: closedPath, replacements: 2 },
-            ].sort((a, b) => a.filePath.localeCompare(b.filePath)),
-          ),
+        assert.deepEqual(
+          results,
+          [
+            { filePath: openPath, replacements: 2 },
+            { filePath: closedPath, replacements: 2 },
+          ].sort((a, b) => a.filePath.localeCompare(b.filePath)),
         );
         assert.equal(editor.getText(), "<alpha> <beta>");
         assert.equal(fs.readFileSync(openPath, "utf8"), "<alpha> <beta>");
@@ -192,7 +189,7 @@ describe("Workspace", () => {
           assert.equal(editor.getFileState(), "modified");
         });
 
-        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.deepEqual(results, [{ filePath, replacements: 1 }]);
         assert.equal(editor.buffer.save.mock.callCount(), 0);
         assert.equal(editor.getText(), "local heading\nheader\nokthen on disk\nfooter\n");
         assert.equal(editor.getFileState(), "modified");
@@ -233,7 +230,7 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.deepEqual(results, [{ filePath, replacements: 1 }]);
         assert.equal(
           editor.getText(),
           "items only in buffer\nheader\nreplacement on disk\nfooter\n",
@@ -252,7 +249,7 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        assert.ok(isEqual(results, []));
+        assert.deepEqual(results, []);
         assert.equal(editor.getText(), contents + "items only in buffer\n");
         assert.equal(editor.getFileState(), "modified");
         assert.equal(fs.readFileSync(filePath, "utf8"), contents);
@@ -277,7 +274,7 @@ describe("Workspace", () => {
           assert.equal(editor.getFileState(), "conflicted");
         });
 
-        assert.ok(isEqual(results, [{ filePath, replacements: 2 }]));
+        assert.deepEqual(results, [{ filePath, replacements: 2 }]);
         assert.equal(editor.getText(), "header\nlocal one\nreplacement two\nfooter\n");
         assert.equal(editor.getFileState(), "conflicted");
         assert.equal(
@@ -347,7 +344,7 @@ describe("Workspace", () => {
           (result) => results.push(result),
         );
 
-        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.deepEqual(results, [{ filePath, replacements: 1 }]);
         assert.equal(fs.readFileSync(filePath, "utf8"), "header\nitems items\nfooter\n");
         assert.equal(editor.getText(), "header\nitems items\nfooter\nlocal only\n");
         assert.equal(editor.getFileState(), "modified");
@@ -371,7 +368,7 @@ describe("Workspace", () => {
           await workspace.replace(/items/g, "new", [filePath, filePath], (change) =>
             result.push(change),
           );
-          assert.ok(isEqual(result, [{ filePath, replacements: 1 }]));
+          assert.deepEqual(result, [{ filePath, replacements: 1 }]);
           assert.deepEqual(globalThis.callArgs(lookup), [[[filePath]]]);
           assert.equal(unrelated.mock.callCount(), 0);
           assert.equal(apply.mock.callCount(), 0);
@@ -393,7 +390,7 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.deepEqual(results, [{ filePath, replacements: 1 }]);
         assert.equal(editor.getText(), contents + "local only\n");
         assert.equal(editor.getFileState(), "modified");
         editor.undo();
@@ -462,7 +459,7 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.deepEqual(results, [{ filePath, replacements: 1 }]);
         assert.equal(buffer.isDestroyed(), true);
         assert.equal(fs.readFileSync(filePath, "utf8"), "header\nreplacement\nfooter\n");
       });

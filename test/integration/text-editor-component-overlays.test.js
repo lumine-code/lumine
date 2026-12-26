@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { waitForFrames } = require("../../spec/helpers/async-spec-helpers");
 const {
   assertPixels,
@@ -601,7 +600,9 @@ describe("TextEditorComponent", () => {
       await component.getNextUpdatePromise();
 
       const wrappers = Array.from(component.element.querySelectorAll("lumine-overlay"));
-      assert.ok(isEqual(wrappers, [low.parentElement, high.parentElement]));
+      assert.equal(wrappers.length, 2);
+      assert.equal(wrappers[0], low.parentElement);
+      assert.equal(wrappers[1], high.parentElement);
     });
 
     it("pushes an overlay past the one blocking its side when the other side will not fit", async (t) => {

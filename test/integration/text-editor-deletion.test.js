@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -31,12 +30,7 @@ describe("TextEditor", () => {
 
             const line = buffer.lineForRow(1);
             assert.equal(line, "  var ort = function(items) {");
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), {
-                row: 1,
-                column: 6,
-              }),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 6]);
             assert.notEqual(changeScreenRangeHandler.mock.callCount(), 0);
           });
         });
@@ -54,7 +48,10 @@ describe("TextEditor", () => {
             const line1 = buffer.lineForRow(1);
             assert.equal(line0, "var quicksort = function () {  var sort = function(items) {");
             assert.equal(line1, "    if (items.length <= 1) return items;");
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [0, originalLine0.length]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+              0,
+              originalLine0.length,
+            ]);
 
             assert.notEqual(changeScreenRangeHandler.mock.callCount(), 0);
           });
@@ -111,7 +108,7 @@ describe("TextEditor", () => {
               buffer.lineForRow(1),
               "  var sort = function(items)     var pivot = items.shift(), current, left = [], right = [];",
             );
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 29]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 29]);
           });
         });
       });
@@ -130,8 +127,8 @@ describe("TextEditor", () => {
             );
 
             const [cursor1, cursor2] = editor.getCursors();
-            assert.ok(isEqual(cursor1.getBufferPosition(), [3, 12]));
-            assert.ok(isEqual(cursor2.getBufferPosition(), [3, 36]));
+            assert.deepEqual(cursor1.getBufferPosition().serialize(), [3, 12]);
+            assert.deepEqual(cursor2.getBufferPosition().serialize(), [3, 36]);
 
             const [selection1, selection2] = editor.getSelections();
             assert.ok(selection1.isEmpty());
@@ -154,8 +151,8 @@ describe("TextEditor", () => {
               assert.equal(editor.lineTextForBufferRow(4), "    whileitems.length > 0) {");
 
               const [cursor1, cursor2] = editor.getCursors();
-              assert.ok(isEqual(cursor1.getBufferPosition(), [3, 12]));
-              assert.ok(isEqual(cursor2.getBufferPosition(), [4, 9]));
+              assert.deepEqual(cursor1.getBufferPosition().serialize(), [3, 12]);
+              assert.deepEqual(cursor2.getBufferPosition().serialize(), [4, 9]);
 
               const [selection1, selection2] = editor.getSelections();
               assert.ok(selection1.isEmpty());
@@ -181,8 +178,8 @@ describe("TextEditor", () => {
               assert.equal(editor.lineTextForBufferRow(5), "    }");
 
               const [cursor1, cursor2] = editor.getCursors();
-              assert.ok(isEqual(cursor1.getBufferPosition(), [2, 40]));
-              assert.ok(isEqual(cursor2.getBufferPosition(), [4, 30]));
+              assert.deepEqual(cursor1.getBufferPosition().serialize(), [2, 40]);
+              assert.deepEqual(cursor2.getBufferPosition().serialize(), [4, 30]);
             });
           });
         });
@@ -242,14 +239,14 @@ describe("TextEditor", () => {
           editor.deleteToPreviousWordBoundary();
           assert.equal(buffer.lineForRow(0), "var quicksort =function () {");
           assert.equal(buffer.lineForRow(1), "  var sort = (items) {");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 13]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 15]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 13]);
 
           editor.deleteToPreviousWordBoundary();
           assert.equal(buffer.lineForRow(0), "var quicksort function () {");
           assert.equal(buffer.lineForRow(1), "  var sort =(items) {");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 14]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 12]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 14]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 12]);
         });
       });
 
@@ -275,20 +272,20 @@ describe("TextEditor", () => {
           editor.deleteToNextWordBoundary();
           assert.equal(buffer.lineForRow(0), "var quicksort =function () {");
           assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 24]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 15]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 24]);
 
           editor.deleteToNextWordBoundary();
           assert.equal(buffer.lineForRow(0), "var quicksort = () {");
           assert.equal(buffer.lineForRow(1), "  var sort = function(it {");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 24]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 15]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 24]);
 
           editor.deleteToNextWordBoundary();
           assert.equal(buffer.lineForRow(0), "var quicksort =() {");
           assert.equal(buffer.lineForRow(1), "  var sort = function(it{");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 24]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 15]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 24]);
         });
       });
 
@@ -317,8 +314,8 @@ describe("TextEditor", () => {
             buffer.lineForRow(3),
             "    ar pivot = items.shift(), current, left = [], right = [];",
           );
-          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 22]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [3, 4]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 22]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [3, 4]);
 
           editor.deleteToBeginningOfWord();
           assert.equal(buffer.lineForRow(1), "  var sort = functionems) {");
@@ -326,8 +323,8 @@ describe("TextEditor", () => {
             buffer.lineForRow(2),
             "    if (items.length <= 1) return itemsar pivot = items.shift(), current, left = [], right = [];",
           );
-          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 21]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 39]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 21]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [2, 39]);
 
           editor.deleteToBeginningOfWord();
           assert.equal(buffer.lineForRow(1), "  var sort = ems) {");
@@ -335,8 +332,8 @@ describe("TextEditor", () => {
             buffer.lineForRow(2),
             "    if (items.length <= 1) return ar pivot = items.shift(), current, left = [], right = [];",
           );
-          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 13]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 34]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 13]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [2, 34]);
 
           editor.setText("  var sort");
           editor.setCursorBufferPosition([0, 2]);
@@ -374,8 +371,8 @@ describe("TextEditor", () => {
           editor.deleteToEndOfLine();
           assert.equal(buffer.lineForRow(1), "  var sort = function(it");
           assert.equal(buffer.lineForRow(2), "    i");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 24]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 5]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 24]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [2, 5]);
         });
 
         describe("when at the end of the line", () => {
@@ -419,8 +416,8 @@ describe("TextEditor", () => {
           editor.deleteToBeginningOfLine();
           assert.equal(buffer.lineForRow(1), "ems) {");
           assert.equal(buffer.lineForRow(2), "f (items.length <= 1) return items;");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 0]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 0]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 0]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [2, 0]);
         });
 
         describe("when at the beginning of the line", () => {
@@ -496,7 +493,7 @@ describe("TextEditor", () => {
 
             assert.equal(buffer.lineForRow(3), "    vae(items.length > 0) {");
             assert.equal(buffer.lineForRow(4), "      current = items.shift();");
-            assert.ok(isEqual(editor.getCursorScreenPosition(), cursorPositionBefore));
+            assert.deepEqual(editor.getCursorScreenPosition(), cursorPositionBefore);
           });
         });
 
@@ -512,7 +509,7 @@ describe("TextEditor", () => {
               "    ar pivot = items.shift(), current, left = [], right = [];",
             );
             assert.equal(editor.isFoldedAtScreenRow(4), true);
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 4]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 4]);
           });
         });
 
@@ -536,7 +533,7 @@ describe("TextEditor", () => {
               "    while ? left.push(current) : right.push(current);",
             );
             assert.equal(buffer.lineForRow(5), "    }");
-            assert.ok(isEqual(editor.getCursorBufferPosition(), [4, 9]));
+            assert.deepEqual(editor.getCursorBufferPosition().serialize(), [4, 9]);
           });
         });
       });
@@ -555,8 +552,8 @@ describe("TextEditor", () => {
             );
 
             const [cursor1, cursor2] = editor.getCursors();
-            assert.ok(isEqual(cursor1.getBufferPosition(), [3, 13]));
-            assert.ok(isEqual(cursor2.getBufferPosition(), [3, 37]));
+            assert.deepEqual(cursor1.getBufferPosition().serialize(), [3, 13]);
+            assert.deepEqual(cursor2.getBufferPosition().serialize(), [3, 37]);
 
             const [selection1, selection2] = editor.getSelections();
             assert.ok(selection1.isEmpty());
@@ -579,8 +576,8 @@ describe("TextEditor", () => {
               assert.equal(editor.lineTextForBufferRow(4), "    while(tems.length > 0) {");
 
               const [cursor1, cursor2] = editor.getCursors();
-              assert.ok(isEqual(cursor1.getBufferPosition(), [3, 13]));
-              assert.ok(isEqual(cursor2.getBufferPosition(), [4, 10]));
+              assert.deepEqual(cursor1.getBufferPosition().serialize(), [3, 13]);
+              assert.deepEqual(cursor2.getBufferPosition().serialize(), [4, 10]);
 
               const [selection1, selection2] = editor.getSelections();
               assert.ok(selection1.isEmpty());
@@ -601,8 +598,8 @@ describe("TextEditor", () => {
               );
 
               const [cursor1, cursor2] = editor.getCursors();
-              assert.ok(isEqual(cursor1.getBufferPosition(), [0, 29]));
-              assert.ok(isEqual(cursor2.getBufferPosition(), [0, 59]));
+              assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 29]);
+              assert.deepEqual(cursor2.getBufferPosition().serialize(), [0, 59]);
             });
           });
         });
@@ -657,14 +654,14 @@ describe("TextEditor", () => {
           editor.deleteToEndOfWord();
           assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
           assert.equal(buffer.lineForRow(2), "    i (items.length <= 1) return items;");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 24]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 5]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 24]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [2, 5]);
 
           editor.deleteToEndOfWord();
           assert.equal(buffer.lineForRow(1), "  var sort = function(it {");
           assert.equal(buffer.lineForRow(2), "    iitems.length <= 1) return items;");
-          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 24]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 5]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [1, 24]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [2, 5]);
         });
       });
 

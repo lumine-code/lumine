@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const Environment = require("../../src/app/renderer/environment");
 const EditorWindow = require("../../src/workspace/editor-window");
 const PaneContainer = require("../../src/workspace/panes/pane-container");
@@ -22,7 +21,8 @@ describe("workspace destruction after presentation failures", () => {
     extra.onWillDestroy(() => {
       throw failure;
     });
-    t.mock.method(workspace, "getWindows", constant([extra, main]));
+    const windows = [extra, main];
+    t.mock.method(workspace, "getWindows", () => windows);
     const destroyMain = t.mock.method(main, "destroy");
     const destroyCenter = t.mock.method(workspace.paneContainers.center, "destroy");
     const closeStore = t.mock.method(workspace, "closeStateStore");

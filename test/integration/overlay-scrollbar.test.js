@@ -1,7 +1,6 @@
 const { describe, mock, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const { constant } = require("@lumine-code/underscore-plus");
 const specClock = require("../../spec/helpers/test-clock")();
 let testMocks;
 beforeEach((t) => {
@@ -104,7 +103,8 @@ describe("Shared overlay scrollbars", () => {
       thickness: 10,
       ...metrics,
     });
-    testMocks.method(component.element, "getBoundingClientRect", constant({ top: 10, left: 10 }));
+    const bounds = { top: 10, left: 10 };
+    testMocks.method(component.element, "getBoundingClientRect", () => bounds);
     return { component, onScroll, onDragChange };
   }
 

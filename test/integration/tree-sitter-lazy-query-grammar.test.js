@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -43,7 +42,8 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
       path.join(directory, "grammar.json"),
       { name: "Lazy Test", scopeName: "source.lazy-test", treeSitter: { grammar: "unused.wasm" } },
     );
-    t.mock.method(grammar, "getLanguage", constant(Promise.resolve({})));
+    const languageReady = Promise.resolve({});
+    t.mock.method(grammar, "getLanguage", () => languageReady);
     t.mock.method(grammar, "_createQuery", (_language, source) => Object.freeze({ source }));
   });
 
@@ -95,7 +95,8 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
   });
 
   it("treats an explicit synchronous optional query as requested", async (t) => {
-    t.mock.method(grammar, "getLanguageSync", constant({}));
+    const syncLanguage = {};
+    t.mock.method(grammar, "getLanguageSync", () => syncLanguage);
     const file = watch("localsQuery");
     const original = grammar.getQuerySync("localsQuery");
     fs.writeFileSync(file, "(identifier) @new");
@@ -209,7 +210,8 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
   it("reuses a query cached synchronously while an asynchronous request waits", async (t) => {
     const language = deferred();
     grammar.getLanguage.mock.mockImplementation(() => language.promise);
-    t.mock.method(grammar, "getLanguageSync", constant({}));
+    const syncLanguage = {};
+    t.mock.method(grammar, "getLanguageSync", () => syncLanguage);
     const pending = grammar.getQuery("tagsQuery");
     const synchronous = grammar.getQuerySync("tagsQuery");
     language.resolve({});

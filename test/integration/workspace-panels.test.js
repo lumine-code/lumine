@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("Workspace", () => {
@@ -81,11 +80,9 @@ describe("Workspace", () => {
       assert.equal(lumine.workspace.getModalPanels().length, panelCount);
       assert.equal(list.getElement().isConnected, false);
       assert.equal(list.getElement().classList.contains("select-list"), true);
-      assert.ok(
-        isEqual(
-          Array.from(list.getElement().querySelectorAll("li"), (li) => li.textContent),
-          ["alpha", "beta"],
-        ),
+      assert.deepEqual(
+        Array.from(list.getElement().querySelectorAll("li"), (li) => li.textContent),
+        ["alpha", "beta"],
       );
       assert.equal(list.getSelectedItem(), "alpha");
       assert.equal(lumine.workspace.getModalPanels().length, panelCount);
@@ -112,11 +109,9 @@ describe("Workspace", () => {
       await list.setQuery("al");
 
       const matches = element.querySelectorAll(".character-match");
-      assert.ok(
-        isEqual(
-          Array.from(matches, (m) => m.textContent),
-          ["al"],
-        ),
+      assert.deepEqual(
+        Array.from(matches, (m) => m.textContent),
+        ["al"],
       );
     });
 
@@ -271,11 +266,11 @@ describe("Workspace", () => {
       assert.equal(cancelled, false);
       assert.equal(root.isVisible(), false);
       assert.equal(step.isVisible(), true);
-      assert.ok(isEqual(lumine.workspace.getModalTrail(), ["Root", "Step"]));
+      assert.deepEqual(lumine.workspace.getModalTrail(), ["Root", "Step"]);
 
       assert.equal(lumine.workspace.popModal(), true);
       assert.equal(root.isVisible(), true);
-      assert.ok(isEqual(lumine.workspace.getModalTrail(), ["Root"]));
+      assert.deepEqual(lumine.workspace.getModalTrail(), ["Root"]);
     });
   });
 

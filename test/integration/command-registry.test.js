@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const CommandRegistry = require("../../src/commands/command-registry");
 const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
-const _ = require("@lumine-code/underscore-plus");
 
 describe("CommandRegistry", () => {
   let registry, parent, child, grandchild, keymapManager;
@@ -506,7 +505,7 @@ describe("CommandRegistry", () => {
       registry.add(child, "namespace:inline-command-2", () => {});
 
       const commands = registry.findCommands({ target: grandchild });
-      const nonJqueryCommands = _.reject(commands, (cmd) => cmd.jQuery);
+      const nonJqueryCommands = commands.filter((cmd) => !cmd.jQuery);
       assert.deepEqual(nonJqueryCommands, [
         {
           name: "namespace:inline-command-1",

@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const {
   useGrammars,
@@ -406,7 +405,8 @@ describe("optional incremental parse boundaries", () => {
     const languageMode = await setUp("const value = 1;\n");
     const layer = languageMode.rootLanguageLayer;
     const query = layer.queries.parseBoundariesQuery;
-    t.mock.method(query, "captures", constant([]));
+    const captures = [];
+    t.mock.method(query, "captures", () => captures);
     for (const option of [undefined, -1, 33, 1.5, Infinity, "2"]) {
       languageMode.grammar.queryPaths.parseBoundariesMaxStartDepth = option;
       query.captures.mock.resetCalls();

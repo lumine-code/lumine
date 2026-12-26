@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant, isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const TextEditor = require("../../src/editor/text-editor");
 const electron = require("electron");
@@ -46,7 +45,7 @@ describe("TextEditorComponent", () => {
               clientX: clientLeftForCharacter(component, 0, 0) - 1,
               clientY: clientTopForLine(component, 0) - 1,
             });
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
 
             const maxRow = editor.getLastScreenRow();
             editor.setCursorScreenPosition([Infinity, Infinity], {
@@ -60,12 +59,10 @@ describe("TextEditorComponent", () => {
                 1,
               clientY: clientTopForLine(component, maxRow) + 1,
             });
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), [
-                maxRow,
-                editor.lineLengthForScreenRow(maxRow),
-              ]),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+              maxRow,
+              editor.lineLengthForScreenRow(maxRow),
+            ]);
 
             component.didMouseDownOnContent({
               detail: 1,
@@ -73,9 +70,10 @@ describe("TextEditorComponent", () => {
               clientX: clientLeftForCharacter(component, 0, editor.lineLengthForScreenRow(0)) + 1,
               clientY: clientTopForLine(component, 0) + lineHeight / 2,
             });
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), [0, editor.lineLengthForScreenRow(0)]),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+              0,
+              editor.lineLengthForScreenRow(0),
+            ]);
 
             component.didMouseDownOnContent({
               detail: 1,
@@ -86,7 +84,7 @@ describe("TextEditorComponent", () => {
                 2,
               clientY: clientTopForLine(component, 1) + lineHeight / 2,
             });
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 0]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 0]);
 
             component.didMouseDownOnContent({
               detail: 1,
@@ -97,7 +95,7 @@ describe("TextEditorComponent", () => {
                 2,
               clientY: clientTopForLine(component, 3) + lineHeight / 2,
             });
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 14]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 14]);
 
             component.didMouseDownOnContent({
               detail: 1,
@@ -109,7 +107,7 @@ describe("TextEditorComponent", () => {
                 1,
               clientY: clientTopForLine(component, 3) + lineHeight / 2,
             });
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 15]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 15]);
 
             editor.getBuffer().setTextInRange(
               [
@@ -129,7 +127,7 @@ describe("TextEditorComponent", () => {
                 2,
               clientY: clientTopForLine(component, 3) + lineHeight / 2,
             });
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 14]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 14]);
 
             component.didMouseDownOnContent({
               detail: 1,
@@ -141,7 +139,7 @@ describe("TextEditorComponent", () => {
                 1,
               clientY: clientTopForLine(component, 3) + lineHeight / 2,
             });
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 16]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 16]);
 
             assert.equal(autoscrolled.has(editor), false);
           }
@@ -164,12 +162,10 @@ describe("TextEditorComponent", () => {
             clientX,
             clientY,
           });
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [1, 13],
-              [1, 21],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [1, 13],
+            [1, 21],
+          ]);
           assert.equal(autoscrolled.has(editor), false);
         });
 
@@ -194,19 +190,20 @@ describe("TextEditorComponent", () => {
             clientX,
             clientY,
           });
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [1, 0],
-              [2, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [1, 0],
+            [2, 0],
+          ]);
           assert.equal(autoscrolled.has(editor), false);
         });
 
         it("adds or removes cursors when holding cmd or ctrl when single-clicking", () => {
           lumine.config.set("editor.multiCursorOnClick", true);
           const { component, editor } = buildComponent({ platform: "darwin" });
-          assert.ok(isEqual(editor.getCursorScreenPositions(), [[0, 0]]));
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [[0, 0]],
+          );
 
           // add cursor at 1, 16
           component.didMouseDownOnContent(
@@ -216,11 +213,12 @@ describe("TextEditorComponent", () => {
               metaKey: true,
             }),
           );
-          assert.ok(
-            isEqual(editor.getCursorScreenPositions(), [
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [
               [0, 0],
               [1, 16],
-            ]),
+            ],
           );
 
           // remove cursor at 0, 0
@@ -231,7 +229,10 @@ describe("TextEditorComponent", () => {
               metaKey: true,
             }),
           );
-          assert.ok(isEqual(editor.getCursorScreenPositions(), [[1, 16]]));
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [[1, 16]],
+          );
 
           // cmd-click cursor at 1, 16 but don't remove it because it's the last one
           component.didMouseDownOnContent(
@@ -241,7 +242,10 @@ describe("TextEditorComponent", () => {
               metaKey: true,
             }),
           );
-          assert.ok(isEqual(editor.getCursorScreenPositions(), [[1, 16]]));
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [[1, 16]],
+          );
 
           // cmd-clicking within a selection destroys it
           editor.addSelectionForScreenRange(
@@ -253,8 +257,9 @@ describe("TextEditorComponent", () => {
               autoscroll: false,
             },
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [1, 16],
                 [1, 16],
@@ -263,7 +268,7 @@ describe("TextEditorComponent", () => {
                 [2, 10],
                 [2, 15],
               ],
-            ]),
+            ],
           );
           component.didMouseDownOnContent(
             Object.assign(clientPositionForCharacter(component, 2, 13), {
@@ -272,13 +277,14 @@ describe("TextEditorComponent", () => {
               metaKey: true,
             }),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [1, 16],
                 [1, 16],
               ],
-            ]),
+            ],
           );
 
           // ctrl-click does not add cursors on macOS, nor does it move the cursor
@@ -289,13 +295,14 @@ describe("TextEditorComponent", () => {
               ctrlKey: true,
             }),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [1, 16],
                 [1, 16],
               ],
-            ]),
+            ],
           );
 
           // ctrl-click adds cursors on platforms *other* than macOS
@@ -308,11 +315,12 @@ describe("TextEditorComponent", () => {
               ctrlKey: true,
             }),
           );
-          assert.ok(
-            isEqual(editor.getCursorScreenPositions(), [
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [
               [1, 4],
               [1, 16],
-            ]),
+            ],
           );
 
           assert.equal(autoscrolled.has(editor), false);
@@ -322,11 +330,12 @@ describe("TextEditorComponent", () => {
           lumine.config.set("editor.multiCursorOnClick", true);
           const { component, editor } = buildComponent();
           editor.addCursorAtScreenPosition([1, 16], { autoscroll: false });
-          assert.ok(
-            isEqual(editor.getCursorScreenPositions(), [
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [
               [0, 0],
               [1, 16],
-            ]),
+            ],
           );
 
           component.didMouseDownOnContent(
@@ -343,8 +352,9 @@ describe("TextEditorComponent", () => {
               metaKey: true,
             }),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [0, 0],
                 [0, 0],
@@ -353,7 +363,7 @@ describe("TextEditorComponent", () => {
                 [1, 13],
                 [1, 21],
               ],
-            ]),
+            ],
           );
           assert.equal(autoscrolled.has(editor), false);
         });
@@ -362,11 +372,12 @@ describe("TextEditorComponent", () => {
           lumine.config.set("editor.multiCursorOnClick", true);
           const { component, editor } = buildComponent();
           editor.addCursorAtScreenPosition([1, 16], { autoscroll: false });
-          assert.ok(
-            isEqual(editor.getCursorScreenPositions(), [
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [
               [0, 0],
               [1, 16],
-            ]),
+            ],
           );
 
           const { clientX, clientY } = clientPositionForCharacter(component, 1, 16);
@@ -392,8 +403,9 @@ describe("TextEditorComponent", () => {
             clientY,
           });
 
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [0, 0],
                 [0, 0],
@@ -402,7 +414,7 @@ describe("TextEditorComponent", () => {
                 [1, 0],
                 [2, 0],
               ],
-            ]),
+            ],
           );
           assert.equal(autoscrolled.has(editor), false);
         });
@@ -410,7 +422,10 @@ describe("TextEditorComponent", () => {
         it("does not add cursors when holding cmd or ctrl when single-clicking", () => {
           lumine.config.set("editor.multiCursorOnClick", false);
           const { component, editor } = buildComponent({ platform: "darwin" });
-          assert.ok(isEqual(editor.getCursorScreenPositions(), [[0, 0]]));
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [[0, 0]],
+          );
 
           // moves cursor to 1, 16
           component.didMouseDownOnContent(
@@ -420,7 +435,10 @@ describe("TextEditorComponent", () => {
               metaKey: true,
             }),
           );
-          assert.ok(isEqual(editor.getCursorScreenPositions(), [[1, 16]]));
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [[1, 16]],
+          );
 
           // ctrl-click does not add cursors on macOS, nor does it move the cursor
           component.didMouseDownOnContent(
@@ -430,13 +448,14 @@ describe("TextEditorComponent", () => {
               ctrlKey: true,
             }),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [1, 16],
                 [1, 16],
               ],
-            ]),
+            ],
           );
 
           // ctrl-click does not add cursors on platforms *other* than macOS
@@ -449,7 +468,10 @@ describe("TextEditorComponent", () => {
               ctrlKey: true,
             }),
           );
-          assert.ok(isEqual(editor.getCursorScreenPositions(), [[1, 16]]));
+          assert.deepEqual(
+            editor.getCursorScreenPositions().map((point) => point.serialize()),
+            [[1, 16]],
+          );
 
           assert.equal(autoscrolled.has(editor), false);
         });
@@ -472,13 +494,14 @@ describe("TextEditorComponent", () => {
               metaKey: true,
             }),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [1, 13],
                 [1, 21],
               ],
-            ]),
+            ],
           );
           assert.equal(autoscrolled.has(editor), false);
         });
@@ -510,13 +533,14 @@ describe("TextEditorComponent", () => {
             clientY,
           });
 
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [1, 0],
                 [2, 0],
               ],
-            ]),
+            ],
           );
           assert.equal(autoscrolled.has(editor), false);
         });
@@ -535,12 +559,10 @@ describe("TextEditorComponent", () => {
               clientPositionForCharacter(component, 1, 4),
             ),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [1, 4],
-              [2, 18],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [1, 4],
+            [2, 18],
+          ]);
 
           component.didMouseDownOnContent(
             Object.assign(
@@ -552,12 +574,10 @@ describe("TextEditorComponent", () => {
               clientPositionForCharacter(component, 4, 4),
             ),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [2, 18],
-              [4, 4],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [2, 18],
+            [4, 4],
+          ]);
 
           // reorients word-wise selections to keep the word selected regardless of
           // where the subsequent shift-click occurs
@@ -573,12 +593,10 @@ describe("TextEditorComponent", () => {
               clientPositionForCharacter(component, 1, 4),
             ),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [1, 2],
-              [2, 20],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [1, 2],
+            [2, 20],
+          ]);
 
           component.didMouseDownOnContent(
             Object.assign(
@@ -590,12 +608,10 @@ describe("TextEditorComponent", () => {
               clientPositionForCharacter(component, 3, 11),
             ),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [2, 14],
-              [3, 13],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [2, 14],
+            [3, 13],
+          ]);
 
           // reorients line-wise selections to keep the line selected regardless of
           // where the subsequent shift-click occurs
@@ -611,12 +627,10 @@ describe("TextEditorComponent", () => {
               clientPositionForCharacter(component, 1, 4),
             ),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [1, 0],
-              [3, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [1, 0],
+            [3, 0],
+          ]);
 
           component.didMouseDownOnContent(
             Object.assign(
@@ -628,12 +642,10 @@ describe("TextEditorComponent", () => {
               clientPositionForCharacter(component, 3, 11),
             ),
           );
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [2, 0],
-              [4, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [2, 0],
+            [4, 0],
+          ]);
 
           assert.equal(autoscrolled.has(editor), false);
         });
@@ -657,26 +669,20 @@ describe("TextEditorComponent", () => {
             const { didDrag, didStopDragging } =
               component.handleMouseDragUntilMouseUp.mock.calls[0].arguments[0];
             didDrag(clientPositionForCharacter(component, 8, 8));
-            assert.ok(
-              isEqual(editor.getSelectedScreenRange(), [
-                [1, 4],
-                [8, 8],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+              [1, 4],
+              [8, 8],
+            ]);
             didDrag(clientPositionForCharacter(component, 4, 8));
-            assert.ok(
-              isEqual(editor.getSelectedScreenRange(), [
-                [1, 4],
-                [4, 8],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+              [1, 4],
+              [4, 8],
+            ]);
             didStopDragging();
-            assert.ok(
-              isEqual(editor.getSelectedScreenRange(), [
-                [1, 4],
-                [4, 8],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+              [1, 4],
+              [4, 8],
+            ]);
           }
 
           // Click-drag a second selection... selections are not merged until the
@@ -695,8 +701,9 @@ describe("TextEditorComponent", () => {
             const { didDrag, didStopDragging } =
               component.handleMouseDragUntilMouseUp.mock.calls[1].arguments[0];
             didDrag(clientPositionForCharacter(component, 2, 8));
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [1, 4],
                   [4, 8],
@@ -705,15 +712,16 @@ describe("TextEditorComponent", () => {
                   [2, 8],
                   [8, 8],
                 ],
-              ]),
+              ],
             );
             assert.notDeepEqual(
               clientLeftForCharacter(component, 6, 8),
               clientLeftForCharacter(component, 6, 0),
             );
             didDrag(clientPositionForCharacter(component, 6, 8));
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [1, 4],
                   [4, 8],
@@ -722,11 +730,12 @@ describe("TextEditorComponent", () => {
                   [6, 8],
                   [8, 8],
                 ],
-              ]),
+              ],
             );
             didDrag(clientPositionForCharacter(component, 2, 8));
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [1, 4],
                   [4, 8],
@@ -735,16 +744,17 @@ describe("TextEditorComponent", () => {
                   [2, 8],
                   [8, 8],
                 ],
-              ]),
+              ],
             );
             didStopDragging();
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [1, 4],
                   [8, 8],
                 ],
-              ]),
+              ],
             );
           }
         });
@@ -774,19 +784,15 @@ describe("TextEditorComponent", () => {
 
           const { didDrag } = component.handleMouseDragUntilMouseUp.mock.calls[1].arguments[0];
           didDrag(clientPositionForCharacter(component, 0, 8));
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [0, 4],
-              [1, 5],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [0, 4],
+            [1, 5],
+          ]);
           didDrag(clientPositionForCharacter(component, 2, 10));
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [1, 2],
-              [2, 13],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [1, 2],
+            [2, 13],
+          ]);
         });
 
         it("expands the selection line-wise on triple-click-drag", (t) => {
@@ -806,19 +812,15 @@ describe("TextEditorComponent", () => {
 
           const { didDrag } = component.handleMouseDragUntilMouseUp.mock.calls[2].arguments[0];
           didDrag(clientPositionForCharacter(component, 1, 8));
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [1, 0],
-              [3, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [1, 0],
+            [3, 0],
+          ]);
           didDrag(clientPositionForCharacter(component, 4, 10));
-          assert.ok(
-            isEqual(editor.getSelectedScreenRange(), [
-              [2, 0],
-              [5, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+            [2, 0],
+            [5, 0],
+          ]);
         });
 
         it("destroys folds when clicking on their fold markers", async () => {
@@ -840,7 +842,7 @@ describe("TextEditorComponent", () => {
             clientY,
           });
           assert.equal(editor.isFoldedAtBufferRow(1), false);
-          assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
         });
 
         it("autoscrolls the content when dragging near the edge of the scroll container", async (t) => {
@@ -1007,7 +1009,7 @@ describe("TextEditorComponent", () => {
             didDrag(dragEvent);
 
             const headPosition = editor.getLastSelection().getHeadScreenPosition();
-            assert.ok(!isEqual(headPosition, positionBeforeAutoscroll));
+            assert.notDeepEqual(headPosition, positionBeforeAutoscroll);
             assert.equal(
               headPosition.row >= initialRenderedStartRow &&
                 headPosition.row < initialRenderedEndRow,
@@ -1026,17 +1028,15 @@ describe("TextEditorComponent", () => {
               );
             }
             assert.equal(updateSync.mock.callCount(), 1);
-            assert.ok(isEqual(headPosition, component.screenPositionForMouseEvent(dragEvent)));
+            assert.deepEqual(headPosition, component.screenPositionForMouseEvent(dragEvent));
           });
         }
       });
 
       it("bounds automatic Linux PRIMARY reads and cancels an older pending gesture", async (t) => {
         const { component, editor } = buildComponent({ platform: "linux", text: "short text" });
-        const write = t.mock.method(
-          TextEditor.clipboard,
-          "writeSelectionText",
-          constant(Promise.resolve()),
+        const write = t.mock.method(TextEditor.clipboard, "writeSelectionText", () =>
+          Promise.resolve(),
         );
         editor.setSelectedBufferRange([
           [0, 0],
@@ -1064,10 +1064,8 @@ describe("TextEditorComponent", () => {
           [0, 0],
           [0, 5],
         ]);
-        const write = t.mock.method(
-          TextEditor.clipboard,
-          "writeSelectionText",
-          constant(Promise.resolve()),
+        const write = t.mock.method(TextEditor.clipboard, "writeSelectionText", () =>
+          Promise.resolve(),
         );
         const offset = t.mock.method(editor.getBuffer(), "characterIndexForPosition", (point) =>
           point.column === 0 ? 0 : 1024 * 1024,
@@ -1092,10 +1090,8 @@ describe("TextEditorComponent", () => {
           platform: "linux",
           text: "ignored\r\nZażółć😀\r\ne\u0301nd",
         });
-        const write = t.mock.method(
-          TextEditor.clipboard,
-          "writeSelectionText",
-          constant(Promise.resolve()),
+        const write = t.mock.method(TextEditor.clipboard, "writeSelectionText", () =>
+          Promise.resolve(),
         );
         editor.setSelectedBufferRanges([
           [
@@ -1117,10 +1113,8 @@ describe("TextEditorComponent", () => {
 
       it("cancels a pending Linux PRIMARY gesture when the selection becomes empty", async (t) => {
         const { component, editor } = buildComponent({ platform: "linux", text: "short text" });
-        const write = t.mock.method(
-          TextEditor.clipboard,
-          "writeSelectionText",
-          constant(Promise.resolve()),
+        const write = t.mock.method(TextEditor.clipboard, "writeSelectionText", () =>
+          Promise.resolve(),
         );
         editor.setSelectedBufferRange([
           [0, 0],
@@ -1248,18 +1242,14 @@ describe("TextEditorComponent", () => {
           clientX: clientLeftForCharacter(component, 3, 0) - 15,
           clientY: clientTopForLine(component, 3),
         });
-        assert.ok(
-          isEqual(editor.getSelectedScreenRange(), [
-            [3, 0],
-            [5, 0],
-          ]),
-        );
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [3, 0],
-            [4, 0],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+          [3, 0],
+          [5, 0],
+        ]);
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [3, 0],
+          [4, 0],
+        ]);
 
         // Selects entire screen line, even if folds cause that selection to
         // span multiple buffer lines
@@ -1268,18 +1258,14 @@ describe("TextEditorComponent", () => {
           clientX: clientLeftForCharacter(component, 5, 0) - 15,
           clientY: clientTopForLine(component, 5),
         });
-        assert.ok(
-          isEqual(editor.getSelectedScreenRange(), [
-            [5, 0],
-            [6, 0],
-          ]),
-        );
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [4, 0],
-            [8, 0],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+          [5, 0],
+          [6, 0],
+        ]);
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [4, 0],
+          [8, 0],
+        ]);
       });
 
       it("adds new selections when a line number is meta-clicked", async () => {
@@ -1301,8 +1287,9 @@ describe("TextEditorComponent", () => {
           clientX: clientLeftForCharacter(component, 3, 0) - 15,
           clientY: clientTopForLine(component, 3),
         });
-        assert.ok(
-          isEqual(editor.getSelectedScreenRanges(), [
+        assert.deepEqual(
+          editor.getSelectedScreenRanges().map((range) => range.serialize()),
+          [
             [
               [0, 0],
               [0, 0],
@@ -1311,10 +1298,11 @@ describe("TextEditorComponent", () => {
               [3, 0],
               [5, 0],
             ],
-          ]),
+          ],
         );
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 0],
               [0, 0],
@@ -1323,7 +1311,7 @@ describe("TextEditorComponent", () => {
               [3, 0],
               [4, 0],
             ],
-          ]),
+          ],
         );
 
         // Selects entire screen line, even if folds cause that selection to
@@ -1334,8 +1322,9 @@ describe("TextEditorComponent", () => {
           clientX: clientLeftForCharacter(component, 3, 0) - 15,
           clientY: clientTopForLine(component, 5),
         });
-        assert.ok(
-          isEqual(editor.getSelectedScreenRanges(), [
+        assert.deepEqual(
+          editor.getSelectedScreenRanges().map((range) => range.serialize()),
+          [
             [
               [0, 0],
               [0, 0],
@@ -1348,10 +1337,11 @@ describe("TextEditorComponent", () => {
               [5, 0],
               [6, 0],
             ],
-          ]),
+          ],
         );
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 0],
               [0, 0],
@@ -1364,7 +1354,7 @@ describe("TextEditorComponent", () => {
               [4, 0],
               [8, 0],
             ],
-          ]),
+          ],
         );
       });
 
@@ -1393,8 +1383,9 @@ describe("TextEditorComponent", () => {
           clientY: clientTopForLine(component, 5),
         });
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [3, 4],
               [3, 8],
@@ -1403,7 +1394,7 @@ describe("TextEditorComponent", () => {
               [2, 10],
               [8, 0],
             ],
-          ]),
+          ],
         );
 
         // Original selection is preserved when shift-click-dragging
@@ -1413,8 +1404,9 @@ describe("TextEditorComponent", () => {
           clientX: clientLeftForCharacter(component, 1, 0) - 15,
           clientY: clientTopForLine(component, 1),
         });
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [3, 4],
               [3, 8],
@@ -1423,7 +1415,7 @@ describe("TextEditorComponent", () => {
               [1, 0],
               [2, 10],
             ],
-          ]),
+          ],
         );
 
         didDrag({
@@ -1432,13 +1424,14 @@ describe("TextEditorComponent", () => {
         });
 
         didStopDragging();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 10],
               [8, 0],
             ],
-          ]),
+          ],
         );
       });
 
@@ -1474,8 +1467,9 @@ describe("TextEditorComponent", () => {
           clientX: clientLeftForCharacter(component, 1, 0) - 15,
           clientY: clientTopForLine(component, 1),
         });
-        assert.ok(
-          isEqual(editor.getSelectedScreenRanges(), [
+        assert.deepEqual(
+          editor.getSelectedScreenRanges().map((range) => range.serialize()),
+          [
             [
               [3, 4],
               [3, 6],
@@ -1484,15 +1478,16 @@ describe("TextEditorComponent", () => {
               [1, 0],
               [3, 0],
             ],
-          ]),
+          ],
         );
 
         didDrag({
           clientX: clientLeftForCharacter(component, 5, 0) - 15,
           clientY: clientTopForLine(component, 5),
         });
-        assert.ok(
-          isEqual(editor.getSelectedScreenRanges(), [
+        assert.deepEqual(
+          editor.getSelectedScreenRanges().map((range) => range.serialize()),
+          [
             [
               [3, 4],
               [3, 6],
@@ -1501,7 +1496,7 @@ describe("TextEditorComponent", () => {
               [2, 0],
               [6, 0],
             ],
-          ]),
+          ],
         );
         assert.equal(editor.isFoldedAtBufferRow(4), true);
 
@@ -1509,8 +1504,9 @@ describe("TextEditorComponent", () => {
           clientX: clientLeftForCharacter(component, 3, 0) - 15,
           clientY: clientTopForLine(component, 3),
         });
-        assert.ok(
-          isEqual(editor.getSelectedScreenRanges(), [
+        assert.deepEqual(
+          editor.getSelectedScreenRanges().map((range) => range.serialize()),
+          [
             [
               [3, 4],
               [3, 6],
@@ -1519,17 +1515,18 @@ describe("TextEditorComponent", () => {
               [2, 0],
               [4, 4],
             ],
-          ]),
+          ],
         );
 
         didStopDragging();
-        assert.ok(
-          isEqual(editor.getSelectedScreenRanges(), [
+        assert.deepEqual(
+          editor.getSelectedScreenRanges().map((range) => range.serialize()),
+          [
             [
               [2, 0],
               [4, 4],
             ],
-          ]),
+          ],
         );
       });
 
@@ -1676,7 +1673,7 @@ describe("TextEditorComponent", () => {
             }),
           );
           rail.element.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
-          assert.ok(isEqual(editor.getSelectedBufferRange(), selection));
+          assert.deepEqual(editor.getSelectedBufferRange(), selection);
           assert.equal(document.activeElement, focused);
         }
       });
@@ -1724,31 +1721,37 @@ describe("TextEditorComponent", () => {
       assert.equal(dragging, false);
       await getNextAnimationFramePromise();
       assert.equal(dragging, true);
-      assert.ok(isEqual(dragEvents, [moveEvent1]));
+      assert.equal(dragEvents.length, 1);
+      assert.equal(dragEvents[0], moveEvent1);
       await getNextAnimationFramePromise();
       assert.equal(dragging, true);
-      assert.ok(isEqual(dragEvents, [moveEvent1, moveEvent1]));
+      assert.equal(dragEvents.length, 2);
+      assert.equal(dragEvents[0], moveEvent1);
+      assert.equal(dragEvents[1], moveEvent1);
 
       dragEvents = [];
       const moveEvent2 = new MouseEvent("mousemove");
       window.dispatchEvent(moveEvent2);
       assert.equal(dragging, true);
-      assert.ok(isEqual(dragEvents, []));
+      assert.deepEqual(dragEvents, []);
       await getNextAnimationFramePromise();
       assert.equal(dragging, true);
-      assert.ok(isEqual(dragEvents, [moveEvent2]));
+      assert.equal(dragEvents.length, 1);
+      assert.equal(dragEvents[0], moveEvent2);
       await getNextAnimationFramePromise();
       assert.equal(dragging, true);
-      assert.ok(isEqual(dragEvents, [moveEvent2, moveEvent2]));
+      assert.equal(dragEvents.length, 2);
+      assert.equal(dragEvents[0], moveEvent2);
+      assert.equal(dragEvents[1], moveEvent2);
 
       dragEvents = [];
       window.dispatchEvent(new MouseEvent("mouseup"));
       assert.equal(dragging, false);
-      assert.ok(isEqual(dragEvents, []));
+      assert.deepEqual(dragEvents, []);
       window.dispatchEvent(new MouseEvent("mousemove"));
       await getNextAnimationFramePromise();
       assert.equal(dragging, false);
-      assert.ok(isEqual(dragEvents, []));
+      assert.deepEqual(dragEvents, []);
     });
 
     it("calls `didStopDragging` if the user interacts with the keyboard while dragging", async () => {

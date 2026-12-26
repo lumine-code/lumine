@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const path = require("node:path");
 const { join } = require("node:path");
@@ -222,12 +221,10 @@ describe("TextBuffer", () => {
       assert.equal(buffer.replace(/foo/, "longer"), 2);
       assert.equal(buffer.getText(), "longer longer tail");
       assert.equal(buffer.getTextInRange(marker.getRange()), "tail");
-      assert.ok(
-        isEqual(marker.getRange(), [
-          [0, 14],
-          [0, 18],
-        ]),
-      );
+      assert.deepEqual(marker.getRange().serialize(), [
+        [0, 14],
+        [0, 18],
+      ]);
       assert.equal(buffer.save.mock.callCount(), 0);
       assert.equal(fs.readFileSync(filePath, "utf8"), originalText);
 
@@ -271,20 +268,20 @@ describe("TextBuffer", () => {
     });
 
     it("returns the position based on character index", function () {
-      assert.ok(isEqual(buffer.positionForCharacterIndex(0), [0, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(1), [0, 1]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(29), [0, 29]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(30), [1, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(61), [2, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(408), [12, 2]));
+      assert.deepEqual(buffer.positionForCharacterIndex(0).serialize(), [0, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(1).serialize(), [0, 1]);
+      assert.deepEqual(buffer.positionForCharacterIndex(29).serialize(), [0, 29]);
+      assert.deepEqual(buffer.positionForCharacterIndex(30).serialize(), [1, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(61).serialize(), [2, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(408).serialize(), [12, 2]);
     });
 
     describe("when the buffer contains crlf line endings", () => {
       it("returns the position based on character index", function () {
         buffer.setText("line1\r\nline2\nline3\r\nline4");
-        assert.ok(isEqual(buffer.positionForCharacterIndex(7), [1, 0]));
-        assert.ok(isEqual(buffer.positionForCharacterIndex(13), [2, 0]));
-        assert.ok(isEqual(buffer.positionForCharacterIndex(20), [3, 0]));
+        assert.deepEqual(buffer.positionForCharacterIndex(7).serialize(), [1, 0]);
+        assert.deepEqual(buffer.positionForCharacterIndex(13).serialize(), [2, 0]);
+        assert.deepEqual(buffer.positionForCharacterIndex(20).serialize(), [3, 0]);
       });
     });
   });

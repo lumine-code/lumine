@@ -1,7 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
-const Point = require("../../src/text/point");
 const DefaultHistoryProvider = require("../../src/buffer/history-provider");
 const { createBuffer, assertChangesEqual } = require("../helpers/text-buffer");
 
@@ -167,7 +165,7 @@ describe("TextBuffer", () => {
     const ensureMarkerLayer = function (markerLayer, range) {
       const markers = markerLayer.findMarkers({});
       assert.equal(markers.length, 1);
-      assert.ok(isEqual(markers[0].getRange(), range));
+      assert.deepEqual(markers[0].getRange().serialize(), range);
     };
 
     const getFirstMarker = (markerLayer) => markerLayer.findMarkers({})[0];
@@ -362,8 +360,6 @@ describe("TextBuffer", () => {
 
     describe("selections marker layer's selective snapshotting on createCheckpoint, groupChangesSinceCheckpoint", () => {
       it("skips snapshotting of other marker layers with the same role as the selectionsMarkerLayer", function (t) {
-        t.mock.fn();
-
         const args = [];
         t.mock.method(buffer, "createMarkerSnapshot", (arg) => args.push(arg));
 
@@ -371,25 +367,25 @@ describe("TextBuffer", () => {
         const checkpoint2 = buffer.createCheckpoint();
         const checkpoint3 = buffer.createCheckpoint({ selectionsMarkerLayer: markerLayers[2] });
         const checkpoint4 = buffer.createCheckpoint({ selectionsMarkerLayer: markerLayers[1] });
-        assert.ok(isEqual(args, [markerLayers[0], undefined, markerLayers[2], markerLayers[1]]));
+        assert.equal(args.length, 4);
+        assert.equal(args[0], markerLayers[0]);
+        assert.equal(args[1], undefined);
+        assert.equal(args[2], markerLayers[2]);
+        assert.equal(args[3], markerLayers[1]);
 
         buffer.groupChangesSinceCheckpoint(checkpoint4, { selectionsMarkerLayer: markerLayers[0] });
         buffer.groupChangesSinceCheckpoint(checkpoint3, { selectionsMarkerLayer: markerLayers[2] });
         buffer.groupChangesSinceCheckpoint(checkpoint2);
         buffer.groupChangesSinceCheckpoint(checkpoint1, { selectionsMarkerLayer: markerLayers[1] });
-        assert.ok(
-          isEqual(args, [
-            markerLayers[0],
-            undefined,
-            markerLayers[2],
-            markerLayers[1],
-
-            markerLayers[0],
-            markerLayers[2],
-            undefined,
-            markerLayers[1],
-          ]),
-        );
+        assert.equal(args.length, 8);
+        assert.equal(args[0], markerLayers[0]);
+        assert.equal(args[1], undefined);
+        assert.equal(args[2], markerLayers[2]);
+        assert.equal(args[3], markerLayers[1]);
+        assert.equal(args[4], markerLayers[0]);
+        assert.equal(args[5], markerLayers[2]);
+        assert.equal(args[6], undefined);
+        assert.equal(args[7], markerLayers[1]);
       });
     });
   });
@@ -856,7 +852,7 @@ describe("TextBuffer", () => {
 
       it("returns an empty list of changes when no change has been made since the checkpoint", function () {
         const checkpoint = buffer.createCheckpoint();
-        assert.ok(isEqual(buffer.getChangesSinceCheckpoint(checkpoint), []));
+        assert.deepEqual(buffer.getChangesSinceCheckpoint(checkpoint), []);
       });
 
       it("returns an empty list of changes when the checkpoint doesn't exist", function () {
@@ -865,7 +861,7 @@ describe("TextBuffer", () => {
           buffer.append("def\n");
         });
         buffer.append("ghi\n");
-        assert.ok(isEqual(buffer.getChangesSinceCheckpoint(-1), []));
+        assert.deepEqual(buffer.getChangesSinceCheckpoint(-1), []);
       });
     });
 
@@ -926,23 +922,19 @@ three
 four\
 `,
         );
-        assert.ok(
-          isEqual(marker.getRange(), [
-            [0, 1],
-            [2, 3],
-          ]),
-        );
-        assert.ok(isEqual(marker.getProperties(), { a: "c" }));
+        assert.deepEqual(marker.getRange().serialize(), [
+          [0, 1],
+          [2, 3],
+        ]);
+        assert.deepEqual(marker.getProperties(), { a: "c" });
 
         buffer.undo();
         assert.equal(buffer.getText(), "one\n");
-        assert.ok(
-          isEqual(marker.getRange(), [
-            [0, 1],
-            [0, 2],
-          ]),
-        );
-        assert.ok(isEqual(marker.getProperties(), { a: "b" }));
+        assert.deepEqual(marker.getRange().serialize(), [
+          [0, 1],
+          [0, 2],
+        ]);
+        assert.deepEqual(marker.getProperties(), { a: "b" });
 
         buffer.redo();
         assert.equal(
@@ -954,13 +946,11 @@ three
 four\
 `,
         );
-        assert.ok(
-          isEqual(marker.getRange(), [
-            [0, 1],
-            [2, 3],
-          ]),
-        );
-        assert.ok(isEqual(marker.getProperties(), { a: "c" }));
+        assert.deepEqual(marker.getRange().serialize(), [
+          [0, 1],
+          [2, 3],
+        ]);
+        assert.deepEqual(marker.getProperties(), { a: "c" });
       });
 
       it("skips any later checkpoints when grouping changes", function () {
@@ -1101,10 +1091,10 @@ three\
 
       assert.equal(buffer.groupLastChanges(), true);
       buffer.undo();
-      assert.ok(isEqual(marker.getHeadPosition(), [0, 0]));
+      assert.deepEqual(marker.getHeadPosition().serialize(), [0, 0]);
       assert.equal(buffer.getText(), "a");
       buffer.redo();
-      assert.ok(isEqual(marker.getHeadPosition(), [0, 2]));
+      assert.deepEqual(marker.getHeadPosition().serialize(), [0, 2]);
       buffer.undo();
 
       // Group two bare changes
@@ -1202,84 +1192,80 @@ three\
       const history = buffer.getHistory(3);
       assert.equal(history.baseText, "Lorem ipsum dolor ");
       assert.equal(history.nextCheckpointId, buffer.createCheckpoint());
-      assert.ok(
-        isEqual(history.undoStack, [
-          {
-            type: "checkpoint",
-            id: checkpoint1,
-            markers: markersSnapshotAtCheckpoint1,
-          },
-          {
-            type: "transaction",
-            changes: [
-              {
-                oldStart: Point(0, 18),
-                oldEnd: Point(0, 18),
-                newStart: Point(0, 18),
-                newEnd: Point(0, 22),
-                oldText: "",
-                newText: "sit ",
-              },
-            ],
-            markersBefore: markersSnapshotAtCheckpoint1,
-            markersAfter: markersSnapshotAtCheckpoint1,
-          },
-          {
-            type: "transaction",
-            changes: [
-              {
-                oldStart: Point(0, 22),
-                oldEnd: Point(0, 22),
-                newStart: Point(0, 22),
-                newEnd: Point(0, 27),
-                oldText: "",
-                newText: "amet ",
-              },
-            ],
-            markersBefore: markersSnapshotAtCheckpoint1,
-            markersAfter: markersSnapshotAtCheckpoint1,
-          },
-        ]),
-      );
-      assert.ok(
-        isEqual(history.redoStack, [
-          {
-            type: "transaction",
-            changes: [
-              {
-                oldStart: Point(0, 38),
-                oldEnd: Point(0, 38),
-                newStart: Point(0, 38),
-                newEnd: Point(0, 48),
-                oldText: "",
-                newText: "adipiscit ",
-              },
-            ],
-            markersBefore: markersSnapshotAtCheckpoint2,
-            markersAfter: markersSnapshotAtCheckpoint2,
-          },
-          {
-            type: "checkpoint",
-            id: checkpoint2,
-            markers: markersSnapshotAtCheckpoint2,
-          },
-          {
-            type: "transaction",
-            changes: [
-              {
-                oldStart: Point(0, 27),
-                oldEnd: Point(0, 27),
-                newStart: Point(0, 27),
-                newEnd: Point(0, 38),
-                oldText: "",
-                newText: "consecteur ",
-              },
-            ],
-            markersBefore: markersSnapshotAtCheckpoint1,
-            markersAfter: markersSnapshotAtCheckpoint1,
-          },
-        ]),
-      );
+      assert.deepEqual(history.undoStack, [
+        {
+          type: "checkpoint",
+          id: checkpoint1,
+          markers: markersSnapshotAtCheckpoint1,
+        },
+        {
+          type: "transaction",
+          changes: [
+            {
+              oldStart: { row: 0, column: 18 },
+              oldEnd: { row: 0, column: 18 },
+              newStart: { row: 0, column: 18 },
+              newEnd: { row: 0, column: 22 },
+              oldText: "",
+              newText: "sit ",
+            },
+          ],
+          markersBefore: markersSnapshotAtCheckpoint1,
+          markersAfter: markersSnapshotAtCheckpoint1,
+        },
+        {
+          type: "transaction",
+          changes: [
+            {
+              oldStart: { row: 0, column: 22 },
+              oldEnd: { row: 0, column: 22 },
+              newStart: { row: 0, column: 22 },
+              newEnd: { row: 0, column: 27 },
+              oldText: "",
+              newText: "amet ",
+            },
+          ],
+          markersBefore: markersSnapshotAtCheckpoint1,
+          markersAfter: markersSnapshotAtCheckpoint1,
+        },
+      ]);
+      assert.deepEqual(history.redoStack, [
+        {
+          type: "transaction",
+          changes: [
+            {
+              oldStart: { row: 0, column: 38 },
+              oldEnd: { row: 0, column: 38 },
+              newStart: { row: 0, column: 38 },
+              newEnd: { row: 0, column: 48 },
+              oldText: "",
+              newText: "adipiscit ",
+            },
+          ],
+          markersBefore: markersSnapshotAtCheckpoint2,
+          markersAfter: markersSnapshotAtCheckpoint2,
+        },
+        {
+          type: "checkpoint",
+          id: checkpoint2,
+          markers: markersSnapshotAtCheckpoint2,
+        },
+        {
+          type: "transaction",
+          changes: [
+            {
+              oldStart: { row: 0, column: 27 },
+              oldEnd: { row: 0, column: 27 },
+              newStart: { row: 0, column: 27 },
+              newEnd: { row: 0, column: 38 },
+              oldText: "",
+              newText: "consecteur ",
+            },
+          ],
+          markersBefore: markersSnapshotAtCheckpoint1,
+          markersAfter: markersSnapshotAtCheckpoint1,
+        },
+      ]);
 
       buffer.createCheckpoint();
       buffer.append("x");

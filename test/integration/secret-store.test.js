@@ -1,6 +1,5 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
 
@@ -177,20 +176,18 @@ describe("SecretStore", () => {
 
   it("uses the asynchronous safe-storage contract and persists replacement ciphertext", async (t) => {
     let encryptedValue = "enc:first";
+    const decryption = Promise.resolve({
+      result: "first",
+      replacementCiphertext: Buffer.from("enc:first:new").toString("base64"),
+    });
+    const availability = Promise.resolve(true);
     const safeStorage = {
-      isAsyncEncryptionAvailable: t.mock.fn(constant(Promise.resolve(true))),
+      isAsyncEncryptionAvailable: t.mock.fn(() => availability),
       encryptStringAsync: t.mock.fn(async (value) => {
         encryptedValue = `enc:${value}:new`;
         return Buffer.from(encryptedValue);
       }),
-      decryptStringAsync: t.mock.fn(
-        constant(
-          Promise.resolve({
-            result: "first",
-            replacementCiphertext: Buffer.from("enc:first:new").toString("base64"),
-          }),
-        ),
-      ),
+      decryptStringAsync: t.mock.fn(() => decryption),
     };
     const store = new SecretStore({ safeStorage, storagePath });
     store.entries = new Map([["key", Buffer.from("enc:first").toString("base64")]]);

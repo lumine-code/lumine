@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { openSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -36,7 +35,7 @@ describe("TextEditor", () => {
           [2, 1],
         ],
       ]);
-      assert.ok(!isEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges()));
+      assert.notDeepEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges());
     });
   });
   describe(".destroy()", () => {
@@ -76,7 +75,7 @@ describe("TextEditor", () => {
         events.push("editor-destroyed");
       });
       editor.destroy();
-      assert.ok(isEqual(events, ["buffer-destroyed", "editor-destroyed"]));
+      assert.deepEqual(events, ["buffer-destroyed", "editor-destroyed"]);
     });
   });
 });

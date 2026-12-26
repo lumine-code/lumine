@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const {
   openSampleEditor,
   enableJavaScript,
@@ -35,7 +34,7 @@ describe("TextEditor", () => {
               editor.indent();
               assert.match(buffer.lineForRow(13), /^\s+$/);
               assert.equal(buffer.lineForRow(13).length, 4);
-              assert.ok(isEqual(editor.getCursorBufferPosition(), [13, 4]));
+              assert.deepEqual(editor.getCursorBufferPosition().serialize(), [13, 4]);
 
               buffer.insert([13, 0], "  ");
               editor.setCursorBufferPosition([13, 6]);
@@ -64,7 +63,7 @@ describe("TextEditor", () => {
                 editor.indent({ autoIndent: true });
                 assert.match(buffer.lineForRow(5), /^\s+$/);
                 assert.equal(buffer.lineForRow(5).length, 6);
-                assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 6]));
+                assert.deepEqual(editor.getCursorBufferPosition().serialize(), [5, 6]);
               });
 
               it("respects the tab stops when cursor is in the middle of a tab", () => {
@@ -74,7 +73,7 @@ describe("TextEditor", () => {
                 editor.indent({ autoIndent: true });
                 assert.match(buffer.lineForRow(13), /^\s+$/);
                 assert.equal(buffer.lineForRow(13).length, 4);
-                assert.ok(isEqual(editor.getCursorBufferPosition(), [13, 4]));
+                assert.deepEqual(editor.getCursorBufferPosition().serialize(), [13, 4]);
 
                 buffer.insert([13, 0], "  ");
                 editor.setCursorBufferPosition([13, 6]);
@@ -91,7 +90,7 @@ describe("TextEditor", () => {
                 editor.setCursorBufferPosition([5, 0]);
                 editor.indent({ autoIndent: true });
                 assert.match(buffer.lineForRow(5), /^\t\t\t$/);
-                assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 3]));
+                assert.deepEqual(editor.getCursorBufferPosition().serialize(), [5, 3]);
               });
 
               describe("when the difference between the suggested level of indentation and the current level of indentation is greater than 0 but less than 1", () => {
@@ -102,7 +101,7 @@ describe("TextEditor", () => {
 
                   editor.indent({ autoIndent: true });
                   assert.equal(buffer.lineForRow(1), "\ttest");
-                  assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 1]));
+                  assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 1]);
                 });
               });
             });
@@ -116,7 +115,7 @@ describe("TextEditor", () => {
                 editor.indent({ autoIndent: true });
                 assert.match(buffer.lineForRow(7), /^\s+$/);
                 assert.equal(buffer.lineForRow(7).length, 8);
-                assert.ok(isEqual(editor.getCursorBufferPosition(), [7, 8]));
+                assert.deepEqual(editor.getCursorBufferPosition().serialize(), [7, 8]);
               });
             });
 
@@ -128,7 +127,7 @@ describe("TextEditor", () => {
                 editor.setCursorBufferPosition([7, 1]);
                 editor.indent({ autoIndent: true });
                 assert.match(buffer.lineForRow(7), /^\t\t\t\t$/);
-                assert.ok(isEqual(editor.getCursorBufferPosition(), [7, 4]));
+                assert.deepEqual(editor.getCursorBufferPosition().serialize(), [7, 4]);
               });
             });
           });
@@ -154,13 +153,19 @@ describe("TextEditor", () => {
           assert.doesNotMatch(buffer.lineForRow(0), /^\t/);
           editor.indent();
           assert.match(buffer.lineForRow(0), /^\t/);
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
-          assert.ok(isEqual(editor.getCursorScreenPosition(), [0, editor.getTabLength()]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 1]);
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+            0,
+            editor.getTabLength(),
+          ]);
 
           editor.indent();
           assert.match(buffer.lineForRow(0), /^\t\t/);
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
-          assert.ok(isEqual(editor.getCursorScreenPosition(), [0, editor.getTabLength() * 2]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 2]);
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+            0,
+            editor.getTabLength() * 2,
+          ]);
         });
       });
     });
@@ -175,12 +180,10 @@ describe("TextEditor", () => {
             ]);
             editor.indentSelectedRows();
             assert.equal(buffer.lineForRow(0), "  var quicksort = function () {");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [0, 3 + editor.getTabLength()],
-                [0, 3 + editor.getTabLength()],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [0, 3 + editor.getTabLength()],
+              [0, 3 + editor.getTabLength()],
+            ]);
           });
         });
 
@@ -194,12 +197,10 @@ describe("TextEditor", () => {
             ]);
             editor.indentSelectedRows();
             assert.equal(buffer.lineForRow(0), "\tvar quicksort = function () {");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [0, 3 + 1],
-                [0, 3 + 1],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [0, 3 + 1],
+              [0, 3 + 1],
+            ]);
           });
         });
       });
@@ -216,12 +217,10 @@ describe("TextEditor", () => {
               buffer.lineForRow(0),
               `${editor.getTabText()}var quicksort = function () {`,
             );
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [0, 4 + editor.getTabLength()],
-                [0, 14 + editor.getTabLength()],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [0, 4 + editor.getTabLength()],
+              [0, 14 + editor.getTabLength()],
+            ]);
           });
         });
 
@@ -235,12 +234,10 @@ describe("TextEditor", () => {
             ]);
             editor.indentSelectedRows();
             assert.equal(buffer.lineForRow(0), "\tvar quicksort = function () {");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [0, 4 + 1],
-                [0, 14 + 1],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [0, 4 + 1],
+              [0, 14 + 1],
+            ]);
           });
         });
       });
@@ -256,12 +253,10 @@ describe("TextEditor", () => {
             assert.equal(buffer.lineForRow(9), "    };");
             assert.equal(buffer.lineForRow(10), "");
             assert.equal(buffer.lineForRow(11), "    return sort(Array.apply(this, arguments));");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [9, 1 + editor.getTabLength()],
-                [11, 15 + editor.getTabLength()],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [9, 1 + editor.getTabLength()],
+              [11, 15 + editor.getTabLength()],
+            ]);
           });
 
           it("does not indent the last row if the selection ends at column 0", () => {
@@ -273,12 +268,10 @@ describe("TextEditor", () => {
             assert.equal(buffer.lineForRow(9), "    };");
             assert.equal(buffer.lineForRow(10), "");
             assert.equal(buffer.lineForRow(11), "  return sort(Array.apply(this, arguments));");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [9, 1 + editor.getTabLength()],
-                [11, 0],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [9, 1 + editor.getTabLength()],
+              [11, 0],
+            ]);
           });
         });
 
@@ -294,12 +287,10 @@ describe("TextEditor", () => {
             assert.equal(buffer.lineForRow(9), "\t\t};");
             assert.equal(buffer.lineForRow(10), "");
             assert.equal(buffer.lineForRow(11), "\t\treturn sort(Array.apply(this, arguments));");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRange(), [
-                [9, 1 + 1],
-                [11, 15 + 1],
-              ]),
-            );
+            assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+              [9, 1 + 1],
+              [11, 15 + 1],
+            ]);
           });
         });
       });
@@ -314,12 +305,10 @@ describe("TextEditor", () => {
           ]);
           editor.outdentSelectedRows();
           assert.equal(buffer.lineForRow(1), "var sort = function(items) {");
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [1, 3 - editor.getTabLength()],
-              [1, 3 - editor.getTabLength()],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [1, 3 - editor.getTabLength()],
+            [1, 3 - editor.getTabLength()],
+          ]);
         });
 
         it("outdents when indent is less than a tab length", () => {
@@ -365,12 +354,10 @@ describe("TextEditor", () => {
           ]);
           editor.outdentSelectedRows();
           assert.equal(buffer.lineForRow(1), "var sort = function(items) {");
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [1, 4 - editor.getTabLength()],
-              [1, 14 - editor.getTabLength()],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [1, 4 - editor.getTabLength()],
+            [1, 14 - editor.getTabLength()],
+          ]);
         });
       });
 
@@ -388,12 +375,10 @@ describe("TextEditor", () => {
             buffer.lineForRow(3),
             "  var pivot = items.shift(), current, left = [], right = [];",
           );
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [0, 1],
-              [3, 15 - editor.getTabLength()],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [0, 1],
+            [3, 15 - editor.getTabLength()],
+          ]);
         });
 
         it("does not outdent the last line of the selection if it ends at column 0", () => {
@@ -410,12 +395,10 @@ describe("TextEditor", () => {
             "    var pivot = items.shift(), current, left = [], right = [];",
           );
 
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [0, 1],
-              [3, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [0, 1],
+            [3, 0],
+          ]);
         });
       });
     });

@@ -1,6 +1,5 @@
 const { describe, beforeEach, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const specClock = require("../../spec/helpers/test-clock")();
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const PaneContainer = require("../../src/workspace/panes/pane-container");
@@ -12,7 +11,8 @@ describe("PaneContainer", () => {
   let confirm, params;
 
   beforeEach((t) => {
-    confirm = t.mock.method(lumine.applicationDelegate, "confirm", constant(Promise.resolve(0)));
+    const confirmation = Promise.resolve(0);
+    confirm = t.mock.method(lumine.applicationDelegate, "confirm", () => confirmation);
     params = {
       location: "center",
       config: lumine.config,
@@ -1013,7 +1013,8 @@ describe("PaneContainer", () => {
     });
 
     it("returns true if the user saves all modified files when prompted", async () => {
-      confirm.mock.mockImplementation(constant(Promise.resolve(0)));
+      const confirmation = Promise.resolve(0);
+      confirm.mock.mockImplementation(() => confirmation);
       const saved = await container.confirmClose();
       assert.equal(confirm.mock.callCount(), 2);
       assert.ok(saved);
@@ -1037,7 +1038,8 @@ describe("PaneContainer", () => {
     });
 
     it("returns false if the user cancels saving any modified file", async () => {
-      confirm.mock.mockImplementation(constant(Promise.resolve(1)));
+      const confirmation = Promise.resolve(1);
+      confirm.mock.mockImplementation(() => confirmation);
       const saved = await container.confirmClose();
       assert.equal(confirm.mock.callCount(), 1);
       assert.ok(!saved);

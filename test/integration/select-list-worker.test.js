@@ -1,6 +1,5 @@
 const { describe, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const { beforeEach } = require("node:test");
 describe("SelectList worker search", () => {
   let testMocks;
@@ -525,7 +524,8 @@ describe("SelectList worker search", () => {
 
   it("delays the filtering indicator for 250 ms and preserves it across superseded queries", (t) => {
     list = lumine.workspace.buildSelectList(options());
-    t.mock.method(list, "updateComponent", constant(Promise.resolve()));
+    const componentUpdate = Promise.resolve();
+    t.mock.method(list, "updateComponent", () => componentUpdate);
     const clock = t.mock.timers;
     clock.enable({ apis: ["setTimeout"] });
     const pending = () => ({ controller: new AbortController(), promise: Promise.resolve() });

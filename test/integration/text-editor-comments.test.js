@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const TextEditor = require("../../src/editor/text-editor");
 const TextBuffer = require("../../src/buffer/text-buffer");
 
@@ -27,12 +26,10 @@ describe("TextEditor advanced behavior", () => {
         "    //   current < pivot ? left.push(current) : right.push(current);",
       );
       assert.equal(editor.lineTextForBufferRow(7), "    // }");
-      assert.ok(
-        isEqual(editor.getSelectedBufferRange(), [
-          [4, 8],
-          [7, 8],
-        ]),
-      );
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+        [4, 8],
+        [7, 8],
+      ]);
 
       editor.toggleLineCommentsInSelection();
       assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
@@ -144,23 +141,19 @@ describe("TextEditor advanced behavior", () => {
       editor.toggleLineCommentsInSelection();
 
       assert.equal(editor.lineTextForBufferRow(10), "// ");
-      assert.ok(
-        isEqual(editor.getSelectedBufferRange(), [
-          [10, 3],
-          [10, 3],
-        ]),
-      );
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+        [10, 3],
+        [10, 3],
+      ]);
       editor.backspace();
       assert.equal(editor.lineTextForBufferRow(10), "//");
 
       editor.toggleLineCommentsInSelection();
       assert.equal(editor.lineTextForBufferRow(10), "");
-      assert.ok(
-        isEqual(editor.getSelectedBufferRange(), [
-          [10, 0],
-          [10, 0],
-        ]),
-      );
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+        [10, 0],
+        [10, 0],
+      ]);
     });
 
     it("uncomments when the line has leading whitespace", () => {

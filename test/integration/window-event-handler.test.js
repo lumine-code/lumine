@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
 const WindowEventHandler = require("../../src/app/renderer/window-event-handler");
 const trackPaneFocus = require("../../src/workspace/panes/pane-focus");
@@ -86,11 +85,8 @@ describe("WindowEventHandler", () => {
 
     it("routes main-window caption input without dispatching or cancelling DOM mouse input", (t) => {
       const auxiliary = auxiliaryDOMWindow();
-      t.mock.method(
-        lumine.workspace,
-        "getWindows",
-        constant([presentation(17, window), presentation(-18, auxiliary)]),
-      );
+      const windows = [presentation(17, window), presentation(-18, auxiliary)];
+      t.mock.method(lumine.workspace, "getWindows", () => windows);
       const caption = t.mock.fn();
       const mouseDown = t.mock.fn();
       const auxiliaryCaption = t.mock.fn();
@@ -116,11 +112,8 @@ describe("WindowEventHandler", () => {
 
     it("routes auxiliary caption input only to the matching presentation using its Event constructor", (t) => {
       const auxiliary = auxiliaryDOMWindow();
-      t.mock.method(
-        lumine.workspace,
-        "getWindows",
-        constant([presentation(17, window), presentation(-18, auxiliary)]),
-      );
+      const windows = [presentation(17, window), presentation(-18, auxiliary)];
+      t.mock.method(lumine.workspace, "getWindows", () => windows);
       const mainCaption = t.mock.fn();
       const caption = t.mock.fn();
       window.addEventListener("lumine:native-caption-mousedown", mainCaption);
@@ -144,7 +137,8 @@ describe("WindowEventHandler", () => {
         const title = titleBar.appendChild(document.createElement("span"));
         document.body.appendChild(titleBar);
         const auxiliary = auxiliaryDOMWindow({ target: title, devicePixelRatio });
-        t.mock.method(lumine.workspace, "getWindows", constant([presentation(-18, auxiliary)]));
+        const windows = [presentation(-18, auxiliary)];
+        t.mock.method(lumine.workspace, "getWindows", () => windows);
         const caption = t.mock.fn();
         auxiliary.addEventListener("lumine:native-caption-mousedown", caption);
         try {
@@ -170,7 +164,8 @@ describe("WindowEventHandler", () => {
       const icon = button.appendChild(document.createElement("span"));
       document.body.appendChild(titleBar);
       const auxiliary = auxiliaryDOMWindow({ target: icon });
-      t.mock.method(lumine.workspace, "getWindows", constant([presentation(-18, auxiliary)]));
+      const windows = [presentation(-18, auxiliary)];
+      t.mock.method(lumine.workspace, "getWindows", () => windows);
       const caption = t.mock.fn();
       auxiliary.addEventListener("lumine:native-caption-mousedown", caption);
       try {
@@ -189,7 +184,8 @@ describe("WindowEventHandler", () => {
       const text = editor.appendChild(document.createElement("span"));
       document.body.appendChild(editor);
       const auxiliary = auxiliaryDOMWindow();
-      t.mock.method(lumine.workspace, "getWindows", constant([presentation(-18, auxiliary)]));
+      const windows = [presentation(-18, auxiliary)];
+      t.mock.method(lumine.workspace, "getWindows", () => windows);
       const caption = t.mock.fn();
       auxiliary.addEventListener("lumine:native-caption-mousedown", caption);
       try {
@@ -209,11 +205,8 @@ describe("WindowEventHandler", () => {
       document.body.appendChild(titleBar);
       const first = auxiliaryDOMWindow({ target: titleBar, devicePixelRatio: 1 });
       const second = auxiliaryDOMWindow({ target: titleBar, devicePixelRatio: 2 });
-      t.mock.method(
-        lumine.workspace,
-        "getWindows",
-        constant([presentation(-18, first), presentation(-19, second)]),
-      );
+      const windows = [presentation(-18, first), presentation(-19, second)];
+      t.mock.method(lumine.workspace, "getWindows", () => windows);
       const firstCaption = t.mock.fn();
       const secondCaption = t.mock.fn();
       first.addEventListener("lumine:native-caption-mousedown", firstCaption);
@@ -234,15 +227,12 @@ describe("WindowEventHandler", () => {
       const destroyed = auxiliaryDOMWindow();
       const closed = auxiliaryDOMWindow();
       closed.closed = true;
-      t.mock.method(
-        lumine.workspace,
-        "getWindows",
-        constant([
-          { ...presentation(-18, destroyed), isDestroyed: () => true },
-          presentation(-19, closed),
-          presentation(-20, null),
-        ]),
-      );
+      const windows = [
+        { ...presentation(-18, destroyed), isDestroyed: () => true },
+        presentation(-19, closed),
+        presentation(-20, null),
+      ];
+      t.mock.method(lumine.workspace, "getWindows", () => windows);
       const caption = t.mock.fn();
       destroyed.addEventListener("lumine:native-caption-mousedown", caption);
       closed.addEventListener("lumine:native-caption-mousedown", caption);
@@ -254,7 +244,8 @@ describe("WindowEventHandler", () => {
 
     it("unsubscribes from native caption input when disposed", (t) => {
       const auxiliary = auxiliaryDOMWindow();
-      t.mock.method(lumine.workspace, "getWindows", constant([presentation(-18, auxiliary)]));
+      const windows = [presentation(-18, auxiliary)];
+      t.mock.method(lumine.workspace, "getWindows", () => windows);
       const caption = t.mock.fn();
       auxiliary.addEventListener("lumine:native-caption-mousedown", caption);
 
@@ -380,7 +371,8 @@ describe("WindowEventHandler", () => {
     });
 
     it("does not mark a requested reload before the main process accepts it", async (t) => {
-      t.mock.method(lumine.window, "reload", constant(Promise.resolve()));
+      const reloadResult = Promise.resolve();
+      t.mock.method(lumine.window, "reload", () => reloadResult);
 
       window.dispatchEvent(new CustomEvent("window:reload"));
       await Promise.resolve();
@@ -402,7 +394,8 @@ describe("WindowEventHandler", () => {
 
   describe("when a link is clicked", () => {
     it("opens the http, https, and mailto links in an external application", (t) => {
-      t.mock.method(lumine.shell, "openExternal", constant(Promise.resolve()));
+      const openResult = Promise.resolve();
+      t.mock.method(lumine.shell, "openExternal", () => openResult);
 
       const link = document.createElement("a");
       const linkChild = document.createElement("span");
@@ -443,7 +436,8 @@ describe("WindowEventHandler", () => {
 
     it("warns when the operating system cannot open an external link", async (t) => {
       const error = new Error("No browser is available");
-      t.mock.method(lumine.shell, "openExternal", constant(Promise.reject(error)));
+      const openResult = Promise.reject(error);
+      t.mock.method(lumine.shell, "openExternal", () => openResult);
       t.mock.method(lumine.notifications, "addWarning", () => {});
       const link = document.createElement("a");
       link.href = "https://example.com";

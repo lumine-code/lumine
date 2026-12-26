@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const Point = require("../../src/text/point");
 const Range = require("../../src/text/range");
 const DisplayLayer = require("../../src/buffer/display/display-layer");
@@ -144,14 +143,8 @@ describe("TextBuffer", () => {
           startIndex: 2,
           oldEndIndex: 16,
           newEndIndex: 19,
-          oldRange: [
-            [0, 2],
-            [2, 3],
-          ],
-          newRange: [
-            [0, 2],
-            [2, 4],
-          ],
+          oldRange: Range(Point(0, 2), Point(2, 3)),
+          newRange: Range(Point(0, 2), Point(2, 4)),
           oldText: "llo\nworld\r\nhow",
           newText: "y there\r\ncat\nwhat",
         };
@@ -160,73 +153,65 @@ describe("TextBuffer", () => {
           startIndex: 12,
           oldEndIndex: 13,
           newEndIndex: 15,
-          oldRange: [
-            [1, 1],
-            [1, 2],
-          ],
-          newRange: [
-            [1, 1],
-            [1, 4],
-          ],
+          oldRange: Range(Point(1, 1), Point(1, 2)),
+          newRange: Range(Point(1, 1), Point(1, 4)),
           oldText: "a",
           newText: "abc",
         };
-        assert.ok(
-          isEqual(events, [
-            { source: "language-mode", event: changeEvent1 },
-            { source: "display-layer-1", event: changeEvent1 },
-            { source: "display-layer-2", event: changeEvent1 },
+        assert.deepEqual(events, [
+          { source: "language-mode", event: changeEvent1 },
+          { source: "display-layer-1", event: changeEvent1 },
+          { source: "display-layer-2", event: changeEvent1 },
 
-            { source: "language-mode", event: changeEvent2 },
-            { source: "display-layer-1", event: changeEvent2 },
-            { source: "display-layer-2", event: changeEvent2 },
+          { source: "language-mode", event: changeEvent2 },
+          { source: "display-layer-1", event: changeEvent2 },
+          { source: "display-layer-2", event: changeEvent2 },
 
-            {
-              source: "buffer",
-              event: {
-                origin: "edit",
-                oldRange: Range(Point(0, 2), Point(2, 3)),
-                newRange: Range(Point(0, 2), Point(2, 4)),
-                changes: [
-                  {
-                    oldRange: Range(Point(0, 2), Point(2, 3)),
-                    newRange: Range(Point(0, 2), Point(2, 4)),
-                    oldText: "llo\nworld\r\nhow",
-                    newText: "y there\r\ncabct\nwhat",
-                  },
-                ],
-              },
-            },
-            {
-              source: "display-layer-event",
-              event: [
+          {
+            source: "buffer",
+            event: {
+              origin: "edit",
+              oldRange: { start: { row: 0, column: 2 }, end: { row: 2, column: 3 } },
+              newRange: { start: { row: 0, column: 2 }, end: { row: 2, column: 4 } },
+              changes: [
                 {
-                  oldRange: Range(Point(0, 0), Point(3, 0)),
-                  newRange: Range(Point(0, 0), Point(3, 0)),
-                  origin: "edit",
+                  oldRange: { start: { row: 0, column: 2 }, end: { row: 2, column: 3 } },
+                  newRange: { start: { row: 0, column: 2 }, end: { row: 2, column: 4 } },
+                  oldText: "llo\nworld\r\nhow",
+                  newText: "y there\r\ncabct\nwhat",
                 },
               ],
             },
-          ]),
-        );
+          },
+          {
+            source: "display-layer-event",
+            event: [
+              {
+                oldRange: Range(Point(0, 0), Point(3, 0)),
+                newRange: Range(Point(0, 0), Point(3, 0)),
+                origin: "edit",
+              },
+            ],
+          },
+        ]);
       });
     });
 
     it("returns the newRange of the change", () => {
-      return assert.ok(
-        isEqual(
-          buffer.setTextInRange(
+      return assert.deepEqual(
+        buffer
+          .setTextInRange(
             [
               [0, 2],
               [2, 3],
             ],
             "y there\r\ncat\nwhat",
-          ),
-          [
-            [0, 2],
-            [2, 4],
-          ],
-        ),
+          )
+          .serialize(),
+        [
+          [0, 2],
+          [2, 4],
+        ],
       );
     });
 
@@ -281,18 +266,14 @@ describe("TextBuffer", () => {
 
       buffer.setTextInRange(Range(Point(0, 2), Point(0, 4)), "y y");
 
-      assert.ok(
-        isEqual(changedOldRange, [
-          [0, 2],
-          [0, 4],
-        ]),
-      );
-      assert.ok(
-        isEqual(changedNewRange, [
-          [0, 2],
-          [0, 5],
-        ]),
-      );
+      assert.deepEqual(changedOldRange.serialize(), [
+        [0, 2],
+        [0, 4],
+      ]);
+      assert.deepEqual(changedNewRange.serialize(), [
+        [0, 2],
+        [0, 5],
+      ]);
     });
 
     describe("when the undo option is 'skip'", function () {
@@ -345,24 +326,22 @@ describe("TextBuffer", () => {
           { undo: "skip" },
         );
         assert.equal(markerLayerUpdateEventsCount, 1);
-        assert.ok(
-          isEqual(markerChangeEvents, [
-            {
-              wasValid: true,
-              isValid: true,
-              hadTail: true,
-              hasTail: true,
-              oldProperties: {},
-              newProperties: {},
-              oldHeadPosition: Point(0, 3),
-              newHeadPosition: Point(0, 2),
-              oldTailPosition: Point(0, 0),
-              newTailPosition: Point(0, 0),
-              textChanged: true,
-              origin: "edit",
-            },
-          ]),
-        );
+        assert.deepEqual(markerChangeEvents, [
+          {
+            wasValid: true,
+            isValid: true,
+            hadTail: true,
+            hasTail: true,
+            oldProperties: {},
+            newProperties: {},
+            oldHeadPosition: Point(0, 3),
+            newHeadPosition: Point(0, 2),
+            oldTailPosition: Point(0, 0),
+            newTailPosition: Point(0, 0),
+            textChanged: true,
+            origin: "edit",
+          },
+        ]);
         markerChangeEvents.length = 0;
 
         buffer.transact(() =>
@@ -376,24 +355,22 @@ describe("TextBuffer", () => {
           ),
         );
         assert.equal(markerLayerUpdateEventsCount, 2);
-        assert.ok(
-          isEqual(markerChangeEvents, [
-            {
-              wasValid: true,
-              isValid: true,
-              hadTail: true,
-              hasTail: true,
-              oldProperties: {},
-              newProperties: {},
-              oldHeadPosition: Point(0, 2),
-              newHeadPosition: Point(0, 1),
-              oldTailPosition: Point(0, 0),
-              newTailPosition: Point(0, 0),
-              textChanged: true,
-              origin: "edit",
-            },
-          ]),
-        );
+        assert.deepEqual(markerChangeEvents, [
+          {
+            wasValid: true,
+            isValid: true,
+            hadTail: true,
+            hasTail: true,
+            oldProperties: {},
+            newProperties: {},
+            oldHeadPosition: Point(0, 2),
+            newHeadPosition: Point(0, 1),
+            oldTailPosition: Point(0, 0),
+            newTailPosition: Point(0, 0),
+            textChanged: true,
+            origin: "edit",
+          },
+        ]);
       });
 
       it("still emits text change events (regression)", async () => {
@@ -514,58 +491,52 @@ describe("TextBuffer", () => {
             ],
             "\r",
           );
-          assert.ok(
-            isEqual(changeEvents[2].changes, [
-              {
-                oldRange: [
-                  [5, 1],
-                  [5, 3],
-                ],
-                newRange: [
-                  [5, 1],
-                  [6, 0],
-                ],
-                oldText: "ik",
-                newText: "\r\n",
-              },
-            ]),
-          );
+          assertChangesEqual(changeEvents[2].changes, [
+            {
+              oldRange: [
+                [5, 1],
+                [5, 3],
+              ],
+              newRange: [
+                [5, 1],
+                [6, 0],
+              ],
+              oldText: "ik",
+              newText: "\r\n",
+            },
+          ]);
 
           buffer.undo();
-          assert.ok(
-            isEqual(changeEvents[3].changes, [
-              {
-                oldRange: [
-                  [5, 1],
-                  [6, 0],
-                ],
-                newRange: [
-                  [5, 1],
-                  [5, 3],
-                ],
-                oldText: "\r\n",
-                newText: "ik",
-              },
-            ]),
-          );
+          assertChangesEqual(changeEvents[3].changes, [
+            {
+              oldRange: [
+                [5, 1],
+                [6, 0],
+              ],
+              newRange: [
+                [5, 1],
+                [5, 3],
+              ],
+              oldText: "\r\n",
+              newText: "ik",
+            },
+          ]);
 
           buffer.redo();
-          assert.ok(
-            isEqual(changeEvents[4].changes, [
-              {
-                oldRange: [
-                  [5, 1],
-                  [5, 3],
-                ],
-                newRange: [
-                  [5, 1],
-                  [6, 0],
-                ],
-                oldText: "ik",
-                newText: "\r\n",
-              },
-            ]),
-          );
+          assertChangesEqual(changeEvents[4].changes, [
+            {
+              oldRange: [
+                [5, 1],
+                [5, 3],
+              ],
+              newRange: [
+                [5, 1],
+                [6, 0],
+              ],
+              oldText: "ik",
+              newText: "\r\n",
+            },
+          ]);
         });
       });
 
@@ -770,14 +741,14 @@ describe("TextBuffer", () => {
   describe("::clipPosition(position)", function () {
     it("returns a valid position closest to the given position", function (t) {
       buffer = createBuffer(t, { text: "hello\nworld\r\nhow are you doing?" });
-      assert.ok(isEqual(buffer.clipPosition([-1, -1]), [0, 0]));
-      assert.ok(isEqual(buffer.clipPosition([-1, 2]), [0, 0]));
-      assert.ok(isEqual(buffer.clipPosition([0, -1]), [0, 0]));
-      assert.ok(isEqual(buffer.clipPosition([0, 20]), [0, 5]));
-      assert.ok(isEqual(buffer.clipPosition([1, -1]), [1, 0]));
-      assert.ok(isEqual(buffer.clipPosition([1, 20]), [1, 5]));
-      assert.ok(isEqual(buffer.clipPosition([10, 0]), [2, 18]));
-      assert.ok(isEqual(buffer.clipPosition([Infinity, 0]), [2, 18]));
+      assert.deepEqual(buffer.clipPosition([-1, -1]).serialize(), [0, 0]);
+      assert.deepEqual(buffer.clipPosition([-1, 2]).serialize(), [0, 0]);
+      assert.deepEqual(buffer.clipPosition([0, -1]).serialize(), [0, 0]);
+      assert.deepEqual(buffer.clipPosition([0, 20]).serialize(), [0, 5]);
+      assert.deepEqual(buffer.clipPosition([1, -1]).serialize(), [1, 0]);
+      assert.deepEqual(buffer.clipPosition([1, 20]).serialize(), [1, 5]);
+      assert.deepEqual(buffer.clipPosition([10, 0]).serialize(), [2, 18]);
+      assert.deepEqual(buffer.clipPosition([Infinity, 0]).serialize(), [2, 18]);
     });
 
     it("throws an error when given an invalid point", function (t) {
@@ -821,33 +792,31 @@ describe("TextBuffer", () => {
     });
 
     it("returns the position for the given absolute character offset", function () {
-      assert.ok(isEqual(buffer.positionForCharacterIndex(0), [0, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(1), [0, 1]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(4), [0, 4]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(5), [1, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(6), [1, 1]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(8), [1, 3]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(10), [2, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(11), [2, 1]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(14), [3, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(19), [3, 5]));
+      assert.deepEqual(buffer.positionForCharacterIndex(0).serialize(), [0, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(1).serialize(), [0, 1]);
+      assert.deepEqual(buffer.positionForCharacterIndex(4).serialize(), [0, 4]);
+      assert.deepEqual(buffer.positionForCharacterIndex(5).serialize(), [1, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(6).serialize(), [1, 1]);
+      assert.deepEqual(buffer.positionForCharacterIndex(8).serialize(), [1, 3]);
+      assert.deepEqual(buffer.positionForCharacterIndex(10).serialize(), [2, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(11).serialize(), [2, 1]);
+      assert.deepEqual(buffer.positionForCharacterIndex(14).serialize(), [3, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(19).serialize(), [3, 5]);
     });
 
     it("clips the given offset before translating", function () {
-      assert.ok(isEqual(buffer.positionForCharacterIndex(-1), [0, 0]));
-      assert.ok(isEqual(buffer.positionForCharacterIndex(20), [3, 5]));
+      assert.deepEqual(buffer.positionForCharacterIndex(-1).serialize(), [0, 0]);
+      assert.deepEqual(buffer.positionForCharacterIndex(20).serialize(), [3, 5]);
     });
   });
 
   describe("::getRange()", () => {
     it("returns the range of the entire buffer text", function (t) {
       buffer = createBuffer(t, "abc\ndef\nghi");
-      assert.ok(
-        isEqual(buffer.getRange(), [
-          [0, 0],
-          [2, 3],
-        ]),
-      );
+      assert.deepEqual(buffer.getRange().serialize(), [
+        [0, 0],
+        [2, 3],
+      ]);
     });
   });
 
@@ -865,64 +834,48 @@ describe("TextBuffer", () => {
 
     describe("if includeNewline is false (the default)", () => {
       it("returns a range from the beginning of the line to the end of the line", function () {
-        assert.ok(
-          isEqual(buffer.rangeForRow(0), [
-            [0, 0],
-            [0, 4],
-          ]),
-        );
-        assert.ok(
-          isEqual(buffer.rangeForRow(1), [
-            [1, 0],
-            [1, 9],
-          ]),
-        );
-        assert.ok(
-          isEqual(buffer.rangeForRow(2), [
-            [2, 0],
-            [2, 7],
-          ]),
-        );
+        assert.deepEqual(buffer.rangeForRow(0).serialize(), [
+          [0, 0],
+          [0, 4],
+        ]);
+        assert.deepEqual(buffer.rangeForRow(1).serialize(), [
+          [1, 0],
+          [1, 9],
+        ]);
+        assert.deepEqual(buffer.rangeForRow(2).serialize(), [
+          [2, 0],
+          [2, 7],
+        ]);
       });
     });
 
     describe("if includeNewline is true", () => {
       it("returns a range from the beginning of the line to the beginning of the next (if it exists)", function () {
-        assert.ok(
-          isEqual(buffer.rangeForRow(0, true), [
-            [0, 0],
-            [1, 0],
-          ]),
-        );
-        assert.ok(
-          isEqual(buffer.rangeForRow(1, true), [
-            [1, 0],
-            [2, 0],
-          ]),
-        );
-        assert.ok(
-          isEqual(buffer.rangeForRow(2, true), [
-            [2, 0],
-            [2, 7],
-          ]),
-        );
+        assert.deepEqual(buffer.rangeForRow(0, true).serialize(), [
+          [0, 0],
+          [1, 0],
+        ]);
+        assert.deepEqual(buffer.rangeForRow(1, true).serialize(), [
+          [1, 0],
+          [2, 0],
+        ]);
+        assert.deepEqual(buffer.rangeForRow(2, true).serialize(), [
+          [2, 0],
+          [2, 7],
+        ]);
       });
     });
 
     describe("if the given row is out of range", () => {
       it("returns the range of the nearest valid row", function () {
-        assert.ok(
-          isEqual(buffer.rangeForRow(-1), [
-            [0, 0],
-            [0, 4],
-          ]),
-        );
-        assert.ok(
-          isEqual(buffer.rangeForRow(10), [
-            [2, 0],
-            [2, 7],
-          ]),
-        );
+        assert.deepEqual(buffer.rangeForRow(-1).serialize(), [
+          [0, 0],
+          [0, 4],
+        ]);
+        assert.deepEqual(buffer.rangeForRow(10).serialize(), [
+          [2, 0],
+          [2, 7],
+        ]);
       });
     });
   });

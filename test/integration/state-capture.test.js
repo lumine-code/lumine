@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const Package = require("../../src/packages/package");
 
 describe("workspace state capture", () => {
@@ -73,8 +72,10 @@ describe("workspace state capture", () => {
         },
       },
     };
-    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
-    const serialize = t.mock.method(lumine, "serialize", constant({ prepared: true }));
+    const loadedPackages = [pack];
+    t.mock.method(lumine.packages, "getLoadedPackages", () => loadedPackages);
+    const preparedState = { prepared: true };
+    const serialize = t.mock.method(lumine, "serialize", () => preparedState);
     const capture = lumine.captureState({ isUnloading: true });
     await started;
     assert.equal(serialize.mock.callCount(), 0);
@@ -96,7 +97,8 @@ describe("workspace state capture", () => {
         },
       },
     };
-    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
+    const loadedPackages = [pack];
+    t.mock.method(lumine.packages, "getLoadedPackages", () => loadedPackages);
     t.mock.method(lumine, "serialize", () => ({ ready: prepare.mock.callCount() }));
     assert.deepEqual(await lumine.captureState(), { ready: 1 });
     assert.equal(lumine.serialize.mock.callCount(), 1);
@@ -106,27 +108,24 @@ describe("workspace state capture", () => {
     const started = Promise.withResolvers();
     const release = Promise.withResolvers();
     const error = new Error("failed preparation");
-    t.mock.method(
-      lumine.packages,
-      "getLoadedPackages",
-      constant([
-        {
-          name: "slow",
-          mainInitialized: true,
-          mainModule: { prepareToSerialize: () => release.promise },
-        },
-        {
-          name: "failed",
-          mainInitialized: true,
-          mainModule: {
-            prepareToSerialize() {
-              started.resolve();
-              throw error;
-            },
+    const loadedPackages = [
+      {
+        name: "slow",
+        mainInitialized: true,
+        mainModule: { prepareToSerialize: () => release.promise },
+      },
+      {
+        name: "failed",
+        mainInitialized: true,
+        mainModule: {
+          prepareToSerialize() {
+            started.resolve();
+            throw error;
           },
         },
-      ]),
-    );
+      },
+    ];
+    t.mock.method(lumine.packages, "getLoadedPackages", () => loadedPackages);
     let finished = false;
     const result = lumine.captureState().catch((failure) => {
       finished = true;
@@ -152,8 +151,10 @@ describe("workspace state capture", () => {
         },
       },
     };
-    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
-    t.mock.method(lumine, "serialize", constant({ ready: true }));
+    const loadedPackages = [pack];
+    t.mock.method(lumine.packages, "getLoadedPackages", () => loadedPackages);
+    const readyState = { ready: true };
+    t.mock.method(lumine, "serialize", () => readyState);
     assert.deepEqual(await lumine.captureState(), { ready: true });
     assert.equal(next.prepareToSerialize.mock.callCount(), 1);
     next.prepareToSerialize.mock.mockImplementation(() => {
@@ -165,7 +166,8 @@ describe("workspace state capture", () => {
   it("rechecks the package generation after the final JSON conversion", async (t) => {
     const pack = { name: "test-owner", mainInitialized: true, mainModule: {} };
     const current = {};
-    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
+    const loadedPackages = [pack];
+    t.mock.method(lumine.packages, "getLoadedPackages", () => loadedPackages);
     t.mock.method(lumine, "serialize", () => ({
       toJSON() {
         const ready = pack.mainModule === current;
@@ -179,17 +181,14 @@ describe("workspace state capture", () => {
 
   it("retries a payload invalidated by another prepared package", async (t) => {
     const prepare = t.mock.fn();
-    t.mock.method(
-      lumine.packages,
-      "getLoadedPackages",
-      constant([
-        {
-          name: "initialized-document-owner",
-          mainInitialized: true,
-          mainModule: { prepareToSerialize: prepare },
-        },
-      ]),
-    );
+    const loadedPackages = [
+      {
+        name: "initialized-document-owner",
+        mainInitialized: true,
+        mainModule: { prepareToSerialize: prepare },
+      },
+    ];
+    t.mock.method(lumine.packages, "getLoadedPackages", () => loadedPackages);
     const changed = Object.assign(new Error("changed"), { code: "STATE_SNAPSHOT_CHANGED" });
     t.mock.method(lumine, "serialize", globalThis.mockResult.sequence([undefined]));
     lumine.serialize.mock.mockImplementation(() => {

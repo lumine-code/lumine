@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const {
   assertPixels,
@@ -1222,7 +1221,7 @@ describe("TextEditorComponent", () => {
         clientX: decorationElementClientRect.left,
         clientY: decorationElementClientRect.top,
       });
-      assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+      assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
 
       const childElementClientRect = childElement.getBoundingClientRect();
       component.didMouseDownOnContent({
@@ -1232,7 +1231,7 @@ describe("TextEditorComponent", () => {
         clientX: childElementClientRect.left,
         clientY: childElementClientRect.top,
       });
-      assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+      assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
     });
 
     it("uses the order property to control the order of block decorations at the same screen row", async () => {

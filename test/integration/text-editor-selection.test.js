@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { createSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -19,12 +18,10 @@ describe("TextEditor", () => {
     describe(".getLastSelection()", () => {
       it("creates a new selection at (0, 0) if the last selection has been destroyed", () => {
         editor.getLastSelection().destroy();
-        assert.ok(
-          isEqual(editor.getLastSelection().getBufferRange(), [
-            [0, 0],
-            [0, 0],
-          ]),
-        );
+        assert.deepEqual(editor.getLastSelection().getBufferRange().serialize(), [
+          [0, 0],
+          [0, 0],
+        ]);
       });
 
       it("doesn't get stuck in a infinite loop when called from ::onDidAddCursor after the last selection has been destroyed (regression)", () => {
@@ -34,12 +31,10 @@ describe("TextEditor", () => {
           callCount++;
           editor.getLastSelection();
         });
-        assert.ok(
-          isEqual(editor.getLastSelection().getBufferRange(), [
-            [0, 0],
-            [0, 0],
-          ]),
-        );
+        assert.deepEqual(editor.getLastSelection().getBufferRange().serialize(), [
+          [0, 0],
+          [0, 0],
+        ]);
         assert.equal(callCount, 1);
       });
     });
@@ -47,12 +42,10 @@ describe("TextEditor", () => {
     describe(".getSelections()", () => {
       it("creates a new selection at (0, 0) if the last selection has been destroyed", () => {
         editor.getLastSelection().destroy();
-        assert.ok(
-          isEqual(editor.getSelections()[0].getBufferRange(), [
-            [0, 0],
-            [0, 0],
-          ]),
-        );
+        assert.deepEqual(editor.getSelections()[0].getBufferRange().serialize(), [
+          [0, 0],
+          [0, 0],
+        ]);
       });
     });
 
@@ -70,30 +63,22 @@ describe("TextEditor", () => {
         assert.notEqual(rangeChangedHandler.mock.callCount(), 0);
         const eventObject = rangeChangedHandler.mock.calls.at(-1).arguments[0];
 
-        assert.ok(
-          isEqual(eventObject.oldBufferRange, [
-            [3, 0],
-            [4, 5],
-          ]),
-        );
-        assert.ok(
-          isEqual(eventObject.oldScreenRange, [
-            [3, 0],
-            [4, 5],
-          ]),
-        );
-        assert.ok(
-          isEqual(eventObject.newBufferRange, [
-            [3, 0],
-            [6, 2],
-          ]),
-        );
-        assert.ok(
-          isEqual(eventObject.newScreenRange, [
-            [3, 0],
-            [6, 2],
-          ]),
-        );
+        assert.deepEqual(eventObject.oldBufferRange.serialize(), [
+          [3, 0],
+          [4, 5],
+        ]);
+        assert.deepEqual(eventObject.oldScreenRange.serialize(), [
+          [3, 0],
+          [4, 5],
+        ]);
+        assert.deepEqual(eventObject.newBufferRange.serialize(), [
+          [3, 0],
+          [6, 2],
+        ]);
+        assert.deepEqual(eventObject.newScreenRange.serialize(), [
+          [3, 0],
+          [6, 2],
+        ]);
         assert.equal(eventObject.selection, selection);
       });
     });
@@ -113,61 +98,45 @@ describe("TextEditor", () => {
         const [selection1, selection2] = editor.getSelections();
 
         editor.selectRight();
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [0, 9],
-            [0, 14],
-          ]),
-        );
-        assert.ok(
-          isEqual(selection2.getBufferRange(), [
-            [3, 16],
-            [3, 22],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [0, 9],
+          [0, 14],
+        ]);
+        assert.deepEqual(selection2.getBufferRange().serialize(), [
+          [3, 16],
+          [3, 22],
+        ]);
 
         editor.selectLeft();
         editor.selectLeft();
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [0, 9],
-            [0, 12],
-          ]),
-        );
-        assert.ok(
-          isEqual(selection2.getBufferRange(), [
-            [3, 16],
-            [3, 20],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [0, 9],
+          [0, 12],
+        ]);
+        assert.deepEqual(selection2.getBufferRange().serialize(), [
+          [3, 16],
+          [3, 20],
+        ]);
 
         editor.selectDown();
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [0, 9],
-            [1, 12],
-          ]),
-        );
-        assert.ok(
-          isEqual(selection2.getBufferRange(), [
-            [3, 16],
-            [4, 20],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [0, 9],
+          [1, 12],
+        ]);
+        assert.deepEqual(selection2.getBufferRange().serialize(), [
+          [3, 16],
+          [4, 20],
+        ]);
 
         editor.selectUp();
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [0, 9],
-            [0, 12],
-          ]),
-        );
-        assert.ok(
-          isEqual(selection2.getBufferRange(), [
-            [3, 16],
-            [3, 20],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [0, 9],
+          [0, 12],
+        ]);
+        assert.deepEqual(selection2.getBufferRange().serialize(), [
+          [3, 16],
+          [3, 20],
+        ]);
       });
 
       it("merges selections when they intersect when moving down", () => {
@@ -188,13 +157,12 @@ describe("TextEditor", () => {
         const [selection1] = editor.getSelections();
 
         editor.selectDown();
-        assert.ok(isEqual(editor.getSelections(), [selection1]));
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [0, 9],
-            [4, 25],
-          ]),
-        );
+        assert.equal(editor.getSelections().length, 1);
+        assert.equal(editor.getSelections()[0], selection1);
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [0, 9],
+          [4, 25],
+        ]);
         assert.ok(!selection1.isReversed());
       });
 
@@ -216,13 +184,11 @@ describe("TextEditor", () => {
 
         editor.selectUp();
         assert.equal(editor.getSelections().length, 1);
-        assert.ok(isEqual(editor.getSelections(), [selection1]));
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [0, 0],
-            [1, 20],
-          ]),
-        );
+        assert.equal(editor.getSelections()[0], selection1);
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [0, 0],
+          [1, 20],
+        ]);
         assert.ok(selection1.isReversed());
       });
 
@@ -243,13 +209,12 @@ describe("TextEditor", () => {
         const [selection1] = editor.getSelections();
 
         editor.selectLeft();
-        assert.ok(isEqual(editor.getSelections(), [selection1]));
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [0, 8],
-            [1, 20],
-          ]),
-        );
+        assert.equal(editor.getSelections().length, 1);
+        assert.equal(editor.getSelections()[0], selection1);
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [0, 8],
+          [1, 20],
+        ]);
         assert.ok(selection1.isReversed());
       });
 
@@ -267,13 +232,12 @@ describe("TextEditor", () => {
         const [selection1] = editor.getSelections();
 
         editor.selectRight();
-        assert.ok(isEqual(editor.getSelections(), [selection1]));
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [0, 9],
-            [1, 21],
-          ]),
-        );
+        assert.equal(editor.getSelections().length, 1);
+        assert.equal(editor.getSelections()[0], selection1);
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [0, 9],
+          [1, 21],
+        ]);
         assert.ok(!selection1.isReversed());
       });
 
@@ -283,12 +247,10 @@ describe("TextEditor", () => {
 
         editor.selectRight();
 
-        assert.ok(
-          isEqual(editor.getSelectedScreenRange(), [
-            [0, 1],
-            [0, 2],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedScreenRange().serialize(), [
+          [0, 1],
+          [0, 2],
+        ]);
         assert.equal(screenLineCount.mock.callCount(), 0);
       });
 
@@ -330,60 +292,44 @@ describe("TextEditor", () => {
           const [selection1, selection2] = editor.getSelections();
 
           editor.selectRight(2);
-          assert.ok(
-            isEqual(selection1.getBufferRange(), [
-              [0, 9],
-              [0, 15],
-            ]),
-          );
-          assert.ok(
-            isEqual(selection2.getBufferRange(), [
-              [3, 16],
-              [3, 23],
-            ]),
-          );
+          assert.deepEqual(selection1.getBufferRange().serialize(), [
+            [0, 9],
+            [0, 15],
+          ]);
+          assert.deepEqual(selection2.getBufferRange().serialize(), [
+            [3, 16],
+            [3, 23],
+          ]);
 
           editor.selectLeft(3);
-          assert.ok(
-            isEqual(selection1.getBufferRange(), [
-              [0, 9],
-              [0, 12],
-            ]),
-          );
-          assert.ok(
-            isEqual(selection2.getBufferRange(), [
-              [3, 16],
-              [3, 20],
-            ]),
-          );
+          assert.deepEqual(selection1.getBufferRange().serialize(), [
+            [0, 9],
+            [0, 12],
+          ]);
+          assert.deepEqual(selection2.getBufferRange().serialize(), [
+            [3, 16],
+            [3, 20],
+          ]);
 
           editor.selectDown(3);
-          assert.ok(
-            isEqual(selection1.getBufferRange(), [
-              [0, 9],
-              [3, 12],
-            ]),
-          );
-          assert.ok(
-            isEqual(selection2.getBufferRange(), [
-              [3, 16],
-              [6, 20],
-            ]),
-          );
+          assert.deepEqual(selection1.getBufferRange().serialize(), [
+            [0, 9],
+            [3, 12],
+          ]);
+          assert.deepEqual(selection2.getBufferRange().serialize(), [
+            [3, 16],
+            [6, 20],
+          ]);
 
           editor.selectUp(2);
-          assert.ok(
-            isEqual(selection1.getBufferRange(), [
-              [0, 9],
-              [1, 12],
-            ]),
-          );
-          assert.ok(
-            isEqual(selection2.getBufferRange(), [
-              [3, 16],
-              [4, 20],
-            ]),
-          );
+          assert.deepEqual(selection1.getBufferRange().serialize(), [
+            [0, 9],
+            [1, 12],
+          ]);
+          assert.deepEqual(selection2.getBufferRange().serialize(), [
+            [3, 16],
+            [4, 20],
+          ]);
         });
       });
     });
@@ -400,18 +346,14 @@ describe("TextEditor", () => {
         const selections = editor.getSelections();
         assert.equal(selections.length, 2);
         const [selection1, selection2] = selections;
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [3, 0],
-            [4, 5],
-          ]),
-        );
-        assert.ok(
-          isEqual(selection2.getBufferRange(), [
-            [5, 6],
-            [6, 2],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [3, 0],
+          [4, 5],
+        ]);
+        assert.deepEqual(selection2.getBufferRange().serialize(), [
+          [5, 6],
+          [6, 2],
+        ]);
       });
     });
 
@@ -427,18 +369,14 @@ describe("TextEditor", () => {
         const selections = editor.getSelections();
         assert.equal(selections.length, 2);
         const [selection1, selection2] = selections;
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [3, 0],
-            [4, 5],
-          ]),
-        );
-        assert.ok(
-          isEqual(selection2.getScreenRange(), [
-            [5, 6],
-            [6, 2],
-          ]),
-        );
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [3, 0],
+          [4, 5],
+        ]);
+        assert.deepEqual(selection2.getScreenRange().serialize(), [
+          [5, 6],
+          [6, 2],
+        ]);
       });
 
       describe("when selecting with an initial screen range", () => {
@@ -466,12 +404,10 @@ describe("TextEditor", () => {
 
         const selections = editor.getSelections();
         assert.equal(selections.length, 1);
-        assert.ok(
-          isEqual(selections[0].getScreenRange(), [
-            [3, 0],
-            [10, 0],
-          ]),
-        );
+        assert.deepEqual(selections[0].getScreenRange().serialize(), [
+          [3, 0],
+          [10, 0],
+        ]);
       });
     });
 
@@ -488,12 +424,10 @@ describe("TextEditor", () => {
 
         const selections = editor.getSelections();
         assert.equal(selections.length, 1);
-        assert.ok(
-          isEqual(selections[0].getScreenRange(), [
-            [0, 0],
-            [5, 6],
-          ]),
-        );
+        assert.deepEqual(selections[0].getScreenRange().serialize(), [
+          [0, 0],
+          [5, 6],
+        ]);
       });
 
       it("merges selections if they intersect, maintaining the directionality of the last selection", () => {
@@ -505,12 +439,10 @@ describe("TextEditor", () => {
         let selections = editor.getSelections();
         assert.equal(selections.length, 1);
         let [selection1] = selections;
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [3, 10],
-            [6, 27],
-          ]),
-        );
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [3, 10],
+          [6, 27],
+        ]);
         assert.ok(!selection1.isReversed());
 
         editor.addCursorAtScreenPosition([7, 4]);
@@ -519,12 +451,10 @@ describe("TextEditor", () => {
         selections = editor.getSelections();
         assert.equal(selections.length, 1);
         [selection1] = selections;
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [3, 10],
-            [7, 4],
-          ]),
-        );
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [3, 10],
+          [7, 4],
+        ]);
         assert.ok(selection1.isReversed());
       });
     });
@@ -535,13 +465,11 @@ describe("TextEditor", () => {
         editor.addCursorAtScreenPosition([10, 0]);
         editor.selectToTop();
         assert.equal(editor.getCursors().length, 1);
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
-        assert.ok(
-          isEqual(editor.getLastSelection().getBufferRange(), [
-            [0, 0],
-            [11, 2],
-          ]),
-        );
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
+        assert.deepEqual(editor.getLastSelection().getBufferRange().serialize(), [
+          [0, 0],
+          [11, 2],
+        ]);
         assert.ok(editor.getLastSelection().isReversed());
       });
     });
@@ -552,13 +480,11 @@ describe("TextEditor", () => {
         editor.addCursorAtScreenPosition([9, 3]);
         editor.selectToBottom();
         assert.equal(editor.getCursors().length, 1);
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [12, 2]));
-        assert.ok(
-          isEqual(editor.getLastSelection().getBufferRange(), [
-            [9, 3],
-            [12, 2],
-          ]),
-        );
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [12, 2]);
+        assert.deepEqual(editor.getLastSelection().getBufferRange().serialize(), [
+          [9, 3],
+          [12, 2],
+        ]);
         assert.ok(!editor.getLastSelection().isReversed());
       });
     });
@@ -566,7 +492,7 @@ describe("TextEditor", () => {
     describe(".selectAll()", () => {
       it("selects the entire buffer", () => {
         editor.selectAll();
-        assert.ok(isEqual(editor.getLastSelection().getBufferRange(), buffer.getRange()));
+        assert.deepEqual(editor.getLastSelection().getBufferRange(), buffer.getRange());
       });
     });
 
@@ -579,24 +505,20 @@ describe("TextEditor", () => {
 
         assert.equal(editor.getCursors().length, 2);
         const [cursor1, cursor2] = editor.getCursors();
-        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 0]));
-        assert.ok(isEqual(cursor2.getBufferPosition(), [11, 0]));
+        assert.deepEqual(cursor1.getBufferPosition().serialize(), [12, 0]);
+        assert.deepEqual(cursor2.getBufferPosition().serialize(), [11, 0]);
 
         assert.equal(editor.getSelections().length, 2);
         const [selection1, selection2] = editor.getSelections();
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [12, 0],
-            [12, 2],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [12, 0],
+          [12, 2],
+        ]);
         assert.ok(selection1.isReversed());
-        assert.ok(
-          isEqual(selection2.getBufferRange(), [
-            [11, 0],
-            [11, 3],
-          ]),
-        );
+        assert.deepEqual(selection2.getBufferRange().serialize(), [
+          [11, 0],
+          [11, 3],
+        ]);
         assert.ok(selection2.isReversed());
       });
     });
@@ -610,24 +532,20 @@ describe("TextEditor", () => {
 
         assert.equal(editor.getCursors().length, 2);
         const [cursor1, cursor2] = editor.getCursors();
-        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 2]));
-        assert.ok(isEqual(cursor2.getBufferPosition(), [11, 44]));
+        assert.deepEqual(cursor1.getBufferPosition().serialize(), [12, 2]);
+        assert.deepEqual(cursor2.getBufferPosition().serialize(), [11, 44]);
 
         assert.equal(editor.getSelections().length, 2);
         const [selection1, selection2] = editor.getSelections();
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [12, 0],
-            [12, 2],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [12, 0],
+          [12, 2],
+        ]);
         assert.ok(!selection1.isReversed());
-        assert.ok(
-          isEqual(selection2.getBufferRange(), [
-            [11, 3],
-            [11, 44],
-          ]),
-        );
+        assert.deepEqual(selection2.getBufferRange().serialize(), [
+          [11, 3],
+          [11, 44],
+        ]);
         assert.ok(!selection2.isReversed());
       });
     });
@@ -636,32 +554,26 @@ describe("TextEditor", () => {
       it("selects to the entire line (including newlines) at given row", () => {
         editor.setCursorScreenPosition([1, 2]);
         editor.selectLinesContainingCursors();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [1, 0],
-            [2, 0],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [1, 0],
+          [2, 0],
+        ]);
         assert.equal(editor.getSelectedText(), "  var sort = function(items) {\n");
 
         editor.setCursorScreenPosition([12, 2]);
         editor.selectLinesContainingCursors();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [12, 0],
-            [12, 2],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [12, 0],
+          [12, 2],
+        ]);
 
         editor.setCursorBufferPosition([0, 2]);
         editor.selectLinesContainingCursors();
         editor.selectLinesContainingCursors();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [0, 0],
-            [2, 0],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [0, 0],
+          [2, 0],
+        ]);
       });
 
       describe("when the selection spans multiple row", () => {
@@ -672,12 +584,10 @@ describe("TextEditor", () => {
             [3, 20],
           ]);
           editor.selectLinesContainingCursors();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [1, 0],
-              [4, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [1, 0],
+            [4, 0],
+          ]);
         });
       });
     });

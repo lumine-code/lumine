@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const CSON = require("@lumine-code/season");
 const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
@@ -215,19 +214,11 @@ describe("Tree-sitter update budgets", () => {
     mode.ensureQueriesForLayersSync("indentsQuery");
     const root = mode.rootLanguageLayer;
     const child = Object.create(root);
-    let available = false,
-      finish;
+    let available = false;
+    const { promise: transaction, resolve: finish } = Promise.withResolvers();
     child.getOrParseTree = t.mock.fn(() => (available ? root.tree : null));
     t.mock.method(mode, "controllingLayerAtPoint", (point) => (point.row === 0 ? root : child));
-    t.mock.method(
-      mode,
-      "atTransactionEnd",
-      constant(
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-      ),
-    );
+    t.mock.method(mode, "atTransactionEnd", () => transaction);
     const result = mode.indentResolver.suggestedIndentForBufferRow(1, 4);
     assert.equal(typeof result?.then, "function");
     assert.equal(child.getOrParseTree.mock.callCount(), 1);
@@ -489,16 +480,8 @@ describe("Tree-sitter update budgets", () => {
 
   it("discards an asynchronous indentation hint after another text revision", async (t) => {
     await start("value = 1\nnext = 2\n");
-    let resolve;
-    t.mock.method(
-      editor,
-      "suggestedIndentForBufferRow",
-      constant(
-        new Promise((done) => {
-          resolve = done;
-        }),
-      ),
-    );
+    const { promise: indentHint, resolve } = Promise.withResolvers();
+    t.mock.method(editor, "suggestedIndentForBufferRow", () => indentHint);
     const pending = editor.autoIndentBufferRow(1);
     editor.getBuffer().append("later = 3\n");
     resolve(4);

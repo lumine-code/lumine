@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -69,8 +68,8 @@ describe("TextEditor", () => {
 
       const cursors = editor.getCursors();
       assert.equal(cursors.length, 2);
-      assert.ok(isEqual(cursors[0].getScreenPosition(), [0, 5]));
-      assert.ok(isEqual(cursors[1].getScreenPosition(), [1, 8]));
+      assert.deepEqual(cursors[0].getScreenPosition().serialize(), [0, 5]);
+      assert.deepEqual(cursors[1].getScreenPosition().serialize(), [1, 8]);
     });
 
     it("restores cursor position for multiple selections", () => {
@@ -90,8 +89,8 @@ describe("TextEditor", () => {
 
       const cursors = editor.getCursors();
       assert.equal(cursors.length, 2);
-      assert.ok(isEqual(cursors[0].getScreenPosition(), [0, 5]));
-      assert.ok(isEqual(cursors[1].getScreenPosition(), [1, 4]));
+      assert.deepEqual(cursors[0].getScreenPosition().serialize(), [0, 5]);
+      assert.deepEqual(cursors[1].getScreenPosition().serialize(), [1, 4]);
     });
 
     it("deletes a line only once when multiple selections are on the same line", () => {

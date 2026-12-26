@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const assert = require("node:assert/strict");
 const Point = require("../../src/text/point");
 
@@ -21,7 +20,7 @@ function verifyChangeEvent(displayLayer, fn) {
   const expectedTokenLines = getTokens(displayLayerCopy);
   updateTokenLines(previousTokenLines, displayLayerCopy, allChanges);
   displayLayerCopy.destroy();
-  assert.ok(isEqual(previousTokenLines, expectedTokenLines));
+  assert.deepEqual(previousTokenLines, expectedTokenLines);
 }
 
 function verifyLineLengths(displayLayer) {
@@ -38,85 +37,71 @@ function expectPositionTranslations(displayLayer, translations) {
     if (Array.isArray(bufferPositions)) {
       const [backwardBufferPosition, forwardBufferPosition] = bufferPositions;
 
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenPosition(screenPosition, {
-            clipDirection: "backward",
-          }),
-          backwardBufferPosition,
-        ),
+      assert.deepEqual(
+        displayLayer.translateScreenPosition(screenPosition, {
+          clipDirection: "backward",
+        }),
+        backwardBufferPosition,
         `translateScreenPosition(Point${screenPosition}, {clipDirection: 'backward'})`,
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenPosition(screenPosition, {
-            clipDirection: "forward",
-          }),
-          forwardBufferPosition,
-        ),
+      assert.deepEqual(
+        displayLayer.translateScreenPosition(screenPosition, {
+          clipDirection: "forward",
+        }),
+        forwardBufferPosition,
         `translateScreenPosition(Point${screenPosition}, {clipDirection: 'forward'})`,
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.clipScreenPosition(screenPosition, {
-            clipDirection: "backward",
-          }),
-          displayLayer.translateBufferPosition(backwardBufferPosition, {
-            clipDirection: "backward",
-          }),
-        ),
+      assert.deepEqual(
+        displayLayer.clipScreenPosition(screenPosition, {
+          clipDirection: "backward",
+        }),
+        displayLayer.translateBufferPosition(backwardBufferPosition, {
+          clipDirection: "backward",
+        }),
         `clipScreenPosition(Point${screenPosition}, {clipDirection: 'backward'})`,
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.clipScreenPosition(screenPosition, {
-            clipDirection: "forward",
-          }),
-          displayLayer.translateBufferPosition(forwardBufferPosition, {
-            clipDirection: "forward",
-          }),
-        ),
+      assert.deepEqual(
+        displayLayer.clipScreenPosition(screenPosition, {
+          clipDirection: "forward",
+        }),
+        displayLayer.translateBufferPosition(forwardBufferPosition, {
+          clipDirection: "forward",
+        }),
         `clipScreenPosition(Point${screenPosition}, {clipDirection: 'forward'})`,
       );
     } else {
       const bufferPosition = bufferPositions;
-      assert.ok(
-        isEqual(displayLayer.translateScreenPosition(screenPosition), bufferPosition),
+      assert.deepEqual(
+        displayLayer.translateScreenPosition(screenPosition),
+        bufferPosition,
         `translateScreenPosition(Point${screenPosition})`,
       );
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenPosition(screenPosition, { clipDirection: "forward" }),
-          bufferPosition,
-        ),
+      assert.deepEqual(
+        displayLayer.translateScreenPosition(screenPosition, { clipDirection: "forward" }),
+        bufferPosition,
         `translateScreenPosition(Point${screenPosition}, {clipDirection: 'forward'})`,
       );
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenPosition(screenPosition, { clipDirection: "backward" }),
-          bufferPosition,
-        ),
+      assert.deepEqual(
+        displayLayer.translateScreenPosition(screenPosition, { clipDirection: "backward" }),
+        bufferPosition,
         `translateScreenPosition(Point${screenPosition}, {clipDirection: 'backward'})`,
       );
-      assert.ok(
-        isEqual(displayLayer.translateBufferPosition(bufferPosition), screenPosition),
+      assert.deepEqual(
+        displayLayer.translateBufferPosition(bufferPosition),
+        screenPosition,
         `translateScreenPosition(Point${bufferPosition})`,
       );
-      assert.ok(
-        isEqual(
-          displayLayer.translateBufferPosition(bufferPosition, { clipDirection: "forward" }),
-          screenPosition,
-        ),
+      assert.deepEqual(
+        displayLayer.translateBufferPosition(bufferPosition, { clipDirection: "forward" }),
+        screenPosition,
         `translateScreenPosition(Point${bufferPosition}, {clipDirection: 'forward'})`,
       );
-      assert.ok(
-        isEqual(
-          displayLayer.translateBufferPosition(bufferPosition, { clipDirection: "backward" }),
-          screenPosition,
-        ),
+      assert.deepEqual(
+        displayLayer.translateBufferPosition(bufferPosition, { clipDirection: "backward" }),
+        screenPosition,
         `translateScreenPosition(Point${bufferPosition}, {clipDirection: 'backward'})`,
       );
     }
@@ -136,18 +121,21 @@ function expectTokenBoundaries(displayLayer, expectedTokens) {
 
       const { text, open, close } = expectedTokens.shift();
 
-      assert.ok(
-        isEqual(token.text, text),
+      assert.equal(
+        token.text,
+        text,
         "Text of token with start position " + Point(screenRow, screenColumn),
       );
 
-      assert.ok(
-        isEqual(token.closeTags, close),
+      assert.deepEqual(
+        token.closeTags,
+        close,
         "Close tags of token with start position " + Point(screenRow, screenColumn),
       );
 
-      assert.ok(
-        isEqual(token.openTags, open),
+      assert.deepEqual(
+        token.openTags,
+        open,
         "Open tags of token with start position: " + Point(screenRow, screenColumn),
       );
 

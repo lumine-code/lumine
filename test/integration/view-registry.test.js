@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const { setTimeout: waitForTask } = require("node:timers/promises");
 const ViewRegistry = require("../../src/ui/view-registry");
 
@@ -292,13 +291,10 @@ describe("ViewRegistry", () => {
         cancelAnimationFrame() {},
       };
       registry = withWindows([registered]);
-      t.mock.method(
-        registry.lumineEnvironment.workspace,
-        "getFocusedWindow",
-        constant({
-          getDOMWindow: () => unregistered,
-        }),
-      );
+      const focusedWindow = {
+        getDOMWindow: () => unregistered,
+      };
+      t.mock.method(registry.lumineEnvironment.workspace, "getFocusedWindow", () => focusedWindow);
       const updated = t.mock.fn();
       registry.updateDocument(updated);
       const done = registry.getNextUpdatePromise();

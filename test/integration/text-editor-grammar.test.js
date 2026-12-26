@@ -1,8 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
-const _ = require("@lumine-code/underscore-plus");
 const TextEditor = require("../../src/editor/text-editor");
 const TextBuffer = require("../../src/buffer/text-buffer");
 const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
@@ -14,7 +12,7 @@ describe("TextEditor advanced behavior", () => {
     it("returns the null grammar scope before a language package is active", () => {
       editor = new TextEditor({ buffer: new TextBuffer() });
       const scopeDescriptor = editor.scopeDescriptorForBufferPosition([0, 0]);
-      assert.ok(isEqual(scopeDescriptor.getScopesArray(), ["text.plain.null-grammar"]));
+      assert.deepEqual(scopeDescriptor.getScopesArray(), ["text.plain.null-grammar"]);
     });
   });
 
@@ -47,12 +45,10 @@ describe("TextEditor advanced behavior", () => {
       await languageMode.ready;
 
       let delimiters = editor.getCommentDelimitersForBufferPosition([8, 0]);
-      assert.ok(
-        isEqual(delimiters, {
-          line: "//",
-          block: ["/*", "*/"],
-        }),
-      );
+      assert.deepEqual(delimiters, {
+        line: "//",
+        block: ["/*", "*/"],
+      });
     });
   });
 
@@ -76,25 +72,23 @@ describe("TextEditor advanced behavior", () => {
       await languageMode.ready;
 
       const syntaxTreeeScopeDescriptor = editor.syntaxTreeScopeDescriptorForBufferPosition([4, 17]);
-      assert.ok(
-        isEqual(syntaxTreeeScopeDescriptor.getScopesArray(), [
-          "source.js",
-          "program",
-          "variable_declaration",
-          "variable_declarator",
-          "function_expression",
-          "statement_block",
-          "variable_declaration",
-          "variable_declarator",
-          "function_expression",
-          "statement_block",
-          "while_statement",
-          "parenthesized_expression",
-          "binary_expression",
-          "member_expression",
-          "property_identifier",
-        ]),
-      );
+      assert.deepEqual(syntaxTreeeScopeDescriptor.getScopesArray(), [
+        "source.js",
+        "program",
+        "variable_declaration",
+        "variable_declarator",
+        "function_expression",
+        "statement_block",
+        "variable_declaration",
+        "variable_declarator",
+        "function_expression",
+        "statement_block",
+        "while_statement",
+        "parenthesized_expression",
+        "binary_expression",
+        "member_expression",
+        "property_identifier",
+      ]);
     });
   });
 
@@ -432,10 +426,11 @@ describe("TextEditor advanced behavior", () => {
     });
 
     async function startHangingCaptureRequest(options) {
+      const pendingGroups = new Promise(() => {});
       const getGroups = testMocks.method(
         languageMode,
         "getQueryCaptureGroups",
-        _.constant(new Promise(() => {})),
+        () => pendingGroups,
       );
       const request = editor.getGrammarQueryCaptureGroups("tagsQuery", options);
       await conditionPromise(() => getGroups.mock.callCount() === 1);
@@ -500,23 +495,21 @@ describe("TextEditor advanced behavior", () => {
     it("returns safe empty results for null and already-aborted requests", async () => {
       const controller = new AbortController();
       controller.abort();
-      assert.ok(
-        isEqual(
-          await editor.getGrammarQueryCaptureGroups("tagsQuery", { signal: controller.signal }),
-          [],
-        ),
+      assert.deepEqual(
+        await editor.getGrammarQueryCaptureGroups("tagsQuery", { signal: controller.signal }),
+        [],
       );
 
       buffer.setLanguageMode(null);
       assert.equal(editor.hasGrammarQuery("tagsQuery"), false);
-      assert.ok(isEqual(await editor.getGrammarQueryCaptureGroups("tagsQuery"), []));
+      assert.deepEqual(await editor.getGrammarQueryCaptureGroups("tagsQuery"), []);
     });
 
     it("cancels capture collection when the language mode changes", async () => {
       const { request } = await startHangingCaptureRequest();
       buffer.setLanguageMode(null);
 
-      assert.ok(isEqual(await request, []));
+      assert.deepEqual(await request, []);
     });
 
     it("cancels capture collection when its signal is aborted", async () => {
@@ -524,14 +517,14 @@ describe("TextEditor advanced behavior", () => {
       const { request } = await startHangingCaptureRequest({ signal: controller.signal });
       controller.abort();
 
-      assert.ok(isEqual(await request, []));
+      assert.deepEqual(await request, []);
     });
 
     it("cancels capture collection when the editor is destroyed", async () => {
       const { request } = await startHangingCaptureRequest();
       editor.destroy();
 
-      assert.ok(isEqual(await request, []));
+      assert.deepEqual(await request, []);
     });
 
     it("rejects a query failure while the grammar remains current", async (t) => {

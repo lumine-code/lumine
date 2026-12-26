@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const TextBuffer = require("../../src/buffer/text-buffer");
 const TextEditor = require("../../src/editor/text-editor");
@@ -137,10 +136,10 @@ describe("Workspace", () => {
         assert.notEqual(firstDirectory, undefined);
         assert.equal(editor1.getPath(), firstDirectory.resolve("b"));
         assert.equal(editor2.getPath(), firstDirectory.resolve("../sample.txt"));
-        assert.ok(isEqual(editor2.getCursorScreenPosition(), [0, 2]));
+        assert.deepEqual(editor2.getCursorScreenPosition().serialize(), [0, 2]);
         assert.equal(editor3.getPath(), firstDirectory.resolve("b"));
         assert.equal(editor4.getPath(), firstDirectory.resolve("../sample.js"));
-        assert.ok(isEqual(editor4.getCursorScreenPosition(), [2, 4]));
+        assert.deepEqual(editor4.getCursorScreenPosition().serialize(), [2, 4]);
         assert.equal(untitledEditor.getPath(), undefined);
         assert.equal(untitledEditor.getText(), "An untitled editor.");
 
@@ -417,14 +416,25 @@ describe("Workspace", () => {
         }
       });
       try {
-        assert.ok(isEqual(observed, [first, second, added]));
+        assert.equal(observed.length, 3);
+        assert.equal(observed[0], first);
+        assert.equal(observed[1], second);
+        assert.equal(observed[2], added);
 
         pane.removeItem(added, false);
         pane.addItem(added);
-        assert.ok(isEqual(observed, [first, second, added, added]));
+        assert.equal(observed.length, 4);
+        assert.equal(observed[0], first);
+        assert.equal(observed[1], second);
+        assert.equal(observed[2], added);
+        assert.equal(observed[3], added);
 
         await workspace.movePaneItem(added, { sourcePane: pane, splitDirection: "right" });
-        assert.ok(isEqual(observed, [first, second, added, added]));
+        assert.equal(observed.length, 4);
+        assert.equal(observed[0], first);
+        assert.equal(observed[1], second);
+        assert.equal(observed[2], added);
+        assert.equal(observed[3], added);
       } finally {
         subscription.dispose();
       }
@@ -445,7 +455,9 @@ describe("Workspace", () => {
       );
       pane.addItem(workspace.buildTextEditor());
 
-      assert.ok(isEqual(globalThis.callArgs(observe), [[first]]));
+      assert.equal(observe.mock.callCount(), 1);
+      assert.equal(observe.mock.calls[0].arguments.length, 1);
+      assert.equal(observe.mock.calls[0].arguments[0], first);
     });
 
     it("ignores a live notification copied before the observer is disposed", (t) => {
@@ -479,12 +491,9 @@ describe("Workspace", () => {
       const editorAddedAfterRegisteringObserver = new TextEditor();
       pane.activateItem(editorAddedAfterRegisteringObserver);
 
-      assert.ok(
-        isEqual(observed, [
-          activeEditorBeforeRegisteringObserver,
-          editorAddedAfterRegisteringObserver,
-        ]),
-      );
+      assert.equal(observed.length, 2);
+      assert.equal(observed[0], activeEditorBeforeRegisteringObserver);
+      assert.equal(observed[1], editorAddedAfterRegisteringObserver);
     });
   });
 
@@ -508,7 +517,8 @@ describe("Workspace", () => {
       center.getActivePane().activateItem(editor);
       assert.equal(lumine.workspace.getActivePaneContainer(), dock);
 
-      assert.ok(isEqual(observed, [editor]));
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], editor);
     });
 
     it("publishes only the selected editor when selecting and focusing another pane", () => {
@@ -527,8 +537,10 @@ describe("Workspace", () => {
       rightPane.activateItem(selectedRightEditor, { activatePane: true });
 
       assert.equal(workspace.getActiveTextEditor(), selectedRightEditor);
-      assert.ok(isEqual(observed, [selectedRightEditor]));
-      assert.ok(isEqual(activeItems, [selectedRightEditor]));
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], selectedRightEditor);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], selectedRightEditor);
     });
 
     it("does not expose the source fallback editor when splitting its active item", async () => {
@@ -546,8 +558,10 @@ describe("Workspace", () => {
 
       assert.equal(workspace.getActivePane(), split);
       assert.equal(pane.getActiveItem(), fallbackEditor);
-      assert.ok(isEqual(observed, [editor]));
-      assert.ok(isEqual(activeItems, [editor]));
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], editor);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], editor);
     });
 
     it("does not expose an empty editor context when closing the last item of an active pane", () => {
@@ -561,7 +575,8 @@ describe("Workspace", () => {
       pane.destroyItem(editor);
 
       assert.equal(workspace.getActivePane(), survivor);
-      assert.ok(isEqual(observed, [survivorEditor]));
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], survivorEditor);
     });
 
     it("invokes the observer when the last text editor is closed", () => {
@@ -570,7 +585,7 @@ describe("Workspace", () => {
 
       workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
       pane.destroyItem(editor);
-      assert.ok(isEqual(observed, [undefined]));
+      assert.deepEqual(observed, [undefined]);
     });
 
     it("invokes the observer when the workspace center's active pane item changes from an editor item to a non-editor item", () => {
@@ -580,7 +595,7 @@ describe("Workspace", () => {
 
       workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
       pane.activateItem(nonEditorItem);
-      assert.ok(isEqual(observed, [undefined]));
+      assert.deepEqual(observed, [undefined]);
     });
 
     it("does not invoke the observer when the workspace center's active pane item changes from a non-editor item to another non-editor item", () => {
@@ -591,7 +606,7 @@ describe("Workspace", () => {
       pane.activateItem(nonEditorItem1);
       pane.activateItem(nonEditorItem2);
 
-      assert.ok(isEqual(observed, []));
+      assert.deepEqual(observed, []);
     });
 
     it("invokes the observer when closing the one and only text editor after deserialization", async () => {
@@ -601,7 +616,7 @@ describe("Workspace", () => {
 
       workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
       workspace.closeActivePaneItemOrEmptyPaneOrWindow();
-      assert.ok(isEqual(observed, [undefined]));
+      assert.deepEqual(observed, [undefined]);
     });
   });
 
@@ -650,8 +665,10 @@ describe("Workspace", () => {
       assert.equal(workspace.getActiveTextEditor(), undefined);
       assert.equal(workspace.getActiveFileTextEditor(), fileEditor);
       assert.equal(workspace.getActiveEmbeddedTextEditor(), cellEditorA);
-      assert.ok(isEqual(files, [fileEditor]));
-      assert.ok(isEqual(embedded, [cellEditorA]));
+      assert.equal(files.length, 1);
+      assert.equal(files[0], fileEditor);
+      assert.equal(embedded.length, 1);
+      assert.equal(embedded[0], cellEditorA);
     });
 
     it("releases a subscription returned after its item has already lost focus", (t) => {
@@ -700,11 +717,13 @@ describe("Workspace", () => {
       changeCallbacks.forEach((callback) => callback());
 
       // The file editor did not change, so only the embedded event fired.
-      assert.ok(isEqual(files, []));
-      assert.ok(isEqual(embedded, [cellEditorB]));
+      assert.deepEqual(files, []);
+      assert.equal(embedded.length, 1);
+      assert.equal(embedded[0], cellEditorB);
 
       changeCallbacks.forEach((callback) => callback());
-      assert.ok(isEqual(embedded, [cellEditorB]));
+      assert.equal(embedded.length, 1);
+      assert.equal(embedded[0], cellEditorB);
     });
 
     it("reports both a notebook's source grammar and its active cell grammar", async (t) => {
@@ -737,8 +756,10 @@ describe("Workspace", () => {
 
       assert.equal(workspace.getActiveFileTextEditor(), editor);
       assert.equal(workspace.getActiveEmbeddedTextEditor(), editor);
-      assert.ok(isEqual(files, [editor]));
-      assert.ok(isEqual(embedded, [editor]));
+      assert.equal(files.length, 1);
+      assert.equal(files[0], editor);
+      assert.equal(embedded.length, 1);
+      assert.equal(embedded[0], editor);
 
       editor.destroy();
     });
@@ -758,8 +779,8 @@ describe("Workspace", () => {
 
       assert.equal(workspace.getActiveFileTextEditor(), undefined);
       assert.equal(workspace.getActiveEmbeddedTextEditor(), undefined);
-      assert.ok(isEqual(files, [undefined]));
-      assert.ok(isEqual(embedded, [undefined]));
+      assert.deepEqual(files, [undefined]);
+      assert.deepEqual(embedded, [undefined]);
       // The old item's signal is let go when it stops being active.
       assert.equal(changeCallbacks.length, 0);
     });

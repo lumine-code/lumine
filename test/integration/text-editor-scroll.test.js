@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const TextEditor = require("../../src/editor/text-editor");
 const { openSampleEditor } = require("../helpers/text-editor");
 
@@ -53,64 +52,70 @@ describe("TextEditor", () => {
       assert.equal(editor.getCursorBufferPosition().row, 0);
 
       editor.selectPageDown();
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [0, 0],
             [5, 0],
           ],
-        ]),
+        ],
       );
 
       editor.selectPageDown();
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [0, 0],
             [10, 0],
           ],
-        ]),
+        ],
       );
 
       editor.selectPageDown();
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [0, 0],
             [12, 2],
           ],
-        ]),
+        ],
       );
 
       editor.moveToBottom();
       editor.selectPageUp();
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [7, 0],
             [12, 2],
           ],
-        ]),
+        ],
       );
 
       editor.selectPageUp();
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [2, 0],
             [12, 2],
           ],
-        ]),
+        ],
       );
 
       editor.selectPageUp();
-      assert.ok(
-        isEqual(editor.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [0, 0],
             [12, 2],
           ],
-        ]),
+        ],
       );
     });
   });
@@ -145,20 +150,20 @@ describe("TextEditor", () => {
       editor.onDidRequestAutoscroll(scrollSpy);
 
       editor.scrollToScreenPosition([8, 20], { mode: 25 });
-      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [25, 25]));
+      assert.deepEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [25, 25]);
 
       // An inverted pair is the maximum-scroll form, not a mistake to fix up.
       editor.scrollToScreenPosition([8, 20], { mode: [75, 10] });
-      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [75, 10]));
+      assert.deepEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [75, 10]);
 
       editor.scrollToScreenPosition([8, 20], { mode: [-5, 150] });
-      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [0, 100]));
+      assert.deepEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [0, 100]);
     });
 
     it("does not mutate the options object it was given", () => {
       const options = { mode: 25 };
       editor.scrollToScreenPosition([8, 20], options);
-      assert.ok(isEqual(options, { mode: 25 }));
+      assert.deepEqual(options, { mode: 25 });
     });
   });
 
@@ -167,9 +172,9 @@ describe("TextEditor", () => {
       const scrollSpy = t.mock.fn();
       editor.onDidRequestAutoscroll(scrollSpy);
       editor.scrollToCursorPosition();
-      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [0, 100]));
+      assert.deepEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [0, 100]);
       editor.scrollToCursorPosition({ mode: "center" });
-      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [50, 50]));
+      assert.deepEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [50, 50]);
     });
   });
 

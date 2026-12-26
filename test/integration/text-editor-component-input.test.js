@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const TextEditor = require("../../src/editor/text-editor");
 const { useEditorComponents } = require("../helpers/editor-component");
 
@@ -64,9 +63,10 @@ describe("TextEditorComponent", () => {
       const clipboardData = createClipboardData({ "text/plain": "replacement" });
       const provider = {
         handlePaste: t.mock.fn((context) => {
-          assert.ok(isEqual(context.target, { type: "text-editor", editor }));
+          assert.deepEqual(context.target, { type: "text-editor", editor });
+          assert.equal(context.target.editor, editor);
           assert.equal(context.clipboardData, clipboardData);
-          assert.ok(isEqual(context.clipboard.readWithMetadata(), { text: "replacement" }));
+          assert.deepEqual(context.clipboard.readWithMetadata(), { text: "replacement" });
           return true;
         }),
       };

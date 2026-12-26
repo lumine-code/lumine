@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
 const clipboardBridge = require("../../src/platform/os/clipboard-bridge");
 const os = require("os");
@@ -57,12 +56,10 @@ describe("TextEditor", () => {
               "      current < pivot ? left.push(current) : right.push(current);",
             );
 
-            assert.ok(
-              isEqual(
-                lumine.clipboard.read(),
-                ["var quicksort = function () {", "", "      current = items.shift();", ""].join(
-                  os.EOL,
-                ),
+            assert.equal(
+              lumine.clipboard.read(),
+              ["var quicksort = function () {", "", "      current = items.shift();", ""].join(
+                os.EOL,
               ),
             );
           });
@@ -85,9 +82,7 @@ describe("TextEditor", () => {
               ],
             ]);
             editor.cutSelectedText();
-            assert.ok(
-              isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)),
-            );
+            assert.equal(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL));
           });
         });
       });
@@ -208,7 +203,7 @@ describe("TextEditor", () => {
           assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
           assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
           assert.equal(clipboardBridge.readText(), ["quicksort", "sort", "items"].join(os.EOL));
-          assert.ok(isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)));
+          assert.equal(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL));
         });
 
         describe("when no text is selected", () => {
@@ -227,17 +222,16 @@ describe("TextEditor", () => {
 
           it("copies the lines on which there are cursors", () => {
             editor.copySelectedText();
-            assert.ok(
-              isEqual(
-                lumine.clipboard.read(),
-                [
-                  `  var sort = function(items) {${os.EOL}`,
-                  `      current = items.shift();${os.EOL}`,
-                ].join(os.EOL),
-              ),
+            assert.equal(
+              lumine.clipboard.read(),
+              [
+                `  var sort = function(items) {${os.EOL}`,
+                `      current = items.shift();${os.EOL}`,
+              ].join(os.EOL),
             );
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [1, 5],
                   [1, 5],
@@ -246,7 +240,7 @@ describe("TextEditor", () => {
                   [5, 8],
                   [5, 8],
                 ],
-              ]),
+              ],
             );
           });
         });
@@ -268,9 +262,7 @@ describe("TextEditor", () => {
               ],
             ]);
             editor.copySelectedText();
-            assert.ok(
-              isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)),
-            );
+            assert.equal(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL));
           });
         });
       });
@@ -298,9 +290,7 @@ describe("TextEditor", () => {
             assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
             assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
             assert.equal(clipboardBridge.readText(), ["quicksort", "sort", "items"].join(os.EOL));
-            assert.ok(
-              isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)),
-            );
+            assert.equal(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL));
           });
         });
 
@@ -341,7 +331,7 @@ describe("TextEditor", () => {
           lumine.clipboard.write("hello");
           editor.pasteText();
 
-          assert.ok(isEqual(insertedStrings, ["hello"]));
+          assert.deepEqual(insertedStrings, ["hello"]);
         });
 
         it("notifies ::onDidInsertText observers", () => {
@@ -351,7 +341,7 @@ describe("TextEditor", () => {
           lumine.clipboard.write("hello");
           editor.pasteText();
 
-          assert.ok(isEqual(insertedStrings, ["hello"]));
+          assert.deepEqual(insertedStrings, ["hello"]);
         });
 
         describe("when `autoIndentOnPaste` is true", () => {
@@ -575,7 +565,7 @@ describe("TextEditor", () => {
               editor.lineTextForBufferRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 13]));
+            assert.deepEqual(editor.getCursorBufferPosition().serialize(), [3, 13]);
           });
         });
 
@@ -602,7 +592,7 @@ describe("TextEditor", () => {
                 editor.lineTextForBufferRow(3),
                 "    if (items.length <= 1) return items;",
               );
-              assert.ok(isEqual(editor.getCursorBufferPosition(), [2, 0]));
+              assert.deepEqual(editor.getCursorBufferPosition().serialize(), [2, 0]);
             });
           });
 
@@ -617,7 +607,7 @@ describe("TextEditor", () => {
                 editor.lineTextForBufferRow(3),
                 "    if (items.length <= 1) return items;",
               );
-              assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 13]));
+              assert.deepEqual(editor.getCursorBufferPosition().serialize(), [3, 13]);
             });
           });
         });

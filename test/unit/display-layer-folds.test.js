@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const createRandom = require("../../spec/helpers/seeded-random");
@@ -119,22 +118,22 @@ describe("DisplayLayer", () => {
       `,
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.clipScreenPosition([4, 29], {
+      assert.deepEqual(
+        displayLayer
+          .clipScreenPosition([4, 29], {
             clipDirection: "forward",
-          }),
-          [4, 29],
-        ),
+          })
+          .serialize(),
+        [4, 29],
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenPosition([4, 29], {
+      assert.deepEqual(
+        displayLayer
+          .translateScreenPosition([4, 29], {
             clipDirection: "forward",
-          }),
-          [4, 29],
-        ),
+          })
+          .serialize(),
+        [4, 29],
       );
 
       displayLayer.destroyFold(foldId);

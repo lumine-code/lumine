@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
 const EditorWindow = require("../../src/workspace/editor-window");
@@ -285,7 +284,8 @@ describe("Save confirmation", () => {
   it("routes editor confirmation to its owning window even when another is focused", async (t) => {
     const owner = makeWindow();
     t.mock.method(lumine.workspace.paneForItem(editor).getContainer(), "getWindow", () => owner);
-    t.mock.method(lumine.workspace, "getFocusedWindow", constant(lumine.workspace.getMainWindow()));
+    const mainWindow = lumine.workspace.getMainWindow();
+    t.mock.method(lumine.workspace, "getFocusedWindow", () => mainWindow);
     const saving = startSave(() => editor.save());
     const notification = await saving.notification;
     assert.equal(notification.getOptions().window, owner);
@@ -641,11 +641,8 @@ describe("Save confirmation", () => {
   it("cancels Pane Save As without reporting a write error", async (t) => {
     const pane = lumine.workspace.paneForItem(editor);
     const owner = pane.getContainer().getWindow();
-    t.mock.method(
-      owner,
-      "showSaveDialog",
-      constant(Promise.resolve({ canceled: false, filePath })),
-    );
+    const dialogResult = Promise.resolve({ canceled: false, filePath });
+    t.mock.method(owner, "showSaveDialog", () => dialogResult);
     t.mock.method(pane, "handleSaveError", () => {});
     const saving = startSave(() => pane.saveItemAs(editor));
     const notification = await saving.notification;
@@ -661,7 +658,8 @@ describe("Save confirmation", () => {
     const pane = lumine.workspace.paneForItem(editor);
     const owner = pane.getContainer().getWindow();
     TextEditor.prototype.shouldPromptToSave.mock.restore();
-    t.mock.method(owner, "confirm", constant(Promise.resolve(0)));
+    const confirmation = Promise.resolve(0);
+    t.mock.method(owner, "confirm", () => confirmation);
     t.mock.method(pane, "handleSaveError", () => {});
     const closing = startSave(() => pane.destroyItem(editor));
     const notification = await closing.notification;
@@ -679,7 +677,8 @@ describe("Save confirmation", () => {
     const pane = lumine.workspace.paneForItem(editor);
     const owner = pane.getContainer().getWindow();
     TextEditor.prototype.shouldPromptToSave.mock.restore();
-    t.mock.method(owner, "confirm", constant(Promise.resolve(0)));
+    const confirmation = Promise.resolve(0);
+    t.mock.method(owner, "confirm", () => confirmation);
     const closing = startSave(() => pane.destroyItem(editor));
     const notification = await closing.notification;
     expectOriginalFile();

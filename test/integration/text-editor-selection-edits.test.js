@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { createSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -21,12 +20,10 @@ describe("TextEditor", () => {
         editor.moveSelectionLeft();
 
         assert.equal(editor.getSelectedText(), "quicksort");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [0, 3],
-            [0, 12],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [0, 3],
+          [0, 12],
+        ]);
       });
 
       it("moves multiple active selections on one line one column to the left", () => {
@@ -49,8 +46,9 @@ describe("TextEditor", () => {
 
         assert.equal(selections[0].getText(), "quicksort");
         assert.equal(selections[1].getText(), "function");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 3],
               [0, 12],
@@ -59,7 +57,7 @@ describe("TextEditor", () => {
               [0, 15],
               [0, 23],
             ],
-          ]),
+          ],
         );
       });
 
@@ -83,8 +81,9 @@ describe("TextEditor", () => {
 
         assert.equal(selections[0].getText(), "quicksort");
         assert.equal(selections[1].getText(), "sort");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 3],
               [0, 12],
@@ -93,7 +92,7 @@ describe("TextEditor", () => {
               [1, 5],
               [1, 9],
             ],
-          ]),
+          ],
         );
       });
 
@@ -119,8 +118,9 @@ describe("TextEditor", () => {
 
           assert.equal(selections[0].getText(), "var");
           assert.equal(selections[1].getText(), "  v");
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [0, 0],
                 [0, 3],
@@ -129,7 +129,7 @@ describe("TextEditor", () => {
                 [1, 0],
                 [1, 3],
               ],
-            ]),
+            ],
           );
         });
 
@@ -154,8 +154,9 @@ describe("TextEditor", () => {
 
             assert.equal(selections[0].getText(), "var");
             assert.equal(selections[1].getText(), "quicksort");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [0, 0],
                   [0, 3],
@@ -164,7 +165,7 @@ describe("TextEditor", () => {
                   [0, 4],
                   [0, 13],
                 ],
-              ]),
+              ],
             );
           });
         });
@@ -182,12 +183,10 @@ describe("TextEditor", () => {
         editor.moveSelectionRight();
 
         assert.equal(editor.getSelectedText(), "quicksort");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [0, 5],
-            [0, 14],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [0, 5],
+          [0, 14],
+        ]);
       });
 
       it("moves multiple active selections on one line one column to the right", () => {
@@ -210,8 +209,9 @@ describe("TextEditor", () => {
 
         assert.equal(selections[0].getText(), "quicksort");
         assert.equal(selections[1].getText(), "function");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 5],
               [0, 14],
@@ -220,7 +220,7 @@ describe("TextEditor", () => {
               [0, 17],
               [0, 25],
             ],
-          ]),
+          ],
         );
       });
 
@@ -244,8 +244,9 @@ describe("TextEditor", () => {
 
         assert.equal(selections[0].getText(), "quicksort");
         assert.equal(selections[1].getText(), "sort");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 5],
               [0, 14],
@@ -254,7 +255,7 @@ describe("TextEditor", () => {
               [1, 7],
               [1, 11],
             ],
-          ]),
+          ],
         );
       });
 
@@ -280,8 +281,9 @@ describe("TextEditor", () => {
 
           assert.equal(selections[0].getText(), "items;");
           assert.equal(selections[1].getText(), "shift();");
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [2, 34],
                 [2, 40],
@@ -290,7 +292,7 @@ describe("TextEditor", () => {
                 [5, 22],
                 [5, 30],
               ],
-            ]),
+            ],
           );
         });
 
@@ -315,8 +317,9 @@ describe("TextEditor", () => {
 
             assert.equal(selections[0].getText(), "return");
             assert.equal(selections[1].getText(), "items;");
-            assert.ok(
-              isEqual(editor.getSelectedBufferRanges(), [
+            assert.deepEqual(
+              editor.getSelectedBufferRanges().map((range) => range.serialize()),
+              [
                 [
                   [2, 27],
                   [2, 33],
@@ -325,7 +328,7 @@ describe("TextEditor", () => {
                   [2, 34],
                   [2, 40],
                 ],
-              ]),
+              ],
             );
           });
         });

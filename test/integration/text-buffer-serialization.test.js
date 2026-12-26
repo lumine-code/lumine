@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const { join } = require("node:path");
 const temp = require("../../spec/text-buffer-helpers/temp");
@@ -116,12 +115,10 @@ describe("TextBuffer", () => {
       assert.equal(displayLayerB.getText(), "short\n");
       assert.equal(displayLayerB.foldsMarkerLayer.getMarkerCount(), 0);
       assert.equal(displayLayerB.foldsMarkerLayer.destroyInvalidatedMarkers, true);
-      assert.ok(
-        isEqual(selectionsLayerB.getMarkers()[0].getRange(), [
-          [1, 0],
-          [1, 0],
-        ]),
-      );
+      assert.deepEqual(selectionsLayerB.getMarkers()[0].getRange().serialize(), [
+        [1, 0],
+        [1, 0],
+      ]);
     });
 
     it("discards folds after an on-disk change even when their old ranges still fit", async function () {

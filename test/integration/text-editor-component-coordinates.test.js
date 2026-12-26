@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { Point } = require("../../src/buffer/text-buffer");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -163,11 +162,9 @@ describe("TextEditorComponent", () => {
       assert.equal(measurement.classList.contains("measurement-row"), true);
       assert.equal(measurement.querySelector(".measurement-surrounding").textContent, "f");
       assert.equal(measurement.querySelector(".measurement-middle").textContent, "f");
-      assert.ok(
-        isEqual(
-          globalThis.callArgs(queries).filter(([start, end]) => start <= 100 && end > 100),
-          [[100, 101]],
-        ),
+      assert.deepEqual(
+        globalThis.callArgs(queries).filter(([start, end]) => start <= 100 && end > 100),
+        [[100, 101]],
       );
 
       await setEditorHeightInLines(component, 101);
@@ -219,7 +216,10 @@ describe("TextEditorComponent", () => {
         });
         pixelPosition.top += component.getLineHeight() / 3;
         pixelPosition.left += component.getBaseCharacterWidth() / 3;
-        assert.ok(isEqual(component.screenPositionForPixelPosition(pixelPosition), [0, 0]));
+        assert.deepEqual(
+          component.screenPositionForPixelPosition(pixelPosition).serialize(),
+          [0, 0],
+        );
       }
 
       {
@@ -229,7 +229,10 @@ describe("TextEditorComponent", () => {
         });
         pixelPosition.top += component.getLineHeight() / 3;
         pixelPosition.left += component.getBaseCharacterWidth() / 3;
-        assert.ok(isEqual(component.screenPositionForPixelPosition(pixelPosition), [0, 5]));
+        assert.deepEqual(
+          component.screenPositionForPixelPosition(pixelPosition).serialize(),
+          [0, 5],
+        );
       }
 
       {
@@ -239,7 +242,10 @@ describe("TextEditorComponent", () => {
         });
         pixelPosition.top += component.getLineHeight() / 3;
         pixelPosition.left += component.getBaseCharacterWidth() / 3;
-        assert.ok(isEqual(component.screenPositionForPixelPosition(pixelPosition), [5, 7]));
+        assert.deepEqual(
+          component.screenPositionForPixelPosition(pixelPosition).serialize(),
+          [5, 7],
+        );
       }
 
       {
@@ -249,7 +255,10 @@ describe("TextEditorComponent", () => {
         });
         pixelPosition.top += component.getLineHeight() / 3;
         pixelPosition.left += component.getBaseCharacterWidth() / 3;
-        assert.ok(isEqual(component.screenPositionForPixelPosition(pixelPosition), [12, 1]));
+        assert.deepEqual(
+          component.screenPositionForPixelPosition(pixelPosition).serialize(),
+          [12, 1],
+        );
       }
 
       // Measuring a currently rendered line while an autoscroll that causes
@@ -262,7 +271,10 @@ describe("TextEditorComponent", () => {
         pixelPosition.top += component.getLineHeight() / 3;
         pixelPosition.left += component.getBaseCharacterWidth() / 3;
         editor.setCursorBufferPosition([10, 0]);
-        assert.ok(isEqual(component.screenPositionForPixelPosition(pixelPosition), [3, 4]));
+        assert.deepEqual(
+          component.screenPositionForPixelPosition(pixelPosition).serialize(),
+          [3, 4],
+        );
       }
     });
 
@@ -297,36 +309,35 @@ describe("TextEditorComponent", () => {
 
         // Every point on the label names the column it decorates, both of its
         // edges being the same boundary in column space.
-        assert.ok(
-          isEqual(
-            component.screenPositionForPixelPosition({ top, left: (labelStart + labelEnd) / 2 }),
-            [0, 5],
-          ),
+        assert.deepEqual(
+          component
+            .screenPositionForPixelPosition({ top, left: (labelStart + labelEnd) / 2 })
+            .serialize(),
+          [0, 5],
         );
-        assert.ok(
-          isEqual(component.screenPositionForPixelPosition({ top, left: labelStart + 1 }), [0, 5]),
+        assert.deepEqual(
+          component.screenPositionForPixelPosition({ top, left: labelStart + 1 }).serialize(),
+          [0, 5],
         );
 
         // And a column drawn past the label is still its own column, where
         // dividing by the character width would have named a later one.
         const seventh = component.pixelPositionForScreenPosition({ row: 0, column: 7 }).left;
         assert.ok(seventh > 8 * charWidth);
-        assert.ok(
-          isEqual(
-            component.screenPositionForPixelPosition({ top, left: seventh + charWidth / 2 }),
-            [0, 7],
-          ),
+        assert.deepEqual(
+          component
+            .screenPositionForPixelPosition({ top, left: seventh + charWidth / 2 })
+            .serialize(),
+          [0, 7],
         );
 
         // Past the end of the line there is nothing left to measure against,
         // so the position clamps: extending a rectangle out here is the
         // caller's job.
         const end = component.pixelPositionForScreenPosition({ row: 0, column: 10 }).left;
-        assert.ok(
-          isEqual(
-            component.screenPositionForPixelPosition({ top, left: end + 20 * charWidth }),
-            [0, 10],
-          ),
+        assert.deepEqual(
+          component.screenPositionForPixelPosition({ top, left: end + 20 * charWidth }).serialize(),
+          [0, 10],
         );
       } finally {
         style.remove();
@@ -389,20 +400,16 @@ describe("TextEditorComponent", () => {
       const tabStart = component.pixelPositionForScreenPosition(beforeTab).left;
       const tabEnd = component.pixelPositionForScreenPosition(afterTab).left;
       const top = component.getLineHeight() / 2;
-      assert.ok(
-        isEqual(
-          component.screenPositionForPixelPosition({
-            top,
-            left: tabStart + (tabEnd - tabStart) / 4,
-          }),
-          beforeTab,
-        ),
+      assert.deepEqual(
+        component.screenPositionForPixelPosition({
+          top,
+          left: tabStart + (tabEnd - tabStart) / 4,
+        }),
+        beforeTab,
       );
-      assert.ok(
-        isEqual(
-          component.screenPositionForPixelPosition({ top, left: tabEnd - (tabEnd - tabStart) / 4 }),
-          afterTab,
-        ),
+      assert.deepEqual(
+        component.screenPositionForPixelPosition({ top, left: tabEnd - (tabEnd - tabStart) / 4 }),
+        afterTab,
       );
 
       const labelColumn = editor.screenPositionForBufferPosition([0, 10]);
@@ -411,11 +418,9 @@ describe("TextEditorComponent", () => {
       const linesLeft = component.refs.lineTiles.getBoundingClientRect().left;
       const charWidth = component.getBaseCharacterWidth();
       assert.ok(labelEnd - labelStart > 4 * charWidth);
-      assert.ok(
-        isEqual(
-          component.screenPositionForPixelPosition({ top, left: labelEnd - linesLeft - charWidth }),
-          labelColumn,
-        ),
+      assert.deepEqual(
+        component.screenPositionForPixelPosition({ top, left: labelEnd - linesLeft - charWidth }),
+        labelColumn,
       );
     });
 
@@ -427,17 +432,13 @@ describe("TextEditorComponent", () => {
         const end = component.pixelPositionForScreenPosition(Point(0, column + 2)).left;
         const width = end - start;
         assert.ok(width > 0);
-        assert.ok(
-          isEqual(component.screenPositionForPixelPosition({ top, left: start + width / 4 }), [
-            0,
-            column,
-          ]),
+        assert.deepEqual(
+          component.screenPositionForPixelPosition({ top, left: start + width / 4 }).serialize(),
+          [0, column],
         );
-        assert.ok(
-          isEqual(component.screenPositionForPixelPosition({ top, left: end - width / 4 }), [
-            0,
-            column + 2,
-          ]),
+        assert.deepEqual(
+          component.screenPositionForPixelPosition({ top, left: end - width / 4 }).serialize(),
+          [0, column + 2],
         );
       }
     });
@@ -461,14 +462,12 @@ describe("TextEditorComponent", () => {
       const pixel = component.pixelPositionForScreenPosition(screen);
       const next = component.pixelPositionForScreenPosition(screen.translate([0, 1]));
       assert.ok(next.left < pixel.left);
-      assert.ok(
-        isEqual(
-          component.screenPositionForPixelPosition({
-            top: pixel.top + component.getLineHeight() / 2,
-            left: pixel.left + (next.left - pixel.left) / 4,
-          }),
-          screen,
-        ),
+      assert.deepEqual(
+        component.screenPositionForPixelPosition({
+          top: pixel.top + component.getLineHeight() / 2,
+          left: pixel.left + (next.left - pixel.left) / 4,
+        }),
+        screen,
       );
     });
   });
@@ -485,12 +484,10 @@ describe("TextEditorComponent", () => {
 
       assert.equal(editor.getFirstVisibleScreenRow(), component.getFirstVisibleRow());
       assert.equal(editor.getLastVisibleScreenRow(), component.getLastVisibleRow());
-      assert.ok(
-        isEqual(editor.getVisibleRowRange(), [
-          component.getFirstVisibleRow(),
-          component.getLastVisibleRow(),
-        ]),
-      );
+      assert.deepEqual(editor.getVisibleRowRange(), [
+        component.getFirstVisibleRow(),
+        component.getLastVisibleRow(),
+      ]);
     });
 
     it("assigns scrollTop on the component when calling setFirstVisibleScreenRow", async () => {
@@ -586,16 +583,14 @@ describe("TextEditorComponent", () => {
       try {
         const line = lineNodeForScreenRow(component, 1);
         dispatchMouse(line, "mousedown", 1, clientLeftForCharacter(component, 1, 10));
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 10]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 10]);
 
         dispatchMouse(window, "mousemove", 1, clientLeftForCharacter(component, 1, 13));
         await new Promise((resolve) => requestAnimationFrame(resolve));
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [1, 10],
-            [1, 13],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [1, 10],
+          [1, 13],
+        ]);
         assert.equal(editor.getSelectedText(), "cde");
       } finally {
         window.dispatchEvent(new MouseEvent("mouseup"));

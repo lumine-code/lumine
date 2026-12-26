@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/buffer/text-buffer");
@@ -82,8 +81,9 @@ describe("DisplayLayer", () => {
         },
       });
 
-      assert.ok(
-        isEqual(displayLayer.getText(), "abcd\n•••••••\nefgh   jkl\nmno  pqr•••\nst  uvw••   ••"),
+      assert.equal(
+        displayLayer.getText(),
+        "abcd\n•••••••\nefgh   jkl\nmno  pqr•••\nst  uvw••   ••",
       );
 
       expectTokenBoundaries(displayLayer, [
@@ -157,7 +157,7 @@ describe("DisplayLayer", () => {
         tabLength: 4,
       });
 
-      assert.ok(isEqual(displayLayer.getText(), "     a  b    \n  "));
+      assert.equal(displayLayer.getText(), "     a  b    \n  ");
 
       expectTokenBoundaries(displayLayer, [
         {
@@ -501,22 +501,22 @@ describe("DisplayLayer", () => {
         },
       ]);
 
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenPosition([0, 1], {
+      assert.deepEqual(
+        displayLayer
+          .translateScreenPosition([0, 1], {
             clipDirection: "forward",
-          }),
-          [0, 1],
-        ),
+          })
+          .serialize(),
+        [0, 1],
       );
 
-      assert.ok(
-        isEqual(
-          displayLayer.clipScreenPosition([0, 1], {
+      assert.deepEqual(
+        displayLayer
+          .clipScreenPosition([0, 1], {
             clipDirection: "forward",
-          }),
-          [0, 1],
-        ),
+          })
+          .serialize(),
+        [0, 1],
       );
     });
 
@@ -531,7 +531,7 @@ describe("DisplayLayer", () => {
         },
       });
 
-      assert.ok(isEqual(displayLayer.clipScreenPosition(Point(0, 2)), Point(0, 2)));
+      assert.deepEqual(displayLayer.clipScreenPosition(Point(0, 2)), Point(0, 2));
     });
   });
 });

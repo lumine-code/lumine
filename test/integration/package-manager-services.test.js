@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("lumine");
 
 describe("PackageManager", () => {
@@ -216,19 +215,21 @@ describe("PackageManager", () => {
           const disposeFirst = t.mock.fn();
           const disposeSecond = t.mock.fn();
           const consumeV3 = t.mock.method(consumer.mainModule, "consumeFirstServiceV3", () => {});
+          const firstSubscription = {
+            dispose: disposeFirst,
+          };
           const consumeV4 = t.mock.method(
             consumer.mainModule,
             "consumeFirstServiceV4",
-            constant({
-              dispose: disposeFirst,
-            }),
+            () => firstSubscription,
           );
+          const secondSubscription = {
+            dispose: disposeSecond,
+          };
           const consumeSecond = t.mock.method(
             consumer.mainModule,
             "consumeSecondService",
-            constant({
-              dispose: disposeSecond,
-            }),
+            () => secondSubscription,
           );
 
           const activationOrder =

@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const createRandom = require("../../spec/helpers/seeded-random");
 const { getRandomBufferRange, buildRandomLines } = require("../../spec/helpers/random");
@@ -259,63 +258,51 @@ describe("TextEditorComponent", () => {
       // After scrolling down beyond > 3 rows, the order of line numbers and lines
       // in the DOM is a bit weird because the first tile is recycled to the bottom
       // when it is scrolled out of view
-      assert.ok(
-        isEqual(
-          queryOnScreenLineNumberElements(element).map((element) => element.textContent.trim()),
-          ["10", "11", "12", "4", "5", "6", "7", "8", "9"],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineNumberElements(element).map((element) => element.textContent.trim()),
+        ["10", "11", "12", "4", "5", "6", "7", "8", "9"],
       );
-      assert.ok(
-        isEqual(
-          queryOnScreenLineElements(element).map((element) => element.dataset.screenRow),
-          ["9", "10", "11", "3", "4", "5", "6", "7", "8"],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineElements(element).map((element) => element.dataset.screenRow),
+        ["9", "10", "11", "3", "4", "5", "6", "7", "8"],
       );
-      assert.ok(
-        isEqual(
-          queryOnScreenLineElements(element).map((element) => element.textContent),
-          [
-            editor.lineTextForScreenRow(9),
-            " ", // this line is blank in the model, but we render a space to prevent the line from collapsing vertically
-            editor.lineTextForScreenRow(11),
-            editor.lineTextForScreenRow(3),
-            editor.lineTextForScreenRow(4),
-            editor.lineTextForScreenRow(5),
-            editor.lineTextForScreenRow(6),
-            editor.lineTextForScreenRow(7),
-            editor.lineTextForScreenRow(8),
-          ],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineElements(element).map((element) => element.textContent),
+        [
+          editor.lineTextForScreenRow(9),
+          " ", // this line is blank in the model, but we render a space to prevent the line from collapsing vertically
+          editor.lineTextForScreenRow(11),
+          editor.lineTextForScreenRow(3),
+          editor.lineTextForScreenRow(4),
+          editor.lineTextForScreenRow(5),
+          editor.lineTextForScreenRow(6),
+          editor.lineTextForScreenRow(7),
+          editor.lineTextForScreenRow(8),
+        ],
       );
 
       await setScrollTop(component, 2.5 * component.getLineHeight());
-      assert.ok(
-        isEqual(
-          queryOnScreenLineNumberElements(element).map((element) => element.textContent.trim()),
-          ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineNumberElements(element).map((element) => element.textContent.trim()),
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
       );
-      assert.ok(
-        isEqual(
-          queryOnScreenLineElements(element).map((element) => element.dataset.screenRow),
-          ["0", "1", "2", "3", "4", "5", "6", "7", "8"],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineElements(element).map((element) => element.dataset.screenRow),
+        ["0", "1", "2", "3", "4", "5", "6", "7", "8"],
       );
-      assert.ok(
-        isEqual(
-          queryOnScreenLineElements(element).map((element) => element.textContent),
-          [
-            editor.lineTextForScreenRow(0),
-            editor.lineTextForScreenRow(1),
-            editor.lineTextForScreenRow(2),
-            editor.lineTextForScreenRow(3),
-            editor.lineTextForScreenRow(4),
-            editor.lineTextForScreenRow(5),
-            editor.lineTextForScreenRow(6),
-            editor.lineTextForScreenRow(7),
-            editor.lineTextForScreenRow(8),
-          ],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineElements(element).map((element) => element.textContent),
+        [
+          editor.lineTextForScreenRow(0),
+          editor.lineTextForScreenRow(1),
+          editor.lineTextForScreenRow(2),
+          editor.lineTextForScreenRow(3),
+          editor.lineTextForScreenRow(4),
+          editor.lineTextForScreenRow(5),
+          editor.lineTextForScreenRow(6),
+          editor.lineTextForScreenRow(7),
+          editor.lineTextForScreenRow(8),
+        ],
       );
     });
 
@@ -1106,7 +1093,7 @@ describe("TextEditorComponent", () => {
       assert.equal(component.getRenderedEndRow(), 10);
 
       // When out of view, the hidden input is positioned at 0, 0
-      assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+      assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
       assert.equal(hiddenInput.offsetTop, 0);
       assert.equal(hiddenInput.offsetLeft, 0);
 
@@ -1135,7 +1122,7 @@ describe("TextEditorComponent", () => {
 
       await setScrollTop(component, 0);
 
-      assert.ok(isEqual(component.decorationsToRender.cursors, []));
+      assert.deepEqual(component.decorationsToRender.cursors, []);
       assert.equal(hiddenInput.offsetTop, 0);
       assert.equal(hiddenInput.offsetLeft, 0);
     });
@@ -1403,11 +1390,9 @@ describe("TextEditorComponent", () => {
       checkScrollContainerLeft(component);
 
       await editor.update({ showLineNumbers: true });
-      assert.ok(
-        isEqual(
-          Array.from(element.querySelectorAll(".line-number")).map((e) => e.textContent),
-          ["00", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"],
-        ),
+      assert.deepEqual(
+        Array.from(element.querySelectorAll(".line-number")).map((e) => e.textContent),
+        ["00", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"],
       );
       checkScrollContainerLeft(component);
 
@@ -1484,54 +1469,50 @@ describe("TextEditorComponent", () => {
       {
         const bufferRows = queryOnScreenLineNumberElements(element).map((e) => e.dataset.bufferRow);
         const screenRows = queryOnScreenLineNumberElements(element).map((e) => e.dataset.screenRow);
-        assert.ok(
-          isEqual(bufferRows, [
-            "0",
-            "1",
-            "2",
-            "2",
-            "3",
-            "3",
-            "4",
-            "5",
-            "6",
-            "6",
-            "6",
-            "7",
-            "8",
-            "8",
-            "8",
-            "9",
-            "10",
-            "11",
-            "11",
-            "12",
-          ]),
-        );
-        assert.ok(
-          isEqual(screenRows, [
-            "0",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "10",
-            "11",
-            "12",
-            "13",
-            "14",
-            "15",
-            "16",
-            "17",
-            "18",
-            "19",
-          ]),
-        );
+        assert.deepEqual(bufferRows, [
+          "0",
+          "1",
+          "2",
+          "2",
+          "3",
+          "3",
+          "4",
+          "5",
+          "6",
+          "6",
+          "6",
+          "7",
+          "8",
+          "8",
+          "8",
+          "9",
+          "10",
+          "11",
+          "11",
+          "12",
+        ]);
+        assert.deepEqual(screenRows, [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15",
+          "16",
+          "17",
+          "18",
+          "19",
+        ]);
       }
 
       editor.getBuffer().insert([2, 0], "\n");
@@ -1539,56 +1520,52 @@ describe("TextEditorComponent", () => {
       {
         const bufferRows = queryOnScreenLineNumberElements(element).map((e) => e.dataset.bufferRow);
         const screenRows = queryOnScreenLineNumberElements(element).map((e) => e.dataset.screenRow);
-        assert.ok(
-          isEqual(bufferRows, [
-            "0",
-            "1",
-            "2",
-            "3",
-            "3",
-            "4",
-            "4",
-            "5",
-            "6",
-            "7",
-            "7",
-            "7",
-            "8",
-            "9",
-            "9",
-            "9",
-            "10",
-            "11",
-            "12",
-            "12",
-            "13",
-          ]),
-        );
-        assert.ok(
-          isEqual(screenRows, [
-            "0",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "10",
-            "11",
-            "12",
-            "13",
-            "14",
-            "15",
-            "16",
-            "17",
-            "18",
-            "19",
-            "20",
-          ]),
-        );
+        assert.deepEqual(bufferRows, [
+          "0",
+          "1",
+          "2",
+          "3",
+          "3",
+          "4",
+          "4",
+          "5",
+          "6",
+          "7",
+          "7",
+          "7",
+          "8",
+          "9",
+          "9",
+          "9",
+          "10",
+          "11",
+          "12",
+          "12",
+          "13",
+        ]);
+        assert.deepEqual(screenRows, [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15",
+          "16",
+          "17",
+          "18",
+          "19",
+          "20",
+        ]);
       }
     });
 

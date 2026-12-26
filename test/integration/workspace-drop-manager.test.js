@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("path");
 const { webUtils } = require("electron");
@@ -74,16 +73,13 @@ describe("WorkspaceDropManager", () => {
     t.mock.method(webUtils, "getPathForFile", (file) => nativePaths.get(file) ?? "");
     globalThis.attachToDOM(lumine.workspace.getElement());
     itemViews = paneElement.querySelector(":scope > .item-views");
-    t.mock.method(
-      itemViews,
-      "getBoundingClientRect",
-      constant({
-        left: 0,
-        top: 0,
-        width: 120,
-        height: 90,
-      }),
-    );
+    const itemBounds = {
+      left: 0,
+      top: 0,
+      width: 120,
+      height: 90,
+    };
+    t.mock.method(itemViews, "getBoundingClientRect", () => itemBounds);
   });
 
   afterEach(() => {

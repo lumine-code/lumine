@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { LARGE_DOCUMENT_ROWS } = require("../../src/editor/document-cost-policy");
 const { openSampleEditor } = require("../helpers/text-editor");
 
@@ -20,7 +19,7 @@ describe("TextEditor", () => {
       editor.update({ invisibles: { eol: "?" } });
       assert.notEqual(editor.lineTextForScreenRow(0), previousLineText);
       assert.equal(editor.lineTextForScreenRow(0).endsWith("?"), true);
-      assert.ok(isEqual(editor.getInvisibles(), { eol: "?" }));
+      assert.deepEqual(editor.getInvisibles(), { eol: "?" });
     });
 
     it("does not use invisibles if showInvisibles is set to false", () => {
@@ -118,14 +117,14 @@ describe("TextEditor", () => {
       editor.update({ preferredLineLength: 60 });
       editor.update({ preferredLineLength: 60 });
       editor.update({ preferredLineLength: 90 });
-      assert.ok(isEqual(columns, [60, 90]));
+      assert.deepEqual(columns, [60, 90]);
       assert.equal(editor.getSoftWrapColumn(), 100);
       assert.equal(softWrapChanged.mock.callCount(), 0);
       assert.equal(editor.getText(), text);
 
       subscription.dispose();
       editor.update({ preferredLineLength: 70 });
-      assert.ok(isEqual(columns, [60, 90]));
+      assert.deepEqual(columns, [60, 90]);
       wrapSubscription.dispose();
     });
 
@@ -149,7 +148,7 @@ describe("TextEditor", () => {
       editor.setSoftWrapped(false);
       editor.update({ softWrapMinColumn: 30 });
       editor.setSoftWrapped(true);
-      assert.ok(isEqual(columns, [70, 20, editor.unwrappedLineLengthLimit, 30]));
+      assert.deepEqual(columns, [70, 20, editor.unwrappedLineLengthLimit, 30]);
       subscription.dispose();
     });
 
@@ -164,7 +163,7 @@ describe("TextEditor", () => {
 
       editor.setText("x\n".repeat(LARGE_DOCUMENT_ROWS - 1));
       editor.setText("small");
-      assert.ok(isEqual(columns, [Infinity, 80]));
+      assert.deepEqual(columns, [Infinity, 80]);
       subscription.dispose();
     });
 

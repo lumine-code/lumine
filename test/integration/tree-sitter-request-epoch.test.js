@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const CSON = require("@lumine-code/season");
 const GrammarRegistry = require("../../src/syntax/grammar-registry");
 const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
@@ -75,8 +74,8 @@ describe("Inline syntax request epochs", () => {
 
   it("invalidates root-range policy changes while the parser is still cold", async (t) => {
     const language = await grammar.getLanguage();
-    let release;
-    t.mock.method(grammar, "getLanguage", constant(new Promise((resolve) => (release = resolve))));
+    const { promise: languageLoad, resolve: release } = Promise.withResolvers();
+    t.mock.method(grammar, "getLanguage", () => languageLoad);
     const coldBuffer = new TextBuffer({ text: "const cold = 1;" });
     registry.assignLanguageMode(coldBuffer, scope);
     const coldMode = coldBuffer.getLanguageMode();

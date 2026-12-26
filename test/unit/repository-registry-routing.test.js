@@ -1,7 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 const temporaryDirectory = require("../helpers/temp-directory");
 const fs = require("node:fs");
@@ -58,7 +57,8 @@ describe("RepositoryRegistry routing", () => {
   it("notifies operation provider availability without creating implementations or reading snapshots", (t) => {
     const repository = new FakeRepository(temporaryDirectory(t, "passive-provider-state"));
     registry.register(repository);
-    const create = t.mock.fn(constant({ commit() {} }));
+    const implementation = { commit() {} };
+    const create = t.mock.fn(() => implementation);
     const changed = t.mock.fn();
     registry.onDidChangeRepositoryState(changed);
     const provider = registry.addOperationProvider({ createRepositoryOperations: create });

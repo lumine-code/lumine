@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { createSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -21,14 +20,14 @@ describe("TextEditor", () => {
 
       it("creates a new cursor at (0, 0) if the last cursor has been destroyed", () => {
         editor.getLastCursor().destroy();
-        assert.ok(isEqual(editor.getLastCursor().getBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getLastCursor().getBufferPosition().serialize(), [0, 0]);
       });
     });
 
     describe(".getCursors()", () => {
       it("creates a new cursor at (0, 0) if the last cursor has been destroyed", () => {
         editor.getLastCursor().destroy();
-        assert.ok(isEqual(editor.getCursors()[0].getBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursors()[0].getBufferPosition().serialize(), [0, 0]);
       });
     });
 
@@ -40,7 +39,7 @@ describe("TextEditor", () => {
         editor.moveUp();
         editor.insertText("a");
         editor.moveDown();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 1]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 1]);
       });
 
       it("emits an event with the old position, new position, and the cursor that moved", (t) => {
@@ -57,10 +56,10 @@ describe("TextEditor", () => {
         const eventObject = editorCallback.mock.calls.at(-1).arguments[0];
         assert.deepEqual(cursorCallback.mock.calls.at(-1).arguments[0], eventObject);
 
-        assert.ok(isEqual(eventObject.oldBufferPosition, [0, 0]));
-        assert.ok(isEqual(eventObject.oldScreenPosition, [0, 0]));
-        assert.ok(isEqual(eventObject.newBufferPosition, [2, 4]));
-        assert.ok(isEqual(eventObject.newScreenPosition, [2, 4]));
+        assert.deepEqual(eventObject.oldBufferPosition.serialize(), [0, 0]);
+        assert.deepEqual(eventObject.oldScreenPosition.serialize(), [0, 0]);
+        assert.deepEqual(eventObject.newBufferPosition.serialize(), [2, 4]);
+        assert.deepEqual(eventObject.newScreenPosition.serialize(), [2, 4]);
         assert.equal(eventObject.cursor, editor.getLastCursor());
       });
     });
@@ -86,8 +85,8 @@ describe("TextEditor", () => {
         const [cursor1] = editor.getCursors();
         editor.setCursorScreenPosition([4, 7]);
         assert.equal(editor.getCursors().length, 1);
-        assert.ok(isEqual(editor.getCursors(), [cursor1]));
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [4, 7]));
+        assert.equal(editor.getCursors()[0], cursor1);
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [4, 7]);
       });
 
       describe("when soft-wrap is enabled and code is folded", () => {
@@ -100,7 +99,7 @@ describe("TextEditor", () => {
 
         it("positions the cursor at the buffer position that corresponds to the given screen position", () => {
           editor.setCursorScreenPosition([9, 0]);
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [8, 11]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [8, 11]);
         });
       });
     });
@@ -109,7 +108,7 @@ describe("TextEditor", () => {
       it("moves the cursor up", () => {
         editor.setCursorScreenPosition([2, 2]);
         editor.moveUp();
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 2]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 2]);
       });
 
       it("retains the goal column across lines of differing length", () => {
@@ -130,10 +129,10 @@ describe("TextEditor", () => {
         it("moves the cursor to the beginning of the line, but retains the goal column", () => {
           editor.setCursorScreenPosition([0, 4]);
           editor.moveUp();
-          assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
 
           editor.moveDown();
-          assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 4]));
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 4]);
         });
       });
 
@@ -148,7 +147,7 @@ describe("TextEditor", () => {
         it("moves above the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveUp();
-          assert.ok(isEqual(cursor.getBufferPosition(), [3, 9]));
+          assert.deepEqual(cursor.getBufferPosition().serialize(), [3, 9]);
         });
       });
 
@@ -157,8 +156,9 @@ describe("TextEditor", () => {
         const [cursor1] = editor.getCursors();
 
         editor.moveUp();
-        assert.ok(isEqual(editor.getCursors(), [cursor1]));
-        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.equal(editor.getCursors().length, 1);
+        assert.equal(editor.getCursors()[0], cursor1);
+        assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 0]);
       });
 
       describe("when the cursor was moved down from the beginning of an indented soft-wrapped line", () => {
@@ -171,7 +171,7 @@ describe("TextEditor", () => {
           editor.moveDown();
           editor.moveDown();
           editor.moveUp();
-          assert.ok(isEqual(editor.getCursorScreenPosition(), [4, 4]));
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [4, 4]);
         });
       });
     });
@@ -180,7 +180,7 @@ describe("TextEditor", () => {
       it("moves the cursor down", () => {
         editor.setCursorScreenPosition([2, 2]);
         editor.moveDown();
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 2]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 2]);
       });
 
       it("retains the goal column across lines of differing length", () => {
@@ -207,12 +207,10 @@ describe("TextEditor", () => {
             column: editor.getTabLength(),
           });
           editor.moveDown();
-          assert.ok(
-            isEqual(editor.getCursorScreenPosition(), {
-              row: lastLineIndex,
-              column: lastLine.length,
-            }),
-          );
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+            lastLineIndex,
+            lastLine.length,
+          ]);
 
           editor.moveUp();
           assert.equal(editor.getCursorScreenPosition().column, editor.getTabLength());
@@ -238,7 +236,7 @@ describe("TextEditor", () => {
 
           editor.setCursorScreenPosition([3, 0]);
           editor.moveDown();
-          assert.ok(isEqual(editor.getCursorScreenPosition(), [4, 4]));
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [4, 4]);
         });
       });
 
@@ -253,7 +251,7 @@ describe("TextEditor", () => {
         it("moves below the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveDown();
-          assert.ok(isEqual(cursor.getBufferPosition(), [6, 10]));
+          assert.deepEqual(cursor.getBufferPosition().serialize(), [6, 10]);
         });
       });
 
@@ -263,8 +261,9 @@ describe("TextEditor", () => {
         const [cursor1] = editor.getCursors();
 
         editor.moveDown();
-        assert.ok(isEqual(editor.getCursors(), [cursor1]));
-        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 2]));
+        assert.equal(editor.getCursors().length, 1);
+        assert.equal(editor.getCursors()[0], cursor1);
+        assert.deepEqual(cursor1.getBufferPosition().serialize(), [12, 2]);
       });
     });
 
@@ -272,25 +271,25 @@ describe("TextEditor", () => {
       it("moves the cursor by one column to the left", () => {
         editor.setCursorScreenPosition([1, 8]);
         editor.moveLeft();
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 7]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 7]);
       });
 
       it("moves the cursor by n columns to the left", () => {
         editor.setCursorScreenPosition([1, 8]);
         editor.moveLeft(4);
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 4]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 4]);
       });
 
       it("moves the cursor by two rows up when the columnCount is longer than an entire line", () => {
         editor.setCursorScreenPosition([2, 2]);
         editor.moveLeft(34);
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 29]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 29]);
       });
 
       it("moves the cursor to the beginning columnCount is longer than the position in the buffer", () => {
         editor.setCursorScreenPosition([1, 0]);
         editor.moveLeft(100);
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
       });
 
       describe("when the cursor is in the first column", () => {
@@ -298,18 +297,16 @@ describe("TextEditor", () => {
           it("wraps to the end of the previous line", () => {
             editor.setCursorScreenPosition({ row: 1, column: 0 });
             editor.moveLeft();
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), {
-                row: 0,
-                column: buffer.lineForRow(0).length,
-              }),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+              0,
+              buffer.lineForRow(0).length,
+            ]);
           });
 
           it("moves the cursor by one row up and n columns to the left", () => {
             editor.setCursorScreenPosition([1, 0]);
             editor.moveLeft(4);
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 26]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 26]);
           });
         });
 
@@ -317,7 +314,7 @@ describe("TextEditor", () => {
           it("wraps to the beginning of the previous line", () => {
             editor.setCursorScreenPosition([11, 0]);
             editor.moveLeft();
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [10, 0]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [10, 0]);
           });
         });
 
@@ -331,7 +328,7 @@ describe("TextEditor", () => {
           it("wraps to the end of the previous line", () => {
             editor.setCursorScreenPosition([4, 4]);
             editor.moveLeft();
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 46]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 46]);
           });
         });
 
@@ -339,18 +336,13 @@ describe("TextEditor", () => {
           it("remains in the same position (0,0)", () => {
             editor.setCursorScreenPosition({ row: 0, column: 0 });
             editor.moveLeft();
-            assert.ok(
-              isEqual(editor.getCursorScreenPosition(), {
-                row: 0,
-                column: 0,
-              }),
-            );
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
           });
 
           it("remains in the same position (0,0) when columnCount is specified", () => {
             editor.setCursorScreenPosition([0, 0]);
             editor.moveLeft(4);
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
           });
         });
       });
@@ -360,7 +352,7 @@ describe("TextEditor", () => {
           editor.setCursorBufferPosition([5, 6]);
 
           editor.moveLeft();
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 4]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [5, 4]);
         });
       });
 
@@ -375,10 +367,10 @@ describe("TextEditor", () => {
         it("moves to the left of the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveLeft();
-          assert.ok(isEqual(cursor.getBufferPosition(), [5, 22]));
+          assert.deepEqual(cursor.getBufferPosition().serialize(), [5, 22]);
 
           editor.moveLeft();
-          assert.ok(isEqual(cursor.getBufferPosition(), [5, 21]));
+          assert.deepEqual(cursor.getBufferPosition().serialize(), [5, 21]);
         });
       });
 
@@ -388,8 +380,9 @@ describe("TextEditor", () => {
 
         const [cursor1] = editor.getCursors();
         editor.moveLeft();
-        assert.ok(isEqual(editor.getCursors(), [cursor1]));
-        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.equal(editor.getCursors().length, 1);
+        assert.equal(editor.getCursors()[0], cursor1);
+        assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 0]);
       });
     });
 
@@ -397,25 +390,25 @@ describe("TextEditor", () => {
       it("moves the cursor by one column to the right", () => {
         editor.setCursorScreenPosition([3, 3]);
         editor.moveRight();
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 4]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 4]);
       });
 
       it("moves the cursor by n columns to the right", () => {
         editor.setCursorScreenPosition([3, 7]);
         editor.moveRight(4);
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 11]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 11]);
       });
 
       it("moves the cursor by two rows down when the columnCount is longer than an entire line", () => {
         editor.setCursorScreenPosition([0, 29]);
         editor.moveRight(34);
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 2]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [2, 2]);
       });
 
       it("moves the cursor to the end of the buffer when columnCount is longer than the number of characters following the cursor position", () => {
         editor.setCursorScreenPosition([11, 5]);
         editor.moveRight(100);
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [12, 2]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [12, 2]);
       });
 
       describe("when the cursor is on the last column of a line", () => {
@@ -423,13 +416,13 @@ describe("TextEditor", () => {
           it("wraps to the beginning of the next line", () => {
             editor.setCursorScreenPosition([0, buffer.lineForRow(0).length]);
             editor.moveRight();
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 0]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 0]);
           });
 
           it("moves the cursor by one row down and n columns to the right", () => {
             editor.setCursorScreenPosition([0, buffer.lineForRow(0).length]);
             editor.moveRight(4);
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 3]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 3]);
           });
         });
 
@@ -437,7 +430,7 @@ describe("TextEditor", () => {
           it("wraps to the beginning of the next line", () => {
             editor.setCursorScreenPosition([9, 4]);
             editor.moveRight();
-            assert.ok(isEqual(editor.getCursorScreenPosition(), [10, 0]));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [10, 0]);
           });
         });
 
@@ -454,7 +447,10 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition(lastPosition);
             editor.moveRight();
 
-            assert.ok(isEqual(editor.getCursorScreenPosition(), lastPosition));
+            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+              lastPosition.row,
+              lastPosition.column,
+            ]);
           });
         });
       });
@@ -470,10 +466,10 @@ describe("TextEditor", () => {
         it("moves to the left of the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveRight();
-          assert.ok(isEqual(cursor.getBufferPosition(), [5, 27]));
+          assert.deepEqual(cursor.getBufferPosition().serialize(), [5, 27]);
 
           editor.moveRight();
-          assert.ok(isEqual(cursor.getBufferPosition(), [5, 28]));
+          assert.deepEqual(cursor.getBufferPosition().serialize(), [5, 28]);
         });
       });
 
@@ -483,8 +479,9 @@ describe("TextEditor", () => {
         const [cursor1] = editor.getCursors();
 
         editor.moveRight();
-        assert.ok(isEqual(editor.getCursors(), [cursor1]));
-        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 2]));
+        assert.equal(editor.getCursors().length, 1);
+        assert.equal(editor.getCursors()[0], cursor1);
+        assert.deepEqual(cursor1.getBufferPosition().serialize(), [12, 2]);
       });
     });
 
@@ -494,7 +491,7 @@ describe("TextEditor", () => {
         editor.addCursorAtScreenPosition([12, 0]);
         editor.moveToTop();
         assert.equal(editor.getCursors().length, 1);
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
       });
     });
 
@@ -504,7 +501,7 @@ describe("TextEditor", () => {
         editor.addCursorAtScreenPosition([1, 0]);
         editor.moveToBottom();
         assert.equal(editor.getCursors().length, 1);
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [12, 2]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [12, 2]);
       });
     });
 
@@ -516,7 +513,7 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([1, 2]);
           editor.moveToBeginningOfScreenLine();
           const cursor = editor.getLastCursor();
-          assert.ok(isEqual(cursor.getScreenPosition(), [1, 0]));
+          assert.deepEqual(cursor.getScreenPosition().serialize(), [1, 0]);
         });
       });
 
@@ -527,8 +524,8 @@ describe("TextEditor", () => {
           editor.moveToBeginningOfScreenLine();
           assert.equal(editor.getCursors().length, 2);
           const [cursor1, cursor2] = editor.getCursors();
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 0]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 0]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 0]);
         });
       });
     });
@@ -542,7 +539,7 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([1, 2]);
           editor.moveToEndOfScreenLine();
           const cursor = editor.getLastCursor();
-          assert.ok(isEqual(cursor.getScreenPosition(), [1, 9]));
+          assert.deepEqual(cursor.getScreenPosition().serialize(), [1, 9]);
         });
       });
 
@@ -553,8 +550,8 @@ describe("TextEditor", () => {
           editor.moveToEndOfScreenLine();
           assert.equal(editor.getCursors().length, 2);
           const [cursor1, cursor2] = editor.getCursors();
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 29]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 30]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 29]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 30]);
         });
       });
     });
@@ -567,7 +564,7 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([1, 2]);
         editor.moveToBeginningOfLine();
         const cursor = editor.getLastCursor();
-        assert.ok(isEqual(cursor.getScreenPosition(), [0, 0]));
+        assert.deepEqual(cursor.getScreenPosition().serialize(), [0, 0]);
       });
     });
 
@@ -579,7 +576,7 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([0, 2]);
         editor.moveToEndOfLine();
         const cursor = editor.getLastCursor();
-        assert.ok(isEqual(cursor.getScreenPosition(), [4, 4]));
+        assert.deepEqual(cursor.getScreenPosition().serialize(), [4, 4]);
       });
     });
 
@@ -594,12 +591,12 @@ describe("TextEditor", () => {
 
           editor.moveToFirstCharacterOfLine();
           const [cursor1, cursor2] = editor.getCursors();
-          assert.ok(isEqual(cursor1.getScreenPosition(), [2, 0]));
-          assert.ok(isEqual(cursor2.getScreenPosition(), [8, 2]));
+          assert.deepEqual(cursor1.getScreenPosition().serialize(), [2, 0]);
+          assert.deepEqual(cursor2.getScreenPosition().serialize(), [8, 2]);
 
           editor.moveToFirstCharacterOfLine();
-          assert.ok(isEqual(cursor1.getScreenPosition(), [2, 0]));
-          assert.ok(isEqual(cursor2.getScreenPosition(), [8, 2]));
+          assert.deepEqual(cursor1.getScreenPosition().serialize(), [2, 0]);
+          assert.deepEqual(cursor2.getScreenPosition().serialize(), [8, 2]);
         });
       });
 
@@ -610,12 +607,12 @@ describe("TextEditor", () => {
 
           editor.moveToFirstCharacterOfLine();
           const [cursor1, cursor2] = editor.getCursors();
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 2]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 0]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 2]);
 
           editor.moveToFirstCharacterOfLine();
-          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
-          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 0]));
+          assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 0]);
+          assert.deepEqual(cursor2.getBufferPosition().serialize(), [1, 0]);
         });
 
         it("moves to the beginning of the line if it only contains whitespace ", () => {
@@ -623,7 +620,7 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([1, 2]);
           editor.moveToFirstCharacterOfLine();
           const cursor = editor.getLastCursor();
-          assert.ok(isEqual(cursor.getBufferPosition(), [1, 0]));
+          assert.deepEqual(cursor.getBufferPosition().serialize(), [1, 0]);
         });
 
         describe("when invisible characters are enabled with soft tabs", () => {
@@ -631,9 +628,9 @@ describe("TextEditor", () => {
             editor.update({ showInvisibles: true });
             editor.setCursorScreenPosition([1, 7]);
             editor.moveToFirstCharacterOfLine();
-            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
+            assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 2]);
             editor.moveToFirstCharacterOfLine();
-            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
+            assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 0]);
           });
         });
 
@@ -653,9 +650,9 @@ describe("TextEditor", () => {
 
             editor.setCursorScreenPosition([1, 7]);
             editor.moveToFirstCharacterOfLine();
-            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 3]));
+            assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 3]);
             editor.moveToFirstCharacterOfLine();
-            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
+            assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 0]);
           });
         });
       });
@@ -666,7 +663,7 @@ describe("TextEditor", () => {
         editor.moveDown();
         editor.moveToFirstCharacterOfLine();
         editor.moveDown();
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [2, 0]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [2, 0]);
       });
     });
 
@@ -683,9 +680,11 @@ describe("TextEditor", () => {
         const originalCursor = editor.getLastCursor();
         const cursor1 = editor.addCursorAtBufferPosition([8, 5]);
         const cursor2 = editor.addCursorAtBufferPosition([4, 5]);
-        assert.ok(
-          isEqual(editor.getCursorsOrderedByBufferPosition(), [originalCursor, cursor2, cursor1]),
-        );
+        const orderedCursors = editor.getCursorsOrderedByBufferPosition();
+        assert.equal(orderedCursors.length, 3);
+        assert.equal(orderedCursors[0], originalCursor);
+        assert.equal(orderedCursors[1], cursor2);
+        assert.equal(orderedCursors[2], cursor1);
       });
     });
 

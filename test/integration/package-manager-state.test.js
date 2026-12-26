@@ -1,7 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const { constant } = require("@lumine-code/underscore-plus");
 const { PieceTree } = require("../../src/text/model/text-model");
 const { portableSessionSnapshot } = require("../../src/buffer/serialized-text");
 
@@ -106,7 +105,8 @@ describe("PackageManager", () => {
       await lumine.packages.activatePackage("package-with-serialization");
       assert.throws(() => lumine.packages.serializeSessionState());
       assert.equal(lumine.packages.documentStates["package-with-serialize-error"], undefined);
-      t.mock.method(broken.mainModule, "serializeSessionState", constant({ recovered: true }));
+      const recoveredState = { recovered: true };
+      t.mock.method(broken.mainModule, "serializeSessionState", () => recoveredState);
       lumine.packages.serializeSessionState();
       assert.deepEqual(lumine.packages.documentStates["package-with-serialization"], {
         someNumber: 1,

@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const TextEditor = require("../../src/editor/text-editor");
 const TextBuffer = require("../../src/buffer/text-buffer");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
@@ -84,8 +83,9 @@ describe("TextEditor", () => {
 
       assert.equal(editor2.id, editor.id);
       assert.equal(editor2.getBuffer().getPath(), editor.getBuffer().getPath());
-      assert.ok(
-        isEqual(editor2.getSelectedBufferRanges(), [
+      assert.deepEqual(
+        editor2.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
             [1, 2],
             [3, 4],
@@ -94,7 +94,7 @@ describe("TextEditor", () => {
             [5, 6],
             [7, 5],
           ],
-        ]),
+        ],
       );
       assert.ok(editor2.getSelections()[1].isReversed());
       assert.ok(editor2.isFoldedAtBufferRow(4));
@@ -200,26 +200,22 @@ describe("TextEditor", () => {
       );
       editor.restoreViewState(state);
 
-      assert.ok(
-        isEqual(
-          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+      assert.deepEqual(
+        editor.getSelectedBufferRanges().map((range) => range.serialize()),
+        [
           [
-            [
-              [1, 2],
-              [3, 4],
-            ],
-            [
-              [5, 6],
-              [5, 6],
-            ],
+            [1, 2],
+            [3, 4],
           ],
-        ),
+          [
+            [5, 6],
+            [5, 6],
+          ],
+        ],
       );
-      assert.ok(
-        isEqual(
-          editor.getSelections().map((selection) => selection.isReversed()),
-          [true, false],
-        ),
+      assert.deepEqual(
+        editor.getSelections().map((selection) => selection.isReversed()),
+        [true, false],
       );
     });
   });
@@ -260,7 +256,7 @@ describe("TextEditor", () => {
       element2.setWidth(100);
       globalThis.attachToDOM(element2);
       assert.notEqual(editor2.id, editor.id);
-      assert.ok(isEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges()));
+      assert.deepEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges());
       assert.ok(editor2.getSelections()[1].isReversed());
       assert.equal(editor2.getScrollTopRow(), 3);
       assert.equal(editor2.getScrollLeftColumn(), 4);
@@ -273,7 +269,7 @@ describe("TextEditor", () => {
         [2, 1],
         [4, 3],
       ]);
-      assert.ok(!isEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges()));
+      assert.notDeepEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges());
       editor2.unfoldBufferRow(4);
       assert.notEqual(editor2.isFoldedAtBufferRow(4), editor.isFoldedAtBufferRow(4));
     });
@@ -330,7 +326,7 @@ describe("TextEditor", () => {
       assert.equal(editor.getSoftTabs(), false);
       assert.equal(editor.isSoftWrapped(), true);
       assert.equal(editor.getEditorWidthInChars(), 40);
-      assert.ok(isEqual(editor.getInvisibles(), {}));
+      assert.deepEqual(editor.getInvisibles(), {});
       assert.equal(editor.isMini(), false);
       assert.equal(editor.isLineNumberGutterVisible(), false);
       assert.equal(editor.getScrollPastEnd(), true);

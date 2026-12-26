@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const TextEditor = require("../../src/editor/text-editor");
 const TextBuffer = require("../../src/buffer/text-buffer");
 const ScopeDescriptor = require("../../src/syntax/scope-descriptor");
@@ -47,11 +46,8 @@ describe("Editor scroll modes", () => {
   it("resolves zone at the target editor's root scope", (t) => {
     lumine.config.set("editor.scrollZone", [0, 50]);
     lumine.config.set("editor.scrollZone", [30], { scopeSelector: ".source.python" });
-    t.mock.method(
-      editor,
-      "getRootScopeDescriptor",
-      constant(new ScopeDescriptor({ scopes: ["source.python"] })),
-    );
+    const scopeDescriptor = new ScopeDescriptor({ scopes: ["source.python"] });
+    t.mock.method(editor, "getRootScopeDescriptor", () => scopeDescriptor);
     editor.scrollToZone();
     assert.deepEqual(requestedMode(), [30, 30]);
     editor.scrollToCursorPosition({ mode: "nearest" });

@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const createRandom = require("../../spec/helpers/seeded-random");
 const Point = require("../../src/text/point");
@@ -22,12 +21,10 @@ describe("TextBuffer", () => {
       assert.equal(matches.length, 5);
 
       assert.equal(matches[0].matchText, "current");
-      assert.ok(
-        isEqual(matches[0].range, [
-          [3, 31],
-          [3, 38],
-        ]),
-      );
+      assert.deepEqual(matches[0].range.serialize(), [
+        [3, 31],
+        [3, 38],
+      ]);
       assert.equal(
         matches[0].lineText,
         "    var pivot = items.shift(), current, left = [], right = [];",
@@ -37,12 +34,10 @@ describe("TextBuffer", () => {
       assert.equal(matches[0].trailingContextLines.length, 0);
 
       assert.equal(matches[1].matchText, "current");
-      assert.ok(
-        isEqual(matches[1].range, [
-          [5, 6],
-          [5, 13],
-        ]),
-      );
+      assert.deepEqual(matches[1].range.serialize(), [
+        [5, 6],
+        [5, 13],
+      ]);
       assert.equal(matches[1].lineText, "      current = items.shift();");
       assert.equal(matches[1].lineTextOffset, 0);
       assert.equal(matches[1].leadingContextLines.length, 0);
@@ -59,12 +54,10 @@ describe("TextBuffer", () => {
       assert.equal(matches.length, 5);
 
       assert.equal(matches[0].matchText, "current");
-      assert.ok(
-        isEqual(matches[0].range, [
-          [3, 31],
-          [3, 38],
-        ]),
-      );
+      assert.deepEqual(matches[0].range.serialize(), [
+        [3, 31],
+        [3, 38],
+      ]);
       assert.equal(
         matches[0].lineText,
         "    var pivot = items.shift(), current, left = [], right = [];",
@@ -77,12 +70,10 @@ describe("TextBuffer", () => {
       assert.equal(matches[0].trailingContextLines[1], "      current = items.shift();");
 
       assert.equal(matches[1].matchText, "current");
-      assert.ok(
-        isEqual(matches[1].range, [
-          [5, 6],
-          [5, 13],
-        ]),
-      );
+      assert.deepEqual(matches[1].range.serialize(), [
+        [5, 6],
+        [5, 13],
+      ]);
       assert.equal(matches[1].lineText, "      current = items.shift();");
       assert.equal(matches[1].lineTextOffset, 0);
       assert.equal(matches[1].leadingContextLines.length, 1);
@@ -107,8 +98,8 @@ describe("TextBuffer", () => {
 
       assert.equal(matches.length, 1);
       assert.equal(matches[0].lineText, "xx first\nsecond yy");
-      assert.ok(isEqual(matches[0].leadingContextLines, ["before"]));
-      assert.ok(isEqual(matches[0].trailingContextLines, ["after", "last"]));
+      assert.deepEqual(matches[0].leadingContextLines, ["before"]);
+      assert.deepEqual(matches[0].trailingContextLines, ["after", "last"]);
     });
 
     it("does not treat a match ending at column zero as occupying the next row", function (t) {
@@ -122,15 +113,13 @@ describe("TextBuffer", () => {
       );
 
       assert.equal(matches.length, 1);
-      assert.ok(
-        isEqual(matches[0].range, [
-          [1, 0],
-          [2, 0],
-        ]),
-      );
+      assert.deepEqual(matches[0].range.serialize(), [
+        [1, 0],
+        [2, 0],
+      ]);
       assert.equal(matches[0].lineText, "first");
-      assert.ok(isEqual(matches[0].leadingContextLines, ["before"]));
-      assert.ok(isEqual(matches[0].trailingContextLines, ["second", "after"]));
+      assert.deepEqual(matches[0].leadingContextLines, ["before"]);
+      assert.deepEqual(matches[0].trailingContextLines, ["second", "after"]);
     });
   });
 
@@ -145,12 +134,10 @@ describe("TextBuffer", () => {
       assert.equal(matches.length, 5);
 
       assert.equal(matches[0].matchText, "current");
-      assert.ok(
-        isEqual(matches[0].range, [
-          [6, 56],
-          [6, 63],
-        ]),
-      );
+      assert.deepEqual(matches[0].range.serialize(), [
+        [6, 56],
+        [6, 63],
+      ]);
       assert.equal(
         matches[0].lineText,
         "      current < pivot ? left.push(current) : right.push(current);",
@@ -160,12 +147,10 @@ describe("TextBuffer", () => {
       assert.equal(matches[0].trailingContextLines.length, 0);
 
       assert.equal(matches[1].matchText, "current");
-      assert.ok(
-        isEqual(matches[1].range, [
-          [6, 34],
-          [6, 41],
-        ]),
-      );
+      assert.deepEqual(matches[1].range.serialize(), [
+        [6, 34],
+        [6, 41],
+      ]);
       assert.equal(
         matches[1].lineText,
         "      current < pivot ? left.push(current) : right.push(current);",
@@ -217,12 +202,10 @@ describe("TextBuffer", () => {
 
         assert.equal(matches[0][0], "current");
         assert.equal(matches[0][1], "rr");
-        assert.ok(
-          isEqual(ranges[0], [
-            [5, 6],
-            [5, 13],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [5, 6],
+          [5, 13],
+        ]);
       });
     });
 
@@ -247,30 +230,24 @@ describe("TextBuffer", () => {
 
         assert.equal(matches[0][0], "current");
         assert.equal(matches[0][1], "rr");
-        assert.ok(
-          isEqual(ranges[0], [
-            [5, 6],
-            [5, 13],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [5, 6],
+          [5, 13],
+        ]);
 
         assert.equal(matches[1][0], "current");
         assert.equal(matches[1][1], "rr");
-        assert.ok(
-          isEqual(ranges[1], [
-            [6, 6],
-            [6, 13],
-          ]),
-        );
+        assert.deepEqual(ranges[1].serialize(), [
+          [6, 6],
+          [6, 13],
+        ]);
 
         assert.equal(matches[2][0], "current");
         assert.equal(matches[2][1], "rr");
-        assert.ok(
-          isEqual(ranges[2], [
-            [6, 34],
-            [6, 41],
-          ]),
-        );
+        assert.deepEqual(ranges[2].serialize(), [
+          [6, 34],
+          [6, 41],
+        ]);
       });
     });
 
@@ -296,21 +273,17 @@ describe("TextBuffer", () => {
 
           assert.equal(matches[0][0], "curr");
           assert.equal(matches[0][1], "rr");
-          assert.ok(
-            isEqual(ranges[0], [
-              [5, 6],
-              [5, 10],
-            ]),
-          );
+          assert.deepEqual(ranges[0].serialize(), [
+            [5, 6],
+            [5, 10],
+          ]);
 
           assert.equal(matches[1][0], "cur");
           assert.equal(matches[1][1], "r");
-          assert.ok(
-            isEqual(ranges[1], [
-              [6, 6],
-              [6, 9],
-            ]),
-          );
+          assert.deepEqual(ranges[1].serialize(), [
+            [6, 6],
+            [6, 9],
+          ]);
         });
       });
 
@@ -335,12 +308,10 @@ describe("TextBuffer", () => {
 
           assert.equal(matches[0][0], "curre");
           assert.equal(matches[0][1], "rr");
-          assert.ok(
-            isEqual(ranges[0], [
-              [5, 6],
-              [5, 11],
-            ]),
-          );
+          assert.deepEqual(ranges[0].serialize(), [
+            [5, 6],
+            [5, 11],
+          ]);
         });
       });
     });
@@ -360,24 +331,18 @@ describe("TextBuffer", () => {
           },
         );
 
-        assert.ok(
-          isEqual(ranges[0], [
-            [5, 6],
-            [5, 13],
-          ]),
-        );
-        assert.ok(
-          isEqual(ranges[1], [
-            [6, 6],
-            [6, 13],
-          ]),
-        );
-        assert.ok(
-          isEqual(ranges[2], [
-            [6, 30],
-            [6, 37],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [5, 6],
+          [5, 13],
+        ]);
+        assert.deepEqual(ranges[1].serialize(), [
+          [6, 6],
+          [6, 13],
+        ]);
+        assert.deepEqual(ranges[2].serialize(), [
+          [6, 30],
+          [6, 37],
+        ]);
 
         assert.equal(buffer.lineForRow(5), "      foo = items.shift();");
         assert.equal(
@@ -488,8 +453,9 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [0, 29],
             [0, 29],
@@ -498,7 +464,7 @@ describe("TextBuffer", () => {
             [1, 0],
             [1, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -510,13 +476,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [1, 0],
             [1, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -528,13 +495,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [0, 29],
             [1, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -546,13 +514,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [1, 0],
             [1, 2],
           ],
-        ]),
+        ],
       );
     });
 
@@ -566,8 +535,9 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [9, 0],
             [9, 2],
@@ -576,7 +546,7 @@ describe("TextBuffer", () => {
             [10, 0],
             [10, 0],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -588,13 +558,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [10, 0],
             [10, 0],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -606,8 +577,9 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [9, 0],
             [9, 2],
@@ -616,7 +588,7 @@ describe("TextBuffer", () => {
             [10, 0],
             [10, 0],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -628,13 +600,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [10, 0],
             [10, 0],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -646,8 +619,9 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [11, 0],
             [11, 2],
@@ -656,7 +630,7 @@ describe("TextBuffer", () => {
             [12, 0],
             [12, 0],
           ],
-        ]),
+        ],
       );
     });
 
@@ -665,28 +639,28 @@ describe("TextBuffer", () => {
 
       // The '\s' character class
       buffer.scan(/{\s+var/, ({ matchText }) => matchStrings.push(matchText));
-      assert.ok(isEqual(matchStrings, ["{\n  var"]));
+      assert.deepEqual(matchStrings, ["{\n  var"]);
 
       // A literal newline character
       matchStrings.length = 0;
       // eslint-disable-next-line no-control-regex, no-regex-spaces -- matches literal control characters on purpose
       buffer.scan(RegExp("{\n  var"), ({ matchText }) => matchStrings.push(matchText));
-      assert.ok(isEqual(matchStrings, ["{\n  var"]));
+      assert.deepEqual(matchStrings, ["{\n  var"]);
 
       // A '\n' escape sequence
       matchStrings.length = 0;
       buffer.scan(/{\n {2}var/, ({ matchText }) => matchStrings.push(matchText));
-      assert.ok(isEqual(matchStrings, ["{\n  var"]));
+      assert.deepEqual(matchStrings, ["{\n  var"]);
 
       // A negated character class in the middle of the pattern
       matchStrings.length = 0;
       buffer.scan(/{[^a] {2}var/, ({ matchText }) => matchStrings.push(matchText));
-      assert.ok(isEqual(matchStrings, ["{\n  var"]));
+      assert.deepEqual(matchStrings, ["{\n  var"]);
 
       // A negated character class at the beginning of the pattern
       matchStrings.length = 0;
       buffer.scan(/[^a] {2}var/, ({ matchText }) => matchStrings.push(matchText));
-      assert.ok(isEqual(matchStrings, ["\n  var"]));
+      assert.deepEqual(matchStrings, ["\n  var"]);
     });
   });
 
@@ -702,12 +676,10 @@ describe("TextBuffer", () => {
   describe("::findAllSync(regex)", () => {
     it("returns all the ranges that match the given regex", function (t) {
       buffer = createBuffer(t, "abc\ndefghi");
-      assert.ok(
-        isEqual(buffer.findAllSync(/[bf]\w+/), [
-          Range(Point(0, 1), Point(0, 3)),
-          Range(Point(1, 2), Point(1, 6)),
-        ]),
-      );
+      assert.deepEqual(buffer.findAllSync(/[bf]\w+/), [
+        { start: { row: 0, column: 1 }, end: { row: 0, column: 3 } },
+        { start: { row: 1, column: 2 }, end: { row: 1, column: 6 } },
+      ]);
     });
   });
 
@@ -718,13 +690,13 @@ describe("TextBuffer", () => {
         [0, 8],
         [0, 11],
       ];
-      const expected = Range([0, 8], [0, 11]);
-      assert.ok(isEqual(buffer.findInRangeSync(/abc/, range), expected));
-      assert.ok(isEqual(buffer.findAllInRangeSync(/abc/g, range), [expected]));
-      assert.ok(isEqual(await buffer.findInRange(/abc/, range), expected));
-      assert.ok(isEqual(await buffer.findAllInRange(/abc/g, range), [expected]));
+      const expected = { start: { row: 0, column: 8 }, end: { row: 0, column: 11 } };
+      assert.deepEqual(buffer.findInRangeSync(/abc/, range), expected);
+      assert.deepEqual(buffer.findAllInRangeSync(/abc/g, range), [expected]);
+      assert.deepEqual(await buffer.findInRange(/abc/, range), expected);
+      assert.deepEqual(await buffer.findAllInRange(/abc/g, range), [expected]);
       assert.equal(buffer.findInRangeSync(/def/, range), null);
-      assert.ok(isEqual(await buffer.findAllInRange(/def/g, range), []));
+      assert.deepEqual(await buffer.findAllInRange(/def/g, range), []);
     });
 
     it("resolves fuzzy matches within an array of point-compatible positions", async function (t) {
@@ -760,11 +732,9 @@ describe("TextBuffer", () => {
         assert.equal(marker.isExclusive(), exclusive);
 
         buffer.insert([0, 1], "x");
-        assert.ok(isEqual(marker.getRange(), Range([0, exclusive ? 2 : 1], [0, 5])));
+        assert.deepEqual(marker.getRange(), Range([0, exclusive ? 2 : 1], [0, 5]));
         buffer.insert([0, 5], "y");
-        assert.ok(
-          isEqual(marker.getRange(), Range([0, exclusive ? 2 : 1], [0, exclusive ? 5 : 6])),
-        );
+        assert.deepEqual(marker.getRange(), Range([0, exclusive ? 2 : 1], [0, exclusive ? 5 : 6]));
       });
     }
   });
@@ -782,28 +752,26 @@ describe("TextBuffer", () => {
         ],
         { invalidate: "inside" },
       );
-      assert.ok(
-        isEqual(
-          markers.map((marker) => marker.getRange()),
+      assert.deepEqual(
+        markers.map((marker) => marker.getRange().serialize()),
+        [
           [
-            [
-              [0, 1],
-              [0, 3],
-            ],
-            [
-              [0, 4],
-              [0, 7],
-            ],
-            [
-              [1, 0],
-              [1, 3],
-            ],
-            [
-              [1, 4],
-              [1, 6],
-            ],
+            [0, 1],
+            [0, 3],
           ],
-        ),
+          [
+            [0, 4],
+            [0, 7],
+          ],
+          [
+            [1, 0],
+            [1, 3],
+          ],
+          [
+            [1, 4],
+            [1, 6],
+          ],
+        ],
       );
       assert.equal(markers[0].getInvalidationStrategy(), "inside");
       assert.equal(markers[0].isExclusive(), true);
@@ -817,16 +785,14 @@ describe("TextBuffer", () => {
         ],
         { invalidate: "touch" },
       );
-      assert.ok(
-        isEqual(
-          markers.map((marker) => marker.getRange()),
+      assert.deepEqual(
+        markers.map((marker) => marker.getRange().serialize()),
+        [
           [
-            [
-              [0, 0],
-              [0, 3],
-            ],
+            [0, 0],
+            [0, 3],
           ],
-        ),
+        ],
       );
       assert.equal(markers[0].getInvalidationStrategy(), "touch");
       assert.equal(markers[0].isExclusive(), false);
@@ -941,12 +907,10 @@ describe("TextBuffer", () => {
 
         assert.equal(matches[0][0], "current");
         assert.equal(matches[0][1], "rr");
-        assert.ok(
-          isEqual(ranges[0], [
-            [6, 34],
-            [6, 41],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [6, 34],
+          [6, 41],
+        ]);
       });
     });
 
@@ -971,30 +935,24 @@ describe("TextBuffer", () => {
 
         assert.equal(matches[0][0], "current");
         assert.equal(matches[0][1], "rr");
-        assert.ok(
-          isEqual(ranges[0], [
-            [6, 34],
-            [6, 41],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [6, 34],
+          [6, 41],
+        ]);
 
         assert.equal(matches[1][0], "current");
         assert.equal(matches[1][1], "rr");
-        assert.ok(
-          isEqual(ranges[1], [
-            [6, 6],
-            [6, 13],
-          ]),
-        );
+        assert.deepEqual(ranges[1].serialize(), [
+          [6, 6],
+          [6, 13],
+        ]);
 
         assert.equal(matches[2][0], "current");
         assert.equal(matches[2][1], "rr");
-        assert.ok(
-          isEqual(ranges[2], [
-            [5, 6],
-            [5, 13],
-          ]),
-        );
+        assert.deepEqual(ranges[2].serialize(), [
+          [5, 6],
+          [5, 13],
+        ]);
       });
     });
 
@@ -1018,12 +976,10 @@ describe("TextBuffer", () => {
         assert.equal(ranges.length, 1);
 
         assert.equal(matches[0][0], "quick");
-        assert.ok(
-          isEqual(ranges[0], [
-            [0, 4],
-            [0, 9],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [0, 4],
+          [0, 9],
+        ]);
 
         matches = [];
         ranges = [];
@@ -1043,12 +999,10 @@ describe("TextBuffer", () => {
         assert.equal(ranges.length, 1);
 
         assert.equal(matches[0][0], "");
-        assert.ok(
-          isEqual(ranges[0], [
-            [0, 0],
-            [0, 0],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [0, 0],
+          [0, 0],
+        ]);
       });
     });
 
@@ -1074,21 +1028,17 @@ describe("TextBuffer", () => {
 
           assert.equal(matches[0][0], "cur");
           assert.equal(matches[0][1], "r");
-          assert.ok(
-            isEqual(ranges[0], [
-              [6, 6],
-              [6, 9],
-            ]),
-          );
+          assert.deepEqual(ranges[0].serialize(), [
+            [6, 6],
+            [6, 9],
+          ]);
 
           assert.equal(matches[1][0], "curr");
           assert.equal(matches[1][1], "rr");
-          assert.ok(
-            isEqual(ranges[1], [
-              [5, 6],
-              [5, 10],
-            ]),
-          );
+          assert.deepEqual(ranges[1].serialize(), [
+            [5, 6],
+            [5, 10],
+          ]);
         });
       });
 
@@ -1113,12 +1063,10 @@ describe("TextBuffer", () => {
 
           assert.equal(matches[0][0], "curre");
           assert.equal(matches[0][1], "rr");
-          assert.ok(
-            isEqual(ranges[0], [
-              [5, 6],
-              [5, 11],
-            ]),
-          );
+          assert.deepEqual(ranges[0].serialize(), [
+            [5, 6],
+            [5, 11],
+          ]);
         });
       });
     });
@@ -1140,24 +1088,18 @@ describe("TextBuffer", () => {
           },
         );
 
-        assert.ok(
-          isEqual(ranges[0], [
-            [6, 34],
-            [6, 41],
-          ]),
-        );
-        assert.ok(
-          isEqual(ranges[1], [
-            [6, 6],
-            [6, 13],
-          ]),
-        );
-        assert.ok(
-          isEqual(ranges[2], [
-            [5, 6],
-            [5, 13],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [6, 34],
+          [6, 41],
+        ]);
+        assert.deepEqual(ranges[1].serialize(), [
+          [6, 6],
+          [6, 13],
+        ]);
+        assert.deepEqual(ranges[2].serialize(), [
+          [5, 6],
+          [5, 13],
+        ]);
 
         assert.equal(buffer.lineForRow(5), "      foo = items.shift();");
         assert.equal(
@@ -1185,18 +1127,14 @@ describe("TextBuffer", () => {
         );
 
         assert.equal(ranges.length, 2);
-        assert.ok(
-          isEqual(ranges[0], [
-            [6, 34],
-            [6, 41],
-          ]),
-        );
-        assert.ok(
-          isEqual(ranges[1], [
-            [6, 6],
-            [6, 13],
-          ]),
-        );
+        assert.deepEqual(ranges[0].serialize(), [
+          [6, 34],
+          [6, 41],
+        ]);
+        assert.deepEqual(ranges[1].serialize(), [
+          [6, 6],
+          [6, 13],
+        ]);
       });
     });
 
@@ -1268,13 +1206,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [1, 0],
             [1, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -1286,13 +1225,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [1, 0],
             [1, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -1304,13 +1244,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [1, 0],
             [1, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -1322,13 +1263,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [0, 29],
             [1, 2],
           ],
-        ]),
+        ],
       );
     });
 
@@ -1342,8 +1284,9 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [10, 0],
             [10, 0],
@@ -1352,7 +1295,7 @@ describe("TextBuffer", () => {
             [9, 0],
             [9, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -1364,13 +1307,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [10, 0],
             [10, 0],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -1382,8 +1326,9 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [10, 0],
             [10, 0],
@@ -1392,7 +1337,7 @@ describe("TextBuffer", () => {
             [9, 0],
             [9, 2],
           ],
-        ]),
+        ],
       );
 
       ranges.length = 0;
@@ -1404,13 +1349,14 @@ describe("TextBuffer", () => {
         ],
         ({ range }) => ranges.push(range),
       );
-      assert.ok(
-        isEqual(ranges, [
+      assert.deepEqual(
+        ranges.map((range) => range.serialize()),
+        [
           [
             [10, 0],
             [10, 0],
           ],
-        ]),
+        ],
       );
     });
   });

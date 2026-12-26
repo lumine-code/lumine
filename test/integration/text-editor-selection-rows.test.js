@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { openSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -22,8 +21,9 @@ describe("TextEditor", () => {
             [3, 34],
           ]);
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 16],
                 [3, 21],
@@ -40,7 +40,7 @@ describe("TextEditor", () => {
                 [4, 25],
                 [4, 29],
               ],
-            ]),
+            ],
           );
         });
 
@@ -50,8 +50,9 @@ describe("TextEditor", () => {
             [3, 38],
           ]);
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 31],
                 [3, 38],
@@ -60,7 +61,7 @@ describe("TextEditor", () => {
                 [6, 31],
                 [6, 38],
               ],
-            ]),
+            ],
           );
         });
 
@@ -72,8 +73,9 @@ describe("TextEditor", () => {
           editor.addSelectionBelow();
           editor.addSelectionBelow();
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 22],
                 [3, 38],
@@ -90,7 +92,7 @@ describe("TextEditor", () => {
                 [6, 22],
                 [6, 38],
               ],
-            ]),
+            ],
           );
         });
 
@@ -102,8 +104,9 @@ describe("TextEditor", () => {
           editor.addSelectionBelow();
           editor.selectLeft();
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 22],
                 [3, 37],
@@ -116,13 +119,14 @@ describe("TextEditor", () => {
                 [5, 22],
                 [5, 28],
               ],
-            ]),
+            ],
           );
 
           // goal range from previous add selection is honored next time
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 22],
                 [3, 37],
@@ -139,7 +143,7 @@ describe("TextEditor", () => {
                 [6, 22],
                 [6, 28],
               ],
-            ]),
+            ],
           );
         });
 
@@ -153,8 +157,9 @@ describe("TextEditor", () => {
             [3, 15],
           ]);
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 10],
                 [3, 15],
@@ -163,7 +168,7 @@ describe("TextEditor", () => {
                 [4, 10],
                 [4, 15],
               ],
-            ]),
+            ],
           );
         });
 
@@ -176,8 +181,9 @@ describe("TextEditor", () => {
             [2, 3],
           ]);
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [2, 1],
                 [2, 3],
@@ -186,7 +192,7 @@ describe("TextEditor", () => {
                 [3, 1],
                 [3, 2],
               ],
-            ]),
+            ],
           );
         });
       });
@@ -203,8 +209,9 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([3, 0]);
             editor.addSelectionBelow();
 
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [3, 0],
                   [3, 0],
@@ -213,7 +220,7 @@ describe("TextEditor", () => {
                   [4, 4],
                   [4, 4],
                 ],
-              ]),
+              ],
             );
           });
 
@@ -221,8 +228,9 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([3, 37]);
             editor.addSelectionBelow();
 
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [3, 37],
                   [3, 37],
@@ -231,7 +239,7 @@ describe("TextEditor", () => {
                   [4, 26],
                   [4, 26],
                 ],
-              ]),
+              ],
             );
           });
         });
@@ -241,8 +249,9 @@ describe("TextEditor", () => {
           editor.addSelectionBelow();
           editor.addSelectionBelow();
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 36],
                 [3, 36],
@@ -259,15 +268,16 @@ describe("TextEditor", () => {
                 [6, 36],
                 [6, 36],
               ],
-            ]),
+            ],
           );
         });
 
         it("skips empty lines when the column is non-zero", () => {
           editor.setCursorBufferPosition([9, 4]);
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [9, 4],
                 [9, 4],
@@ -276,15 +286,16 @@ describe("TextEditor", () => {
                 [11, 4],
                 [11, 4],
               ],
-            ]),
+            ],
           );
         });
 
         it("does not skip empty lines when the column is zero", () => {
           editor.setCursorBufferPosition([9, 0]);
           editor.addSelectionBelow();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [9, 0],
                 [9, 0],
@@ -293,7 +304,7 @@ describe("TextEditor", () => {
                 [10, 0],
                 [10, 0],
               ],
-            ]),
+            ],
           );
         });
       });
@@ -326,8 +337,9 @@ describe("TextEditor", () => {
             [3, 44],
           ]);
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 16],
                 [3, 21],
@@ -344,7 +356,7 @@ describe("TextEditor", () => {
                 [2, 37],
                 [2, 40],
               ],
-            ]),
+            ],
           );
         });
 
@@ -354,8 +366,9 @@ describe("TextEditor", () => {
             [6, 38],
           ]);
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [6, 31],
                 [6, 38],
@@ -364,7 +377,7 @@ describe("TextEditor", () => {
                 [3, 31],
                 [3, 38],
               ],
-            ]),
+            ],
           );
         });
 
@@ -376,8 +389,9 @@ describe("TextEditor", () => {
           editor.addSelectionAbove();
           editor.addSelectionAbove();
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [6, 22],
                 [6, 38],
@@ -394,7 +408,7 @@ describe("TextEditor", () => {
                 [3, 22],
                 [3, 38],
               ],
-            ]),
+            ],
           );
         });
 
@@ -408,8 +422,9 @@ describe("TextEditor", () => {
             [4, 15],
           ]);
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedScreenRanges(), [
+          assert.deepEqual(
+            editor.getSelectedScreenRanges().map((range) => range.serialize()),
+            [
               [
                 [4, 10],
                 [4, 15],
@@ -418,7 +433,7 @@ describe("TextEditor", () => {
                 [3, 10],
                 [3, 15],
               ],
-            ]),
+            ],
           );
         });
 
@@ -431,8 +446,9 @@ describe("TextEditor", () => {
             [3, 2],
           ]);
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [3, 1],
                 [3, 2],
@@ -441,7 +457,7 @@ describe("TextEditor", () => {
                 [2, 1],
                 [2, 3],
               ],
-            ]),
+            ],
           );
         });
       });
@@ -458,8 +474,9 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([5, 0]);
             editor.addSelectionAbove();
 
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [5, 0],
                   [5, 0],
@@ -468,7 +485,7 @@ describe("TextEditor", () => {
                   [4, 4],
                   [4, 4],
                 ],
-              ]),
+              ],
             );
           });
 
@@ -476,8 +493,9 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([5, 29]);
             editor.addSelectionAbove();
 
-            assert.ok(
-              isEqual(editor.getSelectedScreenRanges(), [
+            assert.deepEqual(
+              editor.getSelectedScreenRanges().map((range) => range.serialize()),
+              [
                 [
                   [5, 29],
                   [5, 29],
@@ -486,7 +504,7 @@ describe("TextEditor", () => {
                   [4, 26],
                   [4, 26],
                 ],
-              ]),
+              ],
             );
           });
         });
@@ -496,8 +514,9 @@ describe("TextEditor", () => {
           editor.addSelectionAbove();
           editor.addSelectionAbove();
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [6, 36],
                 [6, 36],
@@ -514,15 +533,16 @@ describe("TextEditor", () => {
                 [3, 36],
                 [3, 36],
               ],
-            ]),
+            ],
           );
         });
 
         it("skips empty lines when the column is non-zero", () => {
           editor.setCursorBufferPosition([11, 4]);
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [11, 4],
                 [11, 4],
@@ -531,15 +551,16 @@ describe("TextEditor", () => {
                 [9, 4],
                 [9, 4],
               ],
-            ]),
+            ],
           );
         });
 
         it("does not skip empty lines when the column is zero", () => {
           editor.setCursorBufferPosition([10, 0]);
           editor.addSelectionAbove();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRanges(), [
+          assert.deepEqual(
+            editor.getSelectedBufferRanges().map((range) => range.serialize()),
+            [
               [
                 [10, 0],
                 [10, 0],
@@ -548,7 +569,7 @@ describe("TextEditor", () => {
                 [9, 0],
                 [9, 0],
               ],
-            ]),
+            ],
           );
         });
       });

@@ -8,7 +8,6 @@ function serializePositions(change) {
     ]),
   );
 }
-const { difference } = require("@lumine-code/underscore-plus");
 const { createBuffer } = require("../helpers/text-buffer");
 
 describe("Marker", function () {
@@ -891,7 +890,8 @@ describe("Marker", function () {
             "ABC",
           );
 
-          for (var marker of difference(allStrategies, [insideMarker, touchMarker])) {
+          for (const marker of allStrategies) {
+            if (marker === insideMarker || marker === touchMarker) continue;
             assert.deepEqual(marker.getRange().serialize(), [
               [0, 6],
               [0, 11],
@@ -914,7 +914,6 @@ describe("Marker", function () {
 
       describe("when the marker has no tail", () => {
         it("interprets the change as being outside the marker for all invalidation strategies", function () {
-          let marker;
           for (const marker of allStrategies) {
             marker.setRange(
               [
@@ -938,7 +937,8 @@ describe("Marker", function () {
             "ABC",
           );
 
-          for (marker of difference(allStrategies, [touchMarker])) {
+          for (const marker of allStrategies) {
+            if (marker === touchMarker) continue;
             assert.deepEqual(marker.getRange().serialize(), [
               [0, 9],
               [0, 9],
@@ -960,7 +960,8 @@ describe("Marker", function () {
             "DEF",
           );
 
-          for (marker of difference(allStrategies, [touchMarker])) {
+          for (const marker of allStrategies) {
+            if (marker === touchMarker) continue;
             assert.deepEqual(marker.getRange().serialize(), [
               [0, 12],
               [0, 12],
@@ -987,7 +988,8 @@ describe("Marker", function () {
           "ABC",
         );
 
-        for (var marker of difference(allStrategies, [touchMarker])) {
+        for (const marker of allStrategies) {
+          if (marker === touchMarker) continue;
           assert.deepEqual(marker.getRange().serialize(), [
             [0, 7],
             [0, 10],
@@ -1007,7 +1009,8 @@ describe("Marker", function () {
       it("interprets the change as being inside the marker for all invalidation strategies except 'inside'", function () {
         buffer.insert([0, 6], "ABC");
 
-        for (var marker of difference(allStrategies, [insideMarker, touchMarker])) {
+        for (const marker of allStrategies) {
+          if (marker === insideMarker || marker === touchMarker) continue;
           assert.deepEqual(marker.getRange().serialize(), [
             [0, 6],
             [0, 12],
@@ -1040,7 +1043,8 @@ describe("Marker", function () {
             "ABC",
           );
 
-          for (var marker of difference(allStrategies, [insideMarker, touchMarker])) {
+          for (const marker of allStrategies) {
+            if (marker === insideMarker || marker === touchMarker) continue;
             assert.deepEqual(marker.getRange().serialize(), [
               [0, 6],
               [0, 12],
@@ -1072,7 +1076,8 @@ describe("Marker", function () {
             "ABC",
           );
 
-          for (var marker of difference(allStrategies, [touchMarker])) {
+          for (const marker of allStrategies) {
+            if (marker === touchMarker) continue;
             assert.deepEqual(marker.getRange().serialize(), [
               [0, 6],
               [0, 9],
@@ -1091,7 +1096,6 @@ describe("Marker", function () {
 
     describe("when a change surrounds a marker", () => {
       it("truncates the marker to the end of the change and invalidates every invalidation strategy except 'never'", function () {
-        let marker;
         buffer.setTextInRange(
           [
             [0, 5],
@@ -1107,7 +1111,8 @@ describe("Marker", function () {
           ]);
         }
 
-        for (marker of difference(allStrategies, [neverMarker])) {
+        for (const marker of allStrategies) {
+          if (marker === neverMarker) continue;
           assert.equal(marker.isValid(), false);
         }
 
@@ -1117,7 +1122,6 @@ describe("Marker", function () {
 
     describe("when a change is inside a marker", () => {
       it("adjusts the marker's end position and invalidates markers with an 'inside' or 'touch' strategy", function () {
-        let marker;
         buffer.setTextInRange(
           [
             [0, 7],
@@ -1133,7 +1137,8 @@ describe("Marker", function () {
           ]);
         }
 
-        for (marker of difference(allStrategies, [insideMarker, touchMarker])) {
+        for (const marker of allStrategies) {
+          if (marker === insideMarker || marker === touchMarker) continue;
           assert.equal(marker.isValid(), true);
         }
 

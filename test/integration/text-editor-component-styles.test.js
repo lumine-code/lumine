@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const TextEditorComponent = require("../../src/editor/view/text-editor-component");
 const TextEditorElement = require("../../src/editor/view/text-editor-element");
@@ -522,7 +521,7 @@ describe("TextEditorComponent", () => {
       const offsetAfter =
         restoredComponent.pixelPositionBeforeBlocksForRow(restoredScreenRow) -
         restoredComponent.getScrollTop();
-      assert.ok(isEqual(restoredEditor.getCursorBufferPosition(), anchorBufferPosition));
+      assert.deepEqual(restoredEditor.getCursorBufferPosition(), anchorBufferPosition);
       assertPixels(offsetAfter, offsetBefore, {
         tolerance: 2 * restoredComponent.getLineHeight(),
         strict: true,
@@ -743,11 +742,9 @@ describe("TextEditorComponent", () => {
       globalThis.attachToDOM(element);
 
       editor.setText("Lorem ipsum dolor");
-      assert.ok(
-        isEqual(
-          queryOnScreenLineElements(element).map((l) => l.textContent),
-          [editor.lineTextForScreenRow(0)],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineElements(element).map((l) => l.textContent),
+        [editor.lineTextForScreenRow(0)],
       );
     });
 
@@ -772,11 +769,9 @@ describe("TextEditorComponent", () => {
       globalThis.attachToDOM(element);
 
       editor.setText("Lorem ipsum dolor");
-      assert.ok(
-        isEqual(
-          queryOnScreenLineElements(element).map((l) => l.textContent),
-          [editor.lineTextForScreenRow(0)],
-        ),
+      assert.deepEqual(
+        queryOnScreenLineElements(element).map((l) => l.textContent),
+        [editor.lineTextForScreenRow(0)],
       );
     });
 

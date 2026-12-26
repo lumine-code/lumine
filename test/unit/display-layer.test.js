@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/buffer/text-buffer");
@@ -34,12 +33,12 @@ describe("DisplayLayer", () => {
         displayLayer2.foldsMarkerLayer.getMarkers().length,
         displayLayer1.foldsMarkerLayer.getMarkers().length,
       );
-      assert.ok(isEqual(displayLayer2.invisibles, displayLayer1.invisibles));
-      assert.ok(isEqual(displayLayer2.tabLength, displayLayer1.tabLength));
-      assert.ok(isEqual(displayLayer2.softWrapColumn, displayLayer1.softWrapColumn));
-      assert.ok(isEqual(displayLayer2.softWrapHangingIndent, displayLayer1.softWrapHangingIndent));
-      assert.ok(isEqual(displayLayer2.foldCharacter, displayLayer1.foldCharacter));
-      assert.ok(isEqual(displayLayer2.atomicSoftTabs, displayLayer1.atomicSoftTabs));
+      assert.deepEqual(displayLayer2.invisibles, displayLayer1.invisibles);
+      assert.equal(displayLayer2.tabLength, displayLayer1.tabLength);
+      assert.equal(displayLayer2.softWrapColumn, displayLayer1.softWrapColumn);
+      assert.equal(displayLayer2.softWrapHangingIndent, displayLayer1.softWrapHangingIndent);
+      assert.equal(displayLayer2.foldCharacter, displayLayer1.foldCharacter);
+      assert.equal(displayLayer2.atomicSoftTabs, displayLayer1.atomicSoftTabs);
       assert.equal(displayLayer2.ratioForCharacter, displayLayer1.ratioForCharacter);
       assert.equal(displayLayer2.isWrapBoundary, displayLayer1.isWrapBoundary);
     });
@@ -49,21 +48,21 @@ describe("DisplayLayer", () => {
     it("updates the screen lines to reflect the new parameters", () => {
       const buffer = new TextBuffer({ text: "abc def\nghi jkl\nmno pqr" });
       const displayLayer = buffer.addDisplayLayer({});
-      assert.ok(isEqual(displayLayer.translateScreenPosition(Point(1, 3)), Point(1, 3)));
+      assert.deepEqual(displayLayer.translateScreenPosition(Point(1, 3)), Point(1, 3));
 
       displayLayer.reset({ softWrapColumn: 4 });
-      assert.ok(isEqual(displayLayer.translateScreenPosition(Point(1, 3)), Point(0, 7)));
+      assert.deepEqual(displayLayer.translateScreenPosition(Point(1, 3)), Point(0, 7));
     });
 
     it("resets the rightmost screen position", () => {
       const buffer = new TextBuffer({ text: "abc def\nghi jkl\nmnopqrst" });
       const displayLayer = buffer.addDisplayLayer({ softWrapColumn: 5 });
-      assert.ok(isEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(0, 0)));
-      assert.ok(isEqual(displayLayer.getRightmostScreenPosition(), Point(4, 5)));
+      assert.deepEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(0, 0));
+      assert.deepEqual(displayLayer.getRightmostScreenPosition(), Point(4, 5));
 
       displayLayer.reset({ softWrapColumn: 4 });
-      assert.ok(isEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(0, 0)));
-      assert.ok(isEqual(displayLayer.getRightmostScreenPosition(), Point(0, 4)));
+      assert.deepEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(0, 0));
+      assert.deepEqual(displayLayer.getRightmostScreenPosition(), Point(0, 4));
     });
   });
 
@@ -202,13 +201,14 @@ describe("DisplayLayer", () => {
         assert.notEqual(first.layoutState, shared);
         assert.equal(second.layoutState, shared);
         assert.equal(second.getText(), text);
-        assert.ok(isEqual(second.translateBufferPosition([1, 4]), position));
+        assert.deepEqual(second.translateBufferPosition([1, 4]), position);
         buffer.insert([0, 0], "prefix\n");
         const fresh = buffer.addDisplayLayer({ softWrapColumn: 12 });
         try {
           assert.equal(second.getText(), fresh.getText());
-          assert.ok(
-            isEqual(second.translateBufferPosition([2, 4]), fresh.translateBufferPosition([2, 4])),
+          assert.deepEqual(
+            second.translateBufferPosition([2, 4]),
+            fresh.translateBufferPosition([2, 4]),
           );
         } finally {
           fresh.destroy();
@@ -228,7 +228,7 @@ describe("DisplayLayer", () => {
 
       assert.equal(displayLayer.isDestroyed(), true);
       assert.equal(displayLayer.getText(), "hi");
-      assert.ok(isEqual(displayLayer.translateScreenPosition(Point(0, 0)), Point(0, 0)));
+      assert.deepEqual(displayLayer.translateScreenPosition(Point(0, 0)), Point(0, 0));
     });
   });
 
@@ -410,11 +410,11 @@ describe("DisplayLayer", () => {
         atomicSoftTabs: false,
       });
 
-      assert.ok(isEqual(displayLayer.clipScreenPosition([0, 2]), [0, 2]));
-      assert.ok(isEqual(displayLayer.clipScreenPosition([1, 6]), [1, 6]));
+      assert.deepEqual(displayLayer.clipScreenPosition([0, 2]).serialize(), [0, 2]);
+      assert.deepEqual(displayLayer.clipScreenPosition([1, 6]).serialize(), [1, 6]);
 
-      assert.ok(isEqual(displayLayer.translateBufferPosition([0, 2]), [0, 2]));
-      assert.ok(isEqual(displayLayer.translateBufferPosition([1, 6]), [1, 6]));
+      assert.deepEqual(displayLayer.translateBufferPosition([0, 2]).serialize(), [0, 2]);
+      assert.deepEqual(displayLayer.translateBufferPosition([1, 6]).serialize(), [1, 6]);
     });
 
     it("checks long leading whitespace without reading every character through the buffer", (testContext) => {
@@ -422,11 +422,9 @@ describe("DisplayLayer", () => {
       const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
       const characterReads = testContext.mock.method(buffer, "getCharacterAtPosition");
 
-      assert.ok(
-        isEqual(
-          displayLayer.translateBufferPosition([0, 79], { clipDirection: "closest" }),
-          [0, 80],
-        ),
+      assert.deepEqual(
+        displayLayer.translateBufferPosition([0, 79], { clipDirection: "closest" }).serialize(),
+        [0, 80],
       );
       assert.equal(characterReads.mock.callCount(), 1);
     });

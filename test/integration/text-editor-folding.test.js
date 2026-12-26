@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const TextEditor = require("../../src/editor/text-editor");
 const TextBuffer = require("../../src/buffer/text-buffer");
 
@@ -28,7 +27,7 @@ describe("TextEditor advanced behavior", () => {
         });
 
         const range = editor.getFoldableRangeAtBufferRow(1);
-        assert.ok(isEqual([range.start.row, range.end.row], [1, 9]));
+        assert.deepEqual([range.start.row, range.end.row], [1, 9]);
         assert.equal(editor.getFoldableRangeAtBufferRow(8), null);
       });
 
@@ -39,7 +38,7 @@ describe("TextEditor advanced behavior", () => {
         editor.setTabLength(2);
 
         const range = editor.getFoldableRangeAtBufferRow(0);
-        assert.ok(isEqual([range.start.row, range.end.row], [0, 2]));
+        assert.deepEqual([range.start.row, range.end.row], [0, 2]);
         assert.equal(editor.getFoldableRangeAtBufferRow(1), null);
       });
     });
@@ -48,7 +47,7 @@ describe("TextEditor advanced behavior", () => {
       editor = await lumine.workspace.open("sample.js", { autoIndent: false });
       editor.setCursorBufferPosition([5, 5]);
       editor.foldAll();
-      assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 5]));
+      assert.deepEqual(editor.getCursorBufferPosition().serialize(), [5, 5]);
     });
 
     describe(".unfoldAll()", () => {
@@ -86,9 +85,9 @@ describe("TextEditor advanced behavior", () => {
 
         editor.foldAll();
         const [fold1, fold2, fold3] = editor.unfoldAll();
-        assert.ok(isEqual([fold1.start.row, fold1.end.row], [0, 12]));
-        assert.ok(isEqual([fold2.start.row, fold2.end.row], [1, 9]));
-        assert.ok(isEqual([fold3.start.row, fold3.end.row], [4, 7]));
+        assert.deepEqual([fold1.start.row, fold1.end.row], [0, 12]);
+        assert.deepEqual([fold2.start.row, fold2.end.row], [1, 9]);
+        assert.deepEqual([fold3.start.row, fold3.end.row], [4, 7]);
       });
     });
 
@@ -102,7 +101,7 @@ describe("TextEditor advanced behavior", () => {
         it("creates a fold based on the syntactic region starting at the given row", () => {
           editor.foldBufferRow(1);
           const [fold] = editor.unfoldAll();
-          assert.ok(isEqual([fold.start.row, fold.end.row], [1, 9]));
+          assert.deepEqual([fold.start.row, fold.end.row], [1, 9]);
         });
       });
 
@@ -110,7 +109,7 @@ describe("TextEditor advanced behavior", () => {
         it("searches upward for the first row that begins a syntactic region containing the given buffer row (and folds it)", () => {
           editor.foldBufferRow(8);
           const [fold] = editor.unfoldAll();
-          assert.ok(isEqual([fold.start.row, fold.end.row], [1, 9]));
+          assert.deepEqual([fold.start.row, fold.end.row], [1, 9]);
         });
       });
 
@@ -130,7 +129,7 @@ describe("TextEditor advanced behavior", () => {
           editor.buffer.insert([1, 0], "  //this is a single line comment\n");
           await editor.foldBufferRow(1);
           const [fold] = editor.unfoldAll();
-          assert.ok(isEqual([fold.start.row, fold.end.row], [0, 13]));
+          assert.deepEqual([fold.start.row, fold.end.row], [0, 13]);
         });
       });
     });
@@ -193,7 +192,7 @@ describe("TextEditor advanced behavior", () => {
         editor.foldAllAtIndentLevel(0);
         const folds = editor.unfoldAll();
         assert.equal(folds.length, 1);
-        assert.ok(isEqual([folds[0].start.row, folds[0].end.row], [0, 30]));
+        assert.deepEqual([folds[0].start.row, folds[0].end.row], [0, 30]);
       });
     });
   });

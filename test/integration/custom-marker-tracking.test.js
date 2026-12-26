@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, mock, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -44,7 +43,7 @@ describe("custom marker range tracking", () => {
     );
     assert.equal(marker.getInvalidationStrategy(), "overlap");
     assert.equal(marker.isExclusive(), false);
-    assert.ok(isEqual(marker.getProperties(), { kind: "annotation" }));
+    assert.deepEqual(marker.getProperties(), { kind: "annotation" });
     assert.equal(Object.hasOwn(marker.getSnapshot(marker.getRange(), false), "trackRanges"), false);
     assert.equal(layer.getRangeTracker(), keepRanges);
   });
@@ -69,30 +68,22 @@ describe("custom marker range tracking", () => {
     ]);
     buffer.insert([0, 3], "x\ny");
     assert.equal(calls.length, 1);
-    assert.ok(
-      isEqual(
-        calls[0].ranges.map((entry) => entry.id),
-        [larger.id, smaller.id, point.id],
-      ),
+    assert.deepEqual(
+      calls[0].ranges.map((entry) => entry.id),
+      [larger.id, smaller.id, point.id],
     );
-    assert.ok(
-      isEqual(calls[0].ranges[0].range, [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
-    assert.ok(
-      isEqual(calls[0].change.oldRange, [
-        [0, 3],
-        [0, 3],
-      ]),
-    );
-    assert.ok(
-      isEqual(calls[0].change.newRange, [
-        [0, 3],
-        [1, 1],
-      ]),
-    );
+    assert.deepEqual(calls[0].ranges[0].range.serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
+    assert.deepEqual(calls[0].change.oldRange.serialize(), [
+      [0, 3],
+      [0, 3],
+    ]);
+    assert.deepEqual(calls[0].change.newRange.serialize(), [
+      [0, 3],
+      [1, 1],
+    ]);
     assert.equal(calls[0].change.newText, "x\ny");
     assert.equal(Object.isFrozen(calls[0].ranges), true);
     assert.equal(Object.isFrozen(calls[0].change), true);
@@ -102,12 +93,10 @@ describe("custom marker range tracking", () => {
       assert.equal(Object.isFrozen(entry.range.start), true);
       assert.equal(Object.isFrozen(entry.range.end), true);
     }
-    assert.ok(
-      isEqual(untouched.getRange(), [
-        [2, 0],
-        [2, 6],
-      ]),
-    );
+    assert.deepEqual(untouched.getRange().serialize(), [
+      [2, 0],
+      [2, 6],
+    ]);
   });
 
   it("lets a custom policy retain, replace, or invalidate arbitrary multiline geometry", () => {
@@ -123,12 +112,10 @@ describe("custom marker range tracking", () => {
     });
     const marker = mark(layer);
     buffer.insert([0, 2], "x");
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 1],
-        [1, 3],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 1],
+      [1, 3],
+    ]);
     assert.equal(marker.isValid(), true);
     layer.setRangeTracker((ranges) => ranges.map(({ id }) => ({ id, range: null })));
     buffer.insert([1, 2], "x");
@@ -146,38 +133,30 @@ describe("custom marker range tracking", () => {
     ]);
     buffer.insert([0, 4], " ");
     assert.equal(tracker.mock.callCount(), 1);
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
     buffer.insert([0, 4], "\n");
     assert.equal(tracker.mock.callCount(), 2);
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
-    assert.ok(
-      isEqual(later.getRange(), [
-        [2, 0],
-        [2, 6],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
+    assert.deepEqual(later.getRange().serialize(), [
+      [2, 0],
+      [2, 6],
+    ]);
   });
 
   it("preserves ordinary invalidation strategies independently of custom geometry", () => {
     const layer = buffer.addMarkerLayer({ trackRanges: keepRanges });
     const marker = mark(layer, undefined, { invalidate: "inside" });
     buffer.insert([0, 2], "x");
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
     assert.equal(marker.isValid(), false);
   });
 
@@ -202,12 +181,10 @@ describe("custom marker range tracking", () => {
     assert.equal(find.mock.callCount(), 0);
     assert.equal(ranges.mock.callCount(), 0);
     assert.equal(dump.mock.callCount(), 0);
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 5],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 5],
+    ]);
   });
 
   it("materializes only indexed touched candidates from a sparse 10000-marker layer", (t) => {
@@ -224,22 +201,18 @@ describe("custom marker range tracking", () => {
     const dump = spyOnIndex(layer.index, "dump");
     buffer.insert([5000, 2], "x");
     assert.equal(tracker.mock.callCount(), 1);
-    assert.ok(
-      isEqual(
-        tracker.mock.calls.at(-1).arguments[0].map(({ id }) => id),
-        [markers[5000].id],
-      ),
+    assert.deepEqual(
+      tracker.mock.calls.at(-1).arguments[0].map(({ id }) => id),
+      [markers[5000].id],
     );
     assert.ok(reads.mock.callCount() < 4);
     assert.equal(dump.mock.callCount(), 0);
     buffer.insert([5000, 6], "\n");
     assert.equal(tracker.mock.callCount(), 1);
-    assert.ok(
-      isEqual(markers[5001].getRange(), [
-        [5002, 0],
-        [5002, 4],
-      ]),
-    );
+    assert.deepEqual(markers[5001].getRange().serialize(), [
+      [5002, 0],
+      [5002, 4],
+    ]);
   });
 
   it("can attach and remove a tracker without changing marker options", () => {
@@ -247,21 +220,17 @@ describe("custom marker range tracking", () => {
     const marker = mark(layer);
     layer.setRangeTracker(keepRanges);
     buffer.insert([0, 2], "x");
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
     layer.setRangeTracker(null);
     assert.equal(layer.getRangeTracker(), null);
     buffer.insert([0, 2], "x");
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 5],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 5],
+    ]);
     assert.equal(marker.getInvalidationStrategy(), "never");
     assert.equal(marker.isExclusive(), true);
   });
@@ -273,7 +242,7 @@ describe("custom marker range tracking", () => {
     const [copied] = copy.getMarkers();
     assert.equal(copy.getRangeTracker(), keepRanges);
     buffer.insert([0, 2], "x");
-    assert.ok(isEqual(copied.getRange(), marker.getRange()));
+    assert.deepEqual(copied.getRange(), marker.getRange());
     layer.clear();
     assert.equal(layer.getRangeTracker(), keepRanges);
     layer.destroy();
@@ -305,12 +274,10 @@ describe("custom marker range tracking", () => {
     assert.equal(marker.isDestroyed(), true);
     buffer.undo();
     assert.equal(layer.getMarker(marker.id), marker);
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
     assert.equal(marker.isValid(), true);
     assert.equal(layer.getRangeTracker(), tracker);
     buffer.redo();
@@ -341,12 +308,10 @@ describe("custom marker range tracking", () => {
       [0, 1],
     ]);
     layer.restoreFromSnapshot(snapshot);
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 1],
-        [1, 3],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 1],
+      [1, 3],
+    ]);
     assert.notEqual(layer.getRangeTracker(), null);
   });
 
@@ -359,15 +324,13 @@ describe("custom marker range tracking", () => {
     const restoredLayer = restored.getMarkerLayer(layer.id);
     const restoredMarker = restoredLayer.getMarker(marker.id);
     assert.equal(restoredLayer.getRangeTracker(), null);
-    assert.ok(isEqual(restoredMarker.getProperties(), { kind: "annotation" }));
+    assert.deepEqual(restoredMarker.getProperties(), { kind: "annotation" });
     restoredLayer.setRangeTracker(keepRanges);
     restored.insert([0, 2], "x");
-    assert.ok(
-      isEqual(restoredMarker.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
+    assert.deepEqual(restoredMarker.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
   });
 
   it("forwards runtime registration through display layers and refreshes display caches", () => {
@@ -381,18 +344,14 @@ describe("custom marker range tracking", () => {
       { invalidate: "never", exclusive: true },
     );
     assert.equal(layer.getRangeTracker(), keepRanges);
-    assert.ok(
-      isEqual(marker.getBufferRange().serialize(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
-    assert.ok(
-      isEqual(marker.getScreenRange().serialize(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
+    assert.deepEqual(marker.getBufferRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
+    assert.deepEqual(marker.getScreenRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
     layer.setRangeTracker((ranges) =>
       ranges.map(({ id }) => ({
         id,
@@ -403,13 +362,11 @@ describe("custom marker range tracking", () => {
       })),
     );
     buffer.insert([0, 2], "x");
-    assert.ok(
-      isEqual(marker.getBufferRange().serialize(), [
-        [0, 1],
-        [1, 3],
-      ]),
-    );
-    assert.ok(isEqual(marker.getScreenRange(), marker.getBufferRange()));
+    assert.deepEqual(marker.getBufferRange().serialize(), [
+      [0, 1],
+      [1, 3],
+    ]);
+    assert.deepEqual(marker.getScreenRange(), marker.getBufferRange());
     layer.setRangeTracker(null);
     assert.equal(layer.getRangeTracker(), null);
   });
@@ -435,24 +392,20 @@ describe("custom marker range tracking", () => {
     assert.doesNotThrow(() => buffer.insert([0, 2], "x\n"));
     assert.equal(buffer.getText(), "spx\nri func\nsecond\n");
     assert.equal(affected.isValid(), false);
-    assert.ok(
-      isEqual(other.getRange(), [
-        [2, 0],
-        [2, 6],
-      ]),
-    );
+    assert.deepEqual(other.getRange().serialize(), [
+      [2, 0],
+      [2, 6],
+    ]);
     assert.equal(applied.mock.callCount(), 1);
     globalThis.assertCalledWith(logged, "Error tracking marker ranges", error);
     layer.verifyHistorySnapshot(layer.createSnapshot());
     buffer.undo();
     assert.equal(buffer.getText(), "spri func\nsecond\n");
     assert.equal(affected.isValid(), true);
-    assert.ok(
-      isEqual(affected.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
+    assert.deepEqual(affected.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
   });
 
   it("validates the complete result before mutating the index", (t) => {
@@ -477,12 +430,10 @@ describe("custom marker range tracking", () => {
     });
     const marker = mark(layer);
     buffer.insert([0, 2], "x");
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 5],
-      ]),
-    );
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 5],
+    ]);
     assert.equal(marker.isValid(), false);
     assert.equal(logged.mock.callCount(), 1);
   });
@@ -584,13 +535,11 @@ describe("custom marker range tracking", () => {
     });
     assert.equal(events.length, 1);
     assert.equal(events[0].textChanged, true);
-    assert.ok(isEqual(events[0].newHeadPosition, [0, 6]));
-    assert.ok(
-      isEqual(marker.getRange(), [
-        [0, 0],
-        [0, 6],
-      ]),
-    );
+    assert.deepEqual(events[0].newHeadPosition.serialize(), [0, 6]);
+    assert.deepEqual(marker.getRange().serialize(), [
+      [0, 0],
+      [0, 6],
+    ]);
   });
 
   it("reports applied edits for transactions with unchanged final text", (t) => {
@@ -609,28 +558,22 @@ describe("custom marker range tracking", () => {
     assert.equal(buffer.getText(), original);
     assert.equal(consolidated.mock.callCount(), 0);
     assert.equal(batches.length, 1);
-    assert.ok(
-      isEqual(
-        batches[0].changes.map(({ oldText, newText }) => [oldText, newText]),
-        [
-          ["", "\n"],
-          ["\n", ""],
-        ],
-      ),
+    assert.deepEqual(
+      batches[0].changes.map(({ oldText, newText }) => [oldText, newText]),
+      [
+        ["", "\n"],
+        ["\n", ""],
+      ],
     );
-    assert.ok(
-      isEqual(batches[0].changes[0].oldRange, [
-        [0, 2],
-        [0, 2],
-      ]),
-    );
-    assert.ok(
-      isEqual(batches[0].changes[0].newRange, [
-        [0, 2],
-        [1, 0],
-      ]),
-    );
-    assert.ok(isEqual(batches[0].changes[1].oldRange, batches[0].changes[0].newRange));
+    assert.deepEqual(batches[0].changes[0].oldRange.serialize(), [
+      [0, 2],
+      [0, 2],
+    ]);
+    assert.deepEqual(batches[0].changes[0].newRange.serialize(), [
+      [0, 2],
+      [1, 0],
+    ]);
+    assert.deepEqual(batches[0].changes[1].oldRange, batches[0].changes[0].newRange);
     assert.equal(Object.isFrozen(batches[0].changes), true);
     for (const change of batches[0].changes) {
       assert.equal(Object.isFrozen(change), true);
@@ -651,12 +594,10 @@ describe("custom marker range tracking", () => {
     buffer.onDidApplyChanges((event) => {
       applied = event.changes;
       order.push("applied");
-      assert.ok(
-        isEqual(marker.getRange(), [
-          [2, 0],
-          [2, 4],
-        ]),
-      );
+      assert.deepEqual(marker.getRange().serialize(), [
+        [2, 0],
+        [2, 4],
+      ]);
     });
     buffer.onDidChange((event) => {
       consolidated = event.changes;
@@ -667,20 +608,16 @@ describe("custom marker range tracking", () => {
       buffer.insert([0, 0], "\n");
       buffer.insert([2, 4], "_");
     });
-    assert.ok(isEqual(order, ["applied", "consolidated", "marker"]));
+    assert.deepEqual(order, ["applied", "consolidated", "marker"]);
     assert.equal(applied.length, 2);
-    assert.ok(
-      isEqual(applied[1].oldRange, [
-        [2, 4],
-        [2, 4],
-      ]),
-    );
-    assert.ok(
-      isEqual(consolidated[1].oldRange, [
-        [1, 4],
-        [1, 4],
-      ]),
-    );
+    assert.deepEqual(applied[1].oldRange.serialize(), [
+      [2, 4],
+      [2, 4],
+    ]);
+    assert.deepEqual(consolidated[1].oldRange.serialize(), [
+      [1, 4],
+      [1, 4],
+    ]);
   });
 
   it("delivers reentrant applied batches in FIFO order with a current revision check", () => {
@@ -705,8 +642,8 @@ describe("custom marker range tracking", () => {
       if (isCurrent()) assert.equal(replay.getText(), buffer.getText());
     });
     buffer.insert([0, 4], "_");
-    assert.ok(isEqual(order, ["mutator:_", "tracker:_", "mutator:\n", "tracker:\n"]));
-    assert.ok(isEqual(current, [false, true]));
+    assert.deepEqual(order, ["mutator:_", "tracker:_", "mutator:\n", "tracker:\n"]);
+    assert.deepEqual(current, [false, true]);
     assert.equal(replay.getText(), buffer.getText());
   });
 
@@ -739,20 +676,16 @@ describe("custom marker range tracking", () => {
       assert.equal(replay.getText().slice(change.startIndex, change.oldEndIndex), change.oldText);
       assert.equal(change.newEndIndex, change.startIndex + change.newText.length);
       assert.equal(replay.getTextInRange(change.oldRange), change.oldText);
-      assert.ok(isEqual(replay.setTextInRange(change.oldRange, change.newText), change.newRange));
+      assert.deepEqual(replay.setTextInRange(change.oldRange, change.newText), change.newRange);
     }
     assert.equal(replay.getText(), changed);
-    assert.ok(
-      isEqual(first.getRange(), [
-        [0, 0],
-        [0, 4],
-      ]),
-    );
-    assert.ok(
-      isEqual(second.getRange(), [
-        [4, 0],
-        [4, 4],
-      ]),
-    );
+    assert.deepEqual(first.getRange().serialize(), [
+      [0, 0],
+      [0, 4],
+    ]);
+    assert.deepEqual(second.getRange().serialize(), [
+      [4, 0],
+      [4, 4],
+    ]);
   });
 });

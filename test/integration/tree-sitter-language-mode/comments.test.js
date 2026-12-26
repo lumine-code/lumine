@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const { Point } = require("../../../src/buffer/text-buffer");
 const {
@@ -192,22 +191,16 @@ describe(".commentStringsForPosition(position)", () => {
 
     const htmlGrammar = createGrammar(html);
 
-    t.mock.method(
-      jsGrammar,
-      "getCommentDelimiters",
-      constant({
-        line: undefined,
-        block: undefined,
-      }),
-    );
-    t.mock.method(
-      htmlGrammar,
-      "getCommentDelimiters",
-      constant({
-        line: undefined,
-        block: undefined,
-      }),
-    );
+    const jsDelimiters = {
+      line: undefined,
+      block: undefined,
+    };
+    t.mock.method(jsGrammar, "getCommentDelimiters", () => jsDelimiters);
+    const htmlDelimiters = {
+      line: undefined,
+      block: undefined,
+    };
+    t.mock.method(htmlGrammar, "getCommentDelimiters", () => htmlDelimiters);
 
     lumine.config.set(
       "editor.commentDelimiters",

@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const createRandom = require("../../spec/helpers/seeded-random");
@@ -195,10 +194,10 @@ function verifyTokenConsistency(displayLayer) {
       containingTags.push(...openTags);
     }
 
-    assert.ok(isEqual(containingTags, []));
+    assert.deepEqual(containingTags, []);
   }
 
-  assert.ok(isEqual(containingTags, []));
+  assert.deepEqual(containingTags, []);
 }
 
 function verifyRightmostScreenPosition(displayLayer) {
@@ -229,7 +228,7 @@ function verifyScreenLineIds(displayLayer, screenLinesById) {
     getComputedScreenLineCount(displayLayer),
   )) {
     if (screenLinesById.has(screenLine.id)) {
-      assert.ok(isEqual(screenLinesById.get(screenLine.id), screenLine));
+      assert.deepEqual(screenLinesById.get(screenLine.id), screenLine);
     } else {
       screenLinesById.set(screenLine.id, screenLine);
     }
@@ -258,8 +257,9 @@ function verifyPositionTranslations(random, displayLayer) {
       screenCharacter,
       `Screen position: ${screenPosition}, Buffer position: ${bufferPosition}`,
     );
-    assert.ok(
-      isEqual(displayLayer.translateBufferPosition(bufferPosition), screenPosition),
+    assert.deepEqual(
+      displayLayer.translateBufferPosition(bufferPosition),
+      screenPosition,
       `translateBufferPosition(${bufferPosition})`,
     );
 
@@ -295,7 +295,7 @@ function verifyScreenColumnBlockTranslations(random, displayLayer) {
         displayLayer.translateScreenPosition(Point(row, endColumn)),
       );
       const where = `row ${row} of block [${startRow}..${endRow}] x [${startColumn}, ${endColumn}]`;
-      assert.ok(isEqual(entry.bufferRange, expectedRange), where);
+      assert.deepEqual(entry.bufferRange, expectedRange, where);
       if (expectedRange.isEmpty()) {
         assert.equal(
           entry.screenColumn,

@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const specClock = require("../../spec/helpers/test-clock")();
 const { Emitter } = require("@lumine-code/event-kit");
 const ContextViewManager = require("../../src/commands/menus/context-view-manager");
@@ -24,22 +23,20 @@ describe("HTML menu UI", () => {
   });
 
   it("anchors and clamps a context view inside the viewport", (t) => {
-    t.mock.method(
-      target,
-      "getBoundingClientRect",
-      constant({
-        left: window.innerWidth - 5,
-        right: window.innerWidth - 1,
-        top: window.innerHeight - 5,
-        bottom: window.innerHeight - 1,
-        width: 4,
-        height: 4,
-      }),
-    );
+    const targetBounds = {
+      left: window.innerWidth - 5,
+      right: window.innerWidth - 1,
+      top: window.innerHeight - 5,
+      bottom: window.innerHeight - 1,
+      width: 4,
+      height: 4,
+    };
+    t.mock.method(target, "getBoundingClientRect", () => targetBounds);
     const handle = contextViews.show({
       anchor: target,
       render(surface) {
-        t.mock.method(surface, "getBoundingClientRect", constant({ width: 120, height: 80 }));
+        const surfaceBounds = { width: 120, height: 80 };
+        t.mock.method(surface, "getBoundingClientRect", () => surfaceBounds);
       },
     });
     assert.ok(parseFloat(handle.surface.style.left) < window.innerWidth - 120);
@@ -49,24 +46,22 @@ describe("HTML menu UI", () => {
 
   it("keeps a fixed popup below its anchor and scrolls in the remaining space", (t) => {
     const bottom = window.innerHeight - 40;
-    t.mock.method(
-      target,
-      "getBoundingClientRect",
-      constant({
-        left: 20,
-        right: 220,
-        top: bottom - 28,
-        bottom,
-        width: 200,
-        height: 28,
-      }),
-    );
+    const targetBounds = {
+      left: 20,
+      right: 220,
+      top: bottom - 28,
+      bottom,
+      width: 200,
+      height: 28,
+    };
+    t.mock.method(target, "getBoundingClientRect", () => targetBounds);
     const handle = contextViews.show({
       anchor: target,
       placement: "below",
       fixedPlacement: true,
       render(surface) {
-        t.mock.method(surface, "getBoundingClientRect", constant({ width: 200, height: 300 }));
+        const surfaceBounds = { width: 200, height: 300 };
+        t.mock.method(surface, "getBoundingClientRect", () => surfaceBounds);
       },
     });
     assert.equal(handle.surface.dataset.placement, "below");
@@ -759,23 +754,18 @@ describe("HTML menu UI", () => {
     });
     const parent = popup.rootList.items[0];
     const submenu = popup.openSubmenu(parent);
-    t.mock.method(
-      popup.rootList.element,
-      "getBoundingClientRect",
-      constant({
-        left: 100,
-        right: 300,
-      }),
-    );
-    t.mock.method(parent.element, "getBoundingClientRect", constant({ top: 100 }));
-    t.mock.method(
-      submenu.element,
-      "getBoundingClientRect",
-      constant({
-        width: 120,
-        height: 80,
-      }),
-    );
+    const listBounds = {
+      left: 100,
+      right: 300,
+    };
+    t.mock.method(popup.rootList.element, "getBoundingClientRect", () => listBounds);
+    const parentBounds = { top: 100 };
+    t.mock.method(parent.element, "getBoundingClientRect", () => parentBounds);
+    const submenuBounds = {
+      width: 120,
+      height: 80,
+    };
+    t.mock.method(submenu.element, "getBoundingClientRect", () => submenuBounds);
 
     popup.positionSubmenu(submenu, parent);
 
@@ -790,23 +780,18 @@ describe("HTML menu UI", () => {
     const parent = popup.rootList.items[0];
     const submenu = popup.openSubmenu(parent);
     const parentLeft = window.innerWidth - 208;
-    t.mock.method(
-      popup.rootList.element,
-      "getBoundingClientRect",
-      constant({
-        left: parentLeft,
-        right: window.innerWidth - 8,
-      }),
-    );
-    t.mock.method(parent.element, "getBoundingClientRect", constant({ top: 100 }));
-    t.mock.method(
-      submenu.element,
-      "getBoundingClientRect",
-      constant({
-        width: 120,
-        height: 80,
-      }),
-    );
+    const listBounds = {
+      left: parentLeft,
+      right: window.innerWidth - 8,
+    };
+    t.mock.method(popup.rootList.element, "getBoundingClientRect", () => listBounds);
+    const parentBounds = { top: 100 };
+    t.mock.method(parent.element, "getBoundingClientRect", () => parentBounds);
+    const submenuBounds = {
+      width: 120,
+      height: 80,
+    };
+    t.mock.method(submenu.element, "getBoundingClientRect", () => submenuBounds);
 
     popup.positionSubmenu(submenu, parent);
 
@@ -925,18 +910,15 @@ describe("HTML menu UI", () => {
     const menuBar = new MenuBarView(fakeManager);
     document.body.appendChild(menuBar.element);
     const label = menuBar.element.querySelector(".menu-label:not(.overflow-menu-label)");
-    t.mock.method(
-      label,
-      "getBoundingClientRect",
-      constant({
-        left: 20,
-        right: 120,
-        top: 0,
-        bottom: 32,
-        width: 100,
-        height: 32,
-      }),
-    );
+    const labelBounds = {
+      left: 20,
+      right: 120,
+      top: 0,
+      bottom: 32,
+      width: 100,
+      height: 32,
+    };
+    t.mock.method(label, "getBoundingClientRect", () => labelBounds);
 
     label.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
     assert.equal(document.querySelector("lumine-context-view.application-menu-popup"), null);
@@ -1404,18 +1386,15 @@ describe("HTML menu UI", () => {
     });
     document.body.appendChild(selectBox.element);
     selectBox.element.style.fontSize = "19px";
-    t.mock.method(
-      selectBox.element,
-      "getBoundingClientRect",
-      constant({
-        left: 20,
-        right: 340,
-        top: 20,
-        bottom: 48,
-        width: 320,
-        height: 28,
-      }),
-    );
+    const selectBounds = {
+      left: 20,
+      right: 340,
+      top: 20,
+      bottom: 48,
+      width: 320,
+      height: 28,
+    };
+    t.mock.method(selectBox.element, "getBoundingClientRect", () => selectBounds);
     let change;
     selectBox.onDidChange((event) => (change = event));
     await selectBox.open();

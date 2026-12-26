@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("node:path");
 const dedent = require("dedent");
@@ -70,7 +69,8 @@ describe("Workspace", () => {
       const previous = providers[0];
       environment.workspace.reset(environment.packages);
       assert.equal(providers.length, 2);
-      assert.ok(isEqual(revoked, [previous]));
+      assert.equal(revoked.length, 1);
+      assert.equal(revoked[0], previous);
       assert.throws(() => previous.create(), { message: /no longer active/ });
       const editor = providers[1].create();
       assert.equal(editor.isDestroyed(), false);
@@ -92,10 +92,12 @@ describe("Workspace", () => {
     it("unregisters and invalidates its provider when the workspace is destroyed", () => {
       const provider = providers[0];
       environment.workspace.destroy();
-      assert.ok(isEqual(revoked, [provider]));
+      assert.equal(revoked.length, 1);
+      assert.equal(revoked[0], provider);
       assert.throws(() => provider.create(), { message: /no longer active/ });
       environment.workspace.destroy();
-      assert.ok(isEqual(revoked, [provider]));
+      assert.equal(revoked.length, 1);
+      assert.equal(revoked[0], provider);
     });
 
     it("releases an embedded editor registration when its workspace is destroyed", (t) => {
@@ -148,7 +150,8 @@ describe("Workspace", () => {
       lumine.workspace.getLeftDock().activate();
 
       await timeoutPromise(100);
-      assert.ok(isEqual(emittedItems, [lumine.workspace.getLeftDock().getActivePaneItem()]));
+      assert.equal(emittedItems.length, 1);
+      assert.equal(emittedItems[0], lumine.workspace.getLeftDock().getActivePaneItem());
     });
   });
 
@@ -203,10 +206,10 @@ describe("Workspace", () => {
       lumine.hooks.on("language-javascript:grammar-used", () => hooks.push("package"));
 
       const editor = await lumine.workspace.open("sample.js", { autoIndent: false });
-      assert.ok(isEqual(hooks, ["core", "root", "package"]));
+      assert.deepEqual(hooks, ["core", "root", "package"]);
 
       lumine.grammars.assignLanguageMode(editor, "source.js");
-      assert.ok(isEqual(hooks, ["core", "root", "package"]));
+      assert.deepEqual(hooks, ["core", "root", "package"]);
     });
 
     it("does not emit grammar hooks for NullGrammar", async (t) => {
@@ -467,7 +470,7 @@ describe("Workspace", () => {
     // its loaded packages could provide. JavaScript contributes nothing here
     // because no open editor references source.js; the FIXME comment activates
     // the TODO injection.
-    assert.ok(isEqual(grammarScopes, ["source.python", "text.todo"]));
+    assert.deepEqual(grammarScopes, ["source.python", "text.todo"]);
   });
 
   describe("grammar activation", () => {

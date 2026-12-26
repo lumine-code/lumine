@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -17,9 +16,9 @@ describe("TextEditor", () => {
         it("places the cursor back at the previous location", () => {
           editor.setCursorBufferPosition([0, 2]);
           editor.insertNewlineBelow();
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 0]);
           editor.undo();
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 2]);
         });
       });
 
@@ -30,7 +29,7 @@ describe("TextEditor", () => {
         await editor.getBuffer().getLanguageMode().atTransactionEnd();
         assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
         assert.equal(buffer.lineForRow(1), "  ");
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 2]);
       });
     });
 
@@ -39,7 +38,7 @@ describe("TextEditor", () => {
         it("inserts a newline on the first line and moves the cursor to the first line", () => {
           editor.setCursorBufferPosition([0]);
           editor.insertNewlineAbove();
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 0]);
           assert.equal(editor.lineTextForBufferRow(0), "");
           assert.equal(editor.lineTextForBufferRow(1), "var quicksort = function () {");
           assert.equal(editor.buffer.getLineCount(), 14);
@@ -50,7 +49,7 @@ describe("TextEditor", () => {
         it("inserts a newline above the current line and moves the cursor to the inserted line", () => {
           editor.setCursorBufferPosition([3, 4]);
           editor.insertNewlineAbove();
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 0]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [3, 0]);
           assert.equal(editor.lineTextForBufferRow(3), "");
           assert.equal(
             editor.lineTextForBufferRow(4),
@@ -59,7 +58,7 @@ describe("TextEditor", () => {
           assert.equal(editor.buffer.getLineCount(), 14);
 
           editor.undo();
-          assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 4]));
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), [3, 4]);
         });
       });
 
@@ -71,7 +70,7 @@ describe("TextEditor", () => {
         editor.setCursorBufferPosition([0, 2]);
         editor.insertNewlineAbove();
 
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 2]);
         assert.equal(editor.lineTextForBufferRow(0), "  ");
         assert.equal(editor.lineTextForBufferRow(1), "  var test");
 
@@ -79,7 +78,7 @@ describe("TextEditor", () => {
         editor.setCursorBufferPosition([1, 2]);
         editor.insertNewlineAbove();
 
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 2]);
         assert.equal(editor.lineTextForBufferRow(0), "");
         assert.equal(editor.lineTextForBufferRow(1), "  ");
         assert.equal(editor.lineTextForBufferRow(2), "  var test");
@@ -88,7 +87,7 @@ describe("TextEditor", () => {
         editor.setCursorBufferPosition([1, 1]);
         editor.insertNewlineAbove();
 
-        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 2]);
         assert.equal(editor.lineTextForBufferRow(0), "function() {");
         assert.equal(editor.lineTextForBufferRow(1), "  ");
         assert.equal(editor.lineTextForBufferRow(2), "}");

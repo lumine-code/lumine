@@ -1,7 +1,6 @@
 const { describe, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const { constant } = require("@lumine-code/underscore-plus");
 const PackageManager = require("../../src/packages/package-manager");
 
 describe("PackageManager", () => {
@@ -60,12 +59,8 @@ describe("PackageManager", () => {
     it("bounds teardown even when the hidden document's timers do not advance", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-deactivate");
       const other = await lumine.packages.activatePackage("package-with-serialization");
-      let finishDeactivation;
-      t.mock.method(
-        pack.mainModule,
-        "deactivate",
-        constant(new Promise((resolve) => (finishDeactivation = resolve))),
-      );
+      const { promise: cleanup, resolve: finishDeactivation } = Promise.withResolvers();
+      t.mock.method(pack.mainModule, "deactivate", () => cleanup);
       t.mock.method(console, "warn", () => {});
 
       const deactivation = lumine.packages.deactivatePackages({ timeout: 20 });

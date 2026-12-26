@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const path = require("node:path");
-const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 
 const TextBuffer = require("../../src/buffer/text-buffer");
@@ -295,7 +294,8 @@ describe("Project buffers", () => {
         project.reset(lumine.packages);
         return new Disposable(disposeGrammar);
       });
-      t.mock.method(TextBuffer, "load", constant(Promise.resolve(buffer)));
+      const loadedBuffer = Promise.resolve(buffer);
+      t.mock.method(TextBuffer, "load", () => loadedBuffer);
       t.mock.method(project, "subscribeToBuffer");
       const added = t.mock.fn();
       project.onDidAddBuffer(added);

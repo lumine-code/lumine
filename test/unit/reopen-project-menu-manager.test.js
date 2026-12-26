@@ -1,7 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 
 const ReopenProjectMenuManager = require("../../src/commands/menus/reopen-project-menu-manager");
@@ -18,14 +17,14 @@ function numberRange(low, high) {
 describe("ReopenProjectMenuManager", () => {
   let menuManager, commandRegistry, config, historyManager, reopenProjects;
   let commandDisposable, configDisposable, historyDisposable;
-  let openFunction;
+  let openFunction, projects;
 
   const reopenProjectCommand = () =>
     commandRegistry.add.mock.calls[0].arguments[1]["application:reopen-project"].didDispatch;
 
   beforeEach((t) => {
-    menuManager = { add: t.mock.fn() };
-    menuManager.add.mock.mockImplementation(constant(new Disposable()));
+    const menuDisposable = new Disposable();
+    menuManager = { add: t.mock.fn(() => menuDisposable) };
 
     commandRegistry = { add: t.mock.fn() };
     commandDisposable = { dispose: t.mock.fn() };
@@ -40,8 +39,8 @@ describe("ReopenProjectMenuManager", () => {
       return configDisposable;
     });
 
-    historyManager = { getProjects: t.mock.fn(), onDidChangeProjects: t.mock.fn() };
-    historyManager.getProjects.mock.mockImplementation(constant([]));
+    projects = [];
+    historyManager = { getProjects: t.mock.fn(() => projects), onDidChangeProjects: t.mock.fn() };
     historyDisposable = { dispose: t.mock.fn() };
     historyManager.onDidChangeProjects.mock.mockImplementation((fn) => {
       historyManager.changeProjectsListener = fn;
@@ -90,9 +89,7 @@ describe("ReopenProjectMenuManager", () => {
 
   describe("the command", () => {
     it("calls open with the paths of the project specified by the detail index", () => {
-      historyManager.getProjects.mock.mockImplementation(
-        constant([{ paths: ["/a"] }, { paths: ["/b", "c:\\"] }]),
-      );
+      projects = [{ paths: ["/a"] }, { paths: ["/b", "c:\\"] }];
       reopenProjects.update();
 
       reopenProjectCommand()({ detail: { index: 1 } });
@@ -109,9 +106,7 @@ describe("ReopenProjectMenuManager", () => {
     });
 
     it("prefers stable detail paths over a stale detail index", () => {
-      historyManager.getProjects.mock.mockImplementation(
-        constant([{ paths: ["/a"] }, { paths: ["/b"] }]),
-      );
+      projects = [{ paths: ["/a"] }, { paths: ["/b"] }];
       reopenProjects.update();
 
       reopenProjectCommand()({ detail: { index: 0, paths: ["/b"] } });
@@ -134,7 +129,7 @@ describe("ReopenProjectMenuManager", () => {
     });
 
     it("does not call open when the detail index is out of range", () => {
-      historyManager.getProjects.mock.mockImplementation(constant([{ paths: ["/a"] }]));
+      projects = [{ paths: ["/a"] }];
       reopenProjects.update();
 
       reopenProjectCommand()({ detail: { index: 5 } });
@@ -145,9 +140,7 @@ describe("ReopenProjectMenuManager", () => {
 
   describe("update", () => {
     it("adds menu items to MenuManager based on projects from HistoryManager", () => {
-      historyManager.getProjects.mock.mockImplementation(
-        constant([{ paths: ["/a"] }, { paths: ["/b", "c:\\"] }]),
-      );
+      projects = [{ paths: ["/a"] }, { paths: ["/b", "c:\\"] }];
       reopenProjects.update();
       assert.notEqual(historyManager.getProjects.mock.callCount(), 0);
       assert.notEqual(menuManager.add.mock.callCount(), 0);
@@ -171,9 +164,7 @@ describe("ReopenProjectMenuManager", () => {
     });
 
     it("adds only the number of menu items specified in the 'core.reopenProjectMenuCount' config", () => {
-      historyManager.getProjects.mock.mockImplementation(
-        constant(numberRange(1, 100).map((i) => ({ paths: ["/test/" + i] }))),
-      );
+      projects = numberRange(1, 100).map((i) => ({ paths: ["/test/" + i] }));
       reopenProjects.update();
       assert.notEqual(menuManager.add.mock.callCount(), 0);
       const menu = menuManager.add.mock.calls[0].arguments[0][0];
@@ -193,9 +184,7 @@ describe("ReopenProjectMenuManager", () => {
     });
 
     it("is called when the Config changes for 'core.reopenProjectMenuCount'", () => {
-      historyManager.getProjects.mock.mockImplementation(
-        constant(numberRange(1, 100).map((i) => ({ paths: ["/test/" + i] }))),
-      );
+      projects = numberRange(1, 100).map((i) => ({ paths: ["/test/" + i] }));
       reopenProjects.update();
       config.get.mock.mockImplementation(() => 25);
       config.didChangeListener["core.reopenProjectMenuCount"]({
@@ -211,9 +200,7 @@ describe("ReopenProjectMenuManager", () => {
 
     it("is called when the HistoryManager's projects change", () => {
       reopenProjects.update();
-      historyManager.getProjects.mock.mockImplementation(
-        constant([{ paths: ["/a"] }, { paths: ["/b", "c:\\"] }]),
-      );
+      projects = [{ paths: ["/a"] }, { paths: ["/b", "c:\\"] }];
       historyManager.changeProjectsListener();
       assert.equal(menuManager.add.mock.callCount(), 2);
 

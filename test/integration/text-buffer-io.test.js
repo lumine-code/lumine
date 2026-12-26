@@ -1,6 +1,5 @@
 const { describe, before, afterEach, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const { Writable, Transform } = require("stream");
@@ -128,13 +127,13 @@ describe("TextBuffer IO", () => {
       buffer.onDidReload(() => events.push("did-reload"));
 
       await buffer.reload();
-      assert.ok(isEqual(events, ["will-reload", "did-reload"]));
+      assert.deepEqual(events, ["will-reload", "did-reload"]);
       assert.equal(buffer.getText(), "123abcdefg");
-      assert.ok(isEqual(marker.getRange(), Range(Point(0, 8), Point(0, 9))));
+      assert.deepEqual(marker.getRange(), Range(Point(0, 8), Point(0, 9)));
 
       buffer.undo();
       assert.equal(buffer.getText(), "cdefg");
-      assert.ok(isEqual(marker.getRange(), Range(Point(0, 3), Point(0, 4))));
+      assert.deepEqual(marker.getRange(), Range(Point(0, 3), Point(0, 4)));
     });
 
     it("notifies decoration layers and display layers of the change", async () => {
@@ -158,30 +157,28 @@ describe("TextBuffer IO", () => {
       });
 
       await buffer.reload();
-      assert.ok(
-        isEqual(events, [
+      assert.deepEqual(events, [
+        [
+          "decoration-layer",
+          {
+            origin: "reload",
+            oldRange: Range(Point(0, 6), Point(0, 7)),
+            newRange: Range(Point(0, 6), Point(0, 11)),
+            oldText: "g",
+            newText: "GHIJK",
+          },
+        ],
+        [
+          "display-layer",
           [
-            "decoration-layer",
             {
+              oldRange: Range(Point(0, 0), Point(1, 0)),
+              newRange: Range(Point(0, 0), Point(1, 0)),
               origin: "reload",
-              oldRange: Range(Point(0, 6), Point(0, 7)),
-              newRange: Range(Point(0, 6), Point(0, 11)),
-              oldText: "g",
-              newText: "GHIJK",
             },
           ],
-          [
-            "display-layer",
-            [
-              {
-                oldRange: Range(Point(0, 0), Point(1, 0)),
-                newRange: Range(Point(0, 0), Point(1, 0)),
-                origin: "reload",
-              },
-            ],
-          ],
-        ]),
-      );
+        ],
+      ]);
     });
 
     it("clears the contents of the buffer when the file doesn\t exist", async () => {
@@ -196,7 +193,7 @@ describe("TextBuffer IO", () => {
 
       buffer.setPath("does-not-exist");
       await buffer.reload();
-      assert.ok(isEqual(events, ["will-reload", "did-reload"]));
+      assert.deepEqual(events, ["will-reload", "did-reload"]);
       assert.equal(buffer.getText(), "");
       assert.equal(buffer.getFileState(), "modified");
 
@@ -210,7 +207,7 @@ describe("TextBuffer IO", () => {
       buffer.onWillReload((_event) => events.push("will-reload"));
       buffer.onDidReload((_event) => events.push("did-reload"));
       await buffer.reload();
-      assert.ok(isEqual(events, ["will-reload", "did-reload"]));
+      assert.deepEqual(events, ["will-reload", "did-reload"]);
     });
 
     it("gracefully handles edits performed in onDidChange listeners that are called on reload", async () => {
@@ -223,8 +220,8 @@ describe("TextBuffer IO", () => {
           subscription.dispose();
 
           // Legacy properties
-          assert.ok(isEqual(event.oldRange, Range(Point(0, 4), Point(0, 4))));
-          assert.ok(isEqual(event.newRange, Range(Point(0, 4), Point(0, 5))));
+          assert.deepEqual(event.oldRange, Range(Point(0, 4), Point(0, 4)));
+          assert.deepEqual(event.newRange, Range(Point(0, 4), Point(0, 5)));
           assert.equal(event.oldText, "");
           assert.equal(event.newText, "X");
 
@@ -292,7 +289,7 @@ describe("TextBuffer IO", () => {
       assert.equal(buffer.getFileState(), "unmodified");
 
       await wait(250);
-      assert.ok(isEqual(changeEvents, []));
+      assert.deepEqual(changeEvents, []);
     });
 
     it("does not emit a conflict event due to the save", async () => {
@@ -336,12 +333,10 @@ describe("TextBuffer IO", () => {
       buffer.setText("Buffer contents");
       await buffer.save();
       const path = buffer.getPath();
-      assert.ok(
-        isEqual(events, [
-          ["will-save", { path }, ""],
-          ["did-save", { path }, "Buffer contents"],
-        ]),
-      );
+      assert.deepEqual(events, [
+        ["will-save", { path }, ""],
+        ["did-save", { path }, "Buffer contents"],
+      ]);
     });
 
     it("waits for any promises returned by ::onWillSave observers", async () => {
@@ -734,18 +729,18 @@ describe("TextBuffer IO", () => {
         buffer.insert([0, 0], "hi");
         assert.equal(buffer.getFileState(), "modified");
         await stopChangingPromise();
-        assert.ok(isEqual(fileStateChanges, ["modified"]));
+        assert.deepEqual(fileStateChanges, ["modified"]);
 
         buffer.insert([0, 2], "ho");
         assert.equal(buffer.getFileState(), "modified");
         await stopChangingPromise();
-        assert.ok(isEqual(fileStateChanges, ["modified"]));
+        assert.deepEqual(fileStateChanges, ["modified"]);
 
         buffer.undo();
         buffer.undo();
         assert.equal(buffer.getFileState(), "unmodified");
         await stopChangingPromise();
-        assert.ok(isEqual(fileStateChanges, ["modified", "unmodified"]));
+        assert.deepEqual(fileStateChanges, ["modified", "unmodified"]);
       });
 
       describe("and the file is deleted", () => {
@@ -772,7 +767,7 @@ describe("TextBuffer IO", () => {
         await buffer.save();
         assert.equal(buffer.getFileState(), "unmodified");
         await stopChangingPromise();
-        assert.ok(isEqual(fileStateChanges, ["unmodified"]));
+        assert.deepEqual(fileStateChanges, ["unmodified"]);
       });
 
       describe("and the file is deleted", () => {
@@ -895,11 +890,11 @@ describe("TextBuffer IO", () => {
 
         buffer.insert([0, 0], "hi");
         assert.equal(buffer.getFileState(), "modified");
-        assert.ok(isEqual(fileStateChanges, ["modified"]));
+        assert.deepEqual(fileStateChanges, ["modified"]);
 
         await buffer.reload();
         assert.equal(buffer.getFileState(), "unmodified");
-        assert.ok(isEqual(fileStateChanges, ["modified", "unmodified"]));
+        assert.deepEqual(fileStateChanges, ["modified", "unmodified"]);
       });
     });
 
@@ -944,7 +939,7 @@ describe("TextBuffer IO", () => {
         const markerLayer2 = buffer2.getMarkerLayer(markerLayer.id);
         const marker2 = markerLayer2.getMarker(marker.id);
         assert.equal(buffer2.getText(), "abc\ndef\nghi\n");
-        assert.ok(isEqual(marker2.getRange(), Range(Point(1, 2), Point(2, 1))));
+        assert.deepEqual(marker2.getRange(), Range(Point(1, 2), Point(2, 1)));
         assert.equal(buffer2.undo(), true);
         assert.equal(buffer2.getText(), "abc\ndef\n");
 
@@ -1226,18 +1221,18 @@ describe("TextBuffer IO", () => {
       buffer = await TextBuffer.load(filePath);
       buffer.onDidChangeEncoding((encoding) => encodingChanges.push(encoding));
       buffer.setEncoding("WINDOWS-1251");
-      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251"]));
+      assert.deepEqual(encodingChanges, ["WINDOWS-1251"]);
 
       buffer.setEncoding("WINDOWS-1251");
-      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251"]));
+      assert.deepEqual(encodingChanges, ["WINDOWS-1251"]);
 
       buffer2 = new TextBuffer();
       buffer2.onDidChangeEncoding((encoding) => encodingChanges.push(encoding));
       buffer2.setEncoding("WINDOWS-1251");
-      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251", "WINDOWS-1251"]));
+      assert.deepEqual(encodingChanges, ["WINDOWS-1251", "WINDOWS-1251"]);
 
       buffer2.setEncoding("WINDOWS-1251");
-      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251", "WINDOWS-1251"]));
+      assert.deepEqual(encodingChanges, ["WINDOWS-1251", "WINDOWS-1251"]);
     });
 
     describe("when a buffer's encoding is changed", () => {
@@ -1300,7 +1295,7 @@ describe("TextBuffer IO", () => {
         );
 
         assert.equal(buffer.getText(), "abcde local");
-        assert.ok(isEqual(reloads, []));
+        assert.deepEqual(reloads, []);
       });
     }
 
@@ -1354,8 +1349,8 @@ describe("TextBuffer IO", () => {
       assert.equal(buffer.getFileState(), "unmodified");
       assert.equal(buffer.getText(), newText);
 
-      assert.ok(isEqual(markerB.getRange(), Range(Point(0, 2), Point(0, 3))));
-      assert.ok(isEqual(markerD.getRange(), Range(Point(0, 4), Point(0, newText.length))));
+      assert.deepEqual(markerB.getRange(), Range(Point(0, 2), Point(0, 3)));
+      assert.deepEqual(markerD.getRange(), Range(Point(0, 4), Point(0, newText.length)));
       assert.equal(markerB.isValid(), true);
       assert.equal(markerD.isValid(), false);
 
@@ -1474,7 +1469,7 @@ describe("TextBuffer IO", () => {
       controlledLoad.release();
       await automaticLoad;
 
-      assert.ok(isEqual(events, ["conflicted"]));
+      assert.deepEqual(events, ["conflicted"]);
       assert.equal(buffer.getText(), "abcdef");
       assert.equal(buffer.getFileState(), "conflicted");
 
@@ -1505,7 +1500,7 @@ describe("TextBuffer IO", () => {
       controlledLoad.release();
       await automaticLoad;
 
-      assert.ok(isEqual(events, []));
+      assert.deepEqual(events, []);
       assert.equal(buffer.getText(), "abcdef");
       assert.equal(buffer.getFileState(), "modified");
     });
@@ -1575,7 +1570,7 @@ describe("TextBuffer IO", () => {
       await changed;
 
       assert.equal(buffer.getText(), "abcdef");
-      assert.ok(isEqual(changeEvents, ["will-change", "did-change"]));
+      assert.deepEqual(changeEvents, ["will-change", "did-change"]);
     });
   });
 
@@ -1620,7 +1615,7 @@ describe("TextBuffer IO", () => {
       const removed = fileStatePromise(buffer, "removed");
       fs.removeSync(filePath);
       await removed;
-      assert.ok(isEqual(states, ["removed"]));
+      assert.deepEqual(states, ["removed"]);
     });
 
     for (const recreatedText of ["delete me", "recreated on disk"]) {
@@ -1642,7 +1637,7 @@ describe("TextBuffer IO", () => {
           "recreated clean file reconciled",
         );
 
-        assert.ok(isEqual(states, ["removed", "unmodified"]));
+        assert.deepEqual(states, ["removed", "unmodified"]);
         assert.deepEqual(
           reloads,
           recreatedText === "delete me" ? [] : ["will-reload", "did-reload"],
@@ -1658,7 +1653,7 @@ describe("TextBuffer IO", () => {
         const removedAgain = fileStatePromise(buffer, "removed");
         fs.removeSync(filePath);
         await removedAgain;
-        assert.ok(isEqual(states, ["removed", "unmodified", "removed"]));
+        assert.deepEqual(states, ["removed", "unmodified", "removed"]);
       });
     }
 
@@ -1685,8 +1680,8 @@ describe("TextBuffer IO", () => {
         );
 
         assert.equal(buffer.getText(), "unsaved after deletion");
-        assert.ok(isEqual(states, [expectedState]));
-        assert.ok(isEqual(reloads, []));
+        assert.deepEqual(states, [expectedState]);
+        assert.deepEqual(reloads, []);
 
         // Returning the disk to the base contents clears a conflict without
         // reloading or replacing the user's unsaved text.
@@ -1696,9 +1691,9 @@ describe("TextBuffer IO", () => {
             () => buffer.getFileState() === "modified",
             "recreated file conflict resolved",
           );
-          assert.ok(isEqual(states, ["conflicted", "modified"]));
+          assert.deepEqual(states, ["conflicted", "modified"]);
           assert.equal(buffer.getText(), "unsaved after deletion");
-          assert.ok(isEqual(reloads, []));
+          assert.deepEqual(reloads, []);
         }
       });
     }

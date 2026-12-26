@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const { Disposable } = require("@lumine-code/event-kit");
@@ -230,12 +229,8 @@ describe("Package", function () {
       const pack = buildPackage(packagePath);
       pack.load();
 
-      let resolveGrammar;
-      t.mock.method(
-        pack,
-        "loadGrammars",
-        constant(new Promise((resolve) => (resolveGrammar = resolve))),
-      );
+      const { promise: grammarLoad, resolve: resolveGrammar } = Promise.withResolvers();
+      t.mock.method(pack, "loadGrammars", () => grammarLoad);
 
       const activation = pack.activateMain({
         generation: 1,

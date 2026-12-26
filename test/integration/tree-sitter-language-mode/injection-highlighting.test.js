@@ -1,6 +1,5 @@
 const { it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { constant } = require("@lumine-code/underscore-plus");
 const TreeSitterLanguageMode = require("../../../src/syntax/tree-sitter/language-mode");
 const { Point } = require("../../../src/buffer/text-buffer");
 const {
@@ -450,7 +449,8 @@ it("handles injections with no highlights query", async (t) => {
   lumine.grammars.addGrammar(htmlGrammar);
   htmlGrammar.highlightsQuery = false;
   // Pretend this grammar doesn't have a highlights query.
-  t.mock.method(htmlGrammar, "getQuery", constant(Promise.resolve(null)));
+  const missingQuery = Promise.resolve(null);
+  t.mock.method(htmlGrammar, "getQuery", () => missingQuery);
   const languageMode = attachLanguageMode(buffer, jsGrammar);
   await languageMode.ready;
 

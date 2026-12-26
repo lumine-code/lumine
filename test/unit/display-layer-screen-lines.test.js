@@ -1,4 +1,3 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createBuffer } = require("../helpers/text-buffer");
@@ -20,39 +19,33 @@ describe("DisplayLayer", () => {
       displayLayer.onDidChange((changes) => events.push(...changes));
 
       displayLayer.foldBufferRange(Range(Point(1, 1), Point(2, 2)));
-      assert.ok(
-        isEqual(events, [
-          {
-            oldRange: Range(Point(1, 0), Point(3, 0)),
-            newRange: Range(Point(1, 0), Point(2, 0)),
-            origin: "edit",
-          },
-        ]),
-      );
+      assert.deepEqual(events, [
+        {
+          oldRange: Range(Point(1, 0), Point(3, 0)),
+          newRange: Range(Point(1, 0), Point(2, 0)),
+          origin: "edit",
+        },
+      ]);
 
       events.length = 0;
       displayLayer.foldBufferRange(Range(Point(3, 1), Point(4, 2)));
-      assert.ok(
-        isEqual(events, [
-          {
-            oldRange: Range(Point(2, 0), Point(4, 0)),
-            newRange: Range(Point(2, 0), Point(3, 0)),
-            origin: "edit",
-          },
-        ]),
-      );
+      assert.deepEqual(events, [
+        {
+          oldRange: Range(Point(2, 0), Point(4, 0)),
+          newRange: Range(Point(2, 0), Point(3, 0)),
+          origin: "edit",
+        },
+      ]);
 
       events.length = 0;
       displayLayer.destroyAllFolds();
-      assert.ok(
-        isEqual(events, [
-          {
-            oldRange: Range(Point(1, 0), Point(3, 0)),
-            newRange: Range(Point(1, 0), Point(5, 0)),
-            origin: "edit",
-          },
-        ]),
-      );
+      assert.deepEqual(events, [
+        {
+          oldRange: Range(Point(1, 0), Point(3, 0)),
+          newRange: Range(Point(1, 0), Point(5, 0)),
+          origin: "edit",
+        },
+      ]);
 
       // When multiple changes occur in a transaction, the changes are combined.
       events.length = 0;
@@ -60,15 +53,13 @@ describe("DisplayLayer", () => {
         displayLayer.foldBufferRange(Range(Point(1, 1), Point(2, 2)));
         displayLayer.foldBufferRange(Range(Point(3, 1), Point(4, 2)));
       });
-      assert.ok(
-        isEqual(events, [
-          {
-            oldRange: Range(Point(1, 0), Point(5, 0)),
-            newRange: Range(Point(1, 0), Point(3, 0)),
-            origin: "edit",
-          },
-        ]),
-      );
+      assert.deepEqual(events, [
+        {
+          oldRange: Range(Point(1, 0), Point(5, 0)),
+          newRange: Range(Point(1, 0), Point(3, 0)),
+          origin: "edit",
+        },
+      ]);
     });
 
     it("calls the callback only one time per text buffer transaction", (t) => {
@@ -120,79 +111,71 @@ describe("DisplayLayer", () => {
           ".",
         );
       });
-      assert.ok(
-        isEqual(events, [
-          [
-            {
-              oldRange: Range(Point(0, 0), Point(1, 0)),
-              newRange: Range(Point(0, 0), Point(2, 0)),
-              origin: "edit",
-            },
-            {
-              oldRange: Range(Point(3, 0), Point(4, 0)),
-              newRange: Range(Point(4, 0), Point(6, 0)),
-              origin: "edit",
-            },
-          ],
-        ]),
-      );
+      assert.deepEqual(events, [
+        [
+          {
+            oldRange: Range(Point(0, 0), Point(1, 0)),
+            newRange: Range(Point(0, 0), Point(2, 0)),
+            origin: "edit",
+          },
+          {
+            oldRange: Range(Point(3, 0), Point(4, 0)),
+            newRange: Range(Point(4, 0), Point(6, 0)),
+            origin: "edit",
+          },
+        ],
+      ]);
 
       events.length = 0;
       buffer.undo();
-      assert.ok(
-        isEqual(events, [
-          [
-            {
-              oldRange: Range(Point(0, 0), Point(2, 0)),
-              newRange: Range(Point(0, 0), Point(1, 0)),
-              origin: "undo",
-            },
-            {
-              oldRange: Range(Point(4, 0), Point(6, 0)),
-              newRange: Range(Point(3, 0), Point(4, 0)),
-              origin: "undo",
-            },
-          ],
-        ]),
-      );
+      assert.deepEqual(events, [
+        [
+          {
+            oldRange: Range(Point(0, 0), Point(2, 0)),
+            newRange: Range(Point(0, 0), Point(1, 0)),
+            origin: "undo",
+          },
+          {
+            oldRange: Range(Point(4, 0), Point(6, 0)),
+            newRange: Range(Point(3, 0), Point(4, 0)),
+            origin: "undo",
+          },
+        ],
+      ]);
 
       events.length = 0;
       buffer.redo();
-      assert.ok(
-        isEqual(events, [
-          [
-            {
-              oldRange: Range(Point(0, 0), Point(1, 0)),
-              newRange: Range(Point(0, 0), Point(2, 0)),
-              origin: "redo",
-            },
-            {
-              oldRange: Range(Point(3, 0), Point(4, 0)),
-              newRange: Range(Point(4, 0), Point(6, 0)),
-              origin: "redo",
-            },
-          ],
-        ]),
-      );
+      assert.deepEqual(events, [
+        [
+          {
+            oldRange: Range(Point(0, 0), Point(1, 0)),
+            newRange: Range(Point(0, 0), Point(2, 0)),
+            origin: "redo",
+          },
+          {
+            oldRange: Range(Point(3, 0), Point(4, 0)),
+            newRange: Range(Point(4, 0), Point(6, 0)),
+            origin: "redo",
+          },
+        ],
+      ]);
 
       events.length = 0;
       buffer.revertToCheckpoint(checkpoint);
-      assert.ok(
-        isEqual(events, [
-          [
-            {
-              oldRange: Range(Point(0, 0), Point(2, 0)),
-              newRange: Range(Point(0, 0), Point(1, 0)),
-              origin: "edit",
-            },
-            {
-              oldRange: Range(Point(4, 0), Point(6, 0)),
-              newRange: Range(Point(3, 0), Point(4, 0)),
-              origin: "edit",
-            },
-          ],
-        ]),
-      );
+      assert.deepEqual(events, [
+        [
+          {
+            oldRange: Range(Point(0, 0), Point(2, 0)),
+            newRange: Range(Point(0, 0), Point(1, 0)),
+            origin: "edit",
+          },
+          {
+            oldRange: Range(Point(4, 0), Point(6, 0)),
+            newRange: Range(Point(3, 0), Point(4, 0)),
+            origin: "edit",
+          },
+        ],
+      ]);
     });
   });
 
@@ -206,21 +189,21 @@ describe("DisplayLayer", () => {
         softWrapColumn: 4,
       });
 
-      assert.ok(isEqual(displayLayer.getApproximateScreenLineCount(), buffer.getLineCount()));
-      assert.ok(isEqual(displayLayer.translateBufferPosition(Point(1, Infinity)), Point(3, 3)));
+      assert.equal(displayLayer.getApproximateScreenLineCount(), buffer.getLineCount());
+      assert.deepEqual(displayLayer.translateBufferPosition(Point(1, Infinity)), Point(3, 3));
       assert.equal(displayLayer.indexedBufferRowCount, 2);
-      assert.ok(isEqual(displayLayer.getApproximateScreenLineCount(), 16));
-      assert.ok(isEqual(displayLayer.translateBufferPosition(Point(3, 1)), Point(5, 1)));
+      assert.equal(displayLayer.getApproximateScreenLineCount(), 16);
+      assert.deepEqual(displayLayer.translateBufferPosition(Point(3, 1)), Point(5, 1));
       assert.equal(displayLayer.indexedBufferRowCount, 4);
-      assert.ok(isEqual(displayLayer.getApproximateScreenLineCount(), 12));
+      assert.equal(displayLayer.getApproximateScreenLineCount(), 12);
 
-      assert.ok(isEqual(displayLayer.translateBufferPosition(Point(3, 1)), Point(5, 1)));
+      assert.deepEqual(displayLayer.translateBufferPosition(Point(3, 1)), Point(5, 1));
       assert.equal(displayLayer.indexedBufferRowCount, 4);
-      assert.ok(isEqual(displayLayer.getApproximateScreenLineCount(), 12));
+      assert.equal(displayLayer.getApproximateScreenLineCount(), 12);
 
-      assert.ok(isEqual(displayLayer.translateBufferPosition(Point(4, 1)), Point(6, 1)));
+      assert.deepEqual(displayLayer.translateBufferPosition(Point(4, 1)), Point(6, 1));
       assert.equal(displayLayer.indexedBufferRowCount, 5);
-      assert.ok(isEqual(displayLayer.getApproximateScreenLineCount(), 11));
+      assert.equal(displayLayer.getApproximateScreenLineCount(), 11);
 
       assert.equal(displayLayer.getScreenLineCount(), 10);
       assert.equal(displayLayer.getApproximateScreenLineCount(), 10);
@@ -234,16 +217,16 @@ describe("DisplayLayer", () => {
       });
 
       const displayLayer = buffer.addDisplayLayer({});
-      assert.ok(isEqual(displayLayer.getApproximateRightmostScreenPosition(), Point.ZERO));
+      assert.deepEqual(displayLayer.getApproximateRightmostScreenPosition(), Point.ZERO);
       displayLayer.translateBufferPosition(Point(1, 0));
       assert.equal(displayLayer.indexedBufferRowCount, 4);
-      assert.ok(isEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(1, 7)));
+      assert.deepEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(1, 7));
       displayLayer.translateBufferPosition(Point(2, 0));
       assert.equal(displayLayer.indexedBufferRowCount, 4);
-      assert.ok(isEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(2, 11)));
+      assert.deepEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(2, 11));
       displayLayer.translateBufferPosition(Point(3, 0));
       assert.equal(displayLayer.indexedBufferRowCount, 4);
-      assert.ok(isEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(2, 11)));
+      assert.deepEqual(displayLayer.getApproximateRightmostScreenPosition(), Point(2, 11));
     });
   });
 
@@ -306,16 +289,16 @@ describe("DisplayLayer", () => {
         [3, 4],
       ]);
 
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(2, 5), [2, 3, 4]));
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(3, 5), [3, 4]));
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(4, 6), [4, 4]));
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(0, 7), [0, 1, 2, 3, 4, 4, 5]));
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(2, 5), [2, 3, 4]);
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(3, 5), [3, 4]);
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(4, 6), [4, 4]);
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(0, 7), [0, 1, 2, 3, 4, 4, 5]);
 
       displayLayer.destroyFold(fold2);
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(2, 5), [2, 2, 3]));
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(3, 5), [2, 3]));
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(4, 6), [3, 3]));
-      assert.ok(isEqual(displayLayer.bufferRowsForScreenRows(0, 8), [0, 1, 2, 2, 3, 3, 4, 4]));
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(2, 5), [2, 2, 3]);
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(3, 5), [2, 3]);
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(4, 6), [3, 3]);
+      assert.deepEqual(displayLayer.bufferRowsForScreenRows(0, 8), [0, 1, 2, 2, 3, 3, 4, 4]);
     });
   });
 
@@ -341,11 +324,9 @@ describe("DisplayLayer", () => {
     }
 
     function expectBlockMatchesReference(displayLayer, startRow, endRow, startColumn, endColumn) {
-      assert.ok(
-        isEqual(
-          displayLayer.translateScreenColumnBlock(startRow, endRow, startColumn, endColumn),
-          referenceBlock(displayLayer, startRow, endRow, startColumn, endColumn),
-        ),
+      assert.deepEqual(
+        displayLayer.translateScreenColumnBlock(startRow, endRow, startColumn, endColumn),
+        referenceBlock(displayLayer, startRow, endRow, startColumn, endColumn),
         `block [${startRow}..${endRow}] x [${startColumn}, ${endColumn}]`,
       );
     }
@@ -354,15 +335,13 @@ describe("DisplayLayer", () => {
       const buffer = createBuffer(t, { text: "0123456789\n01\n\n0123456789\n" });
       const displayLayer = buffer.addDisplayLayer({});
 
-      assert.ok(
-        isEqual(displayLayer.translateScreenColumnBlock(0, 4, 2, 6), [
-          { bufferRange: Range(Point(0, 2), Point(0, 6)), screenColumn: null },
-          { bufferRange: Range(Point(1, 2), Point(1, 2)), screenColumn: 2 },
-          { bufferRange: Range(Point(2, 0), Point(2, 0)), screenColumn: 0 },
-          { bufferRange: Range(Point(3, 2), Point(3, 6)), screenColumn: null },
-          { bufferRange: Range(Point(4, 0), Point(4, 0)), screenColumn: 0 },
-        ]),
-      );
+      assert.deepEqual(displayLayer.translateScreenColumnBlock(0, 4, 2, 6), [
+        { bufferRange: Range(Point(0, 2), Point(0, 6)), screenColumn: null },
+        { bufferRange: Range(Point(1, 2), Point(1, 2)), screenColumn: 2 },
+        { bufferRange: Range(Point(2, 0), Point(2, 0)), screenColumn: 0 },
+        { bufferRange: Range(Point(3, 2), Point(3, 6)), screenColumn: null },
+        { bufferRange: Range(Point(4, 0), Point(4, 0)), screenColumn: 0 },
+      ]);
     });
 
     it("translates the columns in the order given", (t) => {
@@ -454,7 +433,7 @@ describe("DisplayLayer", () => {
       });
 
       const displayLayer = buffer.addDisplayLayer({});
-      assert.ok(isEqual(displayLayer.getScreenLines(1, 2), []));
+      assert.deepEqual(displayLayer.getScreenLines(1, 2), []);
     });
 
     it("queries only the uncached tile when scrolling down or up", (t) => {
@@ -468,14 +447,14 @@ describe("DisplayLayer", () => {
       downwardDisplayLayer.getScreenLines(0, 12);
       seekCalls.length = 0;
       downwardDisplayLayer.getScreenLines(6, 18);
-      assert.ok(isEqual(seekCalls, [{ start: Point(12, 0), endRow: 17 }]));
+      assert.deepEqual(seekCalls, [{ start: Point(12, 0), endRow: 17 }]);
 
       seekCalls.length = 0;
       const upwardDisplayLayer = buffer.addDisplayLayer();
       upwardDisplayLayer.getScreenLines(6, 18);
       seekCalls.length = 0;
       upwardDisplayLayer.getScreenLines(0, 12);
-      assert.ok(isEqual(seekCalls, [{ start: Point(0, 0), endRow: 5 }]));
+      assert.deepEqual(seekCalls, [{ start: Point(0, 0), endRow: 5 }]);
     });
 
     it("performs one bounded query for each maximal uncached range", (t) => {
@@ -493,19 +472,17 @@ describe("DisplayLayer", () => {
       seekCalls.length = 0;
 
       const rebuiltLines = displayLayer.getScreenLines(0, 15);
-      assert.ok(
-        isEqual(seekCalls, [
-          { start: Point(3, 0), endRow: 5 },
-          { start: Point(9, 0), endRow: 11 },
-        ]),
-      );
+      assert.deepEqual(seekCalls, [
+        { start: Point(3, 0), endRow: 5 },
+        { start: Point(9, 0), endRow: 11 },
+      ]);
       for (const row of [0, 1, 2, 6, 7, 8, 12, 13, 14]) {
         assert.equal(rebuiltLines[row].id, initialLines[row].id);
       }
 
       seekCalls.length = 0;
       displayLayer.getScreenLines(0, 15);
-      assert.ok(isEqual(seekCalls, []));
+      assert.deepEqual(seekCalls, []);
     });
 
     it("bounds a query to uncached soft-wrapped screen lines", (t) => {
@@ -522,7 +499,7 @@ describe("DisplayLayer", () => {
       seekCalls.length = 0;
 
       assert.equal(displayLayer.getText(), initialText);
-      assert.ok(isEqual(seekCalls, [{ start: Point(0, 4), endRow: 0 }]));
+      assert.deepEqual(seekCalls, [{ start: Point(0, 4), endRow: 0 }]);
       assert.equal(displayLayer.cachedScreenLines.get(2).id, cachedSuffixId);
     });
 
@@ -547,11 +524,9 @@ describe("DisplayLayer", () => {
       ]);
 
       const screenLines = displayLayer.getScreenLines(1, 2);
-      assert.ok(
-        isEqual(
-          screenLines.map((line) => line.lineText),
-          ["one … five"],
-        ),
+      assert.deepEqual(
+        screenLines.map((line) => line.lineText),
+        ["one … five"],
       );
       assert.ok(seekCalls.length > 0);
       assert.equal(
@@ -592,13 +567,11 @@ describe("DisplayLayer", () => {
       });
 
       buffer.addDisplayLayer().getScreenLines(0, 3);
-      assert.ok(
-        isEqual(seekCalls, [
-          { start: Point(0, 0), endRow: 2 },
-          { start: Point(1, 0), endRow: 2 },
-          { start: Point(2, 0), endRow: 2 },
-        ]),
-      );
+      assert.deepEqual(seekCalls, [
+        { start: Point(0, 0), endRow: 2 },
+        { start: Point(1, 0), endRow: 2 },
+        { start: Point(2, 0), endRow: 2 },
+      ]);
     });
   });
 });

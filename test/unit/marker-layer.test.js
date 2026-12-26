@@ -1,6 +1,5 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { uniq, times } = require("@lumine-code/underscore-plus");
 const { createBuffer } = require("../helpers/text-buffer");
 
 describe("MarkerLayer", function () {
@@ -13,7 +12,7 @@ describe("MarkerLayer", function () {
   });
 
   it("ensures that marker ids are unique across layers", function () {
-    times(5, function () {
+    for (let i = 0; i < 5; i++) {
       buffer.markRange([
         [0, 3],
         [0, 6],
@@ -26,7 +25,7 @@ describe("MarkerLayer", function () {
         [0, 5],
         [0, 8],
       ]);
-    });
+    }
 
     const ids = buffer
       .getMarkers()
@@ -34,7 +33,7 @@ describe("MarkerLayer", function () {
       .concat(layer2.getMarkers())
       .map((marker) => marker.id);
 
-    assert.deepEqual(uniq(ids).length, ids.length);
+    assert.equal(new Set(ids).size, ids.length);
   });
 
   it("skips empty indexes while retaining update events and later marker movement", function (t) {

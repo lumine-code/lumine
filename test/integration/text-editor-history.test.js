@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
 const TextEditor = require("../../src/editor/text-editor");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
@@ -58,8 +57,9 @@ describe("TextEditor", () => {
         ]);
         editor.insertText("abc");
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 3],
               [0, 3],
@@ -68,7 +68,7 @@ describe("TextEditor", () => {
               [1, 3],
               [1, 3],
             ],
-          ]),
+          ],
         );
 
         editor.setCursorBufferPosition([0, 0]);
@@ -88,8 +88,9 @@ describe("TextEditor", () => {
         ]);
         editor.insertText("def");
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 3],
               [2, 3],
@@ -102,14 +103,15 @@ describe("TextEditor", () => {
               [4, 3],
               [4, 3],
             ],
-          ]),
+          ],
         );
 
         editor.setCursorBufferPosition([0, 0]);
         editor.undo();
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 0],
               [2, 0],
@@ -122,13 +124,14 @@ describe("TextEditor", () => {
               [4, 0],
               [4, 3],
             ],
-          ]),
+          ],
         );
 
         editor.undo();
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 0],
               [0, 0],
@@ -137,13 +140,14 @@ describe("TextEditor", () => {
               [1, 0],
               [1, 3],
             ],
-          ]),
+          ],
         );
 
         editor.redo();
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 3],
               [0, 3],
@@ -152,13 +156,14 @@ describe("TextEditor", () => {
               [1, 3],
               [1, 3],
             ],
-          ]),
+          ],
         );
 
         editor.redo();
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 3],
               [2, 3],
@@ -171,7 +176,7 @@ describe("TextEditor", () => {
               [4, 3],
               [4, 3],
             ],
-          ]),
+          ],
         );
       });
 
@@ -191,8 +196,9 @@ describe("TextEditor", () => {
 
         assert.equal(buffer.lineForRow(1), "  var = function( {");
 
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [1, 6],
               [1, 6],
@@ -201,12 +207,13 @@ describe("TextEditor", () => {
               [1, 17],
               [1, 17],
             ],
-          ]),
+          ],
         );
 
         editor.undo();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [1, 6],
               [1, 6],
@@ -215,12 +222,13 @@ describe("TextEditor", () => {
               [1, 18],
               [1, 18],
             ],
-          ]),
+          ],
         );
 
         editor.undo();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [1, 6],
               [1, 10],
@@ -229,12 +237,13 @@ describe("TextEditor", () => {
               [1, 22],
               [1, 27],
             ],
-          ]),
+          ],
         );
 
         editor.redo();
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [1, 6],
               [1, 6],
@@ -243,7 +252,7 @@ describe("TextEditor", () => {
               [1, 18],
               [1, 18],
             ],
-          ]),
+          ],
         );
       });
 
@@ -331,21 +340,17 @@ describe("TextEditor", () => {
 
         editor.undo();
         assert.equal(buffer.getText(), "1234");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [0, 1],
-            [0, 3],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [0, 1],
+          [0, 3],
+        ]);
 
         editor.redo();
         assert.equal(buffer.getText(), "145");
-        assert.ok(
-          isEqual(editor.getSelectedBufferRange(), [
-            [0, 3],
-            [0, 3],
-          ]),
-        );
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [0, 3],
+          [0, 3],
+        ]);
       });
     });
 
@@ -388,45 +393,45 @@ describe("TextEditor", () => {
 
         editor2.setCursorBufferPosition([4, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 0]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [3, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 0]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [2, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 0]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [1, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 0]));
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [0, 0]);
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
 
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 1]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [0, 1]);
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 1]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [1, 1]);
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 1]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [2, 1]);
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 1]));
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [3, 1]);
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
 
         editor1.setCursorBufferPosition([4, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 0]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [3, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 0]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [2, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 0]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [1, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 0]));
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [0, 0]);
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
 
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 1]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [0, 1]);
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 1]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [1, 1]);
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 1]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [2, 1]);
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 1]));
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [3, 1]);
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
       });
 
       it("[manually group checkpoint] restore selection of change-initiated-editor", () => {
@@ -458,60 +463,60 @@ describe("TextEditor", () => {
 
         editor2.setCursorBufferPosition([4, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 0]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [3, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 0]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [2, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 0]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [1, 0]);
         editor1.undo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 0]));
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [0, 0]);
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
 
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 1]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [0, 1]);
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 1]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [1, 1]);
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 1]));
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [2, 1]);
         editor1.redo();
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 1]));
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [3, 1]);
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
 
         editor1.setCursorBufferPosition([4, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 0]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [3, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 0]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [2, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 0]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [1, 0]);
         editor2.undo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 0]));
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [0, 0]);
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
 
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 1]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [0, 1]);
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 1]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [1, 1]);
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 1]));
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [2, 1]);
         editor2.redo();
-        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 1]));
-        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
+        assert.deepEqual(editor2.getCursorBufferPosition().serialize(), [3, 1]);
+        assert.deepEqual(editor1.getCursorBufferPosition().serialize(), [4, 0]); // remain unchanged
       });
     });
 
     describe("when the buffer is changed (via its direct api, rather than via than edit session)", () => {
       it("moves the cursor so it is in the same relative position of the buffer", () => {
-        assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
+        assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
         editor.addCursorAtScreenPosition([0, 5]);
         editor.addCursorAtScreenPosition([1, 0]);
         const [cursor1, cursor2, cursor3] = editor.getCursors();
 
         buffer.insert([0, 1], "abc");
 
-        assert.ok(isEqual(cursor1.getScreenPosition(), [0, 0]));
-        assert.ok(isEqual(cursor2.getScreenPosition(), [0, 8]));
-        assert.ok(isEqual(cursor3.getScreenPosition(), [1, 0]));
+        assert.deepEqual(cursor1.getScreenPosition().serialize(), [0, 0]);
+        assert.deepEqual(cursor2.getScreenPosition().serialize(), [0, 8]);
+        assert.deepEqual(cursor3.getScreenPosition().serialize(), [1, 0]);
       });
 
       it("does not destroy cursors or selections when a change encompasses them", () => {
@@ -521,7 +526,7 @@ describe("TextEditor", () => {
           [3, 1],
           [3, 5],
         ]);
-        assert.ok(isEqual(cursor.getBufferPosition(), [3, 1]));
+        assert.deepEqual(cursor.getBufferPosition().serialize(), [3, 1]);
         assert.notEqual(editor.getCursors().indexOf(cursor), -1);
 
         const selection = editor.getLastSelection();
@@ -533,12 +538,10 @@ describe("TextEditor", () => {
           [3, 3],
           [3, 8],
         ]);
-        assert.ok(
-          isEqual(selection.getBufferRange(), [
-            [3, 3],
-            [3, 5],
-          ]),
-        );
+        assert.deepEqual(selection.getBufferRange().serialize(), [
+          [3, 3],
+          [3, 5],
+        ]);
         assert.notEqual(editor.getSelections().indexOf(selection), -1);
       });
 
@@ -556,9 +559,11 @@ describe("TextEditor", () => {
         ]);
 
         assert.equal(editor.getCursors().length, 2);
-        assert.ok(isEqual(editor.getCursors(), [cursor1, cursor3]));
-        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
-        assert.ok(isEqual(cursor3.getBufferPosition(), [1, 2]));
+        const remainingCursors = editor.getCursors();
+        assert.equal(remainingCursors[0], cursor1);
+        assert.equal(remainingCursors[1], cursor3);
+        assert.deepEqual(cursor1.getBufferPosition().serialize(), [0, 0]);
+        assert.deepEqual(cursor3.getBufferPosition().serialize(), [1, 2]);
       });
     });
   });

@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const path = require("path");
 const TextEditor = require("../../src/editor/text-editor");
 const { openSampleEditor } = require("../helpers/text-editor");
@@ -160,7 +159,7 @@ describe("TextEditor", () => {
       buffer.setPath("/foo/bar/baz.txt");
       buffer.setPath(undefined);
 
-      assert.ok(isEqual(observed, ["baz.txt", "untitled"]));
+      assert.deepEqual(observed, ["baz.txt", "untitled"]);
     });
   });
 
@@ -172,7 +171,7 @@ describe("TextEditor", () => {
       buffer.setPath(__filename);
       buffer.setPath(undefined);
 
-      assert.ok(isEqual(observed, [__filename, undefined]));
+      assert.deepEqual(observed, [__filename, undefined]);
     });
   });
 
@@ -187,7 +186,7 @@ describe("TextEditor", () => {
       editor.setEncoding();
       editor.setEncoding();
 
-      assert.ok(isEqual(observed, ["utf16le", "utf16be", "utf8"]));
+      assert.deepEqual(observed, ["utf16le", "utf16be", "utf8"]);
     });
   });
 });

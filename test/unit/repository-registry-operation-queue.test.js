@@ -1,7 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { constant } = require("@lumine-code/underscore-plus");
 const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
@@ -140,7 +139,8 @@ describe("RepositoryRegistry operation queue", () => {
       registry.setProjectRoots([directoryFor(workdir)]);
       const commit = t.mock.fn(async (message) => message);
       const destroy = t.mock.fn();
-      const create = t.mock.fn(constant({ commit, destroy }));
+      const implementation = { commit, destroy };
+      const create = t.mock.fn(() => implementation);
       registry.addOperationProvider({ createRepositoryOperations: create });
       const operations = repository.getOperations();
       const completions = [];

@@ -51,7 +51,7 @@ describe("ModuleCache", function () {
           {
             paths: [""],
             dependencies: {
-              "@lumine-code/underscore-plus": "*",
+              "@lumine-code/selector-store": "*",
             },
           },
         ],
@@ -61,14 +61,14 @@ describe("ModuleCache", function () {
       _lumineModuleCache: {
         dependencies: [
           {
-            name: "@lumine-code/underscore-plus",
-            version: require("@lumine-code/underscore-plus/package.json").version,
+            name: "@lumine-code/selector-store",
+            version: require("@lumine-code/selector-store/package.json").version,
             path: path.join(
               "node_modules",
               "@lumine-code",
-              "underscore-plus",
+              "selector-store",
               "lib",
-              "underscore-plus.js",
+              "selector-store.js",
             ),
           },
         ],
@@ -79,7 +79,7 @@ describe("ModuleCache", function () {
     fs.writeFileSync(
       indexPath,
       `\
-exports.load = function() { require('@lumine-code/underscore-plus'); };\
+exports.load = function() { require('@lumine-code/selector-store'); };\
 `,
     );
 
@@ -97,7 +97,7 @@ exports.load = function() { require('@lumine-code/underscore-plus'); };\
           {
             paths: [""],
             dependencies: {
-              "@lumine-code/underscore-plus": "0.0.1",
+              "@lumine-code/selector-store": "0.0.1",
             },
           },
         ],
@@ -107,14 +107,14 @@ exports.load = function() { require('@lumine-code/underscore-plus'); };\
       _lumineModuleCache: {
         dependencies: [
           {
-            name: "@lumine-code/underscore-plus",
-            version: require("@lumine-code/underscore-plus/package.json").version,
+            name: "@lumine-code/selector-store",
+            version: require("@lumine-code/selector-store/package.json").version,
             path: path.join(
               "node_modules",
               "@lumine-code",
-              "underscore-plus",
+              "selector-store",
               "lib",
-              "underscore-plus.js",
+              "selector-store.js",
             ),
           },
         ],
@@ -125,7 +125,7 @@ exports.load = function() { require('@lumine-code/underscore-plus'); };\
     fs.writeFileSync(
       indexPath,
       `\
-exports.load = function() { require('@lumine-code/underscore-plus'); };\
+exports.load = function() { require('@lumine-code/selector-store'); };\
 `,
     );
 

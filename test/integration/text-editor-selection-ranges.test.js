@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const {
   openSampleEditor,
   enableJavaScript,
@@ -50,21 +49,17 @@ describe("TextEditor", () => {
         it("selects the whitespace region", () => {
           editor.setCursorScreenPosition([5, 2]);
           editor.selectWordsContainingCursors();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [5, 0],
-              [5, 6],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [5, 0],
+            [5, 6],
+          ]);
 
           editor.setCursorScreenPosition([5, 0]);
           editor.selectWordsContainingCursors();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [5, 0],
-              [5, 6],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [5, 0],
+            [5, 6],
+          ]);
         });
       });
 
@@ -73,12 +68,10 @@ describe("TextEditor", () => {
           editor.buffer.append("word");
           editor.moveToBottom();
           editor.selectWordsContainingCursors();
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [12, 2],
-              [12, 6],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [12, 2],
+            [12, 6],
+          ]);
         });
       });
 
@@ -90,10 +83,11 @@ describe("TextEditor", () => {
         editor.addCursorAtBufferPosition([0, 12]);
 
         const scopeDescriptors = editor.getCursors().map((c) => c.getScopeDescriptor());
-        assert.ok(isEqual(scopeDescriptors[0].getScopesArray(), ["source.js"]));
-        assert.ok(
-          isEqual(scopeDescriptors[1].getScopesArray(), ["source.js", "string.quoted.single.js"]),
-        );
+        assert.deepEqual(scopeDescriptors[0].getScopesArray(), ["source.js"]);
+        assert.deepEqual(scopeDescriptors[1].getScopesArray(), [
+          "source.js",
+          "string.quoted.single.js",
+        ]);
 
         t.mock.method(
           editor.getBuffer().getLanguageMode(),
@@ -164,8 +158,9 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 2],
               [3, 3],
@@ -174,7 +169,7 @@ describe("TextEditor", () => {
               [4, 4],
               [5, 5],
             ],
-          ]),
+          ],
         );
 
         editor.setSelectedBufferRanges([
@@ -183,13 +178,14 @@ describe("TextEditor", () => {
             [6, 6],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [5, 5],
               [6, 6],
             ],
-          ]),
+          ],
         );
       });
 
@@ -204,13 +200,14 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 2],
               [5, 5],
             ],
-          ]),
+          ],
         );
       });
 
@@ -225,8 +222,9 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 2],
               [3, 3],
@@ -235,7 +233,7 @@ describe("TextEditor", () => {
               [3, 3],
               [5, 5],
             ],
-          ]),
+          ],
         );
       });
 
@@ -254,12 +252,10 @@ describe("TextEditor", () => {
 
         const [selection1] = editor.getSelections();
         assert.equal(selection1, selection);
-        assert.ok(
-          isEqual(selection1.getBufferRange(), [
-            [2, 2],
-            [3, 3],
-          ]),
-        );
+        assert.deepEqual(selection1.getBufferRange().serialize(), [
+          [2, 2],
+          [3, 3],
+        ]);
       });
 
       describe("when the 'preserveFolds' option is false (the default)", () => {
@@ -374,8 +370,9 @@ describe("TextEditor", () => {
             [5, 7],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [3, 4],
               [3, 7],
@@ -384,7 +381,7 @@ describe("TextEditor", () => {
               [8, 4],
               [8, 7],
             ],
-          ]),
+          ],
         );
 
         editor.setSelectedScreenRanges([
@@ -393,13 +390,14 @@ describe("TextEditor", () => {
             [6, 4],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedScreenRanges(), [
+        assert.deepEqual(
+          editor.getSelectedScreenRanges().map((range) => range.serialize()),
+          [
             [
               [6, 2],
               [6, 4],
             ],
-          ]),
+          ],
         );
       });
 
@@ -418,13 +416,14 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [2, 2],
               [5, 5],
             ],
-          ]),
+          ],
         );
       });
 
@@ -443,12 +442,10 @@ describe("TextEditor", () => {
 
         const [selection1] = editor.getSelections();
         assert.equal(selection1, selection);
-        assert.ok(
-          isEqual(selection1.getScreenRange(), [
-            [2, 2],
-            [3, 4],
-          ]),
-        );
+        assert.deepEqual(selection1.getScreenRange().serialize(), [
+          [2, 2],
+          [3, 4],
+        ]);
       });
     });
 
@@ -459,18 +456,14 @@ describe("TextEditor", () => {
             [0, 1],
             [3, 3],
           ]);
-          assert.ok(
-            isEqual(editor.selectMarker(marker), [
-              [0, 1],
-              [3, 3],
-            ]),
-          );
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [0, 1],
-              [3, 3],
-            ]),
-          );
+          assert.deepEqual(editor.selectMarker(marker).serialize(), [
+            [0, 1],
+            [3, 3],
+          ]);
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [0, 1],
+            [3, 3],
+          ]);
         });
       });
 
@@ -482,12 +475,10 @@ describe("TextEditor", () => {
           ]);
           marker.destroy();
           assert.ok(!editor.selectMarker(marker));
-          assert.ok(
-            isEqual(editor.getSelectedBufferRange(), [
-              [0, 0],
-              [0, 0],
-            ]),
-          );
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+            [0, 0],
+            [0, 0],
+          ]);
         });
       });
     });
@@ -498,8 +489,9 @@ describe("TextEditor", () => {
           [3, 4],
           [5, 6],
         ]);
-        assert.ok(
-          isEqual(editor.getSelectedBufferRanges(), [
+        assert.deepEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
             [
               [0, 0],
               [0, 0],
@@ -508,7 +500,7 @@ describe("TextEditor", () => {
               [3, 4],
               [5, 6],
             ],
-          ]),
+          ],
         );
       });
     });

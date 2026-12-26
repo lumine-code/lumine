@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual, constant } = require("@lumine-code/underscore-plus");
 const TextBuffer = require("../../src/buffer/text-buffer");
 const TextEditor = require("../../src/editor/text-editor");
 const Environment = require("../../src/app/renderer/environment");
@@ -175,7 +174,9 @@ describe("Workspace", () => {
       );
 
       assert.equal(pane.isDestroyed(), false);
-      assert.ok(isEqual(pane.getItems(), [persistent]));
+      const items = pane.getItems();
+      assert.equal(items.length, 1);
+      assert.equal(items[0], persistent);
       assert.equal(destroyItem.mock.callCount(), 0);
       assert.equal(persistent.destroy.mock.callCount(), 0);
     });
@@ -214,7 +215,7 @@ describe("Workspace", () => {
         assert.equal(newPane.isDestroyed(), false);
         assert.ok(newPane.getItems().includes(incoming));
         assert.equal(incoming.destroy.mock.callCount(), 0);
-        assert.ok(isEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]));
+        assert.deepEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]);
         if (adoptPersistentItem) {
           assert.equal(isolatedWorkspace.paneForItem(persistent), newPane);
           assert.equal(persistent.destroy.mock.callCount(), 0);
@@ -232,7 +233,8 @@ describe("Workspace", () => {
       pane.addItem(persistent);
       pane.addItem(outgoing);
       const error = new Error("Item destruction failed");
-      t.mock.method(pane, "destroyItem", constant(Promise.reject(error)));
+      const destruction = Promise.reject(error);
+      t.mock.method(pane, "destroyItem", () => destruction);
 
       await assert.rejects(
         isolatedWorkspace.clear({ locations: ["center"] }),
@@ -292,7 +294,7 @@ describe("Workspace", () => {
             assert.equal(newPane.isDestroyed(), false);
             assert.ok(newPane.getItems().includes(incoming));
             assert.equal(incoming.destroy.mock.callCount(), 0);
-            assert.ok(isEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]));
+            assert.deepEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]);
             if (adoptFirst) {
               assert.equal(isolatedWorkspace.paneForItem(first), newPane);
               assert.equal(first.destroy.mock.callCount(), 0);
@@ -333,13 +335,17 @@ describe("Workspace", () => {
           const failure = await runLayoutChange(operation).catch((error) => error);
 
           assert.equal(failure instanceof AggregateError, true);
-          assert.ok(isEqual(failure.errors, [primary, cleanup]));
+          assert.equal(failure.errors.length, 2);
+          assert.equal(failure.errors[0], primary);
+          assert.equal(failure.errors[1], cleanup);
           assert.equal(failure.cause, primary);
           assert.equal(first.destroy.mock.callCount(), 1);
           assert.equal(first.isDestroyed(), true);
           assert.equal(second.destroy.mock.callCount(), 1);
           assert.equal(newPane.isDestroyed(), false);
-          assert.ok(isEqual(newPane.getItems(), [incoming]));
+          const items = newPane.getItems();
+          assert.equal(items.length, 1);
+          assert.equal(items[0], incoming);
           assert.equal(incoming.destroy.mock.callCount(), 0);
         } finally {
           subscription.dispose();
@@ -377,7 +383,7 @@ describe("Workspace", () => {
           if (transition === "reset") {
             assert.equal(buffer.isDestroyed(), false);
             assert.ok(environment.project.getBuffers().includes(buffer));
-            assert.ok(isEqual(isolatedWorkspace.getPaneItems(), []));
+            assert.deepEqual(isolatedWorkspace.getPaneItems(), []);
           }
         } finally {
           buffer.release();
@@ -397,7 +403,8 @@ describe("Workspace", () => {
         throw failure;
       });
       const destroy = t.mock.method(buffer, "destroy");
-      t.mock.method(environment.project, "bufferForPath", constant(Promise.resolve(buffer)));
+      const loadedBuffer = Promise.resolve(buffer);
+      t.mock.method(environment.project, "bufferForPath", () => loadedBuffer);
       try {
         await assert.rejects(isolatedWorkspace.open(__filename), (thrown) => thrown === failure);
 
@@ -643,9 +650,12 @@ describe("Workspace", () => {
       assert.equal(workspace.getActivePaneContainer(), leftDock);
       assert.equal(workspace.getActivePane(), leftPane2);
       assert.equal(workspace.getActivePaneItem(), leftItem3);
-      assert.ok(isEqual(activePaneContainers, [leftDock]));
-      assert.ok(isEqual(activePanes, [leftPane2]));
-      assert.ok(isEqual(activeItems, [leftItem3]));
+      assert.equal(activePaneContainers.length, 1);
+      assert.equal(activePaneContainers[0], leftDock);
+      assert.equal(activePanes.length, 1);
+      assert.equal(activePanes[0], leftPane2);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], leftItem3);
 
       clearEvents();
       leftPane1.activate();
@@ -653,9 +663,11 @@ describe("Workspace", () => {
       assert.equal(workspace.getActivePaneContainer(), leftDock);
       assert.equal(workspace.getActivePane(), leftPane1);
       assert.equal(workspace.getActivePaneItem(), leftItem1);
-      assert.ok(isEqual(activePaneContainers, []));
-      assert.ok(isEqual(activePanes, [leftPane1]));
-      assert.ok(isEqual(activeItems, [leftItem1]));
+      assert.deepEqual(activePaneContainers, []);
+      assert.equal(activePanes.length, 1);
+      assert.equal(activePanes[0], leftPane1);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], leftItem1);
 
       clearEvents();
       leftPane1.activateItem(leftItem2);
@@ -663,9 +675,10 @@ describe("Workspace", () => {
       assert.equal(workspace.getActivePaneContainer(), leftDock);
       assert.equal(workspace.getActivePane(), leftPane1);
       assert.equal(workspace.getActivePaneItem(), leftItem2);
-      assert.ok(isEqual(activePaneContainers, []));
-      assert.ok(isEqual(activePanes, []));
-      assert.ok(isEqual(activeItems, [leftItem2]));
+      assert.deepEqual(activePaneContainers, []);
+      assert.deepEqual(activePanes, []);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], leftItem2);
 
       clearEvents();
       assert.equal(rightDock.getActivePane(), rightPane2);
@@ -674,18 +687,22 @@ describe("Workspace", () => {
       assert.equal(workspace.getActivePaneContainer(), rightDock);
       assert.equal(workspace.getActivePane(), rightPane1);
       assert.equal(workspace.getActivePaneItem(), rightItem1);
-      assert.ok(isEqual(activePaneContainers, [rightDock]));
-      assert.ok(isEqual(activePanes, [rightPane1]));
-      assert.ok(isEqual(activeItems, [rightItem1]));
+      assert.equal(activePaneContainers.length, 1);
+      assert.equal(activePaneContainers[0], rightDock);
+      assert.equal(activePanes.length, 1);
+      assert.equal(activePanes[0], rightPane1);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], rightItem1);
 
       clearEvents();
       rightPane1.activateItem(rightItem2);
       assert.equal(workspace.getActivePaneContainer(), rightDock);
       assert.equal(workspace.getActivePane(), rightPane1);
       assert.equal(workspace.getActivePaneItem(), rightItem2);
-      assert.ok(isEqual(activePaneContainers, []));
-      assert.ok(isEqual(activePanes, []));
-      assert.ok(isEqual(activeItems, [rightItem2]));
+      assert.deepEqual(activePaneContainers, []);
+      assert.deepEqual(activePanes, []);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], rightItem2);
 
       clearEvents();
       assert.equal(bottomDock.getActivePane(), bottomPane2);
@@ -694,9 +711,12 @@ describe("Workspace", () => {
       assert.equal(workspace.getActivePaneContainer(), bottomDock);
       assert.equal(workspace.getActivePane(), bottomPane2);
       assert.equal(workspace.getActivePaneItem(), bottomItem3);
-      assert.ok(isEqual(activePaneContainers, [bottomDock]));
-      assert.ok(isEqual(activePanes, [bottomPane2]));
-      assert.ok(isEqual(activeItems, [bottomItem3]));
+      assert.equal(activePaneContainers.length, 1);
+      assert.equal(activePaneContainers[0], bottomDock);
+      assert.equal(activePanes.length, 1);
+      assert.equal(activePanes[0], bottomPane2);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], bottomItem3);
 
       clearEvents();
       center.activate();
@@ -704,9 +724,12 @@ describe("Workspace", () => {
       assert.equal(workspace.getActivePaneContainer(), center);
       assert.equal(workspace.getActivePane(), centerPane2);
       assert.equal(workspace.getActivePaneItem(), centerItem3);
-      assert.ok(isEqual(activePaneContainers, [center]));
-      assert.ok(isEqual(activePanes, [centerPane2]));
-      assert.ok(isEqual(activeItems, [centerItem3]));
+      assert.equal(activePaneContainers.length, 1);
+      assert.equal(activePaneContainers[0], center);
+      assert.equal(activePanes.length, 1);
+      assert.equal(activePanes[0], centerPane2);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], centerItem3);
 
       clearEvents();
       centerPane1.activate();
@@ -714,9 +737,11 @@ describe("Workspace", () => {
       assert.equal(workspace.getActivePaneContainer(), center);
       assert.equal(workspace.getActivePane(), centerPane1);
       assert.equal(workspace.getActivePaneItem(), centerItem1);
-      assert.ok(isEqual(activePaneContainers, []));
-      assert.ok(isEqual(activePanes, [centerPane1]));
-      assert.ok(isEqual(activeItems, [centerItem1]));
+      assert.deepEqual(activePaneContainers, []);
+      assert.equal(activePanes.length, 1);
+      assert.equal(activePanes[0], centerPane1);
+      assert.equal(activeItems.length, 1);
+      assert.equal(activeItems[0], centerItem1);
     });
   });
 
@@ -766,8 +791,10 @@ describe("Workspace", () => {
       assert.equal(destinationDock.isVisible(), true);
       assert.equal(workspace.getActivePaneContainer(), destinationDock);
       assert.equal(workspace.getActivePaneItem(), movedItem);
-      assert.ok(isEqual(containers, [destinationDock]));
-      assert.ok(isEqual(observed, [movedItem]));
+      assert.equal(containers.length, 1);
+      assert.equal(containers[0], destinationDock);
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], movedItem);
     });
 
     it("does not replay the source sibling's earlier activation after the destination", () => {
@@ -783,9 +810,11 @@ describe("Workspace", () => {
       assert.equal(sourceDock.getActivePaneItem(), siblingItem);
       assert.equal(workspace.getActivePaneContainer(), destinationDock);
       assert.equal(workspace.getActivePaneItem(), movedItem);
-      assert.ok(isEqual(containers, [destinationDock]));
-      assert.ok(isEqual(observed, [movedItem]));
-      assert.ok(isEqual(sourceActivations, []));
+      assert.equal(containers.length, 1);
+      assert.equal(containers[0], destinationDock);
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], movedItem);
+      assert.deepEqual(sourceActivations, []);
     });
 
     it("avoids a center fallback while atomically moving the focused dock item", (t) => {
@@ -800,8 +829,10 @@ describe("Workspace", () => {
       assert.equal(centerActivation.mock.callCount(), 0);
       assert.equal(workspace.getActivePaneContainer(), destinationDock);
       assert.equal(workspace.getActivePaneItem(), movedItem);
-      assert.ok(isEqual(containers, [destinationDock]));
-      assert.ok(isEqual(observed, [movedItem]));
+      assert.equal(containers.length, 1);
+      assert.equal(containers[0], destinationDock);
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], movedItem);
       assert.equal(destinationPane.getElement().hasFocus(), true);
     });
 
@@ -947,25 +978,30 @@ describe("Workspace", () => {
       leftDock.hide();
       rightDock.hide();
       bottomDock.hide();
-      assert.ok(isEqual(workspace.getVisiblePaneContainers(), [center]));
+      const centerOnly = workspace.getVisiblePaneContainers();
+      assert.equal(centerOnly.length, 1);
+      assert.equal(centerOnly[0], center);
 
       leftDock.show();
-      assert.ok(isEqual(workspace.getVisiblePaneContainers().sort(), [center, leftDock]));
+      const withLeft = workspace.getVisiblePaneContainers().sort();
+      assert.equal(withLeft.length, 2);
+      assert.equal(withLeft[0], center);
+      assert.equal(withLeft[1], leftDock);
 
       rightDock.show();
-      assert.ok(
-        isEqual(workspace.getVisiblePaneContainers().sort(), [center, leftDock, rightDock]),
-      );
+      const withRight = workspace.getVisiblePaneContainers().sort();
+      assert.equal(withRight.length, 3);
+      assert.equal(withRight[0], center);
+      assert.equal(withRight[1], leftDock);
+      assert.equal(withRight[2], rightDock);
 
       bottomDock.show();
-      assert.ok(
-        isEqual(workspace.getVisiblePaneContainers().sort(), [
-          center,
-          leftDock,
-          rightDock,
-          bottomDock,
-        ]),
-      );
+      const withBottom = workspace.getVisiblePaneContainers().sort();
+      assert.equal(withBottom.length, 4);
+      assert.equal(withBottom[0], center);
+      assert.equal(withBottom[1], leftDock);
+      assert.equal(withBottom[2], rightDock);
+      assert.equal(withBottom[3], bottomDock);
     });
   });
 

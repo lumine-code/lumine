@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isEqual } = require("@lumine-code/underscore-plus");
 const { openSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {
@@ -99,11 +98,17 @@ describe("TextEditor", () => {
       it("calls the callback immediately with each existing gutter, and with each added gutter after that.", () => {
         const lineNumberGutter = editor.gutterWithName("line-number");
         editor.observeGutters(callback);
-        assert.ok(isEqual(payloads, [lineNumberGutter]));
+        assert.equal(payloads.length, 1);
+        assert.equal(payloads[0], lineNumberGutter);
         const gutter1 = editor.addGutter({ name: "test-gutter-1" });
-        assert.ok(isEqual(payloads, [lineNumberGutter, gutter1]));
+        assert.equal(payloads.length, 2);
+        assert.equal(payloads[0], lineNumberGutter);
+        assert.equal(payloads[1], gutter1);
         const gutter2 = editor.addGutter({ name: "test-gutter-2" });
-        assert.ok(isEqual(payloads, [lineNumberGutter, gutter1, gutter2]));
+        assert.equal(payloads.length, 3);
+        assert.equal(payloads[0], lineNumberGutter);
+        assert.equal(payloads[1], gutter1);
+        assert.equal(payloads[2], gutter2);
       });
 
       it("does not call the callback when a gutter is removed.", () => {
@@ -111,7 +116,7 @@ describe("TextEditor", () => {
         editor.observeGutters(callback);
         payloads = [];
         gutter.destroy();
-        assert.ok(isEqual(payloads, []));
+        assert.deepEqual(payloads, []);
       });
 
       it("does not call the callback after the subscription has been disposed.", () => {
@@ -119,7 +124,7 @@ describe("TextEditor", () => {
         payloads = [];
         subscription.dispose();
         editor.addGutter({ name: "test-gutter" });
-        assert.ok(isEqual(payloads, []));
+        assert.deepEqual(payloads, []);
       });
     });
 
@@ -133,9 +138,10 @@ describe("TextEditor", () => {
 
       it("calls the callback with each newly-added gutter, but not with existing gutters.", () => {
         editor.onDidAddGutter(callback);
-        assert.ok(isEqual(payloads, []));
+        assert.deepEqual(payloads, []);
         const gutter = editor.addGutter({ name: "test-gutter" });
-        assert.ok(isEqual(payloads, [gutter]));
+        assert.equal(payloads.length, 1);
+        assert.equal(payloads[0], gutter);
       });
 
       it("does not call the callback after the subscription has been disposed.", () => {
@@ -143,7 +149,7 @@ describe("TextEditor", () => {
         payloads = [];
         subscription.dispose();
         editor.addGutter({ name: "test-gutter" });
-        assert.ok(isEqual(payloads, []));
+        assert.deepEqual(payloads, []);
       });
     });
 
@@ -158,9 +164,9 @@ describe("TextEditor", () => {
       it("calls the callback when a gutter is removed.", () => {
         const gutter = editor.addGutter({ name: "test-gutter" });
         editor.onDidRemoveGutter(callback);
-        assert.ok(isEqual(payloads, []));
+        assert.deepEqual(payloads, []);
         gutter.destroy();
-        assert.ok(isEqual(payloads, ["test-gutter"]));
+        assert.deepEqual(payloads, ["test-gutter"]);
       });
 
       it("does not call the callback after the subscription has been disposed.", () => {
@@ -168,7 +174,7 @@ describe("TextEditor", () => {
         const subscription = editor.onDidRemoveGutter(callback);
         subscription.dispose();
         gutter.destroy();
-        assert.ok(isEqual(payloads, []));
+        assert.deepEqual(payloads, []);
       });
     });
   });
@@ -184,19 +190,17 @@ describe("TextEditor", () => {
           type: "highlight",
           class: "foo",
         });
-        assert.ok(
-          isEqual(editor.decorationsStateForScreenRowRange(0, 5)[decoration.id], {
-            properties: {
-              id: decoration.id,
-              order: Infinity,
-              type: "highlight",
-              class: "foo",
-            },
-            screenRange: marker.getScreenRange(),
-            bufferRange: marker.getBufferRange(),
-            rangeIsReversed: false,
-          }),
-        );
+        assert.deepEqual(editor.decorationsStateForScreenRowRange(0, 5)[decoration.id], {
+          properties: {
+            id: decoration.id,
+            order: Infinity,
+            type: "highlight",
+            class: "foo",
+          },
+          screenRange: marker.getScreenRange(),
+          bufferRange: marker.getBufferRange(),
+          rangeIsReversed: false,
+        });
       });
 
       it("does not throw errors after the marker's containing layer is destroyed", () => {
@@ -243,101 +247,81 @@ describe("TextEditor", () => {
 
         let decorationState = editor.decorationsStateForScreenRowRange(0, 13);
 
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration1.id}-${marker1.id}`], {
-            properties: { type: "highlight", class: "foo" },
-            screenRange: marker1.getRange(),
-            bufferRange: marker1.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration1.id}-${marker2.id}`], {
-            properties: { type: "highlight", class: "foo" },
-            screenRange: marker2.getRange(),
-            bufferRange: marker2.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
-            properties: { type: "highlight", class: "bar" },
-            screenRange: marker1.getRange(),
-            bufferRange: marker1.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration2.id}-${marker2.id}`], {
-            properties: { type: "highlight", class: "bar" },
-            screenRange: marker2.getRange(),
-            bufferRange: marker2.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
-        assert.ok(
-          isEqual(decorationState[`${layer2Decoration.id}-${marker3.id}`], {
-            properties: { type: "highlight", class: "baz" },
-            screenRange: marker3.getRange(),
-            bufferRange: marker3.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
+        assert.deepEqual(decorationState[`${layer1Decoration1.id}-${marker1.id}`], {
+          properties: { type: "highlight", class: "foo" },
+          screenRange: marker1.getRange(),
+          bufferRange: marker1.getRange(),
+          rangeIsReversed: false,
+        });
+        assert.deepEqual(decorationState[`${layer1Decoration1.id}-${marker2.id}`], {
+          properties: { type: "highlight", class: "foo" },
+          screenRange: marker2.getRange(),
+          bufferRange: marker2.getRange(),
+          rangeIsReversed: false,
+        });
+        assert.deepEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+          properties: { type: "highlight", class: "bar" },
+          screenRange: marker1.getRange(),
+          bufferRange: marker1.getRange(),
+          rangeIsReversed: false,
+        });
+        assert.deepEqual(decorationState[`${layer1Decoration2.id}-${marker2.id}`], {
+          properties: { type: "highlight", class: "bar" },
+          screenRange: marker2.getRange(),
+          bufferRange: marker2.getRange(),
+          rangeIsReversed: false,
+        });
+        assert.deepEqual(decorationState[`${layer2Decoration.id}-${marker3.id}`], {
+          properties: { type: "highlight", class: "baz" },
+          screenRange: marker3.getRange(),
+          bufferRange: marker3.getRange(),
+          rangeIsReversed: false,
+        });
 
         layer1Decoration1.destroy();
 
         decorationState = editor.decorationsStateForScreenRowRange(0, 12);
         assert.equal(decorationState[`${layer1Decoration1.id}-${marker1.id}`], undefined);
         assert.equal(decorationState[`${layer1Decoration1.id}-${marker2.id}`], undefined);
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
-            properties: { type: "highlight", class: "bar" },
-            screenRange: marker1.getRange(),
-            bufferRange: marker1.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration2.id}-${marker2.id}`], {
-            properties: { type: "highlight", class: "bar" },
-            screenRange: marker2.getRange(),
-            bufferRange: marker2.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
-        assert.ok(
-          isEqual(decorationState[`${layer2Decoration.id}-${marker3.id}`], {
-            properties: { type: "highlight", class: "baz" },
-            screenRange: marker3.getRange(),
-            bufferRange: marker3.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
+        assert.deepEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+          properties: { type: "highlight", class: "bar" },
+          screenRange: marker1.getRange(),
+          bufferRange: marker1.getRange(),
+          rangeIsReversed: false,
+        });
+        assert.deepEqual(decorationState[`${layer1Decoration2.id}-${marker2.id}`], {
+          properties: { type: "highlight", class: "bar" },
+          screenRange: marker2.getRange(),
+          bufferRange: marker2.getRange(),
+          rangeIsReversed: false,
+        });
+        assert.deepEqual(decorationState[`${layer2Decoration.id}-${marker3.id}`], {
+          properties: { type: "highlight", class: "baz" },
+          screenRange: marker3.getRange(),
+          bufferRange: marker3.getRange(),
+          rangeIsReversed: false,
+        });
 
         layer1Decoration2.setPropertiesForMarker(marker1, {
           type: "highlight",
           class: "quux",
         });
         decorationState = editor.decorationsStateForScreenRowRange(0, 12);
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
-            properties: { type: "highlight", class: "quux" },
-            screenRange: marker1.getRange(),
-            bufferRange: marker1.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
+        assert.deepEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+          properties: { type: "highlight", class: "quux" },
+          screenRange: marker1.getRange(),
+          bufferRange: marker1.getRange(),
+          rangeIsReversed: false,
+        });
 
         layer1Decoration2.setPropertiesForMarker(marker1, null);
         decorationState = editor.decorationsStateForScreenRowRange(0, 12);
-        assert.ok(
-          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
-            properties: { type: "highlight", class: "bar" },
-            screenRange: marker1.getRange(),
-            bufferRange: marker1.getRange(),
-            rangeIsReversed: false,
-          }),
-        );
+        assert.deepEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+          properties: { type: "highlight", class: "bar" },
+          screenRange: marker1.getRange(),
+          bufferRange: marker1.getRange(),
+          rangeIsReversed: false,
+        });
       });
     });
   });
