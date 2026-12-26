@@ -306,6 +306,22 @@ module.exports = class PackageManager {
 
   /**
    * @public
+   * @status extended
+   *
+   * Access the running editor's package installation and catalogue helpers.
+   * Each property loads its implementation on first use. Catalogue clients
+   * can use the same validation and repository identities as package installs.
+   *
+   * @returns {Object} A read-only object with `source` for repository and ref
+   *   operations, `validatePackageMetadata`, the `InstallationService`
+   *   constructor, `git.createGitExec` and the window's `catalogCacheVersion`.
+   */
+  getInstallationTools() {
+    return require("./install/tools");
+  }
+
+  /**
+   * @public
    * @status public
    *
    * Resolve the given package name to a path on disk.
