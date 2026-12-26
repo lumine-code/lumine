@@ -5,6 +5,7 @@ const diff = require("diff");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const timers = require("node:timers");
 const TextStore = require("./text-store");
 const { INLINE_TEXT_LIMIT, serializeText, deserializeText } = require("./serialized-text");
 const { TextPatch, PieceTree, TextChangeMap } = require("../text/model/text-model");
@@ -41,6 +42,9 @@ const validatedRanges = Symbol("validated independent ranges");
 const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
 const MIN_INDEPENDENT_EDITS = 64;
 const BLANK_ROW_READ_UNITS = 4096;
+
+const LARGE_FILE_READ_BYTES = 8 * 1024 * 1024;
+const WATCH_START_BUDGET_MS = 12;
 
 function isHorizontalBlankRowRange(source, start, end) {
   if (end - start <= BLANK_ROW_READ_UNITS) return false;
@@ -377,25 +381,59 @@ class TextBuffer {
    * @param {AbortSignal} [params.signal] - Cancel the initial read and discard its unpublished buffer.
    * @returns {Promise<TextBuffer>} Resolves to the buffer when the operation completes.
    */
-  static load(source, params) {
+  static async load(source, params) {
     const signal = params?.signal;
-    if (signal?.aborted) return Promise.reject(signal.reason);
+    signal?.throwIfAborted();
     const buffer = new TextBuffer(params);
-    if (typeof source === "string") {
-      buffer.setPath(source);
-    } else {
-      buffer.setFile(source);
-    }
-    return buffer
-      .load({ clearHistory: true, internal: true, mustExist: params?.mustExist, signal })
-      .then(() => {
-        signal?.throwIfAborted();
-        return buffer;
-      })
-      .catch((err) => {
-        buffer.destroy();
-        throw err;
+    const observed = typeof source === "string" && params?.initialFileSize != null;
+    const readAhead = observed && params.initialFileSize >= LARGE_FILE_READ_BYTES;
+    try {
+      if (observed) {
+        buffer.#setFile(new File(source), params.initialFileSize >= 0);
+        if (readAhead && buffer.nativeFileWatcher) {
+          await buffer.#startWatchedRead();
+          signal?.throwIfAborted();
+        }
+      } else if (typeof source === "string") {
+        buffer.setPath(source);
+      } else {
+        buffer.setFile(source);
+      }
+      await buffer.load({
+        clearHistory: true,
+        internal: true,
+        mustExist: params?.mustExist,
+        signal,
+        observed,
+        readAhead,
       });
+      signal?.throwIfAborted();
+      return buffer;
+    } catch (error) {
+      buffer.destroy();
+      throw error;
+    }
+  }
+
+  // If the watcher is already armed when we open the stream, this read
+  // covers the startup race. Later events still request a fresh check.
+  // Never wait on a stalled watcher or skip its eventual reconciliation.
+  async #startWatchedRead() {
+    let timer;
+    try {
+      const armed = await Promise.race([
+        this.fileWatchStartPromise.then(
+          () => true,
+          () => false,
+        ),
+        new Promise((resolve) => {
+          timer = timers.setTimeout(resolve, WATCH_START_BUDGET_MS, false);
+        }),
+      ]);
+      if (armed) this.pendingFileReconcile = false;
+    } finally {
+      timers.clearTimeout(timer);
+    }
   }
 
   /**
@@ -1085,6 +1123,10 @@ class TextBuffer {
    * @param {Function} [file.onDidRename] - A `Function` that invokes its callback argument when the file is renamed. The method should return a `Disposable` that can be used to prevent further calls to the callback.
    */
   setFile(file) {
+    return this.#setFile(file);
+  }
+
+  #setFile(file, existed) {
     if (!this.file && !file) return;
     if (file === this.file) return;
 
@@ -1101,8 +1143,8 @@ class TextBuffer {
     this.updatePathIndex();
     // A new File object represents a new backing path. Do not carry the old
     // path's deletion history into it, even when the new path does not exist.
-    this.didHaveFileOnDisk = false;
-    this.updateDidHaveFileOnDisk();
+    this.didHaveFileOnDisk = existed ?? false;
+    if (existed == null) this.updateDidHaveFileOnDisk();
     this.fileRelocationNotice = null;
     if (this.file && !this.destroyed) {
       if (typeof this.file.setEncoding === "function") {
@@ -4734,7 +4776,7 @@ class TextBuffer {
   async load(options) {
     const file = this.file;
     const filePath = file.getPath();
-    this.updateDidHaveFileOnDisk();
+    if (!options?.observed) this.updateDidHaveFileOnDisk();
     this.pendingFileLoads++;
     const loadCount = ++this.loadCount;
     const operationGeneration = ++this.fileOperationGeneration;
@@ -4764,8 +4806,10 @@ class TextBuffer {
           force: options && options.discardChanges,
           patch: this.loaded,
           digestOnLoad: !this.loaded,
+          readAhead: options?.readAhead,
           signal: options?.signal,
           didLoad: (decodingErrors) => {
+            if (file instanceof File) this.didHaveFileOnDisk = true;
             if (changesText) this._textRevision++;
             this.recordLoadedDecoding(filePath, encoding, decodingErrors);
             encodingChanged = options?.encoding != null && encoding !== this.getEncoding();
@@ -4841,7 +4885,10 @@ class TextBuffer {
       if (options?.encoding != null && !committed && (!isCurrent() || options.signal?.aborted)) {
         return;
       }
-      if ((!options || !options.mustExist) && error.code === "ENOENT") {
+      if (
+        !options?.mustExist &&
+        (error.code === "ENOENT" || (this.loaded && options?.observed && error.code === "ENOTDIR"))
+      ) {
         if (!isCurrent()) return this;
         // An automatic read can race with deletion. It leaves the text intact,
         // so only initial loads and explicit reloads publish reload events.
@@ -5378,7 +5425,7 @@ class TextBuffer {
     // replaces this with the new watcher's arm promise.
     this.fileWatchStartPromise = Promise.resolve();
 
-    const reconcileChange = async () => {
+    const reconcileChange = async (checkForRemoval = false) => {
       if (disposed || this.destroyed || this.file !== file) return;
       if (
         this.fileWatchOperationDepth ||
@@ -5390,10 +5437,12 @@ class TextBuffer {
         return;
       }
       this.pendingFileReconcile = false;
-      // On Linux we get change events when the file is deleted. This yields
-      // consistent behavior with Mac/Windows.
-      if (!this.file || !this.file.existsSync()) return;
-      if (this.outstandingSaveCount > 0) return;
+      // Native reads report ENOENT themselves. Checking first blocks the
+      // renderer and cannot guarantee the path still exists at open time.
+      if (!(file instanceof File) && !file.existsSync()) {
+        if (checkForRemoval && this.didHaveFileOnDisk) onDidDelete();
+        return;
+      }
       const operationGeneration = ++this.fileOperationGeneration;
 
       if (this.fileState !== "unmodified") {
@@ -5406,7 +5455,11 @@ class TextBuffer {
         try {
           comparison = await this.compareFileWithBaseText(source);
         } catch (error) {
-          if (error.code === "ENOENT") return onDidDelete();
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+            if (operationGeneration === this.fileOperationGeneration && this.didHaveFileOnDisk)
+              onDidDelete();
+            return;
+          }
           throw error;
         }
         if (
@@ -5417,6 +5470,7 @@ class TextBuffer {
           return;
         }
 
+        if (file instanceof File) this.didHaveFileOnDisk = true;
         this.recordComparedDecoding(file, comparison.lossyRead);
         if (!comparison.matches) {
           // A confirmation can open while this read is pending and capture the
@@ -5435,7 +5489,7 @@ class TextBuffer {
           } else {
             // A clean buffer whose removed file reappeared with different
             // contents can safely follow the disk again.
-            return this.load({ internal: true });
+            return this.load({ internal: true, observed: file instanceof File });
           }
         } else {
           this.#reconcileMatchingBase();
@@ -5444,7 +5498,7 @@ class TextBuffer {
         // This buffer was previously in sync with what was on disk, so we
         // can update its contents to match the new contents on disk. By
         // definition, this means there is no conflict if the load succeeds.
-        return this.load({ internal: true });
+        return this.load({ internal: true, observed: file instanceof File });
       }
     };
     const reportWatchError = (error) => {
@@ -5505,25 +5559,7 @@ class TextBuffer {
     // Both filesystem and custom sources can defer notifications during load,
     // save or an explicit move. A single reconciliation path drains those
     // notifications when the operation finishes, including a deferred delete.
-    const reconcile = async () => {
-      if (disposed || this.destroyed || this.file !== file) return;
-      if (
-        this.fileWatchOperationDepth ||
-        this.explicitReloadDepth > 0 ||
-        this.outstandingSaveCount > 0 ||
-        !this.loaded
-      ) {
-        this.pendingFileReconcile = true;
-        return;
-      }
-      this.pendingFileReconcile = false;
-      if (!file.existsSync()) {
-        if (this.didHaveFileOnDisk) onDidDelete();
-      } else {
-        await reconcileChange();
-      }
-    };
-    const reconcileWatchedFile = () => reconcile().catch(reportWatchError);
+    const reconcileWatchedFile = () => reconcileChange(true).catch(reportWatchError);
     this.reconcileWatchedFile = reconcileWatchedFile;
 
     if (hasCustomWatch) {

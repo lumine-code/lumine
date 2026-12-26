@@ -84,6 +84,27 @@ for (const outcome of ["abort", "reject"]) {
   });
 }
 
+it("keeps local file metadata off the synchronous opening path", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const file = path.join(globalThis.createTempDirectory("native-opener-"), "sample.txt");
+  fs.writeFileSync(file, "on disk");
+  const checks = ["statSync", "existsSync", "lstatSync", "openSync", "accessSync"].map((name) =>
+    t.mock.method(fs, name),
+  );
+  const editor = await lumine.workspace.open(file, { activateItem: false });
+  assert.equal(editor.getText(), "on disk");
+  const buffer = editor.getBuffer();
+  await buffer.getFileWatchStartPromise();
+  await conditionPromise(() => buffer.pendingFileLoads === 0, "opening caught up with file events");
+  for (const check of checks) {
+    assert.equal(
+      check.mock.calls.some(({ arguments: [name] }) => name === file),
+      false,
+    );
+  }
+});
+
 it("keeps the cursor of a later preview when the earlier request resolves to that same item", async (t) => {
   const workspace = lumine.workspace;
   const pane = workspace.getActivePane();

@@ -85,6 +85,27 @@ test("initial buffer reads digest decoded UTF-16 units without a second snapshot
   }
 });
 
+test("large native reads preserve multibyte characters and line endings across read and decode boundaries", async (t) => {
+  const temp = require("../helpers/temp-directory");
+  const file = path.join(temp(t, "large-native-"), "sample.txt");
+  const unit = 64 * 1024;
+  const text =
+    "x".repeat(unit - 2) +
+    "👋" +
+    "y".repeat(3 * unit - 3) +
+    "🎨\r\n" +
+    "z".repeat(unit - 6) +
+    "\r\nkoniec";
+  fs.writeFileSync(file, text);
+  const read = t.mock.method(fs, "createReadStream");
+  const store = new TextStore();
+  await store.load(file, { encoding: "utf8", digestOnLoad: true, readAhead: true, patch: false });
+  assert.equal(read.mock.callCount(), 1);
+  assert.ok(read.mock.calls[0].result.readableHighWaterMark > unit);
+  assert.equal(store.getText(), text);
+  assert.equal(store.baseTextDigest(), new TextStore(text).baseTextDigest());
+});
+
 test("a vetoed stream cannot replace the saved digest before publication", async () => {
   const store = new TextStore("before");
   const original = store.baseTextDigest();

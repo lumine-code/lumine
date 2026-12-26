@@ -1340,8 +1340,9 @@ module.exports = class Project extends Model {
 
   // Editor preparation can yield after the read, before any view retains
   // the buffer. Keep that interval separate from the editor reference count.
-  openBufferForEditor(filePath, signal) {
+  openBufferForEditor(filePath, signal, initialFileSize) {
     const opening = new BufferOpening(signal);
+    opening.initialFileSize = initialFileSize;
     opening.result = this.bufferForPath(filePath, opening);
     return opening;
   }
@@ -1428,6 +1429,7 @@ module.exports = class Project extends Model {
           buffer = await TextBuffer.load(absoluteFilePath, {
             fileWatchClient: this.fileWatchClient,
             signal: load.signal,
+            initialFileSize: opening?.initialFileSize,
           });
         }
         const startup = this.packageManager.getPendingInitialActivation();

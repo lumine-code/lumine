@@ -106,6 +106,81 @@ describe("TextBuffer deferred file observation", () => {
     });
   }
 
+  it("uses the first read to reconcile an armed watch for a large document", async (t) => {
+    const file = path.join(directory, "armed.txt");
+    fs.writeFileSync(file, "smaller since the probe");
+    const read = t.mock.method(fs, "createReadStream");
+    const check = t.mock.method(fs, "existsSync");
+    buffer = await TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });
+    await buffer.getFileWatchStartPromise();
+    assert.equal(buffer.getText(), "smaller since the probe");
+    assert.equal(buffer.pendingFileReconcile, false);
+    assert.equal(read.mock.calls.filter(({ arguments: [name] }) => name === file).length, 1);
+    assert.equal(check.mock.calls.filter(({ arguments: [name] }) => name === file).length, 0);
+  });
+
+  it("reconciles an invalidation that arrives during the first watched read", async (t) => {
+    const file = path.join(directory, "during.txt");
+    fs.writeFileSync(file, "before");
+    const entered = Promise.withResolvers();
+    const first = new PassThrough();
+    const read = t.mock.method(fs, "createReadStream");
+    read.mock.mockImplementationOnce(() => {
+      entered.resolve();
+      return first;
+    });
+    const load = TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });
+    await entered.promise;
+    fs.writeFileSync(file, "changed");
+    handles[0].invalidate();
+    first.end("before");
+    buffer = await load;
+    await conditionPromise(
+      () => buffer.getText() === "changed",
+      "watcher caught a concurrent write",
+    );
+    assert.equal(read.mock.calls.filter(({ arguments: [name] }) => name === file).length, 2);
+    assert.equal(buffer.getFileState(), "unmodified");
+  });
+
+  it("still opens on a slow watch and reconciles after the watcher finally arms", async () => {
+    const file = path.join(directory, "slow.txt");
+    fs.writeFileSync(file, "old");
+    const arm = Promise.withResolvers();
+    watchReady = arm.promise;
+    buffer = await TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });
+    assert.equal(buffer.getText(), "old");
+    fs.writeFileSync(file, "current");
+    arm.resolve();
+    await buffer.getFileWatchStartPromise();
+    assert.equal(buffer.getText(), "current");
+    assert.equal(buffer.getFileState(), "unmodified");
+  });
+
+  it("treats a successful read as evidence of a creation since the file probe", async () => {
+    const file = path.join(directory, "created.txt");
+    fs.writeFileSync(file, "created");
+    buffer = await TextBuffer.load(file, { initialFileSize: -1 });
+    await buffer.getFileWatchStartPromise();
+    await conditionPromise(() => buffer.pendingFileLoads === 0, "initial reads finished");
+    assert.equal(buffer.didHaveFileOnDisk, true);
+    fs.unlinkSync(file);
+    await buffer.reconcileWatchedFile();
+    assert.equal(buffer.getFileState(), "removed");
+    assert.equal(buffer.getText(), "created");
+  });
+
+  it("does not mark an unsaved file removed before it has ever been on disk", async () => {
+    const file = path.join(directory, "absent.txt");
+    buffer = await TextBuffer.load(file, { initialFileSize: -1 });
+    await buffer.getFileWatchStartPromise();
+    buffer.setText("draft");
+    await buffer.reconcileWatchedFile();
+    assert.equal(buffer.getFileState(), "modified");
+    assert.equal(buffer.didHaveFileOnDisk, false);
+    assert.equal(buffer.getText(), "draft");
+  });
+
   it("reports a deletion during an automatic read without emitting reload events", async (t) => {
     const filePath = path.join(directory, "deleted-during-read");
     fs.writeFileSync(filePath, "before");

@@ -3878,7 +3878,7 @@ module.exports = class Workspace extends Model {
       }
     }
 
-    const opening = this.project.openBufferForEditor(filePath, signal);
+    const opening = this.project.openBufferForEditor(filePath, signal, fileSize);
     let buffer, editor;
     try {
       buffer = await opening.result;

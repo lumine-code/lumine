@@ -209,15 +209,20 @@ function* decodeSourceChunk(decoder, chunk) {
     yield decoder.write(bytes.subarray(offset, offset + SOURCE_CHUNK_SIZE));
 }
 
-function openSource(source) {
-  if (typeof source === "string") return fs.createReadStream(source);
+function openSource(source, readAhead = false) {
+  if (typeof source === "string") {
+    // Reduce trips to the filesystem for known large inputs. The decoder
+    // still receives bounded pieces, even if a character straddles two reads.
+    if (readAhead) return fs.createReadStream(source, { highWaterMark: 4 * SOURCE_CHUNK_SIZE });
+    return fs.createReadStream(source);
+  }
   return typeof source === "function" ? source() : source;
 }
 
-async function readSource(source, encoding, reference, signal, digest) {
+async function readSource(source, reference, { encoding, signal, readAhead }, digest) {
   const decoder = createSourceDecoder(encoding);
   const accumulator = sourceAccumulator(reference, digest);
-  const stream = openSource(source);
+  const stream = openSource(source, readAhead);
   if (signal) addAbortSignal(signal, stream);
   for await (const chunk of stream)
     for (const decoded of decodeSourceChunk(decoder, chunk)) accumulator.append(decoded);
@@ -875,13 +880,7 @@ class TextStore {
     // decoded chunks between reads instead of blocking on the whole document
     // at EOF. Publish nothing until the same guards accept the new text.
     const digest = options.digestOnLoad ? crypto.createHash("sha256") : null;
-    const { text, hasDecodingErrors } = await readSource(
-      source,
-      options.encoding,
-      this.#base,
-      options.signal,
-      digest,
-    );
+    const { text, hasDecodingErrors } = await readSource(source, this.#base, options, digest);
     if (!options.force && (this.isModified() || !this.#text.equals(before))) return null;
     const patch = options.patch === false ? null : diff(this.#text, text);
     let error;
