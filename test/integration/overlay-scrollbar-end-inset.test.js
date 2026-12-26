@@ -153,6 +153,22 @@ describe("DOM overlay scrollbar end inset", () => {
     expectLastContentAboveRail();
   });
 
+  it("recalculates gutter geometry when authored bottom padding is removed", async () => {
+    await scrollport({ layout: "gutter", height: 480 });
+    element.style.padding = "0";
+    await settle((geometry) => geometry.scrollHeight === 480);
+    element.style.paddingBottom = "120px";
+    await settle((geometry) => geometry.scrollHeight === 600);
+    const height = element.clientHeight;
+
+    element.style.paddingBottom = "";
+    const geometry = await settle();
+    assert.equal(element.clientHeight, height);
+    assert.equal(geometry.scrollHeight, 480);
+    assert.equal(geometry.scrollEndInset, 0);
+    assert.equal(element.style.paddingBottom, "");
+  });
+
   it("preserves stylesheet padding, including important priority, across disposal", async () => {
     await scrollport({ css: "#port { padding-bottom: 7px !important; }" });
     await settle((value) => value.scrollEndInset === 10);

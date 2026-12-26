@@ -385,6 +385,23 @@ function createScrollbarRuntime() {
         if (!child.classList.contains("lumine-scrollbar-overlay")) this.observer.observe(child);
     }
 
+    hasPendingPaddingChange() {
+      // Check the live declaration before removing known chrome values from
+      // mutation records. Removing an authored padding can otherwise compare
+      // equal to the old declaration with its baseline stripped, even though
+      // scrollHeight changed without any change to the box or its children.
+      const style = this.element.style;
+      for (const [property, state] of this.endStyles) {
+        if (
+          style.getPropertyValue(property) !== (state.managed || state.authored.value) ||
+          style.getPropertyPriority(property) !==
+            (state.managed ? "important" : state.authored.priority)
+        )
+          return true;
+      }
+      return false;
+    }
+
     captureAuthoredPadding() {
       const style = this.element.style;
       for (const [property, state] of this.endStyles) {
@@ -775,33 +792,26 @@ function createScrollbarRuntime() {
         this.manager.invalidate(this, true);
         return;
       }
-      for (const [property, state] of this.endStyles) {
-        const value = this.element.style.getPropertyValue(property);
-        const priority = this.element.style.getPropertyPriority(property);
+      if (this.hasPendingPaddingChange()) {
+        // Adopt an authored write without exposing a frame that lost its end
+        // reserve. Only this style race needs a synchronous baseline measure.
+        this.captureAuthoredPadding();
+        this.readAuthoredPadding(this.manager.window.getComputedStyle(this.element));
+        const current = {
+          ...snapshot,
+          scrollTop: this.element.scrollTop,
+          scrollHeight: this.element.scrollHeight,
+          viewportHeight: this.element.clientHeight,
+        };
         if (
-          value !== (state.managed || state.authored.value) ||
-          priority !== (state.managed ? "important" : state.authored.priority)
-        ) {
-          // Adopt an authored write without exposing a frame that lost its end
-          // reserve. Only this style race needs a synchronous baseline measure.
-          this.captureAuthoredPadding();
-          this.readAuthoredPadding(this.manager.window.getComputedStyle(this.element));
-          const current = {
-            ...snapshot,
-            scrollTop: this.element.scrollTop,
-            scrollHeight: this.element.scrollHeight,
-            viewportHeight: this.element.clientHeight,
-          };
-          if (
-            this.paddingScrollPosition?.atEnd &&
-            current.scrollTop >= current.scrollHeight - current.viewportHeight - 1
-          )
-            this.paddingScrollPosition.expected = current.scrollTop;
-          this.updateEndPadding(current);
-          this.restorePaddingScrollPosition();
-          this.manager.invalidate(this, true);
-          return;
-        }
+          this.paddingScrollPosition?.atEnd &&
+          current.scrollTop >= current.scrollHeight - current.viewportHeight - 1
+        )
+          this.paddingScrollPosition.expected = current.scrollTop;
+        this.updateEndPadding(current);
+        this.restorePaddingScrollPosition();
+        this.manager.invalidate(this, true);
+        return;
       }
       if (snapshot.layoutVersion !== this.layoutVersion) return;
       if (this.paddingScrollPosition?.expected === null)
@@ -1338,14 +1348,7 @@ function createScrollbarRuntime() {
       if (record.attributeName !== "style") return false;
       this.attributeStyle ??= this.document.createElement("span").style;
       const endStyles = controller?.endStyles || this.retiredEndStyles.get(record.target);
-      if (controller)
-        for (const [property, state] of controller.endStyles)
-          if (
-            state.managed &&
-            (record.target.style.getPropertyValue(property) !== state.managed ||
-              record.target.style.getPropertyPriority(property) !== "important")
-          )
-            return false;
+      if (controller?.hasPendingPaddingChange()) return false;
       const withoutChrome = (value) => {
         this.attributeStyle.cssText = value || "";
         this.attributeStyle.removeProperty("scrollbar-width");
