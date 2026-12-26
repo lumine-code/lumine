@@ -4,6 +4,7 @@ const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("node:path");
 const TextBuffer = require("../../src/buffer/text-buffer");
 const TextEditor = require("../../src/editor/text-editor");
+const TextFileProbe = require("../../src/workspace/items/text-file-probe");
 const fs = require("@lumine-code/fs-plus");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const {
@@ -835,6 +836,27 @@ describe("Workspace", () => {
     });
 
     describe("core.warnOnLargeFileLimit", () => {
+      it("does not prompt or create a buffer when an open is cancelled during the file check", async (t) => {
+        const started = Promise.withResolvers();
+        const size = Promise.withResolvers();
+        const controller = new AbortController();
+        const confirm = t.mock.method(lumine.applicationDelegate, "confirm", async () => 0);
+        const load = t.mock.method(lumine.project, "bufferForPath");
+        t.mock.method(TextFileProbe.prototype, "size", () => {
+          started.resolve();
+          return size.promise;
+        });
+        const opening = workspace.open("sample.js", { signal: controller.signal });
+        await started.promise;
+        controller.abort();
+        assert.equal(await opening, undefined);
+        size.resolve(80 * 1048576);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(confirm.mock.callCount(), 0);
+        assert.equal(load.mock.callCount(), 0);
+        assert.equal(workspace.getActivePaneItem(), undefined);
+      });
+
       for (const [title, limit, size, prompt] of [
         ["prompts before opening the file", 20, 20, true],
         ["doesn't prompt on files below the limit", 30, 20, false],
@@ -842,7 +864,7 @@ describe("Workspace", () => {
       ]) {
         it(title, async (t) => {
           lumine.config.set("core.warnOnLargeFileLimit", limit);
-          t.mock.method(fs, "getSizeSync", () => size * 1024 * 1024 + 1);
+          t.mock.method(TextFileProbe.prototype, "size", async () => size * 1024 * 1024 + 1);
           const confirm = t.mock.method(lumine.applicationDelegate, "confirm", async () => 0);
           confirm.mock.mockImplementationOnce(async () => 1);
           const opened = await workspace.open("sample.js");
@@ -1049,7 +1071,7 @@ describe("Workspace", () => {
       ]) {
         it("warns when opening a file fails with " + code, async (t) => {
           const notifications = observeNotifications(t);
-          t.mock.method(fs, "openSync", (file) => {
+          t.mock.method(TextFileProbe.prototype, "size", async (file) => {
             throw Object.assign(new Error(code + ", " + reason + " '" + file + "'"), {
               path: file,
               code,
@@ -1065,7 +1087,7 @@ describe("Workspace", () => {
       }
       it("rejects unrecognized errors", async (t) => {
         const error = new Error("Unexpected open failure");
-        t.mock.method(fs, "openSync", () => {
+        t.mock.method(TextFileProbe.prototype, "size", async () => {
           throw error;
         });
         await assert.rejects(workspace.open("file1"), error);

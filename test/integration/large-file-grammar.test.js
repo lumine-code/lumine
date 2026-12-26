@@ -1,8 +1,7 @@
-const { describe, beforeEach, afterEach, mock, it } = require("node:test");
-afterEach(() => mock.restoreAll());
+const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const fs = require("@lumine-code/fs-plus");
+const TextFileProbe = require("../../src/workspace/items/text-file-probe");
 const Environment = require("../../src/app/renderer/environment");
 const TextBuffer = require("../../src/buffer/text-buffer");
 
@@ -53,20 +52,13 @@ describe("Syntax analysis size limit", () => {
     lumine.grammars.syntaxExecution = syntaxExecution;
   });
 
-  function reportDiskSize(bytes) {
-    const getSize = fs.getSizeSync.bind(fs);
-    mock.method(fs, "getSizeSync", (filePath) =>
-      filePath?.endsWith("sample.js") ? bytes : getSize(filePath),
-    );
-  }
-
   it("defaults the disk warning and syntax analysis limits independently to 40", () => {
     assert.equal(lumine.config.get("core.warnOnLargeFileLimit"), 40);
     assert.equal(lumine.config.get("core.grammarLoadLimit"), 40);
   });
 
-  it("asks before opening a large file and uses the loaded text for syntax admission", async () => {
-    reportDiskSize(40 * mebibyte);
+  it("asks before opening a large file and uses the loaded text for syntax admission", async (t) => {
+    t.mock.method(TextFileProbe.prototype, "size", async () => 40 * mebibyte);
     const editor = await lumine.workspace.open("sample.js");
 
     assert.equal(lumine.applicationDelegate.confirm.mock.callCount(), 1);
@@ -80,7 +72,7 @@ describe("Syntax analysis size limit", () => {
   });
 
   it("does not load or register a file refused at the opening gate", async (t) => {
-    reportDiskSize(40 * mebibyte);
+    t.mock.method(TextFileProbe.prototype, "size", async () => 40 * mebibyte);
     lumine.applicationDelegate.confirm.mock.mockImplementation(mockResults.resolves(1));
     const load = t.mock.method(TextBuffer, "load");
     assert.equal(await lumine.workspace.open("sample.js"), undefined);

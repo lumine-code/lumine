@@ -29,6 +29,7 @@ const layoutResize = require("../ui/layout-resize");
 const ModalDialogFactory = require("../ui/dialogs/modal-dialog-factory");
 const FileDocumentRegistry = require("./items/file-document-registry");
 const ItemOpenRequestManager = require("./items/item-open-request-manager");
+const TextFileProbe = require("./items/text-file-probe");
 const { PathOpenerRegistry, normalizePathOpening } = require("./items/path-opener-registry");
 const ItemRegistry = require("./items/item-registry");
 const EditorBufferObservers = require("./items/editor-buffer-observers");
@@ -313,6 +314,7 @@ function hasPaneItemsToDeserialize(root) {
  */
 module.exports = class Workspace extends Model {
   #itemOpenRequests;
+  #textFileProbe = new TextFileProbe();
   #editorBufferObservers;
   #projectStateChanges = new Set();
   #resettingItemOpens = 0;
@@ -3833,18 +3835,8 @@ module.exports = class Workspace extends Model {
     if (!isCurrent()) return;
     const filePath = normalizePathOpening(this.project.resolvePath(uri)).uri;
 
-    if (filePath != null) {
-      try {
-        fs.closeSync(fs.openSync(filePath, "r"));
-      } catch (error) {
-        // allow ENOENT errors to create an editor for paths that dont exist
-        if (error.code !== "ENOENT") {
-          throw error;
-        }
-      }
-    }
-
-    const fileSize = fs.getSizeSync(filePath);
+    const fileSize = filePath == null ? -1 : await this.#textFileProbe.size(filePath, isCurrent);
+    if (!isCurrent()) return;
 
     if (fileSize >= this.config.get("core.warnOnLargeFileLimit") * 1048576) {
       // 40MB by default
