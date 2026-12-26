@@ -11,7 +11,10 @@ const SessionStateMaintenance = require("../../session/state-maintenance");
 const TaskProgressManager = require("../../platform/process/task-progress-manager");
 const ShellInvoker = require("../../platform/process/shell-invoker");
 const StartupTime = require("../startup-time");
-const ipcHelpers = require("../../platform/ipc-helpers");
+const registerApplicationCommands = require("./application-commands");
+const registerApplicationEvents = require("./application-events");
+const registerRendererRequests = require("./renderer-requests");
+const windowEntry = require("./window-entry");
 const registerApplicationIpc = require("./application-ipc");
 const WindowStateStore = require("./window-state-store");
 const { getConfigFilePath } = require("../../platform/get-app-details.js");
@@ -22,7 +25,6 @@ const {
   app,
   clipboard,
   dialog,
-  ipcMain,
   screen,
   shell,
 } = require("electron");
@@ -689,370 +691,9 @@ module.exports = class LumineApplication extends EventEmitter {
         window: sameWindow && targetWindow ? targetWindow : null,
       };
     };
-
-    this.on("application:quit", () => app.quit());
-    this.on("application:new-window", () => this.openPath(createOpenSettings({})));
-    this.on("application:new-file", () => (this.focusedWindow() || this).openPath());
-    this.on("application:open-dev", () => this.promptForPathToOpen("all", { devMode: true }));
-    this.on("application:restart-window-in-developer-mode", () =>
-      this.restartWindowInDeveloperMode(),
-    );
-    this.on("application:reload-all-windows", () => this.reloadAllWindows());
-    this.on("application:open-safe", () => this.promptForPathToOpen("all", { safeMode: true }));
-
-    this.on("application:open-documentation", () =>
-      shellInvoker.invoke("openExternal", "https://lumine-code.github.io/"),
-    );
-    this.on("application:open-api-reference", () =>
-      shellInvoker.invoke("openExternal", "https://lumine-code.github.io/api/"),
-    );
-    this.on("application:report-issue", () =>
-      shellInvoker.invoke(
-        "openExternal",
-        "https://github.com/lumine-code/lumine/issues/new/choose",
-      ),
-    );
-    this.on("application:search-issues", () =>
-      shellInvoker.invoke(
-        "openExternal",
-        "https://github.com/lumine-code/lumine/issues?q=is%3Aissue+is%3Aopen+sort%3Aupdated-desc",
-      ),
-    );
-
-    if (process.platform === "darwin") {
-      this.on("application:reopen-project", ({ paths }) => {
-        const focusedWindow = this.focusedWindow();
-        if (focusedWindow) {
-          const { safeMode, devMode } = focusedWindow;
-          this.openPaths({ pathsToOpen: paths, safeMode, devMode });
-          return;
-        }
-        this.openPaths({ pathsToOpen: paths });
-      });
-
-      this.on("application:open", () => {
-        const win = this.focusedWindow();
-        if (win) {
-          win.sendCommand("application:open");
-        } else {
-          this.promptForPathToOpen("all", createOpenSettings({ sameWindow: true }));
-        }
-      });
-      this.on("application:open-file", () => {
-        const win = this.focusedWindow();
-        if (win) {
-          win.sendCommand("application:open-file");
-        } else {
-          this.promptForPathToOpen("file", createOpenSettings({ sameWindow: true }));
-        }
-      });
-      this.on("application:open-folder", () => {
-        const win = this.focusedWindow();
-        if (win) {
-          win.sendCommand("application:open-folder");
-        } else {
-          this.promptForPathToOpen("folder", createOpenSettings({ sameWindow: true }));
-        }
-      });
-
-      this.on("application:bring-all-windows-to-front", () =>
-        Menu.sendActionToFirstResponder("arrangeInFront:"),
-      );
-      this.on("application:hide", () => Menu.sendActionToFirstResponder("hide:"));
-      this.on("application:hide-other-applications", () =>
-        Menu.sendActionToFirstResponder("hideOtherApplications:"),
-      );
-      this.on("application:minimize", () => Menu.sendActionToFirstResponder("performMiniaturize:"));
-      this.on("application:unhide-all-applications", () =>
-        Menu.sendActionToFirstResponder("unhideAllApplications:"),
-      );
-      this.on("application:zoom", () => Menu.sendActionToFirstResponder("zoom:"));
-    } else {
-      this.on("application:minimize", () => {
-        const window = this.focusedWindow();
-        if (window) (window.getFocusedNativeWindow?.() ?? window).minimize();
-      });
-      this.on("application:zoom", function () {
-        const window = this.focusedWindow();
-        if (window) (window.getFocusedNativeWindow?.() ?? window).maximize();
-      });
-    }
-
-    this.openPathOnEvent("application:about", "lumine://about");
-    this.openPathOnEvent("application:show-settings", "lumine://config");
-    this.openPathOnEvent("application:open-your-config", "lumine://.lumine/config");
-    this.openPathOnEvent("application:open-your-init-script", "lumine://.lumine/init-script");
-    this.openPathOnEvent("application:open-your-keymap", "lumine://.lumine/keymap");
-    this.openPathOnEvent("application:open-your-snippets", "lumine://.lumine/snippets");
-    this.openPathOnEvent("application:open-your-stylesheet", "lumine://.lumine/stylesheet");
-    const legalPath = (name) => {
-      const source = path.join(resourceRoot, name);
-      return fs.existsSync(source) ? source : path.join(process.resourcesPath, name);
-    };
-    this.openPathOnEvent("application:open-license", legalPath("LICENSE"));
-    this.openPathOnEvent("application:open-third-party-notices", legalPath("THIRD_PARTY_NOTICES"));
-
-    this.disposable.add(
-      this.configFile.onDidChange((settings) => {
-        for (const window of this.getAllWindows()) {
-          window.didChangeUserSettings(settings);
-        }
-        this.config.resetUserSettings(settings);
-      }),
-      this.config.onDidChange("core.zoomFactor", ({ newValue }) => {
-        for (const window of this.getAllWindows()) {
-          if (!window.isSpec) window.applyDefaultZoomFactor(newValue);
-        }
-      }),
-      this.configFile.onDidError((notification) => {
-        // A window can exist before its renderer can receive notifications.
-        console.error(notification.message, notification.detail);
-        const window = this.focusedWindow() || this.getLastFocusedWindow();
-        window?.didFailToReadUserSettings(notification);
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(app, "before-quit", async (event) => {
-        let resolveBeforeQuitPromise;
-        this.lastBeforeQuitPromise = new Promise((resolve) => {
-          resolveBeforeQuitPromise = resolve;
-        });
-
-        if (!this.quitting) {
-          if (this.pendingWindowOpenCount > 0 && this.getAllWindows().length === 0) {
-            event.preventDefault();
-            this.quitAfterOpening = true;
-            resolveBeforeQuitPromise();
-            return;
-          }
-          this.quitting = true;
-          event.preventDefault();
-          const windowUnloadPromises = this.getAllWindows().map(async (window) => {
-            const unloaded = await window.prepareToUnload({ reason: "close" });
-            if (unloaded) {
-              window.close();
-              await window.closedPromise;
-            }
-            return unloaded;
-          });
-          const windowUnloadedResults = await Promise.all(windowUnloadPromises);
-          if (
-            windowUnloadedResults.every(Boolean) &&
-            this.getAllWindows().length === 0 &&
-            this.pendingWindowOpenCount === 0
-          ) {
-            // Commit to process exit synchronously. Closing shared services
-            // earlier would let a new file request open against a dead service
-            // while their asynchronous cleanup was still finishing.
-            app.quit();
-          } else {
-            this.quitting = false;
-          }
-        }
-
-        resolveBeforeQuitPromise();
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(app, "will-quit", () => {
-        void this.sessionStateMaintenance.close();
-        void this.fileWatchService.close({ force: true });
-        this.killAllProcesses();
-
-        return Promise.all([this.deleteSocketFile(), this.deleteSocketSecretFile()]);
-      }),
-    );
-
-    // See: https://www.electronjs.org/docs/api/app#event-window-all-closed
-    this.disposable.add(
-      ipcHelpers.on(app, "window-all-closed", () => {
-        if (this.applicationMenu != null) {
-          this.applicationMenu.enableWindowSpecificItems(false);
-        }
-        // Don't quit when the last window is closed on macOS.
-        if (process.platform !== "darwin") {
-          if (this.pendingWindowOpenCount > 0) this.quitAfterOpening = true;
-          else app.quit();
-        }
-      }),
-    );
-
-    // Triggered by the 'open-file' event from Electron:
-    // https://electronjs.org/docs/api/app#event-open-file-macos
-    // For example, this is fired when a file is dragged and dropped onto the Lumine application icon in the dock.
-    this.disposable.add(
-      ipcHelpers.on(app, "open-file", (event, pathToOpen) => {
-        event.preventDefault();
-        this.openPath({ pathToOpen });
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(app, "open-url", (event, urlToOpen) => {
-        event.preventDefault();
-        this.openUrl({
-          urlToOpen,
-          devMode: this.devMode,
-          safeMode: this.safeMode,
-        });
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(app, "activate", (event, hasVisibleWindows) => {
-        if (hasVisibleWindows) return;
-        if (event) event.preventDefault();
-        this.emit("application:new-window");
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "resolve-proxy", async (event, requestId, url) => {
-        const proxy = await event.sender.session.resolveProxy(url);
-        if (!event.sender.isDestroyed()) event.sender.send("did-resolve-proxy", requestId, proxy);
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "did-change-history-manager", (event) => {
-        for (let lumineWindow of this.getAllWindows()) {
-          if (lumineWindow.browserWindow.webContents !== event.sender) {
-            lumineWindow.sendToRenderer("did-change-history-manager");
-          }
-        }
-      }),
-      ipcHelpers.on(ipcMain, "did-change-package-storage", (event, change) => {
-        if (!change || typeof change.scopeId !== "string" || typeof change.sourceId !== "string")
-          return;
-        if (change.revision != null && !Number.isFinite(change.revision)) return;
-        for (const window of this.getAllWindows()) {
-          if (window.browserWindow.webContents !== event.sender)
-            window.sendToRenderer("did-change-package-storage", change);
-        }
-      }),
-    );
-
-    // A request from the associated render process to open a set of paths using the standard window location logic.
-    // Used for application:reopen-project.
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "open", (event, options) => {
-        if (options) {
-          options = { ...options };
-          // Persistent identities belong to restored or explicitly replaced
-          // main-process windows; renderer callers always open a new identity.
-          delete options.windowStateId;
-          delete options.windowGeometryId;
-          if (typeof options.pathsToOpen === "string") {
-            options.pathsToOpen = [options.pathsToOpen];
-          }
-
-          if (options.here) {
-            options.window = this.lumineWindowForEvent(event);
-          }
-
-          if (options.pathsToOpen && options.pathsToOpen.length > 0) {
-            this.openPaths(options);
-          } else {
-            this.openPaths({ ...options, pathsToOpen: [null] });
-          }
-        } else {
-          this.promptForPathToOpen("all", {});
-        }
-      }),
-    );
-
-    // Prompt for a file, folder, or either, then open the chosen paths. Files will be opened in the originating
-    // window; folders will be opened in a new window unless an existing window exactly contains all of them.
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "open-chosen-any", (event, defaultPath) => {
-        this.promptForPathToOpen(
-          "all",
-          createOpenSettings({ event, sameWindow: true }),
-          defaultPath,
-        );
-      }),
-    );
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "open-chosen-file", (event, defaultPath) => {
-        this.promptForPathToOpen(
-          "file",
-          createOpenSettings({ event, sameWindow: true }),
-          defaultPath,
-        );
-      }),
-    );
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "open-chosen-folder", (event, defaultPath) => {
-        this.promptForPathToOpen("folder", createOpenSettings({ event }), defaultPath);
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "run-package-specs", (event, packageSpecPath, options = {}) => {
-        this.runTests(
-          Object.assign(
-            {
-              resourcePath: this.devResourcePath,
-              pathsToOpen: [packageSpecPath],
-              headless: false,
-            },
-            options,
-          ),
-        );
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "command", (event, command) => {
-        this.emit(command);
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.respondTo("set-user-settings", (window, settings, filePath) => {
-        if (!this.quitting) {
-          return ConfigFile.at(filePath || this.configFilePath, this.mainFileWatchClient).update(
-            JSON.parse(settings),
-          );
-        }
-      }),
-    );
-
-    // Electron 44 exposes its Promise-based clipboard only in the main process.
-    // `src/platform/os/clipboard-bridge.js` reaches this allow list through asynchronous IPC.
-    // Return an envelope so a rejected clipboard operation cannot strand the
-    // renderer waiting for a response.
-    this.disposable.add(
-      ipcHelpers.respondTo("clipboard", async (window, method, args) => {
-        try {
-          return { ok: true, value: await this.handleClipboardRequest(method, args || []) };
-        } catch (error) {
-          console.error(`Clipboard request '${method}' failed`, error);
-          return { ok: false, error: error?.message || String(error) };
-        }
-      }),
-    );
-
-    this.disposable.add(
-      ipcHelpers.on(ipcMain, "add-recent-document", (event, filename) =>
-        app.addRecentDocument(filename),
-      ),
-    );
-
-    this.disposable.add(
-      ipcHelpers.respondTo("will-save-path", (window, path) =>
-        this.fileRecoveryService.willSavePath(window, path),
-      ),
-    );
-
-    this.disposable.add(
-      ipcHelpers.respondTo("did-save-path", (window, path, lease) =>
-        this.fileRecoveryService.didSavePath(window, path, lease),
-      ),
-    );
-
+    registerApplicationCommands(this, shellInvoker, createOpenSettings);
+    registerApplicationEvents(this);
+    registerRendererRequests(this, createOpenSettings);
     this.disposable.add(this.disableVisualZoomOnDisplayChange());
   }
 
@@ -1299,18 +940,10 @@ module.exports = class LumineApplication extends EventEmitter {
 
     const previousSettings = { ...sourceWindow.loadSettings };
     try {
-      let resourcePath = this.resourcePath;
-      let windowInitializationScript = require.resolve("../renderer/initialize-window");
-      if (this.devResourcePath) {
-        try {
-          windowInitializationScript = require.resolve(
-            path.join(this.devResourcePath, "src", "app/renderer/initialize-window"),
-          );
-          resourcePath = this.devResourcePath;
-        } catch {
-          // An installed build can enter development mode without a checkout.
-        }
-      }
+      const { resourcePath, windowInitializationScript } = windowEntry(
+        this.resourcePath,
+        this.devResourcePath,
+      );
       await sourceWindow.reload({
         skipPrepareToUnload: true,
         loadSettings: { devMode: true, safeMode: false, resourcePath, windowInitializationScript },
@@ -1591,22 +1224,10 @@ module.exports = class LumineApplication extends EventEmitter {
       }
       openedWindow.replaceEnvironment(env);
     } else {
-      let resourcePath, windowInitializationScript;
-      if (devMode) {
-        try {
-          windowInitializationScript = require.resolve(
-            path.join(this.devResourcePath, "src", "app/renderer/initialize-window"),
-          );
-          resourcePath = this.devResourcePath;
-        } catch {
-          /* ignore */
-        }
-      }
-
-      if (!windowInitializationScript) {
-        windowInitializationScript = require.resolve("../renderer/initialize-window");
-      }
-      if (!resourcePath) resourcePath = this.resourcePath;
+      const { resourcePath, windowInitializationScript } = windowEntry(
+        this.resourcePath,
+        devMode ? this.devResourcePath : undefined,
+      );
       if (!windowDimensions) windowDimensions = this.getDimensionsForNewWindow();
 
       StartupTime.addMarker("main-process:lumine-application:create-window");
@@ -1829,22 +1450,10 @@ module.exports = class LumineApplication extends EventEmitter {
         return bestWindow;
       }
     }
-    let windowInitializationScript;
-    let { resourcePath } = this;
-    if (devMode) {
-      try {
-        windowInitializationScript = require.resolve(
-          path.join(this.devResourcePath, "src", "app/renderer/initialize-window"),
-        );
-        resourcePath = this.devResourcePath;
-      } catch {
-        /* ignore */
-      }
-    }
-
-    if (!windowInitializationScript) {
-      windowInitializationScript = require.resolve("../renderer/initialize-window");
-    }
+    const { resourcePath, windowInitializationScript } = windowEntry(
+      this.resourcePath,
+      devMode ? this.devResourcePath : undefined,
+    );
 
     const windowDimensions = this.getDimensionsForNewWindow();
     const window = this.createWindow({
