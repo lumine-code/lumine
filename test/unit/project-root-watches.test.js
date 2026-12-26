@@ -2,8 +2,10 @@
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
+const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
 const Project = require("../../src/project/project");
+const ProjectDirectory = require("../../src/project/project-directory");
 
 function makeProject(t, makeDirectory, options = {}) {
   const project = new Project({
@@ -145,4 +147,95 @@ test("bulk root registration avoids rereading the existing directories for each 
   await Promise.all(paths.map((root) => project.getWatcherPromise(root)));
   assert.deepEqual(project.getPaths(), paths);
   assert.ok(reads <= 8 * paths.length, String(reads));
+});
+
+function local(root, real = root) {
+  const directory = new ProjectDirectory(root);
+  directory.realPath = real;
+  directory.lowerCaseRealPath = real.toLowerCase();
+  directory.existsSync = () => true;
+  directory.onDidChangeFiles = () => new Disposable();
+  return directory;
+}
+
+test("many roots keep aliases, ties, custom URI routing and exact prefix semantics", (t) => {
+  const root = path.resolve("workspace");
+  const linked = path.resolve("physical");
+  const directories = Array.from({ length: 64 }, (_, i) =>
+    local(path.join(root, "dir" + i), path.join(linked, "dir" + (i % 7))),
+  );
+  directories.push(local(path.join(root, "dir5", "nested")));
+  const custom = {
+    getPath: () => "project://remote",
+    existsSync: () => true,
+    contains: (file) => file.startsWith("virtual:"),
+    relativize: (file) => (file.startsWith("virtual:") ? file.slice(8) : file),
+    onDidChangeFiles: () => new Disposable(),
+  };
+  const roots = new Map([...directories, custom].map((dir) => [dir.getPath(), dir]));
+  const project = makeProject(t, (key) => roots.get(key));
+  project.setPaths(roots.keys());
+  const candidates = [
+    "virtual:name",
+    path.join(root, "dir5", "nested", "file"),
+    path.join(root, "dir50-other", "file"),
+    path.join(linked, "dir5", "folder", "model.js"),
+    path.join(linked, "dir2").toUpperCase(),
+    ...directories.flatMap(({ path: folder }) => [
+      folder,
+      folder + path.sep,
+      folder + path.sep.repeat(2) + "file",
+      path.join(folder, "..parent", "file"),
+      folder + path.sep + ".." + path.sep + "file",
+    ]),
+  ];
+  for (const file of candidates) {
+    const expected = [...roots.values()].reduce(
+      (pair, dir) => {
+        const relative = dir.relativize(file);
+        return relative.length < pair[1].length ? [dir.getPath(), relative] : pair;
+      },
+      [null, file],
+    );
+    assert.deepEqual(project.relativizePath(file), expected, file);
+    assert.equal(
+      project.contains(file),
+      [...roots.values()].some((dir) => dir.contains(file)),
+      file,
+    );
+  }
+  const aliased = path.join(linked, "dir5", "example");
+  assert.equal(project.relativizePath(aliased)[0], directories[5].path);
+  project.removePath(directories[5].path);
+  assert.equal(project.relativizePath(aliased)[0], directories[12].path);
+  project.addPath(directories[5].path);
+  assert.equal(project.relativizePath(aliased)[0], directories[12].path);
+  project.setPaths([...roots.keys()].reverse());
+  assert.equal(project.relativizePath(aliased)[0], directories[61].path);
+});
+
+test("failed realpath reads can recover without a root change and stay indexed thereafter", (t) => {
+  const roots = Array.from({ length: 48 }, (_, i) => path.resolve("dir" + i));
+  const directories = new Map(roots.map((root) => [root, local(root)]));
+  const last = directories.get(roots.at(-1));
+  const link = path.resolve("physical");
+  const file = path.join(link, "file");
+  delete last.realPath;
+  let ready = false;
+  last.getRealPathSync = () => {
+    if (!ready) return last.path;
+    last.lowerCaseRealPath = link.toLowerCase();
+    return (last.realPath = link);
+  };
+  const project = makeProject(t, (root) => directories.get(root));
+  project.setPaths(roots);
+  const unrelated = t.mock.method(directories.get(roots[1]), "getComparableRealPathSync");
+  assert.deepEqual(project.relativizePath(file), [null, file]);
+  ready = true;
+  assert.equal(project.contains(file), true);
+  assert.deepEqual(project.relativizePath(file), [last.path, "file"]);
+  assert.equal(unrelated.mock.callCount(), 0);
+  project.setPaths([]);
+  assert.equal(project.contains(file), false);
+  assert.deepEqual(project.relativizePath(file), [null, file]);
 });

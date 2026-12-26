@@ -9,6 +9,7 @@ const ProjectWrites = require("./writes");
 const { watchDirectory } = require("../platform/file-watch/file-watch");
 
 const DefaultDirectoryProvider = require("./default-directory-provider");
+const DirectoryLookup = require("./directory-lookup");
 const Model = require("../base/model");
 const RepositoryDiscovery = require("../git/repository-discovery");
 const { compile: compileIgnoredNames, merge: mergeIgnoredNames } = require("./ignored-names");
@@ -85,6 +86,7 @@ module.exports = class Project extends Model {
   }
 
   disposeFileWatchers() {
+    this.directoryLookup = null;
     const previous = this.watchersByPath;
     this.watchersByPath = new Map();
     for (const { handle } of previous.values()) handle?.dispose();
@@ -655,6 +657,7 @@ module.exports = class Project extends Model {
     const registration = { directory, handle: null };
     this.watchersByPath.set(root, registration);
     this.rootDirectories.push(directory);
+    this.directoryLookup = null;
     const current = () => this.watchersByPath.get(root) === registration;
     const changed = (events) => {
       if (current()) this.emitter.emit("did-change-files", events);
@@ -699,6 +702,7 @@ module.exports = class Project extends Model {
       if (current()) {
         this.watchersByPath.delete(root);
         this.rootDirectories.splice(this.rootDirectories.indexOf(directory), 1);
+        this.directoryLookup = null;
       }
       handle?.dispose();
       throw error;
@@ -811,6 +815,7 @@ module.exports = class Project extends Model {
 
     this.watchersByPath.delete(projectPath);
     this.rootDirectories.splice(this.rootDirectories.indexOf(registration.directory), 1);
+    this.directoryLookup = null;
     registration.handle?.dispose();
     this.repositoryRegistry.setProjectRoots(this.rootDirectories);
     this.emitter.emit("did-change-paths", this.getPaths());
@@ -873,7 +878,7 @@ module.exports = class Project extends Model {
   relativizePath(fullPath) {
     let result = [null, fullPath];
     if (fullPath != null) {
-      for (let rootDirectory of this.rootDirectories) {
+      for (const rootDirectory of this.directoryCandidates(fullPath)) {
         const relativePath = rootDirectory.relativize(fullPath);
         if (relativePath != null && relativePath.length < result[1].length) {
           result = [rootDirectory.getPath(), relativePath];
@@ -915,7 +920,20 @@ module.exports = class Project extends Model {
    * @returns {Boolean} whether the path is inside the project's root directory.
    */
   contains(pathToCheck) {
-    return this.rootDirectories.some((dir) => dir.contains(pathToCheck));
+    const first = this.rootDirectories[0];
+    if (!first) return false;
+    if (first.contains(pathToCheck)) return true;
+    for (const directory of this.directoryCandidates(pathToCheck)) {
+      if (directory !== first && directory.contains(pathToCheck)) return true;
+    }
+    return false;
+  }
+
+  directoryCandidates(filePath) {
+    if (this.rootDirectories.length < 16 || typeof filePath !== "string" || !filePath)
+      return this.rootDirectories;
+    this.directoryLookup ??= new DirectoryLookup(this.rootDirectories);
+    return this.directoryLookup.candidates(filePath);
   }
 
   /**
