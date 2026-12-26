@@ -1,14 +1,23 @@
-const { Emitter, CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+const {
+  MIN_INDEPENDENT_EDITS,
+  textExtent,
+  tryApplyIndependentEdits,
+} = require("./independent-edits");
+const {
+  ChangeEvent,
+  lazyEventValue,
+  changeOrigin,
+  immutableTransaction,
+} = require("./change-event");
+const { Emitter } = require("@lumine-code/event-kit");
 const File = require("./buffer-file");
-const { watchFile } = require("../platform/file-watch/file-watch");
 const diff = require("diff");
 const fs = require("fs");
-const path = require("path");
 const crypto = require("crypto");
 const timers = require("node:timers");
 const TextStore = require("./text-store");
 const { INLINE_TEXT_LIMIT, serializeText, deserializeText } = require("./serialized-text");
-const { TextPatch, PieceTree, TextChangeMap } = require("../text/model/text-model");
+const { PieceTree, TextChangeMap } = require("../text/model/text-model");
 const {
   normalizeLineEndings: normalizeTextSourceLineEndings,
   rangeIsBlank,
@@ -24,24 +33,18 @@ const MarkerLayer = require("./markers/marker-layer");
 const DisplayLayer = require("./display/display-layer");
 const {
   spliceArray,
-  patchFromChanges,
   compactPatchChanges,
   normalizePatchChanges,
   debounce,
 } = require("./text-changes");
-const { traverse, traversal } = require("../text/point-arithmetic");
 const Grim = require("@lumine-code/grim");
 const { scanInRange, collectReplacements } = require("./search/text-buffer-search");
 const { SaveCancelledError } = require("./save-errors");
-const { confirmSave, sameSavePath } = require("./save-confirmation");
+const { sameSavePath } = require("./save-confirmation");
 
-const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
-const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
-const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
 const validatedRanges = Symbol("validated independent ranges");
 const preparedDiff = Symbol("prepared diff");
 const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
-const MIN_INDEPENDENT_EDITS = 64;
 const BLANK_ROW_READ_UNITS = 4096;
 
 const LARGE_FILE_READ_BYTES = 8 * 1024 * 1024;
@@ -63,151 +66,6 @@ function isBlankRowRange(source, start, end) {
     isHorizontalBlankRowRange(source, start, end) ||
     rangeIsBlank(source, start, end)
   );
-}
-
-function textExtent(text) {
-  if (text instanceof PieceTree) return Point.fromObject(text.positionAt(text.length));
-  let row = 0,
-    last = -1;
-  for (let index = text.indexOf("\n"); index >= 0; index = text.indexOf("\n", index + 1)) {
-    row++;
-    last = index;
-  }
-  return new Point(row, text.length - last - 1);
-}
-
-function textChangesOnlyPatch(patch) {
-  if (!patch || patch.getChangeCount() === 0) return patch;
-  // A file load can invert an edit and rollback into an identical replacement.
-  // Applying that replacement to marker layers would still move their ranges.
-  const changes = patch.getChanges();
-  const textChanges = changes.filter((change) =>
-    change.oldTextSource && change.newTextSource
-      ? !change.oldTextSource.equals(change.newTextSource)
-      : change.oldText !== change.newText,
-  );
-  return textChanges.length === changes.length ? patch : patchFromChanges(textChanges);
-}
-
-// Patch geometry can address the physical boundary between CR and LF. Editor
-// points clip that boundary, so retain its code unit when reading patch data.
-function indexForPatchPoint(buffer, point) {
-  const clipped = buffer.clipPosition(point);
-  return buffer.characterIndexForPosition(clipped) + point.column - clipped.column;
-}
-
-function splitsCRLF(source, offset) {
-  return (
-    offset > 0 &&
-    offset < source.length &&
-    source.charCodeAt(offset - 1) === 13 &&
-    source.charCodeAt(offset) === 10
-  );
-}
-
-function diffWithWholeLineEndings(before, after, changes) {
-  if (
-    !changes.length ||
-    (!before.getLineEndings().has("\r\n") && !after.getLineEndings().has("\r\n"))
-  )
-    return changes;
-
-  // The text immediately outside a diff is shared by both revisions. Include
-  // the same CR or LF on both sides if either range would split an ending.
-  let expanded = false;
-  for (let i = 0; i < changes.length; i++) {
-    const change = changes[i];
-    let oldStart = before.offsetAt(change.oldStart);
-    let newStart = after.offsetAt(change.newStart);
-    let oldEnd = oldStart + change.oldTextSource.length;
-    let newEnd = newStart + change.newTextSource.length;
-    const left = splitsCRLF(before, oldStart) || splitsCRLF(after, newStart);
-    const right = splitsCRLF(before, oldEnd) || splitsCRLF(after, newEnd);
-    if (!left && !right) continue;
-    if (left) {
-      oldStart--;
-      newStart--;
-    }
-    if (right) {
-      oldEnd++;
-      newEnd++;
-    }
-    changes[i] = {
-      oldStart: before.positionAt(oldStart),
-      oldEnd: before.positionAt(oldEnd),
-      newStart: after.positionAt(newStart),
-      newEnd: after.positionAt(newEnd),
-      oldTextSource: before.subtext(oldStart, oldEnd),
-      newTextSource: after.subtext(newStart, newEnd),
-    };
-    expanded = true;
-  }
-  // Expansion can make two changes touch. Keep one edit per start point.
-  return expanded ? patchFromChanges(changes).getChanges() : changes;
-}
-
-function fileChangesWithWholeLineEndings(text, changes) {
-  const source = text instanceof PieceTree ? text : new PieceTree(text);
-  const insideCRLF = (offset) => splitsCRLF(source, offset);
-  if (!changes.some(({ start, end }) => insideCRLF(start) || insideCRLF(end))) return changes;
-
-  // Buffer positions cannot address the middle of CRLF. Include the whole
-  // ending and combine edits that now overlap, retaining their exact output.
-  const groups = [];
-  for (const change of changes) {
-    const start = insideCRLF(change.start) ? change.start - 1 : change.start;
-    const end = insideCRLF(change.end) ? change.end + 1 : change.end;
-    const previous = groups.at(-1);
-    if (previous && start < previous.end) {
-      previous.end = Math.max(previous.end, end);
-      previous.changes.push(change);
-    } else {
-      groups.push({ start, end, changes: [change] });
-    }
-  }
-  return groups.map(({ start, end, changes: edits }) => {
-    let result = new PieceTree();
-    let offset = start;
-    for (const edit of edits) {
-      result = result.replace(result.length, result.length, source.subtext(offset, edit.start));
-      result = result.replace(result.length, result.length, edit.newText);
-      offset = edit.end;
-    }
-    result = result.replace(result.length, result.length, source.subtext(offset, end));
-    return { start, end, newText: result };
-  });
-}
-
-function changeOrigin(origins) {
-  if (origins.size === 0) return "edit";
-  return origins.size === 1 ? origins.values().next().value : "mixed";
-}
-
-function lazyEventValue(read) {
-  let value;
-  const set = (next) => {
-    value = next;
-    read = null;
-  };
-  return {
-    enumerable: true,
-    configurable: true,
-    get() {
-      if (read) set(read());
-      return value;
-    },
-    set,
-  };
-}
-
-function immutableTransaction({ origin, changes }) {
-  const normalized = normalizePatchChanges(changes);
-  for (const change of normalized) {
-    change.oldRange.freeze();
-    change.newRange.freeze();
-    Object.freeze(change);
-  }
-  return Object.freeze({ origin, changes: Object.freeze(normalized) });
 }
 
 /**
@@ -1680,24 +1538,26 @@ class TextBuffer {
   getChangesToText(text) {
     const target = text instanceof PieceTree ? text : new PieceTree(text);
     const changes = this.buffer.diff(target).getChanges();
-    return diffWithWholeLineEndings(this.getTextSnapshot(), target, changes).map((change) =>
-      Object.defineProperties(
-        {
-          oldRange: new Range(change.oldStart, change.oldEnd),
-          newRange: new Range(change.newStart, change.newEnd),
-          get oldText() {
-            return change.oldText;
+    return require("./file-changes")
+      .diffWithWholeLineEndings(this.getTextSnapshot(), target, changes)
+      .map((change) =>
+        Object.defineProperties(
+          {
+            oldRange: new Range(change.oldStart, change.oldEnd),
+            newRange: new Range(change.newStart, change.newEnd),
+            get oldText() {
+              return change.oldText;
+            },
+            get newText() {
+              return change.newText;
+            },
           },
-          get newText() {
-            return change.newText;
+          {
+            oldTextSource: { value: change.oldTextSource },
+            newTextSource: { value: change.newTextSource },
           },
-        },
-        {
-          oldTextSource: { value: change.oldTextSource },
-          newTextSource: { value: change.newTextSource },
-        },
-      ),
-    );
+        ),
+      );
   }
 
   /**
@@ -2039,16 +1899,7 @@ class TextBuffer {
     const source = this.getTextSnapshot();
     const ReplacementMarkerPlan = require("./markers/replacement-marker-plan");
     const plan = new ReplacementMarkerPlan(this, source, { allowCustomTrackers: true });
-    const markerPlan = {
-      verify() {
-        check();
-        plan.verify();
-      },
-      publish(text) {
-        plan.publish(text);
-      },
-    };
-    const { prepareTextEdits } = require("./streaming-edits");
+    const { prepareTextEdits, commitPreparedEdits } = require("./streaming-edits");
     const result = await prepareTextEdits(
       this,
       source,
@@ -2059,119 +1910,7 @@ class TextBuffer {
     );
     check();
     if (!result.count) return 0;
-    markerPlan.verify();
-    let committed = false,
-      markerPublications,
-      rollbackObservation,
-      restoreAbortedMarkers,
-      startedEditing = false;
-    const failures = [];
-    try {
-      let invoked = false;
-      const publish = () => {
-        if (invoked) throw new Error("An edit publication callback can only run once");
-        invoked = true;
-        // Trackers read each live splice, but marker observers see the completed
-        // text, selection finalizer and enclosing presentation wrapper.
-        if (plan.requiresIntermediateEdits) {
-          markerPublications = require("./markers/marker-events").begin(this);
-          const displayMarkers = plan.layers.flatMap(({ layer }) =>
-            Array.from(layer.displayMarkerLayers, (displayLayer) => ({
-              layer: displayLayer,
-              markers: new Map(displayLayer.markersById),
-              destroyListeners: new Set(displayLayer.markersWithDestroyListeners),
-            })),
-          );
-          let restored = false;
-          restoreAbortedMarkers = () => {
-            if (committed || !startedEditing || restored || !this.getTextSnapshot().equals(source))
-              return;
-            restored = true;
-            // Aborting publication restores provider-owned annotations too;
-            // ordinary undo still obeys each layer's maintainHistory policy.
-            for (const { layer, original } of plan.layers) {
-              const emitCreateMarkerEvents = layer.emitCreateMarkerEvents;
-              layer.emitCreateMarkerEvents = false;
-              try {
-                layer.restoreFromSnapshot(original, false);
-              } finally {
-                layer.emitCreateMarkerEvents = emitCreateMarkerEvents;
-              }
-              for (const { marker } of Object.values(original)) {
-                if (marker.hasChangeObservers) layer.markersWithChangeListeners.add(marker);
-                if (marker.emitter.listenerCountForEventName("did-destroy"))
-                  layer.markersWithDestroyListeners.add(marker);
-              }
-            }
-            for (const { layer, markers, destroyListeners } of displayMarkers) {
-              for (const [id, marker] of markers) layer.markersById.set(id, marker);
-              for (const marker of destroyListeners) layer.markersWithDestroyListeners.add(marker);
-              layer.bufferMarkerRangesDidChange();
-            }
-          };
-          // Rollback publishes its applied batch before transact() returns.
-          // Restore annotations before any public observer receives that batch.
-          rollbackObservation = this.emitter.preempt("did-apply-changes", restoreAbortedMarkers);
-        }
-        return this.transact({ coordinateMap: result.coordinateMap }, () => {
-          this.emitWillChangeEvent();
-          check();
-          markerPlan.verify();
-          startedEditing = true;
-          if (plan.requiresIntermediateEdits) {
-            // Replay the prepared map rather than the producer: calculations
-            // and other stateful transformations must run only once. Expanding
-            // it lazily also retains every splice beyond the parser journal.
-            for (const change of require("../text/text-change-map-edits")(result.coordinateMap))
-              this.applyChange(this.buffer.prepareEditFromChange(change), {
-                recordHistory: true,
-              });
-          } else {
-            this.applyChange(this.buffer.prepareEdit(result.range, result.inserted), {
-              recordHistory: true,
-              markerPlan,
-              coordinateMap: result.coordinateMap,
-              // This map describes the full storage splice. A history replay
-              // can also carry a map that includes other, earlier splices.
-              projectionEdits: result.coordinateMap,
-              syntaxChanges: result.syntaxChanges,
-            });
-          }
-          options.didCommit?.();
-          require("./markers/marker-finalizers").run(this);
-          committed = true;
-        });
-      };
-      const wrapped = options.withCommit
-        ? options.withCommit(publish, result.coordinateMap)
-        : publish();
-      if (!invoked || wrapped?.then)
-        throw new Error("Text edit publication wrappers must commit synchronously");
-    } catch (error) {
-      failures.push(error);
-      try {
-        restoreAbortedMarkers?.();
-      } catch (restoreError) {
-        failures.push(restoreError);
-      }
-    } finally {
-      if (committed) markerPublications?.flush(failures);
-      markerPublications?.dispose();
-      rollbackObservation?.dispose();
-    }
-    if (failures.length) {
-      const cause =
-        failures.length === 1
-          ? failures[0]
-          : new AggregateError(failures, "Text edit publication observers failed");
-      if (committed)
-        throw Object.assign(
-          new Error("Text edits were committed, but a change listener failed", { cause }),
-          { code: "ERR_EDIT_OBSERVER_FAILED", committed: true, editCount: result.count },
-        );
-      throw cause;
-    }
-    return result.count;
+    return commitPreparedEdits(this, { source, options, result, plan, check });
   }
 
   tryApplyIndependentEdits(
@@ -2180,273 +1919,15 @@ class TextBuffer {
     origin = "edit",
     { validation, selectionEdit = false, reverseDiff } = {},
   ) {
-    if (this.presentationTransfer) return false;
-    const requiresIntermediateText = () =>
-      (reverseDiff && this.transactionPositions?.size) ||
-      Object.values(this.markerLayers).some(
-        (layer) =>
-          layer.getMarkerCount() > 0 && (layer.trackRanges || layer.destroyInvalidatedMarkers),
-      );
-    if (edits.length < MIN_INDEPENDENT_EDITS || requiresIntermediateText()) return false;
-
-    // Check the materialization budget below using the same physical
-    // offsets that the storage batch will consume.
-    const source = this.getTextSnapshot();
-    const changes = [];
-    const canonicalChanges = [];
-    const storageEdits = [];
-    let previousRange = null;
-    let previousNewEnd = Point.ZERO;
-    let previousOutputLastUnit = NaN;
-    let offset = 0;
-    let endIndex = 0;
-    let firstIndex;
-    let affectedRows = 0;
-    for (const planned of edits) {
-      const { range, text } = planned;
-      const oldRange = validation === validatedRanges ? range : this.clipRange(range);
-      if (
-        typeof text !== "string" ||
-        !Number.isInteger(oldRange.start.row) ||
-        !Number.isInteger(oldRange.start.column) ||
-        !Number.isInteger(oldRange.end.column) ||
-        !Number.isInteger(oldRange.end.row) ||
-        !oldRange.isEqual(range) ||
-        (previousRange &&
-          (previousRange.end.compare(oldRange.start) > 0 ||
-            previousRange.start.compare(oldRange.start) >= 0))
-      )
-        return false;
-      const index = source.lineStart(oldRange.start.row) + oldRange.start.column;
-      const oldEndIndex =
-        oldRange.start.row === oldRange.end.row
-          ? index + oldRange.end.column - oldRange.start.column
-          : this.characterIndexForPosition(oldRange.end);
-      if (oldEndIndex - index > 1024 * 1024) return false;
-      const oldText = oldEndIndex === index ? "" : source.slice(index, oldEndIndex);
-      if (Object.hasOwn(planned, "oldText") && planned.oldText !== oldText) return false;
-      const leftUnit =
-        previousRange && index === endIndex ? previousOutputLastUnit : source.charCodeAt(index - 1);
-      // Scalar storage expands edits that split or create CRLF. Keep those
-      // boundary-affinity semantics by retaining scalar application at seams.
-      if (
-        (leftUnit === 13 &&
-          (source.charCodeAt(index) === 10 ||
-            text.charCodeAt(0) === 10 ||
-            (!text.length && source.charCodeAt(oldEndIndex) === 10))) ||
-        (text.charCodeAt(text.length - 1) === 13 && source.charCodeAt(oldEndIndex) === 10)
-      )
-        return false;
-      if (changes.length === 0) firstIndex = endIndex = index;
-      storageEdits.push({ start: index, end: oldEndIndex, text });
-      endIndex = oldEndIndex;
-      const sameRowCoordinates =
-        !previousRange ||
-        (previousRange.end.row === previousNewEnd.row &&
-          oldRange.start.row > previousRange.end.row);
-      const newStart = sameRowCoordinates
-        ? oldRange.start.copy()
-        : previousNewEnd.traverse(oldRange.start.traversalFrom(previousRange.end));
-      const newExtent = textExtent(text);
-      const newEnd = newStart.traverse(newExtent);
-      affectedRows += Math.max(oldRange.end.row - oldRange.start.row, newExtent.row) + 1;
-      // Diffs publish right to left, before any preceding splice shifts
-      // these offsets. Independent range edits publish left to right.
-      const shift = reverseDiff ? 0 : offset;
-      const change = {
-        oldStart: newStart,
-        oldEnd: oldRange.isEmpty() ? newStart : newStart.traverse(oldRange.getExtent()),
-        newStart,
-        newEnd,
-        oldText,
-        newText: text,
-        startIndex: index + shift,
-        oldEndIndex: oldEndIndex + shift,
-        newEndIndex: index + shift + text.length,
-      };
-      if (reverseDiff) {
-        const original = reverseDiff[changes.length];
-        change.oldTextSource = original.oldTextSource;
-        change.newTextSource = original.newTextSource;
-      }
-      canonicalChanges.push(
-        sameRowCoordinates
-          ? change
-          : {
-              oldStart: oldRange.start,
-              oldEnd: oldRange.end,
-              newStart,
-              newEnd,
-              oldText,
-              newText: text,
-            },
-      );
-      changes.push(change);
-      offset += text.length - oldText.length;
-      previousRange = oldRange;
-      previousNewEnd = newEnd;
-      previousOutputLastUnit = text.length ? text.charCodeAt(text.length - 1) : leftUnit;
-    }
-
-    // A single display change invalidates every row between the first and last
-    // edit. For large sparse batches that rescans mostly unchanged geometry;
-    // the existing scalar path keeps those local display updates independent.
-    // Count inserted rows too, so large replacements retain storage batching.
-    const oldRowSpan = canonicalChanges.at(-1).oldEnd.row - canonicalChanges[0].oldStart.row + 1;
-    if (
-      oldRowSpan >= LARGE_SPARSE_DISPLAY_ROW_SPAN &&
-      oldRowSpan - affectedRows > MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW * affectedRows &&
-      Object.keys(this.displayLayers).length > 0
-    )
-      return false;
-
-    this.emitWillChangeEvent();
-    if (requiresIntermediateText()) return false;
-    const batchLanguageMode =
-      typeof this.languageMode.bufferDidChangeBatch === "function" &&
-      this.languageMode.canBatchTextChanges?.(changes.length)
-        ? this.languageMode
-        : null;
-    if (
-      reverseDiff &&
-      !batchLanguageMode &&
-      this.languageMode.bufferDidChange !== NullLanguageMode.prototype.bufferDidChange
-    )
-      return false;
-    const range = new Range(canonicalChanges[0].oldStart, canonicalChanges.at(-1).oldEnd);
-    // A column of literal insertions has identical buffer and draft
-    // coordinates. Share its validated row plan with the text store.
-    const column = changes.every(
-      (change, i) =>
-        change.oldText === "" &&
-        change.newText.length > 0 &&
-        change.newText === changes[0].newText &&
-        change.oldStart.row === change.newEnd.row &&
-        (!i || changes[i - 1].oldStart.row < change.oldStart.row),
+    return tryApplyIndependentEdits(
+      this,
+      edits,
+      recordHistory,
+      origin,
+      validation === validatedRanges,
+      selectionEdit,
+      reverseDiff,
     );
-    const edit = this.buffer.prepareEdits(storageEdits, column ? changes : null);
-    const wasApplying = this.applyingEdit;
-    try {
-      this.applyingEdit = true;
-      const displayChange = {
-        oldRange: range,
-        newRange: new Range(range.start, changes.at(-1).newEnd),
-        preservesBufferRows: changes.every((change) => change.oldEnd.row === change.newEnd.row),
-        startIndex: firstIndex,
-        oldEndIndex: endIndex,
-        newEndIndex: endIndex + offset,
-        get oldText() {
-          return source.slice(firstIndex, endIndex);
-        },
-        get newText() {
-          return edit.snapshot.slice(firstIndex, endIndex + offset);
-        },
-        origin,
-      };
-      this.prepareDisplayLayersForChange(displayChange, edit.snapshot);
-      const patch = recordHistory
-        ? (edit.columnPatch ??
-          TextPatch.fromIndependentChanges(canonicalChanges) ??
-          patchFromChanges(changes))
-        : null;
-      edit.commit();
-      const projectionEdits =
-        this.transactionPositions?.size >= MIN_TRACKERS_FOR_EDIT_INDEX
-          ? require("./buffer-position-after-change").indexIndependentEdits(canonicalChanges)
-          : changes;
-      this.updateTransactionPositions(displayChange, projectionEdits);
-      this.cachedText = null;
-      if (recordHistory) this.historyProvider.pushPatch(patch);
-      const updateErrors = [];
-      const historyLayers = Object.values(this.markerLayers);
-      // One edit per row only moves local markers. Keep incremental history
-      // updates there, even when the text itself is applied in a single batch.
-      // Shared rows and line shifts can move the same marker many times.
-      const deferColumns = changes.some(
-        ({ oldStart, oldEnd, newEnd }, index) =>
-          oldStart.row !== oldEnd.row ||
-          oldStart.row !== newEnd.row ||
-          (index > 0 && oldStart.row === changes[index - 1].oldEnd.row),
-      );
-      // Only a batch-aware language mode can wait for all point updates.
-      // Other modes may inspect the intermediate markers on each splice.
-      let scalarLayers;
-      if (!deferColumns && batchLanguageMode) {
-        scalarLayers = [];
-        for (const layer of historyLayers) {
-          if (!layer.getMarkerCount() || layer.spliceSelectionRows(changes))
-            this.markerLayersWithPendingUpdateEvents.add(layer);
-          else scalarLayers.push(layer);
-        }
-      }
-      const syntaxEvents = batchLanguageMode ? [] : null;
-      for (const layer of historyLayers) layer.beginHistoryBatch(deferColumns);
-      try {
-        for (let i = 0; i < changes.length; i++) {
-          const change = changes[reverseDiff ? changes.length - 1 - i : i];
-          this._textRevision++;
-          const event = reverseDiff
-            ? this.changeEventForPreparedEdit(change, origin)
-            : Object.freeze({
-                oldRange: new Range(change.oldStart, change.oldEnd).freeze(),
-                newRange: new Range(change.newStart, change.newEnd).freeze(),
-                oldText: change.oldText,
-                newText: change.newText,
-                startIndex: change.startIndex,
-                oldEndIndex: change.oldEndIndex,
-                newEndIndex: change.newEndIndex,
-                origin,
-              });
-          const { oldRange, newRange } = event;
-          this.changesSinceLastDidChangeTextEvent.push(change);
-          this.changesSinceLastStoppedChangingEvent.push(change);
-          this.changeOriginsSinceLastDidChangeTextEvent.add(origin);
-          this.recordAppliedChange(event);
-          syntaxEvents?.push(event);
-          if (scalarLayers?.length === 0) continue;
-          const oldExtent = oldRange.getExtent();
-          const newExtent = newRange.getExtent();
-          for (const layer of scalarLayers ?? Object.values(this.markerLayers)) {
-            try {
-              layer.splice(oldRange.start, oldExtent, newExtent, change.newText);
-            } catch (error) {
-              updateErrors.push(error);
-            }
-            this.markerLayersWithPendingUpdateEvents.add(layer);
-          }
-          try {
-            if (!batchLanguageMode && (!oldRange.isEmpty() || !newRange.isEmpty()))
-              this.languageMode.bufferDidChange(event);
-          } catch (error) {
-            updateErrors.push(error);
-          }
-        }
-      } finally {
-        for (const layer of historyLayers) layer.endHistoryBatch(deferColumns);
-      }
-      if (batchLanguageMode) {
-        try {
-          batchLanguageMode.bufferDidChangeBatch(displayChange, changes.length, syntaxEvents, {
-            selectionEdit,
-          });
-        } catch (error) {
-          updateErrors.push(error);
-        }
-      }
-      // Text already committed in full. Finish recording and delivering its
-      // splices before surfacing an observer error so rollback can invert the
-      // same complete batch rather than an unreported suffix.
-      try {
-        this.updateDisplayLayersForChange(displayChange, projectionEdits);
-      } catch (error) {
-        updateErrors.push(error);
-      }
-      if (updateErrors.length) throw updateErrors[0];
-      return true;
-    } finally {
-      edit.dispose();
-      this.applyingEdit = wasApplying;
-    }
   }
 
   applyHistoryUpdates(changes, origin = "edit") {
@@ -4281,228 +3762,13 @@ class TextBuffer {
 
   /** @private */
   saveTo(options, destination) {
-    if (this.destroyed) return Promise.reject(new Error("Can't save destroyed buffer"));
-    const file = destination ?? this.file;
-    if (!file) return Promise.reject(new Error("Can't save a buffer with no file"));
-    const filePath = file.getPath();
-    try {
-      this.assertDecodingAllowsSave(file, filePath);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-    const confirmation = this.saveConfirmation;
-    const autoSave = options?.autoSave === true;
-    if (
-      autoSave &&
-      (this.fileState === "conflicted" || this.fileState === "removed") &&
-      sameSavePath(filePath, this.getPath())
-    )
-      return Promise.reject(
-        new SaveCancelledError("Automatic save cancelled because the file changed on disk"),
-      );
-    if (!confirmation || !sameSavePath(confirmation.path, filePath)) {
-      return this.performSave(file, { autoSave, useCurrentFile: !destination });
-    }
-    const pending = this.pendingConfirmedSave;
-    if (pending && sameSavePath(pending.path, filePath) && !pending.cancelled) {
-      if (
-        !autoSave &&
-        pending.writeRevision != null &&
-        pending.writeRevision !== this.getTextRevision()
-      ) {
-        // The current write cannot include this revision. Start a fresh save
-        // after it completes so the later request owns its own confirmation.
-        return pending.promise.then(() => {
-          this.assertSaveTargetCurrent(pending.destination, true, pending);
-          return this.saveTo(options, destination);
-        });
-      }
-      pending.autoSave &&= autoSave;
-      return pending.promise;
-    }
-    const operation = {
-      path: filePath,
-      destination: file,
-      confirmation,
-      autoSave,
-      fileOperationGeneration: this.fileOperationGeneration,
-      started: false,
-      cancelled: false,
-      cancel: () => {
-        operation.cancelled = true;
-        operation.cancelPrompt?.();
-      },
-    };
-    this.pendingConfirmedSave = operation;
-    operation.promise = Promise.resolve()
-      .then(() => {
-        this.assertConfirmedSaveCurrent(operation);
-        return this.saveConfirmationDecision === "always"
-          ? "always"
-          : confirmSave(this, confirmation, operation, options.window);
-      })
-      .then((decision) => {
-        this.assertConfirmedSaveCurrent(operation);
-        if (decision === "always") this.saveConfirmationDecision = "always";
-        return this.performSave(file, { operation });
-      })
-      .finally(() => {
-        if (this.pendingConfirmedSave === operation) this.pendingConfirmedSave = null;
-      });
-    return operation.promise;
-  }
-
-  /** @private */
-  assertConfirmedSaveCurrent(operation) {
-    if (
-      this.destroyed ||
-      operation.cancelled ||
-      this.saveConfirmation !== operation.confirmation ||
-      (!operation.started && operation.fileOperationGeneration !== this.fileOperationGeneration) ||
-      !sameSavePath(operation.path, this.getPath())
-    ) {
-      throw new SaveCancelledError("Save cancelled because the buffer or its backing file changed");
-    }
-  }
-
-  /** @private */
-  assertSaveTargetCurrent(file, useCurrentFile, operation) {
-    if (operation) this.assertConfirmedSaveCurrent(operation);
-    if (useCurrentFile && this.file !== file) {
-      throw new SaveCancelledError("Save cancelled because the backing file changed");
-    }
+    return require("./file-save").saveTo(this, options, destination);
   }
 
   /** @private */
   performSave(file, options) {
     const writes = this.projectWrites;
-    const saving = this.#writeFile(file, options);
-    return writes ? writes.track(saving) : saving;
-  }
-
-  async #writeFile(file, { autoSave, operation, useCurrentFile }) {
-    if (this.destroyed) throw new Error("Can't save destroyed buffer");
-    if (!file) throw new Error("Can't save a buffer with no file");
-
-    const filePath = file.getPath();
-    const sourceRevision = this.getPathRevision();
-    this.assertDecodingAllowsSave(file, filePath);
-
-    if (operation) operation.started = true;
-    const saveRequest = ++this.saveRequestSequence;
-    this.fileOperationGeneration++;
-    this.outstandingSaveCount++;
-
-    let resolveWrite;
-    let writeSucceeded = false;
-    let recoveryCleanup;
-    let retainRecoveryOnFailure;
-    try {
-      const localFile = file instanceof File;
-      await this.emitter.emitAsync("will-save", { path: filePath });
-
-      // Hooks can await a separate save. Serialize the backup, write and state
-      // update after hooks finish, and discard any request overtaken there.
-      while (this.saveWriteDone) await this.saveWriteDone;
-      if (saveRequest < this.lastWrittenSaveRequest) {
-        throw new SaveCancelledError("Save cancelled because a newer save completed");
-      }
-      if (this.fileWatchOperationDepth > 0) {
-        throw new SaveCancelledError("Save cancelled because a file operation is in progress");
-      }
-      this.assertSaveTargetCurrent(file, useCurrentFile, operation);
-      if (this.file === file && this.getPathRevision() !== sourceRevision)
-        throw new SaveCancelledError("Save cancelled because the backing file moved");
-      const backingFile = this.file;
-      const backingPath = this.getPath();
-      const backingRevision = this.getPathRevision();
-      const assertWriteTarget = () => {
-        if (
-          this.file !== backingFile ||
-          this.getPathRevision() !== backingRevision ||
-          this.getPath() !== backingPath ||
-          file.getPath() !== filePath
-        )
-          throw new SaveCancelledError("Save cancelled because the backing file changed");
-      };
-      assertWriteTarget();
-      const { promise, resolve } = Promise.withResolvers();
-      this.saveWriteDone = promise;
-      resolveWrite = resolve;
-      // A load begun while save hooks were pending must not commit a read
-      // that overlaps the write those hooks allowed.
-      this.fileOperationGeneration++;
-
-      if (localFile) await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-      let releaseRecovery;
-      if (this.prepareSaveRecovery) {
-        releaseRecovery = await this.prepareSaveRecovery(filePath);
-      }
-      try {
-        this.assertSaveTargetCurrent(file, useCurrentFile, operation);
-        assertWriteTarget();
-        this.assertDecodingAllowsSave(file, filePath);
-      } catch (error) {
-        await releaseRecovery?.();
-        throw error;
-      }
-
-      const encoding = this.getEncoding();
-      retainRecoveryOnFailure = releaseRecovery;
-      const destination = localFile ? filePath : file.createWriteStream();
-      const writeTo = (target) => {
-        if (operation) operation.writeRevision = this.getTextRevision();
-        return this.buffer.save(target, encoding, { deferCommit: true });
-      };
-      let commit;
-      try {
-        commit = await writeTo(destination);
-      } catch (error) {
-        if (!["EACCES", "EPERM"].includes(error.code) || !localFile) throw error;
-
-        const isWindows = process.platform === "win32";
-        if (isWindows) {
-          const winattr = await getWinattr();
-          assertWriteTarget();
-          const attrs = await winattr.getAttributes(filePath);
-          assertWriteTarget();
-          if (!attrs.hidden) throw error;
-
-          try {
-            await winattr.setAttributes(filePath, { hidden: false });
-            try {
-              assertWriteTarget();
-              this.assertDecodingAllowsSave(file, filePath);
-              commit = await writeTo(filePath);
-            } finally {
-              await winattr.setAttributes(filePath, { hidden: true });
-            }
-          } catch (retryError) {
-            if (retryError instanceof SaveCancelledError) throw retryError;
-            throw error;
-          }
-        } else {
-          assertWriteTarget();
-          const fsAdmin = require("@lumine-code/fs-admin");
-          try {
-            this.assertDecodingAllowsSave(file, filePath);
-            commit = await writeTo(fsAdmin.createWriteStream(filePath));
-          } catch {
-            throw error;
-          }
-        }
-      }
-
-      retainRecoveryOnFailure = null;
-      recoveryCleanup = releaseRecovery?.();
-      const failedRecovery = this.failedSaveRecovery?.get(filePath);
-      if (failedRecovery) {
-        this.failedSaveRecovery.delete(filePath);
-        recoveryCleanup = Promise.all([recoveryCleanup, failedRecovery()]);
-      }
-      this.lastWrittenSaveRequest = saveRequest;
-      assertWriteTarget();
-      commit();
+    const saving = require("./file-save").writeFile(this, file, options, (encoding) => {
       this.#recoveredBaseDigest = undefined;
       this.lossyBackingFile = null;
       this.didHaveFileOnDisk = true;
@@ -4512,37 +3778,8 @@ class TextBuffer {
       this.digestWhenLastPersisted = this.buffer.baseTextDigest();
       this.loaded = true;
       this.updateFileStateFromBuffer({ resolveStickyState: true });
-      writeSucceeded = true;
-    } catch (error) {
-      // Keep the pre-failure copy. The fresh lease also covers a retry after
-      // recovery has already cleared the previous lease.
-      if (retainRecoveryOnFailure) {
-        const failedRecovery = (this.failedSaveRecovery ??= new Map());
-        const releasePrevious = failedRecovery.get(filePath);
-        failedRecovery.set(filePath, retainRecoveryOnFailure);
-        recoveryCleanup = releasePrevious?.();
-      }
-      throw error;
-    } finally {
-      if (resolveWrite) {
-        const finishWrite = () => {
-          this.saveWriteDone = null;
-          resolveWrite(writeSucceeded);
-        };
-        // Let this save finish while cleanup runs. The next writer needs a
-        // fresh backup of the committed bytes.
-        if (recoveryCleanup) recoveryCleanup.then(finishWrite, finishWrite);
-        else finishWrite();
-      }
-      this.outstandingSaveCount--;
-      if (this.destroyed && this.outstandingSaveCount === 0) this.resetDestroyedText();
-      if (this.pendingFileReconcile) queueMicrotask(() => void this.reconcileWatchedFile?.());
-    }
-
-    const event = { path: filePath };
-    if (operation?.autoSave ?? autoSave) event.autoSave = true;
-    this.emitter.emit("did-save", event);
-    return this;
+    });
+    return writes ? writes.track(saving) : saving;
   }
 
   /**
@@ -4726,53 +3963,7 @@ class TextBuffer {
   }
 
   loadSync(options) {
-    const operationGeneration = ++this.fileOperationGeneration;
-    this.updateDidHaveFileOnDisk();
-    let patch;
-    let checkpoint = null;
-    let changesText = false;
-    try {
-      try {
-        const encoding = this.getEncoding();
-        const filePath = this.getPath();
-        patch = this.buffer.loadSync(
-          filePath,
-          encoding,
-          (_percent, patch) => {
-            if (textChangesOnlyPatch(patch)?.getChangeCount() > 0) {
-              changesText = true;
-              checkpoint = this.historyProvider.createCheckpoint({
-                markers: this.createMarkerSnapshot(),
-                isBarrier: true,
-              });
-              this.emitter.emit("will-reload");
-              this.emitWillChangeEvent();
-            }
-            return this.fileOperationGeneration === operationGeneration && !this.isDestroyed();
-          },
-          (decodingErrors) => {
-            if (changesText) this._textRevision++;
-            this.recordLoadedDecoding(filePath, encoding, decodingErrors);
-          },
-        );
-      } finally {
-        this.cachedText = null;
-      }
-      patch = textChangesOnlyPatch(patch);
-      this.finishLoading(checkpoint, patch, options);
-    } catch (error) {
-      if ((!options || !options.mustExist) && error.code === "ENOENT") {
-        this.loaded = true;
-        this.emitter.emit("will-reload");
-        if (options && options.discardChanges) this.clearTextForReload();
-        if (this.didHaveFileOnDisk) this.setFileState("removed");
-        this.emitter.emit("did-reload");
-      } else {
-        throw error;
-      }
-    }
-
-    return this;
+    return require("./file-load").loadSync(this, options);
   }
 
   recordLoadedDecoding(filePath, encoding, decodingErrors) {
@@ -4781,263 +3972,12 @@ class TextBuffer {
     this.baseEncoding = encoding;
   }
 
-  async load(options) {
-    const file = this.file;
-    const filePath = file.getPath();
-    if (!options?.observed) this.updateDidHaveFileOnDisk();
-    this.pendingFileLoads++;
-    const loadCount = ++this.loadCount;
-    const operationGeneration = ++this.fileOperationGeneration;
-    const encoding = options?.encoding ?? this.getEncoding();
-    const isCurrent = () =>
-      this.loadCount === loadCount &&
-      this.fileOperationGeneration === operationGeneration &&
-      this.file === file &&
-      this.getPath() === filePath &&
-      !this.isDestroyed() &&
-      (committed ||
-        options?.textRevision == null ||
-        this.getTextRevision() === options.textRevision);
-
-    let checkpoint = null;
-    let patch;
-    let guardedPatch;
-    let changesText = false;
-    let committed = false;
-    let encodingChanged = false;
-    try {
-      const source = file instanceof File ? filePath : () => file.createReadStream();
-      patch = await this.buffer.load(
-        source,
-        {
-          encoding,
-          force: options && options.discardChanges,
-          patch: this.loaded,
-          digestOnLoad: !this.loaded,
-          readAhead: options?.readAhead,
-          signal: options?.signal,
-          didLoad: (decodingErrors) => {
-            if (file instanceof File) this.didHaveFileOnDisk = true;
-            if (changesText) this._textRevision++;
-            this.recordLoadedDecoding(filePath, encoding, decodingErrors);
-            encodingChanged = options?.encoding != null && encoding !== this.getEncoding();
-            if (encodingChanged) this.encoding = encoding;
-            committed = true;
-          },
-        },
-        // The text loader calls this once more before applying its patch.
-        // Ignoring an obsolete result only after it resolves is too late: it
-        // would already have changed the base text and invalidated undo and
-        // the diff returned by the next load.
-        (_percentDone, patch) => {
-          const current = isCurrent() && !options?.signal?.aborted;
-          // The final guard receives the patch and returns straight into the
-          // text reset; progress-only callbacks do not change the text.
-          if (current && patch !== undefined) {
-            guardedPatch = textChangesOnlyPatch(patch);
-            changesText = patch === null || guardedPatch.getChangeCount() > 0;
-          }
-          return current;
-        },
-      );
-
-      // If this is not the most recent load of this file, then we should bow
-      // out and let the newer call to `load` handle the tasks below.
-      if (!isCurrent() || (options?.encoding != null && !committed)) {
-        return;
-      }
-
-      patch = guardedPatch ?? textChangesOnlyPatch(patch);
-
-      // A non-forced reload can begin while the buffer is clean, then finish
-      // after the user has edited it. The text store returns `null` in that
-      // case so it does not overwrite the edit. Every caller, including an
-      // encoding change, must compare the unchanged base text with the file
-      // instead of treating the cancelled load as a successful reload.
-      if (patch == null && this.loaded && !options?.discardChanges) {
-        await this.reconcileFileChangeAfterCancelledLoad(
-          loadCount,
-          operationGeneration,
-          file,
-          file instanceof File ? (this.baseEncoding ?? encoding) : encoding,
-        );
-        return this;
-      }
-
-      if (options?.encoding != null) {
-        this.historyProvider.clearUndoStack();
-        this.historyProvider.clearRedoStack();
-      }
-
-      try {
-        if (patch) {
-          if (patch.getChangeCount() > 0) {
-            checkpoint = this.historyProvider.createCheckpoint({
-              markers: this.createMarkerSnapshot(),
-              isBarrier: true,
-            });
-            this.emitter.emit("will-reload");
-            this.emitWillChangeEvent();
-          } else if (options && options.discardChanges) {
-            this.emitter.emit("will-reload");
-          }
-        }
-        this.finishLoading(checkpoint, patch, options);
-      } finally {
-        if (encodingChanged && this.file === file && this.getEncoding() === encoding) {
-          file.setEncoding?.(encoding);
-          this.emitter.emit("did-change-encoding", encoding);
-        }
-      }
-    } catch (error) {
-      if (options?.encoding != null && !committed && (!isCurrent() || options.signal?.aborted)) {
-        return;
-      }
-      if (
-        !options?.mustExist &&
-        (error.code === "ENOENT" || (this.loaded && options?.observed && error.code === "ENOTDIR"))
-      ) {
-        if (!isCurrent()) return this;
-        // An automatic read can race with deletion. It leaves the text intact,
-        // so only initial loads and explicit reloads publish reload events.
-        const notifyReload = !this.loaded || Boolean(options?.discardChanges);
-        this.loaded = true;
-        if (notifyReload) this.emitter.emit("will-reload");
-        if (options && options.discardChanges) this.clearTextForReload();
-        if (this.didHaveFileOnDisk) this.setFileState("removed");
-        if (notifyReload) this.emitter.emit("did-reload");
-      } else {
-        throw error;
-      }
-    } finally {
-      this.pendingFileLoads--;
-      if (this.pendingFileLoads === 0) {
-        for (const resolve of this.fileLoadWaiters.splice(0)) resolve();
-      }
-      if (this.pendingFileReconcile) queueMicrotask(() => void this.reconcileWatchedFile?.());
-    }
-
-    return this;
-  }
-
-  clearTextForReload() {
-    if (this.isEmpty()) return;
-    this.transact(() => {
-      this.emitWillChangeEvent();
-      this.applyChange(this.buffer.prepareEdit(this.getRange(), ""), {
-        recordHistory: true,
-        origin: "reload",
-      });
-    });
+  load(options) {
+    return require("./file-load").load(this, options);
   }
 
   finishLoading(checkpoint, patch, options) {
-    if (this.isDestroyed()) {
-      if (options && options.discardChanges) {
-        this.emitter.emit("did-reload");
-      }
-      return;
-    }
-
-    if (this.loaded && checkpoint == null && patch != null) {
-      // The file was read successfully, but its contents were already equal
-      // to the buffer's base text, so there is no patch or reload event.
-      this.digestWhenLastPersisted = this.buffer.baseTextDigest();
-      this.updateFileStateFromBuffer({ resolveStickyState: true });
-      if (options && options.discardChanges) {
-        this.emitter.emit("did-reload");
-      }
-      return;
-    }
-
-    this.digestWhenLastPersisted = this.buffer.baseTextDigest();
-    this.cachedText = null;
-    let failure;
-    const attempt = (callback) => {
-      try {
-        callback();
-      } catch (error) {
-        failure ??= error;
-      }
-    };
-    try {
-      if (this.loaded && patch && patch.getChangeCount() > 0) {
-        const changes = patch.getChanges();
-
-        if (options && options.clearHistory) {
-          this.historyProvider.clearUndoStack();
-        } else {
-          this.historyProvider.pushPatch(patch);
-        }
-
-        if (changes) {
-          this.changesSinceLastDidChangeTextEvent.push(...changes);
-          this.changesSinceLastStoppedChangingEvent.push(...changes);
-          this.changeOriginsSinceLastDidChangeTextEvent.add("reload");
-        }
-
-        for (const change of changes) {
-          if (this.markerLayers != null) {
-            for (const id in this.markerLayers) {
-              const markerLayer = this.markerLayers[id];
-              markerLayer.splice(
-                change.newStart,
-                traversal(change.oldEnd, change.oldStart),
-                traversal(change.newEnd, change.newStart),
-                change.newTextSource ?? change.newText,
-              );
-            }
-          }
-          const start = Point.fromObject(change.newStart);
-          const startIndex = indexForPatchPoint(this, start);
-          this.recordAppliedChange(
-            Object.defineProperties(
-              {
-                startIndex,
-                oldEndIndex: startIndex + (change.oldTextSource?.length ?? change.oldText.length),
-                newEndIndex: startIndex + (change.newTextSource?.length ?? change.newText.length),
-                oldRange: Range(
-                  start,
-                  traverse(start, traversal(change.oldEnd, change.oldStart)),
-                ).freeze(),
-                newRange: Range(start, change.newEnd).freeze(),
-                get oldText() {
-                  return change.oldText;
-                },
-                get newText() {
-                  return change.newText;
-                },
-                origin: "reload",
-              },
-              {
-                oldTextSource: { value: change.oldTextSource },
-                newTextSource: { value: change.newTextSource },
-              },
-            ),
-          );
-        }
-
-        attempt(() => require("./markers/marker-finalizers").run(this));
-        const markersSnapshot = this.createMarkerSnapshot();
-        this.historyProvider.groupChangesSinceCheckpoint(checkpoint, {
-          markers: markersSnapshot,
-          deleteCheckpoint: true,
-          returnChanges: false,
-        });
-
-        attempt(() => this.emitDidChangeEvent(new ChangeEvent(this, changes, "reload")));
-        attempt(() => this.updateFileStateFromBuffer({ resolveStickyState: true }));
-        attempt(() => this.emitDidChangeTextAndMarkerEvents(markersSnapshot));
-      }
-    } catch (error) {
-      failure ??= error;
-    } finally {
-      this.loaded = true;
-      attempt(() => this.updateFileStateFromBuffer({ resolveStickyState: true }));
-      attempt(() => this.emitter.emit("did-reload"));
-    }
-    if (failure) throw failure;
-    return this;
+    return require("./file-load").finishLoading(this, checkpoint, patch, options);
   }
 
   async reconcileFileChangeAfterCancelledLoad(loadCount, operationGeneration, file, encoding) {
@@ -5170,183 +4110,7 @@ class TextBuffer {
       this.setFileState("conflicted");
       return;
     }
-    oldText = oldText instanceof PieceTree ? oldText : new PieceTree(oldText);
-    newText = newText instanceof PieceTree ? newText : new PieceTree(newText);
-    const previous = new TextStore(oldText);
-    const baseDigest = this.buffer.baseTextDigest();
-    if (baseDigest !== previous.baseTextDigest()) {
-      // A reload may already have consumed the write. Any other baseline is an
-      // unrelated external change and cannot safely be merged with these edits.
-      if (baseDigest !== new TextStore(newText).baseTextDigest()) {
-        this.setFileState("conflicted");
-      }
-      return;
-    }
-
-    const file = this.file;
-    const filePath = this.getPath();
-    this.emitter.emit("will-reload");
-    // Reload observers may edit, retarget or destroy the buffer. Derive the
-    // mappings only after their edits, and keep this write on its original file.
-    if (
-      this.isDestroyed() ||
-      this.file !== file ||
-      this.getPath() !== filePath ||
-      this.buffer.baseTextDigest() !== baseDigest
-    ) {
-      return;
-    }
-    const currentText = this.getTextSnapshot();
-    if (currentText.equals(newText)) {
-      this.buffer.reset(newText);
-      this.baseTextDigestCache = null;
-      this.digestWhenLastPersisted = this.buffer.baseTextDigest();
-      this.updateFileStateFromBuffer({ resolveStickyState: true });
-      this.emitter.emit("did-reload");
-      return;
-    }
-
-    const localChanges = previous
-      .diff(currentText)
-      .getChanges()
-      .map((change) => ({
-        start: previous.characterIndexForPosition(change.oldStart),
-        end: previous.characterIndexForPosition(change.oldEnd),
-        newEnd: this.buffer.characterIndexForPosition(change.newEnd),
-        newText: change.newTextSource ?? new PieceTree(change.newText),
-      }));
-    const mapOffset = (offset, end) => {
-      let low = 0;
-      let high = localChanges.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        const local = localChanges[middle];
-        if (local.end < offset || (local.end === offset && (!end || local.start !== local.end))) {
-          low = middle + 1;
-        } else {
-          high = middle;
-        }
-      }
-      const local = localChanges[low - 1];
-      return local ? offset + local.newEnd - local.end : offset;
-    };
-
-    let conflicted = false;
-    let localIndex = 0;
-    const adoptedInsertions = new Set();
-    const mappedChanges = [];
-    const fileChanges = fileChangesWithWholeLineEndings(oldText, changes);
-    for (let fileIndex = 0; fileIndex < fileChanges.length; fileIndex++) {
-      const fileChange = fileChanges[fileIndex];
-      const { start, end } = fileChange;
-      const replacement =
-        fileChange.newText instanceof PieceTree
-          ? fileChange.newText
-          : new PieceTree(fileChange.newText);
-      while (
-        localIndex < localChanges.length &&
-        (localChanges[localIndex].end < start ||
-          (localChanges[localIndex].end === start &&
-            localChanges[localIndex].start !== localChanges[localIndex].end))
-      ) {
-        localIndex++;
-      }
-      if (start === end) {
-        // Native diff can shift an insertion across identical adjacent text.
-        // Recognize an equivalent local insertion once, even after that shift.
-        const alreadyApplied = [localChanges[localIndex - 1], localChanges[localIndex]].find(
-          (local) => {
-            if (
-              !local ||
-              local.start !== local.end ||
-              local.newText.length !== replacement.length ||
-              adoptedInsertions.has(local)
-            ) {
-              return false;
-            }
-            const gapStart = Math.min(start, local.start);
-            const gapEnd = Math.max(start, local.start);
-            if (
-              local.start !== start &&
-              [fileChanges[fileIndex - 1], fileChanges[fileIndex + 1]].some(
-                (other) => other && other.start <= gapEnd && other.end >= gapStart,
-              )
-            ) {
-              return false;
-            }
-            const gap = oldText.subtext(gapStart, gapEnd);
-            return local.start >= start
-              ? gap
-                  .replace(gap.length, gap.length, local.newText)
-                  .equals(replacement.replace(replacement.length, replacement.length, gap))
-              : local.newText
-                  .replace(local.newText.length, local.newText.length, gap)
-                  .equals(gap.replace(gap.length, gap.length, replacement));
-          },
-        );
-        if (alreadyApplied) {
-          adoptedInsertions.add(alreadyApplied);
-          continue;
-        }
-      }
-      let overlaps = false;
-      let contained = true;
-      for (let i = localIndex; i < localChanges.length && localChanges[i].start <= end; i++) {
-        const local = localChanges[i];
-        const intersects =
-          start === end
-            ? (local.start < start && start < local.end) ||
-              (local.start === start && local.end === end)
-            : local.start === local.end
-              ? start < local.start && local.start < end
-              : start < local.end && local.start < end;
-        if (intersects) {
-          overlaps = true;
-          if (local.start < start || local.end > end) contained = false;
-        }
-      }
-      const mappedStart = this.positionForCharacterIndex(mapOffset(start, false));
-      const mappedEnd = this.positionForCharacterIndex(mapOffset(end, start !== end));
-      const mappedRange = new Range(mappedStart, mappedEnd);
-      if (overlaps) {
-        // A user may already have made this exact replacement. Adopt the new
-        // disk baseline without repeating the edit or adding an undo entry.
-        if (
-          start !== end &&
-          contained &&
-          this.getTextSnapshotInRange(mappedRange).equals(replacement)
-        ) {
-          continue;
-        }
-        conflicted = true;
-        continue;
-      }
-      mappedChanges.push({ range: mappedRange, text: replacement });
-    }
-
-    this.transact(() => {
-      for (let i = mappedChanges.length - 1; i >= 0; i--) {
-        this.emitWillChangeEvent();
-        const { range, text } = mappedChanges[i];
-        this.applyChange(this.buffer.prepareEdit(range, text), {
-          recordHistory: true,
-          origin: "reload",
-        });
-      }
-      if (conflicted) {
-        // Keep the old baseline so file observation continues to report the
-        // unresolved overlap, including after undoing the propagated edits.
-        this.setFileState("conflicted");
-      } else {
-        const mergedText = this.getTextSnapshot();
-        this.buffer.reset(newText);
-        this.buffer.setText(mergedText);
-        this.baseTextDigestCache = null;
-        this.digestWhenLastPersisted = this.buffer.baseTextDigest();
-        this.updateFileStateFromBuffer({ resolveStickyState: true });
-      }
-    });
-    this.emitter.emit("did-reload");
+    return require("./file-changes").applyFileChanges(this, oldText, newText, changes);
   }
 
   async compareFileWithBaseText(source, encoding = this.baseEncoding ?? this.getEncoding()) {
@@ -5414,204 +4178,32 @@ class TextBuffer {
   }
 
   subscribeToFile() {
-    const file = this.file;
-    const hasCustomWatch = file.onDidChange || file.onDidDelete || file.onDidRename;
-    this.nativeFileWatcher = null;
-    this.usesNativeFileWatch = !hasCustomWatch && typeof file.getPath === "function";
-    let disposed = false;
-    this.reconcileWatchedFile = null;
-    if (this.fileSubscriptions) {
-      // If we were to unsubscribe and immediately resubscribe, we might
-      // trigger destruction and recreation of a native file watcher — which is
-      // costly and unnecessary. We can avoid that cost by overlapping the
-      // switch and only disposing of the old `CompositeDisposable` after the
-      // new one has attached its subscriptions.
-      this.oldFileSubscriptions = this.fileSubscriptions;
-    }
-    this.fileSubscriptions = new CompositeDisposable();
-    // Reset each time we resubscribe; the default-data-source branch below
-    // replaces this with the new watcher's arm promise.
-    this.fileWatchStartPromise = Promise.resolve();
-
-    const reconcileChange = async (checkForRemoval = false) => {
-      if (disposed || this.destroyed || this.file !== file) return;
-      if (
-        this.fileWatchOperationDepth ||
-        this.explicitReloadDepth > 0 ||
-        this.outstandingSaveCount > 0 ||
-        !this.loaded
-      ) {
-        this.pendingFileReconcile = true;
-        return;
-      }
-      this.pendingFileReconcile = false;
-      // Native reads report ENOENT themselves. Checking first blocks the
-      // renderer and cannot guarantee the path still exists at open time.
-      if (!(file instanceof File) && !file.existsSync()) {
-        if (checkForRemoval && this.didHaveFileOnDisk) onDidDelete();
-        return;
-      }
-      const operationGeneration = ++this.fileOperationGeneration;
-
-      if (this.fileState !== "unmodified") {
-        // Read the file the same way `load` does. A custom data source (see
-        // `setFile`) may transform its contents on the way in and out, so its
-        // raw bytes on disk are not what the base text was loaded from —
-        // comparing against the path would report a conflict for every save.
-        const source = file instanceof File ? file.getPath() : () => file.createReadStream();
-        let comparison;
-        try {
-          comparison = await this.compareFileWithBaseText(source);
-        } catch (error) {
-          if (error.code === "ENOENT" || error.code === "ENOTDIR") {
-            if (operationGeneration === this.fileOperationGeneration && this.didHaveFileOnDisk)
-              onDidDelete();
-            return;
-          }
-          throw error;
-        }
+    return require("./file-watch").subscribeToFile(this, (file, comparison) => {
+      if (file instanceof File) this.didHaveFileOnDisk = true;
+      this.recordComparedDecoding(file, comparison.lossyRead);
+      if (!comparison.matches) {
+        // A confirmation can open while this read is pending and capture the
+        // generation above. Invalidate it when the changed backing contents
+        // are observed, before publishing conflict to save-capable observers.
+        this.pendingConfirmedSave?.cancel();
         if (
-          this.fileOperationGeneration !== operationGeneration ||
-          this.file !== file ||
-          this.isDestroyed()
+          this.#recoveredBaseDigest !== undefined ||
+          this.buffer.isModified() ||
+          this.fileState === "conflicted"
         ) {
-          return;
-        }
-
-        if (file instanceof File) this.didHaveFileOnDisk = true;
-        this.recordComparedDecoding(file, comparison.lossyRead);
-        if (!comparison.matches) {
-          // A confirmation can open while this read is pending and capture the
-          // generation above. Invalidate it when the changed backing contents
-          // are observed, before publishing conflict to save-capable observers.
-          this.pendingConfirmedSave?.cancel();
-          if (
-            this.#recoveredBaseDigest !== undefined ||
-            this.buffer.isModified() ||
-            this.fileState === "conflicted"
-          ) {
-            // Keep the current buffer contents so the user's changes are not
-            // lost. Conflict remains sticky across undo until disk and base
-            // are explicitly reconciled.
-            this.setFileState("conflicted");
-          } else {
-            // A clean buffer whose removed file reappeared with different
-            // contents can safely follow the disk again.
-            return this.load({ internal: true, observed: file instanceof File });
-          }
+          // Keep the current buffer contents so the user's changes are not
+          // lost. Conflict remains sticky across undo until disk and base
+          // are explicitly reconciled.
+          this.setFileState("conflicted");
         } else {
-          this.#reconcileMatchingBase();
+          // A clean buffer whose removed file reappeared with different
+          // contents can safely follow the disk again.
+          return this.load({ internal: true, observed: file instanceof File });
         }
       } else {
-        // This buffer was previously in sync with what was on disk, so we
-        // can update its contents to match the new contents on disk. By
-        // definition, this means there is no conflict if the load succeeds.
-        return this.load({ internal: true, observed: file instanceof File });
+        this.#reconcileMatchingBase();
       }
-    };
-    const reportWatchError = (error) => {
-      if (error.code === "ABORT_ERR" || this.destroyed) return;
-      let handled = false;
-      this.emitter.emit("will-throw-watch-error", {
-        error,
-        handle: () => {
-          handled = true;
-        },
-      });
-      if (!handled) console.error(error);
-    };
-    const requestReconcile = debounce(() => {
-      void reconcileChange().catch(reportWatchError);
-    }, this.fileChangeDelay);
-    const onDidChange = () => {
-      if (!disposed && !this.destroyed && this.file === file) requestReconcile();
-    };
-    this.fileSubscriptions.add(
-      new Disposable(() => {
-        disposed = true;
-        requestReconcile.cancel();
-      }),
-    );
-
-    const onDidDelete = () => {
-      if (disposed || this.destroyed || this.file !== file) return;
-      this.didHaveFileOnDisk = true;
-      if (
-        this.fileWatchOperationDepth ||
-        this.explicitReloadDepth > 0 ||
-        (this.pendingFileLoads > 0 && !this.loaded) ||
-        this.outstandingSaveCount > 0
-      ) {
-        this.pendingFileReconcile = true;
-        return;
-      }
-      this.fileOperationGeneration++;
-      // Keep `this.file` so a regular Save recreates the same path. The
-      // workspace owns the optional clean-tab auto-close policy.
-      return this.setFileState("removed");
-    };
-
-    const onDidRename = () => {
-      if (disposed || this.destroyed || this.file !== file) return;
-      this.updatePathIndex();
-      if (this.relocatingFile === file) return;
-      if (
-        this.fileRelocationNotice?.file === file &&
-        this.fileRelocationNotice.path === file.getPath()
-      )
-        return;
-      this.fileRelocationNotice = null;
-      this.emitter.emit("did-change-path", this.getPath());
-    };
-
-    // Both filesystem and custom sources can defer notifications during load,
-    // save or an explicit move. A single reconciliation path drains those
-    // notifications when the operation finishes, including a deferred delete.
-    const reconcileWatchedFile = () => reconcileChange(true).catch(reportWatchError);
-    this.reconcileWatchedFile = reconcileWatchedFile;
-
-    if (hasCustomWatch) {
-      // A custom data source (see `setFile`) supplies its own change
-      // notifications; wire them straight through to the on-disk handlers.
-      if (this.file.onDidChange) this.fileSubscriptions.add(this.file.onDidChange(onDidChange));
-      if (this.file.onDidDelete) this.fileSubscriptions.add(this.file.onDidDelete(onDidDelete));
-      if (this.file.onDidRename) this.fileSubscriptions.add(this.file.onDidRename(onDidRename));
-      if (this.file.onWillThrowWatchError) {
-        this.fileSubscriptions.add(
-          this.file.onWillThrowWatchError((error) => {
-            this.emitter.emit("will-throw-watch-error", error);
-          }),
-        );
-      }
-    } else if (this.usesNativeFileWatch && !this.fileWatchClosedForMove) {
-      const watcher = this.fileWatchClient
-        ? this.fileWatchClient.watchFile(file.getPath())
-        : watchFile(file.getPath());
-      this.nativeFileWatcher = watcher;
-      // Catch up changes that raced with watcher startup before exposing the
-      // watcher as ready. Otherwise callers can write immediately after
-      // awaiting this promise while the startup reload still owns an older
-      // snapshot of the file.
-      this.fileWatchStartPromise = watcher.ready.then(() => reconcileWatchedFile());
-      this.fileWatchStartPromise.catch(() => {});
-      this.fileSubscriptions.add(
-        new Disposable(() => {
-          disposed = true;
-          watcher.dispose();
-        }),
-        watcher.onDidChange((events) => {
-          if (events.some((event) => event.action === "deleted")) void reconcileWatchedFile();
-          else onDidChange();
-        }),
-        watcher.onDidInvalidate(() => void reconcileWatchedFile()),
-        watcher.onDidError(reportWatchError),
-      );
-    }
-
-    if (this.oldFileSubscriptions) {
-      this.oldFileSubscriptions.dispose();
-      this.oldFileSubscriptions = null;
-    }
+    });
   }
 
   /**
@@ -5954,71 +4546,5 @@ Object.assign(TextBuffer.prototype, {
 });
 
 class TransactionAbortedError extends Error {}
-
-class ChangeEvent {
-  constructor(buffer, changes, origin = "edit") {
-    this.origin = origin;
-    Object.defineProperty(
-      this,
-      "changes",
-      lazyEventValue(() => Object.freeze(normalizePatchChanges(changes))),
-    );
-
-    const start = changes[0].oldStart;
-    const { oldEnd, newEnd } = changes[changes.length - 1];
-    this.oldRange = new Range(start, oldEnd).freeze();
-    this.newRange = new Range(start, newEnd).freeze();
-    Object.defineProperty(this, "startIndex", {
-      value: indexForPatchPoint(buffer, this.newRange.start),
-    });
-
-    const single =
-      changes.length === 1 && changes[0].oldTextSource && changes[0].newTextSource
-        ? changes[0]
-        : null;
-    const current = single ? null : buffer.getTextSnapshot();
-    const newTextSource =
-      single?.newTextSource ??
-      current.subtext(this.startIndex, indexForPatchPoint(buffer, this.newRange.end));
-    // Resolve offsets relative to the immutable event slice only on demand.
-    // Avoid retaining the whole document for a delayed oldText read.
-    const restoreOldText = () => {
-      const inverse = changes.map((change) => {
-        const offset = newTextSource.offsetAt(traversal(change.newStart, start));
-        return {
-          start: offset,
-          end: offset + (change.newTextSource?.length ?? change.newText.length),
-          text: change.oldTextSource ?? change.oldText,
-        };
-      });
-      return newTextSource.replaceAll(inverse);
-    };
-    let oldTextSource = single?.oldTextSource,
-      oldText,
-      newText;
-    Object.defineProperties(this, {
-      newTextSource: { value: newTextSource },
-      oldTextSource: { get: () => (oldTextSource ??= restoreOldText()) },
-      newText: { get: () => (newText ??= newTextSource.toString()) },
-      oldText: { get: () => (oldText ??= this.oldTextSource.toString()) },
-    });
-  }
-
-  isEqual(other) {
-    return (
-      this.origin === other.origin &&
-      this.changes.length === other.changes.length &&
-      this.changes.every((change, i) => change.isEqual(other.changes[i])) &&
-      this.oldRange.isEqual(other.oldRange) &&
-      this.newRange.isEqual(other.newRange)
-    );
-  }
-}
-
-let _winattrPromise = null;
-const getWinattr = function () {
-  if (_winattrPromise === null) _winattrPromise = import("winattr");
-  return _winattrPromise;
-};
 
 module.exports = TextBuffer;

@@ -130,4 +130,130 @@ async function prepareTextEdits(buffer, source, edits, options, onReplacement, c
   };
 }
 
-module.exports = { prepareTextEdits };
+// Publish a fully prepared batch synchronously in the transaction that owns it.
+function commitPreparedEdits(owner, { source, options, result, plan, check }) {
+  const markerPlan = {
+    verify() {
+      check();
+      plan.verify();
+    },
+    publish(text) {
+      plan.publish(text);
+    },
+  };
+  markerPlan.verify();
+  let committed = false,
+    markerPublications,
+    rollbackObservation,
+    restoreAbortedMarkers,
+    startedEditing = false;
+  const failures = [];
+  try {
+    let invoked = false;
+    const publish = () => {
+      if (invoked) throw new Error("An edit publication callback can only run once");
+      invoked = true;
+      // Trackers read each live splice, but marker observers see the completed
+      // text, selection finalizer and enclosing presentation wrapper.
+      if (plan.requiresIntermediateEdits) {
+        markerPublications = require("./markers/marker-events").begin(owner);
+        const displayMarkers = plan.layers.flatMap(({ layer }) =>
+          Array.from(layer.displayMarkerLayers, (displayLayer) => ({
+            layer: displayLayer,
+            markers: new Map(displayLayer.markersById),
+            destroyListeners: new Set(displayLayer.markersWithDestroyListeners),
+          })),
+        );
+        let restored = false;
+        restoreAbortedMarkers = () => {
+          if (committed || !startedEditing || restored || !owner.getTextSnapshot().equals(source))
+            return;
+          restored = true;
+          // Aborting publication restores provider-owned annotations too;
+          // ordinary undo still obeys each layer's maintainHistory policy.
+          for (const { layer, original } of plan.layers) {
+            const emitCreateMarkerEvents = layer.emitCreateMarkerEvents;
+            layer.emitCreateMarkerEvents = false;
+            try {
+              layer.restoreFromSnapshot(original, false);
+            } finally {
+              layer.emitCreateMarkerEvents = emitCreateMarkerEvents;
+            }
+            for (const { marker } of Object.values(original)) {
+              if (marker.hasChangeObservers) layer.markersWithChangeListeners.add(marker);
+              if (marker.emitter.listenerCountForEventName("did-destroy"))
+                layer.markersWithDestroyListeners.add(marker);
+            }
+          }
+          for (const { layer, markers, destroyListeners } of displayMarkers) {
+            for (const [id, marker] of markers) layer.markersById.set(id, marker);
+            for (const marker of destroyListeners) layer.markersWithDestroyListeners.add(marker);
+            layer.bufferMarkerRangesDidChange();
+          }
+        };
+        // Rollback publishes its applied batch before transact() returns.
+        // Restore annotations before any public observer receives that batch.
+        rollbackObservation = owner.emitter.preempt("did-apply-changes", restoreAbortedMarkers);
+      }
+      return owner.transact({ coordinateMap: result.coordinateMap }, () => {
+        owner.emitWillChangeEvent();
+        check();
+        markerPlan.verify();
+        startedEditing = true;
+        if (plan.requiresIntermediateEdits) {
+          // Replay the prepared map rather than the producer: calculations
+          // and other stateful transformations must run only once. Expanding
+          // it lazily also retains every splice beyond the parser journal.
+          for (const change of require("../text/text-change-map-edits")(result.coordinateMap))
+            owner.applyChange(owner.buffer.prepareEditFromChange(change), {
+              recordHistory: true,
+            });
+        } else {
+          owner.applyChange(owner.buffer.prepareEdit(result.range, result.inserted), {
+            recordHistory: true,
+            markerPlan,
+            coordinateMap: result.coordinateMap,
+            // This map describes the full storage splice. A history replay
+            // can also carry a map that includes other, earlier splices.
+            projectionEdits: result.coordinateMap,
+            syntaxChanges: result.syntaxChanges,
+          });
+        }
+        options.didCommit?.();
+        require("./markers/marker-finalizers").run(owner);
+        committed = true;
+      });
+    };
+    const wrapped = options.withCommit
+      ? options.withCommit(publish, result.coordinateMap)
+      : publish();
+    if (!invoked || wrapped?.then)
+      throw new Error("Text edit publication wrappers must commit synchronously");
+  } catch (error) {
+    failures.push(error);
+    try {
+      restoreAbortedMarkers?.();
+    } catch (restoreError) {
+      failures.push(restoreError);
+    }
+  } finally {
+    if (committed) markerPublications?.flush(failures);
+    markerPublications?.dispose();
+    rollbackObservation?.dispose();
+  }
+  if (failures.length) {
+    const cause =
+      failures.length === 1
+        ? failures[0]
+        : new AggregateError(failures, "Text edit publication observers failed");
+    if (committed)
+      throw Object.assign(
+        new Error("Text edits were committed, but a change listener failed", { cause }),
+        { code: "ERR_EDIT_OBSERVER_FAILED", committed: true, editCount: result.count },
+      );
+    throw cause;
+  }
+  return result.count;
+}
+
+module.exports = { prepareTextEdits, commitPreparedEdits };
