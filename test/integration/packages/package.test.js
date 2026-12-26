@@ -106,6 +106,25 @@ describe("Package", function () {
     });
   });
 
+  it("loads a bundled entry point from the same absolute path reported by the package", () => {
+    const packagePath = path.resolve(
+      __dirname,
+      "../../../spec/fixtures/packages/package-with-index",
+    );
+    const entry = path.join(packagePath, "index.js");
+    const pack = buildPackage(packagePath);
+    pack.bundledPackage = true;
+    // The builder stores main relative to static, regardless of the loader's location.
+    const resourcePath = path.resolve(__dirname, "../../..");
+    const main = path.relative(path.join(resourcePath, "static"), entry).replaceAll("\\", "/");
+    pack.packageManager = { resourcePath, packagesCache: { [pack.name]: { main } } };
+
+    const loaded = pack.requireMainModule();
+    assert.equal(pack.getMainModulePath(), entry);
+    assert.equal(loaded, require(entry));
+    assert.equal(pack.requireMainModule(), loaded);
+  });
+
   describe("a package root index", function () {
     it("skips resolving the implicit entrypoint when the root lists no index", function (t) {
       const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");

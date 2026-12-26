@@ -1233,7 +1233,7 @@ module.exports = class Package {
   requireMainModule() {
     if (this.bundledPackage && this.packageManager.packagesCache[this.name]) {
       if (this.packageManager.packagesCache[this.name].main) {
-        this.mainModule = requireModule(this.packageManager.packagesCache[this.name].main);
+        this.mainModule = requireModule(this.getMainModulePath());
         return this.mainModule;
       }
     } else if (this.mainModuleRequired) {

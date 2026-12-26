@@ -28,6 +28,15 @@ async function checkEditor({ archive, home, document, row }) {
   );
   assert.equal(path.relative(home, lumine.getConfigDirPath()), "", "unexpected Lumine profile");
 
+  // Grammar-only packages can activate even if the packaged JavaScript loader is broken.
+  await lumine.packages.getPendingInitialActivation();
+  const entryPoints = Object.entries(lumine.packages.packagesCache)
+    .filter(([, metadata]) => metadata.main)
+    .map(([name]) => name);
+  assert.ok(entryPoints.length > 0, "missing bundled entry points");
+  const inactive = entryPoints.filter((name) => !lumine.packages.isPackageActive(name));
+  assert.equal(inactive.length, 0, `bundled packages failed to activate: ${inactive.join(", ")}`);
+
   const editor = await workspace.open(document);
   assert.equal(path.relative(document, editor.getPath()), "", "unexpected open editor");
   assert.equal(editor.getGrammar().scopeName, "source.json");
@@ -44,7 +53,7 @@ async function checkEditor({ archive, home, document, row }) {
   assert.ok(initialLast < row, "scroll target is already visible");
   editor.scrollToBufferPosition([row, 0], { mode: "center" });
   const [first, last] = await waitForViewport(editor, row, (first) => first > initialFirst);
-  return { first, last };
+  return { first, last, activePackages: entryPoints.length };
 
   async function waitForViewport(editor, target, acceptFirst) {
     for (let frame = 0; frame < 60; frame++) {
@@ -205,10 +214,11 @@ async function smokeBuiltApp(archive, scratchRoot) {
         while (!(await evaluate("Boolean(window.lumine?.window && lumine.workspace)"))) {
           await delay(100, undefined, { signal: run.signal });
         }
-        stage = "opening, parsing and scrolling the JSON fixture";
+        stage = "checking package activation and opening, parsing and scrolling the JSON fixture";
         const viewport = await evaluate(
           `(${checkEditor})(${JSON.stringify({ archive, home, document, row: SCROLL_ROW })})`,
         );
+        console.log(`  Activated ${viewport.activePackages} bundled packages with entry points`);
         console.log(`  JSON parsed and viewport moved to rows ${viewport.first}–${viewport.last}`);
 
         stage = "searching the project with ripgrep";
