@@ -40,7 +40,10 @@ describe("ReopenProjectMenuManager", () => {
     });
 
     projects = [];
-    historyManager = { getProjects: t.mock.fn(() => projects), onDidChangeProjects: t.mock.fn() };
+    historyManager = {
+      getProjects: t.mock.fn(({ limit } = {}) => projects.slice(0, limit)),
+      onDidChangeProjects: t.mock.fn(),
+    };
     historyDisposable = { dispose: t.mock.fn() };
     historyManager.onDidChangeProjects.mock.mockImplementation((fn) => {
       historyManager.changeProjectsListener = fn;
@@ -166,6 +169,7 @@ describe("ReopenProjectMenuManager", () => {
     it("adds only the number of menu items specified in the 'core.reopenProjectMenuCount' config", () => {
       projects = numberRange(1, 100).map((i) => ({ paths: ["/test/" + i] }));
       reopenProjects.update();
+      assert.deepEqual(historyManager.getProjects.mock.calls[0].arguments, [{ limit: 10 }]);
       assert.notEqual(menuManager.add.mock.callCount(), 0);
       const menu = menuManager.add.mock.calls[0].arguments[0][0];
       assert.equal(menu.label, "File");

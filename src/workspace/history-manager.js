@@ -61,12 +61,29 @@ class HistoryManager {
    * @public
    * @status public
    *
+   * Check whether recent projects exist without copying the list.
+   *
+   * @returns {Boolean} True when the current history includes a project, taking pending local changes into account.
+   */
+  hasProjects() {
+    return this.projects.length > 0;
+  }
+
+  /**
+   * @public
+   * @status public
+   *
    * Obtain a list of previously opened projects.
    *
+   * @param {Object} [options] - Options for reading recent projects.
+   * @param {Number} [options.limit] - Maximum number of projects to copy, starting with the most recent.
    * @returns {Array<Object>} of detached `HistoryProject` objects, most recent first. Their paths and dates can be changed without modifying history.
    */
-  getProjects() {
-    return this.projects.map((p) => new HistoryProject(p.paths, p.lastOpened));
+  getProjects({ limit } = {}) {
+    if (limit == null) return this.projects.map(copyProject);
+    if (!Number.isSafeInteger(limit) || limit < 0)
+      throw new RangeError("Project limit must be a non-negative integer");
+    return this.projects.slice(0, limit).map(copyProject);
   }
 
   /**
@@ -120,7 +137,7 @@ class HistoryManager {
   getProject(paths) {
     for (let i = 0; i < this.projects.length; i++) {
       if (arrayEquivalent(paths, this.projects[i].paths)) {
-        return this.projects[i];
+        return copyProject(this.projects[i]);
       }
     }
 
@@ -137,12 +154,12 @@ class HistoryManager {
   }
 
   saveState(mutation) {
-    return this.stateStore.update("history-manager", (history) => ({
-      projects: applyMutation(deserializeProjects(history), mutation).map((p) => ({
-        paths: p.paths.slice(),
-        lastOpened: new Date(p.lastOpened),
-      })),
-    }));
+    return this.stateStore.update("history-manager", (history) => {
+      if (mutation?.type === "clear") return { projects: [] };
+      // Deserialization already detached the records from the stored state.
+      const projects = applyMutation(deserializeProjects(history), mutation);
+      return { projects: projects.map(({ paths, lastOpened }) => ({ paths, lastOpened })) };
+    });
   }
 
   mutateProjects(mutation) {
@@ -183,25 +200,27 @@ class HistoryManager {
   }
 }
 
+function copyProject(project) {
+  return new HistoryProject(project.paths, project.lastOpened);
+}
+
 function deserializeProjects(history) {
   return (Array.isArray(history?.projects) ? history.projects : [])
     .filter((p) => Array.isArray(p.paths) && p.paths.length > 0)
-    .map((p) => new HistoryProject(p.paths, p.lastOpened));
+    .map(copyProject);
 }
 
 function applyMutation(projects, mutation) {
-  const updated = projects.map((p) => new HistoryProject(p.paths, p.lastOpened));
-  if (!mutation) return updated;
+  if (!mutation) return projects;
   if (mutation.type === "clear") return [];
-  const index = updated.findIndex((p) => arrayEquivalent(p.paths, mutation.paths));
-  if (mutation.type === "remove") {
-    if (index !== -1) updated.splice(index, 1);
-  } else if (mutation.type === "add") {
-    if (index !== -1) updated.splice(index, 1);
-    updated.unshift(new HistoryProject(mutation.paths, mutation.lastOpened));
-    updated.sort((a, b) => b.lastOpened - a.lastOpened);
-  }
-  return updated;
+  // Only list membership changes. Confirmed and pending versions may share
+  // unchanged entries because callers always receive detached copies.
+  const index = projects.findIndex((p) => arrayEquivalent(p.paths, mutation.paths));
+  if (mutation.type === "remove") return index === -1 ? projects : projects.toSpliced(index, 1);
+  const updated = projects.slice();
+  if (index !== -1) updated.splice(index, 1);
+  updated.unshift(copyProject(mutation));
+  return updated.sort((a, b) => b.lastOpened.getTime() - a.lastOpened.getTime());
 }
 
 function arrayEquivalent(a, b) {

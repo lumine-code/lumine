@@ -1,7 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const { isDeepStrictEqual } = require("node:util");
 const { HistoryManager, HistoryProject } = require("../../src/workspace/history-manager");
 const StateStore = require("../../src/session/state-store");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
@@ -9,6 +8,10 @@ const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/a
 // these managers write to the isolated test table; real window history stays
 // protected by the global spy.
 const saveHistoryState = HistoryManager.prototype.saveState;
+
+function hasSingleRoot(projects, root) {
+  return projects.some((paths) => paths.length === 1 && paths[0] === root);
+}
 
 describe("HistoryManager", () => {
   let historyManager, commandRegistry, project, stateStore;
@@ -98,6 +101,16 @@ describe("HistoryManager", () => {
         ]);
       });
 
+      it("copies at most the requested projects and rejects an invalid limit", () => {
+        const all = historyManager.getProjects();
+        assert.deepEqual(historyManager.getProjects({ limit: 0 }), []);
+        assert.deepEqual(historyManager.getProjects({ limit: 1 }), all.slice(0, 1));
+        assert.deepEqual(historyManager.getProjects({ limit: 50 }), all);
+        for (const limit of [-1, 0.5, NaN]) {
+          assert.throws(() => historyManager.getProjects({ limit }), RangeError);
+        }
+      });
+
       it("returns an array of HistoryProjects that is not mutable state", () => {
         const firstProjects = historyManager.getProjects();
         firstProjects.pop();
@@ -115,8 +128,11 @@ describe("HistoryManager", () => {
 
     describe("clearProjects", () => {
       it("clears the list of projects", async () => {
-        assert.ok(!(historyManager.getProjects().length === 0));
-        await historyManager.clearProjects();
+        assert.ok(historyManager.hasProjects());
+        const operation = historyManager.clearProjects();
+        assert.equal(historyManager.hasProjects(), false);
+        await operation;
+        assert.equal(historyManager.hasProjects(), false);
         assert.equal(historyManager.getProjects().length, 0);
       });
 
@@ -141,7 +157,7 @@ describe("HistoryManager", () => {
       const projects = historyManager.getProjects();
       assert.equal(projects.length, 3);
       assert.deepEqual(projects[0].paths, ["/a/new", "/path/or/two"]);
-      assert.ok(!(projects[0].lastOpened < start));
+      assert.ok(projects[0].lastOpened >= start);
     });
 
     it("listens to project.onDidChangePaths updating an existing project", () => {
@@ -150,7 +166,7 @@ describe("HistoryManager", () => {
       const projects = historyManager.getProjects();
       assert.equal(projects.length, 2);
       assert.deepEqual(projects[0].paths, ["/test"]);
-      assert.ok(!(projects[0].lastOpened < start));
+      assert.ok(projects[0].lastOpened >= start);
     });
   });
 
@@ -293,18 +309,8 @@ describe("HistoryManager", () => {
       const other = await buildOtherManager();
       await Promise.all([historyManager.addProject(["/new-a"]), other.addProject(["/new-b"])]);
       await historyManager.loadState();
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(historyManager),
-          ["/new-a"],
-        ),
-      );
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(historyManager),
-          ["/new-b"],
-        ),
-      );
+      assert.ok(hasSingleRoot(paths(historyManager), "/new-a"));
+      assert.ok(hasSingleRoot(paths(historyManager), "/new-b"));
       assert.equal(historyManager.getProjects().length, 4);
     });
 
@@ -312,18 +318,8 @@ describe("HistoryManager", () => {
       const other = await buildOtherManager();
       await Promise.all([historyManager.removeProject(["/test"]), other.addProject(["/new"])]);
       await historyManager.loadState();
-      assert.ok(
-        !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(historyManager),
-          ["/test"],
-        ),
-      );
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(historyManager),
-          ["/new"],
-        ),
-      );
+      assert.equal(hasSingleRoot(paths(historyManager), "/test"), false);
+      assert.ok(hasSingleRoot(paths(historyManager), "/new"));
       assert.equal(historyManager.getProjects().length, 2);
     });
 
@@ -339,12 +335,7 @@ describe("HistoryManager", () => {
       await other.addProject(["/only-in-other-window"]);
       await historyManager.removeProject(["/only-in-other-window"]);
       await other.loadState();
-      assert.ok(
-        !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(other),
-          ["/only-in-other-window"],
-        ),
-      );
+      assert.equal(hasSingleRoot(paths(other), "/only-in-other-window"), false);
     });
 
     it("does not restore stale projects when saveState is called without a mutation", async () => {
@@ -352,12 +343,7 @@ describe("HistoryManager", () => {
       await other.removeProject(["/test"]);
       await historyManager.saveState();
       await historyManager.loadState();
-      assert.ok(
-        !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(historyManager),
-          ["/test"],
-        ),
-      );
+      assert.equal(hasSingleRoot(paths(historyManager), "/test"), false);
     });
 
     it("keeps immediate input paths and dates independent from their callers", async () => {
@@ -366,25 +352,34 @@ describe("HistoryManager", () => {
       const adding = historyManager.addProject(inputPaths, date);
       inputPaths[0] = "changed";
       date.setFullYear(2000);
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(historyManager),
-          ["/new"],
-        ),
-      );
+      assert.ok(hasSingleRoot(paths(historyManager), "/new"));
       await adding;
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          paths(historyManager),
-          ["/new"],
-        ),
-      );
+      assert.ok(hasSingleRoot(paths(historyManager), "/new"));
       assert.equal(historyManager.getProject(["/new"]).lastOpened.getFullYear(), 2026);
     });
   });
 
   describe("pending local operations", () => {
     const paths = () => historyManager.getProjects().map((entry) => entry.paths);
+
+    it("restores membership and detached dates when a pending clear fails", async (t) => {
+      const expected = historyManager.getProjects();
+      const entry = historyManager.getProject(expected[0].paths);
+      entry.paths[0] = "changed";
+      entry.lastOpened.setFullYear(1980);
+      const subset = historyManager.getProjects({ limit: 1 });
+      subset[0].paths.length = 0;
+      subset[0].lastOpened.setFullYear(1970);
+      const error = new Error("Cannot save");
+      t.mock.method(historyManager, "saveState", async () => {
+        throw error;
+      });
+      const clearing = historyManager.clearProjects();
+      assert.equal(historyManager.hasProjects(), false);
+      await assert.rejects(clearing, error);
+      assert.equal(historyManager.hasProjects(), true);
+      assert.deepEqual(historyManager.getProjects(), expected);
+    });
 
     it("reapplies later additions while an earlier write result is pending", async (testContext) => {
       const update = stateStore.update.bind(stateStore);
@@ -412,23 +407,10 @@ describe("HistoryManager", () => {
       historyManager.onDidChangeProjects(() => observed.push(paths()));
       release();
       await a;
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-          observed[0],
-          ["/b"],
-        ),
-      );
+      assert.ok(hasSingleRoot(observed[0], "/b"));
       await b;
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/a",
-        ]),
-      );
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/b",
-        ]),
-      );
+      assert.ok(hasSingleRoot(paths(), "/a"));
+      assert.ok(hasSingleRoot(paths(), "/b"));
     });
 
     it("does not let a pending reload hide an immediate local addition", async (testContext) => {
@@ -449,24 +431,12 @@ describe("HistoryManager", () => {
       const loading = historyManager.loadState();
       await began;
       const adding = historyManager.addProject(["/during-reload"]);
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/during-reload",
-        ]),
-      );
+      assert.ok(hasSingleRoot(paths(), "/during-reload"));
       release();
       await loading;
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/during-reload",
-        ]),
-      );
+      assert.ok(hasSingleRoot(paths(), "/during-reload"));
       await adding;
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/during-reload",
-        ]),
-      );
+      assert.ok(hasSingleRoot(paths(), "/during-reload"));
     });
 
     it("recovers from a rejected write without dropping a later local edit", async (testContext) => {
@@ -485,22 +455,10 @@ describe("HistoryManager", () => {
         rejected,
         (error) => error instanceof Error && error.message === "Storage failed",
       );
-      assert.ok(
-        !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/failed",
-        ]),
-      );
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/later",
-        ]),
-      );
+      assert.equal(hasSingleRoot(paths(), "/failed"), false);
+      assert.ok(hasSingleRoot(paths(), "/later"));
       await later;
-      assert.ok(
-        ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-          "/later",
-        ]),
-      );
+      assert.ok(hasSingleRoot(paths(), "/later"));
     });
 
     it("observes an automatic write failure and recovers on the next project change", async (testContext) => {
@@ -525,31 +483,24 @@ describe("HistoryManager", () => {
           ["Unable to save recent project history", failure],
         ]);
         assert.equal(unhandled.mock.callCount(), 0);
-        assert.ok(
-          !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-            "/failed-auto",
-          ]),
-        );
+        assert.equal(hasSingleRoot(paths(), "/failed-auto"), false);
 
         project.didChangePathsListener(["/recovered-auto"]);
         await historyManager.operationPromise;
-        assert.ok(
-          ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [
-            "/recovered-auto",
-          ]),
-        );
+        assert.ok(hasSingleRoot(paths(), "/recovered-auto"));
         const saved = await stateStore.load("history-manager");
         assert.ok(
-          ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
+          hasSingleRoot(
             saved.projects.map((entry) => entry.paths),
-            ["/recovered-auto"],
+            "/recovered-auto",
           ),
         );
-        assert.ok(
-          !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
+        assert.equal(
+          hasSingleRoot(
             saved.projects.map((entry) => entry.paths),
-            ["/failed-auto"],
+            "/failed-auto",
           ),
+          false,
         );
       } finally {
         window.removeEventListener("unhandledrejection", unhandled);

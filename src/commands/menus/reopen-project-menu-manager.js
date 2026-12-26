@@ -37,9 +37,8 @@ module.exports = class ReopenProjectMenuManager {
 
   update() {
     this.disposeProjectMenu();
-    this.projects = this.historyManager
-      .getProjects()
-      .slice(0, this.config.get("core.reopenProjectMenuCount"));
+    const limit = Math.max(0, this.config.get("core.reopenProjectMenuCount"));
+    this.projects = this.historyManager.getProjects({ limit });
     const newMenu = ReopenProjectMenuManager.createProjectsMenu(this.projects);
     this.lastProjectMenu = this.menuManager.add([newMenu]);
   }
