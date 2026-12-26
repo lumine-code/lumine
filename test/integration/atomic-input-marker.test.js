@@ -103,8 +103,8 @@ describe("Atomic input marker publication", () => {
     ]);
     assert.equal(layer.getMarkerCount(), 10000);
     assert.equal(layer.getMarker(markers[4999].id), markers[4999]);
-    assert.ok(!(eager.mock.callCount() > 0));
-    assert.ok(!(restore.mock.callCount() > 0));
+    assert.equal(eager.mock.callCount(), 0);
+    assert.equal(restore.mock.callCount(), 0);
   });
 
   it("retains diagnostic marker and decoration ownership after prepared Enter", async (t) => {
@@ -180,8 +180,8 @@ describe("Atomic input marker publication", () => {
         assert.equal(editor.decorationsStateForScreenRowRange(0, 3)[layerDecorationKey], undefined);
       }
       assert.equal(destroyed.mock.callCount(), 1);
-      assert.ok(!(eager.mock.callCount() > 0));
-      assert.ok(!(restore.mock.callCount() > 0));
+      assert.equal(eager.mock.callCount(), 0);
+      assert.equal(restore.mock.callCount(), 0);
     });
 
   it("honors diagnostic replacement while indentation is waiting for the parser", async () => {

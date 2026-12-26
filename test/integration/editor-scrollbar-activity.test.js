@@ -220,7 +220,7 @@ describe("Editor scrollbar activity", () => {
       assert.equal(revealed(), true);
       clock.tick(700);
       assert.equal(revealed(), false);
-      assert.ok(!(component.updateSync.mock.callCount() > 0));
+      assert.equal(component.updateSync.mock.callCount(), 0);
       assert.equal(component.lastScrollGeometry, geometry);
       assert.deepEqual(changes, []);
     } finally {
@@ -342,6 +342,6 @@ describe("Editor scrollbar activity", () => {
     assert.equal(revealed(), false);
     t.mock.method(component, "syncScrollbarVisibility");
     clock.tick(1000);
-    assert.ok(!(component.syncScrollbarVisibility.mock.callCount() > 0));
+    assert.equal(component.syncScrollbarVisibility.mock.callCount(), 0);
   });
 });

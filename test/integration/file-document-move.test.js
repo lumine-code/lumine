@@ -83,7 +83,7 @@ describe("file document moves", () => {
           activatePane: false,
         });
         assert.equal(unrelated.getText(), "base");
-        assert.ok(!(onOpen.mock.callCount() > 0));
+        assert.equal(onOpen.mock.callCount(), 0);
       } finally {
         await move.complete(confirmed);
       }
@@ -254,7 +254,7 @@ describe("file document moves", () => {
       await started.promise;
       finishing = finishRepositorySetup().then(drained);
       await new Promise(setImmediate);
-      assert.ok(!(drained.mock.callCount() > 0));
+      assert.equal(drained.mock.callCount(), 0);
     } finally {
       release.resolve();
       await Promise.all([discovery, finishing]);
@@ -306,7 +306,7 @@ describe("file document moves", () => {
       // native completions with the lifecycle read this test deliberately holds.
       await aliasesFinished;
       await new Promise(setImmediate);
-      assert.ok(!(ready.mock.callCount() > 0));
+      assert.equal(ready.mock.callCount(), 0);
     } finally {
       releaseRead();
       await lifecycle;
@@ -499,7 +499,7 @@ describe("file document moves", () => {
       finishWrite.resolve();
       await closing.promise;
       await new Promise(setImmediate);
-      assert.ok(!(ready.mock.callCount() > 0));
+      assert.equal(ready.mock.callCount(), 0);
       assert.equal(fs.existsSync(newPath), false);
 
       finishClose.resolve();

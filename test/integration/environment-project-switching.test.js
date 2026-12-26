@@ -204,8 +204,8 @@ describe("Environment project switching", () => {
       );
       assert.equal(env.workspace.getBottomDock().isVisible(), true);
       assert.deepEqual(env.workspace.getCenter().getPaneItems(), []);
-      assert.ok(!(dockItem.shouldPromptToSave.mock.callCount() > 0));
-      assert.ok(!(dockItem.save.mock.callCount() > 0));
+      assert.equal(dockItem.shouldPromptToSave.mock.callCount(), 0);
+      assert.equal(dockItem.save.mock.callCount(), 0);
     });
 
     it("does nothing when the paths are already open", async () => {
@@ -281,7 +281,7 @@ describe("Environment project switching", () => {
       for (const result of [pending, queued, future])
         assert.equal((await result).code, "ABORT_ERR");
       assert.equal(env.loadProjectState.mock.callCount(), 1);
-      assert.ok(!(env.restoreStateIntoThisEnvironment.mock.callCount() > 0));
+      assert.equal(env.restoreStateIntoThisEnvironment.mock.callCount(), 0);
       assert.deepEqual(globalThis.callArgs(env.releaseUnusedProjectStateReservation), [
         ["late-adoption", [dirB]],
       ]);
@@ -294,8 +294,8 @@ describe("Environment project switching", () => {
       testContext.mock.method(env, "deserialize");
       await env.restoreStateIntoThisEnvironment(incoming);
       assert.ok(env.deserialize.mock.callCount() > 0);
-      assert.ok(!(env.window.isFullScreen.mock.callCount() > 0));
-      assert.ok(!(env.window.setFullScreen.mock.callCount() > 0));
+      assert.equal(env.window.isFullScreen.mock.callCount(), 0);
+      assert.equal(env.window.setFullScreen.mock.callCount(), 0);
       assert.equal(incoming.fullScreen, undefined);
     });
 
@@ -342,9 +342,9 @@ describe("Environment project switching", () => {
         finishPackages();
 
         assert.equal((await transition).code, "ABORT_ERR");
-        assert.ok(!(uriHandlers.deserialize.mock.callCount() > 0));
-        assert.ok(!(project.deserialize.mock.callCount() > 0));
-        assert.ok(!(workspace.deserialize.mock.callCount() > 0));
+        assert.equal(uriHandlers.deserialize.mock.callCount(), 0);
+        assert.equal(project.deserialize.mock.callCount(), 0);
+        assert.equal(workspace.deserialize.mock.callCount(), 0);
         assert.deepEqual(uriHandlers.serialize(), currentHistory);
         assert.deepEqual(project.getPaths(), currentPaths);
         if (invalidation === "reset") {
@@ -374,8 +374,8 @@ describe("Environment project switching", () => {
       const transition = await env.project.setState([dirB]).catch((error) => error);
 
       assert.equal(transition.code, "ABORT_ERR");
-      assert.ok(!(env.saveState.mock.callCount() > 0));
-      assert.ok(!(env.loadProjectState.mock.callCount() > 0));
+      assert.equal(env.saveState.mock.callCount(), 0);
+      assert.equal(env.loadProjectState.mock.callCount(), 0);
       finishReset();
       await resetting;
       unwatchSpy.mock.restore();
@@ -389,7 +389,7 @@ describe("Environment project switching", () => {
         assert.deepEqual(env.project.getPaths(), [dirA]);
         assert.equal(env.workspace.getActiveTextEditor(), editor);
       }
-      assert.ok(!(env.saveState.mock.callCount() > 0));
+      assert.equal(env.saveState.mock.callCount(), 0);
     });
 
     it("allows a later switch after an earlier one rejects", async () => {
@@ -683,7 +683,7 @@ describe("Environment project switching", () => {
       assert.ok(calledWith(pack.mainModule.restoreSessionState, stateA));
       assert.deepEqual(pack.mainModule.state, stateA);
       assert.equal(env.packages.getActivePackage(pack.name), pack);
-      assert.ok(!(activate.mock.callCount() > 0));
+      assert.equal(activate.mock.callCount(), 0);
       assert.notEqual(env.packages.documentStates, windowStates);
       assert.equal(env.packages.getDocumentState("inactive-package"), undefined);
       assert.equal(env.workspace.paneForItem(dockItem), dockPane);

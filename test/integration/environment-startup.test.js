@@ -98,7 +98,7 @@ describe("Environment startup", () => {
         assert.equal(await env.prepareToUnloadEditorWindow({ id: "partial" }), false);
         await assert.rejects(env.saveState(), { code: "ABORT_ERR" });
         await assert.rejects(env.project.setState([specRoot]), { code: "ABORT_ERR" });
-        assert.ok(!(write.mock.callCount() > 0));
+        assert.equal(write.mock.callCount(), 0);
       } finally {
         release.resolve();
         await opening;
@@ -160,7 +160,7 @@ describe("Environment startup", () => {
       subscription.dispose();
 
       assert.ok(env.packages.activate.mock.callCount() > 0);
-      assert.ok(!(didChangePaths.mock.callCount() > 0));
+      assert.equal(didChangePaths.mock.callCount(), 0);
     });
 
     it("keeps restored project order and appends launch roots before opening docks", async (testContext) => {
@@ -227,7 +227,7 @@ describe("Environment startup", () => {
         subscription.dispose();
       }
       assert.deepEqual(env.project.getPaths(), [projectRoot]);
-      assert.ok(!(didChangePaths.mock.callCount() > 0));
+      assert.equal(didChangePaths.mock.callCount(), 0);
     });
 
     it("ignores a missing launch root without opening its parent or aborting startup", async (testContext) => {
@@ -268,7 +268,7 @@ describe("Environment startup", () => {
       const opened = testContext.mock.method(env.workspace, "openDefaultDockItems", async () => {});
       const start = env.startEditorWindow();
       try {
-        assert.ok(!(opened.mock.callCount() > 0));
+        assert.equal(opened.mock.callCount(), 0);
         shell.resolve();
         await start;
         assert.equal(restore.mock.callCount(), 1);
@@ -296,7 +296,7 @@ describe("Environment startup", () => {
       const start = env.startEditorWindow();
       try {
         await requested.promise;
-        assert.ok(!(deserialize.mock.callCount() > 0));
+        assert.equal(deserialize.mock.callCount(), 0);
       } finally {
         grammar.resolve();
         await start;
@@ -314,14 +314,14 @@ describe("Environment startup", () => {
       testContext.mock.method(env.workspace, "endInitialDockRestore");
       testContext.mock.method(env.packages, "activate", async () => {
         assert.ok(calledWith(env.workspace.beginInitialDockRestore, workspaceState));
-        assert.ok(!(env.workspace.endInitialDockRestore.mock.callCount() > 0));
+        assert.equal(env.workspace.endInitialDockRestore.mock.callCount(), 0);
       });
       testContext.mock.method(env, "deserialize", async () => {
-        assert.ok(!(env.workspace.endInitialDockRestore.mock.callCount() > 0));
+        assert.equal(env.workspace.endInitialDockRestore.mock.callCount(), 0);
       });
       testContext.mock.method(env.workspace, "openDefaultDockItems", async () => {
         assert.ok(env.deserialize.mock.callCount() > 0);
-        assert.ok(!(env.workspace.endInitialDockRestore.mock.callCount() > 0));
+        assert.equal(env.workspace.endInitialDockRestore.mock.callCount(), 0);
       });
 
       await env.startEditorWindow();

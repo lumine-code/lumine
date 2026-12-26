@@ -66,7 +66,7 @@ describe("File watch client transport recovery", () => {
       requests.map(({ type }) => type),
       ["subscribe", "unsubscribe", "close"],
     );
-    assert.ok(!(subscription.dispose.mock.callCount() > 0));
+    assert.equal(subscription.dispose.mock.callCount(), 0);
     releaseOwner.resolve();
     await assert.rejects(
       closing,

@@ -324,7 +324,7 @@ describe("Environment persistence", () => {
       testContext.mock.method(lumine.notifications, "addError", () => {});
 
       await lumine.deserialize({ project: "should work" });
-      assert.ok(!(lumine.notifications.addError.mock.callCount() > 0));
+      assert.equal(lumine.notifications.addError.mock.callCount(), 0);
     });
   });
 

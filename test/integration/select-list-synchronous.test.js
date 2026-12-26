@@ -21,7 +21,7 @@ describe("SelectList synchronous search", () => {
       },
     });
     await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(!(extract.mock.callCount() > 0));
+    assert.equal(extract.mock.callCount(), 0);
     assert.equal(list.filterMatcher, null);
     assert.equal(list.workerPreparation, null);
     const pending = list.setQuery("zolc");

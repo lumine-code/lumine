@@ -231,7 +231,7 @@ describe("TextBuffer known file changes", () => {
 
     assert.equal(buffer.getText(), "replacement");
     assert.equal(buffer.getFileState(), "unmodified");
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
     assert.equal(buffer.undo(), true);
     assert.equal(buffer.getText(), oldText);
     assert.equal(buffer.getFileState(), "modified");
@@ -258,7 +258,7 @@ describe("TextBuffer known file changes", () => {
 
     assert.equal(buffer.getText(), "before replacement after\nunsaved");
     assert.equal(buffer.getFileState(), "modified");
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
     assert.equal(buffer.undo(), true);
     assert.equal(buffer.getText(), "before replacement after");
     assert.equal(buffer.getFileState(), "unmodified");
@@ -353,7 +353,7 @@ describe("TextBuffer known file changes", () => {
     assert.equal(buffer.getText(), originalText);
     assert.equal(buffer.buffer.baseTextDigest(), originalBase);
     assert.equal(buffer.getFileState(), "conflicted");
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
   });
 
   it("does not reapply an already synchronized disk generation", async (t) => {
@@ -369,7 +369,7 @@ describe("TextBuffer known file changes", () => {
 
     assert.equal(buffer.getText(), "replacement unsaved");
     assert.equal(buffer.getFileState(), "modified");
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
     buffer.undo();
     assert.equal(buffer.getText(), "replacement");
     assert.equal(buffer.getFileState(), "unmodified");
@@ -386,7 +386,7 @@ describe("TextBuffer known file changes", () => {
 
     assert.equal(buffer.getText(), "target unsaved");
     assert.equal(buffer.getFileState(), "modified");
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
     buffer.undo();
     assert.equal(buffer.getText(), oldText);
     assert.equal(buffer.getFileState(), "unmodified");

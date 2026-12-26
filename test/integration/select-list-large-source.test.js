@@ -74,8 +74,8 @@ describe("SelectList large sources", () => {
     assert.equal(list.getItemCount(), values.length);
     assert.equal(list.getMatchCount(), values.length);
     await list.selectIndex(1);
-    assert.ok(!(list.model.getItems.mock.callCount() > 0));
-    assert.ok(!(list.model.getFilteredItems.mock.callCount() > 0));
+    assert.equal(list.model.getItems.mock.callCount(), 0);
+    assert.equal(list.model.getFilteredItems.mock.callCount(), 0);
   });
 
   it("copies a published source only when an item observer needs a snapshot", async (t) => {

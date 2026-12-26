@@ -25,7 +25,7 @@ describe("SelectList score cache", () => {
         await list.setQuery("");
         await list.setQuery("al");
         assert.equal(modifier.mock.callCount(), 2);
-        if (worker) assert.ok(!(preparation.client.request.mock.callCount() > 0));
+        if (worker) assert.equal(preparation.client.request.mock.callCount(), 0);
         wanted = "alpine";
         await list.refreshScores();
         assert.deepEqual(list.getFilteredItems(), ["alpine"]);

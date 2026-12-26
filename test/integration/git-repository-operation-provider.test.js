@@ -785,7 +785,7 @@ describe("GitRepositoryOperationProvider", () => {
       code: "ERR_GIT_BLOB_SOURCE_UNREADABLE",
       cause,
     });
-    assert.ok(!(exec.mock.callCount() > 0));
+    assert.equal(exec.mock.callCount(), 0);
   });
 
   it("does not accept a missing source beneath a dangling directory link", async (t) => {
@@ -804,7 +804,7 @@ describe("GitRepositoryOperationProvider", () => {
     await assert.rejects(operations.createBlob({ filePath: "parent-link/file.txt" }), {
       code: "ERR_GIT_BLOB_SOURCE_UNSUPPORTED",
     });
-    assert.ok(!(exec.mock.callCount() > 0));
+    assert.equal(exec.mock.callCount(), 0);
   });
 
   it("rejects a snapshot if its source disappears while Git hashes it", async () => {

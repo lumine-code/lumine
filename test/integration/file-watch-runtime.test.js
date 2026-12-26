@@ -769,10 +769,10 @@ describe("File watch runtime", () => {
       await service.dispatch("handoff", { type: "ack", sequence: delivered[index].sequence });
     }
     assert.ok(
-      ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
-        delivered.filter((event) => event.type === "changes").flatMap((event) => event.payload),
-        { action: "created", path: target },
-      ),
+      delivered
+        .filter((event) => event.type === "changes")
+        .flatMap((event) => event.payload)
+        .some((item) => isDeepStrictEqual(item, { action: "created", path: target })),
     );
     await service.closeOwner("handoff");
   });

@@ -59,8 +59,8 @@ describe("EditorViewport", () => {
     editor.getBuffer().insert([0, 0], "prefix");
     clock.tick(editor.getBuffer().stoppedChangingDelay + 150);
     assert.equal(tracker.visibleRangeForEditor(editor), null);
-    assert.ok(!(measure.mock.callCount() > 0));
-    assert.ok(!(stale.mock.callCount() > 0));
+    assert.equal(measure.mock.callCount(), 0);
+    assert.equal(stale.mock.callCount(), 0);
 
     element.style.removeProperty("display");
     element.getComponent().didShow();
@@ -77,7 +77,7 @@ describe("EditorViewport", () => {
     tracker.watchEditor(editor);
     tracker.unwatchEditor(editor);
     tracker.watchEditor(editor);
-    assert.ok(!(stale.mock.callCount() > 0));
+    assert.equal(stale.mock.callCount(), 0);
     await Promise.resolve();
     assert.equal(stale.mock.callCount(), 1);
   });
@@ -89,7 +89,7 @@ describe("EditorViewport", () => {
     tracker.onDidBecomeStale(stale);
     tracker.watchEditor(editor);
     clock.tick(150);
-    assert.ok(!(stale.mock.callCount() > 0));
+    assert.equal(stale.mock.callCount(), 0);
     assert.equal(tracker.visibleRangeForEditor(editor), null);
   });
 
@@ -105,6 +105,6 @@ describe("EditorViewport", () => {
     editor.destroy();
     clock.tick(150);
     assert.deepEqual(globalThis.callArgs(destroyed), [[editor]]);
-    assert.ok(!(stale.mock.callCount() > 0));
+    assert.equal(stale.mock.callCount(), 0);
   });
 });

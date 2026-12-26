@@ -36,14 +36,14 @@ describe("Environment open project", () => {
         await lumine.workspace.open();
         testContext.mock.method(lumine.workspace, "open", () => {});
         lumine.openInitialEmptyEditorIfNecessary();
-        assert.ok(!(lumine.workspace.open.mock.callCount() > 0));
+        assert.equal(lumine.workspace.open.mock.callCount(), 0);
       });
 
       it("does not open an empty buffer when core.openEmptyEditorOnStart is false", (testContext) => {
         lumine.config.set("core.openEmptyEditorOnStart", false);
         testContext.mock.method(lumine.workspace, "open", () => {});
         lumine.openInitialEmptyEditorIfNecessary();
-        assert.ok(!(lumine.workspace.open.mock.callCount() > 0));
+        assert.equal(lumine.workspace.open.mock.callCount(), 0);
       });
     });
 
@@ -63,7 +63,7 @@ describe("Environment open project", () => {
 
       it("does not open an empty buffer", () => {
         lumine.openInitialEmptyEditorIfNecessary();
-        assert.ok(!(lumine.workspace.open.mock.callCount() > 0));
+        assert.equal(lumine.workspace.open.mock.callCount(), 0);
       });
     });
   });
@@ -96,7 +96,7 @@ describe("Environment open project", () => {
         );
         await lumine.addProjectFolder();
         assert.deepEqual(lumine.project.getPaths(), [tempDirectory]);
-        assert.ok(!(lumine.attemptRestoreProjectStateForPaths.mock.callCount() > 0));
+        assert.equal(lumine.attemptRestoreProjectStateForPaths.mock.callCount(), 0);
       });
     });
 
@@ -130,7 +130,7 @@ describe("Environment open project", () => {
 
         it("does not attempt to restore the project state, instead adding the project paths", async () => {
           await lumine.addProjectFolder();
-          assert.ok(!(lumine.attemptRestoreProjectStateForPaths.mock.callCount() > 0));
+          assert.equal(lumine.attemptRestoreProjectStateForPaths.mock.callCount(), 0);
           assert.deepEqual(lumine.project.getPaths(), [openedPath, specRoot]);
         });
       });
@@ -217,7 +217,7 @@ describe("Environment open project", () => {
             [specRoot],
             [path.resolve(__dirname, "../../spec/fixtures/sample.js")],
           );
-          assert.ok(!(lumine.window.confirm.mock.callCount() > 0));
+          assert.equal(lumine.window.confirm.mock.callCount(), 0);
         });
       });
     });

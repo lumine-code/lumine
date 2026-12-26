@@ -39,7 +39,7 @@ describe("Environment open locations", () => {
           });
           try {
             await lumine.openLocations([{ pathToOpen, opener: "text-editor" }]);
-            assert.ok(!(openViewer.mock.callCount() > 0));
+            assert.equal(openViewer.mock.callCount(), 0);
             assert.equal(lumine.workspace.getActiveTextEditor().getPath(), pathToOpen);
           } finally {
             registration.dispose();
@@ -302,7 +302,7 @@ describe("Environment open locations", () => {
         it("does not attempt to restore the project state, instead adding the project paths", async () => {
           const pathToOpen = path.join(specRoot, "fixtures");
           await lumine.openLocations([{ pathToOpen, exists: true, isDirectory: true }]);
-          assert.ok(!(lumine.attemptRestoreProjectStateForPaths.mock.callCount() > 0));
+          assert.equal(lumine.attemptRestoreProjectStateForPaths.mock.callCount(), 0);
           assert.deepEqual(lumine.project.getPaths(), [specRoot, pathToOpen]);
         });
 

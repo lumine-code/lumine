@@ -801,7 +801,7 @@ describe("FileIndex", () => {
 
       await emit([{ action: "created", path: created }]);
 
-      assert.ok(!(refreshStatusSnapshot.mock.callCount() > 0));
+      assert.equal(refreshStatusSnapshot.mock.callCount(), 0);
       assert.equal(index.has(created), true);
     });
   });
@@ -973,7 +973,7 @@ describe("FileIndex", () => {
         checkIgnoredPaths.mock.calls.at(-1).arguments[0].slice().sort(),
         [ignored, visible].sort(),
       );
-      assert.ok(!(refreshStatusSnapshot.mock.callCount() > 0));
+      assert.equal(refreshStatusSnapshot.mock.callCount(), 0);
       assert.equal(index.has(visible), true);
       assert.equal(index.has(ignored), false);
     });

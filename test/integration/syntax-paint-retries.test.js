@@ -50,8 +50,8 @@ describe("Syntax paint retries with renderer timers", () => {
     retries.update();
     retries.clear();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.ok(!(fired.mock.callCount() > 0));
-    assert.ok(!(ready.mock.callCount() > 0));
+    assert.equal(fired.mock.callCount(), 0);
+    assert.equal(ready.mock.callCount(), 0);
     assert.equal(retries.timer, null);
     assert.equal(retries.next(), null);
   });

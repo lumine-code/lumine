@@ -47,8 +47,8 @@ describe("Environment lifecycle", () => {
       const resetting = environment.reset();
       try {
         await flushMicrotasks();
-        assert.ok(!(packages.mock.callCount() > 0));
-        assert.ok(!(resetWorkspace.mock.callCount() > 0));
+        assert.equal(packages.mock.callCount(), 0);
+        assert.equal(resetWorkspace.mock.callCount(), 0);
         assert.equal(pane.isDestroyed(), false);
         await assert.rejects(
           workspace.runWindowOperation([main], () => {}),
@@ -93,7 +93,7 @@ describe("Environment lifecycle", () => {
       assert.ok(disconnect.mock.callCount() > 0);
       assert.equal(views.participantObservers.size, 0);
       views.performDocumentUpdate();
-      assert.ok(!(update.mock.callCount() > 0));
+      assert.equal(update.mock.callCount(), 0);
       root.remove();
     });
 
@@ -198,9 +198,9 @@ describe("Environment lifecycle", () => {
       finishReset();
 
       assert.equal((await reset).code, "ABORT_ERR");
-      assert.ok(!(resetWorkspace.mock.callCount() > 0));
-      assert.ok(!(resetProject.mock.callCount() > 0));
-      assert.ok(!(clearFactory.mock.callCount() > 0));
+      assert.equal(resetWorkspace.mock.callCount(), 0);
+      assert.equal(resetProject.mock.callCount(), 0);
+      assert.equal(clearFactory.mock.callCount(), 0);
       assert.equal(workspace.isDestroyed(), true);
       assert.equal(project.isDestroyed(), true);
       assert.equal(factory.destroyed, true);

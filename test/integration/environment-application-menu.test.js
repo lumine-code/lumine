@@ -118,7 +118,7 @@ describe("Environment application menu", () => {
         applicationMenu: true,
         scope: ".native-menu-command-target",
       });
-      assert.ok(!(dispatched.mock.callCount() > 0));
+      assert.equal(dispatched.mock.callCount(), 0);
 
       original.className = "native-menu-command-target";
       original.focus();
@@ -128,7 +128,7 @@ describe("Environment application menu", () => {
       lumine.dispatchApplicationMenuCommand("native-menu-spec:run", null, {
         applicationMenu: true,
       });
-      assert.ok(!(dispatched.mock.callCount() > 0));
+      assert.equal(dispatched.mock.callCount(), 0);
     });
 
     it("keeps the addressed document even if another presentation becomes focused", (testContext) => {

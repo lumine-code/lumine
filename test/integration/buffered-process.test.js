@@ -24,7 +24,7 @@ if (process.platform === "win32") {
         ["/PID", "321", "/T", "/F"],
         { windowsHide: true, stdio: "ignore" },
       ]);
-      assert.ok(!(complete.mock.callCount() > 0));
+      assert.equal(complete.mock.callCount(), 0);
       helper.emit("error", error);
       helper.emit("close", 0, null);
       assert.equal(complete.mock.callCount(), 1);
@@ -56,7 +56,7 @@ describe("BufferedProcess", function () {
     const command = new BufferedProcess({ command: "cancelled", autoStart: false });
     command.kill();
     command.start();
-    assert.ok(!(spawn.mock.callCount() > 0));
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
   describe("when a bad command is specified", function () {
@@ -87,7 +87,7 @@ describe("BufferedProcess", function () {
             bufferedProcess.onWillThrowError(errorSpy);
           });
 
-          assert.ok(!(window.onerror.mock.callCount() > 0));
+          assert.equal(window.onerror.mock.callCount(), 0);
           assert.ok(errorSpy.mock.callCount() > 0);
           assert.ok(
             errorSpy.mock.calls
@@ -128,7 +128,7 @@ describe("BufferedProcess", function () {
             bufferedProcess.onWillThrowError(errorSpy);
           });
 
-          assert.ok(!(window.onerror.mock.callCount() > 0));
+          assert.equal(window.onerror.mock.callCount(), 0);
           assert.ok(errorSpy.mock.callCount() > 0);
           assert.ok(
             errorSpy.mock.calls
@@ -258,10 +258,10 @@ describe("BufferedProcess", function () {
         // `taskkill` reads the tree as it runs, so the process itself outlives
         // the sweep — killing it first would reparent its children out of
         // reach.
-        assert.ok(!(child.kill.mock.callCount() > 0));
+        assert.equal(child.kill.mock.callCount(), 0);
         sweep.emit("close", 0, null);
         await flushMicrotasks();
-        assert.ok(!(child.kill.mock.callCount() > 0));
+        assert.equal(child.kill.mock.callCount(), 0);
         clock.tick(5000);
         await flushMicrotasks();
         assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
@@ -279,7 +279,7 @@ describe("BufferedProcess", function () {
         child.emit("exit", 1, null);
         sweep.emit("close", 0, null);
         await Promise.resolve();
-        assert.ok(!(child.kill.mock.callCount() > 0));
+        assert.equal(child.kill.mock.callCount(), 0);
         assert.equal(bufferedProcess.process, null);
       });
 

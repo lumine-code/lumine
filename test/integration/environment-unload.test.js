@@ -209,9 +209,9 @@ describe("Environment unload", () => {
           await environment.prepareToUnloadEditorWindow({ id: "refused-close", reason: "close" }),
           false,
         );
-        assert.ok(!(commit.mock.callCount() > 0));
-        assert.ok(!(beginGrammarUnload.mock.callCount() > 0));
-        assert.ok(!(deactivate.mock.callCount() > 0));
+        assert.equal(commit.mock.callCount(), 0);
+        assert.equal(beginGrammarUnload.mock.callCount(), 0);
+        assert.equal(deactivate.mock.callCount(), 0);
         assert.equal(environment.unloading, false);
         assert.equal(environment.document.body.style.opacity, "");
         assert.equal(environment.workspace.windowLifecycleChanging, false);
@@ -262,7 +262,7 @@ describe("Environment unload", () => {
       try {
         const signal = await entered;
         assert.equal(save.mock.callCount(), 1);
-        assert.ok(!(commit.mock.callCount() > 0));
+        assert.equal(commit.mock.callCount(), 0);
         assert.equal(environment.unloading, false);
         if (fails) refuse(new Error("Compiler still writing"));
         else finish();
@@ -307,7 +307,7 @@ describe("Environment unload", () => {
     try {
       await committing;
       assert.equal(save.mock.callCount(), 2);
-      assert.ok(!(deactivate.mock.callCount() > 0));
+      assert.equal(deactivate.mock.callCount(), 0);
       assert.equal(environment.unloading, true);
       assert.equal(environment.document.body.inert, true);
       assert.equal(environment.document.body.style.opacity, "");
@@ -369,8 +369,8 @@ describe("Environment unload", () => {
       assert.equal(auxiliary.body.inert, false);
       assert.equal(previouslyInert.body.inert, true);
       assert.equal(environment.document.body.style.opacity, "");
-      assert.ok(!(begin.mock.callCount() > 0));
-      assert.ok(!(deactivate.mock.callCount() > 0));
+      assert.equal(begin.mock.callCount(), 0);
+      assert.equal(deactivate.mock.callCount(), 0);
     } finally {
       presentations.mock.restore();
       environment.destroy();

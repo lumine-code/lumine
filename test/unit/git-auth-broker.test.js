@@ -175,7 +175,7 @@ describe("GitAuthBroker", () => {
     completeDirectory("provisional-helper-directory");
     assert.equal((await starting).code, "ABORT_ERR");
     await stopped;
-    assert.ok(!(createServer.mock.callCount() > 0));
+    assert.equal(createServer.mock.callCount(), 0);
     assert.deepEqual(
       filesystem.rm.mock.calls.map((call) => call.arguments),
       [
@@ -256,7 +256,7 @@ describe("GitAuthBroker", () => {
         { session: { env: { LUMINE_GIT_AUTH_SESSION: "unknown" } } },
       ),
     );
-    assert.ok(!(promptForInput.mock.callCount() > 0));
+    assert.equal(promptForInput.mock.callCount(), 0);
     const request = requestPrompt(broker, { prompt: "Password:" }, { session }).catch(
       (error) => error,
     );

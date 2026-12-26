@@ -15,7 +15,7 @@ describe("Initial editor highlighting", () => {
       return editor;
     });
     const editor = await workspace.open("background-highlight-fixture.js", { activateItem: false });
-    assert.ok(!(prepare.mock.callCount() > 0));
+    assert.equal(prepare.mock.callCount(), 0);
     assert.equal(workspace.getActivePaneItem(), previous);
     editor.destroy();
     previous.destroy();

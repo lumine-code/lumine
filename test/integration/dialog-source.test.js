@@ -433,7 +433,7 @@ describe("DialogSource", () => {
 
     source.suspend();
     await source.setSource({ mode: "snapshot", load: replacement });
-    assert.ok(!(replacement.mock.callCount() > 0));
+    assert.equal(replacement.mock.callCount(), 0);
 
     await source.resume();
     assert.equal(replacement.mock.callCount(), 1);

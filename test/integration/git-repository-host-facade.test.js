@@ -35,7 +35,7 @@ describe("repository common metadata path", () => {
     try {
       assert.equal(repository.getCommonDirectory(), commonDirectory);
       assert.equal(repository.getPath(), privateDirectory);
-      assert.ok(!(stat.mock.callCount() > 0));
+      assert.equal(stat.mock.callCount(), 0);
     } finally {
       repository.destroy();
     }
@@ -101,10 +101,10 @@ describe("GitRepository host facade", () => {
     await Promise.resolve();
     assert.equal(repo.statusSnapshotSubscriberCount, 0);
     assert.equal(repo.refsSnapshotSubscriberCount, 0);
-    assert.ok(!(status.mock.callCount() > 0));
-    assert.ok(!(refs.mock.callCount() > 0));
-    assert.ok(!(read.mock.callCount() > 0));
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(status.mock.callCount(), 0);
+    assert.equal(refs.mock.callCount(), 0);
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(changed.mock.callCount(), 0);
     subscription.dispose();
     subscription.dispose();
     assert.equal(repo.statusSnapshotSubscriberCount, 0);
@@ -129,7 +129,7 @@ describe("GitRepository host facade", () => {
     controller.abort();
     finish({ status: { fingerprint: "late", unchanged: false, value: statusValue(1) } });
     await assert.rejects(pending);
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
     assert.equal(repo.getStatusSnapshot().initialized, false);
   });
 
@@ -479,7 +479,7 @@ describe("GitRepository host facade", () => {
     assert.equal(changed.mock.calls.at(-1).arguments[0].kind, "status");
     changed.mock.resetCalls();
     await repo.refreshStatusSnapshot();
-    assert.ok(!(changed.mock.callCount() > 0));
+    assert.equal(changed.mock.callCount(), 0);
   });
 
   it("reads an explicit stage-0 index object through the host client", async (t) => {
@@ -994,8 +994,8 @@ describe("GitRepository host facade", () => {
     const event = unavailable.mock.calls.at(-1).arguments[0];
     assert.equal(event.repository, repo);
     assert.equal(event.error, error);
-    assert.ok(!(warning.mock.callCount() > 0));
-    assert.ok(!(diagnostic.mock.callCount() > 0));
+    assert.equal(warning.mock.callCount(), 0);
+    assert.equal(diagnostic.mock.callCount(), 0);
   });
 
   it("does not warn when a background refresh is cancelled", async (t) => {
@@ -1010,8 +1010,8 @@ describe("GitRepository host facade", () => {
       Object.assign(new Error("cancelled"), { code: "ABORT_ERR" }),
     );
 
-    assert.ok(!(warning.mock.callCount() > 0));
-    assert.ok(!(diagnostic.mock.callCount() > 0));
+    assert.equal(warning.mock.callCount(), 0);
+    assert.equal(diagnostic.mock.callCount(), 0);
   });
 
   it("classifies facade reads started after disposal as repository lifecycle", async (t) => {
@@ -1021,7 +1021,7 @@ describe("GitRepository host facade", () => {
 
     await assert.rejects(repo.getCommits(), { code: "ERR_GIT_REPOSITORY_DESTROYED" });
     await assert.rejects(repo.refreshStatusSnapshot(), { code: "ERR_GIT_REPOSITORY_DESTROYED" });
-    assert.ok(!(getHistory.mock.callCount() > 0));
+    assert.equal(getHistory.mock.callCount(), 0);
   });
 
   it("emits unavailable once and still rejects a manual request", async (t) => {

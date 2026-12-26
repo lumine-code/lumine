@@ -48,7 +48,7 @@ describe("Environment error handling", () => {
         emitter.on("change", laterListener);
 
         assert.throws(() => emitter.emit("change", 42), matchesError(error));
-        assert.ok(!(laterListener.mock.callCount() > 0));
+        assert.equal(laterListener.mock.callCount(), 0);
       });
 
       it("reports an opted-in listener failure and still calls later listeners", async (testContext) => {
@@ -114,7 +114,7 @@ describe("Environment error handling", () => {
         environment = null;
         laterListener.mock.resetCalls();
         assert.throws(() => emitter.emit("change", 43), matchesError(error));
-        assert.ok(!(laterListener.mock.callCount() > 0));
+        assert.equal(laterListener.mock.callCount(), 0);
       });
     });
 
@@ -192,8 +192,8 @@ describe("Environment error handling", () => {
         );
         window.onerror("ResizeObserver loop limit exceeded", "abc", 2, 3, null);
 
-        assert.ok(!(willThrowSpy.mock.callCount() > 0));
-        assert.ok(!(lumine.window.openDevTools.mock.callCount() > 0));
+        assert.equal(willThrowSpy.mock.callCount(), 0);
+        assert.equal(lumine.window.openDevTools.mock.callCount(), 0);
       });
 
       it("still reports an error that merely mentions a ResizeObserver", () => {
@@ -216,8 +216,8 @@ describe("Environment error handling", () => {
         }
 
         assert.ok(willThrowSpy.mock.callCount() > 0);
-        assert.ok(!(lumine.window.openDevTools.mock.callCount() > 0));
-        assert.ok(!(lumine.window.executeJavaScriptInDevTools.mock.callCount() > 0));
+        assert.equal(lumine.window.openDevTools.mock.callCount(), 0);
+        assert.equal(lumine.window.executeJavaScriptInDevTools.mock.callCount(), 0);
       });
     });
 
@@ -314,8 +314,8 @@ describe("Environment error handling", () => {
         window.onunhandledrejection({ reason: error, preventDefault });
 
         assert.ok(preventDefault.mock.callCount() > 0);
-        assert.ok(!(willThrowSpy.mock.callCount() > 0));
-        assert.ok(!(lumine.window.openDevTools.mock.callCount() > 0));
+        assert.equal(willThrowSpy.mock.callCount(), 0);
+        assert.equal(lumine.window.openDevTools.mock.callCount(), 0);
       });
 
       // The reporter opens the dev tools through a promise. Left unhandled,
@@ -337,7 +337,7 @@ describe("Environment error handling", () => {
         lumine.window.openDevTools.mock.resetCalls();
         willThrowSpy.mock.mockImplementation((event) => event.preventDefault());
         reject(new Error("hidden"));
-        assert.ok(!(lumine.window.openDevTools.mock.callCount() > 0));
+        assert.equal(lumine.window.openDevTools.mock.callCount(), 0);
       });
     });
   });

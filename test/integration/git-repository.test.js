@@ -98,7 +98,7 @@ describe("GitRepository", () => {
       repo = await CoreGitRepository.open(path.join(workingDirectory, "a.txt"));
 
       assert.notEqual(repo, null);
-      assert.ok(!(realpathSync.mock.callCount() > 0));
+      assert.equal(realpathSync.mock.callCount(), 0);
     });
   });
 
@@ -158,7 +158,7 @@ describe("GitRepository", () => {
         repo.relativize(path.join(workingDirectory, "src", `file-${index}.js`));
       }
 
-      assert.ok(!(realpathSync.mock.callCount() > 0));
+      assert.equal(realpathSync.mock.callCount(), 0);
     });
 
     it("routes paths inside a bare repository through its Git directory", async () => {
@@ -363,7 +363,7 @@ describe("GitRepository", () => {
         )(failure),
       );
       assert.equal(editor.getText(), "unsaved changes");
-      assert.ok(!(reload.mock.callCount() > 0));
+      assert.equal(reload.mock.callCount(), 0);
     });
 
     it("preserves unsaved edits when no restore operation is available", async (t) => {
@@ -372,7 +372,7 @@ describe("GitRepository", () => {
       const reload = t.mock.method(editor.getBuffer(), "reload");
       assert.equal(await repo.checkoutHeadForEditor(editor), false);
       assert.equal(editor.getText(), "unsaved changes");
-      assert.ok(!(reload.mock.callCount() > 0));
+      assert.equal(reload.mock.callCount(), 0);
     });
   });
 
@@ -1247,7 +1247,7 @@ describe("GitRepository", () => {
       outsideEditor.insertNewline();
       const refresh = t.mock.method(repository, "scheduleStatusSnapshotRefresh", () => {});
       await outsideEditor.save();
-      assert.ok(!(refresh.mock.callCount() > 0));
+      assert.equal(refresh.mock.callCount(), 0);
     });
 
     it("stops listening to the buffer when the repository is destroyed (regression)", () => {
