@@ -74,3 +74,25 @@ test("missing cases and import failures fail the run", (t) => {
     assert.match(result.stderr, /No test files|did not report any tests|loading/);
   }
 });
+
+test("a passing sibling cannot mask an empty file", (t) => {
+  const result = execute(t, ['test("ok", () => {})', ""]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /No tests registered/);
+});
+
+test("nested cleanup errors retain their causes in diagnostics", (t) => {
+  const result = execute(t, [
+    'test("cleanup", () => { throw new AggregateError([new Error("leaked subscription")], "teardown failed"); })',
+  ]);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /leaked subscription/);
+});
+
+test("a nested pending promise fails even when a native handle keeps the host alive", (t) => {
+  const result = execute(t, [
+    'require("node:test").describe("nested", () => test("frozen", () => new Promise(() => {})))',
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /No test progress for 1000 ms in frozen/);
+});

@@ -2,11 +2,13 @@
 
 const { describe, run } = require("node:test");
 const path = require("node:path");
+const { inspect } = require("node:util");
+const { setTimeout: arm, clearTimeout: disarm } = require("node:timers");
 
 // Electron keeps the event loop alive after the last test. Node's in-process
 // runner finalizes the stream on beforeExit. Invoke just its own finalizer
 // once the outer suite has settled, without emitting a process-wide event.
-module.exports = async function runInElectron(files, { setup, report, timeout = 30000 } = {}) {
+module.exports = async function runInElectron(files, { setup, report, timeout = 120000 } = {}) {
   if (!files.length) throw new Error("No test files found.");
   const existing = new Set(process.listeners("beforeExit"));
   const events = run({
@@ -23,20 +25,52 @@ module.exports = async function runInElectron(files, { setup, report, timeout = 
         }
       });
     },
-    timeout,
   });
   const listeners = process.listeners("beforeExit").filter((fn) => !existing.has(fn));
   if (listeners.length !== 1) throw new Error("Cannot identify the Node test finalizer.");
   let summary;
-  for await (const { type, data } of events) {
-    if (type === "test:complete" && data.nesting === 0) await listeners[0]();
-    if (type === "test:summary") summary = data;
-    if (report) report(type, data);
-    else if (type === "test:fail") {
-      const error = data.details.error;
-      console.error(data.name, error.cause?.stack || error.stack);
+  let declared = false;
+  const emptyFiles = [];
+  // Node's run({timeout}) does not bound tests inside nested describe()
+  // blocks with isolation disabled. Give explicit test timeouts priority
+  // and stop a stalled window if no case finishes within the outer budget.
+  let watchdog, stalled;
+  try {
+    for await (const { type, data } of events) {
+      if (type === "test:dequeue" && !stalled) {
+        disarm(watchdog);
+        watchdog = arm(() => {
+          stalled = new Error(
+            "No test progress for " + timeout + " ms in " + data.name + " (" + data.file + ")",
+          );
+          listeners[0](true);
+        }, timeout);
+      }
+      // Results are emitted in declaration order. A skipped suite also counts
+      // as a declaration, but an empty file cannot hide behind passing siblings.
+      if (type === "test:pass" || type === "test:fail") {
+        if (data.nesting === 2) declared = true;
+        if (data.nesting === 1) {
+          if (!declared && type === "test:pass") emptyFiles.push(data.name);
+          declared = false;
+        }
+      }
+      if (type === "test:complete" && data.nesting === 0 && !stalled) {
+        disarm(watchdog);
+        await listeners[0]();
+      }
+      if (type === "test:summary") summary = data;
+      if (report) report(type, data);
+      else if (type === "test:fail") {
+        const error = data.details.error;
+        console.error(data.name, inspect(error.cause ?? error, { depth: 4 }));
+      }
     }
+  } finally {
+    disarm(watchdog);
   }
+  if (stalled) throw stalled;
   if (!summary?.counts.tests) throw new Error("The test suite did not report any tests.");
+  if (emptyFiles.length) throw new Error("No tests registered by " + emptyFiles.join(", "));
   return summary;
 };

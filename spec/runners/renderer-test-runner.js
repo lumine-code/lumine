@@ -1,7 +1,8 @@
 "use strict";
 
 const fs = require("@lumine-code/fs-plus");
-const { beforeEach, afterEach, describe, it } = require("node:test");
+const { inspect } = require("node:util");
+const { beforeEach, afterEach, describe, it, mock } = require("node:test");
 const runInElectron = require("./node-test-runner");
 const { registerTestModule } = require("../../src/module-loader");
 const focusTestWindow = require("../../src/focus-test-window");
@@ -33,11 +34,14 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
   const focusOptions = () => ({
     skip: !process.env.CI && !document.hasFocus() && "The test window does not have focus",
   });
-  window.describeWithDocumentFocus = (title, body) =>
-    describe(title, focusOptions(), () => {
+  window.describeWithDocumentFocus = (title, body) => {
+    const options = focusOptions();
+    if (options.skip) return it.skip(title, options, () => {});
+    return describe(title, () => {
       beforeEach(() => focusTestWindow());
       body();
     });
+  };
   window.itWithDocumentFocus = (title, body) =>
     it(title, focusOptions(), async (t) => {
       await focusTestWindow();
@@ -64,7 +68,7 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
   window.addEventListener("unhandledrejection", onError);
   try {
     const { counts, success } = await runInElectron([...files], {
-      timeout: process.env.CI ? 120000 : 5000,
+      timeout: 180000,
       setup() {
         if (process.env.CI) beforeEach(() => focusTestWindow());
         beforeEach((t) => prepareEditor((target, method, fn) => t.mock.method(target, method, fn)));
@@ -72,16 +76,20 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
           try {
             ensureNoDeprecatedFunctionCalls();
           } finally {
-            await lumine.reset();
-            content.replaceChildren();
-            await warnIfLeakingPathSubscriptions(t.fullName);
+            try {
+              await lumine.reset();
+              await warnIfLeakingPathSubscriptions(t.fullName);
+            } finally {
+              content.replaceChildren();
+              mock.reset();
+            }
           }
         });
       },
       report(type, data) {
         if (type === "test:fail") {
           const error = data.details.error;
-          write("FAIL " + data.name + "\n" + (error.cause?.stack || error.stack));
+          write("FAIL " + data.name + "\n" + inspect(error.cause ?? error, { depth: 4 }));
         } else if (type === "test:pass" && data.details.type !== "suite") {
           write((data.skip ? "SKIP " : data.todo ? "TODO " : "PASS ") + data.name);
         }
