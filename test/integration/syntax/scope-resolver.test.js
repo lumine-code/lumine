@@ -950,6 +950,42 @@ describe("ScopeResolver", () => {
       );
     });
 
+    it("reuses positive and negative ancestor results only within one tree and pass", () => {
+      const resolver = new ScopeResolver({ buffer, grammar });
+      const test = (node, type) =>
+        ScopeResolver.TESTS.descendantOfType(node, type, undefined, resolver);
+      let reads = 0;
+      const tree = {};
+      const outer = { id: 1, type: "function", tree };
+      const parent = {
+        id: 2,
+        type: "block",
+        tree,
+        get parent() {
+          reads++;
+          return outer;
+        },
+      };
+      for (let id = 3; id < 103; id++) {
+        const node = { id, type: "identifier", parent, tree };
+        assert.equal(test(node, "function method"), true);
+        assert.equal(test(node, "comment"), false);
+      }
+      assert.equal(reads, 2);
+      assert.equal(test(parent, "block"), false);
+      assert.equal(test({ tree, parent }, "block"), true);
+      assert.equal(reads, 3);
+      const other = {};
+      assert.equal(
+        test({ tree: other, parent: { id: 2, type: "comment", tree: other } }, "comment"),
+        true,
+      );
+      resolver.reset();
+      assert.equal(test({ tree, parent }, "comment"), false);
+      assert.equal(reads, 4);
+      resolver.destroy();
+    });
+
     it("supports test.descendantOfType", async () => {
       await grammar.setQueryForTest(
         "highlightsQuery",

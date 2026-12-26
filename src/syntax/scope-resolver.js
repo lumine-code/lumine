@@ -5,6 +5,7 @@ const { rangeIsBlank } = require("../text/text-source");
 const matchScopePattern = require("./scope-regex-match");
 
 const EMPTY_PROPERTIES = Object.freeze({});
+const MAX_ANCESTOR_RESULTS = 4096;
 
 // TODO: These utility functions are duplicated between this file and
 // `tree-sitter-language-mode.js`. Eventually they might need to be moved
@@ -187,6 +188,7 @@ class ScopeResolver {
     this.rangeData = new Map();
     this.patternCache = new Map();
     this.fieldIndexCache = new Map();
+    this.ancestorResults = null;
     this.configCache = ConfigCache.forConfig(this.config).getCacheForGrammar(this.grammar);
   }
 
@@ -654,6 +656,7 @@ class ScopeResolver {
     this.boundarySequence = 0;
     this.rangeData.clear();
     this.fieldIndexCache.clear();
+    this.ancestorResults = null;
   }
 
   destroy() {
@@ -865,18 +868,40 @@ ScopeResolver.TESTS = {
 
   // Passes if this node has any node of the given type(s) in its ancestor
   // chain.
-  descendantOfType(node, type) {
-    let multiple = type.includes(" ");
-    let target = multiple ? type.split(/\s+/) : type;
-    let current = node;
-    while ((current = current.parent)) {
-      if (multiple && target.includes(current.type)) {
-        return true;
-      } else if (!multiple && target === current.type) {
-        return true;
+  descendantOfType(node, type, _existingData, instance) {
+    // Sibling captures share an ancestor chain. Cache the answer including
+    // each visited parent, but start at the parent to exclude the node itself.
+    // Tree-sitter can reuse node IDs across different trees.
+    let results;
+    if (instance && node.tree) {
+      const trees = (instance.ancestorResults ??= new WeakMap());
+      let predicates = trees.get(node.tree);
+      if (!predicates) trees.set(node.tree, (predicates = new Map()));
+      results = predicates.get(type);
+      if (!results) predicates.set(type, (results = new Map()));
+      if (results.size >= MAX_ANCESTOR_RESULTS) results.clear();
+    }
+
+    const types = type.includes(" ") ? type.split(/\s+/) : null;
+    const visited = [];
+    let matches = false;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      const id = parent.id;
+      if (results && id != null) {
+        const cached = results.get(id);
+        if (cached !== undefined) {
+          matches = cached;
+          break;
+        }
+        if (results.size + visited.length < MAX_ANCESTOR_RESULTS) visited.push(id);
+      }
+      if (types ? types.includes(parent.type) : parent.type === type) {
+        matches = true;
+        break;
       }
     }
-    return false;
+    for (const id of visited) results.set(id, matches);
+    return matches;
   },
 
   // Passes if this node's parent is of the given type(s).
