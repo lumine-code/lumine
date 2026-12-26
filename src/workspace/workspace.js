@@ -153,6 +153,12 @@ function hasPaneItemsToDeserialize(root) {
  * method. Otherwise it should return the element you want to display to
  * represent this item.
  *
+ * A large view can opt into retaining layout between tab switches by setting
+ * `data-retain-pane-layout` on a plain, non-interactive `div` root. Keep focus,
+ * scrolling and controls inside that root. While inactive its box retains its
+ * dimensions, so use `data-active-pane-item` to determine which view is current.
+ * The browser skips rendering and interaction with the inactive contents.
+ *
  * #### `destroy()`
  *
  * Destroys the item. This will be called when the item is removed from its

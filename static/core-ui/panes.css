@@ -94,6 +94,18 @@ lumine-pane-container {
         background-color: var(--pane-item-background-color);
       }
 
+      /* Expensive views can retain layout inside a neutral container. Skip
+         the descendants and clip the host itself out of paint and hit tests.
+         A host that acquires its own interaction or role must disappear too. */
+      > div[data-pane-layout-inactive] {
+        content-visibility: hidden;
+        clip-path: inset(100%);
+
+        &:is([tabindex], [contenteditable], [role], [draggable="true"]) {
+          display: none !important;
+        }
+      }
+
       > *,
       > lumine-text-editor.react > * {
         position: absolute;

@@ -205,3 +205,38 @@ it("preserves a hidden view's layout when another pane activates it", () => {
   assert.equal(moved.element.parentNode === target.getElement().itemViews, true);
   assertActive(original);
 });
+
+it("keeps a retained view out of hit testing and focus while preserving its box", async () => {
+  const element = document.createElement("div");
+  element.setAttribute("data-retain-pane-layout", "");
+  const control = document.createElement("button");
+  control.textContent = "Notebook action";
+  element.append(control);
+  const retained = { element, canCopy: () => false };
+  const other = itemFor("foreground");
+  lumine.workspace.getElement().style.cssText =
+    "position:fixed;left:0;top:0;width:500px;height:340px";
+  pane.activateItem(retained);
+  assert.ok(element.clientHeight > 0);
+  const height = element.clientHeight;
+  control.focus();
+  assert.equal(document.activeElement, control);
+  pane.activateItem(other);
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  assert.equal(element.clientHeight, height);
+  assert.equal(getComputedStyle(element).contentVisibility, "hidden");
+  assert.equal(control.checkVisibility(), false);
+  assert.ok(!document.elementsFromPoint(200, 150).some((node) => element.contains(node)));
+  control.focus();
+  assert.ok(!element.contains(document.activeElement));
+  element.tabIndex = -1;
+  element.focus();
+  assert.ok(!element.contains(document.activeElement));
+  assert.equal(element.clientHeight, 0);
+  element.removeAttribute("tabindex");
+  pane.activateItem(retained);
+  assert.equal(element.clientHeight, height);
+  assert.equal(control.checkVisibility(), true);
+  control.focus();
+  assert.equal(document.activeElement, control);
+});

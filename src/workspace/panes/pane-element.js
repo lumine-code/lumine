@@ -260,11 +260,16 @@ class PaneElement extends HTMLElement {
   }
 
   showItemView(itemView) {
+    itemView.removeAttribute("data-pane-layout-inactive");
     if (itemView.style.display === "none")
       itemView.style.display = this.inlineDisplayStyles.get(itemView) ?? "";
   }
 
   hideItemView(itemView) {
+    if (itemView.localName === "div" && itemView.hasAttribute("data-retain-pane-layout")) {
+      itemView.setAttribute("data-pane-layout-inactive", "");
+      return;
+    }
     const inlineDisplayStyle = itemView.style.display;
     if (inlineDisplayStyle !== "none") {
       if (inlineDisplayStyle != null) {
@@ -284,6 +289,7 @@ class PaneElement extends HTMLElement {
       if (this.visibleItemView === viewToRemove) this.visibleItemView = null;
       if (!retainView && (!moved || viewToRemove.parentNode === this.itemViews))
         viewToRemove.remove();
+      if (!viewToRemove.parentNode) viewToRemove.removeAttribute("data-pane-layout-inactive");
       // Removing the focused element drops focus on `body` without firing any
       // blur event, so nothing downstream can notice. This is how destroying
       // the last item used to unfocus the workspace: `activeItemChanged(null)`
