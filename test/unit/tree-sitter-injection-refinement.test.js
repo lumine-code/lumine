@@ -1,3 +1,7 @@
+const {
+  collectStaticInjectionCandidatesInChunks,
+  collectInjectionCandidateNodesInChunks,
+} = require("../../src/syntax/tree-sitter/injection-candidates");
 const { before, after, test } = require("node:test");
 const assert = require("node:assert/strict");
 const Host = require("../../src/syntax/worker/host");
@@ -97,8 +101,8 @@ async function collect(kind, text, outcome = () => {}, cancelAfterYield = false)
   ];
   const result =
     kind === "static"
-      ? await layer._collectStaticInjectionCandidatesInChunks(...args)
-      : await layer._collectInjectionCandidateNodesInChunks(...args, {});
+      ? await collectStaticInjectionCandidatesInChunks(layer, ...args)
+      : await collectInjectionCandidateNodesInChunks(layer, ...args, {});
   return { result, calls, yields };
 }
 

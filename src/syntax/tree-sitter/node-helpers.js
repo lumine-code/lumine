@@ -38,4 +38,24 @@ function resolveNodePosition(node, descriptor) {
   return result[lastPart];
 }
 
-module.exports = { comparePoints, rangeForNode, resolveNodePosition };
+function nodeBreadth(node) {
+  return node.endIndex - node.startIndex;
+}
+
+function isBetweenPoints(point, a, b) {
+  let comp = comparePoints(a, b);
+  let lesser = comp > 0 ? b : a;
+  let greater = comp > 0 ? a : b;
+  return comparePoints(point, lesser) >= 0 && comparePoints(point, greater) <= 0;
+}
+
+const matchesAnyNode = () => true;
+
+module.exports = {
+  comparePoints,
+  rangeForNode,
+  resolveNodePosition,
+  nodeBreadth,
+  isBetweenPoints,
+  matchesAnyNode,
+};
