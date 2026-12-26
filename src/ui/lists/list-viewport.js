@@ -111,6 +111,37 @@ module.exports = class ListViewport {
     return this.positions.get(this.key(item)) ?? -1;
   }
 
+  // Keys are stored in publication order. Compare them as we read the new
+  // items, allocating a fresh index only at the first difference. Rows with
+  // new data still rebind even when all measurements can be retained.
+  layoutFor(items) {
+    const old = this.geometry;
+    const sameShape = items.length === old.count && this.estimate === old.estimate;
+    const oldKeys = sameShape && this.positions.keys();
+    let positions = sameShape ? this.positions : new Map();
+    let geometry = sameShape ? old : new ListGeometry(items.length, this.estimate);
+    for (let i = 0; i < items.length; i++) {
+      const key = this.key(items[i]);
+      if (positions === this.positions) {
+        if (Object.is(key, oldKeys.next().value)) continue;
+        positions = new Map();
+        geometry = new ListGeometry(items.length, this.estimate);
+        for (const [prior, index] of this.positions) {
+          if (index === i) break;
+          positions.set(prior, index);
+          if (old.sizes) geometry.measure(index, old.sizes[index]);
+        }
+      }
+      if (positions.has(key)) throw new Error("Duplicate list row key");
+      positions.set(key, i);
+      if (old.sizes) {
+        const previous = this.positions.get(key);
+        if (previous != null) geometry.measure(i, old.sizes[previous]);
+      }
+    }
+    return { positions, geometry };
+  }
+
   // An immediate jump (e.g. when switching documents) can mount the new
   // window at its destination instead of rendering the old location first.
   setItems(items, { preserve = true, scrollTop } = {}) {
@@ -122,16 +153,10 @@ module.exports = class ListViewport {
       !jump && preserve && this.port.scrollTop > 0
         ? old.anchor(this.port.scrollTop - origin)
         : null;
-    const positions = new Map();
-    const geometry = new ListGeometry(items.length, this.estimate);
-    for (let i = 0; i < items.length; i++) {
-      const key = this.key(items[i]);
-      if (positions.has(key)) throw new Error("Duplicate list row key");
-      positions.set(key, i);
-      const previous = this.positions.get(key);
-      if (previous != null && old.sizes) geometry.measure(i, old.size(previous));
-    }
-    const next = anchor && positions.get(this.key(this.items[anchor.index]));
+    const { positions, geometry } = this.layoutFor(items);
+    const sameOrder = positions === this.positions;
+    const next =
+      anchor && (sameOrder ? anchor.index : positions.get(this.key(this.items[anchor.index])));
     const top = jump
       ? scrollTop
       : !preserve
@@ -141,7 +166,7 @@ module.exports = class ListViewport {
           : this.port.scrollTop;
     const kept = new Map();
     for (const [index, entry] of this.mounted) {
-      const replacement = positions.get(this.key(this.items[index]));
+      const replacement = sameOrder ? index : positions.get(this.key(this.items[index]));
       if (replacement != null && entry.rebind) {
         entry.rebind(items[replacement], replacement);
         this.byElement.set(entry.element, replacement);

@@ -75,6 +75,110 @@ describe("List geometry and viewport", () => {
     assert.equal(geometry.restore(anchor), 113.5);
     assert.deepEqual(new ListGeometry(0, 12).range(0, 10), { start: 0, end: 0 });
   });
+  it("retains measurements while rebinding updated data in the same key order", () => {
+    const port = document.createElement("div");
+    port.style.cssText = "height:200px;width:230px;overflow:auto";
+    attachToDOM(port);
+    let reads = 0;
+    const viewport = new ListViewport(port, port, {
+      estimate: 20,
+      key(item) {
+        reads++;
+        return item.id;
+      },
+      mount(item) {
+        const element = document.createElement("button");
+        const rebind = (row) => {
+          element.textContent = row.name;
+          element.onclick = () => row.select();
+        };
+        rebind(item);
+        return { element, rebind };
+      },
+    });
+    try {
+      let selected;
+      const rows = Array.from({ length: 10000 }, (_, id) => ({
+        id,
+        name: "original",
+        select() {
+          selected = "old";
+        },
+      }));
+      viewport.setItems(rows);
+      const { positions, geometry } = viewport;
+      geometry.measure(2, 31.5);
+      geometry.measure(8000, 29);
+      const top = geometry.offset(500);
+      viewport.setItems(rows, { scrollTop: top });
+      const row = viewport.elementAt(500);
+      row.focus({ preventScroll: true });
+      const updated = rows.map(({ id }) => ({
+        id,
+        name: "updated " + id,
+        select() {
+          selected = id;
+        },
+      }));
+      reads = 0;
+      viewport.setItems(updated);
+      assert.equal(reads, updated.length);
+      assert.equal(viewport.positions, positions);
+      assert.equal(viewport.geometry, geometry);
+      assert.equal(geometry.size(8000), 29);
+      assert.equal(geometry.size(2), 31.5);
+      assert.ok(Math.abs(port.scrollTop - top) <= 1);
+      assert.equal(viewport.elementAt(500), row);
+      assert.equal(row.textContent, "updated 500");
+      assert.equal(document.activeElement, row);
+      row.click();
+      assert.equal(selected, 500);
+      viewport.setItems(updated, { preserve: false });
+      assert.equal(port.scrollTop, 0);
+    } finally {
+      viewport.dispose();
+      port.remove();
+    }
+  });
+
+  it("validates changed keys before publication and transfers prefix and suffix heights", () => {
+    const port = document.createElement("div");
+    port.style.cssText = "height:200px;width:230px;overflow:auto";
+    attachToDOM(port);
+    const list = new ListViewport(port, port, {
+      estimate: 20,
+      mount: () => document.createElement("div"),
+    });
+    try {
+      const rows = Array.from({ length: 1000 }, (_, i) => i);
+      list.setItems(rows);
+      const { geometry, positions } = list;
+      geometry.measure(1, 21);
+      geometry.measure(998, 20.25);
+      geometry.measure(999, 25);
+      const updated = rows.slice();
+      updated[999] = 50;
+      assert.throws(() => list.setItems(updated), /Duplicate list row key/);
+      assert.equal(list.items, rows);
+      assert.equal(list.positions, positions);
+      assert.equal(list.geometry, geometry);
+      updated[999] = 998;
+      updated[998] = 999;
+      list.setItems(updated);
+      assert.notEqual(list.positions, positions);
+      assert.equal(list.indexOf(999), 998);
+      assert.equal(list.geometry.size(1), 21);
+      assert.equal(list.geometry.size(998), 25);
+      assert.equal(list.geometry.size(999), 20.25);
+      list.setItems([]);
+      assert.equal(list.indexOf(999), -1);
+      assert.equal(list.geometry.height, 0);
+    } finally {
+      list.dispose();
+      port.remove();
+    }
+  });
+
   it("mounts only the requested window on replacement and resumes keyed anchoring", () => {
     const port = document.createElement("div");
     port.style.cssText = "height:200px;width:230px;overflow:auto";
