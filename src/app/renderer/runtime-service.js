@@ -2,11 +2,25 @@
  * @public
  * @status public
  *
- * Renderer-runtime readiness and unhandled-error events.
+ * Renderer readiness, compilation statistics and unhandled-error events.
  */
 class RuntimeService {
   constructor(lumineEnvironment) {
     this.lumineEnvironment = lumineEnvironment;
+  }
+
+  /** @category Compilation */
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Get a snapshot of the current renderer's compile cache counters.
+   *
+   * @returns {Object} Entries keyed by file extension (`.js`, `.jsx`, `.ts` and `.tsx`), each with numeric `hits` and `misses`. A miss means the renderer compiled the file.
+   */
+  getCompileCacheStats() {
+    return structuredClone(require("../../platform/loader/compile-cache").getCacheStats());
   }
 
   /** @category Event Subscription */

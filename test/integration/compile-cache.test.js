@@ -23,6 +23,17 @@ describe("CompileCache", () => {
     CompileCache.setCacheDirectory(originalCacheDir);
   });
 
+  it("reports isolated snapshots of renderer compilation counters to packages", () => {
+    const before = lumine.runtime.getCompileCacheStats();
+    CompileCache.addPathToCache(path.join(fixtures, "typescript", "jsx.tsx"), lumineHome);
+    CompileCache.addPathToCache(path.join(fixtures, "typescript", "jsx.tsx"), lumineHome);
+    const after = lumine.runtime.getCompileCacheStats();
+    assert.deepEqual(before[".tsx"], { hits: 0, misses: 0 });
+    assert.deepEqual(after[".tsx"], { hits: 1, misses: 1 });
+    after[".tsx"].misses = 99;
+    assert.equal(lumine.runtime.getCompileCacheStats()[".tsx"].misses, 1);
+  });
+
   describe("addPathToCache(filePath, lumineHome)", () => {
     describe("when the given file is plain javascript", () => {
       it("does not compile or cache the file", function () {
