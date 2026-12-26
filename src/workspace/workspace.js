@@ -2864,12 +2864,19 @@ module.exports = class Workspace extends Model {
             if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
             // A new file at the requested spelling still belongs to that path.
             // Follow confirmed moves only when that spelling has disappeared.
-            if (!fs.existsSync(uri)) {
+            const kind = await waitForOpen(this.#textFileProbe.kind(uri, requestSignal));
+            if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+            if (!kind) {
               for (const move of moves) uri = move.remapPath(uri);
             }
             moves = this.fileDocuments.getPendingFileMoves(uri);
           }
           openRequest.filePath = uri;
+          if (options.pathKind == null) {
+            const kind = await waitForOpen(this.#textFileProbe.kind(uri, requestSignal));
+            if (!this.#itemOpenRequests.isCurrent(openRequest)) return;
+            options = { ...options, pathKind: kind ?? "file" };
+          }
         }
       } else if (itemOrURI) {
         item = itemOrURI;
@@ -2901,6 +2908,17 @@ module.exports = class Workspace extends Model {
         return;
       }
       if (pathOpener?.sideEffect === true) sideEffectOpener = pathOpener;
+      // Classification and disk reads may finish out of order. An explicit
+      // file open still needs its tab, but must not take back the selection
+      // or close the newer preview. Preview requests themselves are disposable.
+      openRequest.keepWhenLate = Boolean(
+        openRequest.filePath &&
+        !sideEffectOpener &&
+        !options.pending &&
+        !options.split &&
+        !options.activation &&
+        !options.transferred,
+      );
       const splitRelativeToPane = options.pane && DOCK_SPLIT_METHODS.has(options.split);
       const reuseSibling = splitRelativeToPane && options.reuseSplitSibling;
       const scopedDestination = openingWindow || reuseSibling;
@@ -3255,6 +3273,11 @@ module.exports = class Workspace extends Model {
         if (options.pending) pane.setPendingItem(item);
       }
 
+      const keepSelection = this.#itemOpenRequests.shouldOpenInBackground(openRequest, pane);
+      if (keepSelection && pane.hasItem(item)) {
+        opened = true;
+        return;
+      }
       if (!options.pending && !preservePending && pane.getPendingItem() === item) {
         if (!allowPresentation()) return;
         pane.clearPendingItem();
@@ -3271,15 +3294,15 @@ module.exports = class Workspace extends Model {
       const paneOptions = {
         pending: options.pending,
         transferred: options.transferred,
-        ...(preservePending && { preservePending }),
+        ...((preservePending || keepSelection) && { preservePending: true }),
         ...(activateWithItem && { activatePane: true }),
       };
       openRequest.presented = true;
-      if (options.activateItem === false) pane.addItem(item, paneOptions);
+      if (keepSelection || options.activateItem === false) pane.addItem(item, paneOptions);
       else pane.activateItem(item, paneOptions);
       if (!isDestinationCurrent()) return;
 
-      if (options.activatePane !== false && !activateWithItem) {
+      if (!keepSelection && options.activatePane !== false && !activateWithItem) {
         pane.activate();
       }
       if (!isDestinationCurrent()) return;
@@ -3835,7 +3858,9 @@ module.exports = class Workspace extends Model {
     if (!isCurrent()) return;
     const filePath = normalizePathOpening(this.project.resolvePath(uri)).uri;
 
-    const fileSize = filePath == null ? -1 : await this.#textFileProbe.size(filePath, isCurrent);
+    const signal = openRequest?.controller.signal ?? options.signal;
+    const fileSize =
+      filePath == null ? -1 : await this.#textFileProbe.size(filePath, isCurrent, signal);
     if (!isCurrent()) return;
 
     if (fileSize >= this.config.get("core.warnOnLargeFileLimit") * 1048576) {
@@ -3853,7 +3878,6 @@ module.exports = class Workspace extends Model {
       }
     }
 
-    const signal = openRequest?.controller.signal ?? options.signal;
     const opening = this.project.openBufferForEditor(filePath, signal);
     let buffer, editor;
     try {
@@ -4343,6 +4367,11 @@ module.exports = class Workspace extends Model {
   async openPathInNewWindow(uri, options = {}) {
     if (options.signal?.aborted) return;
     ({ uri, options } = normalizePathOpening(this.project.resolvePath(uri), options));
+    if (typeof uri === "string" && path.isAbsolute(uri) && options.pathKind == null) {
+      const kind = await this.#textFileProbe.kind(uri, options.signal);
+      if (options.signal?.aborted) return;
+      options = { ...options, pathKind: kind ?? "file" };
+    }
     const opener = this.resolvePathOpener(uri, { ...options, destination: "new-window" });
     if (!opener) throw new Error("Only local paths can be opened in a new project window");
     const { devMode, safeMode } = this.applicationDelegate.getWindowLoadSettings();

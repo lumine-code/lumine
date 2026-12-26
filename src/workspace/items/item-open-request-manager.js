@@ -169,8 +169,16 @@ module.exports = class ItemOpenRequestManager {
     request.track = !!track;
   }
 
+  shouldOpenInBackground(request, pane) {
+    return request.keepWhenLate && this.#paneSequences.get(pane) > request.sequence;
+  }
+
   activate(request, pane = request?.pane) {
     if (!this.isCurrent(request) || (request.active && request.pane === pane)) return;
+    if (paneIsAlive(pane) && this.shouldOpenInBackground(request, pane)) {
+      this.bindPane(request, pane);
+      return;
+    }
     const state = this.#states.get(request);
     const revision = ++state.revision;
     if (!paneIsAlive(pane) || (this.#paneSequences.get(pane) || 0) > request.sequence) {

@@ -526,9 +526,14 @@ describe("Path openers", () => {
     const destination = pane.splitRight({ activate: false });
     const location = Promise.withResolvers();
     workspace.enablePersistence = true;
-    const load = t.mock.method(workspace.itemLocationStore, "load", () => location.promise);
+    const loading = Promise.withResolvers();
+    const load = t.mock.method(workspace.itemLocationStore, "load", () => {
+      loading.resolve();
+      return location.promise;
+    });
 
     const opening = workspace.open(filePath, { opener: "test-viewer", searchAllPanes: true });
+    await loading.promise;
     assert.deepEqual(globalThis.callArgs(load), [[filePath]]);
     const viewer = makeItem(filePath);
     destination.addItem(viewer);
@@ -693,7 +698,7 @@ describe("Path openers", () => {
     const viewer = workspace.open(filePath, { pane, opener: "test-viewer" });
 
     try {
-      await flushMicrotasks();
+      await viewer;
       assert.deepEqual(
         pane.getItems().map((item) => item.type),
         ["viewer"],
@@ -726,12 +731,11 @@ describe("Path openers", () => {
     const external = workspace.open(filePath, { pane, opener: "external", pending: true });
 
     try {
-      await flushMicrotasks();
+      assert.equal(await external, undefined);
       assert.equal(descriptor.open.mock.callCount(), 1);
     } finally {
       finish.resolve(editor);
     }
-    assert.equal(await external, undefined);
     assert.equal(await text, editor);
     assert.equal(pane.getPendingItem(), editor);
   });

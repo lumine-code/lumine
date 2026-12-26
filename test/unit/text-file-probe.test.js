@@ -82,3 +82,66 @@ it("closes a handle that arrives after cancellation without starting the metadat
   assert.equal(stat.mock.callCount(), 0);
   assert.equal(close.mock.callCount(), 1);
 });
+
+it("shares the limit with path classification and removes cancelled waiters in order", async (t) => {
+  const probe = new TextFileProbe();
+  const gate = Promise.withResolvers();
+  let active = 0,
+    peak = 0;
+  const calls = [];
+  t.mock.method(fs, "stat", async (id) => {
+    calls.push(id);
+    peak = Math.max(peak, ++active);
+    await gate.promise;
+    active--;
+    return { isDirectory: () => id % 2 === 0 };
+  });
+  const first = Array.from({ length: 16 }, (_, i) => probe.kind(i));
+  const open = t.mock.method(fs, "open", async (id) => {
+    calls.push(id);
+    return { stat: async () => ({ size: 12 }), close: async () => {} };
+  });
+  const controller = new AbortController();
+  const size = probe.size(16, current, controller.signal);
+  const queued = Array.from({ length: 80 }, (_, i) => probe.kind(17 + i));
+  controller.abort();
+  assert.equal(await size, -1);
+  assert.equal(open.mock.callCount(), 0);
+  assert.equal(calls.length, 16);
+  gate.resolve();
+  const expected = Array.from({ length: 97 }, (_, i) => i).filter((i) => i !== 16);
+  assert.deepEqual(
+    await Promise.all([...first, ...queued]),
+    expected.map((i) => (i % 2 === 0 ? "directory" : "file")),
+  );
+  assert.deepEqual(calls, expected);
+  assert.equal(peak, 16);
+  assert.equal(await probe.size(97, current), 12);
+});
+
+it("passes a reserved slot through an abort during the handoff", async (t) => {
+  const probe = new TextFileProbe();
+  const queue = [];
+  t.mock.method(fs, "stat", () => {
+    const gate = Promise.withResolvers();
+    queue.push(gate);
+    return gate.promise;
+  });
+  const stat = { isDirectory: () => false };
+  const first = Array.from({ length: 16 }, (_, i) => probe.kind(i));
+  const controller = new AbortController();
+  const cancelled = probe.kind("next", controller.signal);
+  const after = probe.kind("last");
+  queue[0].resolve(stat);
+  await first[0];
+  controller.abort();
+  assert.equal(await cancelled, undefined);
+  assert.equal(queue.length, 17);
+  for (const entry of queue) entry.resolve(stat);
+  await Promise.all(first);
+  assert.equal(await after, "file");
+  const calls = Array.from({ length: 16 }, (_, i) => probe.kind(i));
+  assert.equal(queue.length, 33);
+  for (const entry of queue) entry.resolve(stat);
+  await Promise.all(calls);
+});
