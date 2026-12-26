@@ -1,5 +1,5 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
-const { Point } = require("../buffer/text-buffer");
+const Point = require("../text/point");
 const mergeRanges = require("./selection-merge");
 const columnSelectionRows = require("./column-selection-rows");
 

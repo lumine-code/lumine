@@ -1,9 +1,10 @@
+const { newlineRegex } = require("./line-endings");
 const { PieceTree } = require("./model/text-model");
 
 // Preserve the usual insertion policy without crossing the string limit. Most
 // snapshots already use the requested ending and return their shared root.
 function normalizeLineEndings(text, ending) {
-  if (typeof text === "string") return text.replace(/\r\n|\n|\r/g, ending);
+  if (typeof text === "string") return text.replace(newlineRegex, ending);
   if (!(text instanceof PieceTree))
     throw new TypeError("Expected text or an immutable text snapshot");
   const endings = text.getLineEndings();
@@ -19,7 +20,7 @@ function normalizeLineEndings(text, ending) {
     const joined = pendingCR + chunk;
     pendingCR = joined.endsWith("\r") ? "\r" : "";
     const part = pendingCR ? joined.slice(0, -1) : joined;
-    const normalized = part.replace(/\r\n|\n|\r/g, ending);
+    const normalized = part.replace(newlineRegex, ending);
     const inserted = normalized === part ? text.subtext(offset, offset + part.length) : normalized;
     result = result.replace(result.length, result.length, inserted);
     offset += part.length;

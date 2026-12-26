@@ -8,7 +8,8 @@ const DocumentSyntaxPolicy = require("./document-syntax-policy");
 const SuspendedSyntaxLanguageMode = require("./suspended-syntax-language-mode");
 const GrammarSelection = require("./grammar-selection");
 const path = require("path");
-const { Point, Range } = require("../buffer/text-buffer");
+const Point = require("../text/point");
+const Range = require("../text/range");
 const {
   appendLifecycleError,
   captureLifecycleError,

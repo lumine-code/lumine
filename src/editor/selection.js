@@ -1,4 +1,5 @@
-const { Point, Range } = require("../buffer/text-buffer");
+const Point = require("../text/point");
+const Range = require("../text/range");
 const { pick } = require("@lumine-code/underscore-plus");
 const { Emitter } = require("@lumine-code/event-kit");
 

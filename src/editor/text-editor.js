@@ -13,6 +13,7 @@ const Cursor = require("./cursor");
 const Selection = require("./selection");
 const mergeRanges = require("./selection-merge");
 const mutateSelections = require("./operations/multicursor");
+const { rowBounds, inspectRows, indentSource } = require("../text/indentation");
 const RowOperations = require("./operations/rows");
 const { leadingIndentation } = require("../text/text-source");
 const NullGrammar = require("../syntax/null-grammar");
@@ -3790,7 +3791,7 @@ module.exports = class TextEditor {
           // Backward replacements leave all earlier prefixes in snapshot coordinates.
           if (range.start.row !== lastRow) {
             lastRow = range.start.row;
-            const { start, end } = RowOperations.rowBounds(source, lastRow);
+            const { start, end } = rowBounds(source, lastRow);
             indentationLength = leadingIndentation(source, start, end, tabLength).length;
           }
           if (range.start.column >= indentationLength) replace(" ");
@@ -7161,7 +7162,7 @@ module.exports = class TextEditor {
   indentationForBufferRow(bufferRow) {
     const row = this.buffer.clipPosition([bufferRow, 0]).row;
     const source = this.buffer.getTextSnapshot();
-    const { start, end } = RowOperations.rowBounds(source, row);
+    const { start, end } = rowBounds(source, row);
     return leadingIndentation(source, start, end, this.getTabLength()).level;
   }
 
@@ -7189,10 +7190,10 @@ module.exports = class TextEditor {
     } else {
       const source = this.buffer.getTextSnapshot();
       const row = this.buffer.clipPosition([bufferRow, 0]).row;
-      const { start, end } = RowOperations.rowBounds(source, row);
+      const { start, end } = rowBounds(source, row);
       endColumn = RowOperations.leadingWhitespaceLength(source, start, end);
     }
-    const newIndentString = require("./operations/comments").indentSource(this, newLevel);
+    const newIndentString = indentSource(this, newLevel);
     const range = this.buffer.clipRange([
       [bufferRow, 0],
       [bufferRow, endColumn],
@@ -7982,18 +7983,14 @@ module.exports = class TextEditor {
       mode = buffer.getLanguageMode();
     const source = buffer.getTextSnapshot(),
       revision = buffer.getTextRevision();
-    const inspect = require("./operations/comments").inspectRows(
-      source,
-      this.getTabLength(),
-      () => {
-        if (
-          buffer.isDestroyed() ||
-          buffer.getTextRevision() !== revision ||
-          buffer.getLanguageMode() !== mode
-        )
-          throw Object.assign(new Error("Comment scope query cancelled"), { name: "AbortError" });
-      },
-    );
+    const inspect = inspectRows(source, this.getTabLength(), () => {
+      if (
+        buffer.isDestroyed() ||
+        buffer.getTextRevision() !== revision ||
+        buffer.getLanguageMode() !== mode
+      )
+        throw Object.assign(new Error("Comment scope query cancelled"), { name: "AbortError" });
+    });
     const apply = (info) => {
       if (info.blank) return;
       if (mode.asynchronousSyntax) return mode.builtin("isRowCommented", [bufferRow]);
@@ -9694,12 +9691,11 @@ module.exports = class TextEditor {
     for (const [row, indent] of indents) {
       if (!Number.isInteger(row) || !Number.isFinite(indent) || indent < 0) continue;
       if (row < 0 || row >= source.lineCount) continue;
-      const { start, end } = RowOperations.rowBounds(source, row);
+      const { start, end } = rowBounds(source, row);
       const endColumn = preserveLeadingWhitespace
         ? (insertedIndentLengths?.get(row) ?? 0)
         : RowOperations.leadingWhitespaceLength(source, start, end);
-      if (!indentStrings.has(indent))
-        indentStrings.set(indent, require("./operations/comments").indentSource(this, indent));
+      if (!indentStrings.has(indent)) indentStrings.set(indent, indentSource(this, indent));
       const text = indentStrings.get(indent);
       if (
         endColumn !== text.length ||
@@ -9885,7 +9881,7 @@ module.exports = class TextEditor {
       );
 
     const source = this.buffer.getTextSnapshot();
-    const inspect = comments.inspectRows(source, this.getTabLength());
+    const inspect = inspectRows(source, this.getTabLength());
     if (commentEndString) {
       commentEndString = commentEndString.trim();
       const first = inspect(start);

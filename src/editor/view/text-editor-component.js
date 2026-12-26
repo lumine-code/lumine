@@ -1,5 +1,6 @@
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
-const { Point, Range } = require("../../buffer/text-buffer");
+const Point = require("../../text/point");
+const Range = require("../../text/range");
 const LineTopIndex = require("./line-top-index");
 const TextEditor = require("../text-editor");
 const PendingScrollAnchor = require("./pending-scroll-anchor");

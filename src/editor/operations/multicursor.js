@@ -1,4 +1,5 @@
-const { Point, Range } = require("../../buffer/text-buffer");
+const Point = require("../../text/point");
+const Range = require("../../text/range");
 const projectPosition = require("../../buffer/buffer-position-after-change");
 
 // This matches TextBuffer's minimum batch size. Build the complete plan

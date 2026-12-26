@@ -1,3 +1,4 @@
+const { rowBounds, repeatText } = require("../../text/indentation");
 const { PieceTree } = require("../../text/model/text-model");
 const { leadingIndentation } = require("../../text/text-source");
 
@@ -9,13 +10,6 @@ function selectedRowCount(selections) {
     const [start, end] = selection.getBufferRowRange();
     return count + end - start + 1;
   }, 0);
-}
-
-function rowBounds(source, row) {
-  const start = source.lineStart(row);
-  let end = row + 1 < source.lineCount ? source.lineStart(row + 1) - 1 : source.length;
-  if (row + 1 < source.lineCount && source.charCodeAt(end - 1) === 13) end--;
-  return { start, end };
 }
 
 function leadingWhitespaceLength(source, start, end) {
@@ -44,18 +38,6 @@ function* rowSegments(selections) {
     start = row;
     count += delta;
   }
-}
-
-function repeatText(text, count) {
-  if (text.length * count <= 32768) return text.repeat(count);
-  let output = new PieceTree(),
-    part = new PieceTree(text);
-  while (count) {
-    if (count % 2) output = output.replace(output.length, output.length, part);
-    count = Math.floor(count / 2);
-    if (count) part = part.replace(part.length, part.length, part);
-  }
-  return output;
 }
 
 function indentRows(editor, selections, options = {}, outdent = false) {
@@ -236,7 +218,6 @@ async function indentSelections(editor, selections, options) {
 module.exports = {
   BULK_ROWS,
   selectedRowCount,
-  rowBounds,
   leadingWhitespaceLength,
   indentRows,
   indentSelections,

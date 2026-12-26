@@ -1,5 +1,5 @@
 const Point = require("./point");
-let newlineRegex = null;
+const { newlineRegex } = require("./line-endings");
 
 function __range__(left, right, inclusive) {
   let range = [];
@@ -71,10 +71,6 @@ class Range {
    */
   static fromText(...args) {
     let startPoint;
-    if (newlineRegex == null) {
-      ({ newlineRegex } = require("../buffer/text-changes"));
-    }
-
     if (args.length > 1) {
       startPoint = Point.fromObject(args.shift());
     } else {

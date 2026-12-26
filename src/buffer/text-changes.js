@@ -2,8 +2,6 @@ const { TextPatch: Patch } = require("../text/model/text-model");
 const Range = require("../text/range");
 const { traverse, traversal } = require("../text/point-arithmetic");
 
-exports.newlineRegex = /\r\n|\n|\r/g;
-
 exports.debounce = function debounce(fn, wait) {
   let timestamp, timeout;
 

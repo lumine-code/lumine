@@ -16,6 +16,7 @@ const {
 const { idleDisposals } = require("../base/idle-disposal-queue");
 const Point = require("../text/point");
 const Range = require("../text/range");
+const { newlineRegex } = require("../text/line-endings");
 const DefaultHistoryProvider = require("./history-provider");
 const NullLanguageMode = require("../syntax/null-language-mode");
 const Marker = require("./markers/marker");
@@ -23,7 +24,6 @@ const MarkerLayer = require("./markers/marker-layer");
 const DisplayLayer = require("./display/display-layer");
 const {
   spliceArray,
-  newlineRegex,
   patchFromChanges,
   compactPatchChanges,
   normalizePatchChanges,
@@ -5802,7 +5802,7 @@ Object.assign(TextBuffer, {
   version: 6,
   Point: Point,
   Range: Range,
-  newlineRegex: newlineRegex,
+  newlineRegex,
   spliceArray: spliceArray,
 });
 

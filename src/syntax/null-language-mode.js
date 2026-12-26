@@ -82,12 +82,7 @@ module.exports = class NullLanguageMode {
     return this.indentationForRow(precedingRow, tabLength).level;
   }
   scanSuggestedIndentation(ranges, tabLength, options) {
-    return require("../editor/operations/auto-indent").scanPlainIndentation(
-      this.buffer,
-      ranges,
-      tabLength,
-      options,
-    );
+    return require("./plain-indentation")(this.buffer, ranges, tabLength, options);
   }
   isFoldableAtRow(row) {
     return this.endRowForFoldAtRow(row, 1, true) != null;

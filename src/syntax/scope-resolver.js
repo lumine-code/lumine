@@ -1,5 +1,5 @@
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
-const { Point } = require("../buffer/text-buffer");
+const Point = require("../text/point");
 const ScopeDescriptor = require("./scope-descriptor");
 const { rangeIsBlank } = require("../text/text-source");
 const matchScopePattern = require("./scope-regex-match");

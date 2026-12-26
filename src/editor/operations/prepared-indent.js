@@ -1,7 +1,7 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../../buffer/text-buffer");
 const { PieceTree, TextChangeMap } = require("../../text/model/text-model");
-const { inspectRows, indentSource } = require("./comments");
+const { inspectRows, indentSource } = require("../../text/indentation");
 const { autoIndentRanges, mergeRanges } = require("./auto-indent");
 const { canPrepareInputIndentation } = require("../../syntax/worker/protocol");
 const pending = new WeakMap();

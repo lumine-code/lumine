@@ -1,6 +1,6 @@
 const { QueryBudgetExceeded } = require("./query/query-budget");
 const { PieceTree } = require("../../text/model/text-model");
-const { inspectRows, indentSource } = require("../../editor/operations/comments");
+const { inspectRows, indentSource } = require("../../text/indentation");
 
 const PAGE_ROWS = 4096;
 const MAX_RUNS = PAGE_ROWS / 2;
