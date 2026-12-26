@@ -23,6 +23,9 @@ module.exports = function openTestEnvironment(buildEnvironment) {
   // Load general helpers
   require("../../src/window");
   require("./async-spec-helpers");
+  for (const target of new Set([window, global])) {
+    Object.assign(target, require("./mock-assertions"), require("./grammar-fixtures"));
+  }
   require("./normalize-comments");
   require("./document-title");
   require("./load-test-stylesheet");

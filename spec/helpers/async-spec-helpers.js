@@ -15,11 +15,13 @@ function timeoutPromise(timeout) {
   });
 }
 
-// Polls `condition` on the real clock. `condition` may be sync or async.
+// Return the first truthy observation. Reading the value a second time can race
+// another event or consume another item from a queue.
 async function conditionPromise(
   condition,
   description = "anonymous condition",
   timeout = DEFAULT_CONDITION_TIMEOUT,
+  interval = 100,
 ) {
   const startTime = now();
 
@@ -27,15 +29,14 @@ async function conditionPromise(
   // satisfied must not cost a poll interval, and some are only briefly true —
   // an async round trip landing during that first sleep can undo them.
   while (true) {
-    if (await condition()) {
-      return;
-    }
+    const value = await condition();
+    if (value) return value;
 
     if (now() - startTime > timeout) {
       throw new Error(`Timed out waiting on ${description}`);
     }
 
-    await timeoutPromise(100);
+    await timeoutPromise(interval);
   }
 }
 
@@ -92,13 +93,20 @@ function waitForFrames(condition, { frames = 600, description = "anonymous condi
 // timeout reports an anonymous one.
 function emitterEventPromise(emitter, event, timeout = 15000) {
   return new Promise((resolve, reject) => {
+    function onEvent(value) {
+      realClearTimeout(timeoutHandle);
+      resolve(value);
+    }
     const timeoutHandle = realSetTimeout(() => {
+      emitter.removeListener?.(event, onEvent);
       reject(new Error(`Timed out waiting for '${event}' event`));
     }, timeout);
-    emitter.once(event, (...args) => {
+    try {
+      emitter.once(event, onEvent);
+    } catch (error) {
       realClearTimeout(timeoutHandle);
-      resolve(...args);
-    });
+      reject(error);
+    }
   });
 }
 
