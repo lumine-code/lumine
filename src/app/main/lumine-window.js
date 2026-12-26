@@ -455,7 +455,7 @@ module.exports = class LumineWindow extends EventEmitter {
     this.closeRequestPromise = preparation;
     void preparation
       .then((approved) => {
-        if (approved && !this.browserWindow.isDestroyed()) this.close();
+        if (approved) this.close();
       })
       .catch((error) => console.error("Failed to close the window", error))
       .finally(() => {
@@ -704,6 +704,8 @@ module.exports = class LumineWindow extends EventEmitter {
   }
 
   close() {
+    // A native close can itself resolve the pending unload request.
+    if (this.browserWindow.isDestroyed()) return;
     return this.browserWindow.close();
   }
 

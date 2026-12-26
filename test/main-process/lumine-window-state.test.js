@@ -117,6 +117,24 @@ describe("LumineWindow", () => {
       assert.deepEqual(events, ["show", "restore", "freeze", "dispose"]);
     });
 
+    it("does not close a destroyed window again when native teardown settles a pending quit", async (t) => {
+      const w = new LumineWindow(app, service, {
+        browserWindowConstructor: StubBrowserWindow,
+      });
+      const native = w.browserWindow;
+      native.hide = t.mock.fn();
+      native.close = t.mock.fn();
+      const preparing = w.prepareToUnload({ reason: "close" });
+      w.commitUnload(w.unloadRequest.id);
+      // The timeout can destroy the native window before the renderer replies.
+      native.destroy();
+      native.emit("closed");
+      assert.equal(await preparing, true);
+      w.close();
+      await w.closedPromise;
+      assert.equal(native.close.mock.callCount(), 0);
+    });
+
     it("freezes committed geometry before concealing the window", async () => {
       const events = [];
       const state = {
