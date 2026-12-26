@@ -77,6 +77,18 @@ describe("Workspace", () => {
       editor.destroy();
     });
 
+    it("retires the old item's file-state subscription and debounce when resetting", (t) => {
+      const current = environment.workspace;
+      const release = t.mock.fn();
+      const item = copyableElement("div");
+      item.onDidChangeFileState = () => new Disposable(release);
+      current.getCenter().getActivePane().addItem(item);
+      assert.notEqual(current.stoppedChangingActivePaneItemTimeout, null);
+      current.reset(environment.packages);
+      assert.equal(release.mock.callCount(), 1);
+      assert.equal(current.stoppedChangingActivePaneItemTimeout, null);
+    });
+
     it("unregisters and invalidates its provider when the workspace is destroyed", () => {
       const provider = providers[0];
       environment.workspace.destroy();
@@ -85,9 +97,38 @@ describe("Workspace", () => {
       environment.workspace.destroy();
       assert.ok(isEqual(revoked, [provider]));
     });
+
+    it("releases an embedded editor registration when its workspace is destroyed", (t) => {
+      const release = t.mock.fn();
+      const item = copyableElement("div");
+      item.onDidChangeActiveTextEditors = () => new Disposable(release);
+      const current = environment.workspace;
+      current.getCenter().getActivePane().addItem(item);
+      current.destroy();
+      assert.equal(release.mock.callCount(), 1);
+    });
   });
 
   describe("::onDidStopChangingActivePaneItem()", () => {
+    it("keeps the editor chosen by a reentrant active-item callback", () => {
+      const pane = workspace.getCenter().getActivePane();
+      const editor = workspace.buildTextEditor();
+      const middle = copyableElement("div");
+      const observed = [];
+      pane.addItem(editor);
+      pane.addItem(middle);
+      pane.activateItem(editor);
+      workspace.onDidChangeActiveTextEditor((item) => observed.push(item));
+      workspace.onDidChangeActivePaneItem((item) => {
+        if (item === middle) pane.activateItem(editor);
+      });
+      pane.activateItem(middle);
+      assert.equal(pane.getActiveItem(), editor);
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], editor);
+      assert.equal(workspace.hasActiveTextEditor, true);
+    });
+
     it("invokes observers when the active item of the active pane stops changing", async () => {
       const pane1 = lumine.workspace.getCenter().getActivePane();
       const pane2 = pane1.splitRight({

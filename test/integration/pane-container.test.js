@@ -849,6 +849,33 @@ describe("PaneContainer", () => {
     });
   });
 
+  it("keeps the active notebook's observer if subscribing immediately selects it", (t) => {
+    const container = new PaneContainer(params);
+    t.after(() => container.destroy());
+    const pane = container.getActivePane();
+    const releaseFirst = t.mock.fn();
+    const releaseNext = t.mock.fn();
+    const next = {
+      canCopy: () => false,
+      onDidChangeActiveTextEditors: () => new Disposable(releaseNext),
+    };
+    const initial = {
+      canCopy: () => false,
+      onDidChangeActiveTextEditors() {
+        pane.activateItem(next);
+        return new Disposable(releaseFirst);
+      },
+    };
+    pane.addItems([initial, next]);
+    pane.activateItem(initial);
+    const observation = container.observeActiveEmbeddedTextEditor(() => {});
+    assert.equal(pane.getActiveItem(), next);
+    assert.equal(releaseFirst.mock.callCount(), 1);
+    assert.equal(releaseNext.mock.callCount(), 0);
+    observation.dispose();
+    assert.equal(releaseNext.mock.callCount(), 1);
+  });
+
   describe("::onDidStopChangingActivePaneItem()", () => {
     let container, pane1, pane2, observed;
 
@@ -878,6 +905,26 @@ describe("PaneContainer", () => {
       assert.deepEqual(observed, []);
       specClock.tick(100);
       assert.deepEqual(observed, [pane2.itemAtIndex(0)]);
+    });
+
+    it("keeps the final item when an observer activates another pane immediately", () => {
+      const first = pane1.getActiveItem();
+      const last = pane2.getActiveItem();
+      container.onDidChangeActivePaneItem((item) => {
+        if (item === first) pane2.activate();
+      });
+      pane1.activate();
+      assert.equal(container.getActivePaneItem(), last);
+      specClock.tick(100);
+      assert.deepEqual(observed, [last]);
+    });
+
+    it("never arms another delay after an active-item observer destroys the container", () => {
+      container.onDidChangeActivePaneItem(() => container.destroy());
+      pane1.activate();
+      assert.equal(container.stoppedChangingActivePaneItemTimeout, null);
+      specClock.tick(100);
+      assert.deepEqual(observed, []);
     });
   });
 

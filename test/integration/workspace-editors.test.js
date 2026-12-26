@@ -654,6 +654,40 @@ describe("Workspace", () => {
       assert.ok(isEqual(embedded, [cellEditorA]));
     });
 
+    it("releases a subscription returned after its item has already lost focus", (t) => {
+      const release = t.mock.fn();
+      const next = { ...item, getTitle: () => "Another notebook" };
+      item.onDidChangeActiveTextEditors = () => {
+        pane.activateItem(next);
+        return { dispose: release };
+      };
+      pane.activateItem(item);
+      assert.equal(pane.getActiveItem(), next);
+      assert.equal(release.mock.callCount(), 1);
+      // The pane and the workspace can each observe the current notebook.
+      // Their notifications must resolve to one editor change.
+      const observed = [];
+      workspace.onDidChangeActiveEmbeddedTextEditor((editor) => observed.push(editor));
+      activeEmbedded = cellEditorB;
+      for (const change of changeCallbacks) change();
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0], cellEditorB);
+      pane.activateItem(copyableElement("div"));
+      assert.equal(changeCallbacks.length, 0);
+    });
+
+    it("does not restore a notebook grammar lease after a file observer switches views", () => {
+      const next = copyableElement("div");
+      workspace.onDidChangeActiveFileTextEditor((editor) => {
+        if (editor === fileEditor) pane.activateItem(next);
+      });
+      pane.activateItem(item);
+      assert.equal(pane.getActiveItem(), next);
+      assert.equal(workspace.getActiveFileTextEditor(), undefined);
+      assert.equal(workspace.activeItemGrammarUsageLeases.size, 0);
+      assert.equal(changeCallbacks.length, 0);
+    });
+
     it("follows the item's change signal and dedupes each resolution", () => {
       pane.activateItem(item);
 

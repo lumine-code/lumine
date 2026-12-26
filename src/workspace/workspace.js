@@ -1222,6 +1222,9 @@ module.exports = class Workspace extends Model {
       this.fileMoveReadiness = Promise.resolve();
       void this.modalDialogFactory.destroy();
       this.modalDialogFactory = new ModalDialogFactory(this.modalDialogServices);
+      this.cancelStoppedChangingActivePaneItemTimeout();
+      captureLifecycleError(failures, () => this.activeItemSubscriptions?.dispose());
+      this.activeItemSubscriptions = null;
       this.emitter.dispose();
       this.emitter = new Emitter();
 
@@ -1856,13 +1859,16 @@ module.exports = class Workspace extends Model {
   didActivatePaneContainer(paneContainer) {
     if (paneContainer !== this.getActivePaneContainer()) {
       this.activePaneContainer = paneContainer;
-      this.didChangeActivePaneItem(this.activePaneContainer.getActivePaneItem());
-      this.emitter.emit("did-change-active-pane-container", this.activePaneContainer);
-      this.emitter.emit("did-change-active-pane", this.activePaneContainer.getActivePane());
-      this.emitter.emit(
-        "did-change-active-pane-item",
-        this.activePaneContainer.getActivePaneItem(),
-      );
+      const pane = paneContainer.getActivePane();
+      const item = pane.getActiveItem();
+      this.didChangeActivePaneItem(item);
+      if (this.activePaneContainer !== paneContainer) return;
+      this.emitter.emit("did-change-active-pane-container", paneContainer);
+      if (this.activePaneContainer !== paneContainer || paneContainer.getActivePane() !== pane)
+        return;
+      this.emitter.emit("did-change-active-pane", pane);
+      if (this.activePaneContainer === paneContainer && paneContainer.getActivePaneItem() === item)
+        this.emitter.emit("did-change-active-pane-item", item);
     }
   }
 
@@ -1875,10 +1881,16 @@ module.exports = class Workspace extends Model {
   didChangeActivePaneItemOnPaneContainer(paneContainer, item) {
     if (paneContainer === this.getActivePaneContainer()) {
       this.didChangeActivePaneItem(item);
-      this.emitter.emit("did-change-active-pane-item", item);
+      if (
+        paneContainer === this.getActivePaneContainer() &&
+        paneContainer.getActivePaneItem() === item
+      )
+        this.emitter.emit("did-change-active-pane-item", item);
     }
 
-    if (paneContainer === this.getCenter()) {
+    // Both the item and editor events are synchronous. If a listener
+    // selected something else it already published the new center state.
+    if (paneContainer === this.getCenter() && paneContainer.getActivePaneItem() === item) {
       const hadActiveTextEditor = this.hasActiveTextEditor;
       this.hasActiveTextEditor = item instanceof TextEditor;
 
@@ -1887,7 +1899,8 @@ module.exports = class Workspace extends Model {
         this.emitter.emit("did-change-active-text-editor", itemValue);
       }
 
-      this.didChangeCenterTextEditorResolutions(item);
+      if (paneContainer === this.getCenter() && paneContainer.getActivePaneItem() === item)
+        this.didChangeCenterTextEditorResolutions(item);
     }
   }
 
@@ -1896,19 +1909,24 @@ module.exports = class Workspace extends Model {
   // through the same protocol the getters read (see
   // {@link #getActiveFileTextEditor} and {@link #getActiveEmbeddedTextEditor}).
   didChangeCenterTextEditorResolutions(item) {
-    if (this.activeItemTextEditorsSubscription) {
-      this.activeItemTextEditorsSubscription.dispose();
-      this.activeItemTextEditorsSubscription = null;
-    }
-
-    if (
-      item != null &&
-      !(item instanceof TextEditor) &&
-      typeof item.onDidChangeActiveTextEditors === "function"
-    ) {
-      this.activeItemTextEditorsSubscription = item.onDidChangeActiveTextEditors(() => {
-        this.emitTextEditorResolutionChanges();
+    const previous = this.activeItemTextEditorsSubscription;
+    const current =
+      !(item instanceof TextEditor) && typeof item?.onDidChangeActiveTextEditors === "function"
+        ? new CompositeDisposable()
+        : null;
+    this.activeItemTextEditorsSubscription = current;
+    previous?.dispose();
+    if (this.activeItemTextEditorsSubscription !== current) return;
+    if (current) {
+      const subscription = item.onDidChangeActiveTextEditors(() => {
+        if (!current.disposed) this.emitTextEditorResolutionChanges();
       });
+      // Registering a notebook listener can synchronously switch views.
+      if (current.disposed) {
+        subscription?.dispose();
+        return;
+      }
+      if (subscription) current.add(subscription);
     }
 
     this.emitTextEditorResolutionChanges();
@@ -1922,33 +1940,41 @@ module.exports = class Workspace extends Model {
     if (fileTextEditor !== this.previousActiveFileTextEditor) {
       this.previousActiveFileTextEditor = fileTextEditor;
       this.emitter.emit("did-change-active-file-text-editor", fileTextEditor);
+      if (this.previousActiveFileTextEditor !== fileTextEditor) return;
     }
 
     const embeddedTextEditor = this.getActiveEmbeddedTextEditor();
     if (embeddedTextEditor !== this.previousActiveEmbeddedTextEditor) {
       this.previousActiveEmbeddedTextEditor = embeddedTextEditor;
       this.emitter.emit("did-change-active-embedded-text-editor", embeddedTextEditor);
+      if (
+        this.previousActiveFileTextEditor !== fileTextEditor ||
+        this.previousActiveEmbeddedTextEditor !== embeddedTextEditor
+      )
+        return;
     }
 
     this.updateActiveItemGrammarUsage(fileTextEditor, embeddedTextEditor);
   }
 
   didChangeActivePaneItem(item) {
+    this.cancelStoppedChangingActivePaneItemTimeout();
+    const previous = this.activeItemSubscriptions;
+    const current = (this.activeItemSubscriptions = new CompositeDisposable());
+    previous?.dispose();
+    if (current.disposed) return;
     this.updateDocumentEdited();
-    if (this.activeItemSubscriptions) this.activeItemSubscriptions.dispose();
-    this.activeItemSubscriptions = new CompositeDisposable();
-
-    let fileStateSubscription;
+    if (current.disposed) return;
 
     if (item != null && typeof item.onDidChangeFileState === "function") {
-      fileStateSubscription = item.onDidChangeFileState(this.updateDocumentEdited);
+      const subscription = item.onDidChangeFileState(this.updateDocumentEdited);
+      if (current.disposed) {
+        subscription?.dispose();
+        return;
+      }
+      if (subscription) current.add(subscription);
     }
 
-    if (fileStateSubscription != null) {
-      this.activeItemSubscriptions.add(fileStateSubscription);
-    }
-
-    this.cancelStoppedChangingActivePaneItemTimeout();
     this.stoppedChangingActivePaneItemTimeout = setTimeout(() => {
       this.stoppedChangingActivePaneItemTimeout = null;
       this.emitter.emit("did-stop-changing-active-pane-item", item);
@@ -5076,6 +5102,8 @@ module.exports = class Workspace extends Model {
     capture(() => this.fileDocuments.dispose());
     capture(() => this.#search.dispose());
     capture(() => this.closeStateStore());
+    capture(() => this.activeItemTextEditorsSubscription?.dispose());
+    this.activeItemTextEditorsSubscription = null;
     capture(() => {
       void this.modalDialogFactory.destroy();
     });
@@ -5086,6 +5114,7 @@ module.exports = class Workspace extends Model {
     capture(() => this.cancelStoppedChangingActivePaneItemTimeout());
     if (this.activeItemSubscriptions != null) {
       capture(() => this.activeItemSubscriptions.dispose());
+      this.activeItemSubscriptions = null;
     }
     if (this.element) capture(() => this.element.destroy());
     for (const entry of [...this.grammarUsageEntries.values()]) capture(() => entry.dispose());

@@ -484,9 +484,21 @@ module.exports = class PaneContainer {
       }
     };
     const subscriptions = new CompositeDisposable();
+    let generation = 0;
     const select = () => {
-      nested?.dispose();
-      nested = this.getActivePaneItem()?.onDidChangeActiveTextEditors?.(update);
+      const owner = ++generation;
+      const previous = nested;
+      nested = null;
+      previous?.dispose();
+      if (owner !== generation || subscriptions.disposed) return;
+      const subscription = this.getActivePaneItem()?.onDidChangeActiveTextEditors?.(() => {
+        if (owner === generation && !subscriptions.disposed) update();
+      });
+      if (owner !== generation || subscriptions.disposed) {
+        subscription?.dispose();
+        return;
+      }
+      nested = subscription;
       update();
     };
     subscriptions.add(this.onDidChangeActivePaneItem(select));
@@ -761,13 +773,14 @@ module.exports = class PaneContainer {
 
   didChangeActiveItemOnPane(pane, activeItem) {
     if (this.isAlive() && pane === this.getActivePane() && !this.activeStateTransaction) {
-      this.emitter.emit("did-change-active-pane-item", activeItem);
-
+      // An immediate observer can activate a different item or destroy the
+      // container. Give that operation ownership of the final notification.
       this.cancelStoppedChangingActivePaneItemTimeout();
       this.stoppedChangingActivePaneItemTimeout = setTimeout(() => {
         this.stoppedChangingActivePaneItemTimeout = null;
         this.emitter.emit("did-stop-changing-active-pane-item", activeItem);
       }, STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY);
+      this.emitter.emit("did-change-active-pane-item", activeItem);
     }
   }
 
