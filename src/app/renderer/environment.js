@@ -1,11 +1,10 @@
+const openLocations = require("./open-locations");
+const installWindowErrorHandlers = require("./window-errors");
 const crypto = require("crypto");
 const path = require("path");
-const util = require("util");
 const { setTimeout: delay } = require("node:timers/promises");
-
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
-const { mapSourcePosition } = require("source-map-support");
 const WindowEventHandler = require("./window-event-handler");
 const { saveWindowSplash, removeWindowSplash } = require("./window-splash");
 const StateStore = require("../../session/state-store");
@@ -29,7 +28,6 @@ const {
 const registerDefaultCommands = require("../../commands/register-default-commands");
 const { updateProcessEnv } = require("../../platform/process/update-process-env");
 const ConfigSchema = require("../../config/schema");
-
 const DeserializerManager = require("../../packages/deserializer-manager");
 const ViewRegistry = require("../../ui/view-registry");
 const ScrollbarManager = require("../../ui/scroll/scrollbar-manager");
@@ -41,7 +39,7 @@ const CommandRegistry = require("../../commands/command-registry");
 const URIHandlerRegistry = require("./uri-handler-registry");
 const GrammarRegistry = require("../../syntax/grammar-registry");
 const { HistoryManager } = require("../../workspace/history-manager");
-const ReopenProjectMenuManager = require("../../commands/menus/reopen-project-menu-manager");
+const RecentProjectsMenu = require("../../commands/menus/recent-projects-menu");
 const StyleManager = require("../../ui/themes/style-manager");
 const PackageManager = require("../../packages/package-manager");
 const ThemeManager = require("../../ui/themes/theme-manager");
@@ -80,7 +78,6 @@ const packagejson = require("../../../package.json");
 
 const createFileWatchClient = require("../../platform/file-watch/renderer");
 const GitHost = require("../../git/host/git-host");
-const classifyPaths = require("../../project/classify-paths");
 
 // How long any one package may take to deactivate while the window is going
 // away. Generous, because a package doing real work on the way out — writing a
@@ -111,6 +108,8 @@ class Environment {
   #protocolHandlerInstaller;
   #gitAuthBroker;
   #windowEventHandler;
+  #errorHandlers;
+  #recentProjectsMenu;
   #projectStateController;
   #applicationMenuTooltipSuspension = null;
   #resetting = 0;
@@ -1067,8 +1066,10 @@ class Environment {
     capture(() => this.emitter.emit("will-destroy"));
     capture(() => this.hooks.clear());
 
+    capture(() => this.#recentProjectsMenu?.dispose());
     capture(() => this.menu.destroy());
     capture(() => this.tooltips.destroy());
+    capture(() => this.uninstallUncaughtErrorHandler());
     capture(() => this.disposables.dispose());
     destroyField("themes");
     destroyField("scrollbars");
@@ -1198,168 +1199,10 @@ class Environment {
       StartupTime.addMarker("window:environment:start-editor-window:display-window");
       display = this.displayWindow();
     }
-    const loadStatePromise = Promise.all([this.loadState(), display]).then(async ([state]) => {
-      this.#commandInstaller.installLumineCommand(false, (error) => {
-        if (error) console.warn(error.message);
-      });
-
-      this.disposables.add(
-        this.applicationDelegate.onDidOpenLocations(this.openLocations.bind(this)),
-      );
-      this.disposables.add(
-        this.applicationDelegate.onApplicationMenuCommand(
-          this.dispatchApplicationMenuCommand.bind(this),
-        ),
-      );
-      this.disposables.add(
-        this.applicationDelegate.onAuxiliaryWindowCommand(({ id, command, args }) => {
-          const presentation = this.workspace.getWindows().find((window) => window.getId() === id);
-          if (presentation)
-            this.dispatchApplicationMenuCommand(command, args?.[0], presentation, args?.[1]);
-        }),
-      );
-      this.disposables.add(
-        this.applicationDelegate.onURIMessage(this.dispatchURIMessage.bind(this)),
-      );
-      this.disposables.add(
-        this.applicationDelegate.onDidRequestUnload(this.prepareToUnloadEditorWindow.bind(this)),
-      );
-
-      this.registerDefaultTargetForKeymaps();
-
-      // An install interrupted by a crash or a quit leaves its staging and
-      // backup directories behind, and a backup holding a native module can
-      // only be deleted before anything loads it.
-      this.sweepInterruptedInstalls();
-
-      StartupTime.addMarker("window:environment:start-editor-window:load-packages");
-      // Document recovery is staged before synchronous bootstrap. Preferences
-      // are already loaded in their global and project storage scopes.
-      await this.packages.storage.switchProject(
-        state?.project?.paths ?? this.#getLoadSettings().initialProjectRoots ?? [],
-      );
-      if (state) this.packages.restoreDocumentStates(state.documentStates ?? {});
-      else this.packages.documentStates = {};
-      this.packages.loadPackages({ initialize: true });
-      StartupTime.addMarker("window:environment:start-editor-window:load-packages:end");
-
-      // The main process already classified the folders supplied at launch,
-      // but open-locations is delivered only after the renderer reports that
-      // it has loaded. Seed those roots before activation so every package's
-      // synchronous facade sees the real project instead of an empty one.
-      this.project.addPaths(this.#getLoadSettings().initialProjectRoots ?? [], { exact: true });
-
-      // Reserve the saved dock geometry before package activation can open a
-      // default item. Restored views can appear as soon as they mount, but
-      // keep the empty center's logo and tips out of the provisional layout.
-      this.workspace.beginInitialDockRestore(state?.workspace);
-      this.document.body.classList.add("is-restoring-workspace");
-      this.document.body.appendChild(this.workspace.getElement());
-
-      let previousProjectPaths = this.project.getPaths();
-      this.disposables.add(
-        this.project.onDidChangePaths((newPaths) => {
-          for (let path of previousProjectPaths) {
-            if (this.pathsWithWaitSessions.has(path) && !newPaths.includes(path)) {
-              this.applicationDelegate.didClosePathWithWaitSession(path);
-            }
-          }
-          previousProjectPaths = newPaths;
-          this.applicationDelegate.setProjectRoots(newPaths);
-        }),
-      );
-      this.disposables.add(
-        this.workspace.onDidDestroyPaneItem(({ item }) => {
-          const path = item.getPath && item.getPath();
-          if (this.pathsWithWaitSessions.has(path)) {
-            this.applicationDelegate.didClosePathWithWaitSession(path);
-          }
-        }),
-      );
-
-      try {
-        StartupTime.addMarker("window:environment:start-editor-window:activate-packages");
-        const activation = this.packages.activate();
-        const shellReady = this.packages.getInitialShellReadiness() ?? activation;
-        if (shellReady !== activation) {
-          void activation.catch((error) =>
-            console.error("Initial package resources failed", error),
-          );
-        }
-        StartupTime.addMarker("window:environment:start-editor-window:activate-packages:end");
-        const loadSettings = this.#getLoadSettings();
-        const initialDockContext = {
-          hasProject: (loadSettings.initialProjectRoots?.length ?? 0) > 0,
-          hasOpenFiles: loadSettings.hasOpenFiles,
-          hasPaneItemTransfer: Boolean(loadSettings.paneItemTransfer),
-        };
-        this.workspace.prepareDefaultDockItems(initialDockContext);
-        // The themed shell has its final dimensions before documents finish
-        // restoring. Hand off at its first layout, independent of file openers.
-        const revealShell = () =>
-          this.views.updateDocument(() => removeWindowSplash(this.document));
-
-        const startTime = Date.now();
-        StartupTime.addMarker("window:environment:start-editor-window:deserialize-state");
-        const readiness = await Promise.allSettled([
-          Promise.resolve(shellReady).finally(revealShell),
-          this.deserialize(state, { documentStatesStaged: true }),
-        ]);
-        for (const result of readiness) if (result.status === "rejected") throw result.reason;
-        this.deserializeTimings.lumine = Date.now() - startTime;
-        // Saved project paths can omit roots requested for this launch. Restore
-        // that intent before revealing dock contents, rather than waiting for
-        // the open-locations message delivered after the window reports loaded.
-        this.project.addPaths(loadSettings.initialProjectRoots ?? [], { exact: true });
-        await this.workspace.openDefaultDockItems(initialDockContext);
-      } finally {
-        this.workspace.endInitialDockRestore();
-      }
-
-      if (scheduler === this.#sessionSaves) {
-        this.#initialSession = "ready";
-        scheduler?.resume();
-      }
-      this.keymaps.loadUserKeymap();
-      if (!this.window.isSafeMode() && fs.isFileSync(this.getUserInitScriptPath())) {
-        const startup = this.packages.getPendingInitialActivation();
-        if (startup) await startup;
-        this.requireUserInitScript();
-      }
-
-      this.menu.update();
-
-      StartupTime.addMarker("window:environment:start-editor-window:open-editor");
-      const initialTransfer = this.#getLoadSettings().paneItemTransfer;
-      if (initialTransfer) {
-        try {
-          const startup = this.packages.getPendingInitialActivation();
-          if (startup) await startup;
-          await this.paneItemTransfers.acceptInitialTransfer(initialTransfer);
-        } catch (error) {
-          this.notifications.addWarning("Unable to restore the transferred pane item", {
-            detail: error.message,
-          });
-        }
-      }
-      await this.openInitialEmptyEditorIfNecessary();
-    });
-
-    const loadHistoryPromise = this.history.loadState().then(() => {
-      this.reopenProjectMenuManager = new ReopenProjectMenuManager({
-        menu: this.menu,
-        commands: this.commands,
-        history: this.history,
-        config: this.config,
-        open: (paths) =>
-          this.application.openWindow({
-            pathsToOpen: paths,
-            safeMode: this.window.isSafeMode(),
-            devMode: this.window.isDevMode(),
-          }),
-      });
-      this.reopenProjectMenuManager.update();
-    });
+    const loadStatePromise = Promise.all([this.loadState(), display]).then(([state]) =>
+      this.#restoreEditorWindow(state, scheduler),
+    );
+    const loadHistoryPromise = this.history.loadState().then(() => this.#restoreProjectMenu());
 
     const output = await Promise.all([
       loadStatePromise
@@ -1376,6 +1219,173 @@ class Environment {
     StartupTime.addMarker("window:environment:start-editor-window:end");
 
     return output;
+  }
+
+  #subscribeToWindowRequests() {
+    this.disposables.add(
+      this.applicationDelegate.onDidOpenLocations(this.openLocations.bind(this)),
+    );
+    this.disposables.add(
+      this.applicationDelegate.onApplicationMenuCommand(
+        this.dispatchApplicationMenuCommand.bind(this),
+      ),
+    );
+    this.disposables.add(
+      this.applicationDelegate.onAuxiliaryWindowCommand(({ id, command, args }) => {
+        const presentation = this.workspace.getWindows().find((window) => window.getId() === id);
+        if (presentation)
+          this.dispatchApplicationMenuCommand(command, args?.[0], presentation, args?.[1]);
+      }),
+    );
+    this.disposables.add(this.applicationDelegate.onURIMessage(this.dispatchURIMessage.bind(this)));
+    this.disposables.add(
+      this.applicationDelegate.onDidRequestUnload(this.prepareToUnloadEditorWindow.bind(this)),
+    );
+  }
+
+  #observeWaitSessions() {
+    let previousProjectPaths = this.project.getPaths();
+    this.disposables.add(
+      this.project.onDidChangePaths((newPaths) => {
+        for (let path of previousProjectPaths) {
+          if (this.pathsWithWaitSessions.has(path) && !newPaths.includes(path)) {
+            this.applicationDelegate.didClosePathWithWaitSession(path);
+          }
+        }
+        previousProjectPaths = newPaths;
+        this.applicationDelegate.setProjectRoots(newPaths);
+      }),
+    );
+    this.disposables.add(
+      this.workspace.onDidDestroyPaneItem(({ item }) => {
+        const path = item.getPath && item.getPath();
+        if (this.pathsWithWaitSessions.has(path)) {
+          this.applicationDelegate.didClosePathWithWaitSession(path);
+        }
+      }),
+    );
+  }
+
+  #restoreProjectMenu() {
+    if (this.#destroyed) return;
+    this.#recentProjectsMenu?.dispose();
+    this.#recentProjectsMenu = new RecentProjectsMenu({
+      menu: this.menu,
+      commands: this.commands,
+      history: this.history,
+      config: this.config,
+      open: (paths) =>
+        this.application.openWindow({
+          pathsToOpen: paths,
+          safeMode: this.window.isSafeMode(),
+          devMode: this.window.isDevMode(),
+        }),
+    });
+    this.#recentProjectsMenu.update();
+  }
+
+  async #restoreEditorWindow(state, scheduler) {
+    this.#commandInstaller.installLumineCommand(false, (error) => {
+      if (error) console.warn(error.message);
+    });
+
+    this.#subscribeToWindowRequests();
+    this.registerDefaultTargetForKeymaps();
+
+    // An install interrupted by a crash or a quit leaves its staging and
+    // backup directories behind, and a backup holding a native module can
+    // only be deleted before anything loads it.
+    this.sweepInterruptedInstalls();
+
+    StartupTime.addMarker("window:environment:start-editor-window:load-packages");
+    // Document recovery is staged before synchronous bootstrap. Preferences
+    // are already loaded in their global and project storage scopes.
+    await this.packages.storage.switchProject(
+      state?.project?.paths ?? this.#getLoadSettings().initialProjectRoots ?? [],
+    );
+    if (state) this.packages.restoreDocumentStates(state.documentStates ?? {});
+    else this.packages.documentStates = {};
+    this.packages.loadPackages({ initialize: true });
+    StartupTime.addMarker("window:environment:start-editor-window:load-packages:end");
+
+    // The main process already classified the folders supplied at launch,
+    // but open-locations is delivered only after the renderer reports that
+    // it has loaded. Seed those roots before activation so every package's
+    // synchronous facade sees the real project instead of an empty one.
+    this.project.addPaths(this.#getLoadSettings().initialProjectRoots ?? [], { exact: true });
+
+    // Reserve the saved dock geometry before package activation can open a
+    // default item. Restored views can appear as soon as they mount, but
+    // keep the empty center's logo and tips out of the provisional layout.
+    this.workspace.beginInitialDockRestore(state?.workspace);
+    this.document.body.classList.add("is-restoring-workspace");
+    this.document.body.appendChild(this.workspace.getElement());
+
+    this.#observeWaitSessions();
+
+    try {
+      StartupTime.addMarker("window:environment:start-editor-window:activate-packages");
+      const activation = this.packages.activate();
+      const shellReady = this.packages.getInitialShellReadiness() ?? activation;
+      if (shellReady !== activation) {
+        void activation.catch((error) => console.error("Initial package resources failed", error));
+      }
+      StartupTime.addMarker("window:environment:start-editor-window:activate-packages:end");
+      const loadSettings = this.#getLoadSettings();
+      const initialDockContext = {
+        hasProject: (loadSettings.initialProjectRoots?.length ?? 0) > 0,
+        hasOpenFiles: loadSettings.hasOpenFiles,
+        hasPaneItemTransfer: Boolean(loadSettings.paneItemTransfer),
+      };
+      this.workspace.prepareDefaultDockItems(initialDockContext);
+      // The themed shell has its final dimensions before documents finish
+      // restoring. Hand off at its first layout, independent of file openers.
+      const revealShell = () => this.views.updateDocument(() => removeWindowSplash(this.document));
+
+      const startTime = Date.now();
+      StartupTime.addMarker("window:environment:start-editor-window:deserialize-state");
+      const readiness = await Promise.allSettled([
+        Promise.resolve(shellReady).finally(revealShell),
+        this.deserialize(state, { documentStatesStaged: true }),
+      ]);
+      for (const result of readiness) if (result.status === "rejected") throw result.reason;
+      this.deserializeTimings.lumine = Date.now() - startTime;
+      // Saved project paths can omit roots requested for this launch. Restore
+      // that intent before revealing dock contents, rather than waiting for
+      // the open-locations message delivered after the window reports loaded.
+      this.project.addPaths(loadSettings.initialProjectRoots ?? [], { exact: true });
+      await this.workspace.openDefaultDockItems(initialDockContext);
+    } finally {
+      this.workspace.endInitialDockRestore();
+    }
+
+    if (scheduler === this.#sessionSaves) {
+      this.#initialSession = "ready";
+      scheduler?.resume();
+    }
+    this.keymaps.loadUserKeymap();
+    if (!this.window.isSafeMode() && fs.isFileSync(this.getUserInitScriptPath())) {
+      const startup = this.packages.getPendingInitialActivation();
+      if (startup) await startup;
+      this.requireUserInitScript();
+    }
+
+    this.menu.update();
+
+    StartupTime.addMarker("window:environment:start-editor-window:open-editor");
+    const initialTransfer = this.#getLoadSettings().paneItemTransfer;
+    if (initialTransfer) {
+      try {
+        const startup = this.packages.getPendingInitialActivation();
+        if (startup) await startup;
+        await this.paneItemTransfers.acceptInitialTransfer(initialTransfer);
+      } catch (error) {
+        this.notifications.addWarning("Unable to restore the transferred pane item", {
+          detail: error.message,
+        });
+      }
+    }
+    await this.openInitialEmptyEditorIfNecessary();
   }
 
   serialize(options) {
@@ -1667,58 +1677,10 @@ class Environment {
   }
 
   installUncaughtErrorHandler() {
-    this.previousWindowErrorHandler = this.domWindow.onerror;
-    this.domWindow.onerror = (message, url, line, column, originalError) => {
-      if (isBenignResizeObserverNotification(message)) return;
-
-      const mapping = mapSourcePosition({ source: url, line, column });
-      line = mapping.line;
-      column = mapping.column;
-
-      this.reportUncaughtError({
-        message,
-        url,
-        line,
-        column,
-        // Chromium hands over no error object at all for one it could not
-        // marshal — thrown across an origin, or an `ErrorEvent` dispatched
-        // without one — and every handler downstream reads this without
-        // asking. A value that merely is not an Error is left alone: whatever
-        // was thrown still describes the fault better than anything made up
-        // here would.
-        originalError: originalError ?? untraceableError(message),
-      });
-    };
-
-    // A promise nobody handled is as much a fault as a thrown one, and on its
-    // own it reaches no one: no notification, and no dev tools unless the
-    // window already had them open. Where it came from has to be read back out
-    // of the stack, since a rejection carries no position of its own.
-    this.previousWindowRejectionHandler = this.domWindow.onunhandledrejection;
-    this.domWindow.onunhandledrejection = (event) => {
-      const { reason } = event;
-      if (isAbortError(reason)) {
-        // AbortError is the completion signal for work deliberately cancelled
-        // during teardown or superseded by newer work. It is not a fault, and
-        // preventing the browser's default handling keeps that expected
-        // cancellation out of both the notification system and the console.
-        event.preventDefault?.();
-        return;
-      }
-      const originalError = asError(reason);
-      const origin = firstStackFrame(originalError.stack);
-      const { source, line, column } = origin
-        ? mapSourcePosition(origin)
-        : { source: undefined, line: undefined, column: undefined };
-
-      this.reportUncaughtError({
-        message: `Uncaught (in promise) ${originalError}`,
-        url: source,
-        line,
-        column,
-        originalError,
-      });
-    };
+    this.uninstallUncaughtErrorHandler();
+    this.#errorHandlers = installWindowErrorHandlers(this.domWindow, (event) =>
+      this.reportUncaughtError(event),
+    );
   }
 
   /** @private */
@@ -1755,8 +1717,8 @@ class Environment {
   }
 
   uninstallUncaughtErrorHandler() {
-    this.domWindow.onerror = this.previousWindowErrorHandler;
-    this.domWindow.onunhandledrejection = this.previousWindowRejectionHandler;
+    this.#errorHandlers?.dispose();
+    this.#errorHandlers = null;
   }
 
   installWindowEventHandler() {
@@ -2109,217 +2071,8 @@ class Environment {
     }
   }
 
-  // Caps how many files one bulk open — a drop of many files, or a command
-  // line naming them — will add, at `core.maxTextEditors`. The files past the
-  // cap are never opened, rather than opened and closed again, which would cost
-  // strictly more than opening them and stopping.
-  //
-  // The cap counts the whole workspace rather than the pane the files land in.
-  // Splitting the same editors across panes was measured to leave the costs
-  // that actually hurt almost untouched — with 200 editors open, opening one
-  // more file took 535ms in a single pane against 485ms across four, and the
-  // heap 242MB against 228MB — because buffers, repository subscriptions and
-  // long titles all belong to the workspace. Only the tab bar's own work is
-  // per pane.
-  //
-  // Two things are never capped. A single file, because a deliberate open must
-  // land. And a file the command line is waiting on: `--wait` resolves when the
-  // item is destroyed, so a file that never opens would leave the caller
-  // waiting forever.
-  limitFileLocationsToOpen(fileLocations) {
-    const maxTextEditors = this.config?.get("core.maxTextEditors") ?? 0;
-    if (!maxTextEditors || fileLocations.length <= 1 || !this.workspace) return fileLocations;
-
-    const waited = fileLocations.filter((location) => location.hasWaitSession);
-    const cappable = fileLocations.filter((location) => !location.hasWaitSession);
-
-    const alreadyOpen = this.workspace.getTextEditors().length;
-    const room = Math.max(0, maxTextEditors - alreadyOpen - waited.length);
-    if (cappable.length <= room) return fileLocations;
-
-    const opening = waited.concat(cappable.slice(0, room));
-    const skippedLocations = cappable.slice(room);
-    const skipped = skippedLocations.length;
-    const files = skipped === 1 ? "file" : "files";
-    this.notifications.addWarning(
-      opening.length > 0
-        ? `Opened ${opening.length} of ${fileLocations.length} files`
-        : `Opened none of ${fileLocations.length} files`,
-      {
-        description:
-          `${skipped} ${files} ${skipped === 1 ? "was" : "were"} left unopened: the limit of ` +
-          `${maxTextEditors} open editors set by \`core.maxTextEditors\` was reached. Raise that ` +
-          `setting, or set it to 0 for no limit.`,
-        dismissable: true,
-        buttons: [
-          {
-            text: skipped === 1 ? "Open it anyway" : `Open the other ${skipped} anyway`,
-            onDidClick: () => this.openFileLocations(skippedLocations, { bypassLimit: true }),
-          },
-        ],
-      },
-    );
-    return opening;
-  }
-
-  // Opens each location, activating only the last: activating every one costs a
-  // full fan-out per file, and a pane keeps every view it has ever shown
-  // mounted, so a bulk open would otherwise leave the window carrying an editor
-  // component for each.
-  openFileLocations(fileLocations, { bypassLimit = false } = {}) {
-    const lastIndex = fileLocations.length - 1;
-    return Promise.all(
-      fileLocations.map(
-        ({ pathToOpen, initialLine, initialColumn, opener, uriFragment }, index) => {
-          const activate = index === lastIndex;
-          return (
-            this.workspace &&
-            this.workspace.open(pathToOpen, {
-              initialLine,
-              initialColumn,
-              ...(opener == null ? {} : { opener }),
-              ...(uriFragment == null ? {} : { uriFragment }),
-              activateItem: activate,
-              activatePane: activate,
-              bypassTextEditorLimit: bypassLimit,
-            })
-          );
-        },
-      ),
-    );
-  }
-
-  async openLocations(locations) {
-    const needsProjectPaths = this.project && this.project.getPaths().length === 0;
-    const foldersToAddToProject = new Set();
-    const fileLocationsToOpen = [];
-    const missingFolders = [];
-
-    // Classification precedes the editor limit because directories, wait
-    // sessions and custom openers must all retain their original semantics.
-    const pending = locations.slice();
-    const kinds = await classifyPaths(pending.map((location) => location.pathToOpen));
-    for (const [index, location] of pending.entries()) {
-      const kind = kinds[index];
-      const { pathToOpen } = location;
-      if (!pathToOpen) {
-        // Untitled buffer
-        fileLocationsToOpen.push(location);
-        continue;
-      }
-
-      if (kind !== null) {
-        // Path exists
-        if (kind === "directory") {
-          if (location.opener != null && location.opener !== "project-folder") {
-            // An explicitly selected directory viewer owns the path.
-            fileLocationsToOpen.push(location);
-          } else {
-            // Directory: add as a project folder
-            foldersToAddToProject.add(
-              this.project.getDirectoryForProjectPath(pathToOpen).getPath(),
-            );
-          }
-        } else if (kind === "file") {
-          if (location.isDirectory) {
-            // File: no longer a directory
-            missingFolders.push(location);
-          } else {
-            // File: add as a file location
-            fileLocationsToOpen.push(location);
-          }
-        }
-      } else {
-        // Path does not exist
-        // Attempt to interpret as a URI from a non-default directory provider
-        const directory = this.project.getProvidedDirectoryForProjectPath(pathToOpen);
-        if (directory) {
-          // Found: add as a project folder
-          foldersToAddToProject.add(directory.getPath());
-        } else if (location.isDirectory) {
-          // Not found and must be a directory: add to missing list and use to derive state key
-          missingFolders.push(location);
-        } else {
-          // Not found: open as a new file
-          fileLocationsToOpen.push(location);
-        }
-      }
-
-      if (location.hasWaitSession) this.pathsWithWaitSessions.add(pathToOpen);
-    }
-
-    let restoredState = false;
-    if (foldersToAddToProject.size > 0 || missingFolders.length > 0) {
-      // Include missing folders in the state key so that sessions restored with no-longer-present project root folders
-      // don't lose data.
-      const foldersForStateKey = Array.from(foldersToAddToProject).concat(
-        missingFolders.map((location) => location.pathToOpen),
-      );
-      const projectPaths = Array.from(foldersForStateKey);
-      const loaded = await this.loadProjectState(projectPaths);
-      try {
-        // only restore state if this is the first path added to the project
-        if (loaded.state && needsProjectPaths) {
-          const files = fileLocationsToOpen.map((location) => location.pathToOpen);
-          await this.attemptRestoreProjectStateForPaths(
-            loaded.state,
-            Array.from(foldersToAddToProject),
-            files,
-          );
-          restoredState = true;
-        } else {
-          this.project.addPaths(foldersToAddToProject);
-        }
-      } finally {
-        await this.releaseUnusedProjectStateReservation(loaded.reservationId, projectPaths);
-      }
-    }
-
-    if (!restoredState) {
-      // These have already been decided against the limit, so opening them must
-      // not be refused a second time by the check inside `Workspace.open`.
-      await this.openFileLocations(this.limitFileLocationsToOpen(fileLocationsToOpen), {
-        bypassLimit: true,
-      });
-    }
-
-    if (missingFolders.length > 0) {
-      let message = "Unable to open project folder";
-      if (missingFolders.length > 1) {
-        message += "s";
-      }
-
-      let notification;
-
-      let removeMissingPaths = async () => {
-        this.applicationDelegate.setProjectRoots(this.project.getPaths());
-
-        if (notification) {
-          notification.dismiss();
-        }
-      };
-
-      let skipRemove = () => {
-        if (notification) {
-          notification.dismiss();
-        }
-      };
-
-      notification = this.notifications.addWarning(message, {
-        detail: missingFolders.map((location) => `Path: ${location.pathToOpen}`).join("\n"),
-        description:
-          missingFolders.length === 1
-            ? "The directory does not exist."
-            : "The directories do not exist.",
-        dismissable: true,
-        buttons: [
-          { text: "Remove all", onDidClick: removeMissingPaths },
-          { text: "Skip for now", onDidClick: skipRemove },
-        ],
-      });
-    }
-
-    void this.applicationDelegate.invokeWindow("locationsOpened");
+  openLocations(locations) {
+    return openLocations(this, locations);
   }
 
   resolveProxy(url) {
@@ -2334,40 +2087,6 @@ class Environment {
 
       return this.applicationDelegate.resolveProxy(requestId, url);
     });
-  }
-}
-
-// A promise can be rejected with anything at all, but everything downstream of
-// an uncaught error — the notifications package first — expects an Error.
-function asError(reason) {
-  if (reason instanceof Error) return reason;
-  return untraceableError(`Promise rejected with ${util.inspect(reason)}`);
-}
-
-function isAbortError(reason) {
-  return reason?.name === "AbortError" || reason?.code === "ABORT_ERR";
-}
-
-const isBenignResizeObserverNotification = require("../../ui/is-benign-resize-observer-notification");
-
-// An Error standing in for one there is nothing more to say about. It carries
-// no stack: a synthesized one would describe this reporter rather than
-// whatever went wrong, and a handler that decides by stack would read that as
-// a fault in core.
-function untraceableError(message) {
-  const error = new Error(message);
-  error.stack = undefined;
-  return error;
-}
-
-const STACK_FRAME = /^\s*at (?:.*\()?(.+?):(\d+):(\d+)\)?$/;
-
-// Where a stack says the error came from, in the shape `window.onerror` would
-// have reported it. Returns undefined when the stack says nothing usable.
-function firstStackFrame(stack) {
-  for (const frame of String(stack || "").split("\n")) {
-    const match = STACK_FRAME.exec(frame);
-    if (match) return { source: match[1], line: Number(match[2]), column: Number(match[3]) };
   }
 }
 

@@ -2,8 +2,7 @@ const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const { Disposable } = require("@lumine-code/event-kit");
-
-const ReopenProjectMenuManager = require("../../src/commands/menus/reopen-project-menu-manager");
+const RecentProjectsMenu = require("../../src/commands/menus/recent-projects-menu");
 const MenuHelpers = require("../../src/commands/menus/menu-helpers");
 const menuLayout = require("../../src/commands/menus/menu-layout");
 
@@ -14,7 +13,7 @@ function numberRange(low, high) {
   return result;
 }
 
-describe("ReopenProjectMenuManager", () => {
+describe("RecentProjectsMenu", () => {
   let menuManager, commandRegistry, config, historyManager, reopenProjects;
   let commandDisposable, configDisposable, historyDisposable;
   let openFunction, projects;
@@ -51,7 +50,7 @@ describe("ReopenProjectMenuManager", () => {
     });
 
     openFunction = t.mock.fn();
-    reopenProjects = new ReopenProjectMenuManager({
+    reopenProjects = new RecentProjectsMenu({
       menu: menuManager,
       commands: commandRegistry,
       history: historyManager,
@@ -230,7 +229,7 @@ describe("ReopenProjectMenuManager", () => {
       for (const item of core.menu) MenuHelpers.merge(template, item);
       MenuHelpers.merge(
         template,
-        ReopenProjectMenuManager.createProjectsMenu([
+        RecentProjectsMenu.createProjectsMenu([
           { paths: ["/z-latest"] },
           { paths: ["/a-earlier"] },
         ]),
@@ -271,7 +270,7 @@ describe("ReopenProjectMenuManager", () => {
     it("creates correct menu items commands for recent projects", () => {
       const projects = [{ paths: ["/users/neila"] }, { paths: ["/users/buzza", "users/michaelc"] }];
 
-      const menu = ReopenProjectMenuManager.createProjectsMenu(projects);
+      const menu = RecentProjectsMenu.createProjectsMenu(projects);
       assert.equal(menu.label, "File");
       assert.equal(menu.submenu.length, 1);
 
@@ -299,21 +298,21 @@ describe("ReopenProjectMenuManager", () => {
 
   describe("createLabel", () => {
     it("returns the Unix path unchanged if there is only one", () => {
-      const label = ReopenProjectMenuManager.createLabel({
+      const label = RecentProjectsMenu.createLabel({
         paths: ["/a/b/c/d/e/f"],
       });
       assert.equal(label, "/a/b/c/d/e/f");
     });
 
     it("returns the Windows path unchanged if there is only one", () => {
-      const label = ReopenProjectMenuManager.createLabel({
+      const label = RecentProjectsMenu.createLabel({
         paths: ["c:\\missions\\apollo11"],
       });
       assert.equal(label, "c:\\missions\\apollo11");
     });
 
     it("returns the URL unchanged if there is only one", () => {
-      const label = ReopenProjectMenuManager.createLabel({
+      const label = RecentProjectsMenu.createLabel({
         paths: ["https://launch.pad/apollo/11"],
       });
       assert.equal(label, "https://launch.pad/apollo/11");
@@ -323,40 +322,40 @@ describe("ReopenProjectMenuManager", () => {
       const project = {
         paths: ["/var/one", "/usr/bin/two", "/etc/mission/control/three"],
       };
-      const label = ReopenProjectMenuManager.createLabel(project);
+      const label = RecentProjectsMenu.createLabel(project);
       assert.equal(label, "one, two, three");
     });
 
     describe("betterBaseName", () => {
       it("returns the standard base name for an absolute Unix path", () => {
-        const name = ReopenProjectMenuManager.betterBaseName("/one/to/three");
+        const name = RecentProjectsMenu.betterBaseName("/one/to/three");
         assert.equal(name, "three");
       });
 
       if (process.platform === "win32") {
         it("returns the standard base name for a relative Windows path", () => {
-          const name = ReopenProjectMenuManager.betterBaseName(".\\one\\two");
+          const name = RecentProjectsMenu.betterBaseName(".\\one\\two");
           assert.equal(name, "two");
         });
 
         it("returns the standard base name for an absolute Windows path", () => {
-          const name = ReopenProjectMenuManager.betterBaseName("c:\\missions\\apollo\\11");
+          const name = RecentProjectsMenu.betterBaseName("c:\\missions\\apollo\\11");
           assert.equal(name, "11");
         });
       }
 
       it("returns the drive root for a Windows drive name", () => {
-        const name = ReopenProjectMenuManager.betterBaseName("d:");
+        const name = RecentProjectsMenu.betterBaseName("d:");
         assert.equal(name, "d:\\");
       });
 
       it("returns the drive root for a Windows drive root", () => {
-        const name = ReopenProjectMenuManager.betterBaseName("e:\\");
+        const name = RecentProjectsMenu.betterBaseName("e:\\");
         assert.equal(name, "e:\\");
       });
 
       it("returns the final path for a URI", () => {
-        const name = ReopenProjectMenuManager.betterBaseName("https://something/else");
+        const name = RecentProjectsMenu.betterBaseName("https://something/else");
         assert.equal(name, "else");
       });
     });

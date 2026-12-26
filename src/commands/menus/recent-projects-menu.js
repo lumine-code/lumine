@@ -3,7 +3,7 @@ const path = require("path");
 
 // Populates the 'File > Recent Projects' menu with the most recent projects
 // from the {@link HistoryManager}.
-module.exports = class ReopenProjectMenuManager {
+module.exports = class RecentProjectsMenu {
   constructor({ menu, commands, history, config, open }) {
     this.menuManager = menu;
     this.historyManager = history;
@@ -39,7 +39,7 @@ module.exports = class ReopenProjectMenuManager {
     this.disposeProjectMenu();
     const limit = Math.max(0, this.config.get("core.reopenProjectMenuCount"));
     this.projects = this.historyManager.getProjects({ limit });
-    const newMenu = ReopenProjectMenuManager.createProjectsMenu(this.projects);
+    const newMenu = RecentProjectsMenu.createProjectsMenu(this.projects);
     this.lastProjectMenu = this.menuManager.add([newMenu]);
   }
 
