@@ -5,12 +5,6 @@ const Parser = require("../../src/syntax/tree-sitter/parser");
 const scheduler = require("../../src/syntax/tree-sitter/scheduler");
 const { configuration } = require("../../src/syntax/worker/environment");
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => (resolve = done));
-  return { promise, resolve };
-}
-
 async function setup(
   text = "class Record:\n    field = 1\n",
   files = ["language-python/grammars/python.json"],
@@ -65,7 +59,10 @@ function input(data, target) {
 }
 
 function holdInputPlanning(t, host, count = 1) {
-  const gates = Array.from({ length: count }, () => ({ entered: deferred(), release: deferred() }));
+  const gates = Array.from({ length: count }, () => ({
+    entered: Promise.withResolvers(),
+    release: Promise.withResolvers(),
+  }));
   const dispatch = host.dispatchOperation;
   let next = 0;
   t.mock.method(host, "dispatchOperation", async function (operation, data, options = {}) {
@@ -106,7 +103,7 @@ function holdInputPlanning(t, host, count = 1) {
 }
 
 function observeView(t, host, session, events, onSeek) {
-  const blocked = deferred();
+  const blocked = Promise.withResolvers();
   const wait = host.waitForInput.bind(host);
   t.mock.method(host, "waitForInput", (...args) => {
     const pending = wait(...args);
@@ -227,8 +224,8 @@ for (const transport of ["bounded", "streamed"]) {
     async (t) => {
       const { host, data, session } = await setup();
       const mode = session.mode;
-      const entered = deferred();
-      const settled = deferred();
+      const entered = Promise.withResolvers();
+      const settled = Promise.withResolvers();
       mode.publicationPending = true;
       t.mock.method(mode, "atGrammarSettlement", () => {
         entered.resolve();
@@ -418,8 +415,8 @@ for (const transport of ["bounded", "streamed"])
       const gates = holdInputPlanning(t, host),
         tasks = [],
         events = [],
-        firstTile = deferred(),
-        acknowledgement = deferred();
+        firstTile = Promise.withResolvers(),
+        acknowledgement = Promise.withResolvers();
       const blocked = observeView(t, host, session, events);
       let tiles = 0;
       try {
@@ -518,8 +515,8 @@ for (const transport of ["bounded", "streamed"])
       const gates = holdInputPlanning(t, host),
         tasks = [],
         events = [],
-        previewReady = deferred(),
-        releasePreview = deferred(),
+        previewReady = Promise.withResolvers(),
+        releasePreview = Promise.withResolvers(),
         packets = [];
       const blocked = observeView(t, host, session, events);
       const getPreview = host.previews.get.bind(host.previews);
@@ -651,8 +648,8 @@ test(
   async (t) => {
     const { host, data, session } = await setup("value = 1\n".repeat(32));
     const tasks = [],
-      inputStarted = deferred(),
-      releaseInput = deferred(),
+      inputStarted = Promise.withResolvers(),
+      releaseInput = Promise.withResolvers(),
       folds = [],
       events = [];
     let inputTask,

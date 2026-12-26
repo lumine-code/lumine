@@ -13,15 +13,6 @@ const RepositoryPathObserver = require("../../src/git/repository-path-observer")
 const { serializeError, reviveError } = require("../../src/git/host/protocol");
 const { createGitExec } = require("../../src/git/host/git-executor");
 
-function deferred() {
-  let resolve, reject;
-  const promise = new Promise((finish, fail) => {
-    resolve = finish;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
 function fakeRepository(directory) {
   const emitter = new Emitter();
   const snapshot = { initialized: true, head: { name: "main", oid: "a".repeat(40) } };
@@ -174,8 +165,8 @@ describe("Git write boundaries", () => {
     const directory = globalThis.createTempDirectory("git-boundary-queue-");
     const repository = fakeRepository(directory);
     const registry = registryFor();
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     const calls = [];
     const unbound = t.mock.fn();
     const bound = t.mock.fn(async () => {
@@ -265,7 +256,7 @@ describe("Git write boundaries", () => {
     const events = new Emitter(),
       paths = new Emitter(),
       statusEvents = new Emitter();
-    const readiness = deferred();
+    const readiness = Promise.withResolvers();
     const first = {
       getStatusSnapshot: () => ({ initialized: true }),
       onDidDestroy: () => new Disposable(),

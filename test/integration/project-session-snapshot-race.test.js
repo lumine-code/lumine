@@ -6,12 +6,6 @@ const Environment = require("../../src/app/renderer/environment");
 const { PieceTree } = require("../../src/text/model/text-model");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((callback) => (resolve = callback));
-  return { promise, resolve };
-};
-
 describe("Actual final window checkpoint", () => {
   let env, directory, projectPath, file, editor, commit;
 
@@ -83,8 +77,8 @@ describe("Actual final window checkpoint", () => {
   });
 
   it("does not commit an older close after the environment resets during confirmation", async (t) => {
-    const started = deferred(),
-      release = deferred();
+    const started = Promise.withResolvers(),
+      release = Promise.withResolvers();
     env.workspace.confirmClose.mock.mockImplementation(() => {
       started.resolve();
       return release.promise;
@@ -104,7 +98,7 @@ describe("Actual final window checkpoint", () => {
   });
 
   it("finishes an active save before the final checkpoint and native close", async (t) => {
-    const release = deferred();
+    const release = Promise.withResolvers();
     const buffer = editor.getBuffer();
     buffer.onWillSave(() => release.promise);
     const saving = editor.save();
@@ -171,8 +165,8 @@ describe("Actual final window checkpoint", () => {
   it("retries the final checkpoint when a rename starts during SQLite preparation", async (t) => {
     const renamed = path.join(projectPath, "renamed.txt");
     const moved = [{ oldPath: file, newPath: renamed }];
-    const entered = deferred();
-    const released = deferred();
+    const entered = Promise.withResolvers();
+    const released = Promise.withResolvers();
     const snapshots = env.stateStore.sql.textSnapshots;
     const prepare = snapshots.prepare.bind(snapshots);
     let attempts = 0;
@@ -212,8 +206,8 @@ describe("Actual final window checkpoint", () => {
   });
 
   it("recovers an unsaved edit made while preparing the last SQLite snapshot", async (t) => {
-    const entered = deferred();
-    const released = deferred();
+    const entered = Promise.withResolvers();
+    const released = Promise.withResolvers();
     const snapshots = env.stateStore.sql.textSnapshots;
     const prepare = snapshots.prepare.bind(snapshots);
     const text = "new edit during final snapshot preparation";
@@ -349,8 +343,8 @@ describe("Actual outgoing project snapshot ordering", () => {
   }
 
   it("retains an edit made while the target project snapshot is being read", async (t) => {
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     releases.push(finish.resolve);
     const load = env.loadProjectState.bind(env);
     let held = false;
@@ -379,8 +373,8 @@ describe("Actual outgoing project snapshot ordering", () => {
   });
 
   it("retains an edit made after the outgoing capture while its final durable write is pending", async (t) => {
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     releases.push(finish.resolve);
     const persist = env.persistState.bind(env);
     let held = false;
@@ -402,8 +396,8 @@ describe("Actual outgoing project snapshot ordering", () => {
   });
 
   it("already retains an edit made after close confirmation but before the final capture", async (t) => {
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     releases.push(finish.resolve);
     const confirm = env.workspace.confirmClose.bind(env.workspace);
     t.mock.method(env.workspace, "confirmClose", async (...args) => {
@@ -425,8 +419,8 @@ describe("Actual outgoing project snapshot ordering", () => {
     const otherFile = path.join(roots[0], "other.txt");
     fs.writeFileSync(otherFile, "other disk text");
     const other = await env.workspace.open(otherFile);
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     releases.push(finish.resolve);
     const listener = env.workspace.onWillDestroyPaneItem(async ({ item }) => {
       if (item !== other) return;
@@ -589,8 +583,8 @@ describe("Actual outgoing project snapshot ordering", () => {
     const otherFile = path.join(roots[0], "other.txt");
     fs.writeFileSync(otherFile, "other disk text");
     const other = await env.workspace.open(otherFile);
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     releases.push(finish.resolve);
     const failure = new Error("Close preparation failed");
     const listener = env.workspace.onWillDestroyPaneItem(async ({ item }) => {
@@ -628,8 +622,8 @@ describe("Actual outgoing project snapshot ordering", () => {
     await env.project.setState([roots[0]]);
     editor = env.workspace.getActiveTextEditor();
     editor.setText("outgoing edit before incoming restore");
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     releases.push(finish.resolve);
     const restore = env.restoreStateIntoThisEnvironment.bind(env);
     let held = false;

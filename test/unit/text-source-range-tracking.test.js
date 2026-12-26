@@ -2,12 +2,6 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/buffer/text-buffer");
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((callback) => (resolve = callback));
-  return { promise, resolve };
-}
-
 function trackDocument(buffer, callback = () => {}) {
   const layer = buffer.addMarkerLayer({
     maintainHistory: true,
@@ -155,8 +149,8 @@ for (const kind of ["cancel", "text", "marker", "tracker", "producer"]) {
   test(`custom-tracker preparation leaves live state intact on ${kind} failure`, async () => {
     const source = "one\r\nmiddle\ntwo\r\n";
     const buffer = new TextBuffer(source);
-    const entered = deferred();
-    const resume = deferred();
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
     const controller = new AbortController();
     let callbacks = 0;
     const { layer, marker } = trackDocument(buffer, () => callbacks++);

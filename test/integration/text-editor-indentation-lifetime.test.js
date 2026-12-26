@@ -7,14 +7,6 @@ const NullLanguageMode = require("../../src/syntax/null-language-mode");
 describe("TextEditor", () => {
   describe("asynchronous indentation lifetime", () => {
     let fixtures, modes;
-    const deferred = () => {
-      let resolve, reject;
-      const promise = new Promise((resolvePromise, rejectPromise) => {
-        resolve = resolvePromise;
-        reject = rejectPromise;
-      });
-      return { promise, resolve, reject };
-    };
     class DeferredIndentLanguageMode extends NullLanguageMode {
       constructor(buffer) {
         super({ buffer });
@@ -26,7 +18,7 @@ describe("TextEditor", () => {
       }
 
       requestHint() {
-        const request = deferred();
+        const request = Promise.withResolvers();
         this.hints.push(request);
         return request.promise;
       }
@@ -46,7 +38,7 @@ describe("TextEditor", () => {
       }
 
       atTransactionEnd() {
-        const request = deferred();
+        const request = Promise.withResolvers();
         this.transactions.push(request);
         return request.promise;
       }

@@ -55,15 +55,6 @@ function unionRanges(ranges, touching = false) {
   return result;
 }
 
-function deferred() {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
-
 describe("Large document editing workflow differentials", () => {
   let editors, nativeText, clipboard, previousClipboard, writes;
   beforeEach((testContext) => {
@@ -789,7 +780,7 @@ describe("Large document editing workflow differentials", () => {
   for (const action of ["selection", "edit", "readOnly"])
     it(`does not publish a delayed native paste after ${action} changes`, async () => {
       const state = create("keep😀\r\nlast", true),
-        gate = deferred();
+        gate = Promise.withResolvers();
       state.editor.setSelectedBufferRange([
         [1, 0],
         [1, 4],
@@ -825,7 +816,7 @@ describe("Large document editing workflow differentials", () => {
         ],
       ]);
       const before = selections(state.editor),
-        gate = deferred();
+        gate = Promise.withResolvers();
       clipboardBridge.writeText.mock.mockImplementation((value, type) =>
         type === "selection"
           ? Promise.resolve()
@@ -887,8 +878,8 @@ describe("Large document editing workflow differentials", () => {
         { editor, buffer } = state;
       editor.setCursorBufferPosition([2, 0]);
       const before = selections(editor),
-        gate = deferred(),
-        started = deferred();
+        gate = Promise.withResolvers(),
+        started = Promise.withResolvers();
       const mode = buffer.getLanguageMode();
       mode.atTransactionEnd = () => Promise.resolve();
       mode.suggestedIndentForPastedRanges = () => {

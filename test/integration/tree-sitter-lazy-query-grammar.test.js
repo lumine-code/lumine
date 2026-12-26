@@ -6,16 +6,6 @@ const path = require("path");
 const { Disposable } = require("@lumine-code/event-kit");
 const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
-
 describe("TreeSitterGrammar lazy query lifecycle", () => {
   let directory;
   let grammar;
@@ -156,7 +146,7 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
     const previousMap = [{ filePath: file, start: 0, end: initial.length }];
     grammar.querySourceMaps.set("tagsQuery", previousMap);
     await grammar.getQuery("tagsQuery");
-    const reported = deferred();
+    const reported = Promise.withResolvers();
     t.mock.method(grammar, "reportQueryError", (error) => reported.resolve(error));
     grammar._createQuery.mock.mockImplementation((_language, source) => {
       throw syntaxFailure(source);
@@ -171,7 +161,7 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
   });
 
   it("rejects an invalidated pending load without resurrecting the cache", async () => {
-    const language = deferred();
+    const language = Promise.withResolvers();
     grammar.getLanguage.mock.mockImplementation(() => language.promise);
     const query = grammar.getQuery("tagsQuery");
     grammar.deactivate();
@@ -190,8 +180,8 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
   });
 
   it("keeps a newer in-flight slot when an older generation settles", async () => {
-    const firstLanguage = deferred();
-    const secondLanguage = deferred();
+    const firstLanguage = Promise.withResolvers();
+    const secondLanguage = Promise.withResolvers();
     grammar.getLanguage.mock.mockImplementation(
       globalThis.mockResult.sequence([firstLanguage.promise, secondLanguage.promise]),
     );
@@ -208,7 +198,7 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
   });
 
   it("reuses a query cached synchronously while an asynchronous request waits", async (t) => {
-    const language = deferred();
+    const language = Promise.withResolvers();
     grammar.getLanguage.mock.mockImplementation(() => language.promise);
     const syncLanguage = {};
     t.mock.method(grammar, "getLanguageSync", () => syncLanguage);

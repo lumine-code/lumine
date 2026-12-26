@@ -8,15 +8,6 @@ const DialogSource = require("../../src/ui/dialogs/dialog-source");
 describe("DialogSource", () => {
   let applied, errors, loading, query, source;
 
-  function deferred() {
-    let resolve, reject;
-    const promise = new Promise((resolvePromise, rejectPromise) => {
-      resolve = resolvePromise;
-      reject = rejectPromise;
-    });
-    return { promise, resolve, reject };
-  }
-
   function build(sourceDefinition, overrides = {}) {
     source = new DialogSource({
       source: sourceDefinition,
@@ -90,7 +81,7 @@ describe("DialogSource", () => {
 
   it("owns a failed progressive publication while its loader is still pending", async () => {
     clock.useRealClock();
-    const loadingGate = deferred();
+    const loadingGate = Promise.withResolvers();
     const failure = new Error("progressive items failed");
     const unhandled = [];
     const onRejection = (event) => unhandled.push(event.reason?.message);
@@ -148,7 +139,7 @@ describe("DialogSource", () => {
   });
 
   it("waits for asynchronous publications before settling the load", async () => {
-    const appliedPublication = deferred();
+    const appliedPublication = Promise.withResolvers();
     build(
       { mode: "snapshot", load: () => "final" },
       {
@@ -186,7 +177,7 @@ describe("DialogSource", () => {
   });
 
   it("does not react to query changes in snapshot mode", async (t) => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     let request;
     const load = t.mock.fn((value) => {
       request = value;
@@ -279,8 +270,8 @@ describe("DialogSource", () => {
   });
 
   it("ignores stale progressive publications and return values", async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
     const requests = [];
     build({
       mode: "snapshot",
@@ -347,7 +338,7 @@ describe("DialogSource", () => {
   });
 
   it("does not turn a detached reload into an automatic query session", async () => {
-    const load = deferred();
+    const load = Promise.withResolvers();
     const seen = [];
     build({
       mode: "query",
@@ -441,7 +432,7 @@ describe("DialogSource", () => {
   });
 
   it("replaces an open source immediately and leaves a closed replacement idle", async (t) => {
-    const old = deferred();
+    const old = Promise.withResolvers();
     let oldRequest;
     build({
       mode: "snapshot",
@@ -466,7 +457,7 @@ describe("DialogSource", () => {
   });
 
   it("cancels a pending debounce and aborts with the supplied reason", async (t) => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     let request;
     const load = t.mock.fn((value) => {
       request = value;
@@ -530,7 +521,7 @@ describe("DialogSource", () => {
   });
 
   it("ignores a stale regular error from a superseded load", async () => {
-    const stale = deferred();
+    const stale = Promise.withResolvers();
     build({ mode: "snapshot", load: () => stale.promise });
     const staleCompletion = source.open();
     await source.setSource({ mode: "snapshot", load: () => "current" });
@@ -543,7 +534,7 @@ describe("DialogSource", () => {
   });
 
   it("destroys idempotently, aborts work, and rejects later operations", async () => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     let signal,
       aborts = 0;
     build({

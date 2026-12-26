@@ -3,15 +3,6 @@ const assert = require("node:assert/strict");
 const ProjectStateController = require("../../src/session/project-state-controller");
 
 describe("ProjectStateController", () => {
-  const deferred = () => {
-    let resolve, reject;
-    const promise = new Promise((resolvePromise, rejectPromise) => {
-      resolve = resolvePromise;
-      reject = rejectPromise;
-    });
-    return { promise, resolve, reject };
-  };
-
   const rejectionOf = (promise) =>
     promise.then(
       () => {
@@ -165,8 +156,8 @@ describe("ProjectStateController", () => {
 
   it("drains existing window operations before refreshing and destroying the outgoing documents", async () => {
     const fixture = buildController();
-    const started = deferred(),
-      finish = deferred();
+    const started = Promise.withResolvers(),
+      finish = Promise.withResolvers();
     fixture.workspace.whenWindowOperationsIdle = async () => {
       started.resolve();
       await finish.promise;
@@ -207,8 +198,8 @@ describe("ProjectStateController", () => {
 
   it("defers automatic saves until the incoming session is fully restored", async () => {
     const fixture = buildController();
-    const restoring = deferred();
-    const finish = deferred();
+    const restoring = Promise.withResolvers();
+    const finish = Promise.withResolvers();
     const snapshots = [];
     fixture.saveState.mock.mockImplementation(async () => {
       snapshots.push({ paths: fixture.project.getPaths(), items: fixture.workspace.items.slice() });
@@ -295,8 +286,8 @@ describe("ProjectStateController", () => {
 
   it("waits for a move started during persistence and rechecks edits made during the retry", async () => {
     const fixture = buildController();
-    const entered = deferred();
-    const finish = deferred();
+    const entered = Promise.withResolvers();
+    const finish = Promise.withResolvers();
     let moving = false;
     fixture.workspace.hasPendingFileMoves = () => moving;
     fixture.workspace.whenFileMovesSettled = async () => {
@@ -375,8 +366,8 @@ describe("ProjectStateController", () => {
 
   it("guards a pending save against a reset before the durable write", async () => {
     const fixture = buildController();
-    const started = deferred();
-    const finish = deferred();
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
     let writes = 0;
     fixture.saveState.mock.mockImplementation(async (_options, _snapshot, assertCurrent) => {
       started.resolve();
@@ -394,8 +385,8 @@ describe("ProjectStateController", () => {
 
   it("does not poison saves in a new generation when an obsolete rollback is cancelled", async () => {
     const fixture = buildController();
-    const rollbackStarted = deferred();
-    const finish = deferred();
+    const rollbackStarted = Promise.withResolvers();
+    const finish = Promise.withResolvers();
     fixture.controller.switchProjectStorage = async (paths) => {
       if (paths[0] === "project-a") {
         rollbackStarted.resolve();
@@ -518,8 +509,8 @@ describe("ProjectStateController", () => {
 
   it("keeps new requests behind an invalidated load, releases its late reservation, and skips old queued requests", async () => {
     const fixture = buildController();
-    const loadStarted = deferred();
-    const lateLoad = deferred();
+    const loadStarted = Promise.withResolvers();
+    const lateLoad = Promise.withResolvers();
     fixture.loadProjectState.mock.mockImplementation(async (paths) => ({
       state: fixture.stateFor(paths),
       reservationId: null,
@@ -559,8 +550,8 @@ describe("ProjectStateController", () => {
 
   it("rejects in-flight, queued, and future requests after destroy while releasing a late reservation", async () => {
     const fixture = buildController();
-    const loadStarted = deferred();
-    const lateLoad = deferred();
+    const loadStarted = Promise.withResolvers();
+    const lateLoad = Promise.withResolvers();
     fixture.loadProjectState.mock.mockImplementation(() => {
       loadStarted.resolve();
       return lateLoad.promise;
@@ -589,8 +580,8 @@ describe("ProjectStateController", () => {
   for (const stage of ["saveState", "confirmClose", "loadProjectState"]) {
     it(`reports cancellation when pending ${stage} rejects after reset`, async () => {
       const fixture = buildController();
-      const stageStarted = deferred();
-      const pendingStage = deferred();
+      const stageStarted = Promise.withResolvers();
+      const pendingStage = Promise.withResolvers();
       const operation = stage === "confirmClose" ? fixture.workspace.confirmClose : fixture[stage];
       operation.mock.mockImplementation(() => {
         stageStarted.resolve();
@@ -611,8 +602,8 @@ describe("ProjectStateController", () => {
 
   it("does not roll an old transition back into the new generation after reset during restore", async () => {
     const fixture = buildController();
-    const restoreStarted = deferred();
-    const restoring = deferred();
+    const restoreStarted = Promise.withResolvers();
+    const restoring = Promise.withResolvers();
     fixture.restoreState.mock.mockImplementation(() => {
       restoreStarted.resolve();
       return restoring.promise;
@@ -638,8 +629,8 @@ describe("ProjectStateController", () => {
 
   it("rejects an invalidated transition after its pending reservation release finishes", async () => {
     const fixture = buildController();
-    const releaseStarted = deferred();
-    const releasing = deferred();
+    const releaseStarted = Promise.withResolvers();
+    const releasing = Promise.withResolvers();
     fixture.releaseReservation.mock.mockImplementation(() => {
       releaseStarted.resolve();
       return releasing.promise;

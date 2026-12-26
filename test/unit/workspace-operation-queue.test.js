@@ -5,12 +5,6 @@ const WorkspaceOperationQueue = require("../../src/git/operations/workspace-queu
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("WorkspaceOperationQueue", () => {
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((callback) => (resolve = callback));
-    return { promise, resolve };
-  };
-
   function buildQueue() {
     let nextId = 1;
     const events = [];
@@ -67,7 +61,7 @@ describe("WorkspaceOperationQueue", () => {
 
   it("publishes the normalized path queue before its observer re-enters through an alias", async () => {
     const fixture = buildQueue();
-    const initial = deferred();
+    const initial = Promise.withResolvers();
     const destination = path.resolve("destination");
     const alias = `${destination}${path.sep}child${path.sep}..`;
     let clone;
@@ -99,7 +93,7 @@ describe("WorkspaceOperationQueue", () => {
 
   it("keeps a failed queued slot's path barrier until its running predecessor completes", async () => {
     const fixture = buildQueue();
-    const initial = deferred();
+    const initial = Promise.withResolvers();
     const failure = new Error("Queued observer failed");
     fixture.execute.mock.mockImplementation(async (name) => {
       if (name === "initialize") await initial.promise;
@@ -133,7 +127,7 @@ describe("WorkspaceOperationQueue", () => {
 
   it("runs different destination queues in parallel", async () => {
     const fixture = buildQueue();
-    const writes = deferred();
+    const writes = Promise.withResolvers();
     fixture.execute.mock.mockImplementation(async (name) => {
       await writes.promise;
       return name;
@@ -153,7 +147,7 @@ describe("WorkspaceOperationQueue", () => {
 
   it("orders pending snapshots by shared ids across keys while preserving each caller's path", async () => {
     const fixture = buildQueue();
-    const writes = deferred();
+    const writes = Promise.withResolvers();
     fixture.execute.mock.mockImplementation(async () => writes.promise);
     const firstPath = path.resolve("destination-a");
     const alias = `${firstPath}${path.sep}child${path.sep}..`;

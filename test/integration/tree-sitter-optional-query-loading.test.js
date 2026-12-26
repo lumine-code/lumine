@@ -7,14 +7,6 @@ const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mo
 
 describe("Tree-sitter optional query loading", () => {
   let grammar, buffers, modes, extraGrammars, registrations, paintJobs;
-  function deferred() {
-    let resolve, reject;
-    const promise = new Promise((yes, no) => {
-      resolve = yes;
-      reject = no;
-    });
-    return { promise, resolve, reject };
-  }
   async function waitFor(condition) {
     for (let i = 0; i < 100; i++) {
       if (condition()) return;
@@ -231,7 +223,7 @@ describe("Tree-sitter optional query loading", () => {
     const languageMode = await mode();
     const layer = languageMode.rootLanguageLayer;
     const query = await grammar.createQuery("(statement_block) @fold");
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const getQuery = grammar.getQuery.bind(grammar);
     t.mock.method(grammar, "getQuery", (type) =>
       type === "foldsQuery" ? pending.promise : getQuery(type),
@@ -268,7 +260,7 @@ describe("Tree-sitter optional query loading", () => {
   it("does not retain a late ancillary handle after destruction", async (t) => {
     const languageMode = await mode();
     const layer = languageMode.rootLanguageLayer;
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const query = await grammar.createQuery("(statement_block) @fold");
     grammar.cacheQuery("foldsQuery", query);
     t.mock.method(grammar, "getQuery", () => pending.promise);
@@ -348,7 +340,7 @@ describe("Tree-sitter optional query loading", () => {
 
   it("keeps settlement pending while a requested optional load is in flight", async (t) => {
     const languageMode = await mode();
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const query = await grammar.createQuery("(identifier) @name");
     grammar.cacheQuery("tagsQuery", query);
     t.mock.method(grammar, "getQuery", () => pending.promise);
@@ -367,7 +359,7 @@ describe("Tree-sitter optional query loading", () => {
 
   it("drops late optional results after destruction without retaining their handles", async (t) => {
     const languageMode = await mode();
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const query = await grammar.createQuery("(identifier) @name");
     grammar.cacheQuery("tagsQuery", query);
     t.mock.method(grammar, "getQuery", () => pending.promise);
@@ -402,7 +394,7 @@ describe("Tree-sitter optional query loading", () => {
 
   it("ignores aborts from a discarded generation without phantom notifications", async (t) => {
     const languageMode = await mode();
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const report = t.mock.method(grammar, "reportQueryError", () => {});
     t.mock.method(grammar, "getQuery", () => pending.promise);
     const request = languageMode.getQueryCaptureGroups("tagsQuery");
@@ -417,7 +409,7 @@ describe("Tree-sitter optional query loading", () => {
 
   it("retries the latest source when a query changes during its first requested load", async (t) => {
     const languageMode = await mode();
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const original = grammar.getQuery.bind(grammar);
     let requests = 0;
     t.mock.method(grammar, "getQuery", (type) => {
@@ -477,7 +469,7 @@ describe("Tree-sitter optional query loading", () => {
 
   it("returns no captures for a request aborted while its optional query was loading", async (t) => {
     const languageMode = await mode();
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const query = await grammar.createQuery("(identifier) @name");
     grammar.cacheQuery("tagsQuery", query);
     t.mock.method(grammar, "getQuery", () => pending.promise);

@@ -8,15 +8,6 @@ describe("Pending pane item reuse", () => {
   let workspace, pane, opener, registration, requests, created, originalPersistence;
   let reusePendingItem;
 
-  const deferred = () => {
-    let resolve, reject;
-    const promise = new Promise((resolvePromise, rejectPromise) => {
-      resolve = resolvePromise;
-      reject = rejectPromise;
-    });
-    return { promise, resolve, reject };
-  };
-
   function makeItem(uri) {
     const emitter = new Emitter();
     return {
@@ -72,7 +63,7 @@ describe("Pending pane item reuse", () => {
     requests = [];
     created = [];
     reusePendingItem = async (item, uri, options, { signal }) => {
-      const gate = deferred();
+      const gate = Promise.withResolvers();
       requests.push({ item, uri, options, signal, gate });
       await gate.promise;
       if (signal.aborted) return false;
@@ -231,7 +222,7 @@ describe("Pending pane item reuse", () => {
   it("cancels before asynchronous close observers finish", async () => {
     const item = await workspace.open("preview://a", { pending: true });
     const next = await startReuse("preview://b");
-    const closingGate = deferred();
+    const closingGate = Promise.withResolvers();
     const subscription = pane.onWillDestroyItem(() => closingGate.promise);
     const closing = pane.destroyItem(item);
     assert.equal(next.request.signal.aborted, true);
@@ -367,7 +358,7 @@ describe("Pending pane item reuse", () => {
     const dockItem = await workspace.open("preview://dock", { pane: destination, pending: true });
     const centerItem = await workspace.open("preview://center", { pane, pending: true });
     workspace.enablePersistence = true;
-    const locationGate = deferred();
+    const locationGate = Promise.withResolvers();
     t.mock.method(workspace.itemLocationStore, "load", (uri) =>
       uri === "preview://b" ? locationGate.promise : Promise.resolve("right"),
     );
@@ -389,7 +380,7 @@ describe("Pending pane item reuse", () => {
       const next = await startReuse("preview://b");
       const dockItem = makeItem("dock://content");
       dockItem.getDefaultLocation = () => "right";
-      const openerGate = deferred();
+      const openerGate = Promise.withResolvers();
       const dockOpener = workspace.addOpener((uri) =>
         uri === "dock://content" ? (asynchronous ? openerGate.promise : dockItem) : undefined,
       );
@@ -497,8 +488,8 @@ describe("Pending pane item reuse", () => {
 
   it("quietly cancels an ordinary opener's deferred rejection after workspace reset", async (t) => {
     const uri = "opening://late-rejection";
-    const entered = deferred();
-    const result = deferred();
+    const entered = Promise.withResolvers();
+    const result = Promise.withResolvers();
     const custom = workspace.addOpener((requested) => {
       if (requested !== uri) return;
       entered.resolve();
@@ -524,8 +515,8 @@ describe("Pending pane item reuse", () => {
       const uri = "opening://late-reset";
       const item = makeItem(uri);
       const destroy = t.mock.method(item, "destroy");
-      const entered = deferred();
-      const result = deferred();
+      const entered = Promise.withResolvers();
+      const result = Promise.withResolvers();
       const custom = workspace.addOpener((requested) => {
         if (requested !== uri) return;
         entered.resolve();
@@ -571,8 +562,8 @@ describe("Pending pane item reuse", () => {
     const uri = "opening://adopted";
     const item = makeItem(uri);
     const destroy = t.mock.method(item, "destroy");
-    const entered = deferred();
-    const result = deferred();
+    const entered = Promise.withResolvers();
+    const result = Promise.withResolvers();
     const custom = workspace.addOpener((requested) => {
       if (requested !== uri) return;
       entered.resolve();
@@ -595,8 +586,8 @@ describe("Pending pane item reuse", () => {
     const destination = pane.splitRight();
     const uri = "opening://closed-pane";
     const item = makeItem(uri);
-    const entered = deferred();
-    const result = deferred();
+    const entered = Promise.withResolvers();
+    const result = Promise.withResolvers();
     const custom = workspace.addOpener((requested) => {
       if (requested !== uri) return;
       entered.resolve();
@@ -620,7 +611,7 @@ describe("Pending pane item reuse", () => {
 
   it("does not start an opener after reset while the persisted location lookup is pending", async (t) => {
     workspace.enablePersistence = true;
-    const location = deferred();
+    const location = Promise.withResolvers();
     t.mock.method(workspace.itemLocationStore, "load", () => location.promise);
     const opening = workspace.open("preview://located", { pending: true });
     assert.notEqual(workspace.itemLocationStore.load.mock.callCount(), 0);
@@ -639,9 +630,9 @@ describe("Pending pane item reuse", () => {
 
   it("opens the same URI in a new generation without waiting for or being detached by the old one", async (t) => {
     const uri = "opening://same-uri";
-    const entered = deferred();
-    const oldResult = deferred();
-    const currentResult = deferred();
+    const entered = Promise.withResolvers();
+    const oldResult = Promise.withResolvers();
+    const currentResult = Promise.withResolvers();
     const oldItem = makeItem(uri);
     const currentItem = makeItem(uri);
     const customOpener = t.mock.fn((requested) => {
@@ -675,9 +666,9 @@ describe("Pending pane item reuse", () => {
 
   it("serializes duplicate URI retries after their first opener rejects", async (t) => {
     const uri = "opening://retry";
-    const entered = deferred();
-    const failedResult = deferred();
-    const retryResult = deferred();
+    const entered = Promise.withResolvers();
+    const failedResult = Promise.withResolvers();
+    const retryResult = Promise.withResolvers();
     const failure = new Error("First opener failed");
     const replacement = makeItem(uri);
     const customOpener = t.mock.fn((requested) => {
@@ -709,8 +700,8 @@ describe("Pending pane item reuse", () => {
     localWorkspace.enablePersistence = false;
     const uri = "opening://destroyed-environment";
     const item = makeItem(uri);
-    const entered = deferred();
-    const result = deferred();
+    const entered = Promise.withResolvers();
+    const result = Promise.withResolvers();
     const emit = t.mock.method(localWorkspace.emitter, "emit");
     const hook = t.mock.method(environment.packages.hooks, "trigger");
     localWorkspace.addOpener((requested) => {

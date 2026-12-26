@@ -11,12 +11,6 @@ const TextBuffer = require("../../src/buffer/text-buffer");
 const scheduler = require("../../src/syntax/tree-sitter/scheduler");
 const { configuration } = require("../../src/syntax/worker/environment");
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => (resolve = done));
-  return { promise, resolve };
-}
-
 function inputRequest(overrides = {}) {
   return {
     changes: [
@@ -72,7 +66,7 @@ async function setup(text = "class Record:") {
       postMessage(message) {
         const copy = structuredClone(message);
         sent.push(copy);
-        if (copy.type === "request") replies.set(copy.id, deferred());
+        if (copy.type === "request") replies.set(copy.id, Promise.withResolvers());
         queueMicrotask(() => endpoint.receive(copy));
       },
       terminate: () => endpoint.close(),
@@ -135,8 +129,8 @@ async function setup(text = "class Record:") {
 }
 
 function holdInput(host) {
-  const entered = deferred(),
-    release = deferred();
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
   const dispatch = host.dispatch.bind(host);
   host.dispatch = async (operation, data, options = {}) => {
     if (operation === "input-indent" && data.target == null) {
@@ -234,9 +228,9 @@ function streamedInput() {
 test("129-row input retains parser and presentation priority across fork replies and stream acknowledgements", async (t) => {
   const { source, changes, ranges, options } = streamedInput();
   const state = await setup(source);
-  const entered = deferred(),
-    release = deferred(),
-    blocked = deferred();
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers(),
+    blocked = Promise.withResolvers();
   const priorities = [],
     events = [];
   const install = state.host.installModeCurrent;
@@ -323,9 +317,9 @@ for (const failure of ["abort", "transport-error"])
   test(`a streamed input ${failure} releases its priority lease and private session`, async (t) => {
     const { source, changes, ranges, options } = streamedInput();
     const state = await setup(source);
-    const entered = deferred(),
-      release = deferred(),
-      blocked = deferred();
+    const entered = Promise.withResolvers(),
+      release = Promise.withResolvers(),
+      blocked = Promise.withResolvers();
     const controller = new AbortController();
     const send = state.service.sendEdits;
     t.mock.method(state.service, "sendEdits", async function (...args) {
@@ -375,7 +369,7 @@ for (const ending of ["return", "abort"])
     const { source, changes, ranges, options } = streamedInput();
     const state = await setup(source);
     const controller = new AbortController(),
-      blocked = deferred();
+      blocked = Promise.withResolvers();
     const wait = state.host.waitForInput;
     t.mock.method(state.host, "waitForInput", function (...args) {
       const pending = wait.apply(this, args);

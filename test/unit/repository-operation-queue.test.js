@@ -4,12 +4,6 @@ const RepositoryOperationQueue = require("../../src/git/operations/repository-qu
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("RepositoryOperationQueue", () => {
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((callback) => (resolve = callback));
-    return { promise, resolve };
-  };
-
   function buildQueue() {
     const retention = { held: 0 };
     const events = [];
@@ -76,7 +70,7 @@ describe("RepositoryOperationQueue", () => {
 
   it("reserves FIFO order before a queue observer synchronously enqueues another write", async () => {
     const fixture = buildQueue();
-    const firstWrite = deferred();
+    const firstWrite = Promise.withResolvers();
     let reentrant;
     fixture.execute.mock.mockImplementation(async (name) => {
       if (name === "first") await firstWrite.promise;
@@ -109,7 +103,7 @@ describe("RepositoryOperationQueue", () => {
 
   it("rejects a queued observer promptly while keeping successors behind an older running write", async () => {
     const fixture = buildQueue();
-    const firstWrite = deferred();
+    const firstWrite = Promise.withResolvers();
     const failure = new Error("Queued observer failed");
     fixture.execute.mock.mockImplementation(async (name) => {
       if (name === "first") await firstWrite.promise;
@@ -228,8 +222,8 @@ describe("RepositoryOperationQueue", () => {
 
   it("is not idle while a finishing predecessor's release is pending even if a later queued slot fails", async () => {
     const fixture = buildQueue();
-    const releaseStarted = deferred();
-    const release = deferred();
+    const releaseStarted = Promise.withResolvers();
+    const release = Promise.withResolvers();
     fixture.release.mock.mockImplementationOnce(() => {
       fixture.retention.held--;
       releaseStarted.resolve();

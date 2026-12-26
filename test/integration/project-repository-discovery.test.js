@@ -6,12 +6,6 @@ const Project = require("../../src/project/project");
 const GitRepository = require("../../src/git/git-repository");
 const RepositoryRegistry = require("../../src/git/repository-registry");
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((complete) => (resolve = complete));
-  return { promise, resolve };
-}
-
 function copyRepository(targetPath) {
   fs.cpSync(
     path.join(
@@ -68,9 +62,9 @@ describe("Project repository discovery", () => {
   });
 
   it("shares a pending explicit lookup with the automatic scan when its project root is added", async (t) => {
-    const entered = deferred();
-    const finishCandidate = deferred();
-    const finishSecondLookup = deferred();
+    const entered = Promise.withResolvers();
+    const finishCandidate = Promise.withResolvers();
+    const finishSecondLookup = Promise.withResolvers();
     const stat = fs.promises.stat.bind(fs.promises);
     const metadataPath = path.join(workingDirectory, ".git");
     let holdCandidate = true;
@@ -99,7 +93,7 @@ describe("Project repository discovery", () => {
       return repository;
     });
     const lookups = t.mock.method(project, "repositoryForPathFromProviders");
-    const scanned = deferred();
+    const scanned = Promise.withResolvers();
     const scan = registry.scanProjectRoots.bind(registry);
     t.mock.method(registry, "scanProjectRoots", async (...args) => {
       const result = await scan(...args);
@@ -122,8 +116,8 @@ describe("Project repository discovery", () => {
   });
 
   it("revalidates a pending lookup when its watcher reports newly created Git metadata", async (t) => {
-    const entered = deferred();
-    const finishCandidate = deferred();
+    const entered = Promise.withResolvers();
+    const finishCandidate = Promise.withResolvers();
     const stat = fs.promises.stat.bind(fs.promises);
     const metadataPath = path.join(workingDirectory, ".git");
     let holdCandidate = true;
@@ -160,8 +154,8 @@ describe("Project repository discovery", () => {
 
   for (const change of ["a retargeted directory alias", "replaced Git metadata"]) {
     it(`keeps explicit refresh fresh after ${change} before watcher notification`, async (t) => {
-      const entered = deferred();
-      const finishOlder = deferred();
+      const entered = Promise.withResolvers();
+      const finishOlder = Promise.withResolvers();
       const stat = fs.promises.stat.bind(fs.promises);
       const metadataPath = path.join(workingDirectory, ".git");
       let hold = true;

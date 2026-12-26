@@ -103,16 +103,6 @@ describe("TextEditor advanced behavior", () => {
       await languageMode.ready;
     });
 
-    function defer() {
-      let resolve;
-      let reject;
-      const promise = new Promise((resolvePromise, rejectPromise) => {
-        resolve = resolvePromise;
-        reject = rejectPromise;
-      });
-      return { promise, resolve, reject };
-    }
-
     it("resolves true for ready and null language modes", async () => {
       assert.equal(await editor.whenGrammarSettled(), true);
 
@@ -144,7 +134,7 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("prefers the complete grammar-settlement hook", async (t) => {
-      const grammarSettlement = defer();
+      const grammarSettlement = Promise.withResolvers();
       const atGrammarSettlement = t.mock.method(
         languageMode,
         "atGrammarSettlement",
@@ -163,8 +153,8 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("falls back to ready and the current transaction without a settlement hook", async (t) => {
-      const ready = defer();
-      const transaction = defer();
+      const ready = Promise.withResolvers();
+      const transaction = Promise.withResolvers();
       languageMode.atGrammarSettlement = undefined;
       languageMode.ready = ready.promise;
       const atTransactionEnd = t.mock.method(
@@ -183,7 +173,7 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("resolves false when the grammar changes while waiting", async () => {
-      const ready = defer();
+      const ready = Promise.withResolvers();
       languageMode.ready = ready.promise;
 
       const settled = editor.whenGrammarSettled();
@@ -195,7 +185,7 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("resolves false when destroyed while waiting", async () => {
-      const readyForDestroy = defer();
+      const readyForDestroy = Promise.withResolvers();
       languageMode.ready = readyForDestroy.promise;
       const destroyedResult = editor.whenGrammarSettled();
       editor.destroy();
@@ -205,7 +195,7 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("resolves false when aborted while waiting", async (t) => {
-      const readyForAbort = defer();
+      const readyForAbort = Promise.withResolvers();
       const settlement = t.mock.method(
         languageMode,
         "atGrammarSettlement",
@@ -221,7 +211,7 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("keeps a completed transaction when the caller aborts in the next microtask", async (t) => {
-      const transaction = defer();
+      const transaction = Promise.withResolvers();
       const settlement = t.mock.method(
         languageMode,
         "atGrammarSettlement",
@@ -237,7 +227,7 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("cancels a settlement hook that replaces its mode before returning", async (t) => {
-      const pending = defer();
+      const pending = Promise.withResolvers();
       const settlement = t.mock.method(languageMode, "atGrammarSettlement", () => {
         buffer.setLanguageMode(null);
         return pending.promise;
@@ -406,12 +396,6 @@ describe("TextEditor advanced behavior", () => {
   describe("grammar query access", () => {
     let buffer, languageMode;
 
-    function defer() {
-      let resolve;
-      const promise = new Promise((resolvePromise) => (resolve = resolvePromise));
-      return { promise, resolve };
-    }
-
     beforeEach(async () => {
       editor = await lumine.workspace.open("sample.js", { autoIndent: false });
       await lumine.packages.activatePackage("language-javascript");
@@ -451,8 +435,8 @@ describe("TextEditor advanced behavior", () => {
     });
 
     it("waits for topology work scheduled between public settlement and capture", async (t) => {
-      const firstDrain = defer();
-      const secondDrain = defer();
+      const firstDrain = Promise.withResolvers();
+      const secondDrain = Promise.withResolvers();
       const rootLayer = languageMode.rootLanguageLayer;
       const originalSettlement = languageMode.atGrammarSettlement.bind(languageMode);
       let settlementCount = 0;
