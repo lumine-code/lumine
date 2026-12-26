@@ -419,9 +419,7 @@ describe("git-host real process", () => {
     });
     assert.equal(result.status.value.generation, 1);
     assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(
-        result.status.value.files.filter(({ path: filePath }) => filePath.startsWith("bulk/")),
-      ),
+      result.status.value.files.filter(({ path: filePath }) => filePath.startsWith("bulk/")).length,
       1200,
       "all streamed status records reach the public result",
     );
@@ -899,11 +897,8 @@ describe("git-host real process", () => {
       maxBytes: 10 * 1024 * 1024,
     });
 
-    assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(result.files), 1);
-    assert.equal(
-      ((item) => item.size ?? item.length ?? Object.keys(item).length)(result.files[0].hunks),
-      1,
-    );
+    assert.equal(result.files.length, 1);
+    assert.equal(result.files[0].hunks.length, 1);
     const addedLines = result.files[0].hunks[0].lines.filter(({ kind }) => kind === "added");
     assert.deepEqual(addedLines, [{ kind: "added", text: lineText }]);
     assert.ok(Buffer.byteLength(result.rawPatch) > GIT_HOST_STREAM_MAX_BYTES);
