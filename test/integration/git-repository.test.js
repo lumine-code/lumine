@@ -56,8 +56,18 @@ function snapshotClient({ statusSnapshotProvider, refsSnapshotProvider } = {}) {
   };
 }
 
-async function flushMicrotasks() {
-  for (let index = 0; index < 8; index++) await Promise.resolve();
+function holdReadPair(read) {
+  const calls = Array.from({ length: 2 }, () => ({
+    started: Promise.withResolvers(),
+    reply: Promise.withResolvers(),
+  }));
+  let next = 0;
+  read.mock.mockImplementation((_directory, options) => {
+    const call = calls[next++];
+    call.started.resolve(options);
+    return call.reply.promise;
+  });
+  return calls.map(({ started, reply }) => ({ started: started.promise, finish: reply.resolve }));
 }
 
 async function waitForBufferOwner(registry, buffer, repository) {
@@ -481,28 +491,24 @@ describe("GitRepository", () => {
     });
 
     it("coalesces concurrent refreshes into one flight and one trailing run", async () => {
-      const resolvers = [];
-      statusSnapshotProvider.getStatus.mock.mockImplementation(
-        () => new Promise((resolve) => resolvers.push(resolve)),
-      );
-
+      const [first, next] = holdReadPair(statusSnapshotProvider.getStatus);
       const flight = repo.refreshStatusSnapshot();
-      await Promise.resolve();
+      await first.started;
       const trailingA = repo.refreshStatusSnapshot();
       const trailingB = repo.refreshStatusSnapshot();
       // Requests during the flight join one queued trailing run; nothing else
       // spawns.
       assert.equal(statusSnapshotProvider.getStatus.mock.callCount(), 1);
 
-      resolvers[0]("# branch.oid older\0# branch.head main\0? older.txt\0");
+      first.finish("# branch.oid older\0# branch.head main\0? older.txt\0");
       const flightSnapshot = await flight;
       assert.equal(flightSnapshot.files[0].path, "older.txt");
 
       // The trailing run started only after the flight settled, so it captures
       // state changed while the flight was already running.
-      await flushMicrotasks();
+      await next.started;
       assert.equal(statusSnapshotProvider.getStatus.mock.callCount(), 2);
-      resolvers[1]("# branch.oid newest\0# branch.head main\0? newest.txt\0");
+      next.finish("# branch.oid newest\0# branch.head main\0? newest.txt\0");
       const trailingSnapshot = await trailingA;
       assert.equal(await trailingB, trailingSnapshot);
       assert.equal(trailingSnapshot.files[0].path, "newest.txt");
@@ -511,15 +517,9 @@ describe("GitRepository", () => {
     });
 
     it("merges trailing options from every coalesced requester", async () => {
-      const optionsSeen = [];
-      const resolvers = [];
-      statusSnapshotProvider.getStatus.mock.mockImplementation((workingDir, statusOptions) => {
-        optionsSeen.push(statusOptions);
-        return new Promise((resolve) => resolvers.push(resolve));
-      });
-
+      const [first, next] = holdReadPair(statusSnapshotProvider.getStatus);
       const flight = repo.refreshStatusSnapshot({ includeIgnored: false });
-      await Promise.resolve();
+      const firstOptions = await first.started;
       const trailingController = new AbortController();
       const trailingA = repo.refreshStatusSnapshot({
         includeIgnored: false,
@@ -527,19 +527,19 @@ describe("GitRepository", () => {
       });
       const trailingB = repo.refreshStatusSnapshot({ priority: "interactive" });
 
-      resolvers[0](output);
+      first.finish(output);
       await flight;
-      await flushMicrotasks();
-      resolvers[1](output);
+      const nextOptions = await next.started;
+      next.finish(output);
       await Promise.all([trailingA, trailingB]);
 
-      assert.equal(optionsSeen[0].includeIgnored, false);
+      assert.equal(firstOptions.includeIgnored, false);
       // One requester wanted ignored entries (the default) and interactive
       // priority, so the shared trailing run honors both. It owns a signal that
       // no individual requester can abort while another waiter remains.
-      assert.equal(optionsSeen[1].includeIgnored, true);
-      assert.equal(optionsSeen[1].priority, "interactive");
-      assert.equal(optionsSeen[1].signal.aborted, false);
+      assert.equal(nextOptions.includeIgnored, true);
+      assert.equal(nextOptions.priority, "interactive");
+      assert.equal(nextOptions.signal.aborted, false);
     });
 
     it("rejects one aborted waiter without cancelling shared work", async () => {
@@ -910,26 +910,22 @@ describe("GitRepository", () => {
     });
 
     it("coalesces concurrent refs refreshes into one flight and one trailing run", async () => {
-      const resolvers = [];
-      refsSnapshotProvider.getRefs.mock.mockImplementation(
-        () => new Promise((resolve) => resolvers.push(resolve)),
-      );
-
+      const [first, next] = holdReadPair(refsSnapshotProvider.getRefs);
       const flight = repo.refreshRefsSnapshot();
-      await Promise.resolve();
+      await first.started;
       const trailingA = repo.refreshRefsSnapshot();
       const trailingB = repo.refreshRefsSnapshot();
       assert.equal(refsSnapshotProvider.getRefs.mock.callCount(), 1);
 
-      resolvers[0](makeOutputs("older"));
+      first.finish(makeOutputs("older"));
       const flightSnapshot = await flight;
       assert.equal(flightSnapshot.head.name, "older");
 
       // The trailing run starts after the flight settles and captures the
       // newer state; both piggybacked requesters share it.
-      await flushMicrotasks();
+      await next.started;
       assert.equal(refsSnapshotProvider.getRefs.mock.callCount(), 2);
-      resolvers[1](makeOutputs("newest"));
+      next.finish(makeOutputs("newest"));
       const trailingSnapshot = await trailingA;
       assert.equal(await trailingB, trailingSnapshot);
       assert.equal(repo.getRefsSnapshot().head.name, "newest");
