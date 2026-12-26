@@ -60,6 +60,64 @@ describe("List geometry and viewport", () => {
     }
   });
 
+  it("replaces measured heights without rebinding rows or losing the anchor below a header", () => {
+    const port = document.createElement("div");
+    port.style.cssText = "height:200px;width:280px;overflow:auto";
+    const header = document.createElement("div");
+    header.style.height = "36px";
+    const body = document.createElement("div");
+    port.append(header, body);
+    attachToDOM(port);
+    let height = 20;
+    const shifts = [];
+    const viewport = new ListViewport(port, body, {
+      estimate: height,
+      mount(index) {
+        const element = document.createElement("button");
+        element.style.cssText = `display:block;height:${height}px`;
+        element.textContent = String(index);
+        return element;
+      },
+      onAnchorChange: (delta) => shifts.push(delta),
+    });
+    try {
+      const rows = Array.from({ length: 5000 }, (_, i) => i);
+      viewport.setItems(rows, { scrollTop: 36 + 500 * 20 + 5 });
+      const row = viewport.elementAt(500);
+      row.focus({ preventScroll: true });
+      const y = row.getBoundingClientRect().top;
+      const previous = viewport.geometry;
+      previous.measure(4200, 100);
+      const positions = viewport.positions;
+      height = 28;
+      for (const entry of viewport.mounted.values()) entry.element.style.height = "28px";
+      const next = new ListGeometry(rows.length, height);
+      next.measure(30, 40);
+      viewport.setGeometry(next);
+      assert.equal(viewport.geometry, next);
+      assert.equal(viewport.estimate, 28);
+      assert.equal(viewport.geometry.size(4200), 28);
+      assert.equal(viewport.positions, positions);
+      assert.equal(viewport.elementAt(500), row);
+      assert.equal(document.activeElement, row);
+      assert.equal(row.getBoundingClientRect().top, y);
+      assert.deepEqual(shifts, [4012]);
+      assert.equal(port.scrollTop, 36 + 500 * 28 + 12 + 5);
+      assert.equal(port.scrollHeight, 36 + 5000 * 28 + 12);
+      assert.throws(() => viewport.setGeometry(new ListGeometry(1, 42)), RangeError);
+      assert.throws(() => viewport.setGeometry({ count: 5000 }), TypeError);
+      assert.equal(viewport.geometry, next);
+      assert.equal(port.scrollTop, 36 + 500 * 28 + 12 + 5);
+      viewport.setItems([]);
+      viewport.setGeometry(new ListGeometry(0, 18));
+      assert.equal(viewport.geometry.height, 0);
+      assert.equal(port.scrollTop, 0);
+    } finally {
+      viewport.dispose();
+      port.remove();
+    }
+  });
+
   it("tracks variable and fractional sizes across exact row boundaries", () => {
     const geometry = new ListGeometry(100000, 20);
     assert.deepEqual(geometry.range(100, 40), { start: 5, end: 7 });

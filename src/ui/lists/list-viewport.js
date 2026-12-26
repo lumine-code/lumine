@@ -70,20 +70,14 @@ module.exports = class ListViewport {
     this.observer = new owner.ResizeObserver((entries) => {
       if (this.disposed || this.owner !== owner) return;
       const top = this.port.scrollTop;
-      const anchor = this.geometry.anchor(top - this.origin);
+      const anchor = top > 0 ? this.geometry.anchor(top - this.origin) : null;
       let changed = false;
       for (const entry of entries) {
         const index = this.byElement.get(entry.target);
         if (index != null && this.mounted.get(index)?.element === entry.target)
           changed = this.geometry.measure(index, entry.borderBoxSize[0].blockSize) || changed;
       }
-      const target =
-        changed && top > 0 && anchor ? this.origin + this.geometry.restore(anchor) : top;
-      this.update(changed, target);
-      if (target !== top) {
-        DOMWheelScroll.restoreAnchor(this.port, top, target);
-        this.onAnchorChange?.(this.port.scrollTop - top);
-      }
+      this.#applyMeasurements(changed, top, anchor);
     });
     this.observer.observe(this.port);
     for (const { element } of this.mounted.values())
@@ -109,6 +103,29 @@ module.exports = class ListViewport {
 
   indexOf(item) {
     return this.positions.get(this.key(item)) ?? -1;
+  }
+
+  // Adopt freshly measured heights for the current row order. A font or
+  // theme change can invalidate off-screen heights too, even with stable keys.
+  setGeometry(geometry) {
+    if (this.disposed) return;
+    if (!(geometry instanceof ListGeometry)) throw new TypeError("Expected ListGeometry");
+    if (geometry.count !== this.items.length)
+      throw new RangeError("Geometry must match the current row count");
+    const top = this.port.scrollTop;
+    const anchor = top > 0 ? this.geometry.anchor(top - this.origin) : null;
+    this.estimate = geometry.estimate;
+    this.geometry = geometry;
+    this.#applyMeasurements(true, top, anchor);
+  }
+
+  #applyMeasurements(changed, top, anchor) {
+    const target = changed && anchor ? this.origin + this.geometry.restore(anchor) : top;
+    this.update(changed, target);
+    if (target !== top) {
+      DOMWheelScroll.restoreAnchor(this.port, top, target);
+      this.onAnchorChange?.(this.port.scrollTop - top);
+    }
   }
 
   // Keys are stored in publication order. Compare them as we read the new
