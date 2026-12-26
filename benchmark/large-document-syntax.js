@@ -54,7 +54,7 @@ async function runBenchmark(config) {
     summarize,
     snapshotDigest,
     invariant,
-  } = require("./large-document-benchmark-spec");
+  } = require("./large-document-benchmark");
   const WorkerMode = require("../src/tree-sitter-worker-language-mode");
   const report = {
     version: 1,
@@ -376,7 +376,7 @@ async function runBenchmark(config) {
     if (workerMode) {
       report.phase = "worker-verification";
       const data = await editor.analyzeSyntax(
-        require.resolve("./syntax-system-spec"),
+        require.resolve("./syntax-system-analysis"),
         "inspect",
         {},
         {

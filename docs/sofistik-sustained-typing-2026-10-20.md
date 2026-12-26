@@ -46,7 +46,7 @@ After each sequence, sampled scope signatures and final text hashes agree betwee
 
 ## Faster input control
 
-The committed [benchmark](../benchmark/sustained-typing-benchmark-spec.js) also tests the final implementation at 16.667 ms intervals, 90 commands per case, in one additional process. It establishes the initial animation-frame baseline before sending keys. This is a final-only control, not another speedup comparison.
+The committed [benchmark](../benchmark/sustained-typing-benchmark.test.js) also tests the final implementation at 16.667 ms intervals, 90 commands per case, in one additional process. It establishes the initial animation-frame baseline before sending keys. This is a final-only control, not another speedup comparison.
 
 This faster six-case run also exposed isolated pauses outside the edit commands after repeatedly reopening and undoing the large document: the EOF letter case reached 114 ms of input backlog, and EOF Enter reached 315 ms with a 300 ms animation-frame gap. Their maximum command times were only 5.8 and 8.9 ms. These outliers remain unresolved and are retained in the results. A separate fresh-process diagnostic with 300 letters followed by 300 Enters at the same cadence did not reproduce that long Enter pause: Enter p95 was 5.0 ms and its maximum frame gap 16.8 ms. That diagnostic used CPU profiling and is not pooled into accepted speed measurements; it does not establish the cause of the earlier pauses.
 

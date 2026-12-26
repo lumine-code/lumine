@@ -1,5 +1,4 @@
 "use strict";
-/* global spyOn */
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -8,7 +7,7 @@ const crypto = require("node:crypto");
 
 // Load a coherent graph without replacing require.cache or the live checkout.
 // In particular, the view and model must share their private record Symbols.
-module.exports = function loadSnapshot(directory) {
+module.exports = function loadSnapshot(directory, mock) {
   const workspace = path.resolve(__dirname, "../..");
   const cache = new Map();
   const libraryDirectory = path.join(directory, "fuzzy-search/lib");
@@ -60,7 +59,7 @@ module.exports = function loadSnapshot(directory) {
   }
   const SelectList = load("lumine/src/select-list.js");
   const factory = lumine.workspace.modalDialogFactory;
-  spyOn(factory, "buildSelectList").and.callFake((options) => {
+  mock.method(factory, "buildSelectList", (options) => {
     const model = new SelectList(options, factory.services);
     factory.models.add(model);
     return model;

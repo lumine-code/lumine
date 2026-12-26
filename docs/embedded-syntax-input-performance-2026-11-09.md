@@ -41,7 +41,7 @@ An earlier eight-trial run on `d13aa2dbc637af18d9521353082acbad61b6a27b`, using 
 
 ## Public synthetic benchmark
 
-The [benchmark](../benchmark/embedded-input-benchmark-spec.js) constructs public synthetic Python/IPython record definitions, HTML with JavaScript/CSS templates and Markdown wrapping the HTML fixture. Sizes are 100 and 300 records. Single Enter, immediately queued typing and an actively parsing competing document make 24 cases. Each case has one warmup and five measured trials, for 144 complete edit/undo cycles. All expected text, publication counts, selections and undo checks passed.
+The [benchmark](../benchmark/embedded-input-benchmark.test.js) constructs public synthetic Python/IPython record definitions, HTML with JavaScript/CSS templates and Markdown wrapping the HTML fixture. Sizes are 100 and 300 records. Single Enter, immediately queued typing and an actively parsing competing document make 24 cases. Each case has one warmup and five measured trials, for 144 complete edit/undo cycles. All expected text, publication counts, selections and undo checks passed.
 
 The [raw results](../benchmark/results/embedded-input-performance-2026-11-09.json) retain every sample, medians, sample p95, runtime versions, source/code hashes, fixture input/output hashes, exact configuration and measurement timestamps. The benchmark asserts the worker registry, asynchronous language modes, a shared service and asynchronous Enter preparation. Earlier synthetic runs accidentally used the Jasmine runner's default inline backend; they are excluded from worker performance evidence. The public table reports the final worker run, not a controlled before/after comparison with those inline runs.
 
@@ -54,7 +54,7 @@ The [raw results](../benchmark/results/embedded-input-performance-2026-11-09.jso
 
 Queued typing measures a different operation: its final publication median reaches 68.6 ms and grammar-settlement median reaches 129.6 ms in this matrix. The largest observed first publication is 42.3 ms, queued final publication is 78.8 ms and grammar settlement is 137.8 ms. The competing document completes separately in about 648–2071 ms. Low foreground publication latency does not imply constant settlement cost or an improvement in every background metric. Five samples describe this local run, not a cross-machine latency guarantee.
 
-Reproduce with an isolated `LUMINE_HOME`, `CI` unset, `LUMINE_SYNTAX_EXECUTION=worker`, `LUMINE_EMBEDDED_INPUT_BENCH_CONFIG={"sizes":[100,300],"samples":5,"warmups":1}` and `LUMINE_EMBEDDED_INPUT_BENCH_OUTPUT` set to the output JSON path, then run `npm run test:only -- benchmark/embedded-input-benchmark-spec.js`. Keep source/package versions and fixture fingerprints fixed when comparing runs. CI runs a small worker-only correctness matrix without latency thresholds on all three platforms.
+Reproduce with an isolated `LUMINE_HOME`, `CI` unset, `LUMINE_SYNTAX_EXECUTION=worker`, `LUMINE_EMBEDDED_INPUT_BENCH_CONFIG={"sizes":[100,300],"samples":5,"warmups":1}` and `LUMINE_EMBEDDED_INPUT_BENCH_OUTPUT` set to the output JSON path, then run `node script/test-renderer.js benchmark/embedded-input-benchmark.test.js`. Keep source/package versions and fixture fingerprints fixed when comparing runs. CI runs a small worker-only correctness matrix without latency thresholds on all three platforms.
 
 ## Correctness coverage
 

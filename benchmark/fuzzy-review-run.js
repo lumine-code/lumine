@@ -5,6 +5,7 @@ const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { execFileSync, spawn } = require("node:child_process");
+const { rendererStatus } = require("../script/test-renderer");
 
 const workspace = path.resolve(__dirname, "../..");
 const core = path.join(workspace, "lumine");
@@ -236,7 +237,8 @@ async function run(smoke) {
       const environmentCheck = smoke ? null : await quiet(id);
       const descriptor = fs.openSync(log, "w");
       const startedAt = new Date().toISOString();
-      const exitCode = await new Promise((resolve, reject) => {
+      let exitCode;
+      try {
         const child = spawn(
           electron,
           [
@@ -246,14 +248,15 @@ async function run(smoke) {
             "-f",
             "--dev",
             "--test",
-            "benchmark/fuzzy-fleet-spec.js",
+            "benchmark/fuzzy-fleet.test.js",
           ],
-          { cwd: core, env, windowsHide: true, stdio: ["ignore", descriptor, descriptor] },
+          { cwd: core, env, windowsHide: true, stdio: ["ignore", descriptor, "pipe"] },
         );
-        child.on("error", reject);
-        child.on("exit", resolve);
-      });
-      fs.closeSync(descriptor);
+        child.stderr.on("data", (chunk) => fs.writeSync(descriptor, chunk));
+        exitCode = await rendererStatus(child);
+      } finally {
+        fs.closeSync(descriptor);
+      }
       if (
         exitCode !== 0 ||
         !fs.existsSync(output) ||

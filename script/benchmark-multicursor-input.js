@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync, execFileSync } = require("node:child_process");
+const { rendererStatus } = require("./test-renderer");
 
 if (process.env.LUMINE_PERF_QUIET_WINDOW !== "1")
   throw new Error(
@@ -100,7 +101,11 @@ const config = {
   intervalMs: options.interval,
   capture: Boolean(options.capture),
   captureStandalone: Boolean(options.capture),
-  benchmarkPath: path.join(root, "benchmark", "multicursor-input-benchmark-spec.js"),
+  benchmarkPath: path.join(
+    root,
+    "benchmark",
+    options.capture ? "multicursor-input-benchmark.js" : "multicursor-input-benchmark.test.js",
+  ),
   output: path.join(directory, "result.json"),
 };
 if (options.cases.length) config.caseIds = options.cases;
@@ -129,7 +134,12 @@ const child = spawn(
     "--user-data-dir",
     path.join(home, "electronUserData"),
   ],
-  { cwd: source, env, windowsHide: true, stdio: "inherit" },
+  {
+    cwd: source,
+    env,
+    windowsHide: true,
+    stdio: options.capture ? "inherit" : ["inherit", "inherit", "pipe"],
+  },
 );
 const watchdog = setTimeout(
   () => {
@@ -144,7 +154,7 @@ child.on("error", (error) => {
   clearTimeout(watchdog);
   throw error;
 });
-child.on("exit", (code) => {
+function finish(code) {
   clearTimeout(watchdog);
   if (
     checkout &&
@@ -155,4 +165,10 @@ child.on("exit", (code) => {
     throw new Error("Source checkout changed during measurement");
   console.log(`Multicursor benchmark report: ${config.output}`);
   process.exitCode = code ?? 1;
-});
+}
+// Capture uses a normal application window with its own shutdown protocol.
+if (options.capture) child.once("exit", finish);
+else {
+  child.stderr.pipe(process.stderr, { end: false });
+  rendererStatus(child).then(finish);
+}

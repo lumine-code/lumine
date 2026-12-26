@@ -58,10 +58,11 @@ function fingerprint(corpus) {
   tree(path.join(core, "src"), "core/src", frozen);
   tree(path.join(core, "spec/helpers"), "core/spec/helpers");
   tree(path.join(core, "spec/runners"), "core/spec/runners");
+  add(path.join(core, "script/test-renderer.js"), "core/script/test-renderer.js");
   for (const name of [
     "fuzzy-responsiveness-batch.js",
     "fuzzy-responsiveness-run.js",
-    "fuzzy-responsiveness-spec.js",
+    "fuzzy-responsiveness.test.js",
     "fuzzy-responsiveness-monitor.js",
     "fuzzy-review-snapshot.js",
     "fuzzy-trace-client.js",
@@ -357,7 +358,7 @@ async function main() {
       const result = read(record.output);
       const workload = corpus.workloads.find((entry) => entry.count === slot.size);
       assert.equal(result.corpusHash, before.files[`corpus/${path.basename(workload.corpus)}`]);
-      assert.equal(result.driverHash, before.files["core/benchmark/fuzzy-responsiveness-spec.js"]);
+      assert.equal(result.driverHash, before.files["core/benchmark/fuzzy-responsiveness.test.js"]);
       assert.deepEqual(result.snapshot, read(path.join(previous, slot.variant, "manifest.json")));
       for (const [file, hash] of Object.entries(result.sources))
         assert.equal(hash, result.snapshot.hashes[file], `Loaded source differs: ${file}`);

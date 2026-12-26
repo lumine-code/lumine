@@ -288,7 +288,8 @@ function summarize(resultFiles, { manifestFile = null, series = null } = {}) {
         assert.equal(acceptedRun[key], planned[key], `${label}: mismatched ${key}`);
       assert.equal(
         result.driverHash,
-        expectedFiles["core/benchmark/fuzzy-responsiveness-spec.js"],
+        expectedFiles["core/benchmark/fuzzy-responsiveness.test.js"] ??
+          expectedFiles["core/benchmark/fuzzy-responsiveness-spec.js"],
         `${label}: different driver`,
       );
       for (const [name, expected] of Object.entries(acceptedRun.artifactHashes || {})) {

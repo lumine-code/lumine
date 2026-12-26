@@ -252,9 +252,9 @@ async function fingerprint(directory, name) {
   ];
   if (directory === ROOT)
     roots.push(
-      "benchmark/large-document-benchmark-spec.js",
+      "benchmark/large-document-benchmark.js",
       "benchmark/large-document-syntax.js",
-      "benchmark/syntax-system-spec.js",
+      "benchmark/syntax-system-analysis.js",
       "benchmark/large-document-workflows.js",
       "script/run-large-document-benchmark.js",
     );
@@ -789,7 +789,7 @@ async function main(argv = process.argv.slice(2)) {
       ? "large-document-syntax.js"
       : options.workflows
         ? "large-document-workflows.js"
-        : "large-document-benchmark-spec.js";
+        : "large-document-benchmark.js";
     report.measurements = await client.evaluate(
       `require(${JSON.stringify(path.join(ROOT, "benchmark", scenarioFile))}).runBenchmark(${JSON.stringify(config)})`,
     );

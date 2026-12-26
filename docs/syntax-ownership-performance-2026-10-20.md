@@ -95,6 +95,6 @@ Changed sources pass ESLint and formatting checks. Tests run locally on Windows 
 
 ## Reproduction
 
-Use [post-edit-refresh-benchmark-spec.js](../benchmark/post-edit-refresh-benchmark-spec.js) with isolated homes, frozen runtime sources and `CI` unset. `inputCount`, `inputInterval` and `idleMs` select sustained input; `diagnostic` enables [interaction-probe.js](../benchmark/interaction-probe.js). Leave `diagnostic` and CPU profiling off for latency comparisons. `requireSymbols` and `measureSyntaxSettlement` verify initialization and final syntax readiness. Input scheduling delay and RAF callback lag are recorded separately from command duration and RAF timestamp intervals.
+Use [post-edit-refresh-benchmark-spec.js](../benchmark/post-edit-refresh-benchmark.test.js) with isolated homes, frozen runtime sources and `CI` unset. `inputCount`, `inputInterval` and `idleMs` select sustained input; `diagnostic` enables [interaction-probe.js](../benchmark/interaction-probe.js). Leave `diagnostic` and CPU profiling off for latency comparisons. `requireSymbols` and `measureSyntaxSettlement` verify initialization and final syntax readiness. Input scheduling delay and RAF callback lag are recorded separately from command duration and RAF timestamp intervals.
 
 Run the standalone worker experiment with `node benchmark/syntax-worker-experiment.cjs INPUT GRAMMAR_JSON OUTPUT`. Its output contains measurements and hashes, not document text. The input must never be used as the output path.

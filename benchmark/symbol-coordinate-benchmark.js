@@ -1,6 +1,6 @@
 // Run under Electron's Node mode with SYMBOL_COORDINATE_CONFIG:
 // {modulePath, documentWorkPath, out, count?}. This isolates coordinate work;
-// post-edit-refresh-benchmark-spec.js measures the actual editor/package fleet.
+// post-edit-refresh-benchmark.test.js measures the actual editor/package fleet.
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const Point = require("../src/point");

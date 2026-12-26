@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
+const { rendererStatus } = require("../script/test-renderer");
 const { setTimeout: delay } = require("node:timers/promises");
 const root = path.resolve(__dirname, "../..");
 const core = path.join(root, "lumine");
@@ -82,19 +83,18 @@ async function run() {
       "-f",
       "--dev",
       "--test",
-      "benchmark/fuzzy-responsiveness-spec.js",
+      "benchmark/fuzzy-responsiveness.test.js",
     ],
-    { cwd: core, env, stdio: ["ignore", log, log], windowsHide: true },
+    { cwd: core, env, stdio: ["ignore", log, "pipe"], windowsHide: true },
   );
   let exited = false;
   let exitCode;
-  const exit = new Promise((resolve) =>
-    child.on("exit", (code) => {
-      exited = true;
-      exitCode = code;
-      resolve(code);
-    }),
-  );
+  child.stderr.on("data", (chunk) => fs.writeSync(log, chunk));
+  const exit = rendererStatus(child).then((code) => {
+    exited = true;
+    exitCode = code;
+    return code;
+  });
   const waitFile = async (file) => {
     const started = Date.now();
     while (!fs.existsSync(file)) {
@@ -151,7 +151,10 @@ async function run() {
     if (traceStarted) await client.stop().catch(() => {});
     client?.close();
     // Kill only the test process we created if its protocol failed.
-    if (!exited) child.kill();
+    if (!exited) {
+      child.kill();
+      await exit;
+    }
     fs.closeSync(log);
   }
 }

@@ -2,6 +2,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
+const { rendererStatus } = require("./test-renderer");
 const crypto = require("crypto");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -181,6 +182,9 @@ async function run(source, label, index) {
   fs.mkdirSync(home, { recursive: true });
   const logPath = path.join(output, `${label}-${index}.log`);
   const log = fs.createWriteStream(logPath);
+  const env = { ...process.env };
+  delete env.CI;
+  delete env.ELECTRON_RUN_AS_NODE;
   console.log(`${label} process ${index}: ${config.samples} samples, ${config.warmups} warmups`);
   const child = spawn(
     electron,
@@ -189,13 +193,13 @@ async function run(source, label, index) {
       source,
       "-f",
       "--test",
-      path.join(ROOT, "benchmark", "injection-routing-spec.js"),
+      path.join(ROOT, "benchmark", "injection-routing.test.js"),
     ],
     {
       cwd: source,
       windowsHide: true,
       env: {
-        ...process.env,
+        ...env,
         LUMINE_HOME: home,
         LUMINE_RESOURCE_PATH: source,
         LUMINE_INJECTION_ROUTING_CONFIG: JSON.stringify({ ...config, source }),
@@ -204,12 +208,9 @@ async function run(source, label, index) {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  child.stdout.pipe(log);
-  child.stderr.pipe(log);
-  const code = await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", resolve);
-  });
+  child.stdout.pipe(log, { end: false });
+  child.stderr.pipe(log, { end: false });
+  const code = await rendererStatus(child);
   log.end();
   if (code !== 0 || !fs.existsSync(file))
     throw new Error(`${label} failed (${code}); inspect ${logPath}`);
@@ -229,7 +230,7 @@ async function main() {
     editorSha: git("rev-parse", "HEAD"),
     workingTree: git("status", "--short"),
     benchmarkSha256: sha256(
-      fs.readFileSync(path.join(ROOT, "benchmark", "injection-routing-spec.js")),
+      fs.readFileSync(path.join(ROOT, "benchmark", "injection-routing.test.js")),
     ),
     runnerSha256: sha256(fs.readFileSync(__filename)),
     source: candidate,

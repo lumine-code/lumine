@@ -12,7 +12,7 @@ const {
   snapshotDigest,
   inspectViewport,
   invariant,
-} = require("./large-document-benchmark-spec");
+} = require("./large-document-benchmark");
 
 function privateClipboard() {
   const originals = new Map();

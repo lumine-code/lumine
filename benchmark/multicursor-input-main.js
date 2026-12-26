@@ -1,5 +1,5 @@
 // An opt-in normal, visible application for the shared multicursor benchmark.
-// The ordinary Jasmine runner remains separate and CI is never impersonated.
+// The renderer benchmark uses the connected application workspace.
 const path = require("node:path");
 const os = require("node:os");
 const { app, ipcMain, screen } = require("electron");

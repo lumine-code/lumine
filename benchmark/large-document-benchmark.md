@@ -10,7 +10,7 @@ The measured phases are cold editor load and first Ctrl+End command; thirty Ente
 
 Command durations measure synchronous command dispatch. Input-to-next-RAF latency and raw frame intervals are reported separately, along with scheduling lateness and long-task entries when supported. A RAF callback is not proof that a pixel reached the physical monitor. Open is cold for the new editor and application process; the runner does not flush operating-system disk caches. Input hashing happens after cold navigation, and verification and hashing are excluded from command samples. Repeat complete runs in fresh processes and compare distributions, not a single best sample.
 
-For a quick integration smoke in the ordinary test runner, set `LUMINE_LARGE_DOCUMENT_BENCHMARK_CONFIG` to a JSON object such as `{"inputCount":3,"intervalMs":0,"generatedRows":1000}` and run `npm run test:only -- benchmark/large-document-benchmark-spec.js`. That report identifies `specMode: true` and must not be presented as a production-renderer performance result.
+For a quick integration smoke in the ordinary test runner, set `LUMINE_LARGE_DOCUMENT_BENCHMARK_CONFIG` to a JSON object such as `{"inputCount":3,"intervalMs":0,"generatedRows":1000}` and run `node script/test-renderer.js benchmark/large-document-benchmark.test.js`. That report identifies `specMode: true` and must not be presented as a production-renderer performance result.
 
 ## Tree-sitter on a large JavaScript file
 

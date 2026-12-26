@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn, execFileSync } = require("child_process");
+const { rendererStatus } = require("./test-renderer");
 
 const ROOT = path.resolve(__dirname, "..");
 const WORKSPACE = path.dirname(ROOT);
@@ -39,8 +40,8 @@ function freeze() {
   }
   fs.mkdirSync(path.join(source, "benchmark"), { recursive: true });
   fs.copyFileSync(
-    path.join(ROOT, "benchmark", "display-legacy-spec.js"),
-    path.join(source, "benchmark", "display-legacy-spec.js"),
+    path.join(ROOT, "benchmark", "display-legacy.test.js"),
+    path.join(source, "benchmark", "display-legacy.test.js"),
   );
   fs.symlinkSync(
     path.join(ROOT, "node_modules"),
@@ -55,7 +56,7 @@ function freeze() {
     frozenAt: new Date().toISOString(),
     source,
     benchmarkSha256: sha256(
-      fs.readFileSync(path.join(ROOT, "benchmark", "display-legacy-spec.js")),
+      fs.readFileSync(path.join(ROOT, "benchmark", "display-legacy.test.js")),
     ),
     sourceSha256: sha256(
       files.map((file) => `${file}:${sha256(fs.readFileSync(path.join(ROOT, file)))}`).join("\n"),
@@ -85,7 +86,7 @@ async function run(source, label, index) {
       "-f",
       "--dev",
       "--test",
-      path.join(source, "benchmark", "display-legacy-spec.js"),
+      path.join(source, "benchmark", "display-legacy.test.js"),
     ],
     {
       cwd: source,
@@ -101,12 +102,9 @@ async function run(source, label, index) {
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  child.stdout.pipe(log);
-  child.stderr.pipe(log);
-  const code = await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", resolve);
-  });
+  child.stdout.pipe(log, { end: false });
+  child.stderr.pipe(log, { end: false });
+  const code = await rendererStatus(child);
   log.end();
   if (code !== 0 || !fs.existsSync(output))
     throw new Error(
@@ -206,12 +204,12 @@ async function main() {
   ).source;
   // The corpus is shared; production sources stay frozen.
   fs.copyFileSync(
-    path.join(ROOT, "benchmark", "display-legacy-spec.js"),
-    path.join(baselineSource, "benchmark", "display-legacy-spec.js"),
+    path.join(ROOT, "benchmark", "display-legacy.test.js"),
+    path.join(baselineSource, "benchmark", "display-legacy.test.js"),
   );
   const manifest = JSON.parse(fs.readFileSync(path.join(frozen, "manifest.json"), "utf8"));
   manifest.benchmarkSha256 = sha256(
-    fs.readFileSync(path.join(ROOT, "benchmark", "display-legacy-spec.js")),
+    fs.readFileSync(path.join(ROOT, "benchmark", "display-legacy.test.js")),
   );
   fs.writeFileSync(path.join(frozen, "manifest.json"), JSON.stringify(manifest, null, 2));
   const phases = args.includes("--compare")

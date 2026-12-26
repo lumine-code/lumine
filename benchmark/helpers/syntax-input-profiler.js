@@ -1,7 +1,7 @@
 // Worker-only diagnostic analysis module. Never retain an analysis context:
 // its request signal expires as soon as analyzeSyntax() returns.
 const { randomUUID } = require("node:crypto");
-const { inspect } = require("../syntax-system-spec");
+const { inspect } = require("../syntax-system-analysis");
 let active = null;
 
 const post = (session, method, params = {}) =>

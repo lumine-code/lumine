@@ -3,20 +3,15 @@
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 
-// A zero process status alone can also mean the test window closed before
-// jasmineDone. Require one complete stderr record and preserve native failures.
-function run(command, args) {
-  const child = spawn(command, args, { stdio: ["ignore", "inherit", "pipe"] });
+// Benchmarks need to retain their Electron PID and control their own logging.
+// Require the same completion record even when the caller owns the child.
+function rendererStatus(child) {
+  if (!child.stderr) throw new Error("Renderer checks require a separate stderr pipe.");
   const statuses = [];
-  child.stderr.pipe(process.stderr, { end: false });
   const lines = createInterface({ input: child.stderr, crlfDelay: Infinity });
   lines.on("line", (line) => {
     const match = /^LUMINE_TEST_EXIT_STATUS=(\d{1,3})$/.exec(line);
     if (match) statuses.push(Number(match[1]));
-  });
-  child.on("error", (error) => {
-    console.error(error);
-    process.exitCode = 1;
   });
   child.on("exit", () => {
     // An orphaned helper can inherit the pipe after Electron exits.
@@ -24,14 +19,27 @@ function run(command, args) {
     child.stderr.once("close", () => clearTimeout(drain));
     drain.unref();
   });
-  child.on("close", (code, signal) => {
-    const valid = statuses.length === 1 && statuses[0] <= 255;
-    const status = code === 0 ? (valid ? statuses[0] : 125) : (code ?? 1);
-    if (status !== 0) {
-      console.error("Renderer specs failed", { pid: child.pid, code, signal, statuses });
-      process.exitCode = status;
-    }
+  return new Promise((resolve) => {
+    child.once("error", (error) => {
+      console.error(error);
+      resolve(1);
+    });
+    child.once("close", (code, signal) => {
+      const valid = statuses.length === 1 && statuses[0] <= 255;
+      const status = code === 0 ? (valid ? statuses[0] : 125) : (code ?? 1);
+      if (status !== 0) {
+        console.error("Renderer specs failed", { pid: child.pid, code, signal, statuses });
+      }
+      resolve(status);
+    });
   });
+}
+
+async function run(command, args) {
+  const child = spawn(command, args, { stdio: ["ignore", "inherit", "pipe"] });
+  child.stderr.pipe(process.stderr, { end: false });
+  const status = await rendererStatus(child);
+  if (status !== 0) process.exitCode = status;
 }
 
 if (require.main === module) {
@@ -46,4 +54,4 @@ if (require.main === module) {
   ]);
 }
 
-module.exports = { run };
+module.exports = { run, rendererStatus };

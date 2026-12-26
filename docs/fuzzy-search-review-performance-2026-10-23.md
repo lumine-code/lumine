@@ -6,7 +6,7 @@ The subsequent [responsiveness investigation](fuzzy-search-responsiveness-2026-1
 
 ## Revisions and isolation
 
-The [raw report](../benchmark/results/fuzzy-search-review-2026-10-23.json) retains individual samples, full ordered-ID hashes, source hashes, runtime details and process timestamps. The [launcher](../benchmark/fuzzy-review-run.js) uses the [actual picker harness](../benchmark/fuzzy-fleet-spec.js) and a [coherent snapshot loader](../benchmark/fuzzy-review-snapshot.js).
+The [raw report](../benchmark/results/fuzzy-search-review-2026-10-23.json) retains individual samples, full ordered-ID hashes, source hashes, runtime details and process timestamps. The [launcher](../benchmark/fuzzy-review-run.js) uses the [actual picker harness](../benchmark/fuzzy-fleet.test.js) and a [coherent snapshot loader](../benchmark/fuzzy-review-snapshot.js).
 
 Set `LUMINE_FUZZY_SNAPSHOT_ROOT` to a temporary directory, then run `node benchmark/fuzzy-review-run.js prepare`. Use the same variable for the freeze, benchmark and summary commands. If the variable is omitted during `prepare`, the launcher creates a system temporary directory and prints its path.
 
