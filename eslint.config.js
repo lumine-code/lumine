@@ -154,6 +154,7 @@ module.exports = [
       "script/**",
       "resources/**",
       "spec/main-process/**",
+      "test/**",
       "src/main.js",
       "src/lumine-application.js",
       "src/parse-command-line.js",

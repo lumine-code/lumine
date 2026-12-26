@@ -79,7 +79,7 @@ Regex search now uses JavaScript RegExp with the editor's LF/CRLF anchor policy.
 
 ## Validation and performance
 
-`npm run test:document-core` covers randomized text/history operations against flat strings, patch replay and inversion, marker affinity and coordinate lists, persistent geometry copies, stale edits, encodings, stream boundaries and saved-base races. Boundary tests guard the module's imports and the absence of Superstring from the normal install. A child-process regression asserts that a real TextBuffer edit/marker/undo path does not load Superstring. `npm run test:tree-sitter-runtime` covers bounded parser input, source lifetime and revision behavior. The full editor, main-process and relevant package suites exercise the public integration.
+`npm run test:unit` covers randomized text/history operations against flat strings, patch replay and inversion, marker affinity and coordinate lists, persistent geometry copies, stale edits, encodings, stream boundaries and saved-base races. Boundary tests guard the module's imports and the absence of Superstring from the normal install. A child-process regression asserts that a real TextBuffer edit/marker/undo path does not load Superstring. The same suite covers bounded parser input, source lifetime and revision behavior. The full editor, main-process and relevant package suites exercise the public integration.
 
 Native differential suites and their external-reference loader were retired on 2026-10-21. Current validation uses the independent JavaScript oracles and editor integration tests above; no native text-model checkout or binary is required.
 

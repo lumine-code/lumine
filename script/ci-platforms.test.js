@@ -13,6 +13,9 @@ const before = "a".repeat(40);
 test("native boundaries, dependencies and CI changes include macOS", () => {
   for (const name of [
     "src/main-process/start.js",
+    "test/main-process/application.test.js",
+    "test/system/restart.test.js",
+    "spec/runners/node-test-runner.js",
     "src/auxiliary-window-host.js",
     "spec/file-watch-spec.js",
     "src/menu-manager.js",

@@ -9,7 +9,7 @@ function accentStyleElement() {
 // The renderer half of the system accent color: what `theme.accentSource` does
 // to the theme variable contract. The main-process half — reading the color out
 // of the operating system and normalizing it — is covered by
-// spec/main-process/accent-color.test.js.
+// test/main-process/accent-color.test.js.
 describe("the system accent color", () => {
   beforeEach(() => {
     // Nothing here should reach the main process; every test decides for itself

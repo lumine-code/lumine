@@ -7,7 +7,7 @@ const { appendFileSync } = require("node:fs");
 // Dependency updates can change native modules inside a bundled package.
 function platformPath(file) {
   return (
-    /^(?:\.github\/workflows|keymaps|menus|native|resources\/mac|script|src\/main-process|spec\/main-process)\//.test(
+    /^(?:\.github\/workflows|keymaps|menus|native|resources\/mac|script|src\/main-process|spec\/(?:main-process|runners)|test\/(?:main-process|system))\//.test(
       file,
     ) ||
     /^(?:package(?:-lock)?\.json|\.npmrc|\.nvmrc|lumine\.sh)$/.test(file) ||
@@ -37,6 +37,7 @@ function needsMacOS(before, git = runGit) {
         "--",
         "src",
         "spec",
+        "test",
       ]),
     );
   } catch (error) {

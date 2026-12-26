@@ -167,16 +167,16 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
   }
 
   if (args.test && args.mainProcess) {
-    // Jasmine owns this process's lifetime: it reports, then calls
+    // The Node test runner owns this process's lifetime: it reports, then calls
     // process.exit. Electron's default when the last window closes is to quit
     // the app, and the spec that exercises a real BrowserWindow closes it
-    // mid-suite — without a subscriber that default quit races jasmine, and
+    // mid-suite — without a subscriber that default quit races the runner, and
     // when it wins the runner dies with Chromium's exit code and no report.
     // Subscribing makes closing the last window a non-event.
     app.on("window-all-closed", () => {});
     app.on("ready", function () {
       const testRunner = require(
-        path.join(args.resourcePath, "spec/main-process/jasmine-test-runner"),
+        path.join(args.resourcePath, "spec/main-process/node-test-runner"),
       );
       // The runner loads specs and reports asynchronously, then exits the
       // process. Report failures that occur before the suite can finish.
