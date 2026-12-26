@@ -774,6 +774,7 @@ module.exports = class PaneContainer {
   cancelStoppedChangingActivePaneItemTimeout() {
     if (this.stoppedChangingActivePaneItemTimeout != null) {
       clearTimeout(this.stoppedChangingActivePaneItemTimeout);
+      this.stoppedChangingActivePaneItemTimeout = null;
     }
   }
 };

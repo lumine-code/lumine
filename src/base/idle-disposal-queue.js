@@ -4,7 +4,9 @@
 class IdleDisposalQueue {
   constructor({
     now = () => performance.now(),
-    schedule = (callback, delay) => setTimeout(callback, delay),
+    // A finalizer can run while a short-lived test clock is installed.
+    // The owner of this queue must also own its pending drain.
+    schedule = globalThis.setTimeout.bind(globalThis),
     quietMs = 250,
     budgetMs = 2,
     pressureLimit = 2048,

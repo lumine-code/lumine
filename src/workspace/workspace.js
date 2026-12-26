@@ -1958,6 +1958,7 @@ module.exports = class Workspace extends Model {
   cancelStoppedChangingActivePaneItemTimeout() {
     if (this.stoppedChangingActivePaneItemTimeout != null) {
       clearTimeout(this.stoppedChangingActivePaneItemTimeout);
+      this.stoppedChangingActivePaneItemTimeout = null;
     }
   }
 

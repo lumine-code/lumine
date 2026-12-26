@@ -100,6 +100,11 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
             ensureNoDeprecatedFunctionCalls();
           } finally {
             try {
+              // reset() constructs the next workspace. Its timers must
+              // outlive this test's clock, while the per-test clipboard,
+              // menu and package mocks still protect teardown.
+              t.mock.timers.reset();
+              mock.timers.reset();
               const start = timings && performance.now();
               await lumine.reset();
               if (timings) timings.reset += performance.now() - start;
