@@ -76,9 +76,17 @@ test("missing cases and import failures fail the run", (t) => {
 });
 
 test("a passing sibling cannot mask an empty file", (t) => {
-  const result = execute(t, ['test("ok", () => {})', ""]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /No tests registered/);
+  for (const empty of ["", 'require("node:test").describe("empty", () => {})']) {
+    const result = execute(t, ['test("ok", () => {})', empty]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /No tests registered/);
+  }
+});
+
+test("the last test cannot leave an unhandled rejection behind", (t) => {
+  const result = execute(t, ['test("last", () => { Promise.reject(new Error("forgotten")); })']);
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /forgotten/);
 });
 
 test("suite teardown fails the run even after every test passed", (t) => {

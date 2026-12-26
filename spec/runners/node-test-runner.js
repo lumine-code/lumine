@@ -4,6 +4,7 @@ const { describe, run } = require("node:test");
 const path = require("node:path");
 const { inspect } = require("node:util");
 const { setTimeout: arm, clearTimeout: disarm } = require("node:timers");
+const { setImmediate: nextTurn } = require("node:timers/promises");
 
 // Electron keeps the event loop alive after the last test. Node's in-process
 // runner finalizes the stream on beforeExit. Invoke just its own finalizer
@@ -49,7 +50,7 @@ module.exports = async function runInElectron(files, { setup, report, timeout = 
       // Results are emitted in declaration order. A skipped suite also counts
       // as a declaration, but an empty file cannot hide behind passing siblings.
       if (type === "test:pass" || type === "test:fail") {
-        if (data.nesting === 2) declared = true;
+        if (data.nesting >= 2 && (data.details.type !== "suite" || data.skip)) declared = true;
         if (data.nesting === 1) {
           if (!declared && type === "test:pass") emptyFiles.push(data.name);
           declared = false;
@@ -57,9 +58,14 @@ module.exports = async function runInElectron(files, { setup, report, timeout = 
       }
       if (type === "test:complete" && data.nesting === 0 && !stalled) {
         disarm(watchdog);
+        // The last test can finish before Node reports a forgotten promise.
+        // Leave the runner's error handlers installed through that turn.
+        await nextTurn();
         await listeners[0]();
       }
       if (type === "test:summary") summary = data;
+      if (type === "test:diagnostic" && data.message.startsWith("Error:"))
+        console.error(data.message);
       if (report) report(type, data);
       else if (type === "test:fail") {
         const error = data.details.error;
