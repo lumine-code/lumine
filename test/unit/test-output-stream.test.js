@@ -1,3 +1,5 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const childProcess = require("child_process");
 
 describe("test output streams", () => {
@@ -13,8 +15,8 @@ describe("test output streams", () => {
       child.on("close", resolve);
     });
 
-    expect(process.stdout.fd).toBe(1);
-    expect(process.stderr.fd).toBe(2);
-    expect(exitCode).toBe(0);
+    assert.equal(process.stdout.fd, 1);
+    assert.equal(process.stderr.fd, 2);
+    assert.equal(exitCode, 0);
   });
 });

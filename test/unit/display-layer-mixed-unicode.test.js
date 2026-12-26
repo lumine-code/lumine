@@ -1,10 +1,12 @@
-const TextBuffer = require("../src/text-buffer");
+const { describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const TextBuffer = require("../../src/text-buffer");
 const {
   isWrapBoundary,
   isDoubleWidthCharacter,
   isHalfWidthCharacter,
   isKoreanCharacter,
-} = require("../src/text-utils");
+} = require("../../src/text-utils");
 
 describe("DisplayLayer mixed Unicode line fast paths", () => {
   const buffers = [];
@@ -37,7 +39,7 @@ describe("DisplayLayer mixed Unicode line fast paths", () => {
   }
 
   function expectEquivalentLayouts(pair, context) {
-    expect(layoutSnapshot(pair.actual)).withContext(context).toEqual(layoutSnapshot(pair.expected));
+    assert.deepEqual(layoutSnapshot(pair.actual), layoutSnapshot(pair.expected), context);
   }
 
   it("preserves paired characters at the ends of long ASCII runs", () => {
@@ -105,8 +107,8 @@ describe("DisplayLayer mixed Unicode line fast paths", () => {
     const actualWidthCalls = widthCalls;
     widthCalls = 0;
     pair.expected.populateSpatialIndexIfNeeded(Infinity, Infinity);
-    expect(actualWidthCalls).toBeGreaterThanOrEqual(text.length);
-    expect(actualWidthCalls).toBe(widthCalls);
+    assert.ok(actualWidthCalls >= text.length);
+    assert.equal(actualWidthCalls, widthCalls);
     expectEquivalentLayouts(pair, "dense punctuation in whitespace-boundary mode");
   });
 
@@ -173,8 +175,8 @@ describe("DisplayLayer mixed Unicode line fast paths", () => {
       { ratio, trustedWidth: false },
     );
     pair.actual.populateSpatialIndexIfNeeded(Infinity, Infinity);
-    expect(widthCalls).toBeGreaterThanOrEqual(text.length);
-    expect(boundaryCalls).toBe(text.length - 1);
+    assert.ok(widthCalls >= text.length);
+    assert.equal(boundaryCalls, text.length - 1);
     expectEquivalentLayouts(pair, "custom callbacks");
   });
 
@@ -196,7 +198,7 @@ describe("DisplayLayer mixed Unicode line fast paths", () => {
       { ratio },
     );
     pair.actual.populateSpatialIndexIfNeeded(Infinity, Infinity);
-    expect(widthCalls).toBe(0);
+    assert.equal(widthCalls, 0);
     expectEquivalentLayouts(pair, "unwrapped Unicode");
   });
 
@@ -215,8 +217,8 @@ describe("DisplayLayer mixed Unicode line fast paths", () => {
     };
     const pair = buildPair(text, { softWrapColumn: 79, isWrapBoundary }, { ratio });
     expectEquivalentLayouts(pair, "reentrant layout");
-    expect(enteredNestedLayer).toBe(true);
-    expect(nested.getScreenLineCount()).toBeGreaterThan(1);
+    assert.equal(enteredNestedLayer, true);
+    assert.ok(nested.getScreenLineCount() > 1);
   });
 
   it("rebuilds mixed lines correctly after Unicode insertions, removals, undo, and redo", () => {

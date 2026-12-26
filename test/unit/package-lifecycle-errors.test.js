@@ -1,10 +1,12 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const {
   appendLifecycleError,
   awaitLifecycleCleanup,
   captureLifecycleError,
   combineLifecycleErrors,
   throwLifecycleErrors,
-} = require("../src/package-lifecycle-errors");
+} = require("../../src/package-lifecycle-errors");
 
 describe("package lifecycle cleanup errors", () => {
   it("retains the exact frozen primary error when cleanup succeeds", async () => {
@@ -18,7 +20,7 @@ describe("package lifecycle cleanup errors", () => {
     } catch (error) {
       failure = error;
     }
-    expect(failure).toBe(primary);
+    assert.equal(failure, primary);
   });
 
   it("flattens its own nested cleanup collections and keeps the primary as cause", async () => {
@@ -34,8 +36,8 @@ describe("package lifecycle cleanup errors", () => {
     appendLifecycleError(failures, combineLifecycleErrors(inner, "Inner lifecycle failed"));
     await awaitLifecycleCleanup(failures, () => Promise.reject(asynchronous));
     const failure = combineLifecycleErrors(failures, "Lifecycle failed");
-    expect(failure.errors).toEqual([primary, synchronous, asynchronous]);
-    expect(failure.cause).toBe(primary);
+    assert.deepEqual(failure.errors, [primary, synchronous, asynchronous]);
+    assert.equal(failure.cause, primary);
   });
 
   it("preserves a package-owned AggregateError rather than treating it as its own collection", () => {
@@ -45,8 +47,8 @@ describe("package lifecycle cleanup errors", () => {
     appendLifecycleError(failures, primary);
     appendLifecycleError(failures, cleanup);
     const failure = combineLifecycleErrors(failures, "Lifecycle failed");
-    expect(failure.errors).toEqual([primary, cleanup]);
-    expect(failure.errors[0]).toBe(primary);
-    expect(failure.cause).toBe(primary);
+    assert.deepEqual(failure.errors, [primary, cleanup]);
+    assert.equal(failure.errors[0], primary);
+    assert.equal(failure.cause, primary);
   });
 });

@@ -1,10 +1,12 @@
-const { sortMenuItems } = require("../src/menu-sort-helpers");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { sortMenuItems } = require("../../src/menu-sort-helpers");
 
 describe("contextMenu", () => {
   describe("preserves submenus", () => {
     it("preserves existing submenus", () => {
       const items = [{ submenu: [] }];
-      expect(sortMenuItems(items)).toEqual(items);
+      assert.deepEqual(sortMenuItems(items), items);
     });
   });
 
@@ -12,19 +14,19 @@ describe("contextMenu", () => {
     it("trims leading separators", () => {
       const items = [{ type: "separator" }, { command: "core:one" }];
       const expected = [{ command: "core:one" }];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("preserves separators at the beginning of set two", () => {
       const items = [{ command: "core:one" }, { type: "separator" }, { command: "core:two" }];
       const expected = [{ command: "core:one" }, { type: "separator" }, { command: "core:two" }];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("trims trailing separators", () => {
       const items = [{ command: "core:one" }, { type: "separator" }];
       const expected = [{ command: "core:one" }];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("removes duplicate separators across sets", () => {
@@ -35,7 +37,7 @@ describe("contextMenu", () => {
         { command: "core:two" },
       ];
       const expected = [{ command: "core:one" }, { type: "separator" }, { command: "core:two" }];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
   });
 
@@ -55,7 +57,7 @@ describe("contextMenu", () => {
         { type: "separator" },
         { command: "core:two" },
       ];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("moves all items in the moving item's group", () => {
@@ -75,7 +77,7 @@ describe("contextMenu", () => {
         { type: "separator" },
         { command: "core:two" },
       ];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("ignores positions relative to commands that don't exist", () => {
@@ -95,7 +97,7 @@ describe("contextMenu", () => {
         { type: "separator" },
         { command: "core:two" },
       ];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("can handle recursive group merging", () => {
@@ -109,7 +111,7 @@ describe("contextMenu", () => {
         { command: "core:two", before: ["core:one"] },
         { command: "core:one", after: ["core:three"] },
       ];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("can merge multiple groups when given a list of before/after commands", () => {
@@ -125,7 +127,7 @@ describe("contextMenu", () => {
         { command: "core:one" },
         { command: "core:three", after: ["core:one", "core:two"] },
       ];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
 
     it("can merge multiple groups based on both before/after commands", () => {
@@ -141,14 +143,14 @@ describe("contextMenu", () => {
         { command: "core:three", after: ["core:one"], before: ["core:two"] },
         { command: "core:two" },
       ];
-      expect(sortMenuItems(items)).toEqual(expected);
+      assert.deepEqual(sortMenuItems(items), expected);
     });
   });
 
   describe("sorts items within their ultimate group", () => {
     it("does a simple sort", () => {
       const items = [{ command: "core:two", after: ["core:one"] }, { command: "core:one" }];
-      expect(sortMenuItems(items)).toEqual([
+      assert.deepEqual(sortMenuItems(items), [
         { command: "core:one" },
         { command: "core:two", after: ["core:one"] },
       ]);
@@ -159,7 +161,7 @@ describe("contextMenu", () => {
         { command: "core:two", after: ["core:one"] },
         { command: "core:one", after: ["core:two"] },
       ];
-      expect(sortMenuItems(items)).toEqual([
+      assert.deepEqual(sortMenuItems(items), [
         { command: "core:one", after: ["core:two"] },
         { command: "core:two", after: ["core:one"] },
       ]);
@@ -173,7 +175,7 @@ describe("contextMenu", () => {
         { type: "separator" },
         { command: "core:one" },
       ];
-      expect(sortMenuItems(items)).toEqual([
+      assert.deepEqual(sortMenuItems(items), [
         { command: "core:one" },
         { type: "separator" },
         { command: "core:two", afterGroupContaining: ["core:one"] },
@@ -186,7 +188,7 @@ describe("contextMenu", () => {
         { type: "separator" },
         { command: "core:one", afterGroupContaining: ["core:two"] },
       ];
-      expect(sortMenuItems(items)).toEqual([
+      assert.deepEqual(sortMenuItems(items), [
         { command: "core:one", afterGroupContaining: ["core:two"] },
         { type: "separator" },
         { command: "core:two", afterGroupContaining: ["core:one"] },
@@ -202,7 +204,7 @@ describe("contextMenu", () => {
           afterGroupContaining: ["core:does-not-exist"],
         },
       ];
-      expect(sortMenuItems(items)).toEqual([
+      assert.deepEqual(sortMenuItems(items), [
         { command: "core:one" },
         { type: "separator" },
         { command: "core:two", afterGroupContaining: ["core:does-not-exist"] },
@@ -218,7 +220,7 @@ describe("contextMenu", () => {
         { type: "separator" },
         { command: "core:two" },
       ];
-      expect(sortMenuItems(items)).toEqual([
+      assert.deepEqual(sortMenuItems(items), [
         { command: "core:three", beforeGroupContaining: ["core:one"] },
         { command: "core:four", afterGroupContaining: ["core:two"] },
         { type: "separator" },
@@ -235,14 +237,14 @@ describe("contextMenu", () => {
       const search = { command: "tree:search", before: [{ id: "tree:terminal" }] };
       const items = [terminal, { type: "separator" }, search];
 
-      expect(sortMenuItems(items)).toEqual([search, terminal]);
+      assert.deepEqual(sortMenuItems(items), [search, terminal]);
     });
 
     it("orders commandless submenus within their group", () => {
       const publish = { id: "tree:publish", submenu: [], after: [{ id: "tree:terminal" }] };
       const terminal = { id: "tree:terminal", submenu: [] };
 
-      expect(sortMenuItems([publish, terminal])).toEqual([terminal, publish]);
+      assert.deepEqual(sortMenuItems([publish, terminal]), [terminal, publish]);
     });
 
     it("orders separate groups around commandless submenus", () => {
@@ -259,9 +261,10 @@ describe("contextMenu", () => {
       const terminal = { id: "tree:terminal", submenu: [] };
       const separator = { type: "separator" };
 
-      expect(
+      assert.deepEqual(
         sortMenuItems([paths, separator, publish, separator, terminal, separator, search]),
-      ).toEqual([search, separator, terminal, separator, publish, separator, paths]);
+        [search, separator, terminal, separator, publish, separator, paths],
+      );
     });
 
     it("uses the first existing id or command in a group fallback list", () => {
@@ -279,7 +282,7 @@ describe("contextMenu", () => {
       };
       const separator = { type: "separator" };
 
-      expect(sortMenuItems([publish, separator, files, separator, terminal])).toEqual([
+      assert.deepEqual(sortMenuItems([publish, separator, files, separator, terminal]), [
         terminal,
         separator,
         publish,
@@ -297,7 +300,7 @@ describe("contextMenu", () => {
       const files = { command: "tree:files" };
       const separator = { type: "separator" };
 
-      expect(sortMenuItems([terminal, separator, files])).toEqual([files, separator, terminal]);
+      assert.deepEqual(sortMenuItems([terminal, separator, files]), [files, separator, terminal]);
     });
 
     it("ignores missing ids instead of matching another commandless item", () => {
@@ -306,7 +309,7 @@ describe("contextMenu", () => {
       const separator = { type: "separator" };
       const items = [files, separator, terminal];
 
-      expect(sortMenuItems(items)).toEqual(items);
+      assert.deepEqual(sortMenuItems(items), items);
     });
 
     it("keeps string references command-only even when an id matches", () => {
@@ -315,7 +318,7 @@ describe("contextMenu", () => {
       const separator = { type: "separator" };
       const items = [files, separator, terminal];
 
-      expect(sortMenuItems(items)).toEqual(items);
+      assert.deepEqual(sortMenuItems(items), items);
     });
 
     it("distinguishes a command string from an id with the same spelling", () => {
@@ -324,7 +327,7 @@ describe("contextMenu", () => {
       const submenu = { id: "tree:terminal", submenu: [] };
       const separator = { type: "separator" };
 
-      expect(sortMenuItems([files, separator, command, separator, submenu])).toEqual([
+      assert.deepEqual(sortMenuItems([files, separator, command, separator, submenu]), [
         command,
         files,
         separator,
@@ -338,14 +341,14 @@ describe("contextMenu", () => {
       const separator = { type: "separator" };
       const items = [files, separator, terminalCommand];
 
-      expect(sortMenuItems(items)).toEqual(items);
+      assert.deepEqual(sortMenuItems(items), items);
     });
 
     it("breaks id-reference cycles in the same way as command-reference cycles", () => {
       const first = { id: "tree:first", submenu: [], after: [{ id: "tree:second" }] };
       const second = { id: "tree:second", submenu: [], after: [{ id: "tree:first" }] };
 
-      expect(sortMenuItems([first, second])).toEqual([second, first]);
+      assert.deepEqual(sortMenuItems([first, second]), [second, first]);
     });
   });
 });

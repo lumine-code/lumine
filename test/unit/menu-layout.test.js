@@ -1,5 +1,7 @@
-const menuLayout = require("../src/menu-layout");
-const { sortMenuItems } = require("../src/menu-sort-helpers");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const menuLayout = require("../../src/menu-layout");
+const { sortMenuItems } = require("../../src/menu-sort-helpers");
 
 describe("named menu groups", () => {
   const labels = (items) => items.map((item) => item.label ?? item.type);
@@ -32,8 +34,9 @@ describe("named menu groups", () => {
       "separator",
       "Exit",
     ];
-    expect(labels(menuLayout([...items, ...contributed], file))).toEqual(expected);
-    expect(labels(menuLayout([...contributed.toReversed(), ...items.toReversed()], file))).toEqual(
+    assert.deepEqual(labels(menuLayout([...items, ...contributed], file)), expected);
+    assert.deepEqual(
+      labels(menuLayout([...contributed.toReversed(), ...items.toReversed()], file)),
       expected,
     );
   });
@@ -45,11 +48,12 @@ describe("named menu groups", () => {
       { label: "Empty", group: "close", submenu: [] },
       { type: "separator" },
     ];
-    expect(labels(menuLayout(template, file))).toEqual(["One"]);
-    expect(menuLayout([], file)).toEqual([]);
-    expect(
+    assert.deepEqual(labels(menuLayout(template, file)), ["One"]);
+    assert.deepEqual(menuLayout([], file), []);
+    assert.deepEqual(
       menuLayout([{ label: "Services", submenu: [], role: "services", group: "new" }], file),
-    ).toEqual([{ label: "Services", submenu: [], role: "services" }]);
+      [{ label: "Services", submenu: [], role: "services" }],
+    );
   });
 
   it("strips layout metadata recursively without modifying authored definitions", () => {
@@ -64,10 +68,10 @@ describe("named menu groups", () => {
       },
     ];
     const before = JSON.stringify(input);
-    expect(menuLayout(input)).toEqual([
+    assert.deepEqual(menuLayout(input), [
       { label: "Menu", submenu: [{ label: "A" }, { type: "separator" }, { label: "B" }] },
     ]);
-    expect(JSON.stringify(input)).toBe(before);
+    assert.equal(JSON.stringify(input), before);
   });
 
   it("keeps labels without a usable mnemonic and preserves existing markers", () => {
@@ -76,7 +80,7 @@ describe("named menu groups", () => {
       { label: "Find Next", mnemonic: "Next" },
       { label: "Find &Previous", mnemonic: "F" },
     ];
-    expect(menuLayout(items, { platform: "win32" })).toEqual([
+    assert.deepEqual(menuLayout(items, { platform: "win32" }), [
       { label: "Find All" },
       { label: "Find Next" },
       { label: "Find &Previous" },
@@ -88,8 +92,8 @@ describe("named menu groups", () => {
       { label: "Zulu", command: "reopen", commandDetail: { path: "z" } },
       { label: "Alpha", command: "reopen", commandDetail: { path: "a" } },
     ];
-    expect(menuLayout(recent)).toEqual(recent);
-    expect(labels(menuLayout([{ label: "Run" }, { label: "Configure" }]))).toEqual([
+    assert.deepEqual(menuLayout(recent), recent);
+    assert.deepEqual(labels(menuLayout([{ label: "Run" }, { label: "Configure" }])), [
       "Run",
       "Configure",
     ]);
@@ -106,7 +110,7 @@ describe("named menu groups", () => {
       { label: "Paste", group: "clipboard", order: 30 },
       { label: "Copy", group: "clipboard", order: 20 },
     ];
-    expect(
+    assert.deepEqual(
       labels(
         menuLayout(template, {
           groupOrder: ["clipboard", "extensions", "close"],
@@ -114,6 +118,7 @@ describe("named menu groups", () => {
           preserveUngrouped: true,
         }),
       ),
-    ).toEqual(["Copy", "Paste", "separator", "First", "Second", "separator", "Close"]);
+      ["Copy", "Paste", "separator", "First", "Second", "separator", "Close"],
+    );
   });
 });

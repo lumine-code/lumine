@@ -1,6 +1,8 @@
-const TextBuffer = require("../src/text-buffer");
-const { compactPatchChanges, patchFromChanges, extentForText } = require("../src/helpers");
-const { traverse } = require("../src/point-helpers");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const TextBuffer = require("../../src/text-buffer");
+const { compactPatchChanges, patchFromChanges, extentForText } = require("../../src/helpers");
+const { traverse } = require("../../src/point-helpers");
 
 function plain(changes) {
   return changes.map((change) => ({
@@ -39,7 +41,8 @@ describe("single-change compaction", () => {
         const j = random(i + 1);
         [changes[i], changes[j]] = [changes[j], changes[i]];
       }
-      expect(plain(compactPatchChanges(changes))).toEqual(
+      assert.deepEqual(
+        plain(compactPatchChanges(changes)),
         plain(patchFromChanges(changes).getChanges()),
       );
     }
@@ -72,7 +75,8 @@ describe("single-change compaction", () => {
         newText: "\r\n",
       },
     ])
-      expect(plain(compactPatchChanges([first, second]))).toEqual(
+      assert.deepEqual(
+        plain(compactPatchChanges([first, second])),
         plain(patchFromChanges([first, second]).getChanges()),
       );
   });
@@ -87,17 +91,20 @@ describe("single-change compaction", () => {
       buffer.transact(() => {
         for (let row = 0; row < 100; row++) buffer.insert([row, 0], "# ");
       });
-      expect(marker.getHeadPosition()).toEqual([50, 7]);
-      expect(transactions.length).toBe(1);
-      expect(transactions[0].length).toBe(100);
-      expect(transactions[0].every((change) => change.newText === "# ")).toBe(true);
+      assert.deepEqual(marker.getHeadPosition().toArray(), [50, 7]);
+      assert.equal(transactions.length, 1);
+      assert.equal(transactions[0].length, 100);
+      assert.equal(
+        transactions[0].every((change) => change.newText === "# "),
+        true,
+      );
       const edited = buffer.getText();
       buffer.undo();
-      expect(buffer.getText()).toBe(source);
-      expect(marker.getHeadPosition()).toEqual([50, 5]);
+      assert.equal(buffer.getText(), source);
+      assert.deepEqual(marker.getHeadPosition().toArray(), [50, 5]);
       buffer.redo();
-      expect(buffer.getText()).toBe(edited);
-      expect(marker.getHeadPosition()).toEqual([50, 7]);
+      assert.equal(buffer.getText(), edited);
+      assert.deepEqual(marker.getHeadPosition().toArray(), [50, 7]);
     } finally {
       buffer.destroy();
     }
@@ -106,7 +113,7 @@ describe("single-change compaction", () => {
   it("counts UTF-16 columns and advances rows only at LF", () => {
     for (const text of ["", "\r", "\r\n", "😀e\u0301", "a\r\nb\nc\r", "line\n".repeat(10000)]) {
       const lines = text.split("\n");
-      expect(extentForText(text)).toEqual({ row: lines.length - 1, column: lines.at(-1).length });
+      assert.deepEqual(extentForText(text), { row: lines.length - 1, column: lines.at(-1).length });
     }
   });
 
@@ -125,7 +132,8 @@ describe("single-change compaction", () => {
             oldText,
             newText,
           };
-          expect(plain(compactPatchChanges([change]))).toEqual(
+          assert.deepEqual(
+            plain(compactPatchChanges([change])),
             plain(patchFromChanges([change]).getChanges()),
           );
         }
@@ -145,10 +153,10 @@ describe("single-change compaction", () => {
     const [result] = compactPatchChanges([change]);
     for (const key of ["oldStart", "oldEnd", "newStart", "newEnd"]) Object.freeze(result[key]);
     change.newStart.column = 9;
-    expect(result.newStart.column).toBe(1);
-    expect(Object.isFrozen(change.oldStart)).toBe(false);
-    expect(Object.isFrozen(change.oldEnd)).toBe(false);
-    expect(Object.isFrozen(change.newEnd)).toBe(false);
+    assert.equal(result.newStart.column, 1);
+    assert.equal(Object.isFrozen(change.oldStart), false);
+    assert.equal(Object.isFrozen(change.oldEnd), false);
+    assert.equal(Object.isFrozen(change.newEnd), false);
   });
 
   it("preserves coordinate coercion, saturation and negative-zero normalization", () => {
@@ -166,7 +174,8 @@ describe("single-change compaction", () => {
         oldText: "a\nb\ncc",
         newText: "x",
       };
-      expect(plain(compactPatchChanges([change]))).toEqual(
+      assert.deepEqual(
+        plain(compactPatchChanges([change])),
         plain(patchFromChanges([change]).getChanges()),
       );
     }
@@ -180,17 +189,17 @@ describe("single-change compaction", () => {
     });
     try {
       buffer.insert([0, 1.75], "X");
-      expect(buffer.getText()).toBe("aXbc");
-      expect(change.oldRange.serialize()).toEqual([
+      assert.equal(buffer.getText(), "aXbc");
+      assert.deepEqual(change.oldRange.serialize(), [
         [0, 1],
         [0, 1],
       ]);
-      expect(change.newRange.serialize()).toEqual([
+      assert.deepEqual(change.newRange.serialize(), [
         [0, 1],
         [0, 2],
       ]);
-      expect(buffer.undo()).toBe(true);
-      expect(buffer.getText()).toBe("abc");
+      assert.equal(buffer.undo(), true);
+      assert.equal(buffer.getText(), "abc");
     } finally {
       buffer.destroy();
     }
@@ -208,17 +217,20 @@ describe("single-change compaction", () => {
         buffer.transact(() => buffer.insert([1, 2], "\nX"));
       });
       const edited = buffer.getText();
-      expect(transactions.length).toBe(1);
-      expect(transactions[0].length).toBe(2);
-      expect(buffer.undo()).toBe(true);
-      expect(buffer.getText()).toBe("abc\r\ndef");
-      expect(buffer.redo()).toBe(true);
-      expect(buffer.getText()).toBe(edited);
+      assert.equal(transactions.length, 1);
+      assert.equal(transactions[0].length, 2);
+      assert.equal(buffer.undo(), true);
+      assert.equal(buffer.getText(), "abc\r\ndef");
+      assert.equal(buffer.redo(), true);
+      assert.equal(buffer.getText(), edited);
       buffer.emitDidStopChangingEvent();
-      expect(stopped.length).toBe(1);
-      expect(stopped[0].transactions.length).toBe(3);
-      expect(stopped[0].changes.length).toBe(2);
-      expect(stopped[0].changes.map((change) => change.newText)).toEqual(["😀", "\r\nX"]);
+      assert.equal(stopped.length, 1);
+      assert.equal(stopped[0].transactions.length, 3);
+      assert.equal(stopped[0].changes.length, 2);
+      assert.deepEqual(
+        stopped[0].changes.map((change) => change.newText),
+        ["😀", "\r\nX"],
+      );
     } finally {
       buffer.destroy();
     }
@@ -230,10 +242,10 @@ describe("single-change compaction", () => {
       const checkpoint = buffer.createCheckpoint();
       buffer.insert([0, 1], "X");
       const changes = buffer.groupChangesSinceCheckpoint(checkpoint);
-      expect(Array.isArray(changes)).toBe(true);
-      expect(changes[0].newText).toBe("X");
-      expect(buffer.undo()).toBe(true);
-      expect(buffer.getText()).toBe("abc");
+      assert.equal(Array.isArray(changes), true);
+      assert.equal(changes[0].newText, "X");
+      assert.equal(buffer.undo(), true);
+      assert.equal(buffer.getText(), "abc");
     } finally {
       buffer.destroy();
     }
@@ -244,7 +256,7 @@ describe("single-change compaction", () => {
     let transaction;
     buffer.onDidChangeText((event) => {
       event.changes[0].newRange.end.column = 0;
-      expect(event.changes[0].newRange.end.column).toBe(0);
+      assert.equal(event.changes[0].newRange.end.column, 0);
     });
     buffer.onDidStopChanging((event) => {
       transaction = event.transactions[0];
@@ -252,8 +264,8 @@ describe("single-change compaction", () => {
     try {
       buffer.insert([0, 1], "X");
       buffer.emitDidStopChangingEvent();
-      expect(transaction.changes[0].newRange.end.column).toBe(2);
-      expect(buffer.getText()).toBe("aXbc");
+      assert.equal(transaction.changes[0].newRange.end.column, 2);
+      assert.equal(buffer.getText(), "aXbc");
     } finally {
       buffer.destroy();
     }

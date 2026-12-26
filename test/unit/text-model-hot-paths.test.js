@@ -1,6 +1,8 @@
-const { spliceArray } = require("../src/helpers");
-const TreeSitterLanguageMode = require("../src/tree-sitter-language-mode");
-const Range = require("../src/range");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { spliceArray } = require("../../src/helpers");
+const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const Range = require("../../src/range");
 
 describe("Text model hot paths", () => {
   function scalarSplice(array, start, removedCount, insertedItems = []) {
@@ -31,14 +33,14 @@ describe("Text model hot paths", () => {
       if (Array.isArray(inserted)) for (let j = 0; j < inserted.length; j += 11) inserted[j] = i;
       spliceArray(actual, start, removed, inserted);
       scalarSplice(expected, start, removed, inserted);
-      expect(Array.from(actual)).toEqual(Array.from(expected));
+      assert.deepEqual(Array.from(actual), Array.from(expected));
     }
   });
 
   it("snapshots aliased insertion data before changing the destination", () => {
     const actual = [1, 2, 3];
     spliceArray(actual, 1, 3, actual);
-    expect(actual).toEqual([1, 1, 2, 3]);
+    assert.deepEqual(actual, [1, 1, 2, 3]);
   });
 
   it("invalidates only cached fold rows without materializing a large empty span", () => {
@@ -51,14 +53,17 @@ describe("Text model hot paths", () => {
     };
     const invalidate = TreeSitterLanguageMode.prototype.emitFoldUpdate.bind(mode);
     invalidate(new Range([3, 0], [900000, 0]), { prefill: false });
-    expect([...mode.isFoldableCache]).toEqual([
-      [2, false],
-      [999999, false],
-    ]);
+    assert.deepEqual(
+      [...mode.isFoldableCache],
+      [
+        [2, false],
+        [999999, false],
+      ],
+    );
     invalidate(new Range([999999, 0], [999999, 1]), { prefill: false });
-    expect([...mode.isFoldableCache]).toEqual([[2, false]]);
+    assert.deepEqual([...mode.isFoldableCache], [[2, false]]);
     invalidate(new Range([0, 0], [1000000, 0]), { prefill: false });
-    expect(mode.isFoldableCache.size).toBe(0);
+    assert.equal(mode.isFoldableCache.size, 0);
   });
 
   it("rebases sparse fold results once for mixed insertions and deletions", () => {
@@ -83,7 +88,7 @@ describe("Text model hot paths", () => {
       }
       TreeSitterLanguageMode.prototype.rebaseFoldCache.call(mode, changes);
       const expected = values.flatMap((v, row) => (v == null ? [] : [[row, v]]));
-      expect([...mode.isFoldableCache]).toEqual(expected);
+      assert.deepEqual([...mode.isFoldableCache], expected);
     }
   });
 
@@ -103,9 +108,12 @@ describe("Text model hot paths", () => {
         newRange: new Range([2, 0], [5, 0]),
       },
     ]);
-    expect([...mode.isFoldableCache]).toEqual([
-      [1, false],
-      [6, false],
-    ]);
+    assert.deepEqual(
+      [...mode.isFoldableCache],
+      [
+        [1, false],
+        [6, false],
+      ],
+    );
   });
 });
