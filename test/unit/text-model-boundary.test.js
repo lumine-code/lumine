@@ -6,17 +6,8 @@ const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 
 test("production consumers enter the text model through its public module", () => {
-  const entry = require.resolve("../../src/text/model/text-model");
-  const directory = path.dirname(entry) + path.sep;
-  for (const file of fs.globSync("src/**/*.js", { cwd: root })) {
-    const filename = path.resolve(root, file);
-    if (filename.startsWith(directory)) continue;
-    const source = fs.readFileSync(filename, "utf8");
-    for (const [, request] of source.matchAll(/require(?:\.resolve)?\(\s*["'](\.[^"']+)["']/g)) {
-      const target = path.resolve(path.dirname(filename), request);
-      if (target.startsWith(directory)) assert.equal(require.resolve(target), entry, file);
-    }
-  }
+  const { readSources, checkArchitecture } = require("../../script/check-architecture");
+  assert.deepEqual(checkArchitecture(readSources(path.join(root, "src"))), []);
 });
 
 test("the internal model shares constructor identity and imports no editor or external modules", () => {

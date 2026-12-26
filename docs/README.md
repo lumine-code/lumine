@@ -2,6 +2,10 @@
 
 Detailed guides for extending the editor, with runtime contracts in the [API reference](https://lumine-code.github.io/api/) and package-owned service contracts beside their implementations. Start with [Developing extensions](https://lumine-code.github.io/docs.html#extending-lumine/developing-extensions) for a short introduction.
 
+## Core development
+
+See [Source organization](source-organization.md) for the module layout, dependency rules and checks to run when moving code.
+
 ## Installing a local Windows build
 
 Build the installer with `npm run full`, close Lumine, then run `npm run install:silent` from the editor checkout. The command runs the installer in `dist` without showing the setup wizard or starting the editor. Open an elevated shell if your existing installation is for all users.

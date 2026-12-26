@@ -91,6 +91,8 @@ jobs:
         run: npm run lint
       - name: Check formatting
         run: npm run format:check
+      - name: Check core module boundaries
+        run: npm run check:architecture
       - name: Check API documentation
         run: npm run check:api-docs
       - name: Check generated theme defaults

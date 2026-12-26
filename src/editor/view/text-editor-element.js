@@ -1,4 +1,5 @@
-const { Emitter, Range } = require("lumine");
+const { Emitter } = require("@lumine-code/event-kit");
+const Range = require("../../text/range");
 const TextEditorComponent = require("./text-editor-component");
 
 /**

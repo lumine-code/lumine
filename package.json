@@ -160,6 +160,7 @@
     "install:silent": "node script/install-silent.js",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix --max-warnings 0",
+    "check:architecture": "node script/check-architecture.js",
     "check:icons": "node script/check-icons.js",
     "generate:theme-variables": "node script/generate-theme-variables.js",
     "check:theme-variables": "node script/generate-theme-variables.js --check",
