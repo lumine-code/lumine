@@ -99,16 +99,39 @@ function moveHorizontally(editor, direction, options) {
   )
     return;
 
-  const delta = [0, direction];
+  // Only a move across a line ending changes the lengths of other rows.
+  // Apply those moves in document order, retaining the original cursor order.
+  const order = selections.some((range) => range.start.row !== range.end.row)
+    ? selections.map((_, index) => index).sort((a, b) => selections[a].compare(selections[b]))
+    : null;
   editor.transact(() => {
-    const moved = [];
-    for (const selection of selections) {
-      const { start, end } = selection;
-      const adjacent = left
-        ? new Range(start.translate(delta), start)
-        : new Range(end, end.translate(delta));
+    const moved = new Array(selections.length);
+    let shiftedRow = -1;
+    let shift = 0;
+    for (let i = 0; i < selections.length; i++) {
+      const index = order ? order[i] : i;
+      let { start, end } = selections[index];
+      if (start.row === shiftedRow) start = start.translate([0, shift]);
+      if (end.row === shiftedRow) end = end.translate([0, shift]);
+      const anchor = left ? start : end;
+      const boundary = anchor.translate([0, direction]);
+      // Respect the same character boundaries as cursor navigation. A soft
+      // tab remains a sequence of spaces for this command.
+      for (;;) {
+        const adjustment = editor.displayLayer.getClipColumnDelta(
+          boundary,
+          left ? "backward" : "forward",
+          false,
+        );
+        if (!adjustment) break;
+        boundary.column += adjustment;
+      }
+      const adjacent = left ? new Range(boundary, start) : new Range(end, boundary);
       const text = editor.buffer.getTextInRange(adjacent);
-      const target = left ? end.translate(delta) : start;
+      const delta = boundary.column - anchor.column;
+      const newStart = start.translate([0, delta]);
+      const newEnd = start.row === end.row ? end.translate([0, delta]) : end;
+      const target = left ? newEnd : start;
       editor.buffer.transact(
         { textTransfers: [{ start: adjacent.start, end: adjacent.end, target }] },
         () => {
@@ -117,7 +140,11 @@ function moveHorizontally(editor, direction, options) {
           if (!left) editor.buffer.insert(start, text);
         },
       );
-      moved.push(selection.translate(delta));
+      moved[index] = new Range(newStart, newEnd);
+      if (start.row !== end.row) {
+        shiftedRow = end.row;
+        shift = -delta;
+      }
     }
     editor.setSelectedBufferRanges(moved);
   });
