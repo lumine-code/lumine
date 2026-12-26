@@ -263,17 +263,18 @@ describe("updateProcessEnv(launchEnv)", function () {
     });
 
     it("allows an existing env variable to be updated", async function () {
-      process.env = {
+      const initialEnv = {
         WILL_BE_UPDATED: "old-value",
         NODE_ENV: "the-node-env",
         NODE_PATH: "/the/node/path",
         LUMINE_HOME: "/the/lumine/home",
       };
+      Object.assign(process.env, initialEnv);
 
       await updateProcessEnv(process.env);
-      assert.deepEqual(process.env, process.env);
+      assert.deepEqual(process.env, initialEnv);
 
-      let updatedEnv = {
+      const updatedEnv = {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         WILL_BE_UPDATED: "new-value",
         NODE_ENV: "the-node-env",

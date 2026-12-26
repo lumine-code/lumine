@@ -478,9 +478,11 @@ describe("SystemGitService", () => {
       assertRepositoryDescriptorAvailable,
     });
 
-    await Promise.resolve(
-      service.execRepository({ descriptor, args: ["config", "core.filemode", "true"] }),
-    ).then((result) => assert.deepEqual(result, result));
+    const actual = await service.execRepository({
+      descriptor,
+      args: ["config", "core.filemode", "true"],
+    });
+    assert.deepEqual(actual, result);
 
     assert.equal(assertRepositoryDescriptorAvailable.mock.callCount(), 1);
   });
