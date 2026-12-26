@@ -336,9 +336,18 @@ describe("WorkspaceElement", () => {
       workspaceElement.style.top = "0";
       globalThis.attachToDOM(workspaceElement);
 
-      // To isolate this test from unintended events happening on the host machine,
-      // we remove any listener that could cause interferences.
+      // Changing dock sizes can move the center out from under the real pointer.
+      // Drive every pointer input from the fixture, including center crossings.
       window.removeEventListener("mousemove", workspaceElement.handleEdgesMouseMove);
+      workspaceElement.paneContainer.removeEventListener(
+        "mouseenter",
+        workspaceElement.handleCenterEnter,
+      );
+      workspaceElement.paneContainer.removeEventListener(
+        "mouseleave",
+        workspaceElement.handleCenterLeave,
+      );
+      workspaceElement.hoverFrame.cancel();
       workspaceElement.htmlElement.removeEventListener(
         "mouseleave",
         workspaceElement.handleWindowLeave,
@@ -346,6 +355,15 @@ describe("WorkspaceElement", () => {
     });
 
     afterEach(() => {
+      workspaceElement.hoverFrame.cancel();
+      workspaceElement.paneContainer.addEventListener(
+        "mouseenter",
+        workspaceElement.handleCenterEnter,
+      );
+      workspaceElement.paneContainer.addEventListener(
+        "mouseleave",
+        workspaceElement.handleCenterLeave,
+      );
       window.addEventListener("mousemove", workspaceElement.handleEdgesMouseMove);
       workspaceElement.htmlElement.addEventListener(
         "mouseleave",
@@ -476,6 +494,11 @@ describe("WorkspaceElement", () => {
 
       // --- Bottom Dock ---
 
+      // The center may have just moved away from the previous pointer.
+      // A newer position in this frame must supersede that edge sample.
+      workspaceElement.handleCenterLeave(
+        new MouseEvent("mouseleave", { clientX: 140, clientY: 150 }),
+      );
       // Mouse over where the toggle button would be if the dock were hovered
       await moveMouse({ clientX: 300, clientY: 190 });
       expectToggleButtonHidden(leftDock);
@@ -727,19 +750,16 @@ describe("WorkspaceElement", () => {
     // been leaving elements in the body before it.
     async function moveMouse(coordinates) {
       const bounds = workspaceElement.getBoundingClientRect();
-      // Simulate a mouse move event by calling the method that handles that event.
-      workspaceElement.updateHoveredDock({
-        x: bounds.left + coordinates.clientX,
-        y: bounds.top + coordinates.clientY,
+      workspaceElement.handleEdgesMouseMove({
+        clientX: bounds.left + coordinates.clientX,
+        clientY: bounds.top + coordinates.clientY,
       });
-      specClock.tick(100);
-      await waitForFrames(() => true, { frames: 2, description: "dock hover render" });
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
     }
 
     async function clickToggle(dock) {
       dock.refs.toggleButton.refs.innerElement.click();
-      specClock.tick(100);
-      await waitForFrames(() => true, { frames: 2, description: "dock toggle render" });
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
     }
 
     function expectToggleButtonHidden(dock) {
