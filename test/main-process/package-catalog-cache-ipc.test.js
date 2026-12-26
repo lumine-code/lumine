@@ -5,7 +5,6 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { app, ipcMain } = require("electron");
-const sinon = require("sinon");
 const registerApplicationIpc = require("../../src/application-ipc");
 
 const CATALOG = "https://catalog.example/index.json";
@@ -21,13 +20,13 @@ const COMMIT = {
 };
 
 describe("Package catalog cache IPC", () => {
-  let directory, originalApplication, sender, workspace, handler, bootstrap, sandbox;
+  let directory, originalApplication, sender, workspace, handler, bootstrap;
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     originalApplication = global.lumineApplication;
     directory = await fs.mkdtemp(path.join(os.tmpdir(), "lumine-package-catalog-ipc-"));
-    sandbox = sinon.createSandbox();
-    sandbox.stub(app, "getPath").callThrough().withArgs("userData").returns(directory);
+    const getPath = app.getPath.bind(app);
+    t.mock.method(app, "getPath", (key) => (key === "userData" ? directory : getPath(key)));
     sender = new EventEmitter();
     sender.mainFrame = { isDestroyed: () => false };
     sender.isDestroyed = () => false;
@@ -46,21 +45,22 @@ describe("Package catalog cache IPC", () => {
       taskProgress: { beginGeneration: () => null },
     };
 
-    const handle = sandbox.stub(ipcMain, "handle");
-    const on = sandbox.stub(ipcMain, "on");
+    const handlers = new Map();
+    const handle = t.mock.method(ipcMain, "handle", (channel, fn) => handlers.set(channel, fn));
+    const on = t.mock.method(ipcMain, "on", () => ipcMain);
     try {
       registerApplicationIpc();
-      handler = handle.withArgs("lumine:package-catalog-cache").firstCall?.args[1];
-      bootstrap = handle.withArgs("lumine:window-bootstrap").firstCall?.args[1];
+      handler = handlers.get("lumine:package-catalog-cache");
+      bootstrap = handlers.get("lumine:window-bootstrap");
       assert.equal(typeof handler, "function");
+      assert.equal(typeof bootstrap, "function");
     } finally {
-      handle.restore();
-      on.restore();
+      handle.mock.restore();
+      on.mock.restore();
     }
   });
 
   afterEach(async () => {
-    sandbox.restore();
     sender.emit("destroyed");
     global.lumineApplication = originalApplication;
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });

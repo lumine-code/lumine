@@ -2,15 +2,14 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const crypto = require("crypto");
-const sinon = require("sinon").createSandbox();
 const parseCommandLine = require("../../src/parse-command-line");
 const { emitterEventPromise } = require("../../spec/helpers/async-spec-helpers");
 const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {
   let scenario;
-  beforeEach(async () => {
-    scenario = new LaunchScenario(sinon);
+  beforeEach(async (t) => {
+    scenario = new LaunchScenario(t.mock);
     await scenario.init();
   });
   afterEach(() => scenario.destroy());
@@ -23,8 +22,9 @@ describe("LumineApplication", function () {
       const secondWindow = await scenario.open(parseCommandLine(["c", "b"]));
       await promise;
 
-      assert.equal(
-        scenario.getApplication(0).storageFolder.store.calledWith("application.json", {
+      assert.deepEqual(scenario.getApplication(0).storageFolder.store.mock.calls.at(-1).arguments, [
+        "application.json",
+        {
           version: "1",
           lastWindowGeometryId: secondWindow.windowGeometryId,
           windows: [
@@ -39,9 +39,8 @@ describe("LumineApplication", function () {
               windowGeometryId: secondWindow.windowGeometryId,
             },
           ],
-        }),
-        true,
-      );
+        },
+      ]);
     });
 
     it("occurs immediately when removing a window", async function () {
@@ -52,8 +51,9 @@ describe("LumineApplication", function () {
       scenario.getApplication(0).removeWindow(w);
       await promise;
 
-      assert.equal(
-        scenario.getApplication(0).storageFolder.store.calledWith("application.json", {
+      assert.deepEqual(scenario.getApplication(0).storageFolder.store.mock.calls.at(-1).arguments, [
+        "application.json",
+        {
           version: "1",
           lastWindowGeometryId: remainingWindow.windowGeometryId,
           windows: [
@@ -63,9 +63,8 @@ describe("LumineApplication", function () {
               windowGeometryId: remainingWindow.windowGeometryId,
             },
           ],
-        }),
-        true,
-      );
+        },
+      ]);
     });
 
     it("restores the persistent identities of previous windows", async function () {
@@ -104,7 +103,7 @@ describe("LumineApplication", function () {
         windowStateId: sourceWindow.windowStateId,
       });
 
-      const saved = scenario.getApplication(0).storageFolder.store.lastCall.args[1];
+      const saved = scenario.getApplication(0).storageFolder.store.mock.calls.at(-1).arguments[1];
       assert.strictEqual(saved.lastWindowGeometryId, replacementWindow.windowGeometryId);
       assert.deepEqual(saved.windows, [
         {
@@ -223,7 +222,7 @@ describe("LumineApplication", function () {
       app.removeWindow(last);
       last.close();
       await app.saveCurrentWindowOptions(true);
-      const serialized = app.storageFolder.store.lastCall.args[1];
+      const serialized = app.storageFolder.store.mock.calls.at(-1).arguments[1];
       assert.deepEqual(serialized, {
         version: "1",
         lastWindowGeometryId: last.windowGeometryId,
@@ -247,13 +246,13 @@ describe("LumineApplication", function () {
       const second = await scenario.open({ app, pathsToOpen: ["c"], newWindow: true });
       second.browserWindow.emit("focus");
       await app.saveCurrentWindowOptions();
-      let serialized = app.storageFolder.store.lastCall.args[1];
+      let serialized = app.storageFolder.store.mock.calls.at(-1).arguments[1];
       assert.strictEqual(serialized.lastWindowGeometryId, second.windowGeometryId);
       assert.notStrictEqual(serialized.lastWindowGeometryId, previousGeometryId);
 
       first.browserWindow.emit("focus");
       await app.saveCurrentWindowOptions();
-      serialized = app.storageFolder.store.lastCall.args[1];
+      serialized = app.storageFolder.store.mock.calls.at(-1).arguments[1];
 
       assert.strictEqual(serialized.lastWindowGeometryId, first.windowGeometryId);
       assert.strictEqual(serialized.windows.at(-1).windowGeometryId, first.windowGeometryId);
@@ -262,7 +261,7 @@ describe("LumineApplication", function () {
     it("keeps the borrowed geometry identity across later fresh launches", async function () {
       const [first] = await scenario.launch({ app });
       await app.saveCurrentWindowOptions();
-      const serialized = app.storageFolder.store.lastCall.args[1];
+      const serialized = app.storageFolder.store.mock.calls.at(-1).arguments[1];
       assert.strictEqual(serialized.lastWindowGeometryId, previousGeometryId);
       assert.deepEqual(serialized.windows, [
         {

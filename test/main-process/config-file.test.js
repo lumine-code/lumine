@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const sinon = require("sinon");
 const CSON = require("@lumine-code/season");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const ConfigFile = require("../../src/config-file");
@@ -8,10 +7,9 @@ const FileWatchClient = require("../../src/file-watch-client");
 const fs = require("@lumine-code/fs-plus");
 
 describe("ConfigFile updates", function () {
-  let sandbox, file, writes, reads, writeWaiters, readWaiters, changes, errors;
+  let file, writes, reads, writeWaiters, readWaiters, changes, errors;
 
-  beforeEach(function () {
-    sandbox = sinon.createSandbox();
+  beforeEach((t) => {
     file = new ConfigFile("the-config.json");
     writes = [];
     reads = [];
@@ -19,14 +17,14 @@ describe("ConfigFile updates", function () {
     readWaiters = new Map();
     changes = [];
     errors = [];
-    sandbox.stub(CSON, "writeFile").callsFake((_path, data, callback) => {
+    t.mock.method(CSON, "writeFile", (_path, data, callback) => {
       const index = writes.length;
       const write = { data, callback };
       writes.push(write);
       writeWaiters.get(index)?.(write);
       writeWaiters.delete(index);
     });
-    sandbox.stub(CSON, "readFile").callsFake((_path, callback) => {
+    t.mock.method(CSON, "readFile", (_path, callback) => {
       const index = reads.length;
       reads.push(callback);
       readWaiters.get(index)?.(callback);
@@ -40,7 +38,6 @@ describe("ConfigFile updates", function () {
     file.requestSave.cancel();
     file.requestLoad.cancel();
     file.emitter.dispose();
-    sandbox.restore();
   });
 
   function whenWritten(index) {
@@ -58,11 +55,11 @@ describe("ConfigFile updates", function () {
   describe("startup observation", function () {
     let subscription, lifetime, request;
 
-    beforeEach(function () {
-      sandbox.stub(fs, "existsSync").returns(true);
+    beforeEach((t) => {
+      t.mock.method(fs, "existsSync", () => true);
       subscription = Promise.withResolvers();
       lifetime = new CompositeDisposable();
-      request = sandbox.spy(({ type }) => {
+      request = t.mock.fn(({ type }) => {
         if (type === "subscribe") return subscription.promise;
       });
       file.fileWatchClient = new FileWatchClient({ request, onEvent: () => new Disposable() });
@@ -81,7 +78,7 @@ describe("ConfigFile updates", function () {
       assert.deepEqual(file.get(), { value: "initial" });
 
       const watching = file.watch({ lifetime });
-      assert.equal(request.firstCall.args[0].type, "subscribe");
+      assert.equal(request.mock.calls[0].arguments[0].type, "subscribe");
       assert.equal(reads.length, 1);
       subscription.resolve();
       (await whenRead(1))(null, { value: "changed before ready" });
@@ -97,7 +94,7 @@ describe("ConfigFile updates", function () {
       await watching;
 
       assert.deepEqual(
-        request.args.map(([{ type }]) => type),
+        request.mock.calls.map((call) => call.arguments[0].type),
         ["subscribe", "unsubscribe"],
       );
       assert.deepEqual(reads, []);
@@ -114,10 +111,10 @@ describe("ConfigFile updates", function () {
     });
   });
 
-  it("keeps watcher startup diagnostics separate from authored troubleshooting links", async function () {
+  it("keeps watcher startup diagnostics separate from authored troubleshooting links", async (t) => {
     file.path = "C:\\Projects\\[settings]\\config`local.json";
     const error = new Error("Unable to watch _cache");
-    sandbox.stub(fs, "existsSync").returns(true);
+    t.mock.method(fs, "existsSync", () => true);
     file.fileWatchClient = {
       watchFile() {
         throw error;
@@ -290,9 +287,9 @@ describe("ConfigFile updates", function () {
     assert.equal(file.reloadCallbacks.length, 0);
   });
 
-  it("reports a queued observer exception without reporting a successful write as failed", async function () {
+  it("reports a queued observer exception without reporting a successful write as failed", async (t) => {
     const observerError = new Error("Change observer failed");
-    const log = sandbox.stub(console, "error");
+    const log = t.mock.method(console, "error", () => {});
     const subscription = file.onDidChange(() => {
       throw observerError;
     });
@@ -304,8 +301,8 @@ describe("ConfigFile updates", function () {
 
     assert.deepEqual(file.get(), { value: "saved" });
     assert.deepEqual(errors, []);
-    assert.equal(log.callCount, 1);
-    assert.equal(log.firstCall.args[1], observerError);
+    assert.equal(log.mock.callCount(), 1);
+    assert.equal(log.mock.calls[0].arguments[1], observerError);
     assert.equal(file.reloadCallbacks.length, 0);
 
     subscription.dispose();
@@ -314,7 +311,7 @@ describe("ConfigFile updates", function () {
     (await whenRead(1))(null, { value: "recovered" });
     await recovered;
     assert.deepEqual(file.get(), { value: "recovered" });
-    assert.equal(log.callCount, 1);
+    assert.equal(log.mock.callCount(), 1);
   });
 
   it("keeps a reentrant change observer's update for its own write", async function () {

@@ -9,7 +9,6 @@ const crypto = require("node:crypto");
 // Electron and its Node-mode cleanup child both support SQLite.
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
-const sinon = require("sinon");
 const SessionStateMaintenance = require("../../src/session-state-maintenance");
 const LumineApplication = require("../../src/lumine-application");
 
@@ -37,10 +36,9 @@ class FakeWorker extends EventEmitter {
 }
 
 describe("SessionStateMaintenance", function () {
-  let sandbox, services, workers, directories;
+  let services, workers, directories;
 
   beforeEach(function () {
-    sandbox = sinon.createSandbox();
     services = [];
     workers = [];
     directories = [];
@@ -49,7 +47,6 @@ describe("SessionStateMaintenance", function () {
   afterEach(async function () {
     for (const worker of workers) worker.closeOnKill = true;
     await Promise.all(services.map((service) => service.close()));
-    sandbox.restore();
     for (const directory of directories) {
       assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
       fs.rmSync(directory, { recursive: true, force: true });
@@ -73,16 +70,16 @@ describe("SessionStateMaintenance", function () {
     return service;
   }
 
-  it("sends the database path and refreshes window protection after enumeration", async function () {
+  it("sends the database path and refreshes window protection after enumeration", async (t) => {
     const liveIds = new Set(["already-open"]);
-    const getProtectedWindowIds = sandbox.spy(() => liveIds);
+    const getProtectedWindowIds = t.mock.fn(() => liveIds);
     const service = fakeService({ getProtectedWindowIds });
     const job = service.run();
     const worker = workers[0];
     assert.deepEqual(worker.messages, [
       { type: "scan", databasePath: path.join(service.storagePath, "session-store.db") },
     ]);
-    assert.equal(getProtectedWindowIds.callCount, 0);
+    assert.equal(getProtectedWindowIds.mock.callCount(), 0);
     assert.equal(worker.stderrResumed, true);
 
     liveIds.add("opened-during-scan");
@@ -98,17 +95,17 @@ describe("SessionStateMaintenance", function () {
     assert.equal(service.job, null);
   });
 
-  it("coalesces scheduled and running requests without overlapping workers", async function () {
-    const clock = sandbox.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("coalesces scheduled and running requests without overlapping workers", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const service = fakeService();
     service.schedule();
     const timer = service.timer;
     service.schedule();
     service.schedule();
     assert.equal(service.timer, timer);
-    await clock.tickAsync(49);
+    t.mock.timers.tick(49);
     assert.equal(workers.length, 0);
-    await clock.tickAsync(1);
+    t.mock.timers.tick(1);
     assert.equal(workers.length, 1);
     const firstJob = service.job;
     assert.equal(service.run(), firstJob);
@@ -116,33 +113,33 @@ describe("SessionStateMaintenance", function () {
     service.schedule();
     service.schedule();
     workers[0].complete();
-    await clock.tickAsync(100);
+    t.mock.timers.tick(100);
     assert.equal(workers.length, 1, "a result must not permit overlap before child close");
     assert.equal(service.job, firstJob);
     workers[0].emit("close", 0, null);
     await firstJob;
-    await clock.tickAsync(49);
+    t.mock.timers.tick(49);
     assert.equal(workers.length, 1);
-    await clock.tickAsync(1);
+    t.mock.timers.tick(1);
     assert.equal(workers.length, 2);
     const secondJob = service.job;
     workers[1].complete({ removed: 0 });
     workers[1].emit("close", 0, null);
     assert.deepEqual(await secondJob, { removed: 0 });
-    await clock.tickAsync(2000);
+    t.mock.timers.tick(2000);
     assert.equal(workers.length, 2);
     assert.equal(workers[0].killCount, 0);
     assert.equal(workers[1].killCount, 0);
   });
 
-  it("cancels scheduled work and ignores requests after closing", async function () {
-    const clock = sandbox.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("cancels scheduled work and ignores requests after closing", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const service = fakeService();
     service.schedule();
     await service.close();
     service.schedule();
     assert.equal(await service.run(), null);
-    await clock.tickAsync(2000);
+    t.mock.timers.tick(2000);
     assert.equal(workers.length, 0);
     assert.equal(service.timer, null);
   });
@@ -189,8 +186,8 @@ describe("SessionStateMaintenance", function () {
     assert.deepEqual(await retry, { removed: 0 });
   });
 
-  it("waits for close after an asynchronous spawn error and clears its deadline", async function () {
-    const clock = sandbox.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("waits for close after an asynchronous spawn error and clears its deadline", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const service = fakeService();
     const job = service.run();
     const failure = new Error("spawn EAGAIN");
@@ -199,7 +196,7 @@ describe("SessionStateMaintenance", function () {
     assert.equal(service.run(), job);
     workers[0].emit("close", -1, null);
     await rejected;
-    await clock.tickAsync(2000);
+    t.mock.timers.tick(2000);
     assert.equal(workers[0].killCount, 0);
     assert.equal(service.job, null);
   });
@@ -213,13 +210,13 @@ describe("SessionStateMaintenance", function () {
     assert.equal(service.worker, null);
   });
 
-  it("kills a timed-out child but waits for close before releasing the job", async function () {
-    const clock = sandbox.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("kills a timed-out child but waits for close before releasing the job", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const service = fakeService();
     const job = service.run();
     const rejected = assert.rejects(job, /exceeded its time limit/);
     workers[0].closeOnKill = false;
-    await clock.tickAsync(1000);
+    t.mock.timers.tick(1000);
     assert.equal(workers[0].killCount, 1);
     assert.equal(service.job, job);
     workers[0].emit("close", null, "SIGTERM");
@@ -228,10 +225,10 @@ describe("SessionStateMaintenance", function () {
     assert.equal(service.job, null);
   });
 
-  it("forks an isolated Node-mode child without changing the main process environment", async function () {
+  it("forks an isolated Node-mode child without changing the main process environment", async (t) => {
     const worker = new FakeWorker();
     workers.push(worker);
-    const fork = sandbox.stub(ChildProcess, "fork").returns(worker);
+    const fork = t.mock.method(ChildProcess, "fork", () => worker);
     const oldNodeMode = process.env.ELECTRON_RUN_AS_NODE;
     const service = new SessionStateMaintenance({
       storagePath: os.tmpdir(),
@@ -239,7 +236,7 @@ describe("SessionStateMaintenance", function () {
     });
     services.push(service);
     const job = service.run();
-    const [bootstrap, args, options] = fork.firstCall.args;
+    const [bootstrap, args, options] = fork.mock.calls[0].arguments;
     assert.equal(bootstrap, require.resolve("../../src/session-state-worker-bootstrap"));
     assert.deepEqual(args, []);
     assert.deepEqual(options.execArgv, []);
@@ -339,10 +336,8 @@ describe("SessionStateMaintenance", function () {
   });
 
   it("protects every startup window before the first asynchronous open finishes", async function () {
-    let finishFirstOpen;
-    const firstOpen = new Promise((resolve) => (finishFirstOpen = resolve));
-    let beganFirstOpen;
-    const began = new Promise((resolve) => (beganFirstOpen = resolve));
+    const firstOpen = Promise.withResolvers();
+    const began = Promise.withResolvers();
     const windows = [];
     const application = {
       configFilePromise: Promise.resolve(),
@@ -354,8 +349,8 @@ describe("SessionStateMaintenance", function () {
       ],
       openWithOptions: async (options) => {
         if (options.windowStateId === "first") {
-          beganFirstOpen();
-          await firstOpen;
+          began.resolve();
+          await firstOpen.promise;
         }
         const window = { windowStateId: options.windowStateId };
         windows.push(window);
@@ -364,12 +359,12 @@ describe("SessionStateMaintenance", function () {
       getAllWindows: () => windows,
     };
     const launch = LumineApplication.prototype.launch.call(application, {});
-    await began;
+    await began.promise;
     assert.deepEqual(
       LumineApplication.prototype.getSessionStateProtectedWindowIds.call(application),
       new Set(["first", "second"]),
     );
-    finishFirstOpen();
+    firstOpen.resolve();
     assert.equal((await launch).length, 2);
     assert.equal(application.pendingWindowStateIds.size, 0);
     assert.deepEqual(

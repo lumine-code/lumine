@@ -198,6 +198,8 @@ describe("TooltipManager", () => {
         manager.add(second, { title: "Second" });
         manager.add(third, { title: "Third" });
 
+        // A fresh pointer action ends any follow-through from a prior hover.
+        element.click();
         mouseEnter(element);
         specClock.tick(hide);
         mouseLeave(element);
@@ -221,7 +223,9 @@ describe("TooltipManager", () => {
         const second = createElement("bar");
         manager.add(second, { title: "Second" });
 
+        element.click();
         mouseEnter(element);
+        assert.equal(document.body.querySelector(".tooltip"), null);
         disposable.dispose();
         mouseEnter(second);
         assert.equal(document.body.querySelector(".tooltip"), null);

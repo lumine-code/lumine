@@ -37,7 +37,7 @@ const { mkdir, writeFile } = require("node:fs/promises");
 //   two project roots, `./b` and `./c`, and one open editor on `./b/2.md`. The windows are listed in their expected
 //   creation order.
 class StubWindow extends EventEmitter {
-  constructor(sinon, loadSettings, options) {
+  constructor(mock, loadSettings, { isFocused = false, isMinimized = false, isMaximized = false }) {
     super();
 
     this.loadSettings = loadSettings;
@@ -59,19 +59,17 @@ class StubWindow extends EventEmitter {
     this.projectRoots = [];
     this._editorPaths = new Set();
 
-    let resolveClosePromise;
-    this.closedPromise = new Promise((resolve) => {
-      resolveClosePromise = resolve;
-    });
+    const closed = Promise.withResolvers();
+    this.closedPromise = closed.promise;
 
-    this.minimize = sinon.spy();
-    this.maximize = sinon.spy();
-    this.center = sinon.spy();
-    this.focus = sinon.spy();
-    this.show = sinon.spy();
-    this.hide = sinon.spy();
-    this.prepareToUnload = sinon.spy();
-    this.reload = sinon.stub().callsFake(async ({ loadSettings } = {}) => {
+    this.minimize = mock.fn();
+    this.maximize = mock.fn();
+    this.center = () => {};
+    this.focus = mock.fn();
+    this.show = mock.fn();
+    this.hide = () => {};
+    this.prepareToUnload = mock.fn();
+    this.reload = mock.fn(async ({ loadSettings } = {}) => {
       if (!loadSettings) return;
       Object.assign(this.loadSettings, loadSettings);
       this.devMode = this.loadSettings.devMode;
@@ -84,26 +82,20 @@ class StubWindow extends EventEmitter {
       // subscriptions (e.g. the system accent-color listener) rather than
       // leaking them onto the module-level emitter across tests.
       this.browserWindow.emit("closed");
-      resolveClosePromise();
+      closed.resolve();
     };
 
-    this.replaceEnvironment = sinon.spy();
-    this.disableVisualZoom = sinon.spy();
-    this.applyDefaultZoomFactor = sinon.spy();
+    this.replaceEnvironment = mock.fn();
+    this.disableVisualZoom = () => {};
+    this.applyDefaultZoomFactor = mock.fn();
 
-    this.isFocused = sinon
-      .stub()
-      .returns(options.isFocused !== undefined ? options.isFocused : false);
-    this.isMinimized = sinon
-      .stub()
-      .returns(options.isMinimized !== undefined ? options.isMinimized : false);
-    this.isMaximized = sinon
-      .stub()
-      .returns(options.isMaximized !== undefined ? options.isMaximized : false);
+    this.isFocused = () => isFocused;
+    this.isMinimized = () => isMinimized;
+    this.isMaximized = () => isMaximized;
 
-    this.sendURIMessage = sinon.stub().returns(true);
-    this.didChangeUserSettings = sinon.spy();
-    this.didFailToReadUserSettings = sinon.spy();
+    this.sendURIMessage = mock.fn(() => true);
+    this.didChangeUserSettings = () => {};
+    this.didFailToReadUserSettings = () => {};
 
     this.isSpec = loadSettings.isSpec !== undefined ? loadSettings.isSpec : false;
     this.devMode = loadSettings.devMode !== undefined ? loadSettings.devMode : false;
@@ -118,11 +110,11 @@ class StubWindow extends EventEmitter {
       this.browserWindow.webContents.zoomFactor = factor;
     };
     this.browserWindow.webContents.mainFrame = { isDestroyed: () => false };
-    this.browserWindow.webContents.send = sinon.spy();
+    this.browserWindow.webContents.send = () => {};
     // Broadcast handlers such as the accent-color listener identify a window
     // by its `webContents` and then relay through `sendToRenderer`, so a stub
     // window needs both or those handlers throw when they fire against it.
-    this.sendToRenderer = sinon.spy();
+    this.sendToRenderer = mock.fn();
 
     const locationsToOpen = this.loadSettings.locationsToOpen || [];
     if (!(locationsToOpen.length === 1 && locationsToOpen[0].pathToOpen == null) && !this.isSpec) {
@@ -203,8 +195,8 @@ class StubWindow extends EventEmitter {
 }
 
 class LaunchScenario {
-  constructor(sandbox) {
-    this.sinon = sandbox;
+  constructor(mock) {
+    this.mock = mock;
 
     this.applications = new Set();
     this.windows = new Set();
@@ -236,7 +228,7 @@ class LaunchScenario {
         this.filePathPool.set(path.basename(file), target);
       }),
     );
-    this.sinon.stub(electron.app, "quit");
+    this.mock.method(electron.app, "quit", () => {});
   }
 
   async preconditions(source) {
@@ -320,7 +312,6 @@ class LaunchScenario {
     try {
       await Promise.all(Array.from(this.applications, (app) => app.destroy()));
     } finally {
-      this.sinon.restore();
       for (const [key, value] of [
         ["LUMINE_HOME", this.originalLumineHome],
         ["LUMINE_DEV_MODE", this.originalDevMode],
@@ -341,8 +332,8 @@ class LaunchScenario {
       },
       ...options,
     });
-    this.sinon.stub(app, "createWindow").callsFake((loadSettings) => {
-      const newWindow = new StubWindow(this.sinon, loadSettings, options);
+    this.mock.method(app, "createWindow", (loadSettings) => {
+      const newWindow = new StubWindow(this.mock, loadSettings, options);
       newWindow.lumineApplication = app;
       this.windows.add(newWindow);
       return newWindow;
@@ -351,11 +342,13 @@ class LaunchScenario {
     // `process.exit(1)` when it can't find a `package.json` root. The scenario's
     // temp project roots have none, so short-circuit resolution; these tests
     // only care about how spec windows sit alongside regular windows.
-    this.sinon.stub(app, "resolveTestRunnerPath").callsFake((testPath) => testPath);
-    this.sinon
-      .stub(app.storageFolder, "load")
-      .callsFake(() => Promise.resolve(options.applicationJson || { version: "1", windows: [] }));
-    this.sinon.stub(app.storageFolder, "store").callsFake(() => Promise.resolve());
+    this.mock.method(app, "resolveTestRunnerPath", (testPath) => testPath);
+    this.mock.method(
+      app.storageFolder,
+      "load",
+      async () => options.applicationJson || { version: "1", windows: [] },
+    );
+    this.mock.method(app.storageFolder, "store", async () => {});
     this.applications.add(app);
     return app;
   }

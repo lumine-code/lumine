@@ -1,151 +1,144 @@
-const { describe, it, beforeEach, afterEach } = require("node:test");
+const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("path");
-const nodeFs = require("fs");
-const os = require("os");
-const sinon = require("sinon").createSandbox();
+const path = require("node:path");
+const nodeFs = require("node:fs");
+const os = require("node:os");
 const { BrowserWindow, ipcMain, screen } = require("electron");
 const LumineWindow = require("../../src/lumine-window");
 const LumineApplication = require("../../src/lumine-application");
 const WindowStateStore = require("../../src/window-state-store");
 const { emitterEventPromise, conditionPromise } = require("../../spec/helpers/async-spec-helpers");
-const {
-  StubApplication,
-  StubRecoveryService,
-  StubBrowserWindow,
-} = require("../helpers/window-stubs");
+const { createWindowFixture, StubBrowserWindow } = require("../helpers/window-stubs");
 
-describe("LumineWindow", function () {
+describe("LumineWindow", () => {
   let app, service;
 
-  beforeEach(function () {
-    app = new StubApplication(sinon);
-    service = new StubRecoveryService(sinon);
+  beforeEach((t) => {
+    ({ app, service } = createWindowFixture(t));
   });
 
-  afterEach(async function () {
-    try {
-      app.taskProgress.dispose();
-      await app.fileWatchService.close();
-    } finally {
-      sinon.restore();
-    }
-  });
-  describe("persistent state identity", function () {
-    it("generates a UUID and exposes it to the renderer", function () {
+  describe("persistent state identity", () => {
+    it("generates a UUID and exposes it to the renderer", () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
       });
 
       assert.match(w.windowStateId, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-/);
-      assert.strictEqual(w.loadSettings.windowStateId, w.windowStateId);
-      assert.strictEqual(w.browserWindow.options.name, `lumine-workspace-${w.windowStateId}`);
-      assert.strictEqual(
+      assert.equal(w.loadSettings.windowStateId, w.windowStateId);
+      assert.equal(w.browserWindow.options.name, `lumine-workspace-${w.windowStateId}`);
+      assert.equal(
         w.browserWindow.options.webPreferences.partition,
         `persist:lumine-workspace-${w.windowStateId}`,
       );
       assert.equal(w.browserWindow.options.windowStatePersistence, true);
     });
 
-    it("preserves a restored state identity", function () {
+    it("preserves a restored state identity", () => {
       const windowStateId = "11111111-1111-4111-8111-111111111111";
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         windowStateId,
       });
 
-      assert.strictEqual(w.windowStateId, windowStateId);
-      assert.strictEqual(w.getLoadSettingsForRenderer().windowStateId, windowStateId);
+      assert.equal(w.windowStateId, windowStateId);
+      assert.equal(w.getLoadSettingsForRenderer().windowStateId, windowStateId);
     });
 
-    it("inherits native geometry without inheriting the document or browser storage identity", function () {
+    it("inherits native geometry without inheriting the document or browser storage identity", () => {
       const windowGeometryId = "11111111-1111-4111-8111-111111111111";
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         windowGeometryId,
       });
 
-      assert.strictEqual(w.windowGeometryId, windowGeometryId);
-      assert.notStrictEqual(w.windowStateId, windowGeometryId);
-      assert.strictEqual(w.browserWindow.options.name, `lumine-workspace-${windowGeometryId}`);
-      assert.strictEqual(w.getLoadSettingsForRenderer().windowStateId, w.windowStateId);
-      assert.strictEqual(
+      assert.equal(w.windowGeometryId, windowGeometryId);
+      assert.notEqual(w.windowStateId, windowGeometryId);
+      assert.equal(w.browserWindow.options.name, `lumine-workspace-${windowGeometryId}`);
+      assert.equal(w.getLoadSettingsForRenderer().windowStateId, w.windowStateId);
+      assert.equal(
         w.browserWindow.options.webPreferences.partition,
         `persist:lumine-workspace-${w.windowStateId}`,
       );
     });
 
-    it("ignores invalid geometry identities", function () {
+    it("ignores invalid geometry identities", () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         windowGeometryId: "invalid",
       });
 
-      assert.strictEqual(w.windowGeometryId, w.windowStateId);
-      assert.strictEqual(w.browserWindow.options.name, `lumine-workspace-${w.windowStateId}`);
+      assert.equal(w.windowGeometryId, w.windowStateId);
+      assert.equal(w.browserWindow.options.name, `lumine-workspace-${w.windowStateId}`);
     });
 
-    it("restores core geometry when ready to show and retires its tracker after closing", async function () {
+    it("restores core geometry when ready to show and retires its tracker after closing", async (t) => {
       const bounds = { x: 120, y: 80, width: 900, height: 700 };
-      const state = { restore: sinon.spy(), freeze: sinon.spy(), dispose: sinon.spy() };
+      const events = [];
+      const state = {
+        restore: () => events.push("restore"),
+        freeze: () => events.push("freeze"),
+        dispose: () => events.push("dispose"),
+      };
       app.windowStateStore = {
-        getWindowOptions: sinon.stub().returns(bounds),
-        track: sinon.stub().returns(state),
+        getWindowOptions: () => bounds,
+        track: t.mock.fn(() => state),
       };
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         windowDimensions: { x: 10, y: 20, width: 400, height: 300 },
       });
       const nativeWindow = w.browserWindow;
-      nativeWindow.show = sinon.spy();
+      nativeWindow.show = () => events.push("show");
       w.preserveFocus = true;
-      assert.strictEqual(w.windowStateName, `lumine-workspace-${w.windowGeometryId}`);
-      assert.strictEqual(w.windowState, state);
-      assert.equal(
-        app.windowStateStore.track.calledOnceWithExactly(nativeWindow, w.windowStateName),
-        true,
-      );
+      assert.equal(w.windowStateName, `lumine-workspace-${w.windowGeometryId}`);
+      assert.equal(w.windowState, state);
+      const tracked = app.windowStateStore.track.mock.calls;
+      assert.equal(tracked.length, 1);
+      assert.equal(tracked[0].arguments[0], nativeWindow);
+      assert.deepEqual(tracked[0].arguments.slice(1), [w.windowStateName]);
       assert.deepEqual(
         Object.fromEntries(Object.keys(bounds).map((key) => [key, nativeWindow.options[key]])),
         bounds,
       );
       assert.equal(nativeWindow.options.windowStatePersistence, false);
-      assert.equal(state.restore.called, false);
+      assert.deepEqual(events, []);
 
       LumineApplication.prototype.showWindow.call(app, w);
 
-      assert.equal(state.restore.calledOnce, true);
-      assert.equal(nativeWindow.show.calledOnce, true);
-      // Visible restoration avoids macOS's synthetic hidden-maximize event.
-      assert.equal(state.restore.calledAfter(nativeWindow.show), true);
-      const event = { preventDefault: sinon.spy() };
+      // Restore after showing to avoid a hidden-maximize event on macOS.
+      assert.deepEqual(events, ["show", "restore"]);
+      const event = { preventDefault: t.mock.fn() };
       w.unloadApproved = true;
       nativeWindow.emit("close", event);
-      assert.equal(state.freeze.calledOnce, true);
-      assert.equal(event.preventDefault.called, false);
+      assert.deepEqual(events, ["show", "restore", "freeze"]);
+      assert.equal(event.preventDefault.mock.callCount(), 0);
       nativeWindow.emit("closed");
       await w.closedPromise;
-      assert.equal(state.dispose.calledOnce, true);
+      assert.deepEqual(events, ["show", "restore", "freeze", "dispose"]);
     });
 
-    it("freezes committed geometry before concealing the window", async function () {
-      const state = { restore: sinon.spy(), freeze: sinon.spy(), dispose: sinon.spy() };
+    it("freezes committed geometry before concealing the window", async () => {
+      const events = [];
+      const state = {
+        restore: () => events.push("restore"),
+        freeze: () => events.push("freeze"),
+        dispose: () => events.push("dispose"),
+      };
       app.windowStateStore = {
-        getWindowOptions: sinon.stub(),
-        track: sinon.stub().returns(state),
+        getWindowOptions() {},
+        track: () => state,
       };
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
       });
-      w.browserWindow.hide = sinon.spy();
+      w.browserWindow.hide = () => events.push("hide");
       const preparing = w.prepareToUnload({ reason: "close" });
       const id = w.unloadRequest.id;
-      assert.equal(state.freeze.called, false);
+      assert.deepEqual(events, []);
 
       w.commitUnload(id);
 
-      assert.equal(state.freeze.calledOnce, true);
-      assert.equal(state.freeze.calledBefore(w.browserWindow.hide), true);
+      assert.deepEqual(events, ["freeze", "hide"]);
       ipcMain.emit(
         "did-prepare-to-unload",
         { sender: w.browserWindow.webContents },
@@ -160,11 +153,11 @@ describe("LumineWindow", function () {
     });
 
     for (const mode of ["isSpec", "headless", "offscreen"]) {
-      it(`does not persist geometry in ${mode} windows`, function () {
+      it(`does not persist geometry in ${mode} windows`, (t) => {
         app.windowStateStore = {
-          getWindowOptions: sinon.spy(),
-          clear: sinon.spy(),
-          track: sinon.spy(),
+          getWindowOptions: t.mock.fn(),
+          clear: t.mock.fn(),
+          track: t.mock.fn(),
         };
         const w = new LumineWindow(app, service, {
           browserWindowConstructor: StubBrowserWindow,
@@ -177,13 +170,13 @@ describe("LumineWindow", function () {
           w.browserWindow.options.webPreferences.partition.startsWith("persist:"),
           false,
         );
-        assert.equal(app.windowStateStore.getWindowOptions.called, false);
-        assert.equal(app.windowStateStore.clear.called, false);
-        assert.equal(app.windowStateStore.track.called, false);
+        assert.equal(app.windowStateStore.getWindowOptions.mock.callCount(), 0);
+        assert.equal(app.windowStateStore.clear.mock.callCount(), 0);
+        assert.equal(app.windowStateStore.track.mock.callCount(), 0);
       });
     }
 
-    it("clears a restored native identity before constructing its replacement", function () {
+    it("clears a restored native identity before constructing its replacement", () => {
       const windowStateId = "11111111-1111-4111-8111-111111111111";
       const windowGeometryId = "22222222-2222-4222-8222-222222222222";
       const cleared = [];
@@ -202,10 +195,10 @@ describe("LumineWindow", function () {
         windowGeometryId,
         clearWindowState: true,
       });
-      assert.strictEqual(w.browserWindow.options.name, `lumine-workspace-${windowGeometryId}`);
+      assert.equal(w.browserWindow.options.name, `lumine-workspace-${windowGeometryId}`);
     });
 
-    it("gives native restoration precedence over explicit initial geometry", function () {
+    it("gives native restoration precedence over explicit initial geometry", () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         windowDimensions: { x: 120, y: 240, width: 960, height: 720 },
@@ -215,7 +208,7 @@ describe("LumineWindow", function () {
       assert.equal(windowStatePersistence, true);
     });
 
-    it("restores and clears geometry through Electron after the named native window closes", async function () {
+    it("restores and clears geometry through Electron after the named native window closes", async () => {
       const name = `lumine-state-spec-${require("node:crypto").randomUUID()}`;
       const { windowStateOptions } = require("../../src/window-state-persistence");
       let nativeWindow;
@@ -260,7 +253,7 @@ describe("LumineWindow", function () {
       }
     });
 
-    it("keeps immediate mode and bounds changes through committed close and native reopening", async function () {
+    it("keeps immediate mode and bounds changes through committed close and native reopening", async () => {
       const directory = nodeFs.mkdtempSync(path.join(os.tmpdir(), "lumine-window-geometry-"));
       const windowGeometryId = require("node:crypto").randomUUID();
       const area = screen.getPrimaryDisplay().workArea;
@@ -358,7 +351,7 @@ describe("LumineWindow", function () {
       }
     });
 
-    it("preserves browser storage for the same desktop identity and isolates another identity", async function () {
+    it("preserves browser storage for the same desktop identity and isolates another identity", async () => {
       const crypto = require("node:crypto");
       const fixture = nodeFs.mkdtempSync(path.join(os.tmpdir(), "lumine-window-storage-"));
       const file = path.join(fixture, "index.html");
@@ -400,7 +393,7 @@ describe("LumineWindow", function () {
         await first.executeJavaScript('localStorage.setItem("session-cache", "retained")');
         await close();
         const reopened = await open(identity);
-        assert.strictEqual(
+        assert.equal(
           await reopened.executeJavaScript('localStorage.getItem("session-cache")'),
           "retained",
         );
@@ -418,26 +411,26 @@ describe("LumineWindow", function () {
     });
   });
 
-  describe("project root tracking", function () {
-    it("reserves the initial editor only for a directory with an explicit viewer", function () {
+  describe("project root tracking", () => {
+    it("reserves the initial editor only for a directory with an explicit viewer", () => {
       for (const opener of [undefined, "project-folder", "folder-viewer"]) {
         const w = new LumineWindow(app, service, {
           browserWindowConstructor: StubBrowserWindow,
           locationsToOpen: [{ pathToOpen: "directory", isDirectory: true, opener }],
         });
         assert.deepEqual(w.projectRoots, ["directory"]);
-        assert.strictEqual(w.loadSettings.hasOpenFiles, opener === "folder-viewer");
+        assert.equal(w.loadSettings.hasOpenFiles, opener === "folder-viewer");
       }
     });
 
-    it("knows when it has no roots", function () {
+    it("knows when it has no roots", () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
       });
       assert.equal(w.hasProjectPaths(), false);
     });
 
-    it("is initialized from directories in the initial locationsToOpen", function () {
+    it("is initialized from directories in the initial locationsToOpen", () => {
       const locationsToOpen = [
         { pathToOpen: "file.txt", exists: true, isFile: true },
         { pathToOpen: "directory0", exists: true, isDirectory: true },
@@ -457,7 +450,7 @@ describe("LumineWindow", function () {
       assert.equal(w.hasProjectPaths(), true);
     });
 
-    it("is updated synchronously by openLocations", async function () {
+    it("is updated synchronously by openLocations", async () => {
       const locationsToOpen = [
         { pathToOpen: "file.txt", isFile: true },
         { pathToOpen: "directory1", isDirectory: true },
@@ -479,7 +472,7 @@ describe("LumineWindow", function () {
       await promise;
     });
 
-    it("retains pending files when another launch adds only project roots", async function () {
+    it("retains pending files when another launch adds only project roots", async () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         locationsToOpen: [{ pathToOpen: "file.txt", isFile: true }],
@@ -493,7 +486,7 @@ describe("LumineWindow", function () {
       await promise;
     });
 
-    it("is updated by setProjectRoots", function () {
+    it("is updated by setProjectRoots", () => {
       const locationsToOpen = [{ pathToOpen: "directory0", exists: true, isDirectory: true }];
 
       const w = new LumineWindow(app, service, {
@@ -512,7 +505,7 @@ describe("LumineWindow", function () {
       ]);
     });
 
-    it("never reports that it owns the empty path", function () {
+    it("never reports that it owns the empty path", () => {
       const locationsToOpen = [
         { pathToOpen: "directory0", exists: true, isDirectory: true },
         { pathToOpen: "directory1", exists: true, isDirectory: true },
@@ -526,7 +519,7 @@ describe("LumineWindow", function () {
       assert.equal(w.containsLocation({ pathToOpen: null }), false);
     });
 
-    it("discovers an exact path match", function () {
+    it("discovers an exact path match", () => {
       const locationsToOpen = [
         { pathToOpen: "directory0", exists: true, isDirectory: true },
         { pathToOpen: "directory1", exists: true, isDirectory: true },
@@ -540,7 +533,7 @@ describe("LumineWindow", function () {
       assert.equal(w.containsLocation({ pathToOpen: "directory2" }), false);
     });
 
-    it("discovers the path of a file within any project root", function () {
+    it("discovers the path of a file within any project root", () => {
       const locationsToOpen = [
         { pathToOpen: "directory0", exists: true, isDirectory: true },
         { pathToOpen: "directory1", exists: true, isDirectory: true },
@@ -584,7 +577,7 @@ describe("LumineWindow", function () {
       );
     });
 
-    it("reports that it owns nonexistent paths within a project root", function () {
+    it("reports that it owns nonexistent paths within a project root", () => {
       const locationsToOpen = [
         { pathToOpen: "directory0", exists: true, isDirectory: true },
         { pathToOpen: "directory1", exists: true, isDirectory: true },
@@ -610,7 +603,7 @@ describe("LumineWindow", function () {
       );
     });
 
-    it("never reports that it owns directories within a project root", function () {
+    it("never reports that it owns directories within a project root", () => {
       const locationsToOpen = [
         { pathToOpen: "directory0", exists: true, isDirectory: true },
         { pathToOpen: "directory1", exists: true, isDirectory: true },
@@ -630,7 +623,7 @@ describe("LumineWindow", function () {
       );
     });
 
-    it("checks a full list of paths and reports if it owns all of them", function () {
+    it("checks a full list of paths and reports if it owns all of them", () => {
       const locationsToOpen = [
         { pathToOpen: "directory0", exists: true, isDirectory: true },
         { pathToOpen: "directory1", exists: true, isDirectory: true },

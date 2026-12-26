@@ -1,19 +1,18 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const crypto = require("crypto");
 const electron = require("electron");
-const sinon = require("sinon").createSandbox();
 const LumineApplication = require("../../src/lumine-application");
 const LumineWindow = require("../../src/lumine-window");
 const applicationLauncher = require("../../src/application-launcher");
-const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {
   let scenario;
-  beforeEach(async () => {
-    scenario = new LaunchScenario(sinon);
+  beforeEach(async (t) => {
+    scenario = new LaunchScenario(t.mock);
     await scenario.init();
   });
   afterEach(() => scenario.destroy());
@@ -21,7 +20,7 @@ describe("LumineApplication", function () {
   describe("IPC handling", function () {
     let w0, w1, w2, app;
 
-    beforeEach(async function () {
+    beforeEach(async function (t) {
       await scenario.preconditions("[a _] [_ _] [b _]");
       app = scenario.getApplication(0);
       w0 = scenario.getWindow(0);
@@ -35,21 +34,27 @@ describe("LumineApplication", function () {
         window.id = index + 1;
         app.registerLumineWindow(window);
       });
-      sinon.spy(app, "openPaths");
-      sinon
-        .stub(app, "promptForPath")
-        .callsFake((_type, callback, defaultPath) => callback([defaultPath]));
+      t.mock.method(app, "openPaths");
+      t.mock.method(app, "promptForPath", (_type, callback, defaultPath) =>
+        callback([defaultPath]),
+      );
     });
 
     it("reapplies an edited global default to ordinary windows while leaving spec windows alone", () => {
       w2.isSpec = true;
       app.config.set("core.zoomFactor", 1.25, { save: false });
-      assert.equal(w0.applyDefaultZoomFactor.calledOnceWithExactly(1.25), true);
-      assert.equal(w1.applyDefaultZoomFactor.calledOnceWithExactly(1.25), true);
-      assert.equal(w2.applyDefaultZoomFactor.called, false);
+      assert.deepEqual(
+        w0.applyDefaultZoomFactor.mock.calls.map((call) => call.arguments),
+        [[1.25]],
+      );
+      assert.deepEqual(
+        w1.applyDefaultZoomFactor.mock.calls.map((call) => call.arguments),
+        [[1.25]],
+      );
+      assert.equal(w2.applyDefaultZoomFactor.mock.callCount(), 0);
       app.config.set("editor.fontSize", 17, { local: true });
-      assert.equal(w0.applyDefaultZoomFactor.calledOnce, true);
-      assert.equal(w1.applyDefaultZoomFactor.calledOnce, true);
+      assert.equal(w0.applyDefaultZoomFactor.mock.callCount(), 1);
+      assert.equal(w1.applyDefaultZoomFactor.mock.callCount(), 1);
     });
 
     it("resets only the requesting window to the current global default without rewriting it", async () => {
@@ -84,8 +89,14 @@ describe("LumineApplication", function () {
       assert.strictEqual(app.config.get("core.zoomFactor"), 1);
       app.config.set("core.zoomFactor", currentFactor, { save: false });
       assert.strictEqual(app.config.get("core.zoomFactor"), currentFactor);
-      assert.equal(w0.applyDefaultZoomFactor.calledOnceWithExactly(currentFactor), true);
-      assert.equal(w1.applyDefaultZoomFactor.calledOnceWithExactly(currentFactor), true);
+      assert.deepEqual(
+        w0.applyDefaultZoomFactor.mock.calls.map((call) => call.arguments),
+        [[currentFactor]],
+      );
+      assert.deepEqual(
+        w1.applyDefaultZoomFactor.mock.calls.map((call) => call.arguments),
+        [[currentFactor]],
+      );
       assert.strictEqual(await LumineApplication.handleWindowAction(event, "zoomIn"), 1.1);
       assert.strictEqual(
         await LumineApplication.handleWindowAction(event, "resetZoom"),
@@ -97,61 +108,61 @@ describe("LumineApplication", function () {
       );
     });
 
-    it("showWindow focuses only the requested window on Windows", function () {
+    it("showWindow focuses only the requested window on Windows", function (t) {
       w1.preserveFocus = false;
       w1.browserWindow.show = w1.show;
       w1.browserWindow.focus = w1.focus;
-      w1.focus.resetHistory();
+      w1.focus.mock.resetCalls();
 
-      const focusApplication = sinon.stub(electron.app, "focus");
+      const focusApplication = t.mock.method(electron.app, "focus", () => {});
 
       app.showWindow(w1);
 
-      assert.equal(w1.show.calledOnce, true);
+      assert.equal(w1.show.mock.callCount(), 1);
       if (process.platform === "win32") {
-        assert.equal(w1.focus.calledOnce, true);
-        assert.equal(focusApplication.called, false);
+        assert.equal(w1.focus.mock.callCount(), 1);
+        assert.equal(focusApplication.mock.callCount(), 0);
       } else if (process.platform === "darwin") {
-        assert.equal(w1.focus.called, false);
-        assert.equal(focusApplication.calledOnce, true);
+        assert.equal(w1.focus.mock.callCount(), 0);
+        assert.equal(focusApplication.mock.callCount(), 1);
       } else {
-        assert.equal(w1.focus.called, false);
-        assert.equal(focusApplication.called, false);
+        assert.equal(w1.focus.mock.callCount(), 0);
+        assert.equal(focusApplication.mock.callCount(), 0);
       }
     });
 
-    it("keeps an offscreen spec window hidden when asked to show it", function () {
+    it("keeps an offscreen spec window hidden when asked to show it", function (t) {
       w1.isSpec = true;
       w1.offscreen = true;
       w1.preserveFocus = false;
-      w1.browserWindow.show = sinon.spy();
-      w1.browserWindow.focus = sinon.spy();
-      const focusApplication = sinon.stub(electron.app, "focus");
+      w1.browserWindow.show = t.mock.fn();
+      w1.browserWindow.focus = t.mock.fn();
+      const focusApplication = t.mock.method(electron.app, "focus", () => {});
 
       app.showWindow(w1);
 
-      assert.equal(w1.browserWindow.show.called, false);
-      assert.equal(w1.browserWindow.focus.called, false);
-      assert.equal(focusApplication.called, false);
+      assert.equal(w1.browserWindow.show.mock.callCount(), 0);
+      assert.equal(w1.browserWindow.focus.mock.callCount(), 0);
+      assert.equal(focusApplication.mock.callCount(), 0);
     });
 
-    it("does not reveal or focus a window once closing has started", async function () {
+    it("does not reveal or focus a window once closing has started", async function (t) {
       w1.closing = true;
       w1.browserWindow.show = w1.show;
-      w1.browserWindow.webContents.focus = sinon.spy();
-      w1.focus.resetHistory();
+      w1.browserWindow.webContents.focus = t.mock.fn();
+      w1.focus.mock.resetCalls();
 
       app.showWindow(w1);
       await LumineApplication.handleWindowAction({ sender: w1.browserWindow.webContents }, "focus");
 
-      assert.equal(w1.show.called, false);
-      assert.equal(w1.focus.called, false);
-      assert.equal(w1.browserWindow.webContents.focus.called, false);
+      assert.equal(w1.show.mock.callCount(), 0);
+      assert.equal(w1.focus.mock.callCount(), 0);
+      assert.equal(w1.browserWindow.webContents.focus.mock.callCount(), 0);
     });
 
-    it("commits only the unload belonging to the requesting window", async function () {
-      w1.commitUnload = sinon.stub().returns(true);
-      w0.commitUnload = sinon.stub().returns(false);
+    it("commits only the unload belonging to the requesting window", async function (t) {
+      w1.commitUnload = t.mock.fn(() => true);
+      w0.commitUnload = t.mock.fn(() => false);
 
       const committed = await LumineApplication.handleWindowAction(
         { sender: w1.browserWindow.webContents },
@@ -160,31 +171,34 @@ describe("LumineApplication", function () {
       );
 
       assert.equal(committed, true);
-      assert.equal(w1.commitUnload.calledOnceWithExactly(42), true);
-      assert.equal(w0.commitUnload.called, false);
+      assert.deepEqual(
+        w1.commitUnload.mock.calls.map((call) => call.arguments),
+        [[42]],
+      );
+      assert.equal(w0.commitUnload.mock.callCount(), 0);
     });
 
-    it("keeps offscreen spec window actions hidden while allowing page focus", async function () {
+    it("keeps offscreen spec window actions hidden while allowing page focus", async function (t) {
       w1.isSpec = true;
       w1.offscreen = true;
       w1.preserveFocus = false;
       w1.focus = LumineWindow.prototype.focus.bind(w1);
-      w1.browserWindow.show = sinon.spy();
-      w1.browserWindow.showInactive = sinon.spy();
-      w1.browserWindow.focus = sinon.spy();
-      w1.browserWindow.webContents.focus = sinon.spy();
-      const focusApplication = sinon.stub(electron.app, "focus");
+      w1.browserWindow.show = t.mock.fn();
+      w1.browserWindow.showInactive = t.mock.fn();
+      w1.browserWindow.focus = t.mock.fn();
+      w1.browserWindow.webContents.focus = t.mock.fn();
+      const focusApplication = t.mock.method(electron.app, "focus", () => {});
       const event = { sender: w1.browserWindow.webContents };
 
       await LumineApplication.handleWindowAction(event, "show");
       await LumineApplication.handleWindowAction(event, "showInactive");
       await LumineApplication.handleWindowAction(event, "focus");
 
-      assert.equal(w1.browserWindow.show.called, false);
-      assert.equal(w1.browserWindow.showInactive.called, false);
-      assert.equal(w1.browserWindow.focus.called, false);
-      assert.equal(focusApplication.called, false);
-      assert.equal(w1.browserWindow.webContents.focus.calledOnce, true);
+      assert.equal(w1.browserWindow.show.mock.callCount(), 0);
+      assert.equal(w1.browserWindow.showInactive.mock.callCount(), 0);
+      assert.equal(w1.browserWindow.focus.mock.callCount(), 0);
+      assert.equal(focusApplication.mock.callCount(), 0);
+      assert.equal(w1.browserWindow.webContents.focus.mock.callCount(), 1);
     });
 
     it("accepts only the exact live WebContents registered for a Lumine window", function () {
@@ -228,12 +242,12 @@ describe("LumineApplication", function () {
       );
     });
 
-    it("bootstraps only serializable settings, cached metadata, and one-shot markers", function () {
-      w1.getLoadSettingsForRenderer = sinon.stub().returns({
+    it("bootstraps only serializable settings, cached metadata, and one-shot markers", function (t) {
+      w1.getLoadSettingsForRenderer = () => ({
         isSpec: false,
         callbackThatMustNotCrossIPC: () => {},
       });
-      w1.consumeStartupMarkers = sinon.stub().returns({ start: 1, ready: 2 });
+      w1.consumeStartupMarkers = t.mock.fn(() => ({ start: 1, ready: 2 }));
 
       const result = LumineApplication.handleWindowBootstrap({
         sender: w1.browserWindow.webContents,
@@ -247,7 +261,7 @@ describe("LumineApplication", function () {
       assert.strictEqual(typeof result.loadSettings.appLocale, "string");
       assert.strictEqual(typeof result.loadSettings.appPaths, "object");
       assert.deepEqual(result.startupMarkers, { start: 1, ready: 2 });
-      assert.equal(w1.consumeStartupMarkers.calledOnce, true);
+      assert.equal(w1.consumeStartupMarkers.mock.callCount(), 1);
     });
 
     it("coordinates project-state adoption through the originating window", async function () {
@@ -296,7 +310,7 @@ describe("LumineApplication", function () {
         "openPaneItemInNewWindow",
         descriptor,
       );
-      const options = app.openPaths.lastCall.args[0];
+      const options = app.openPaths.mock.calls.at(-1).arguments[0];
       assert.deepEqual(options.pathsToOpen, [null]);
       assert.equal(options.newWindow, true);
       assert.equal(options.clearWindowState, true);
@@ -322,11 +336,11 @@ describe("LumineApplication", function () {
       assert.equal(second.loadSettings.paneItemTransfer, undefined);
     });
 
-    it("binds native task reports to the current bootstrapped main-frame generation", async function () {
+    it("binds native task reports to the current bootstrapped main-frame generation", async function (t) {
       const contents = w1.browserWindow.webContents;
       const event = { sender: contents, senderFrame: contents.mainFrame };
-      w1.browserWindow.setProgressBar = sinon.spy();
-      app.taskProgress.setBadgeCount = sinon.spy();
+      w1.browserWindow.setProgressBar = () => {};
+      app.taskProgress.setBadgeCount = t.mock.fn();
       w1.getLoadSettingsForRenderer = () => w1.loadSettings;
       w1.consumeStartupMarkers = () => ({});
       const outgoing =
@@ -355,7 +369,7 @@ describe("LumineApplication", function () {
         incoming,
       );
       await LumineApplication.handleAppAction(event, "removeTaskProgress", "build", outgoing);
-      assert.strictEqual(app.taskProgress.setBadgeCount.lastCall.args[0], 2);
+      assert.strictEqual(app.taskProgress.setBadgeCount.mock.calls.at(-1).arguments[0], 2);
       const subframe = { sender: contents, senderFrame: { isDestroyed: () => false } };
       assert.throws(
         () => LumineApplication.handleWindowBootstrap(subframe),
@@ -379,12 +393,12 @@ describe("LumineApplication", function () {
         /unloading/,
       );
       await LumineApplication.handleAppAction(event, "removeTaskProgress", "build", incoming);
-      assert.strictEqual(app.taskProgress.setBadgeCount.lastCall.args[0], 0);
+      assert.strictEqual(app.taskProgress.setBadgeCount.mock.calls.at(-1).arguments[0], 0);
       w1.unloading = false;
     });
 
     it("refuses a new-window transfer claiming another source window", async function () {
-      app.openPaths.resetHistory();
+      app.openPaths.mock.resetCalls();
       await assert.rejects(
         LumineApplication.handleAppAction(
           { sender: w1.browserWindow.webContents },
@@ -398,52 +412,69 @@ describe("LumineApplication", function () {
         ),
         /valid pane item transfer from its source/,
       );
-      assert.equal(app.openPaths.called, false);
+      assert.equal(app.openPaths.mock.callCount(), 0);
     });
 
-    it("reactivates a macOS spec application before restoring its window and page focus", async function () {
-      const focusApplication = sinon.stub(electron.app, "focus");
+    it("reactivates a macOS spec application before restoring its window and page focus", async function (t) {
+      const order = [];
+      const focusApplication = t.mock.method(electron.app, "focus", () => {
+        order.push("application");
+      });
       w1.isSpec = true;
-      w1.focus.resetHistory();
-      w1.browserWindow.webContents.focus = sinon.spy();
+      w1.focus.mock.resetCalls();
+      w1.focus.mock.mockImplementation(() => {
+        order.push("window");
+      });
+      w1.browserWindow.webContents.focus = t.mock.fn(() => {
+        order.push("page");
+      });
       const event = { sender: w1.browserWindow.webContents };
 
       await LumineApplication.handleWindowAction(event, "focus");
-      assert.strictEqual(focusApplication.called, process.platform === "darwin");
+      assert.equal(focusApplication.mock.callCount() > 0, process.platform === "darwin");
       if (process.platform === "darwin") {
-        assert.equal(focusApplication.calledOnceWithExactly({ steal: true }), true);
-        sinon.assert.callOrder(focusApplication, w1.focus, w1.browserWindow.webContents.focus);
+        assert.deepEqual(
+          focusApplication.mock.calls.map((call) => call.arguments),
+          [[{ steal: true }]],
+        );
+        assert.deepEqual(order, ["application", "window", "page"]);
       }
-      assert.equal(w1.focus.calledOnce, true);
-      assert.equal(w1.browserWindow.webContents.focus.calledOnce, true);
+      assert.equal(w1.focus.mock.callCount(), 1);
+      assert.equal(w1.browserWindow.webContents.focus.mock.callCount(), 1);
 
-      focusApplication.resetHistory();
+      focusApplication.mock.resetCalls();
       w1.isSpec = false;
       await LumineApplication.handleWindowAction(event, "focus");
-      assert.equal(focusApplication.called, false);
+      assert.equal(focusApplication.mock.callCount(), 0);
     });
 
-    it("handles allowlisted window state and lifecycle operations for the originating window", async function () {
+    it("handles allowlisted window state and lifecycle operations for the originating window", async function (t) {
       const window = w1.browserWindow;
       const contents = window.webContents;
-      window.getPosition = sinon.stub().returns([10, 20]);
-      window.getSize = sinon.stub().returns([800, 600]);
-      window.setSize = sinon.spy();
-      window.setPosition = sinon.spy();
-      window.center = sinon.spy();
-      w1.windowState = { boundsChanged: sinon.spy() };
-      window.hide = sinon.spy();
-      window.isMaximized = sinon.stub().returns(true);
-      window.isFullScreen = sinon.stub().returns(false);
-      window.isVisible = sinon.stub().returns(true);
-      window.setSheetOffset = sinon.spy();
-      contents.focus = sinon.spy();
-      contents.downloadURL = sinon.spy();
-      contents.openDevTools = sinon.spy();
-      contents.closeDevTools = sinon.spy();
-      contents.toggleDevTools = sinon.spy();
-      w1.unmaximize = sinon.spy();
-      w1.setFullScreen = sinon.spy();
+      window.getPosition = () => [10, 20];
+      window.getSize = () => [800, 600];
+      const bounds = [];
+      for (const method of ["setSize", "setPosition", "center"])
+        window[method] = (...args) => {
+          bounds.push([method, ...args]);
+        };
+      w1.windowState = {
+        boundsChanged: () => {
+          bounds.push("changed");
+        },
+      };
+      window.hide = t.mock.fn();
+      window.isMaximized = () => true;
+      window.isFullScreen = () => false;
+      window.isVisible = () => true;
+      window.setSheetOffset = t.mock.fn();
+      contents.focus = t.mock.fn();
+      contents.downloadURL = t.mock.fn();
+      contents.openDevTools = t.mock.fn();
+      contents.closeDevTools = t.mock.fn();
+      contents.toggleDevTools = t.mock.fn();
+      w1.unmaximize = t.mock.fn();
+      w1.setFullScreen = t.mock.fn();
       w1.openDevTools = contents.openDevTools;
       w1.closeDevTools = contents.closeDevTools;
       w1.toggleDevTools = contents.toggleDevTools;
@@ -466,21 +497,14 @@ describe("LumineApplication", function () {
         y: 20,
       });
 
-      await LumineApplication.handleWindowAction(event, "setSize", 900, 700);
-      assert.equal(
-        w1.windowState.boundsChanged.firstCall.calledAfter(window.setSize.firstCall),
-        true,
-      );
-      await LumineApplication.handleWindowAction(event, "setPosition", 30, 40);
-      assert.equal(
-        w1.windowState.boundsChanged.secondCall.calledAfter(window.setPosition.firstCall),
-        true,
-      );
-      await LumineApplication.handleWindowAction(event, "center");
-      assert.equal(
-        w1.windowState.boundsChanged.thirdCall.calledAfter(window.center.firstCall),
-        true,
-      );
+      for (const [method, ...args] of [
+        ["setSize", 900, 700],
+        ["setPosition", 30, 40],
+        ["center"],
+      ]) {
+        await LumineApplication.handleWindowAction(event, method, ...args);
+        assert.deepEqual(bounds.splice(0), [[method, ...args], "changed"]);
+      }
       await LumineApplication.handleWindowAction(event, "focus");
       await LumineApplication.handleWindowAction(event, "hide");
       await LumineApplication.handleWindowAction(event, "minimize");
@@ -493,23 +517,29 @@ describe("LumineApplication", function () {
       await LumineApplication.handleWindowAction(event, "closeDevTools");
       await LumineApplication.handleWindowAction(event, "toggleDevTools");
 
-      assert.equal(window.setSize.calledWithExactly(900, 700), true);
-      assert.equal(window.setPosition.calledWithExactly(30, 40), true);
-      assert.equal(window.center.calledOnce, true);
-      assert.equal(w1.focus.called, true);
-      assert.equal(contents.focus.calledOnce, true);
-      assert.equal(window.hide.calledOnce, true);
-      assert.equal(w1.minimize.calledOnce, true);
-      assert.equal(w1.maximize.calledOnce, true);
-      assert.equal(w1.setFullScreen.calledWithExactly(true), true);
-      assert.equal(contents.downloadURL.calledWithExactly("https://example.test/a"), true);
-      assert.strictEqual(window.setSheetOffset.called, process.platform === "darwin");
+      assert.ok(w1.focus.mock.callCount() > 0);
+      assert.equal(contents.focus.mock.callCount(), 1);
+      assert.equal(window.hide.mock.callCount(), 1);
+      assert.equal(w1.minimize.mock.callCount(), 1);
+      assert.equal(w1.maximize.mock.callCount(), 1);
+      assert.equal(w1.unmaximize.mock.callCount(), 1);
+      assert.ok(
+        w1.setFullScreen.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [true])),
+      );
+      assert.ok(
+        contents.downloadURL.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, ["https://example.test/a"]),
+        ),
+      );
+      assert.equal(window.setSheetOffset.mock.callCount() > 0, process.platform === "darwin");
       if (process.platform === "darwin") {
-        assert.equal(window.setSheetOffset.calledWithExactly(28), true);
+        assert.ok(
+          window.setSheetOffset.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [28])),
+        );
       }
-      assert.equal(contents.openDevTools.calledOnce, true);
-      assert.equal(contents.closeDevTools.calledOnce, true);
-      assert.equal(contents.toggleDevTools.calledOnce, true);
+      assert.equal(contents.openDevTools.mock.callCount(), 1);
+      assert.equal(contents.closeDevTools.mock.callCount(), 1);
+      assert.equal(contents.toggleDevTools.mock.callCount(), 1);
 
       await LumineApplication.handleWindowAction(event, "setSize", -1, 10).then(
         () => assert.fail("invalid size was accepted"),
@@ -527,7 +557,7 @@ describe("LumineApplication", function () {
       );
     });
 
-    it("shows an open dialog owned by the originating window", async function () {
+    it("shows an open dialog owned by the originating window", async function (t) {
       const defaultPath = scenario.convertRootPath("a");
       const options = {
         title: "Open FEM Source",
@@ -538,14 +568,17 @@ describe("LumineApplication", function () {
         canceled: false,
         filePaths: [path.join(defaultPath, "model.cdb")],
       };
-      const showOpenDialog = sinon.stub(electron.dialog, "showOpenDialog").resolves(result);
+      const showOpenDialog = t.mock.method(electron.dialog, "showOpenDialog", async () => result);
       const event = { sender: w1.browserWindow.webContents };
 
       assert.deepEqual(
         await LumineApplication.handleWindowAction(event, "showOpenDialog", options),
         result,
       );
-      assert.equal(showOpenDialog.calledOnceWithExactly(w1.browserWindow, options), true);
+      assert.deepEqual(
+        showOpenDialog.mock.calls.map((call) => call.arguments),
+        [[w1.browserWindow, options]],
+      );
 
       for (const invalidOptions of [undefined, null, [], "open"]) {
         await assert.rejects(
@@ -553,17 +586,18 @@ describe("LumineApplication", function () {
           /Open dialog options must be an object/,
         );
       }
-      assert.equal(showOpenDialog.calledOnce, true);
+      assert.equal(showOpenDialog.mock.callCount(), 1);
     });
 
-    it("allows save prompts before the unload commit and refuses new dialogs afterwards", async function () {
-      const showOpenDialog = sinon
-        .stub(electron.dialog, "showOpenDialog")
-        .resolves({ canceled: true, filePaths: [] });
-      const showMessageBox = sinon
-        .stub(electron.dialog, "showMessageBox")
-        .resolves({ response: 1 });
-      w1.showSaveDialog = sinon.stub().resolves({ canceled: true });
+    it("allows save prompts before the unload commit and refuses new dialogs afterwards", async function (t) {
+      const showOpenDialog = t.mock.method(electron.dialog, "showOpenDialog", async () => ({
+        canceled: true,
+        filePaths: [],
+      }));
+      const showMessageBox = t.mock.method(electron.dialog, "showMessageBox", async () => ({
+        response: 1,
+      }));
+      w1.showSaveDialog = t.mock.fn(async () => ({ canceled: true }));
       w1.closing = true;
       w1.unloadRequest = { committed: false };
       const event = { sender: w1.browserWindow.webContents };
@@ -574,9 +608,9 @@ describe("LumineApplication", function () {
         ["confirm", { buttons: ["Save", "Cancel"] }],
       ];
       for (const request of requests) await LumineApplication.handleWindowAction(event, ...request);
-      assert.strictEqual(showOpenDialog.callCount, 2);
-      assert.equal(w1.showSaveDialog.calledOnce, true);
-      assert.equal(showMessageBox.calledOnce, true);
+      assert.strictEqual(showOpenDialog.mock.callCount(), 2);
+      assert.equal(w1.showSaveDialog.mock.callCount(), 1);
+      assert.equal(showMessageBox.mock.callCount(), 1);
 
       w1.unloadRequest.committed = true;
       for (const request of requests) {
@@ -587,9 +621,9 @@ describe("LumineApplication", function () {
           assert.strictEqual(error.code, "ABORT_ERR");
         }
       }
-      assert.strictEqual(showOpenDialog.callCount, 2);
-      assert.equal(w1.showSaveDialog.calledOnce, true);
-      assert.equal(showMessageBox.calledOnce, true);
+      assert.strictEqual(showOpenDialog.mock.callCount(), 2);
+      assert.equal(w1.showSaveDialog.mock.callCount(), 1);
+      assert.equal(showMessageBox.mock.callCount(), 1);
     });
 
     it("ignores queued native reveal actions once the window starts closing", async function () {
@@ -610,9 +644,9 @@ describe("LumineApplication", function () {
       }
     });
 
-    it("strictly validates and routes macOS application-menu updates", async function () {
+    it("strictly validates and routes macOS application-menu updates", async function (t) {
       const originalApplicationMenu = app.applicationMenu;
-      const applicationMenu = { update: sinon.spy() };
+      const applicationMenu = { update: t.mock.fn() };
       app.applicationMenu = applicationMenu;
 
       try {
@@ -630,7 +664,11 @@ describe("LumineApplication", function () {
           await LumineApplication.handleWindowAction(event, "updateApplicationMenu", template),
           undefined,
         );
-        assert.equal(applicationMenu.update.calledWithExactly(w1.browserWindow, template), true);
+        assert.ok(
+          applicationMenu.update.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [w1.browserWindow, template]),
+          ),
+        );
 
         app.applicationMenu = null;
         assert.equal(
@@ -665,14 +703,16 @@ describe("LumineApplication", function () {
         payload,
       );
 
-      assert.equal(
-        w0.sendToRenderer.calledWithExactly("window-event", "tabs:item-dropped", payload),
-        true,
+      assert.ok(
+        w0.sendToRenderer.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, ["window-event", "tabs:item-dropped", payload]),
+        ),
       );
-      assert.equal(w1.sendToRenderer.called, false);
-      assert.equal(
-        w2.sendToRenderer.calledWithExactly("window-event", "tabs:item-dropped", payload),
-        true,
+      assert.equal(w1.sendToRenderer.mock.callCount(), 0);
+      assert.ok(
+        w2.sendToRenderer.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, ["window-event", "tabs:item-dropped", payload]),
+        ),
       );
       assert.throws(
         () =>
@@ -685,12 +725,12 @@ describe("LumineApplication", function () {
       );
     });
 
-    it("launches applications only for a registered sender and preserves the shell IPC result shape", async function () {
+    it("launches applications only for a registered sender and preserves the shell IPC result shape", async function (t) {
       const event = { sender: w1.browserWindow.webContents };
       const executablePath = path.resolve("applications", "GUI application.exe");
       const args = ["a file & more.gra", "%PATH%"];
       const options = { cwd: path.resolve("project with spaces") };
-      const launch = sinon.stub(applicationLauncher, "openApplication").resolves(123);
+      const launch = t.mock.method(applicationLauncher, "openApplication", async () => 123);
 
       assert.deepEqual(
         await LumineApplication.handleAppAction(
@@ -702,28 +742,36 @@ describe("LumineApplication", function () {
         ),
         { outcome: "success", result: 123 },
       );
-      assert.equal(launch.calledWithExactly(executablePath, args, options), true);
+      assert.ok(
+        launch.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [executablePath, args, options]),
+        ),
+      );
 
       const error = Object.assign(new Error("Executable is missing"), { code: "ENOENT" });
-      launch.rejects(error);
+      launch.mock.mockImplementation(async () => {
+        throw error;
+      });
       assert.deepEqual(
         await LumineApplication.handleAppAction(event, "openApplication", executablePath),
         { outcome: "failure", error: { message: error.message, code: "ENOENT" } },
       );
 
-      launch.resetHistory();
+      launch.mock.resetCalls();
       await assert.rejects(
         LumineApplication.handleAppAction({ sender: {} }, "openApplication", executablePath),
       );
-      assert.equal(launch.called, false);
+      assert.equal(launch.mock.callCount(), 0);
     });
 
-    it("returns shell IPC result envelopes for successful and failed operations", async function () {
+    it("returns shell IPC result envelopes for successful and failed operations", async function (t) {
       const event = { sender: w1.browserWindow.webContents };
       const filePath = scenario.convertEditorPath("a/1.md");
-      const openPath = sinon.stub(electron.shell, "openPath").resolves("");
+      const openPath = t.mock.method(electron.shell, "openPath", async () => "");
       const openError = Object.assign(new Error("could not open"), { code: "OPEN_FAILED" });
-      const openExternal = sinon.stub(electron.shell, "openExternal").rejects(openError);
+      const openExternal = t.mock.method(electron.shell, "openExternal", async () => {
+        throw openError;
+      });
 
       assert.deepEqual(await LumineApplication.handleAppAction(event, "openPath", filePath), {
         outcome: "success",
@@ -736,13 +784,17 @@ describe("LumineApplication", function () {
           error: { message: "could not open", code: "OPEN_FAILED" },
         },
       );
-      assert.equal(openPath.calledWithExactly(filePath), true);
-      assert.equal(openExternal.calledWithExactly("https://example.test/"), true);
+      assert.ok(openPath.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [filePath])));
+      assert.ok(
+        openExternal.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, ["https://example.test/"]),
+        ),
+      );
     });
 
-    it("allows only canonical HTTP, HTTPS, and mailto external URLs", async function () {
+    it("allows only canonical HTTP, HTTPS, and mailto external URLs", async function (t) {
       const event = { sender: w1.browserWindow.webContents };
-      const openExternal = sinon.stub(electron.shell, "openExternal").resolves();
+      const openExternal = t.mock.method(electron.shell, "openExternal", async () => {});
 
       for (const [input, expected] of [
         ["http://example.test", "http://example.test/"],
@@ -753,8 +805,10 @@ describe("LumineApplication", function () {
           outcome: "success",
           result: undefined,
         });
-        assert.equal(openExternal.calledWithExactly(expected), true);
-        openExternal.resetHistory();
+        assert.ok(
+          openExternal.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [expected])),
+        );
+        openExternal.mock.resetCalls();
       }
 
       for (const [input, code] of [
@@ -770,7 +824,7 @@ describe("LumineApplication", function () {
         assert.strictEqual(result.outcome, "failure");
         assert.strictEqual(result.error.code, code);
         if (input) assert.strictEqual(result.error.message.includes(input), false);
-        assert.equal(openExternal.called, false);
+        assert.equal(openExternal.mock.callCount(), 0);
       }
     });
 
@@ -786,16 +840,24 @@ describe("LumineApplication", function () {
       );
     });
 
-    it("reports an automatic settings write failure without leaving an unhandled rejection", async function () {
+    it("reports an automatic settings write failure without leaving an unhandled rejection", async function (t) {
       const error = new Error("Cannot save settings");
-      const update = sinon.stub(app.configFile, "update").rejects(error);
-      const report = sinon.stub(console, "error");
+      const update = t.mock.method(app.configFile, "update", async () => {
+        throw error;
+      });
+      const report = t.mock.method(console, "error", () => {});
       const settings = { "*": { example: true } };
 
       await app.config.saveCallback(settings);
 
-      assert.equal(update.calledOnceWithExactly(settings), true);
-      assert.equal(report.calledOnceWithExactly("Failed to save user settings", error), true);
+      assert.deepEqual(
+        update.mock.calls.map((call) => call.arguments),
+        [[settings]],
+      );
+      assert.deepEqual(
+        report.mock.calls.map((call) => call.arguments),
+        [["Failed to save user settings", error]],
+      );
     });
 
     // This is the IPC message used to handle:
@@ -804,8 +866,8 @@ describe("LumineApplication", function () {
     // * drag and drop
     // * deprecated call links in deprecation-cop
     // * other direct callers of `lumine.application.openWindow()`
-    it('"open" opens a fixed path by the standard opening rules', async function () {
-      sinon.stub(app, "lumineWindowForEvent").callsFake(() => w1);
+    it('"open" opens a fixed path by the standard opening rules', async function (t) {
+      t.mock.method(app, "lumineWindowForEvent", () => w1);
 
       electron.ipcMain.emit(
         "open",
@@ -816,13 +878,19 @@ describe("LumineApplication", function () {
           windowGeometryId: w1.windowGeometryId,
         },
       );
-      await app.openPaths.lastCall.returnValue;
-      assert.equal(Object.hasOwn(app.openPaths.lastCall.args[0], "windowStateId"), false);
-      assert.equal(Object.hasOwn(app.openPaths.lastCall.args[0], "windowGeometryId"), false);
+      await app.openPaths.mock.calls.at(-1).result;
+      assert.equal(
+        Object.hasOwn(app.openPaths.mock.calls.at(-1).arguments[0], "windowStateId"),
+        false,
+      );
+      assert.equal(
+        Object.hasOwn(app.openPaths.mock.calls.at(-1).arguments[0], "windowGeometryId"),
+        false,
+      );
       scenario.assert("[a 1.md] [_ _] [b _]");
 
       electron.ipcMain.emit("open", {}, { pathsToOpen: [scenario.convertRootPath("c")] });
-      await app.openPaths.lastCall.returnValue;
+      await app.openPaths.mock.calls.at(-1).result;
       scenario.assert("[a 1.md] [c _] [b _]");
 
       electron.ipcMain.emit(
@@ -830,7 +898,7 @@ describe("LumineApplication", function () {
         {},
         { pathsToOpen: [scenario.convertRootPath("d")], here: true },
       );
-      await app.openPaths.lastCall.returnValue;
+      await app.openPaths.mock.calls.at(-1).result;
       scenario.assert("[a 1.md] [c,d _] [b _]");
     });
 
@@ -851,10 +919,10 @@ describe("LumineApplication", function () {
           },
         );
 
-        const opened = await app.openPaths.lastCall.returnValue;
-        assert.equal(app.openPaths.calledOnce, true);
-        assert.deepEqual(app.openPaths.lastCall.args[0].pathsToOpen, [null]);
-        assert.equal(app.openPaths.lastCall.args[0].newWindow, true);
+        const opened = await app.openPaths.mock.calls.at(-1).result;
+        assert.equal(app.openPaths.mock.callCount(), 1);
+        assert.deepEqual(app.openPaths.mock.calls.at(-1).arguments[0].pathsToOpen, [null]);
+        assert.equal(app.openPaths.mock.calls.at(-1).arguments[0].newWindow, true);
         assert.strictEqual(opened, scenario.getWindow(3));
         assert.equal(opened.devMode, true);
         assert.strictEqual(opened.loadSettings.resourcePath, app.devResourcePath);
@@ -872,7 +940,7 @@ describe("LumineApplication", function () {
       process.env.LUMINE_DEV_MODE = "1";
       electron.ipcMain.emit("open", {}, { pathsToOpen: [], newWindow: true });
 
-      const opened = await app.openPaths.lastCall.returnValue;
+      const opened = await app.openPaths.mock.calls.at(-1).result;
       assert.strictEqual(opened, scenario.getWindow(3));
       assert.equal(opened.devMode, true);
       assert.strictEqual(typeof opened.loadSettings.resourcePath, "string");
@@ -888,7 +956,7 @@ describe("LumineApplication", function () {
         {},
         { pathsToOpen: [scenario.convertRootPath("c")], newWindow: true },
       );
-      await app.openPaths.lastCall.returnValue;
+      await app.openPaths.mock.calls.at(-1).result;
       assert.equal(scenario.getWindow(3).devMode, true);
 
       electron.ipcMain.emit(
@@ -900,7 +968,7 @@ describe("LumineApplication", function () {
           devMode: false,
         },
       );
-      await app.openPaths.lastCall.returnValue;
+      await app.openPaths.mock.calls.at(-1).result;
       assert.equal(scenario.getWindow(4).devMode, true);
     });
 
@@ -923,7 +991,7 @@ describe("LumineApplication", function () {
           reuseEmptyWindow: false,
         },
       );
-      const destination = await app.openPaths.lastCall.returnValue;
+      const destination = await app.openPaths.mock.calls.at(-1).result;
       scenario.assert("[a _] [_ _] [b _] [a,b 1.md]");
       const [firstRoot, secondRoot, file] = destination.loadSettings.locationsToOpen;
       assert.equal(Object.hasOwn(firstRoot, "opener"), false);
@@ -937,76 +1005,65 @@ describe("LumineApplication", function () {
       assert.strictEqual(destination, scenario.getWindow(3));
     });
 
-    it('"open" without any option open the prompt for selecting a path', function () {
-      sinon.stub(app, "lumineWindowForEvent").callsFake(() => w1);
+    it('"open" without any option open the prompt for selecting a path', function (t) {
+      t.mock.method(app, "lumineWindowForEvent", () => w1);
 
       electron.ipcMain.emit("open", {});
-      assert.strictEqual(app.promptForPath.lastCall.args[0], "all");
+      assert.strictEqual(app.promptForPath.mock.calls.at(-1).arguments[0], "all");
     });
 
-    it('"open-chosen-any" opens a file in the sending window', async function () {
-      sinon.stub(app, "lumineWindowForEvent").callsFake(() => w2);
+    it('"open-chosen-any" opens a file in the sending window', async function (t) {
+      t.mock.method(app, "lumineWindowForEvent", () => w2);
 
       electron.ipcMain.emit("open-chosen-any", {}, scenario.convertEditorPath("a/1.md"));
-      await conditionPromise(() => app.openPaths.called);
-      await app.openPaths.lastCall.returnValue;
+      await app.promptForPath.mock.calls.at(-1).result;
+      assert.equal(app.openPaths.mock.callCount(), 1);
       scenario.assert("[a _] [_ _] [b 1.md]");
 
-      assert.equal(app.promptForPath.called, true);
-      assert.strictEqual(app.promptForPath.lastCall.args[0], "all");
+      assert.ok(app.promptForPath.mock.callCount() > 0);
+      assert.strictEqual(app.promptForPath.mock.calls.at(-1).arguments[0], "all");
     });
 
-    it('"open-chosen-any" opens a directory by the standard opening rules', async function () {
-      sinon.stub(app, "lumineWindowForEvent").callsFake(() => w1);
+    it('"open-chosen-any" opens a directory by the standard opening rules', async function (t) {
+      t.mock.method(app, "lumineWindowForEvent", () => w1);
 
-      // Open unrecognized directory in empty window
-      electron.ipcMain.emit("open-chosen-any", {}, scenario.convertRootPath("c"));
-      await conditionPromise(() => app.openPaths.callCount > 0);
-      await app.openPaths.lastCall.returnValue;
-      scenario.assert("[a _] [c _] [b _]");
-
-      assert.strictEqual(app.promptForPath.callCount, 1);
-      assert.strictEqual(app.promptForPath.lastCall.args[0], "all");
-
-      // Open unrecognized directory in new window
-      electron.ipcMain.emit("open-chosen-any", {}, scenario.convertRootPath("d"));
-      await conditionPromise(() => app.openPaths.callCount > 1);
-      await app.openPaths.lastCall.returnValue;
-      scenario.assert("[a _] [c _] [b _] [d _]");
-
-      assert.strictEqual(app.promptForPath.callCount, 2);
-      assert.strictEqual(app.promptForPath.lastCall.args[0], "all");
-
-      // Open recognized directory in existing window
-      electron.ipcMain.emit("open-chosen-any", {}, scenario.convertRootPath("a"));
-      await conditionPromise(() => app.openPaths.callCount > 2);
-      await app.openPaths.lastCall.returnValue;
-      scenario.assert("[a _] [c _] [b _] [d _]");
-
-      assert.strictEqual(app.promptForPath.callCount, 3);
-      assert.strictEqual(app.promptForPath.lastCall.args[0], "all");
+      // An unknown folder claims an empty window, then a new one. An existing root reuses its window.
+      for (const [root, layout] of [
+        ["c", "[a _] [c _] [b _]"],
+        ["d", "[a _] [c _] [b _] [d _]"],
+        ["a", "[a _] [c _] [b _] [d _]"],
+      ]) {
+        const previous = app.promptForPath.mock.callCount();
+        electron.ipcMain.emit("open-chosen-any", {}, scenario.convertRootPath(root));
+        assert.equal(app.promptForPath.mock.callCount(), previous + 1);
+        const prompt = app.promptForPath.mock.calls.at(-1);
+        assert.equal(prompt.arguments[0], "all");
+        await prompt.result;
+        assert.equal(app.openPaths.mock.callCount(), previous + 1);
+        scenario.assert(layout);
+      }
     });
 
-    it('"open-chosen-file" opens a file chooser and opens the chosen file in the sending window', async function () {
-      sinon.stub(app, "lumineWindowForEvent").callsFake(() => w0);
+    it('"open-chosen-file" opens a file chooser and opens the chosen file in the sending window', async function (t) {
+      t.mock.method(app, "lumineWindowForEvent", () => w0);
 
       electron.ipcMain.emit("open-chosen-file", {}, scenario.convertEditorPath("b/2.md"));
-      await app.openPaths.lastCall.returnValue;
+      await app.promptForPath.mock.calls.at(-1).result;
       scenario.assert("[a 2.md] [_ _] [b _]");
 
-      assert.equal(app.promptForPath.called, true);
-      assert.strictEqual(app.promptForPath.lastCall.args[0], "file");
+      assert.ok(app.promptForPath.mock.callCount() > 0);
+      assert.strictEqual(app.promptForPath.mock.calls.at(-1).arguments[0], "file");
     });
 
-    it('"open-chosen-folder" opens a directory chooser and opens the chosen directory', async function () {
-      sinon.stub(app, "lumineWindowForEvent").callsFake(() => w0);
+    it('"open-chosen-folder" opens a directory chooser and opens the chosen directory', async function (t) {
+      t.mock.method(app, "lumineWindowForEvent", () => w0);
 
       electron.ipcMain.emit("open-chosen-folder", {}, scenario.convertRootPath("c"));
-      await app.openPaths.lastCall.returnValue;
+      await app.promptForPath.mock.calls.at(-1).result;
       scenario.assert("[a _] [c _] [b _]");
 
-      assert.equal(app.promptForPath.called, true);
-      assert.strictEqual(app.promptForPath.lastCall.args[0], "folder");
+      assert.ok(app.promptForPath.mock.callCount() > 0);
+      assert.strictEqual(app.promptForPath.mock.calls.at(-1).arguments[0], "folder");
     });
   });
 });

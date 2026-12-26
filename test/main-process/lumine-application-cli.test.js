@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const crypto = require("crypto");
 const electron = require("electron");
-const sinon = require("sinon").createSandbox();
 const LumineApplication = require("../../src/lumine-application");
 const parseCommandLine = require("../../src/parse-command-line");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
@@ -11,8 +10,8 @@ const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {
   let scenario;
-  beforeEach(async () => {
-    scenario = new LaunchScenario(sinon);
+  beforeEach(async (t) => {
+    scenario = new LaunchScenario(t.mock);
     await scenario.init();
   });
   afterEach(() => scenario.destroy());
@@ -582,27 +581,27 @@ describe("LumineApplication", function () {
 
           const [opened] = await scenario.open(parseCommandLine([uri]));
           assert.notStrictEqual(opened, closing);
-          assert.equal(closing.sendURIMessage.called, false);
+          assert.equal(closing.sendURIMessage.mock.callCount(), 0);
           opened.emit("window:loaded");
-          assert.equal(opened.sendURIMessage.calledWith(uri), true);
+          assert.ok(opened.sendURIMessage.mock.calls.some((call) => call.arguments[0] === uri));
         });
 
-        it("retargets a URI if the selected window refuses it while closing", async function () {
+        it("retargets a URI if the selected window refuses it while closing", async function (t) {
           const [closing] = await scenario.launch(parseCommandLine(["a"]));
           const app = scenario.getApplication(0);
           app.packages = { getAvailablePackageMetadata: () => [] };
-          closing.sendURIMessage = sinon.stub().callsFake(async () => {
+          closing.sendURIMessage = t.mock.fn(async () => {
             closing.closing = true;
             return false;
           });
-          closing.focus.resetHistory();
+          closing.focus.mock.resetCalls();
           const uri = "lumine://package-without-url-main/after-close";
 
           const [opened] = await scenario.open(parseCommandLine([uri]));
           assert.notStrictEqual(opened, closing);
-          assert.equal(closing.focus.called, false);
+          assert.equal(closing.focus.mock.callCount(), 0);
           opened.emit("window:loaded");
-          assert.equal(opened.sendURIMessage.calledWith(uri), true);
+          assert.ok(opened.sendURIMessage.mock.calls.some((call) => call.arguments[0] === uri));
         });
 
         it("loads the package's urlMain in a new window", async function () {
@@ -652,14 +651,15 @@ describe("LumineApplication", function () {
           );
           assert.strictEqual(uw, w2);
 
-          assert.equal(
-            w2.sendURIMessage.calledWith("lumine://package-without-url-main/test"),
-            true,
+          assert.ok(
+            w2.sendURIMessage.mock.calls.some(
+              (call) => call.arguments[0] === "lumine://package-without-url-main/test",
+            ),
           );
-          assert.strictEqual(w2.focus.callCount, 2);
+          assert.strictEqual(w2.focus.mock.callCount(), 2);
 
           for (const other of [w0, w1, w3]) {
-            assert.equal(other.sendURIMessage.called, false);
+            assert.equal(other.sendURIMessage.mock.callCount(), 0);
           }
         });
 
@@ -681,9 +681,10 @@ describe("LumineApplication", function () {
           );
 
           uw.emit("window:loaded");
-          assert.equal(
-            uw.sendURIMessage.calledWith("lumine://package-without-url-main/test"),
-            true,
+          assert.ok(
+            uw.sendURIMessage.mock.calls.some(
+              (call) => call.arguments[0] === "lumine://package-without-url-main/test",
+            ),
           );
         });
       });
@@ -699,10 +700,10 @@ describe("LumineApplication", function () {
           )}`;
           const [uw] = await scenario.open(parseCommandLine([uri]));
           assert.strictEqual(uw, w1);
-          assert.equal(w1.sendURIMessage.calledWith(uri), true);
+          assert.ok(w1.sendURIMessage.mock.calls.some((call) => call.arguments[0] === uri));
 
           for (const other of [w0, w2]) {
-            assert.equal(other.sendURIMessage.called, false);
+            assert.equal(other.sendURIMessage.mock.callCount(), 0);
           }
         });
 
@@ -716,7 +717,7 @@ describe("LumineApplication", function () {
           assert.notStrictEqual(uw, w0);
 
           uw.emit("window:loaded");
-          assert.equal(uw.sendURIMessage.calledWith(uri), true);
+          assert.ok(uw.sendURIMessage.mock.calls.some((call) => call.arguments[0] === uri));
         });
       });
     });
@@ -843,50 +844,33 @@ describe("LumineApplication", function () {
     describe("with no windows open", function () {
       let app;
 
-      beforeEach(async function () {
+      beforeEach(async function (t) {
         const [w] = await scenario.launch(parseCommandLine([]));
 
         app = scenario.getApplication(0);
         app.removeWindow(w);
-        sinon.stub(app, "promptForPathToOpen");
+        t.mock.method(app, "promptForPathToOpen", () => {});
+        const original = Object.getOwnPropertyDescriptor(global, "lumine");
+        t.after(() => {
+          if (original) Object.defineProperty(global, "lumine", original);
+          else delete global.lumine;
+        });
         global.lumine = { workspace: { getActiveTextEditor() {} } };
       });
 
-      it("opens a new file", function () {
-        app.emit("application:open-file");
-        assert.equal(
-          app.promptForPathToOpen.calledWith("file", {
-            devMode: false,
-            safeMode: false,
-            window: null,
-          }),
-          true,
-        );
-      });
-
-      it("opens a new directory", function () {
-        app.emit("application:open-folder");
-        assert.equal(
-          app.promptForPathToOpen.calledWith("folder", {
-            devMode: false,
-            safeMode: false,
-            window: null,
-          }),
-          true,
-        );
-      });
-
-      it("opens a new file or directory", function () {
-        app.emit("application:open");
-        assert.equal(
-          app.promptForPathToOpen.calledWith("all", {
-            devMode: false,
-            safeMode: false,
-            window: null,
-          }),
-          true,
-        );
-      });
+      for (const [title, event, type] of [
+        ["opens a new file", "application:open-file", "file"],
+        ["opens a new directory", "application:open-folder", "folder"],
+        ["opens a new file or directory", "application:open", "all"],
+      ]) {
+        it(title, () => {
+          app.emit(event);
+          assert.deepEqual(app.promptForPathToOpen.mock.calls.at(-1).arguments.slice(0, 2), [
+            type,
+            { devMode: false, safeMode: false, window: null },
+          ]);
+        });
+      }
 
       it("reopens a project in a new window", async function () {
         const paths = scenario.convertPaths(["a", "b"]);
@@ -949,7 +933,7 @@ describe("LumineApplication", function () {
         ...parseCommandLine(["--new-window"]),
       });
       assert.equal(app1, null);
-      assert.equal(electron.app.quit.called, true);
+      assert.ok(electron.app.quit.mock.callCount() > 0);
 
       await conditionPromise(() => app0.getAllWindows().length === 2);
       scenario.assert("[_ _] [_ _]");

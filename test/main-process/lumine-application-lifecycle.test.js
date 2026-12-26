@@ -1,48 +1,51 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const electron = require("electron");
-const sinon = require("sinon").createSandbox();
 const parseCommandLine = require("../../src/parse-command-line");
 const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {
   let scenario;
-  beforeEach(async () => {
-    scenario = new LaunchScenario(sinon);
+  beforeEach(async (t) => {
+    scenario = new LaunchScenario(t.mock);
     await scenario.init();
   });
   afterEach(() => scenario.destroy());
 
   describe("restarting the focused window in developer mode", function () {
-    it("keeps the same native window and persistent identity when entering development mode", async function () {
+    it("keeps the same native window and persistent identity when entering development mode", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().resolves(true);
-      sinon.spy(sourceWindow, "close");
-      sinon.spy(app, "openPaths");
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => true);
+      t.mock.method(sourceWindow, "close");
+      t.mock.method(app, "openPaths");
       const browserWindow = sourceWindow.browserWindow;
       const windowStateId = sourceWindow.windowStateId;
 
       const openedWindow = await app.restartWindowInDeveloperMode();
 
-      assert.equal(sourceWindow.prepareToUnload.calledOnceWithExactly({ reason: "replace" }), true);
+      assert.deepEqual(
+        sourceWindow.prepareToUnload.mock.calls.map((call) => call.arguments),
+        [[{ reason: "replace" }]],
+      );
       assert.strictEqual(openedWindow, sourceWindow);
       assert.strictEqual(openedWindow.browserWindow, browserWindow);
       assert.strictEqual(openedWindow.windowStateId, windowStateId);
-      assert.equal(sourceWindow.close.called, false);
-      assert.equal(app.openPaths.called, false);
+      assert.equal(sourceWindow.close.mock.callCount(), 0);
+      assert.equal(app.openPaths.mock.callCount(), 0);
       assert.equal(openedWindow.devMode, true);
       assert.equal(openedWindow.safeMode, false);
       assert.deepEqual(openedWindow.projectRoots, [scenario.convertRootPath("a")]);
       assert.deepEqual(app.getAllWindows(), [openedWindow]);
     });
 
-    it("keeps the native window without project roots", async function () {
+    it("keeps the native window without project roots", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine([]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().resolves(true);
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => true);
 
       const openedWindow = await app.restartWindowInDeveloperMode();
 
@@ -51,151 +54,151 @@ describe("LumineApplication", function () {
       assert.deepEqual(app.getAllWindows(), [openedWindow]);
     });
 
-    it("waits for the replacement renderer without creating another native window", async function () {
+    it("waits for the replacement renderer without creating another native window", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().resolves(true);
-      sinon.spy(sourceWindow, "close");
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => true);
+      t.mock.method(sourceWindow, "close");
 
-      let resolveLoaded;
-      sourceWindow.reload = sinon.stub().returns(
-        new Promise((resolve) => {
-          resolveLoaded = resolve;
-        }),
-      );
-      sinon.spy(app, "openPaths");
+      const loaded = Promise.withResolvers();
+      sourceWindow.reload = t.mock.fn(() => loaded.promise);
+      t.mock.method(app, "openPaths");
 
       const restartPromise = app.restartWindowInDeveloperMode();
       await new Promise(process.nextTick);
-      assert.equal(sourceWindow.close.called, false);
+      assert.equal(sourceWindow.close.mock.callCount(), 0);
 
-      resolveLoaded();
+      loaded.resolve();
       assert.strictEqual(await restartPromise, sourceWindow);
-      assert.equal(sourceWindow.close.called, false);
-      assert.equal(app.openPaths.called, false);
-      assert.equal(sourceWindow.reload.calledOnce, true);
-      assert.equal(sourceWindow.reload.firstCall.args[0].skipPrepareToUnload, true);
-      assert.equal(sourceWindow.reload.firstCall.args[0].loadSettings.devMode, true);
+      assert.equal(sourceWindow.close.mock.callCount(), 0);
+      assert.equal(app.openPaths.mock.callCount(), 0);
+      assert.equal(sourceWindow.reload.mock.callCount(), 1);
+      assert.equal(sourceWindow.reload.mock.calls[0].arguments[0].skipPrepareToUnload, true);
+      assert.equal(sourceWindow.reload.mock.calls[0].arguments[0].loadSettings.devMode, true);
     });
 
-    it("keeps the source window open when unloading is cancelled", async function () {
+    it("keeps the source window open when unloading is cancelled", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().resolves(false);
-      sinon.spy(sourceWindow, "close");
-      sinon.spy(app, "openPaths");
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => false);
+      t.mock.method(sourceWindow, "close");
+      t.mock.method(app, "openPaths");
 
       assert.equal(await app.restartWindowInDeveloperMode(), undefined);
-      assert.equal(sourceWindow.close.called, false);
-      assert.equal(app.openPaths.called, false);
+      assert.equal(sourceWindow.close.mock.callCount(), 0);
+      assert.equal(app.openPaths.mock.callCount(), 0);
       assert.equal(sourceWindow.unloading, false);
     });
 
-    it("keeps the source usable when preparing to unload fails", async function () {
+    it("keeps the source usable when preparing to unload fails", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().rejects(new Error("prepare failed"));
-      sinon.spy(app, "openPaths");
-      sinon.stub(console, "error");
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => {
+        throw new Error("prepare failed");
+      });
+      t.mock.method(app, "openPaths");
+      t.mock.method(console, "error", () => {});
 
       assert.equal(await app.restartWindowInDeveloperMode(), undefined);
-      assert.equal(app.openPaths.called, false);
+      assert.equal(app.openPaths.mock.callCount(), 0);
       assert.equal(sourceWindow.unloading, false);
-      assert.equal(
-        console.error.calledWithMatch(
-          "Failed to prepare the window for development mode",
-          sinon.match.instanceOf(Error),
+      assert.ok(
+        console.error.mock.calls.some(
+          ({ arguments: [message, error] }) =>
+            message.includes("Failed to prepare the window for development mode") &&
+            error instanceof Error,
         ),
-        true,
       );
     });
 
-    it("reloads an existing development window instead of replacing it", async function () {
+    it("reloads an existing development window instead of replacing it", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["--dev", "a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.reload = sinon.stub().resolves("reloaded");
-      sinon.spy(app, "openPaths");
+      sourceWindow.isFocused = () => true;
+      sourceWindow.reload = t.mock.fn(async () => "reloaded");
+      t.mock.method(app, "openPaths");
 
       assert.strictEqual(await app.restartWindowInDeveloperMode(), "reloaded");
-      assert.equal(sourceWindow.reload.calledOnceWithExactly(), true);
-      assert.equal(app.openPaths.called, false);
+      assert.deepEqual(
+        sourceWindow.reload.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
+      assert.equal(app.openPaths.mock.callCount(), 0);
     });
 
-    it("restores the previous renderer configuration if changing mode fails", async function () {
+    it("restores the previous renderer configuration if changing mode fails", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().resolves(true);
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => true);
       const previousSettings = { ...sourceWindow.loadSettings };
-      sourceWindow.reload = sinon.stub();
-      sourceWindow.reload.onFirstCall().rejects(new Error("opening failed"));
-      sourceWindow.reload.onSecondCall().resolves();
-      sinon.stub(console, "error");
+      sourceWindow.reload = t.mock.fn(async () => {});
+      sourceWindow.reload.mock.mockImplementationOnce(async () => {
+        throw new Error("opening failed");
+      });
+      t.mock.method(console, "error", () => {});
 
       assert.equal(await app.restartWindowInDeveloperMode(), undefined);
-      assert.equal(sourceWindow.reload.calledTwice, true);
-      assert.deepEqual(sourceWindow.reload.secondCall.args[0], {
+      assert.equal(sourceWindow.reload.mock.callCount(), 2);
+      assert.deepEqual(sourceWindow.reload.mock.calls[1].arguments[0], {
         skipPrepareToUnload: true,
         loadSettings: previousSettings,
       });
       assert.equal(sourceWindow.unloading, false);
-      assert.equal(
-        console.error.calledWithMatch(
-          "Failed to restart the window in developer mode",
-          sinon.match.instanceOf(Error),
+      assert.ok(
+        console.error.mock.calls.some(
+          ({ arguments: [message, error] }) =>
+            message.includes("Failed to restart the window in developer mode") &&
+            error instanceof Error,
         ),
-        true,
       );
     });
 
-    it("exposes the operation as an application command", async function () {
+    it("exposes the operation as an application command", async function (t) {
       const app = scenario.addApplication();
-      sinon.stub(app, "restartWindowInDeveloperMode").resolves();
+      t.mock.method(app, "restartWindowInDeveloperMode", async () => {});
 
       app.emit("application:restart-window-in-developer-mode");
       await new Promise(process.nextTick);
 
-      assert.equal(app.restartWindowInDeveloperMode.calledOnce, true);
+      assert.equal(app.restartWindowInDeveloperMode.mock.callCount(), 1);
     });
 
-    it("does not replace a window if a close supersedes its unload preparation", async function () {
+    it("does not replace a window if a close supersedes its unload preparation", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().callsFake(async () => {
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => {
         sourceWindow.closing = true;
         return true;
       });
-      sinon.spy(app, "openPaths");
+      t.mock.method(app, "openPaths");
 
       assert.equal(await app.restartWindowInDeveloperMode(), undefined);
-      assert.equal(app.openPaths.called, false);
-      assert.equal(sourceWindow.reload.called, false);
+      assert.equal(app.openPaths.mock.callCount(), 0);
+      assert.equal(sourceWindow.reload.mock.callCount(), 0);
       assert.equal(sourceWindow.windowStateTransferPending, false);
     });
 
-    it("lets a close supersede the new renderer without creating an orphan window", async function () {
+    it("lets a close supersede the new renderer without creating an orphan window", async function (t) {
       const [sourceWindow] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      sourceWindow.isFocused.returns(true);
-      sourceWindow.prepareToUnload = sinon.stub().resolves(true);
-      let finishLoading;
-      sourceWindow.reload = sinon
-        .stub()
-        .returns(new Promise((resolve) => (finishLoading = resolve)));
-      sinon.spy(app, "openPaths");
+      sourceWindow.isFocused = () => true;
+      sourceWindow.prepareToUnload = t.mock.fn(async () => true);
+      const loading = Promise.withResolvers();
+      sourceWindow.reload = t.mock.fn(() => loading.promise);
+      t.mock.method(app, "openPaths");
 
       const replacing = app.restartWindowInDeveloperMode();
       await new Promise(process.nextTick);
       sourceWindow.closing = true;
-      finishLoading();
+      loading.resolve();
       assert.equal(await replacing, undefined);
-      assert.equal(sourceWindow.reload.calledOnce, true);
-      assert.equal(app.openPaths.called, false);
+      assert.equal(sourceWindow.reload.mock.callCount(), 1);
+      assert.equal(app.openPaths.mock.callCount(), 0);
     });
   });
 
@@ -208,86 +211,108 @@ describe("LumineApplication", function () {
     });
 
     afterEach(function () {
-      if (getAllWindows) getAllWindows.restore();
+      getAllWindows?.mock.restore();
     });
 
-    it("starts every reload without waiting for another window and waits for them all", async function () {
-      let resolveFirst, resolveSecond;
+    it("starts every reload without waiting for another window and waits for them all", async function (t) {
+      const firstReload = Promise.withResolvers();
+      const secondReload = Promise.withResolvers();
       const first = {
         browserWindow: { isDestroyed: () => false },
-        reload: sinon.stub().returns(new Promise((resolve) => (resolveFirst = resolve))),
+        reload: t.mock.fn(() => firstReload.promise),
       };
       const second = {
         browserWindow: { isDestroyed: () => false },
-        reload: sinon.stub().returns(new Promise((resolve) => (resolveSecond = resolve))),
+        reload: t.mock.fn(() => secondReload.promise),
       };
-      getAllWindows = sinon.stub(app, "getAllWindows").returns([first, second]);
+      getAllWindows = t.mock.method(app, "getAllWindows", () => [first, second]);
 
       let completed = false;
       const reloading = app.reloadAllWindows().then(() => {
         completed = true;
       });
 
-      assert.equal(first.reload.calledOnceWithExactly(), true);
-      assert.equal(second.reload.calledOnceWithExactly(), true);
-      resolveSecond();
+      assert.deepEqual(
+        first.reload.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
+      assert.deepEqual(
+        second.reload.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
+      secondReload.resolve();
       await new Promise(process.nextTick);
       assert.equal(completed, false);
 
-      resolveFirst();
+      firstReload.resolve();
       await reloading;
       assert.equal(completed, true);
     });
 
-    it("skips windows that have already been destroyed", async function () {
+    it("skips windows that have already been destroyed", async function (t) {
       const closedWindow = {
         browserWindow: { isDestroyed: () => true },
-        reload: sinon.stub().resolves(),
+        reload: t.mock.fn(async () => {}),
       };
       const liveWindow = {
         browserWindow: { isDestroyed: () => false },
-        reload: sinon.stub().resolves(),
+        reload: t.mock.fn(async () => {}),
       };
-      getAllWindows = sinon.stub(app, "getAllWindows").returns([closedWindow, liveWindow]);
+      getAllWindows = t.mock.method(app, "getAllWindows", () => [closedWindow, liveWindow]);
 
       await app.reloadAllWindows();
 
-      assert.equal(closedWindow.reload.called, false);
-      assert.equal(liveWindow.reload.calledOnceWithExactly(), true);
+      assert.equal(closedWindow.reload.mock.callCount(), 0);
+      assert.deepEqual(
+        liveWindow.reload.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
     });
 
-    it("reports failed reloads while letting the remaining windows reload", async function () {
+    it("reports failed reloads while letting the remaining windows reload", async function (t) {
       const failure = new Error("reload failed");
       const failedWindow = {
         browserWindow: { isDestroyed: () => false },
-        reload: sinon.stub().rejects(failure),
+        reload: t.mock.fn(async () => {
+          throw failure;
+        }),
       };
       const liveWindow = {
         browserWindow: { isDestroyed: () => false },
-        reload: sinon.stub().resolves(),
+        reload: t.mock.fn(async () => {}),
       };
-      getAllWindows = sinon.stub(app, "getAllWindows").returns([failedWindow, liveWindow]);
-      sinon.stub(console, "error");
+      getAllWindows = t.mock.method(app, "getAllWindows", () => [failedWindow, liveWindow]);
+      t.mock.method(console, "error", () => {});
 
       await app.reloadAllWindows();
 
-      assert.equal(liveWindow.reload.calledOnceWithExactly(), true);
-      assert.equal(console.error.calledWithExactly("Failed to reload window", failure), true);
+      assert.deepEqual(
+        liveWindow.reload.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
+      assert.ok(
+        console.error.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, ["Failed to reload window", failure]),
+        ),
+      );
     });
 
-    it("does nothing when there are no windows", async function () {
-      getAllWindows = sinon.stub(app, "getAllWindows").returns([]);
+    it("does nothing when there are no windows", async function (t) {
+      getAllWindows = t.mock.method(app, "getAllWindows", () => []);
 
       await app.reloadAllWindows();
     });
 
-    it("exposes the operation as an application command", async function () {
-      sinon.stub(app, "reloadAllWindows").resolves();
+    it("exposes the operation as an application command", async function (t) {
+      t.mock.method(app, "reloadAllWindows", async () => {});
 
       app.emit("application:reload-all-windows");
       await new Promise(process.nextTick);
 
-      assert.equal(app.reloadAllWindows.calledOnceWithExactly(), true);
+      assert.deepEqual(
+        app.reloadAllWindows.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
     });
   });
 
@@ -296,146 +321,137 @@ describe("LumineApplication", function () {
       it("quits the application", async function () {
         const [w] = await scenario.launch(parseCommandLine(["a"]));
         scenario.getApplication(0).removeWindow(w);
-        assert.equal(electron.app.quit.called, true);
+        assert.ok(electron.app.quit.mock.callCount() > 0);
       });
     } else if (process.platform === "darwin") {
       it("leaves the application open", async function () {
         const [w] = await scenario.launch(parseCommandLine(["a"]));
         scenario.getApplication(0).removeWindow(w);
-        assert.equal(electron.app.quit.called, false);
+        assert.equal(electron.app.quit.mock.callCount(), 0);
       });
     }
   });
 
   describe("quitting", function () {
-    it("leaves shared services live until process exit has committed", async function () {
+    it("leaves shared services live until process exit has committed", async function (t) {
       const [closing] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      closing.prepareToUnload = sinon.stub().resolves(true);
-      const closeMaintenance = sinon.spy(app.sessionStateMaintenance, "close");
-      const closeWatchService = sinon.spy(app.fileWatchService, "close");
-      electron.app.quit.resetHistory();
+      closing.prepareToUnload = t.mock.fn(async () => true);
+      const closeMaintenance = t.mock.method(app.sessionStateMaintenance, "close");
+      const closeWatchService = t.mock.method(app.fileWatchService, "close");
+      electron.app.quit.mock.resetCalls();
 
       electron.app.emit("before-quit", { preventDefault() {} });
       await app.lastBeforeQuitPromise;
 
-      assert.equal(electron.app.quit.calledOnce, true);
-      assert.equal(closeMaintenance.called, false);
-      assert.equal(closeWatchService.called, false);
+      assert.equal(electron.app.quit.mock.callCount(), 1);
+      assert.equal(closeMaintenance.mock.callCount(), 0);
+      assert.equal(closeWatchService.mock.callCount(), 0);
 
       electron.app.emit("will-quit");
-      assert.equal(closeMaintenance.calledOnce, true);
-      assert.equal(closeWatchService.calledOnceWithExactly({ force: true }), true);
+      assert.equal(closeMaintenance.mock.callCount(), 1);
+      assert.deepEqual(
+        closeWatchService.mock.calls.map((call) => call.arguments),
+        [[{ force: true }]],
+      );
     });
 
-    it("keeps a newly opened window and its shared services alive while older windows finish quitting", async function () {
+    it("keeps a newly opened window and its shared services alive while older windows finish quitting", async function (t) {
       const [closing] = await scenario.launch(parseCommandLine(["a"]));
       const app = scenario.getApplication(0);
-      let finishUnloading;
-      closing.prepareToUnload = sinon.stub().callsFake(() => {
+      const unloading = Promise.withResolvers();
+      closing.prepareToUnload = t.mock.fn(() => {
         closing.closing = true;
-        return new Promise((resolve) => (finishUnloading = resolve));
+        return unloading.promise;
       });
-      const closeWatchService = sinon.spy(app.fileWatchService, "close");
-      electron.app.quit.resetHistory();
+      const closeWatchService = t.mock.method(app.fileWatchService, "close");
+      electron.app.quit.mock.resetCalls();
       electron.app.emit("before-quit", { preventDefault() {} });
 
       const opened = await scenario.open(parseCommandLine(["b/2.md"]));
-      finishUnloading(true);
+      unloading.resolve(true);
       await app.lastBeforeQuitPromise;
 
-      assert.equal(closing.prepareToUnload.calledOnceWithExactly({ reason: "close" }), true);
+      assert.deepEqual(
+        closing.prepareToUnload.mock.calls.map((call) => call.arguments),
+        [[{ reason: "close" }]],
+      );
       assert.deepEqual(app.getAllWindows(), [opened]);
-      assert.equal(electron.app.quit.called, false);
+      assert.equal(electron.app.quit.mock.callCount(), 0);
       assert.equal(app.quitting, false);
-      assert.equal(closeWatchService.called, false);
+      assert.equal(closeWatchService.mock.callCount(), 0);
     });
 
-    it("waits until all windows have saved their state before quitting", async function () {
+    it("waits until all windows have saved their state before quitting", async function (t) {
       const [w0] = await scenario.launch(parseCommandLine(["a"]));
       const w1 = await scenario.open(parseCommandLine(["b"]));
       assert.notStrictEqual(w0, w1);
 
-      sinon.spy(w0, "close");
-      let resolveUnload0;
-      w0.prepareToUnload = () =>
-        new Promise((resolve) => {
-          resolveUnload0 = resolve;
-        });
+      t.mock.method(w0, "close");
+      const unload0 = Promise.withResolvers();
+      w0.prepareToUnload = () => unload0.promise;
 
-      sinon.spy(w1, "close");
-      let resolveUnload1;
-      w1.prepareToUnload = () =>
-        new Promise((resolve) => {
-          resolveUnload1 = resolve;
-        });
+      t.mock.method(w1, "close");
+      const unload1 = Promise.withResolvers();
+      w1.prepareToUnload = () => unload1.promise;
 
-      const evt = { preventDefault: sinon.spy() };
+      const evt = { preventDefault: t.mock.fn() };
       electron.app.emit("before-quit", evt);
       await new Promise(process.nextTick);
-      assert.equal(evt.preventDefault.called, true);
-      assert.equal(electron.app.quit.called, false);
+      assert.ok(evt.preventDefault.mock.callCount() > 0);
+      assert.equal(electron.app.quit.mock.callCount(), 0);
 
-      resolveUnload1(true);
+      unload1.resolve(true);
       await new Promise(process.nextTick);
-      assert.equal(electron.app.quit.called, false);
+      assert.equal(electron.app.quit.mock.callCount(), 0);
 
-      resolveUnload0(true);
+      unload0.resolve(true);
       await scenario.getApplication(0).lastBeforeQuitPromise;
-      assert.equal(electron.app.quit.called, true);
+      assert.ok(electron.app.quit.mock.callCount() > 0);
 
-      assert.equal(w0.close.called, true);
-      assert.equal(w1.close.called, true);
+      assert.ok(w0.close.mock.callCount() > 0);
+      assert.ok(w1.close.mock.callCount() > 0);
     });
 
-    it("prevents a quit if a user cancels when prompted to save", async function () {
+    it("prevents a quit if a user cancels when prompted to save", async function (t) {
       const [w] = await scenario.launch(parseCommandLine(["a"]));
-      let resolveUnload;
-      w.prepareToUnload = () =>
-        new Promise((resolve) => {
-          resolveUnload = resolve;
-        });
+      const unload = Promise.withResolvers();
+      w.prepareToUnload = () => unload.promise;
 
-      const evt = { preventDefault: sinon.spy() };
+      const evt = { preventDefault: t.mock.fn() };
       electron.app.emit("before-quit", evt);
       await new Promise(process.nextTick);
-      assert.equal(evt.preventDefault.called, true);
+      assert.ok(evt.preventDefault.mock.callCount() > 0);
 
-      resolveUnload(false);
+      unload.resolve(false);
       await scenario.getApplication(0).lastBeforeQuitPromise;
 
-      assert.equal(electron.app.quit.called, false);
+      assert.equal(electron.app.quit.mock.callCount(), 0);
     });
 
-    it("closes successfully unloaded windows", async function () {
+    it("closes successfully unloaded windows", async function (t) {
       const [w0] = await scenario.launch(parseCommandLine(["a"]));
       const w1 = await scenario.open(parseCommandLine(["b"]));
 
-      sinon.spy(w0, "close");
-      let resolveUnload0;
-      w0.prepareToUnload = () =>
-        new Promise((resolve) => {
-          resolveUnload0 = resolve;
-        });
+      t.mock.method(w0, "close");
+      const unload0 = Promise.withResolvers();
+      w0.prepareToUnload = () => unload0.promise;
 
-      sinon.spy(w1, "close");
-      let resolveUnload1;
-      w1.prepareToUnload = () =>
-        new Promise((resolve) => {
-          resolveUnload1 = resolve;
-        });
+      t.mock.method(w1, "close");
+      const unload1 = Promise.withResolvers();
+      w1.prepareToUnload = () => unload1.promise;
 
       const evt = { preventDefault() {} };
       electron.app.emit("before-quit", evt);
 
-      resolveUnload0(false);
-      resolveUnload1(true);
+      unload0.resolve(false);
+      unload1.resolve(true);
 
       await scenario.getApplication(0).lastBeforeQuitPromise;
 
-      assert.equal(electron.app.quit.called, false);
-      assert.equal(w0.close.called, false);
-      assert.equal(w1.close.called, true);
+      assert.equal(electron.app.quit.mock.callCount(), 0);
+      assert.equal(w0.close.mock.callCount(), 0);
+      assert.ok(w1.close.mock.callCount() > 0);
     });
   });
 });

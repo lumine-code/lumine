@@ -525,7 +525,8 @@ describe("SelectList worker search", () => {
   it("delays the filtering indicator for 250 ms and preserves it across superseded queries", (t) => {
     list = lumine.workspace.buildSelectList(options());
     t.mock.method(list, "updateComponent", constant(Promise.resolve()));
-    const clock = require("sinon").useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const clock = t.mock.timers;
+    clock.enable({ apis: ["setTimeout"] });
     const pending = () => ({ controller: new AbortController(), promise: Promise.resolve() });
     try {
       list.queryWork = pending();
@@ -548,7 +549,7 @@ describe("SelectList worker search", () => {
       assert.equal(list.shouldShowFilteringProgress(), false);
       assert.equal(list.updateComponent.mock.callCount(), 1);
     } finally {
-      clock.restore();
+      clock.reset();
       list.cancelQueryWork();
     }
   });

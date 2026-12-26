@@ -1,43 +1,29 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("path");
-const { EventEmitter } = require("events");
-const sinon = require("sinon").createSandbox();
+const path = require("node:path");
+const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
 const LumineWindow = require("../../src/lumine-window");
 const windowZoom = require("../../src/window-zoom");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
-const {
-  StubApplication,
-  StubRecoveryService,
-  StubBrowserWindow,
-} = require("../helpers/window-stubs");
+const { createWindowFixture, StubBrowserWindow } = require("../helpers/window-stubs");
 
-describe("LumineWindow", function () {
+describe("LumineWindow", () => {
   let app, service;
 
-  beforeEach(function () {
-    app = new StubApplication(sinon);
-    service = new StubRecoveryService(sinon);
+  beforeEach((t) => {
+    ({ app, service } = createWindowFixture(t));
   });
 
-  afterEach(async function () {
-    try {
-      app.taskProgress.dispose();
-      await app.fileWatchService.close();
-    } finally {
-      sinon.restore();
-    }
-  });
-  it("starts new and reopened windows at the configured fractional global zoom", async function () {
+  it("starts new and reopened windows at the configured fractional global zoom", async () => {
     app.config["core.zoomFactor"] = 1.25;
     const settings = {
       browserWindowConstructor: StubBrowserWindow,
       resourcePath: path.resolve(__dirname, "../.."),
     };
     const first = new LumineWindow(app, service, settings);
-    assert.strictEqual(first.browserWindow.options.webPreferences.zoomMode, "isolated");
-    assert.strictEqual(first.browserWindow.options.webPreferences.zoomFactor, 1.25);
+    assert.equal(first.browserWindow.options.webPreferences.zoomMode, "isolated");
+    assert.equal(first.browserWindow.options.webPreferences.zoomFactor, 1.25);
     first.browserWindow.webContents.setZoomFactor(3.25);
     first.browserWindow.emit("closed");
     await first.closedPromise;
@@ -46,15 +32,15 @@ describe("LumineWindow", function () {
       windowStateId: first.windowStateId,
     });
     try {
-      assert.strictEqual(reopened.windowStateId, first.windowStateId);
-      assert.strictEqual(reopened.browserWindow.webContents.getZoomFactor(), 1.25);
+      assert.equal(reopened.windowStateId, first.windowStateId);
+      assert.equal(reopened.browserWindow.webContents.getZoomFactor(), 1.25);
     } finally {
       reopened.browserWindow.emit("closed");
       await reopened.closedPromise;
     }
   });
 
-  it("keeps spec windows at the schema default instead of the user's zoom", async function () {
+  it("keeps spec windows at the schema default instead of the user's zoom", async () => {
     app.config["core.zoomFactor"] = 1.25;
     const window = new LumineWindow(app, service, {
       isSpec: true,
@@ -62,16 +48,16 @@ describe("LumineWindow", function () {
       resourcePath: path.resolve(__dirname, "../.."),
     });
     try {
-      assert.strictEqual(window.browserWindow.options.webPreferences.zoomFactor, 1);
+      assert.equal(window.browserWindow.options.webPreferences.zoomFactor, 1);
       window.applyDefaultZoomFactor(2);
-      assert.strictEqual(window.browserWindow.webContents.getZoomFactor(), 1);
+      assert.equal(window.browserWindow.webContents.getZoomFactor(), 1);
     } finally {
       window.browserWindow.emit("closed");
       await window.closedPromise;
     }
   });
 
-  it("forwards applied zoom changes and removes its native subscription when closed", async function () {
+  it("forwards applied zoom changes and removes its native subscription when closed", async () => {
     const window = new LumineWindow(app, service, {
       browserWindowConstructor: StubBrowserWindow,
       resourcePath: path.resolve(__dirname, "../.."),
@@ -90,18 +76,18 @@ describe("LumineWindow", function () {
           ["did-change-zoom-factor", 1],
         ],
       );
-      assert.strictEqual(contents.listenerCount("lumine-did-change-zoom-factor"), 1);
+      assert.equal(contents.listenerCount("lumine-did-change-zoom-factor"), 1);
     } finally {
       window.browserWindow.emit("closed");
       await window.closedPromise;
     }
-    assert.strictEqual(contents.listenerCount("lumine-did-change-zoom-factor"), 0);
+    assert.equal(contents.listenerCount("lumine-did-change-zoom-factor"), 0);
     const messageCount = window.browserWindow.sent.length;
     contents.emit("lumine-did-change-zoom-factor", 2);
-    assert.strictEqual(window.browserWindow.sent.length, messageCount);
+    assert.equal(window.browserWindow.sent.length, messageCount);
   });
 
-  it("publishes global zoom changes as applied pairs including a default-only change", async function () {
+  it("publishes global zoom changes as applied pairs including a default-only change", async () => {
     const window = new LumineWindow(app, service, {
       browserWindowConstructor: StubBrowserWindow,
       resourcePath: path.resolve(__dirname, "../.."),
@@ -121,7 +107,7 @@ describe("LumineWindow", function () {
           ["did-change-zoom-state", { factor: 1.25, defaultFactor: 1.25 }],
         ],
       );
-      assert.strictEqual(
+      assert.equal(
         window.browserWindow.sent.filter(([channel]) => channel === "did-change-zoom-factor")
           .length,
         2,
@@ -132,7 +118,7 @@ describe("LumineWindow", function () {
     }
   });
 
-  it("applies a changed global default to the main and every live auxiliary presentation", async function () {
+  it("applies a changed global default to the main and every live auxiliary presentation", async () => {
     const window = new LumineWindow(app, service, {
       browserWindowConstructor: StubBrowserWindow,
       resourcePath: path.resolve(__dirname, "../.."),
@@ -160,8 +146,8 @@ describe("LumineWindow", function () {
     try {
       window.browserWindow.webContents.setZoomFactor(3);
       window.applyDefaultZoomFactor(0.75);
-      assert.strictEqual(window.browserWindow.webContents.getZoomFactor(), 0.75);
-      assert.strictEqual(childFactor, 0.75);
+      assert.equal(window.browserWindow.webContents.getZoomFactor(), 0.75);
+      assert.equal(childFactor, 0.75);
     } finally {
       window.auxiliaryWindowBroker.windows.clear();
       window.browserWindow.emit("closed");
@@ -169,19 +155,19 @@ describe("LumineWindow", function () {
     }
   });
 
-  it("retires native frame keyboard listeners when its window closes", async function () {
+  it("retires native frame keyboard listeners when its window closes", async () => {
     const window = new LumineWindow(app, service, {
       browserWindowConstructor: StubBrowserWindow,
       resourcePath: path.resolve(__dirname, "../.."),
     });
-    assert.strictEqual(window.browserWindow.webContents.listenerCount("before-input-event"), 1);
+    assert.equal(window.browserWindow.webContents.listenerCount("before-input-event"), 1);
     window.browserWindow.emit("closed");
     await window.closedPromise;
-    assert.strictEqual(window.browserWindow.webContents.listenerCount("before-input-event"), 0);
+    assert.equal(window.browserWindow.webContents.listenerCount("before-input-event"), 0);
   });
 
   if (process.platform === "win32") {
-    it("forwards native caption presses without consuming the window message", async function () {
+    it("forwards native caption presses without consuming the window message", async () => {
       class NativeBrowserWindow extends StubBrowserWindow {
         constructor(options) {
           super(options);
@@ -225,12 +211,12 @@ describe("LumineWindow", function () {
       await window.closedPromise;
       const count = window.browserWindow.sent.length;
       callback(caption, Buffer.alloc(8));
-      assert.strictEqual(window.browserWindow.sent.length, count);
-      assert.strictEqual(window.browserWindow.hooks.size, 0);
+      assert.equal(window.browserWindow.sent.length, count);
+      assert.equal(window.browserWindow.hooks.size, 0);
     });
   }
 
-  describe("committed unload handshake", function () {
+  describe("committed unload handshake", () => {
     let window;
     const reply = (
       result,
@@ -238,10 +224,10 @@ describe("LumineWindow", function () {
       sender = window.browserWindow.webContents,
     ) => ipcMain.emit("did-prepare-to-unload", { sender }, { id, approved: result });
 
-    beforeEach(() => {
+    beforeEach((t) => {
       window = new LumineWindow(app, service, { browserWindowConstructor: StubBrowserWindow });
-      window.browserWindow.hide = sinon.spy();
-      window.browserWindow.close = sinon.spy();
+      window.browserWindow.hide = t.mock.fn();
+      window.browserWindow.close = t.mock.fn();
     });
     afterEach(() => window.browserWindow.emit("closed"));
 
@@ -249,13 +235,13 @@ describe("LumineWindow", function () {
       const preparing = window.prepareToUnload({ reason: "reload" });
       const id = window.unloadRequest.id;
       assert.equal(window.isClosing(), false);
-      assert.strictEqual(window.prepareToUnload({ reason: "close" }), preparing);
-      assert.strictEqual(window.prepareToUnload({ reason: "close" }), preparing);
+      assert.equal(window.prepareToUnload({ reason: "close" }), preparing);
+      assert.equal(window.prepareToUnload({ reason: "close" }), preparing);
       assert.equal(window.isClosing(), true);
       assert.deepEqual(window.browserWindow.sent, [
         ["prepare-to-unload", { id, reason: "reload" }],
       ]);
-      assert.equal(window.browserWindow.hide.called, false);
+      assert.equal(window.browserWindow.hide.mock.callCount(), 0);
       reply(false);
       assert.equal(await preparing, false);
       assert.equal(window.isClosing(), false);
@@ -265,18 +251,18 @@ describe("LumineWindow", function () {
       assert.equal(await retry, true);
     });
 
-    it("ignores stale or foreign replies and hides all presentations only after commit", async () => {
+    it("ignores stale or foreign replies and hides all presentations only after commit", async (t) => {
       const preparing = window.prepareToUnload({ reason: "close" });
       const id = window.unloadRequest.id;
-      const hideChildren = sinon.spy(window.auxiliaryWindowBroker, "hide");
+      const hideChildren = t.mock.method(window.auxiliaryWindowBroker, "hide");
       reply(true, "stale");
       reply(true, id, {});
       assert.equal(window.unloadApproved, false);
       assert.throws(() => window.commitUnload("stale"), /no longer active/);
       window.commitUnload(id);
       assert.equal(window.closeCommitted, true);
-      assert.equal(window.browserWindow.hide.calledOnce, true);
-      assert.equal(hideChildren.calledOnce, true);
+      assert.equal(window.browserWindow.hide.mock.callCount(), 1);
+      assert.equal(hideChildren.mock.callCount(), 1);
       reply(false);
       assert.equal(await preparing, true);
     });
@@ -285,28 +271,28 @@ describe("LumineWindow", function () {
       it(`keeps the native window present for ${reason}`, async () => {
         const preparing = window.prepareToUnload({ reason });
         window.commitUnload(window.unloadRequest.id);
-        assert.equal(window.browserWindow.hide.called, false);
+        assert.equal(window.browserWindow.hide.mock.callCount(), 0);
         assert.equal(window.isClosing(), false);
         reply(true);
         assert.equal(await preparing, true);
       });
     }
 
-    it("vetoes repeated native close events until preparation approves them", async () => {
-      const first = { preventDefault: sinon.spy() };
-      const second = { preventDefault: sinon.spy() };
+    it("vetoes repeated native close events until preparation approves them", async (t) => {
+      const first = { preventDefault: t.mock.fn() };
+      const second = { preventDefault: t.mock.fn() };
       window.browserWindow.emit("close", first);
       window.commitUnload(window.unloadRequest.id);
       window.browserWindow.emit("close", second);
-      assert.equal(first.preventDefault.calledOnce, true);
-      assert.equal(second.preventDefault.calledOnce, true);
+      assert.equal(first.preventDefault.mock.callCount(), 1);
+      assert.equal(second.preventDefault.mock.callCount(), 1);
       assert.equal(window.browserWindow.sent.length, 1);
       assert.equal(window.unloadApproved, false);
-      assert.equal(window.browserWindow.close.called, false);
+      assert.equal(window.browserWindow.close.mock.callCount(), 0);
       reply(true);
       await window.lastPrepareToUnloadPromise;
       await Promise.resolve();
-      assert.equal(window.browserWindow.close.calledOnce, true);
+      assert.equal(window.browserWindow.close.mock.callCount(), 1);
     });
 
     it("releases the handshake when the native window closes before its reply", async () => {
@@ -327,31 +313,31 @@ describe("LumineWindow", function () {
       assert.equal(ipcMain.listenerCount("did-prepare-to-unload"), listeners);
     });
 
-    it("does not revive a committed close when a fresh renderer reports loaded", async () => {
+    it("does not revive a committed close when a fresh renderer reports loaded", async (t) => {
       const preparing = window.prepareToUnload({ reason: "close" });
-      const loaded = sinon.spy();
+      const loaded = t.mock.fn();
       window.on("window:loaded", loaded);
       window.commitUnload(window.unloadRequest.id);
       window.browserWindow.emit("window:loaded");
-      assert.equal(window.browserWindow.close.called, false);
+      assert.equal(window.browserWindow.close.mock.callCount(), 0);
       assert.equal(window.unloadApproved, false);
       reply(true);
       assert.equal(await preparing, true);
       await window.getLoadedPromise();
       assert.equal(window.isClosing(), true);
       assert.equal(window.unloadApproved, true);
-      assert.equal(window.browserWindow.close.calledOnce, true);
-      assert.equal(loaded.called, false);
+      assert.equal(window.browserWindow.close.mock.callCount(), 1);
+      assert.equal(loaded.mock.callCount(), 0);
       for (const action of ["focus", "maximize", "restore"]) {
-        window.browserWindow[action] = sinon.spy();
+        window.browserWindow[action] = t.mock.fn();
         window[action]();
-        assert.equal(window.browserWindow[action].called, false);
+        assert.equal(window.browserWindow[action].mock.callCount(), 0);
       }
     });
 
-    it("delivers queued files and URIs only to the ready replacement renderer after reload", async () => {
+    it("delivers queued files and URIs only to the ready replacement renderer after reload", async (t) => {
       window.resolveLoadedPromise();
-      const reload = sinon.spy(window.browserWindow, "reload");
+      const reload = t.mock.method(window.browserWindow, "reload");
       const reloading = window.reload();
       const repeatedReload = window.reload();
       const locations = [{ pathToOpen: "new-project", isDirectory: true }];
@@ -359,7 +345,7 @@ describe("LumineWindow", function () {
       const sendingURI = window.sendURIMessage("lumine://settings");
       assert.deepEqual(window.projectRoots, []);
       reply(true);
-      await conditionPromise(() => reload.called, "reload navigation");
+      await conditionPromise(() => reload.mock.callCount() > 0, "reload navigation");
       assert.deepEqual(window.projectRoots, []);
       assert.equal(
         window.browserWindow.sent.some(
@@ -371,7 +357,7 @@ describe("LumineWindow", function () {
       assert.equal(await opening, true);
       assert.equal(await sendingURI, true);
       await Promise.all([reloading, repeatedReload]);
-      assert.equal(reload.calledOnce, true);
+      assert.equal(reload.mock.callCount(), 1);
       assert.deepEqual(window.projectRoots, ["new-project"]);
       assert.deepEqual(
         window.browserWindow.sent.filter(
@@ -445,37 +431,42 @@ describe("LumineWindow", function () {
       await reloading;
     });
 
-    it("falls back to beforeunload and then destroys a renderer that remains wedged after commit", async () => {
-      const clock = sinon.useFakeTimers();
+    it("falls back to beforeunload and then destroys a renderer that remains wedged after commit", async (t) => {
+      const clock = t.mock.timers;
+      clock.enable({ apis: ["setTimeout"] });
       const preparing = window.prepareToUnload({ reason: "close" });
-      sinon.stub(console, "warn");
-      sinon.stub(window.browserWindow, "destroy").callsFake(() => {
+      t.mock.method(console, "warn", () => {});
+      t.mock.method(window.browserWindow, "destroy", () => {
         window.browserWindow.destroyed = true;
         window.browserWindow.emit("closed");
       });
       window.commitUnload(window.unloadRequest.id);
       clock.tick(7999);
       assert.equal(window.unloadApproved, false);
-      assert.equal(window.browserWindow.close.called, false);
+      assert.equal(window.browserWindow.close.mock.callCount(), 0);
       clock.tick(1);
       assert.equal(window.unloadApproved, true);
-      assert.equal(window.browserWindow.close.calledOnce, true);
-      assert.equal(window.browserWindow.destroy.called, false);
+      assert.equal(window.browserWindow.close.mock.callCount(), 1);
+      assert.equal(window.browserWindow.destroy.mock.callCount(), 0);
       clock.tick(2000);
-      assert.equal(window.browserWindow.destroy.calledOnce, true);
+      assert.equal(window.browserWindow.destroy.mock.callCount(), 1);
       assert.equal(await preparing, true);
     });
 
-    it("acknowledges a durable commit and retains its watchdog when hiding presentations fails", async () => {
+    it("acknowledges a durable commit and retains its watchdog when hiding presentations fails", async (t) => {
       const preparing = window.prepareToUnload({ reason: "close" });
-      window.browserWindow.hide = sinon.stub().throws(new Error("Native hide failed"));
-      sinon.stub(window.auxiliaryWindowBroker, "hide").throws(new Error("Auxiliary hide failed"));
-      const report = sinon.stub(console, "error");
+      window.browserWindow.hide.mock.mockImplementation(() => {
+        throw new Error("Native hide failed");
+      });
+      t.mock.method(window.auxiliaryWindowBroker, "hide", () => {
+        throw new Error("Auxiliary hide failed");
+      });
+      const report = t.mock.method(console, "error", () => {});
       assert.doesNotThrow(() => window.commitUnload(window.unloadRequest.id));
       assert.equal(window.unloadRequest.committed, true);
       assert.notEqual(window.unloadRequest.closeTimer, undefined);
       assert.equal(window.unloadApproved, false);
-      assert.equal(report.callCount, 2);
+      assert.equal(report.mock.callCount(), 2);
       reply(true);
       assert.equal(await preparing, true);
     });
@@ -493,11 +484,12 @@ describe("LumineWindow", function () {
       );
     });
 
-    it("keeps queued paths attached to a failed navigation's configuration retry", async () => {
+    it("keeps queued paths attached to a failed navigation's configuration retry", async (t) => {
       const previousSettings = { ...window.loadSettings };
-      const load = sinon.stub(window.browserWindow, "loadURL");
-      load.onFirstCall().rejects(new Error("navigation failed"));
-      load.onSecondCall().resolves();
+      const load = t.mock.method(window.browserWindow, "loadURL", async () => {});
+      load.mock.mockImplementationOnce(async () => {
+        throw new Error("navigation failed");
+      });
       await assert.rejects(
         window.reload({
           skipPrepareToUnload: true,
@@ -508,12 +500,12 @@ describe("LumineWindow", function () {
       const failedGeneration = window.loadedPromise;
       const opening = window.openLocations([{ pathToOpen: "retry.js" }]);
       const retry = window.reload({ skipPrepareToUnload: true, loadSettings: previousSettings });
-      assert.strictEqual(window.loadedPromise, failedGeneration);
+      assert.equal(window.loadedPromise, failedGeneration);
       window.browserWindow.emit("window:loaded");
       await retry;
       assert.equal(await opening, true);
-      assert.strictEqual(window.devMode, previousSettings.devMode);
-      assert.equal(load.calledTwice, true);
+      assert.equal(window.devMode, previousSettings.devMode);
+      assert.equal(load.mock.callCount(), 2);
     });
 
     it("refuses locations before and after waiting for its renderer when closing", async () => {

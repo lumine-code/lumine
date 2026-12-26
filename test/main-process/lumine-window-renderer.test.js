@@ -1,36 +1,27 @@
-const { describe, it, beforeEach, afterEach } = require("node:test");
+const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("path");
-const sinon = require("sinon").createSandbox();
+const path = require("node:path");
 const { BrowserWindow, dialog, webContents } = require("electron");
 const LumineWindow = require("../../src/lumine-window");
-const {
-  StubApplication,
-  StubRecoveryService,
-  StubBrowserWindow,
-} = require("../helpers/window-stubs");
+const { createWindowFixture, StubBrowserWindow } = require("../helpers/window-stubs");
 
-describe("LumineWindow", function () {
+describe("LumineWindow", () => {
   let app, service;
 
-  beforeEach(function () {
-    app = new StubApplication(sinon);
-    service = new StubRecoveryService(sinon);
+  beforeEach((t) => {
+    ({ app, service } = createWindowFixture(t));
   });
 
-  afterEach(async function () {
-    try {
-      app.taskProgress.dispose();
-      await app.fileWatchService.close();
-    } finally {
-      sinon.restore();
-    }
-  });
-  describe("sendToRenderer", function () {
-    it("relays window state events to the renderer", function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+  function createWindow(options = {}) {
+    return new LumineWindow(app, service, {
+      browserWindowConstructor: StubBrowserWindow,
+      ...options,
+    });
+  }
+
+  describe("sendToRenderer", () => {
+    it("relays window state events to the renderer", () => {
+      const w = createWindow();
 
       w.browserWindow.emit("focus");
       w.browserWindow.emit("blur");
@@ -38,10 +29,8 @@ describe("LumineWindow", function () {
       assert.deepEqual(w.browserWindow.sent, [["did-focus-window"], ["did-blur-window"]]);
     });
 
-    it("drops messages once the window or its renderer is gone", function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("drops messages once the window or its renderer is gone", () => {
+      const w = createWindow();
       w.browserWindow.destroy();
 
       w.browserWindow.emit("focus");
@@ -53,10 +42,8 @@ describe("LumineWindow", function () {
 
     // The window and its webContents both outlive the renderer's main frame, so
     // these two are the only signal that there is nothing left to send to.
-    it("drops messages once the main frame is disposed", function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("drops messages once the main frame is disposed", () => {
+      const w = createWindow();
       w.browserWindow.webContents.mainFrame.destroyed = true;
 
       w.browserWindow.emit("blur");
@@ -70,10 +57,8 @@ describe("LumineWindow", function () {
     // rest of the session. That flag must never gate sending: trusting it
     // silently voids every main→renderer message for an otherwise healthy
     // window — the whole File menu, drag-and-drop, and the Open dialog.
-    it("still delivers messages when the main frame is merely detached", function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("still delivers messages when the main frame is merely detached", () => {
+      const w = createWindow();
       w.browserWindow.webContents.mainFrame.detached = true;
 
       w.sendMessage("some-message");
@@ -82,11 +67,11 @@ describe("LumineWindow", function () {
     });
   });
 
-  describe("render-process-gone", function () {
+  describe("render-process-gone", () => {
     let showMessageBox;
 
-    beforeEach(function () {
-      showMessageBox = sinon.stub(dialog, "showMessageBox").resolves({ response: 2 });
+    beforeEach((t) => {
+      showMessageBox = t.mock.method(dialog, "showMessageBox", async () => ({ response: 2 }));
     });
 
     function goneWith(w, reason, exitCode = 0) {
@@ -98,150 +83,144 @@ describe("LumineWindow", function () {
     // Electron reports an ordinary renderer exit here too. Treating those as
     // crashes is what makes "The editor has crashed" appear on a normal quit
     // or restart.
-    it("stays quiet when the renderer merely exited or was killed", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("stays quiet when the renderer merely exited or was killed", async () => {
+      const w = createWindow();
 
       await goneWith(w, "clean-exit");
       await goneWith(w, "killed");
 
-      assert.equal(showMessageBox.called, false);
-      assert.equal(service.didCrashWindow.called, false);
+      assert.equal(showMessageBox.mock.callCount(), 0);
+      assert.equal(service.didCrashWindow.mock.callCount(), 0);
     });
 
-    it("does not fail a headless run for an ordinary renderer departure", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-        headless: true,
-      });
+    it("does not fail a headless run for an ordinary renderer departure", async () => {
+      const w = createWindow({ headless: true });
 
       await goneWith(w, "clean-exit");
       await goneWith(w, "killed");
 
-      assert.equal(app.exit.called, false);
-      assert.equal(showMessageBox.called, false);
-      assert.equal(service.didCrashWindow.called, false);
+      assert.equal(app.exit.mock.callCount(), 0);
+      assert.equal(showMessageBox.mock.callCount(), 0);
+      assert.equal(service.didCrashWindow.mock.callCount(), 0);
     });
 
-    it("fails a headless run when its renderer crashes", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-        headless: true,
-      });
+    it("fails a headless run when its renderer crashes", async () => {
+      const w = createWindow({ headless: true });
 
       await goneWith(w, "crashed", 133);
 
-      assert.equal(app.exit.calledOnceWithExactly(100), true);
-      assert.equal(showMessageBox.called, false);
-      assert.equal(service.didCrashWindow.called, false);
+      assert.deepEqual(
+        app.exit.mock.calls.map((call) => call.arguments),
+        [[100]],
+      );
+      assert.equal(showMessageBox.mock.callCount(), 0);
+      assert.equal(service.didCrashWindow.mock.callCount(), 0);
     });
 
-    it("reports a real crash", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("reports a real crash", async () => {
+      const w = createWindow();
 
       await goneWith(w, "crashed", 133);
 
-      assert.equal(service.didCrashWindow.calledWith(w.browserWindow), true);
-      assert.equal(showMessageBox.calledOnce, true);
-      const { message, detail } = showMessageBox.firstCall.args[1];
-      assert.strictEqual(message, "The editor has crashed");
+      assert.ok(
+        service.didCrashWindow.mock.calls.some((call) => call.arguments[0] === w.browserWindow),
+      );
+      assert.equal(showMessageBox.mock.callCount(), 1);
+      const { message, detail } = showMessageBox.mock.calls[0].arguments[1];
+      assert.equal(message, "The editor has crashed");
       // The reason and exit code are the whole diagnosis for a crash that
       // leaves no dump, so they belong in front of the user.
       assert.ok(detail.includes("crashed"));
       assert.ok(detail.includes("133"));
     });
 
-    it("does not interrupt a window that is already unloading", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-        headless: true,
-      });
+    it("does not interrupt a window that is already unloading", async () => {
+      const w = createWindow({ headless: true });
       w.unloading = true;
 
       await goneWith(w, "crashed", 1);
 
-      assert.equal(app.exit.called, false);
-      assert.equal(showMessageBox.called, false);
+      assert.equal(app.exit.mock.callCount(), 0);
+      assert.equal(showMessageBox.mock.callCount(), 0);
     });
 
-    it("does not interrupt a quit in progress", async function () {
+    it("does not interrupt a quit in progress", async () => {
       app.quitting = true;
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-        headless: true,
-      });
+      const w = createWindow({ headless: true });
 
       await goneWith(w, "crashed", 1);
 
-      assert.equal(app.exit.called, false);
-      assert.equal(showMessageBox.called, false);
+      assert.equal(app.exit.mock.callCount(), 0);
+      assert.equal(showMessageBox.mock.callCount(), 0);
     });
   });
 
-  describe("reload", function () {
+  describe("reload", () => {
     // A reload unloads exactly like a close does, deactivation included, so a
     // package tears down while the environment it is tearing down from is still
     // whole. `Environment` bounds the wait so one that never finishes
     // cannot hold the reload.
-    it("prepares to unload the same way a close does", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
+    it("prepares to unload the same way a close does", async (t) => {
+      const w = createWindow();
+      const prepare = t.mock.method(w, "prepareToUnload", async () => true);
+      const reload = w.browserWindow.reload.bind(w.browserWindow);
+      let messagesAtReload;
+      t.mock.method(w.browserWindow, "reload", () => {
+        messagesAtReload = w.browserWindow.sent.slice();
+        reload();
       });
-      w.prepareToUnload = sinon.stub().resolves(true);
-      const reload = sinon.spy(w.browserWindow, "reload");
-      const send = sinon.spy(w.browserWindow.webContents, "send");
 
-      w.reload();
+      const reloading = w.reload();
       await Promise.resolve();
 
-      assert.equal(w.prepareToUnload.calledOnceWithExactly({ reason: "reload" }), true);
+      assert.deepEqual(
+        prepare.mock.calls.map((call) => call.arguments),
+        [[{ reason: "reload" }]],
+      );
       assert.equal(w.browserWindow.behavior.reloaded, true);
-      assert.equal(send.calledOnceWithExactly("will-reload-window"), true);
-      assert.equal(send.calledBefore(reload), true);
+      assert.deepEqual(messagesAtReload, [["will-reload-window"]]);
+      assert.deepEqual(w.browserWindow.sent, messagesAtReload);
+      w.browserWindow.emit("window:loaded");
+      await reloading;
     });
 
-    it("does not mark a reload while the renderer is still deciding whether to unload", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
-      let resolveUnload;
-      w.prepareToUnload = () => new Promise((resolve) => (resolveUnload = resolve));
+    it("does not mark a reload while the renderer is still deciding whether to unload", async () => {
+      const w = createWindow();
+      const decision = Promise.withResolvers();
+      w.prepareToUnload = () => decision.promise;
 
-      w.reload();
+      const reloading = w.reload();
       await Promise.resolve();
 
       assert.deepEqual(w.browserWindow.sent, []);
       assert.equal(w.browserWindow.behavior.reloaded, false);
 
-      resolveUnload(true);
+      decision.resolve(true);
       await Promise.resolve();
       assert.deepEqual(w.browserWindow.sent, [["will-reload-window"]]);
       assert.equal(w.browserWindow.behavior.reloaded, true);
+      w.browserWindow.emit("window:loaded");
+      await reloading;
     });
 
-    it("can reload directly when a replacement window failed after unloading", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
-      w.prepareToUnload = sinon.stub().resolves(true);
+    it("can reload directly when a replacement window failed after unloading", async (t) => {
+      const w = createWindow();
+      const prepare = t.mock.method(w, "prepareToUnload", async () => true);
 
-      w.reload({ skipPrepareToUnload: true });
+      const reloading = w.reload({ skipPrepareToUnload: true });
       await Promise.resolve();
 
-      assert.equal(w.prepareToUnload.called, false);
+      assert.equal(prepare.mock.callCount(), 0);
       assert.equal(w.browserWindow.behavior.reloaded, true);
       assert.deepEqual(w.browserWindow.sent, [["will-reload-window"]]);
+      w.browserWindow.emit("window:loaded");
+      await reloading;
     });
 
-    it("leaves paths openable when the renderer refuses to unload", async function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("leaves paths openable when the renderer refuses to unload", async (t) => {
+      const w = createWindow();
       w.resolveLoadedPromise();
-      w.prepareToUnload = sinon.stub().resolves(false);
+      t.mock.method(w, "prepareToUnload", async () => false);
 
       await w.reload();
       assert.equal(w.browserWindow.behavior.reloaded, false);
@@ -263,46 +242,38 @@ describe("LumineWindow", function () {
     });
   });
 
-  describe("isWebViewFocused", function () {
-    it("returns false when no web contents are focused", function () {
-      sinon.stub(webContents, "getFocusedWebContents").returns(null);
+  describe("isWebViewFocused", () => {
+    it("returns false when no web contents are focused", (t) => {
+      t.mock.method(webContents, "getFocusedWebContents", () => null);
 
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+      const w = createWindow();
 
       assert.equal(w.isWebViewFocused(), false);
     });
 
-    it("returns true when this window's web contents are focused", function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
-      sinon.stub(webContents, "getFocusedWebContents").returns(w.browserWindow.webContents);
+    it("returns true when this window's web contents are focused", (t) => {
+      const w = createWindow();
+      t.mock.method(webContents, "getFocusedWebContents", () => w.browserWindow.webContents);
 
       assert.equal(w.isWebViewFocused(), true);
     });
 
-    it("returns true when a webview owned by this window is focused", function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("returns true when a webview owned by this window is focused", (t) => {
+      const w = createWindow();
       const focusedWebContents = {
         hostWebContents: w.browserWindow.webContents,
       };
-      sinon.stub(webContents, "getFocusedWebContents").returns(focusedWebContents);
+      t.mock.method(webContents, "getFocusedWebContents", () => focusedWebContents);
 
       assert.equal(w.isWebViewFocused(), true);
     });
 
-    it("returns false when another window owns the focused web contents", function () {
-      const w = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
+    it("returns false when another window owns the focused web contents", (t) => {
+      const w = createWindow();
       const otherWindow = new StubBrowserWindow({});
       const focusedWebContents = otherWindow.webContents;
-      sinon.stub(webContents, "getFocusedWebContents").returns(focusedWebContents);
-      sinon.stub(BrowserWindow, "fromWebContents").returns(otherWindow);
+      t.mock.method(webContents, "getFocusedWebContents", () => focusedWebContents);
+      t.mock.method(BrowserWindow, "fromWebContents", () => otherWindow);
 
       assert.equal(w.isWebViewFocused(), false);
     });

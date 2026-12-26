@@ -4,18 +4,10 @@ const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 const electron = require("electron");
-const sinon = require("sinon").createSandbox();
 const LumineApplication = require("../../src/lumine-application");
 const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {
-  let scenario;
-  beforeEach(async () => {
-    scenario = new LaunchScenario(sinon);
-    await scenario.init();
-  });
-  afterEach(() => scenario.destroy());
-
   describe("clipboard requests", function () {
     // The renderer half of this lives in `src/clipboard-bridge.js`; Electron
     // deprecated its direct access to the clipboard, so every operation
@@ -23,34 +15,34 @@ describe("LumineApplication", function () {
     const handle = (method, ...args) =>
       LumineApplication.prototype.handleClipboardRequest(method, args);
 
-    it("routes text operations through the Promise-based clipboard", async function () {
-      const readText = sinon.stub(electron.clipboard, "readText").resolves("text");
-      const writeText = sinon.stub(electron.clipboard, "writeText").resolves();
+    it("routes text operations through the Promise-based clipboard", async function (t) {
+      const readText = t.mock.method(electron.clipboard, "readText", async () => "text");
+      const writeText = t.mock.method(electron.clipboard, "writeText", async () => {});
 
       assert.equal(await handle("readText"), "text");
-      assert.deepEqual(readText.lastCall.args, []);
+      assert.deepEqual(readText.mock.calls.at(-1).arguments, []);
 
       await handle("writeText", "selection");
-      assert.deepEqual(writeText.lastCall.args, ["selection"]);
+      assert.deepEqual(writeText.mock.calls.at(-1).arguments, ["selection"]);
     });
 
-    it("carries images across the process boundary as PNG bytes", async function () {
+    it("carries images across the process boundary as PNG bytes", async function (t) {
       const png = Buffer.from("png image data");
-      const read = sinon.stub(electron.clipboard, "read").resolves([
+      const read = t.mock.method(electron.clipboard, "read", async () => [
         {
           types: ["image/png"],
-          getType: sinon.stub().resolves(new Blob([png], { type: "image/png" })),
+          getType: async () => new Blob([png], { type: "image/png" }),
         },
       ]);
-      const write = sinon.stub(electron.clipboard, "write").resolves();
+      const write = t.mock.method(electron.clipboard, "write", async () => {});
 
       assert.deepEqual(await handle("readImage"), png);
-      assert.equal(read.calledOnce, true);
+      assert.equal(read.mock.callCount(), 1);
 
       // The renderer's Buffer arrives as a Uint8Array — structured clone knows
       // nothing of Node's subclass. Electron 44 accepts it as a Blob payload.
       await handle("writeImage", new Uint8Array(png));
-      const [items] = write.lastCall.args;
+      const [items] = write.mock.calls.at(-1).arguments;
       assert.equal(items.length, 1);
       const blob = await items[0].getType("image/png");
       assert.deepEqual(Buffer.from(await blob.arrayBuffer()), png);
@@ -62,27 +54,37 @@ describe("LumineApplication", function () {
   });
 
   describe("starting a test run", function () {
+    let scenario;
+    beforeEach(async (t) => {
+      scenario = new LaunchScenario(t.mock);
+      await scenario.init();
+    });
+    afterEach(() => scenario.destroy());
+
     // `exit()` does not unwind the stack the way `process.exit()` is assumed
     // to, so a rejected test run has to return on its own. Before it did, the
     // messages below were printed and then buried under a type error raised by
     // the null they left behind.
     let app;
 
-    beforeEach(function () {
+    beforeEach(function (t) {
       // The scenario stubs runner resolution out, since its temp project roots
       // have no package.json above them — that is exactly the case under test.
       app = scenario.addApplication({ devResourcePath: path.resolve(__dirname, "../..") });
-      app.resolveTestRunnerPath.restore();
-      sinon.stub(app, "exit");
-      sinon.stub(process.stderr, "write");
+      app.resolveTestRunnerPath.mock.restore();
+      t.mock.method(app, "exit", () => {});
+      t.mock.method(process.stderr, "write", () => {});
     });
 
     it("reports a test path with no package.json above it", function () {
       const orphanPath = path.join(temp.mkdirSync("lumine-orphan-specs-"), "spec");
 
       assert.equal(app.resolveTestRunnerPath(orphanPath), null);
-      assert.equal(app.exit.calledWith(1), true);
-      assert.match(process.stderr.write.lastCall.args[0], /Could not find a package\.json/);
+      assert.ok(app.exit.mock.calls.some((call) => call.arguments[0] === 1));
+      assert.match(
+        process.stderr.write.mock.calls.at(-1).arguments[0],
+        /Could not find a package\.json/,
+      );
     });
 
     it("reports a run with no test paths, and opens no window", function () {
@@ -95,9 +97,12 @@ describe("LumineApplication", function () {
         }),
         null,
       );
-      assert.equal(app.exit.calledWith(1), true);
-      assert.match(process.stderr.write.lastCall.args[0], /Specify at least one test path/);
-      assert.equal(app.createWindow.called, false);
+      assert.ok(app.exit.mock.calls.some((call) => call.arguments[0] === 1));
+      assert.match(
+        process.stderr.write.mock.calls.at(-1).arguments[0],
+        /Specify at least one test path/,
+      );
+      assert.equal(app.createWindow.mock.callCount(), 0);
     });
 
     it("renders only local Windows command-line test windows offscreen", function () {
@@ -113,13 +118,13 @@ describe("LumineApplication", function () {
         delete process.env.CI;
         app.runTests(options);
         assert.strictEqual(
-          app.createWindow.lastCall.args[0].offscreen,
+          app.createWindow.mock.calls.at(-1).arguments[0].offscreen,
           process.platform === "win32",
         );
 
         process.env.CI = "true";
         app.runTests(options);
-        assert.equal(app.createWindow.lastCall.args[0].offscreen, false);
+        assert.equal(app.createWindow.mock.calls.at(-1).arguments[0].offscreen, false);
       } finally {
         if (originalCI == null) {
           delete process.env.CI;
@@ -145,7 +150,7 @@ describe("LumineApplication", function () {
 
       assert.notEqual(runnerPath, null);
       assert.match(runnerPath, /renderer-test-runner/);
-      assert.equal(app.exit.called, false);
+      assert.equal(app.exit.mock.callCount(), 0);
     });
 
     it("resolves a declared local runner before looking in the editor", function () {
@@ -160,7 +165,7 @@ describe("LumineApplication", function () {
         fs.realpathSync(app.resolveTestRunnerPath(specPath)),
         fs.realpathSync(runnerPath),
       );
-      assert.equal(app.exit.called, false);
+      assert.equal(app.exit.mock.callCount(), 0);
     });
 
     it("resolves legacy entry points and private files in a linked runner", function () {
@@ -193,7 +198,7 @@ describe("LumineApplication", function () {
           fs.realpathSync(path.join(provider, expected)),
         );
       }
-      assert.equal(app.exit.called, false);
+      assert.equal(app.exit.mock.callCount(), 0);
     });
   });
 });

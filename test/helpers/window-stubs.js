@@ -1,9 +1,25 @@
-const nodeFs = require("fs");
-const { EventEmitter } = require("events");
+const nodeFs = require("node:fs");
+const { EventEmitter } = require("node:events");
 const LumineApplication = require("../../src/lumine-application");
 const FileWatchService = require("../../src/file-watch-service");
 const TaskProgressManager = require("../../src/task-progress-manager");
-const { spy } = require("sinon");
+
+function createWindowFixture(t) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "lumineApplication");
+  const app = new StubApplication(t.mock);
+  const service = { didCloseWindow() {}, didCrashWindow: t.mock.fn() };
+  // The suite's own teardown must unload real windows before their shared services stop.
+  t.after(async () => {
+    try {
+      app.taskProgress.dispose();
+      await app.fileWatchService.close();
+    } finally {
+      if (previous) Object.defineProperty(globalThis, "lumineApplication", previous);
+      else delete globalThis.lumineApplication;
+    }
+  });
+  return { app, service };
+}
 
 function removeDirectoryLink(linkPath) {
   try {
@@ -22,9 +38,9 @@ class StubApplication {
   releaseFileWatchSession(window) {
     return LumineApplication.prototype.releaseFileWatchSession.call(this, window);
   }
-  constructor(sinon) {
+  constructor(mock) {
     this.fileWatchService = new FileWatchService();
-    this.taskProgress = new TaskProgressManager({ setBadgeCount: sinon.spy() });
+    this.taskProgress = new TaskProgressManager({ setBadgeCount() {} });
     this.config = { get: (key) => this.config[key] || null };
     this.configFile = {
       path: "stub-config-path",
@@ -33,14 +49,15 @@ class StubApplication {
       },
     };
 
-    this.removeWindow = sinon.spy((window) => {
+    this.removeWindow = (window) => {
       this.windows = this.windows.filter((candidate) => candidate !== window);
-    });
-    this.saveCurrentWindowOptions = sinon.spy();
-    this.exit = sinon.spy();
+    };
+    this.exit = mock.fn();
     this.windows = [];
     this.lumineWindowsByWebContentsId = new Map();
   }
+
+  saveCurrentWindowOptions() {}
 
   registerLumineWindow(lumineWindow) {
     this.windows.push(lumineWindow);
@@ -62,13 +79,6 @@ class StubApplication {
   }
 }
 
-class StubRecoveryService {
-  constructor(sinon) {
-    this.didCloseWindow = sinon.spy();
-    this.didCrashWindow = sinon.spy();
-  }
-}
-
 class StubBrowserWindow extends EventEmitter {
   constructor(options) {
     super();
@@ -78,6 +88,8 @@ class StubBrowserWindow extends EventEmitter {
     this.behavior = {
       focusOnWebView: false,
       reloaded: false,
+      frameRates: [],
+      paintStarts: 0,
     };
 
     this.webContents = new EventEmitter();
@@ -87,8 +99,12 @@ class StubBrowserWindow extends EventEmitter {
       this.webContents.zoomFactor = factor;
     };
     this.webContents.setVisualZoomLevelLimits = () => {};
-    this.webContents.setFrameRate = spy();
-    this.webContents.startPainting = spy();
+    this.webContents.setFrameRate = (rate) => {
+      this.behavior.frameRates.push(rate);
+    };
+    this.webContents.startPainting = () => {
+      this.behavior.paintStarts++;
+    };
     this.webContents.isDestroyed = () => this.destroyed;
     this.webContents.send = (...args) => {
       this.sent.push(args);
@@ -127,4 +143,4 @@ class StubBrowserWindow extends EventEmitter {
   }
 }
 
-module.exports = { StubApplication, StubRecoveryService, StubBrowserWindow, removeDirectoryLink };
+module.exports = { createWindowFixture, StubBrowserWindow, removeDirectoryLink };

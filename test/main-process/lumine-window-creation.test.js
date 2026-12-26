@@ -1,45 +1,34 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("path");
-const nodeFs = require("fs");
-const os = require("os");
-const fs = require("@lumine-code/fs-plus");
-const url = require("url");
-const sinon = require("sinon").createSandbox();
+const path = require("node:path");
+const nodeFs = require("node:fs");
+const os = require("node:os");
+const url = require("node:url");
 const dedent = require("dedent");
 const LumineWindow = require("../../src/lumine-window");
 const LumineApplication = require("../../src/lumine-application");
 const { scanBundledPackageNames } = require("../../src/bundled-packages");
 const { emitterEventPromise, conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const {
-  StubApplication,
-  StubRecoveryService,
+  createWindowFixture,
   StubBrowserWindow,
   removeDirectoryLink,
 } = require("../helpers/window-stubs");
 
-describe("LumineWindow", function () {
+describe("LumineWindow", () => {
   let app, service;
 
-  beforeEach(function () {
-    app = new StubApplication(sinon);
-    service = new StubRecoveryService(sinon);
+  beforeEach((t) => {
+    ({ app, service } = createWindowFixture(t));
   });
 
-  afterEach(async function () {
-    try {
-      app.taskProgress.dispose();
-      await app.fileWatchService.close();
-    } finally {
-      sinon.restore();
-    }
-  });
-  describe("creating a real window", function () {
+  describe("creating a real window", () => {
     let resourcePath, windowInitializationScript, lumineHome, browserWindow;
     let original, extraWindows, devPackageLinks;
 
-    beforeEach(async function () {
+    beforeEach(async () => {
       browserWindow = null;
+      lumineHome = null;
       extraWindows = new Set();
       devPackageLinks = [];
       original = {
@@ -70,46 +59,41 @@ describe("LumineWindow", function () {
         devPackageLinks.push(linkPath);
       }
 
-      await new Promise((resolve, reject) => {
-        const config = dedent`
-          '*':
-            about:
-              showOnStartup: false
-        `;
-
-        fs.writeFile(path.join(lumineHome, "config.cson"), config, { encoding: "utf8" }, (err) => {
-          if (err) {
-            reject(err);
-          } else {
-            resolve();
-          }
-        });
-      });
+      const config = dedent`
+        '*':
+          about:
+            showOnStartup: false
+      `;
+      await nodeFs.promises.writeFile(path.join(lumineHome, "config.cson"), config, "utf8");
 
       process.env.LUMINE_HOME = lumineHome;
       process.env.LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT = "true";
     });
 
-    afterEach(async function () {
+    afterEach(async () => {
       // Unload the editor first — it flushes state to LUMINE_HOME — then take
       // the renderer down, so the watcher and storage handles it holds under
       // that directory are released before the rm below has to fight them.
       // Destroying the runner's last window is safe: the main-process test
       // bootstrap subscribes `window-all-closed`, so Electron's default
       // quit-on-last-window cannot take the runner down mid-suite.
-      const testWindows = new Set([browserWindow, ...extraWindows]);
-      for (const testWindow of testWindows) {
-        if (!testWindow || testWindow.isDestroyed()) continue;
-        if (!testWindow.webContents.isCrashed()) {
-          const owner = app.windows.find((window) => window.browserWindow === testWindow);
-          if (owner) await owner.prepareToUnload({ reason: "close" });
+      try {
+        const testWindows = new Set([browserWindow, ...extraWindows]);
+        for (const testWindow of testWindows) {
+          if (!testWindow || testWindow.isDestroyed()) continue;
+          if (!testWindow.webContents.isCrashed()) {
+            const owner = app.windows.find((window) => window.browserWindow === testWindow);
+            if (owner) await owner.prepareToUnload({ reason: "close" });
+          }
+          testWindow.destroy();
         }
-        testWindow.destroy();
+        await Promise.all(app.windows.map((window) => app.releaseFileWatchSession(window)));
+      } finally {
+        for (const [key, value] of Object.entries(original)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
       }
-      await Promise.all(app.windows.map((window) => app.releaseFileWatchSession(window)));
-      process.env.LUMINE_HOME = original.LUMINE_HOME;
-      process.env.LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT =
-        original.LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT;
       if (lumineHome) {
         // Never let a recursive cleanup traverse a package-dev junction into
         // its working tree. Remove every reparse point explicitly first.
@@ -126,7 +110,7 @@ describe("LumineWindow", function () {
       }
     });
 
-    it("creates a real, properly configured BrowserWindow", async function () {
+    it("creates a real, properly configured BrowserWindow", async () => {
       const w = new LumineWindow(app, service, {
         resourcePath,
         windowInitializationScript,
@@ -140,10 +124,10 @@ describe("LumineWindow", function () {
       assert.equal(browserWindow.getTitle().startsWith("Lumine"), true);
 
       const settings = w.getLoadSettingsForRenderer();
-      assert.strictEqual(settings.userSettings, "stub-config");
-      assert.strictEqual(settings.extra, "extra-load-setting");
-      assert.strictEqual(settings.resourcePath, resourcePath);
-      assert.strictEqual(settings.lumineHome, lumineHome);
+      assert.equal(settings.userSettings, "stub-config");
+      assert.equal(settings.extra, "extra-load-setting");
+      assert.equal(settings.resourcePath, resourcePath);
+      assert.equal(settings.lumineHome, lumineHome);
       assert.equal(settings.devMode, true);
       assert.equal(settings.safeMode, false);
       assert.equal(settings.clearWindowState, false);
@@ -151,7 +135,7 @@ describe("LumineWindow", function () {
       await emitterEventPromise(browserWindow, "ready-to-show");
       await w.getLoadedPromise();
 
-      assert.strictEqual(
+      assert.equal(
         browserWindow.webContents.getURL(),
         url.format({
           protocol: "file",
@@ -162,7 +146,7 @@ describe("LumineWindow", function () {
     });
 
     for (const existingAssets of [false, true]) {
-      it(`serves native user assets through the normal application document with ${existingAssets ? "an existing" : "a fresh"} assets directory`, async function () {
+      it(`serves native user assets through the normal application document with ${existingAssets ? "an existing" : "a fresh"} assets directory`, async () => {
         const register = app.registerLumineWindow.bind(app);
         app.registerLumineWindow = (window) => {
           register(window);
@@ -247,7 +231,7 @@ describe("LumineWindow", function () {
       });
     }
 
-    it("does not hide the focused renderer during a main-process reload", async function () {
+    it("does not hide the focused renderer during a main-process reload", async (t) => {
       const w = new LumineWindow(app, service, {
         resourcePath,
         windowInitializationScript,
@@ -256,7 +240,7 @@ describe("LumineWindow", function () {
       });
       ({ browserWindow } = w);
       await w.getLoadedPromise();
-      sinon.spy(browserWindow, "hide");
+      t.mock.method(browserWindow, "hide");
       // Exercise the focused beforeunload branch without taking native focus
       // from another application or changing the runner's hidden-window policy.
       await browserWindow.webContents.executeJavaScript(`
@@ -266,11 +250,11 @@ describe("LumineWindow", function () {
 
       await w.reload();
 
-      assert.equal(browserWindow.hide.called, false);
+      assert.equal(browserWindow.hide.mock.callCount(), 0);
       assert.equal(browserWindow.isDestroyed(), false);
     });
 
-    it("moves an unsaved editor through new-window startup and real commit acknowledgement", async function () {
+    it("moves an unsaved editor through new-window startup and real commit acknowledgement", async () => {
       const source = new LumineWindow(app, service, {
         resourcePath,
         windowInitializationScript,
@@ -310,7 +294,7 @@ describe("LumineWindow", function () {
         })()
       `);
       await destination.getLoadedPromise();
-      assert.strictEqual(result.windowId, destination.id);
+      assert.equal(result.windowId, destination.id);
       assert.equal(
         await source.browserWindow.webContents.executeJavaScript(
           "transferSourceItem.isDestroyed()",
@@ -327,8 +311,8 @@ describe("LumineWindow", function () {
           };
         })()
       `);
-      assert.strictEqual(staged.text, "unsaved source draft\nsecond line");
-      assert.strictEqual(staged.modified, "modified");
+      assert.equal(staged.text, "unsaved source draft\nsecond line");
+      assert.equal(staged.modified, "modified");
       assert.deepEqual(staged.selections, [
         {
           range: [
@@ -345,7 +329,7 @@ describe("LumineWindow", function () {
       );
     });
 
-    it("shares one watcher worker across main and two renderers through veto, reload, close and crash", async function () {
+    it("shares one watcher worker across main and two renderers through veto, reload, close and crash", async () => {
       const sharedFile = path.join(lumineHome, "shared-observation.txt");
       const privateFile = path.join(lumineHome, "second-window-observation.txt");
       nodeFs.writeFileSync(sharedFile, "initial shared contents");
@@ -410,7 +394,7 @@ describe("LumineWindow", function () {
           async () => (await count(second, privateFile)) > 0,
           "private observation",
         );
-        assert.strictEqual(await count(first, privateFile), 0);
+        assert.equal(await count(first, privateFile), 0);
         assert.equal(
           mainEvents.some((event) => event.path === privateFile),
           false,
@@ -428,7 +412,7 @@ describe("LumineWindow", function () {
         await conditionPromise(() => Boolean(first.lastPrepareToUnloadPromise), "close handshake");
         assert.equal(await first.lastPrepareToUnloadPromise, false);
         assert.equal(first.browserWindow.isDestroyed(), false);
-        assert.strictEqual(first.fileWatchSession, firstSession);
+        assert.equal(first.fileWatchSession, firstSession);
         assert.equal(ownsSession(firstSession), true);
         await expectWrite([first, second], "watching survives a cancelled close");
         await first.browserWindow.webContents.executeJavaScript(`
@@ -438,7 +422,7 @@ describe("LumineWindow", function () {
         `);
 
         await first.reload();
-        assert.notStrictEqual(first.fileWatchSession, firstSession);
+        assert.notEqual(first.fileWatchSession, firstSession);
         await conditionPromise(() => !ownsSession(firstSession), "old renderer owner cleanup");
         const staleReply = await first.browserWindow.webContents.executeJavaScript(`
           require("electron").ipcRenderer.invoke("lumine:file-watch", {
@@ -447,10 +431,10 @@ describe("LumineWindow", function () {
               path: ${JSON.stringify(sharedFile)} }
           })
         `);
-        assert.strictEqual(staleReply.error.code, "ABORT_ERR");
+        assert.equal(staleReply.error.code, "ABORT_ERR");
         await attach(first, [sharedFile]);
         await expectWrite([first, second], "watching survives another window reloading");
-        assert.strictEqual(app.fileWatchService.worker.pid, workerPid);
+        assert.equal(app.fileWatchService.worker.pid, workerPid);
 
         const reloadedSession = first.fileWatchSession;
         first.close();
@@ -470,21 +454,21 @@ describe("LumineWindow", function () {
         await crashed;
         await conditionPromise(() => !ownsSession(secondSession), "crashed renderer owner cleanup");
         await expectWrite([], "main configuration observation survives the last renderer crash");
-        assert.strictEqual(app.fileWatchService.worker.pid, workerPid);
+        assert.equal(app.fileWatchService.worker.pid, workerPid);
         assert.deepEqual([...app.fileWatchService.owners.keys()], ["main-process-observer"]);
       } finally {
         await mainClient.close();
       }
-      assert.strictEqual(app.fileWatchService.owners.size, 0);
+      assert.equal(app.fileWatchService.owners.size, 0);
       assert.deepEqual(app.fileWatchService.diagnostics().subscriptions, []);
       const diagnostics = await app.fileWatchService.requestWorker("diagnostics");
       assert.deepEqual(diagnostics.sources, []);
-      assert.strictEqual(diagnostics.subscriptions, 0);
+      assert.equal(diagnostics.subscriptions, 0);
     });
   });
 
-  describe("launch behavior", function () {
-    it("sets the Lumine window icon for source launches on Windows", function () {
+  describe("launch behavior", () => {
+    it("sets the Lumine window icon for source launches on Windows", () => {
       const { browserWindow } = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
       });
@@ -495,24 +479,19 @@ describe("LumineWindow", function () {
       }
     });
 
-    it("creates every editor and spec window without a native frame", function () {
-      const { browserWindow: w0 } = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-      });
-      assert.equal(w0.options.frame, false);
-      assert.equal(w0.options.disableAutoHideCursor, true);
-      assert.equal(w0.options.webPreferences.webviewTag, false);
-
-      const { browserWindow: w1 } = new LumineWindow(app, service, {
-        browserWindowConstructor: StubBrowserWindow,
-        isSpec: true,
-      });
-      assert.equal(w1.options.frame, false);
-      assert.equal(w1.options.disableAutoHideCursor, true);
-      assert.equal(w1.options.webPreferences.webviewTag, false);
+    it("creates every editor and spec window without a native frame", () => {
+      for (const isSpec of [false, true]) {
+        const { browserWindow } = new LumineWindow(app, service, {
+          browserWindowConstructor: StubBrowserWindow,
+          isSpec,
+        });
+        assert.equal(browserWindow.options.frame, false);
+        assert.equal(browserWindow.options.disableAutoHideCursor, true);
+        assert.equal(browserWindow.options.webPreferences.webviewTag, false);
+      }
     });
 
-    it("drives offscreen spec windows at a normal animation frame rate", function () {
+    it("drives offscreen spec windows at a normal animation frame rate", () => {
       const { browserWindow } = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         isSpec: true,
@@ -521,11 +500,11 @@ describe("LumineWindow", function () {
       });
 
       assert.equal(browserWindow.options.webPreferences.offscreen, true);
-      assert.equal(browserWindow.webContents.setFrameRate.calledOnceWith(60), true);
-      assert.equal(browserWindow.webContents.startPainting.calledOnce, true);
+      assert.deepEqual(browserWindow.behavior.frameRates, [60]);
+      assert.equal(browserWindow.behavior.paintStarts, 1);
     });
 
-    it("never reveals offscreen windows through native presentation operations", function () {
+    it("never reveals offscreen windows through native presentation operations", (t) => {
       const window = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         isSpec: true,
@@ -540,14 +519,19 @@ describe("LumineWindow", function () {
         "restore",
         "setFullScreen",
       ]) {
-        const nativeOperation = (window.browserWindow[method] = sinon.spy());
+        const nativeOperation = t.mock.fn();
+        window.browserWindow[method] = nativeOperation;
         window[method](true);
-        assert.equal(nativeOperation.called, false, `${method} must not reveal the offscreen host`);
+        assert.equal(
+          nativeOperation.mock.callCount(),
+          0,
+          `${method} must not reveal the offscreen host`,
+        );
       }
-      assert.equal(window.browserWindow.webContents.startPainting.calledOnce, true);
+      assert.equal(window.browserWindow.behavior.paintStarts, 1);
     });
 
-    it("opens initial locations", async function () {
+    it("opens initial locations", async () => {
       const locationsToOpen = [
         {
           pathToOpen: "file.txt",
@@ -579,7 +563,7 @@ describe("LumineWindow", function () {
       assert.deepEqual(w.browserWindow.sent, [["message", "open-locations", locationsToOpen]]);
     });
 
-    it("does not open an initial null location", async function () {
+    it("does not open an initial null location", async () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         locationsToOpen: [{ pathToOpen: null }],
@@ -592,7 +576,7 @@ describe("LumineWindow", function () {
       assert.equal(w.browserWindow.sent.length, 0);
     });
 
-    it("does not open initial locations in spec mode", async function () {
+    it("does not open initial locations in spec mode", async () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         locationsToOpen: [{ pathToOpen: "file.txt" }],
@@ -606,7 +590,7 @@ describe("LumineWindow", function () {
       assert.equal(w.browserWindow.sent.length, 0);
     });
 
-    it("focuses the webView for specs", function () {
+    it("focuses the webView for specs", () => {
       const w = new LumineWindow(app, service, {
         browserWindowConstructor: StubBrowserWindow,
         isSpec: true,

@@ -1,30 +1,25 @@
-const { describe, it, beforeEach, afterEach } = require("node:test");
+const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const childProcess = require("child_process");
-const { EventEmitter } = require("events");
+const childProcess = require("node:child_process");
+const { EventEmitter } = require("node:events");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const sinon = require("sinon");
 const { openApplication } = require("../../src/application-launcher");
 
 describe("Application launcher", () => {
-  let sandbox;
   let child;
   const executablePath = path.resolve("applications", "GUI application.exe");
   const cwd = path.resolve("project with spaces");
 
-  beforeEach(() => {
-    sandbox = sinon.createSandbox();
+  beforeEach((t) => {
     child = new EventEmitter();
     child.pid = 123;
-    child.unref = sandbox.spy();
+    child.unref = t.mock.fn();
   });
 
-  afterEach(() => sandbox.restore());
-
-  it("launches literal arguments directly and resolves only after spawn, without waiting for exit", async () => {
-    const spawn = sandbox.stub(childProcess, "spawn").returns(child);
+  it("launches literal arguments directly and resolves only after spawn, without waiting for exit", async (t) => {
+    const spawn = t.mock.method(childProcess, "spawn", () => child);
     const args = ["a file & more.gra", 'literal "quotes"', "%PATH%", "a|b", ""];
     let settled = false;
     const pending = openApplication(executablePath, args, { cwd }).then((pid) => {
@@ -34,51 +29,55 @@ describe("Application launcher", () => {
     await Promise.resolve();
 
     assert.equal(settled, false);
-    assert.equal(child.unref.called, false);
-    assert.equal(
-      spawn.calledWithExactly(executablePath, args, {
+    assert.equal(child.unref.mock.callCount(), 0);
+    assert.equal(spawn.mock.callCount(), 1);
+    assert.deepEqual(spawn.mock.calls[0].arguments, [
+      executablePath,
+      args,
+      {
         cwd,
         shell: false,
         detached: true,
         stdio: "ignore",
         windowsHide: false,
-      }),
-      true,
-    );
+      },
+    ]);
     child.emit("spawn");
 
     assert.strictEqual(await pending, 123);
-    assert.equal(child.unref.calledOnce, true);
+    assert.equal(child.unref.mock.callCount(), 1);
     assert.strictEqual(child.listenerCount("spawn"), 0);
     assert.strictEqual(child.listenerCount("error"), 0);
     assert.strictEqual(child.listenerCount("exit"), 0);
   });
 
-  it("rejects asynchronous startup errors and releases both startup listeners", async () => {
-    sandbox.stub(childProcess, "spawn").returns(child);
+  it("rejects asynchronous startup errors and releases both startup listeners", async (t) => {
+    t.mock.method(childProcess, "spawn", () => child);
     const error = Object.assign(new Error("Executable is missing"), { code: "ENOENT" });
     const pending = openApplication(executablePath);
     child.emit("error", error);
 
     await assert.rejects(pending, error);
-    assert.equal(child.unref.called, false);
+    assert.equal(child.unref.mock.callCount(), 0);
     assert.strictEqual(child.listenerCount("spawn"), 0);
     assert.strictEqual(child.listenerCount("error"), 0);
   });
 
-  it("turns a synchronous spawn failure into a rejected promise", async () => {
+  it("turns a synchronous spawn failure into a rejected promise", async (t) => {
     const error = Object.assign(new Error("Spawn failed"), { code: "EINVAL" });
-    sandbox.stub(childProcess, "spawn").throws(error);
+    t.mock.method(childProcess, "spawn", () => {
+      throw error;
+    });
 
     const pending = openApplication(executablePath);
 
     assert.equal(pending instanceof Promise, true);
     await assert.rejects(pending, error);
-    assert.equal(child.unref.called, false);
+    assert.equal(child.unref.mock.callCount(), 0);
   });
 
-  it("rejects relative paths, invalid arguments, and unsupported spawn controls before spawning", async () => {
-    const spawn = sandbox.stub(childProcess, "spawn").returns(child);
+  it("rejects relative paths, invalid arguments, and unsupported spawn controls before spawning", async (t) => {
+    const spawn = t.mock.method(childProcess, "spawn", () => child);
     for (const args of [
       ["application.exe"],
       [""],
@@ -99,7 +98,7 @@ describe("Application launcher", () => {
     ]) {
       await assert.rejects(openApplication(...args), TypeError);
     }
-    assert.equal(spawn.called, false);
+    assert.equal(spawn.mock.callCount(), 0);
   });
 
   it("reports ENOENT for an executable that really does not exist", async () => {
@@ -108,7 +107,7 @@ describe("Application launcher", () => {
     await assert.rejects(openApplication(missing), { code: "ENOENT" });
   });
 
-  it("preserves spaces, quotes, shell metacharacters, and cwd in a real child process", async () => {
+  it("preserves spaces, quotes, shell metacharacters, and cwd in a real child process", async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine application launch "));
     const script = path.join(directory, "argv probe.js");
     const output = path.join(directory, "result.json");
@@ -120,7 +119,7 @@ describe("Application launcher", () => {
     const originalRunAsNode = process.env.ELECTRON_RUN_AS_NODE;
     const spawn = childProcess.spawn.bind(childProcess);
     let launched, closed;
-    sandbox.stub(childProcess, "spawn").callsFake((...spawnArgs) => {
+    t.mock.method(childProcess, "spawn", (...spawnArgs) => {
       const spawned = spawn(...spawnArgs);
       if (spawnArgs[2]?.cwd === directory) {
         launched = spawned;
