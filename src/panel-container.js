@@ -1,13 +1,12 @@
 "use strict";
 
-const { Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
+const { Emitter } = require("@lumine-code/event-kit");
 const { createPanelContainerElement } = require("./panel-container-element");
 
 module.exports = class PanelContainer {
   constructor({ location, dock, viewRegistry } = {}) {
     this.location = location;
     this.emitter = new Emitter();
-    this.subscriptions = new CompositeDisposable();
     this.panels = [];
     this.dock = dock;
     this.viewRegistry = viewRegistry;
@@ -17,7 +16,6 @@ module.exports = class PanelContainer {
     for (let panel of this.getPanels()) {
       panel.destroy();
     }
-    this.subscriptions.dispose();
     this.emitter.emit("did-destroy", this);
     this.emitter.dispose();
   }
@@ -62,7 +60,9 @@ module.exports = class PanelContainer {
   }
 
   addPanel(panel) {
-    this.subscriptions.add(panel.onDidDestroy(this.panelDestroyed.bind(this)));
+    // The panel owns this one-shot listener. Keeping its disposable here
+    // would retain an entry for every panel ever opened in this container.
+    panel.onDidDestroy(this.panelDestroyed.bind(this));
 
     const index = this.getPanelIndex(panel);
     if (index === this.panels.length) {

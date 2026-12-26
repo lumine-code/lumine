@@ -156,39 +156,41 @@ class PaneElement extends HTMLElement {
     }
   }
 
+  updateActiveItemPath(item) {
+    const itemPath = typeof item?.getPath === "function" ? item.getPath() : null;
+    if (!itemPath) {
+      delete this.dataset.activeItemName;
+      delete this.dataset.activeItemPath;
+      return;
+    }
+
+    // Both attributes are selector inputs. Switching items should never
+    // clear and reapply an unchanged name or path.
+    const name = path.basename(itemPath);
+    if (this.dataset.activeItemName !== name) this.dataset.activeItemName = name;
+    if (this.dataset.activeItemPath !== itemPath) this.dataset.activeItemPath = itemPath;
+  }
+
   activeItemChanged(item) {
     // Inactive roots stay mounted. Expose selection independently of display
     // and focus so themes can relate only the current view to its tab.
     if (this.visibleItemView?.parentNode === this.itemViews)
       this.visibleItemView.removeAttribute("data-active-pane-item");
-    delete this.dataset.activeItemName;
-    delete this.dataset.activeItemPath;
-    if (this.changePathDisposable != null) {
-      this.changePathDisposable.dispose();
-    }
+    this.changePathDisposable?.dispose();
+    this.changePathDisposable = null;
     if (item == null) {
+      this.updateActiveItemPath(null);
       return;
     }
     const hasFocus = this.hasFocus();
     const movingView = this.model.movingItem && this.views.getView(this.model.movingItem);
     const retainsMovingFocus = movingView?.contains(this.ownerDocument.activeElement);
     const itemView = this.views.getView(item);
-    const itemPath = typeof item.getPath === "function" ? item.getPath() : null;
-    if (itemPath) {
-      this.dataset.activeItemName = path.basename(itemPath);
-      this.dataset.activeItemPath = itemPath;
-      if (item.onDidChangePath != null) {
-        this.changePathDisposable = item.onDidChangePath(() => {
-          const itemPath = item.getPath();
-          if (itemPath) {
-            this.dataset.activeItemName = path.basename(itemPath);
-            this.dataset.activeItemPath = itemPath;
-          } else {
-            delete this.dataset.activeItemName;
-            delete this.dataset.activeItemPath;
-          }
-        });
-      }
+    this.updateActiveItemPath(item);
+    if (typeof item.getPath === "function" && typeof item.onDidChangePath === "function") {
+      this.changePathDisposable = item.onDidChangePath(() => {
+        if (this.model.getActiveItem() === item) this.updateActiveItemPath(item);
+      });
     }
 
     if (!this.itemViews.contains(itemView)) {
@@ -269,9 +271,8 @@ class PaneElement extends HTMLElement {
       this.visibleItemView.removeAttribute("data-active-pane-item");
     this.itemViewsByItem.clear();
     this.subscriptions.dispose();
-    if (this.changePathDisposable != null) {
-      this.changePathDisposable.dispose();
-    }
+    this.changePathDisposable?.dispose();
+    this.changePathDisposable = null;
   }
 
   flexScaleChanged(flexScale) {

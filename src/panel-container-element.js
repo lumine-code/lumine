@@ -55,53 +55,35 @@ class PanelContainerElement extends HTMLElement {
       this.insertBefore(panelElement, referenceItem);
     }
 
-    if (this.model.isModal()) {
-      // Only a panel that arrives visible displaces the current modal. Modals
-      // are usually created hidden and shown later — that add must not
-      // dismiss (and thereby cancel) whatever modal is on screen.
-      if (panel.isVisible()) {
-        this.hideAllPanelsExcept(panel);
-      }
-      this.subscriptions.add(
-        panel.onDidChangeVisible((visible) => {
-          if (visible) {
-            this.hideAllPanelsExcept(panel);
-          }
-        }),
-      );
-
-      if (panel.restoreFocus) {
-        if (panel.isVisible()) this.capturePriorFocus();
-        this.subscriptions.add(
-          panel.onDidChangeVisible((visible) => {
-            if (visible) {
-              this.capturePriorFocus();
-            } else {
-              this.restorePriorFocus(panelElement);
-            }
-          }),
-        );
-      }
-
+    if (this.model.isModal() && !panel.destroyed) {
+      // Visibility listeners belong to the panel's emitter, which is disposed
+      // on destruction. Only the focus policy also owns external listeners.
+      let focusPolicy;
       if (panel.autoFocus || panel.dismissOnBlur !== false) {
-        const focusPolicy = new ModalPanelFocusPolicy({
+        focusPolicy = new ModalPanelFocusPolicy({
           panel,
           initialFocus: panel.autoFocus !== true ? panel.autoFocus : undefined,
           trapFocus: Boolean(panel.autoFocus),
           canDismiss: () => panel.shouldDismissOnBlur(),
           dismiss: () => panel.hide(),
         });
-        const subscriptions = new CompositeDisposable(
-          focusPolicy,
-          panel.onDidChangeVisible((visible) => {
-            if (visible) focusPolicy.activate();
-            else focusPolicy.deactivate();
-          }),
-        );
-        subscriptions.add(panel.onDidDestroy(() => subscriptions.dispose()));
-        this.subscriptions.add(subscriptions);
-        if (panel.isVisible()) focusPolicy.activate();
+        panel.onDidDestroy(() => focusPolicy.dispose());
       }
+      const updateVisibility = (visible) => {
+        if (visible) {
+          this.hideAllPanelsExcept(panel);
+          // A dismissal callback can synchronously close the incoming modal.
+          if (!panel.isVisible() || panel.destroyed) return;
+          if (panel.restoreFocus) this.capturePriorFocus();
+          focusPolicy?.activate();
+        } else {
+          if (panel.restoreFocus) this.restorePriorFocus(panelElement);
+          focusPolicy?.deactivate();
+        }
+      };
+      panel.onDidChangeVisible(updateVisibility);
+      // Creating a hidden modal must not dismiss whatever is on screen.
+      if (panel.isVisible()) updateVisibility(true);
     }
   }
 

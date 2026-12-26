@@ -714,6 +714,35 @@ describe("Dock", () => {
       assert.equal(dock.refs.wrapperElement.offsetWidth, width);
     }
 
+    it("applies size-only changes without rendering the dock and preserves them on reattach", async (t) => {
+      for (const dock of [left, right, bottom]) {
+        const dimension = dock === bottom ? "height" : "width";
+        const mask = dock.getElement().querySelector(".lumine-dock-mask");
+        const wrapper = dock.refs.wrapperElement;
+        dock.show();
+        await getNextUpdatePromise();
+        const render = t.mock.method(dock, "render");
+        for (const size of [160, 80, 175, 175]) {
+          dock.show();
+          dock.setState({ size });
+          const expected = Math.max(size, 100);
+          assert.equal(mask.getBoundingClientRect()[dimension], expected);
+          assert.equal(wrapper.style[dimension], `${expected}px`);
+        }
+        await getNextUpdatePromise();
+        assert.equal(render.mock.callCount(), 0);
+        dock.hide();
+        dock.setState({ size: 140 });
+        assert.equal(mask.style[dimension], "0px");
+        assert.equal(wrapper.style[dimension], "140px");
+        root.remove();
+        attachToDOM(root);
+        dock.show();
+        assert.equal(mask.getBoundingClientRect()[dimension], 140);
+        dock.hide();
+      }
+    });
+
     it("caps one side at 50% and both at 33% each as docks and the workspace change", () => {
       bottom.setState({ visible: true, size: 180 });
       left.setState({ visible: true, size: 550 });

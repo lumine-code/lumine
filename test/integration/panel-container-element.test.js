@@ -151,6 +151,50 @@ describe("PanelContainerElement", () => {
       testContent.appendChild(element);
     });
 
+    it("releases closed modals across repeated shows and container reattachment", () => {
+      const { emitter } = lumine.menu.ensureContextViewManager(document);
+      const listeners = () => emitter.listenerCountForEventName("did-change-active");
+      const initialListeners = listeners();
+      const initialSubscriptions = element.subscriptions.disposables.size;
+      for (const autoFocus of [true, false, true]) {
+        const panel = container.addPanel(
+          new Panel(
+            { item: document.createElement("button"), visible: false, autoFocus },
+            lumine.views,
+          ),
+        );
+        panel.show();
+        panel.hide();
+        element.remove();
+        testContent.appendChild(element);
+        panel.show();
+        assert.equal(listeners(), initialListeners + Number(autoFocus));
+        panel.destroy();
+        assert.equal(container.getPanels().length, 0);
+        assert.equal(element.childElementCount, 0);
+        assert.equal(listeners(), initialListeners);
+        assert.equal(element.subscriptions.disposables.size, initialSubscriptions);
+      }
+    });
+
+    it("does not reactivate a focus trap destroyed by the outgoing modal", (t) => {
+      const FocusPolicy = require("../../src/modal-panel-focus-policy");
+      const activate = t.mock.method(FocusPolicy.prototype, "activate");
+      const current = container.addPanel(
+        new Panel({ item: document.createElement("div") }, lumine.views),
+      );
+      const incoming = container.addPanel(
+        new Panel(
+          { item: document.createElement("button"), visible: false, autoFocus: true },
+          lumine.views,
+        ),
+      );
+      current.onDidChangeVisible(() => incoming.destroy());
+      incoming.show();
+      assert.equal(activate.mock.callCount(), 0);
+      assert.deepEqual(container.getPanels(), [current]);
+    });
+
     it("allows only one panel to be visible at a time", () => {
       const panel1 = new Panel({ item: new TestPanelContainerItem() }, lumine.views);
       container.addPanel(panel1);

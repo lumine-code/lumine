@@ -100,6 +100,7 @@ module.exports = class Dock {
     // DOM element) until somebody asks for the element.
     if (this.element == null) {
       etch.initialize(this);
+      this.writeAfterUpdate();
     }
     return this.element;
   }
@@ -162,7 +163,7 @@ module.exports = class Dock {
       this.restoreRequestedVisible = true;
       return;
     }
-    this.setState({ visible: true });
+    if (!this.state.visible) this.setState({ visible: true });
   }
 
   /**
@@ -178,7 +179,7 @@ module.exports = class Dock {
       this.restoreRequestedVisible = false;
       return;
     }
-    this.setState({ visible: false });
+    if (this.state.visible) this.setState({ visible: false });
   }
 
   /**
@@ -244,7 +245,11 @@ module.exports = class Dock {
     // overlay geometry must never measure a dock still occupying its old size.
     // Revealing it as a drop target follows the same rule.
     if (this.element != null) {
-      if (
+      // Divider movement only affects two inline dimensions. Leave the
+      // pane container, resize handle and toggle button untouched.
+      if ("size" in newState && Object.keys(newState).length === 1) {
+        if (nextState.size !== prevState.size) this.writeAfterUpdate();
+      } else if (
         shouldBeVisible !== wasVisible ||
         this.state.size !== prevState.size ||
         this.state.restoring !== prevState.restoring ||
@@ -271,6 +276,20 @@ module.exports = class Dock {
     }
   }
 
+  // Own both dimensions here so a later Etch update cannot revert a resize.
+  // Only the mask collapses when hidden, keeping the content at its full size.
+  writeAfterUpdate() {
+    const size = Math.max(
+      MINIMUM_SIZE,
+      this.state.size ||
+        (this.state.draggingItem && getPreferredSize(this.state.draggingItem, this.location)) ||
+        DEFAULT_INITIAL_SIZE,
+    );
+    const open = this.state.visible || this.state.showDropTarget;
+    this.refs.maskElement.style[this.widthOrHeight] = open ? `${size}px` : "0px";
+    this.refs.wrapperElement.style[this.widthOrHeight] = `${size}px`;
+  }
+
   render() {
     // A dock has two states, hidden and open. A dock revealed as a drop target is
     // open in every sense: it takes up layout space like any other open dock rather
@@ -283,19 +302,6 @@ module.exports = class Dock {
     const cursorOverlayElementClassList = ["lumine-dock-cursor-overlay", this.location];
     if (this.state.resizing) cursorOverlayElementClassList.push(CURSOR_OVERLAY_VISIBLE_CLASS);
 
-    const size = Math.max(
-      MINIMUM_SIZE,
-      this.state.size ||
-        (this.state.draggingItem && getPreferredSize(this.state.draggingItem, this.location)) ||
-        DEFAULT_INITIAL_SIZE,
-    );
-
-    // We need to change the size of the mask...
-    const maskStyle = {
-      [this.widthOrHeight]: `${shouldBeVisible ? size : 0}px`,
-    };
-    // ...but the content needs to maintain a constant size.
-    const wrapperStyle = { [this.widthOrHeight]: `${size}px` };
     const wrapperClassList = ["lumine-dock-content-wrapper", this.location];
     if (this.state.restoring) wrapperClassList.push("lumine-dock-restoring");
     const loading =
@@ -308,14 +314,13 @@ module.exports = class Dock {
         { ref: "innerElement", className: innerElementClassList.join(" ") },
         $.div(
           {
+            ref: "maskElement",
             className: "lumine-dock-mask",
-            style: maskStyle,
           },
           $.div(
             {
               ref: "wrapperElement",
               className: wrapperClassList.join(" "),
-              style: wrapperStyle,
             },
             $(DockResizeHandle, {
               location: this.location,

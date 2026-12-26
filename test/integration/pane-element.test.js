@@ -522,6 +522,37 @@ describe("PaneElement", function () {
           pane.addItem(item2);
         });
 
+        it("only updates changed attributes and follows the selected item across reattachment", () => {
+          item2.getPath = () => "/other/bar.txt";
+          globalThis.attachToDOM(paneElement);
+          const observer = new MutationObserver(() => {});
+          observer.observe(paneElement, {
+            attributeFilter: ["data-active-item-name", "data-active-item-path"],
+          });
+          for (const item of [item2, item1, item2]) {
+            pane.activateItem(item);
+            assert.deepEqual(
+              observer.takeRecords().map((entry) => entry.attributeName),
+              ["data-active-item-path"],
+            );
+            assert.equal(paneElement.dataset.activeItemPath, item.getPath());
+            assert.equal(paneElement.dataset.activeItemName, "bar.txt");
+          }
+          observer.disconnect();
+
+          paneElement.remove();
+          item1.setPath(null);
+          pane.activateItem(item1);
+          globalThis.attachToDOM(paneElement);
+          assert.equal(paneElement.dataset.activeItemPath, undefined);
+          assert.equal(item1.changePathCallbacks.length, 1);
+          item1.setPath("/new/main.js");
+          assert.equal(paneElement.dataset.activeItemPath, "/new/main.js");
+          assert.equal(paneElement.dataset.activeItemName, "main.js");
+          pane.activateItem(item2);
+          assert.equal(item1.changePathCallbacks.length, 0);
+        });
+
         it("changes the file path and file name data attributes on the pane if the active item path is changed", function () {
           assert.equal(paneElement.dataset.activeItemPath, "/foo/bar.txt");
           assert.equal(paneElement.dataset.activeItemName, "bar.txt");
