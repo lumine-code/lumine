@@ -98,11 +98,19 @@ describe("BufferedProcess", function () {
 
       describe("when an error is thrown spawning the process", () =>
         it("calls the error handler and does not throw an exception", async function (testContext) {
-          testContext.mock.method(ChildProcess, "spawn", function () {
-            const error = new Error("Something is really wrong");
-            error.code = "EAGAIN";
-            throw error;
-          });
+          // BufferedProcess defers reporting the failure to the next tick.
+          // Restore spawn at the call so a lazy module loaded while we wait
+          // cannot keep a reference to the throwing implementation.
+          testContext.mock.method(
+            ChildProcess,
+            "spawn",
+            function () {
+              const error = new Error("Something is really wrong");
+              error.code = "EAGAIN";
+              throw error;
+            },
+            { times: 1 },
+          );
 
           const bufferedProcess = new BufferedProcess({
             command: "ls",

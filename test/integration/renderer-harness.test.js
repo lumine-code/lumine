@@ -1,7 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { test } = require("node:test");
+const { describe, test } = require("node:test");
+const timers = require("node:timers");
+const useTestClock = require("../../spec/helpers/test-clock");
+const nativeTimeout = timers.setTimeout;
 
 // The editor supplies its DOM and workspace. Test declarations, matchers
 // and spies belong to the imported Node APIs, never the global window.
@@ -54,4 +57,22 @@ test("an asynchronous body can use the live editor without a callback", async ()
   editor.setText("renderer ready");
   assert.equal(lumine.workspace.getActiveTextEditor(), editor);
   assert.equal(editor.getText(), "renderer ready");
+});
+
+describe("browser clock isolation", () => {
+  const clock = useTestClock();
+  test("redirecting a native timer affects only this case", (t) => {
+    assert.equal(timers.setTimeout, nativeTimeout);
+    t.mock.method(timers, "setTimeout", window.setTimeout.bind(window));
+    const callback = t.mock.fn();
+    timers.setTimeout(callback, 10);
+    clock.tick(9);
+    assert.equal(callback.mock.callCount(), 0);
+    clock.tick(1);
+    assert.equal(callback.mock.callCount(), 1);
+  });
+});
+
+test("the native scheduler survives browser clock teardown", () => {
+  assert.equal(timers.setTimeout, nativeTimeout);
 });

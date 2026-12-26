@@ -2649,9 +2649,10 @@ describe("Environment", () => {
         window,
         document: document.implementation.createHTMLDocument(),
       });
-      testContext.mock.method(lumineEnvironment.stateStore, "close", () => {});
-      testContext.mock.method(lumineEnvironment.projectStateIndex, "close", () => {});
-      testContext.mock.method(lumineEnvironment.workspace, "closeStateStore", () => {});
+      // Observe the real closes so the temporary session database is released.
+      testContext.mock.method(lumineEnvironment.stateStore, "close");
+      testContext.mock.method(lumineEnvironment.projectStateIndex, "close");
+      testContext.mock.method(lumineEnvironment.workspace, "closeStateStore");
 
       lumineEnvironment.unloadEditorWindow();
 
