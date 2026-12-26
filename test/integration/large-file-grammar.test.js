@@ -179,10 +179,7 @@ describe("Syntax analysis size limit", () => {
       );
       assert.equal(editor.isFoldedAtBufferRow(2), true);
       assert.equal(grammarChanged.mock.callCount(), 0);
-      assert.deepEqual(
-        availabilityChanged.mock.calls.map((call) => call.arguments),
-        [[paused], [{ available: true }]],
-      );
+      assert.deepEqual(globalThis.callArgs(availabilityChanged), [[paused], [{ available: true }]]);
       assert.notEqual(buffer.getLanguageMode(), mode);
       if (backend === "worker") {
         assert.notEqual(buffer.getLanguageMode().session.id, mode.session.id);
@@ -346,7 +343,7 @@ describe("Syntax analysis size limit", () => {
         );
         assert.equal(await editor.analyzeSyntax(absentAnalysis, "scan"), null);
       }
-      assert.ok((restored.grammars.syntaxWorkerService?.sessions.size ?? 0) === 0);
+      assert.equal(restored.grammars.syntaxWorkerService?.sessions.size ?? 0, 0);
     } finally {
       restored.uninstallUncaughtErrorHandler();
       restored.destroy();

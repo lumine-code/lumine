@@ -533,10 +533,7 @@ describe("CommandRegistry", () => {
       assert.deepEqual(registry.findCommands({ target: grandchild }), [
         { name, displayName: "First match" },
       ]);
-      assert.deepEqual(
-        matches.mock.calls.map((call) => call.arguments),
-        [[".parent"], [".grandchild"]],
-      );
+      assert.deepEqual(globalThis.callArgs(matches), [[".parent"], [".grandchild"]]);
       assert.equal(matchesAncestor.mock.callCount(), 0);
 
       grandchild.classList.remove("grandchild");
@@ -720,10 +717,7 @@ describe("CommandRegistry", () => {
       });
       assert.equal(Object.isFrozen(presentation), true);
       assert.equal(Object.isFrozen(presentation.keystrokes), true);
-      assert.deepEqual(
-        keymapManager.findKeyBindings.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(keymapManager.findKeyBindings), [[]]);
       assert.equal(
         registry.getCommandPresentation("namespace:missing", { target: grandchild }),
         null,
@@ -757,14 +751,8 @@ describe("CommandRegistry", () => {
         { name: "namespace:first", displayName: "First", enabled: true, keystrokes: ["ctrl-x"] },
         { name: "namespace:second", displayName: "Second", enabled: true, keystrokes: ["alt-y"] },
       ]);
-      assert.deepEqual(
-        matches.mock.calls.map((call) => call.arguments),
-        [[".grandchild"]],
-      );
-      assert.deepEqual(
-        keymapManager.findKeyBindings.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(matches), [[".grandchild"]]);
+      assert.deepEqual(globalThis.callArgs(keymapManager.findKeyBindings), [[]]);
       assert.equal(Object.isFrozen(presentations), true);
       assert.equal(presentations.every(Object.isFrozen), true);
       assert.equal(
@@ -810,18 +798,20 @@ describe("CommandRegistry", () => {
         enabled: true,
         keystrokes: [],
       });
-      assert.deepEqual(
-        matches.mock.calls.map((call) => call.arguments),
-        [[".parent"], [".grandchild"], [".child .grandchild"]],
-      );
+      assert.deepEqual(globalThis.callArgs(matches), [
+        [".parent"],
+        [".grandchild"],
+        [".child .grandchild"],
+      ]);
       assert.equal(registry.resolveContext.mock.callCount(), 1);
 
       matches.mock.resetCalls();
       assert.deepEqual(registry.getCommandPresentation(command, { target: grandchild }), batch[1]);
-      assert.deepEqual(
-        matches.mock.calls.map((call) => call.arguments),
-        [[".parent"], [".grandchild"], [".child .grandchild"]],
-      );
+      assert.deepEqual(globalThis.callArgs(matches), [
+        [".parent"],
+        [".grandchild"],
+        [".child .grandchild"],
+      ]);
       assert.equal(registry.resolveContext.mock.callCount(), 2);
     });
 
@@ -842,7 +832,7 @@ describe("CommandRegistry", () => {
         ["namespace:visible"],
       );
       assert.deepEqual(
-        filter.mock.calls.map((call) => call.arguments).map(([entry]) => entry.name),
+        globalThis.callArgs(filter).map(([entry]) => entry.name),
         ["namespace:hidden", "namespace:visible"],
       );
       assert.equal(checked.mock.callCount(), 0);
@@ -874,10 +864,7 @@ describe("CommandRegistry", () => {
         enabled: false,
         state: null,
       });
-      assert.deepEqual(
-        matches.mock.calls.map((call) => call.arguments),
-        [[".grandchild"]],
-      );
+      assert.deepEqual(globalThis.callArgs(matches), [[".grandchild"]]);
       assert.equal(isAvailable.mock.callCount(), 2);
       assert.equal(checked.mock.callCount(), 2);
       assert.equal(registry.dispatch(grandchild, command, detail), null);

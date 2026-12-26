@@ -335,41 +335,13 @@ describe("PaneContainerElement", function () {
       });
 
       it("unsubscribes from mouse events", function () {
-        assert.ok(
-          document.addEventListener.mock.calls.some((call) =>
-            require("node:util").isDeepStrictEqual(call.arguments, [
-              "mousemove",
-              element.resizePane,
-            ]),
-          ),
-        );
-        assert.ok(
-          document.addEventListener.mock.calls.some((call) =>
-            require("node:util").isDeepStrictEqual(call.arguments, [
-              "mouseup",
-              element.resizeStopped,
-            ]),
-          ),
-        );
+        globalThis.assertCalledWith(document.addEventListener, "mousemove", element.resizePane);
+        globalThis.assertCalledWith(document.addEventListener, "mouseup", element.resizeStopped);
         assert.equal(element.resizeStopped.mock.callCount(), 0);
         container.destroy();
         assert.equal(element.resizeStopped.mock.callCount(), 1);
-        assert.ok(
-          document.removeEventListener.mock.calls.some((call) =>
-            require("node:util").isDeepStrictEqual(call.arguments, [
-              "mousemove",
-              element.resizePane,
-            ]),
-          ),
-        );
-        assert.ok(
-          document.removeEventListener.mock.calls.some((call) =>
-            require("node:util").isDeepStrictEqual(call.arguments, [
-              "mouseup",
-              element.resizeStopped,
-            ]),
-          ),
-        );
+        globalThis.assertCalledWith(document.removeEventListener, "mousemove", element.resizePane);
+        globalThis.assertCalledWith(document.removeEventListener, "mouseup", element.resizeStopped);
         assert.equal(element.layoutDrag, null);
       });
     });

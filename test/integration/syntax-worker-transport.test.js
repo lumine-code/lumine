@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const Client = require("../../src/syntax-worker-client");
 const { environment } = require("../../src/syntax-worker-environment");
 const KeyboardScroll = require("../../src/keyboard-scroll");
@@ -43,18 +42,15 @@ describe("Syntax worker transport", () => {
     try {
       for (const stale of [{ revision: -1 }, { generation: 2 }, { presentation: 4 }])
         WorkerMode.prototype.receive.call(mode, { ...event, ...stale });
-      assert.ok(mode.folds.size === 0);
+      assert.equal(mode.folds.size, 0);
       WorkerMode.prototype.receive.call(mode, event);
       assert.equal(mode.folds.has(0), true);
-      assert.deepEqual(
-        folds.mock.calls.map((call) => call.arguments),
-        [[new Set([0])]],
-      );
+      assert.deepEqual(globalThis.callArgs(folds), [[new Set([0])]]);
       assert.equal(colors.mock.callCount(), 0);
       WorkerMode.prototype.receive.call(mode, event);
       assert.equal(folds.mock.callCount(), 1);
       WorkerMode.prototype.receive.call(mode, { ...event, folds: [[0, null]] });
-      assert.ok(mode.folds.size === 0);
+      assert.equal(mode.folds.size, 0);
       assert.equal(folds.mock.callCount(), 2);
     } finally {
       mode.emitter.dispose();
@@ -86,10 +82,7 @@ describe("Syntax worker transport", () => {
       service.receive({ ...current, revision: 8 });
       assert.equal(listener.mock.callCount(), 0);
       service.receive(current);
-      assert.deepEqual(
-        listener.mock.calls.map((call) => call.arguments),
-        [[current]],
-      );
+      assert.deepEqual(globalThis.callArgs(listener), [[current]]);
     } finally {
       service.sessions.delete(1);
       service.dispose();
@@ -174,12 +167,7 @@ describe("Syntax worker transport", () => {
     };
     try {
       const waiting = WorkerMode.prototype.prepareInitialHighlighting.call(mode, 9000);
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          mode.requestHighlighting.mock.calls,
-          [mode.defaultOwner, [[268, 300]]],
-        ),
-      );
+      globalThis.assertCalledWith(mode.requestHighlighting, mode.defaultOwner, [[268, 300]]);
       ready = true;
       listener();
       await waiting;
@@ -239,7 +227,7 @@ describe("Syntax worker transport", () => {
       });
       assert.equal(component.getScrollTop(), 100 * component.getLineHeight());
       assert.ok(component.renderedScreenLinesStartRow > 80);
-      assert.ok(element.querySelectorAll(".syntax--constant").length === 0);
+      assert.equal(element.querySelectorAll(".syntax--constant").length, 0);
       const mounted = component.mountedTileStartRow;
       const transform = component.refs.lineTiles.style.transform;
       mode.cache.replace(prepared, stamp);
@@ -317,8 +305,8 @@ describe("Syntax worker transport", () => {
       );
       mode.folds.set(8000, new TextBuffer.Range([8000, 1], [8001, 1]));
       assert.deepEqual(WorkerMode.prototype.backgroundRange.call(mode, stamp), [1024, 1151]);
-      assert.ok(mode.cache.snapshots.length === 0);
-      assert.ok(mode.folds.size === 0);
+      assert.equal(mode.cache.snapshots.length, 0);
+      assert.equal(mode.folds.size, 0);
       request(owner, [], false);
       assert.equal(WorkerMode.prototype.backgroundRange.call(mode, stamp), undefined);
     } finally {
@@ -340,14 +328,8 @@ describe("Syntax worker transport", () => {
       component.didScrollScrollbar({ orientation, position: 100 });
     assert.equal(component.keyboardScroll.inputVersion, 2);
     assert.equal(component.scrollAnimator.cancel.mock.callCount(), 2);
-    assert.deepEqual(
-      component.setScrollTop.mock.calls.map((call) => call.arguments),
-      [[100]],
-    );
-    assert.deepEqual(
-      component.setScrollLeft.mock.calls.map((call) => call.arguments),
-      [[100]],
-    );
+    assert.deepEqual(globalThis.callArgs(component.setScrollTop), [[100]]);
+    assert.deepEqual(globalThis.callArgs(component.setScrollLeft), [[100]]);
     assert.equal(component.updateSync.mock.callCount(), 0);
   });
 
@@ -437,7 +419,7 @@ describe("Syntax worker transport", () => {
     try {
       await mode.ready;
       assert.equal(mode.tokenized, true);
-      assert.ok(mode.cache.snapshots.length === 0);
+      assert.equal(mode.cache.snapshots.length, 0);
       const result = await editor.analyzeSyntax(
         path.join(__dirname, "../../spec", "fixtures/syntax-worker-analysis.js"),
         "summary",
@@ -676,7 +658,7 @@ describe("Syntax worker transport", () => {
         method: "summary",
       });
       assert.equal(result.text, buffer.getText());
-      const calls = sent.mock.calls.map((call) => call.arguments);
+      const calls = globalThis.callArgs(sent);
       assert.equal(calls.filter(([operation]) => operation === "edit-begin").length, 2);
       assert.equal(calls.filter(([operation]) => operation === "edit-commit").length, 2);
       assert.equal(
@@ -714,9 +696,7 @@ describe("Syntax worker transport", () => {
       const requests = t.mock.method(service, "request");
       mode.requestHighlighting(editor, [[160, 180]]);
       await mode.refresh();
-      const views = () =>
-        requests.mock.calls.map((call) => call.arguments).filter((args) => args[1] === "view")
-          .length;
+      const views = () => globalThis.callArgs(requests).filter((args) => args[1] === "view").length;
       const before = views();
       mode.requestHighlighting(editor, [[161, 181]]);
       await mode.refresh();
@@ -962,7 +942,7 @@ describe("Syntax worker transport", () => {
       await client.request("append", { session: 1, text: "function example() {\n return 3;\n}\n" });
       await client.request("initialize", data);
       const settled = await client.request("settle", data);
-      assert.ok(settled.revision === 0);
+      assert.equal(settled.revision, 0);
       assert.equal(settled.value.parseError, null);
       const view = await client.request("view", { ...data, ranges: [[0, 3]] });
       assert.ok(view.value.tiles[0].events.length > 2);
@@ -993,9 +973,9 @@ describe("Syntax worker transport", () => {
         method: "summary",
       });
       assert.equal(result.text, buffer.getText());
-      assert.ok(service.client.pending.size === 0);
+      assert.equal(service.client.pending.size, 0);
       service.release(session);
-      assert.ok(service.sessions.size === 0);
+      assert.equal(service.sessions.size, 0);
     } finally {
       buffer.destroy();
       service.dispose();

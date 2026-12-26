@@ -52,10 +52,7 @@ describe("Git line diff worker", () => {
     first.worker.dispatchEvent(new MessageEvent("messageerror"));
     first.worker.dispatchEvent(new MessageEvent("messageerror"));
     assert.equal(first.terminate.mock.callCount(), 1);
-    assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments),
-      [[first.url]],
-    );
+    assert.deepEqual(globalThis.callArgs(revoke), [[first.url]]);
     await failed;
 
     await conditionPromise(

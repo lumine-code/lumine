@@ -614,8 +614,8 @@ describe("ScopeResolver", () => {
           scopeResolver.store(capture);
         });
       }
-      let exceededWarnings = console.warn.mock.calls
-        .map((call) => call.arguments)
+      let exceededWarnings = globalThis
+        .callArgs(console.warn)
         .filter((args) => String(args[0]).includes("Cannot extend past original range"));
       assert.equal(exceededWarnings.length, captures.length);
     });

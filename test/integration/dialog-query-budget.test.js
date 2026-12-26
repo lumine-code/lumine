@@ -1,6 +1,5 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { PieceTree } = require("../../src/text-model");
 
 describe("Dialog query input budgets", () => {
@@ -123,15 +122,10 @@ describe("Dialog query input budgets", () => {
     assert.equal(parse.mock.callCount(), 0);
     assert.ok(view.getElement().textContent.includes("Shorten it to resume"));
     await view.update({ items: ["changed"], source: null });
-    assert.ok(view.getElement().querySelectorAll("li").length === 0);
+    assert.equal(view.getElement().querySelectorAll("li").length, 0);
     assert.equal(view.canConfirm(), false);
     await view.setQuery("change");
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        parse.mock.calls,
-        ["change"],
-      ),
-    );
+    globalThis.assertCalledWith(parse, "change");
     assert.ok(view.getElement().textContent.includes("changed"));
   });
 

@@ -113,8 +113,8 @@ describe("Atomic input indentation", () => {
     }
     assert.equal(editor.getText(), "class Record:\n    field = hello_world_1234567890");
     assert.equal(
-      request.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(request)
         .some(([operation]) => operation === "prepared-indent" || operation === "input-indent"),
       false,
     );
@@ -159,8 +159,8 @@ describe("Atomic input indentation", () => {
         assert.notEqual(mode.typingContext, null);
       }
       assert.equal(
-        request.mock.calls
-          .map((call) => call.arguments)
+        globalThis
+          .callArgs(request)
           .some(([operation]) => operation === "prepared-indent" || operation === "input-indent"),
         false,
       );

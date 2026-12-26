@@ -76,10 +76,7 @@ describe("Actual final window checkpoint", () => {
     await conditionPromise(() => idle.length > 0, "a checkpoint for the changed buffer");
     const checkpoint = idle.shift();
     checkpoint();
-    assert.deepEqual(
-      save.mock.calls.map((call) => call.arguments),
-      [[{ isUnloading: false }]],
-    );
+    assert.deepEqual(globalThis.callArgs(save), [[{ isUnloading: false }]]);
     await save.mock.calls[0].result;
     assert.equal(idle.length, 0);
     await expectRecoveredText(content);
@@ -122,10 +119,7 @@ describe("Actual final window checkpoint", () => {
     }
     await saving;
     assert.equal(await closing, true);
-    assert.deepEqual(
-      commit.mock.calls.map((call) => call.arguments),
-      [["draining"]],
-    );
+    assert.deepEqual(globalThis.callArgs(commit), [["draining"]]);
     assert.equal(fs.readFileSync(file, "utf8"), "first unsaved text");
     assert.equal(env.project.writes.pending, false);
   });
@@ -213,10 +207,7 @@ describe("Actual final window checkpoint", () => {
     }
 
     assert.equal(attempts, 3);
-    assert.deepEqual(
-      commit.mock.calls.map((call) => call.arguments),
-      [["rename"]],
-    );
+    assert.deepEqual(globalThis.callArgs(commit), [["rename"]]);
     await expectRecoveredText("first unsaved text", renamed);
   });
 
@@ -253,10 +244,7 @@ describe("Actual final window checkpoint", () => {
     }
 
     assert.equal(attempts, 3);
-    assert.deepEqual(
-      commit.mock.calls.map((call) => call.arguments),
-      [["recovery-test"]],
-    );
+    assert.deepEqual(globalThis.callArgs(commit), [["recovery-test"]]);
     await expectRecoveredText(text);
   });
 
@@ -285,10 +273,7 @@ describe("Actual final window checkpoint", () => {
 
     changing = false;
     assert.equal(await env.prepareToUnloadEditorWindow({ id: "retry", reason: "close" }), true);
-    assert.deepEqual(
-      commit.mock.calls.map((call) => call.arguments),
-      [["retry"]],
-    );
+    assert.deepEqual(globalThis.callArgs(commit), [["retry"]]);
     await expectRecoveredText("unsaved edit 4");
   });
 
@@ -308,10 +293,7 @@ describe("Actual final window checkpoint", () => {
 
     assert.equal(await env.prepareToUnloadEditorWindow({ id: "portable", reason: "reload" }), true);
     assert.equal(serialize.mock.callCount(), 3);
-    assert.deepEqual(
-      commit.mock.calls.map((call) => call.arguments),
-      [["portable"]],
-    );
+    assert.deepEqual(globalThis.callArgs(commit), [["portable"]]);
 
     const restored = createEnvironment(env.windowStateId);
     try {

@@ -138,9 +138,8 @@ describe("Combined injection equal-extent holes", () => {
     assert.equal(tree.rootNode.text, originalText);
     assert.equal(tree.rootNode.hasChanges, false);
     assert.equal(
-      mode.parse.mock.calls
-        .map((call) => call.arguments)
-        .filter((args) => args[3]?.scopeName === child.scopeName).length,
+      globalThis.callArgs(mode.parse).filter((args) => args[3]?.scopeName === child.scopeName)
+        .length,
       0,
     );
     await expectFresh(buffer, mode);
@@ -151,8 +150,8 @@ describe("Combined injection equal-extent holes", () => {
       tree = layer.tree;
     t.mock.method(mode, "parse");
     await replace(buffer, mode, "3", "9");
-    const calls = mode.parse.mock.calls
-      .map((call) => call.arguments)
+    const calls = globalThis
+      .callArgs(mode.parse)
       .filter((args) => args[3]?.scopeName === child.scopeName);
     assert.equal(calls.length, 1);
     assert.equal(calls[0][1] === tree, true);
@@ -211,9 +210,8 @@ describe("Combined injection equal-extent holes", () => {
     t.mock.method(mode, "parse");
     await replace(buffer, mode, "alpha", "gamma");
     assert.equal(
-      mode.parse.mock.calls
-        .map((call) => call.arguments)
-        .filter((args) => args[3]?.scopeName === child.scopeName).length,
+      globalThis.callArgs(mode.parse).filter((args) => args[3]?.scopeName === child.scopeName)
+        .length,
       0,
     );
     assert.equal(
@@ -255,9 +253,8 @@ describe("Combined injection equal-extent holes", () => {
     assert.notEqual(layer.tree, tree);
     assert.equal(layer.tree.revision, buffer.getTextRevision());
     assert.equal(
-      mode.parse.mock.calls
-        .map((call) => call.arguments)
-        .filter((args) => args[3]?.scopeName === child.scopeName).length,
+      globalThis.callArgs(mode.parse).filter((args) => args[3]?.scopeName === child.scopeName)
+        .length,
       0,
     );
     assert.ok(tree.rootNode.text.includes("beta"));
@@ -284,9 +281,8 @@ describe("Combined injection equal-extent holes", () => {
     t.mock.method(mode, "parse");
     await replace(buffer, mode, "alpha", "gamma");
     assert.equal(
-      mode.parse.mock.calls
-        .map((call) => call.arguments)
-        .filter((args) => args[3]?.scopeName === child.scopeName).length,
+      globalThis.callArgs(mode.parse).filter((args) => args[3]?.scopeName === child.scopeName)
+        .length,
       0,
     );
     await expectFresh(buffer, mode);
@@ -311,9 +307,7 @@ describe("Combined injection equal-extent holes", () => {
       gate.resume();
       await mode.atGrammarSettlement();
       assert.equal(
-        mode.parse.mock.calls
-          .map((call) => call.arguments)
-          .some((args) => args[3]?.scopeName === child.scopeName),
+        globalThis.callArgs(mode.parse).some((args) => args[3]?.scopeName === child.scopeName),
         true,
       );
       await expectFresh(buffer, mode);

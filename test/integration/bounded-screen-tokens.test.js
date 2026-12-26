@@ -57,10 +57,7 @@ describe("Bounded tokens for auxiliary renderers", () => {
       ]);
       width.mock.resetCalls();
       assert.equal(layer.requiresScreenLineWindow(0), false);
-      assert.deepEqual(
-        width.mock.calls.map((call) => call.arguments),
-        [[0]],
-      );
+      assert.deepEqual(globalThis.callArgs(width), [[0]]);
     });
 
     width.mock.resetCalls();
@@ -86,10 +83,7 @@ describe("Bounded tokens for auxiliary renderers", () => {
     editor.setText("\t".repeat(3000) + "\r\nnext");
     width.mock.resetCalls();
     assert.equal(layer.requiresScreenLineWindow(0), true);
-    assert.deepEqual(
-      width.mock.calls.map((call) => call.arguments),
-      [[0]],
-    );
+    assert.deepEqual(globalThis.callArgs(width), [[0]]);
 
     editor.setText(("x".repeat(2001) + "\r\n").repeat(6));
     for (let row = 0; row < 5; row++)
@@ -99,10 +93,7 @@ describe("Bounded tokens for auxiliary renderers", () => {
       ]);
     width.mock.resetCalls();
     assert.equal(layer.requiresScreenLineWindow(0), true);
-    assert.deepEqual(
-      width.mock.calls.map((call) => call.arguments),
-      [[0]],
-    );
+    assert.deepEqual(globalThis.callArgs(width), [[0]]);
   });
 
   it("clips token prefixes without splitting a surrogate pair or borrowing another row", () => {

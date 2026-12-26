@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const CSON = require("@lumine-code/season");
 const TextBuffer = require("../../src/text-buffer");
 const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
@@ -70,8 +69,8 @@ describe("Tree-sitter optional query loading", () => {
     const get = t.mock.method(grammar, "getQuery");
     const languageMode = await mode();
     assert.deepEqual(
-      get.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(get)
         .map(([type]) => type)
         .sort(),
       ["highlightsQuery"],
@@ -210,7 +209,7 @@ describe("Tree-sitter optional query loading", () => {
     await waitFor(() => languageMode.rootLanguageLayer.queries.foldsQuery && frames.length === 2);
     assert.equal(compile.mock.callCount(), 1);
     languageMode.buffer.destroy();
-    assert.ok(cancelFrame.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [2])));
+    globalThis.assertCalledWith(cancelFrame, 2);
   });
 
   it("cancels idle work after the frame when its layer is destroyed", async (t) => {
@@ -225,7 +224,7 @@ describe("Tree-sitter optional query loading", () => {
     const languageMode = await mode();
     afterFrame();
     languageMode.buffer.destroy();
-    assert.ok(cancelIdle.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [23])));
+    globalThis.assertCalledWith(cancelIdle, 23);
   });
 
   it("includes an already-started ancillary load in grammar settlement", async (t) => {

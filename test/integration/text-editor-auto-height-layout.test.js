@@ -66,7 +66,7 @@ describe("TextEditor auto-height layout outside the viewport", () => {
     assert.equal(editor.getElement().querySelector(".line-number:not(.dummy)"), null);
     await conditionPromise(() => !component.visible);
     assert.equal(
-      setVisible.mock.calls.map((call) => call.arguments).some(([visible]) => visible),
+      globalThis.callArgs(setVisible).some(([visible]) => visible),
       false,
     );
     const height = host.scrollHeight;

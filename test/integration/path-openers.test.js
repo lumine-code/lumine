@@ -408,21 +408,15 @@ describe("Path openers", () => {
     const options = { uriFragment: "#second" };
     const lookup = () => workspace.itemForPathOpener(pane, filePath, opener, options);
     assert.equal(lookup(), second);
-    assert.deepEqual(
-      handlesItem.mock.calls.map((call) => call.arguments),
-      [
-        [first, filePath, options],
-        [second, filePath, options],
-      ],
-    );
+    assert.deepEqual(globalThis.callArgs(handlesItem), [
+      [first, filePath, options],
+      [second, filePath, options],
+    ]);
 
     pane.moveItem(second, 0);
     handlesItem.mock.resetCalls();
     assert.equal(lookup(), second);
-    assert.deepEqual(
-      handlesItem.mock.calls.map((call) => call.arguments),
-      [[second, filePath, options]],
-    );
+    assert.deepEqual(globalThis.callArgs(handlesItem), [[second, filePath, options]]);
   });
 
   it("continues past a viewer retargeted while its opener recognizes it", () => {
@@ -535,10 +529,7 @@ describe("Path openers", () => {
     const load = t.mock.method(workspace.itemLocationStore, "load", () => location.promise);
 
     const opening = workspace.open(filePath, { opener: "test-viewer", searchAllPanes: true });
-    assert.deepEqual(
-      load.mock.calls.map((call) => call.arguments),
-      [[filePath]],
-    );
+    assert.deepEqual(globalThis.callArgs(load), [[filePath]]);
     const viewer = makeItem(filePath);
     destination.addItem(viewer);
     location.resolve("right");
@@ -777,10 +768,7 @@ describe("Path openers", () => {
     assert.equal(filePredicate.mock.callCount(), 0);
     const setState = t.mock.method(lumine.project, "setState", async () => true);
     assert.equal(await workspace.open(directory), undefined);
-    assert.deepEqual(
-      setState.mock.calls.map((call) => call.arguments),
-      [[[directory]]],
-    );
+    assert.deepEqual(globalThis.callArgs(setState), [[[directory]]]);
     assert.equal(external.descriptor.open.mock.callCount(), 0);
     assert.deepEqual(pane.getItems(), []);
     await assert.rejects(workspace.open(directory, { opener: "text-editor" }));
@@ -799,22 +787,19 @@ describe("Path openers", () => {
     const openWindow = t.mock.method(lumine.applicationDelegate, "open", () => {});
     const { devMode, safeMode } = lumine.applicationDelegate.getWindowLoadSettings();
     await workspace.openPathInNewWindow(filePath, { opener: "test-viewer" });
-    assert.deepEqual(
-      openWindow.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(openWindow), [
       [
-        [
-          {
-            pathsToOpen: [...projectRoots, filePath],
-            opener: "test-viewer",
-            openerPath: filePath,
-            newWindow: true,
-            reuseEmptyWindow: false,
-            devMode,
-            safeMode,
-          },
-        ],
+        {
+          pathsToOpen: [...projectRoots, filePath],
+          opener: "test-viewer",
+          openerPath: filePath,
+          newWindow: true,
+          reuseEmptyWindow: false,
+          devMode,
+          safeMode,
+        },
       ],
-    );
+    ]);
     assert.deepEqual(pane.getItems(), []);
   });
 
@@ -824,22 +809,19 @@ describe("Path openers", () => {
     const setState = t.mock.method(lumine.project, "setState", () => {});
     const { devMode, safeMode } = lumine.applicationDelegate.getWindowLoadSettings();
     await workspace.openPathInNewWindow(directory);
-    assert.deepEqual(
-      openWindow.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(openWindow), [
       [
-        [
-          {
-            pathsToOpen: [directory],
-            opener: "project-folder",
-            openerPath: directory,
-            newWindow: true,
-            reuseEmptyWindow: false,
-            devMode,
-            safeMode,
-          },
-        ],
+        {
+          pathsToOpen: [directory],
+          opener: "project-folder",
+          openerPath: directory,
+          newWindow: true,
+          reuseEmptyWindow: false,
+          devMode,
+          safeMode,
+        },
       ],
-    );
+    ]);
     assert.equal(setState.mock.callCount(), 0);
     assert.deepEqual(pane.getItems(), []);
   });

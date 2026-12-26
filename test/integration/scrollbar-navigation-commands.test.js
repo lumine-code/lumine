@@ -36,10 +36,7 @@ describe("Scrollbar navigation commands", () => {
       const commands = manager.navigationCommands(port, { "test:move": handler });
       assert.equal(commands["test:move"].call(scope), result);
       assert.equal(handler.mock.callCount(), 1);
-      assert.deepEqual(
-        manager.reveal.mock.calls.map((call) => call.arguments),
-        [[port]],
-      );
+      assert.deepEqual(globalThis.callArgs(manager.reveal), [[port]]);
       assert.equal(port.scrollTop, 0);
       assert.equal(port.scrollLeft, 0);
     });
@@ -122,10 +119,7 @@ describe("Scrollbar navigation commands", () => {
     const commands = manager.navigationCommands(resolver, { "test:move": handler });
     assert.equal(commands["test:move"].call(scope, event, detail), detail);
     assert.deepEqual(sequence, ["handler", "resolver"]);
-    assert.deepEqual(
-      manager.reveal.mock.calls.map((call) => call.arguments),
-      [[replacement]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.reveal), [[replacement]]);
   });
 
   it("reveals immediately and returns the identical pending Promise without awaiting completion", (t) => {
@@ -134,10 +128,7 @@ describe("Scrollbar navigation commands", () => {
     const then = t.mock.method(result, "then");
     const commands = manager.navigationCommands(port, { "test:move": () => result });
     assert.equal(commands["test:move"](), result);
-    assert.deepEqual(
-      manager.reveal.mock.calls.map((call) => call.arguments),
-      [[port]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.reveal), [[port]]);
     assert.equal(then.mock.callCount(), 0);
     complete();
   });
@@ -197,10 +188,7 @@ describe("Scrollbar navigation commands", () => {
     await registry.dispatch(target, "test:move");
     assert.equal(handler.mock.calls.at(-1).this, scope);
     assert.equal(resolver.mock.calls.at(-1).this, scope);
-    assert.deepEqual(
-      manager.reveal.mock.calls.map((call) => call.arguments),
-      [[port]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.reveal), [[port]]);
     registration.dispose();
     assert.equal(registry.dispatch(target, "test:move"), null);
     assert.equal(handler.mock.callCount(), 1);
@@ -246,10 +234,7 @@ describe("Scrollbar navigation commands", () => {
     const commands = manager.navigationCommands(port, { "test:move": () => {} });
     commands["test:move"]();
     assert.equal(port.classList.contains("is-revealed"), true);
-    assert.deepEqual(
-      reveal.mock.calls.map((call) => call.arguments),
-      [[port]],
-    );
+    assert.deepEqual(globalThis.callArgs(reveal), [[port]]);
     for (const measurement of [...geometry, ...measurements])
       assert.equal(measurement.mock.callCount(), 0);
   });

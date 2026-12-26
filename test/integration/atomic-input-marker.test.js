@@ -87,7 +87,7 @@ describe("Atomic input marker publication", () => {
         assert.equal(editor.getText(), original);
         assert.deepEqual(editor.getCursorBufferPosition(), position);
         assert.deepEqual(markers[4999].getBufferRange(), before);
-        assert.ok(publications.length === 0);
+        assert.equal(publications.length, 0);
       }
     } finally {
       gate.release();
@@ -132,7 +132,7 @@ describe("Atomic input marker publication", () => {
     assert.equal(destroyed.mock.callCount(), 1);
     assert.equal(marker.isDestroyed(), true);
     assert.equal(decoration.isDestroyed(), true);
-    assert.ok(layer.getMarkerCount() === 0);
+    assert.equal(layer.getMarkerCount(), 0);
     assert.ok(!editor.getDecorations().includes(decoration));
     assert.equal(editor.decorationsStateForScreenRowRange(0, 3)[decoration.id], undefined);
   });
@@ -168,11 +168,11 @@ describe("Atomic input marker publication", () => {
       for (let cycle = 0; cycle < 2; cycle++) {
         editor.undo();
         assert.equal(editor.getText(), original);
-        assert.ok(layer.getMarkerCount() === 0);
+        assert.equal(layer.getMarkerCount(), 0);
         assert.equal(marker.isDestroyed(), true);
         editor.redo();
         assert.equal(editor.getText(), inserted);
-        assert.ok(layer.getMarkerCount() === 0);
+        assert.equal(layer.getMarkerCount(), 0);
         assert.equal(layer.bufferMarkerLayer.getMarker(marker.id), undefined);
         assert.equal(marker.isDestroyed(), true);
         assert.ok(!editor.getDecorations().includes(decoration));
@@ -307,15 +307,15 @@ describe("Atomic input marker publication", () => {
     assert.equal(tracker.mock.callCount(), 1);
     assert.equal(destroyed.mock.callCount(), 1);
     assert.equal(marker.isDestroyed(), true);
-    assert.ok(layer.getMarkerCount() === 0);
+    assert.equal(layer.getMarkerCount(), 0);
     editor.undo();
     assert.equal(editor.getText(), original);
     assert.equal(marker.isDestroyed(), true);
-    assert.ok(layer.getMarkerCount() === 0);
+    assert.equal(layer.getMarkerCount(), 0);
     editor.redo();
     assert.equal(editor.getText(), inserted);
     assert.equal(marker.isDestroyed(), true);
-    assert.ok(layer.getMarkerCount() === 0);
+    assert.equal(layer.getMarkerCount(), 0);
     assert.equal(layer.getRangeTracker(), tracker);
     assert.equal(destroyed.mock.callCount(), 1);
   });
@@ -383,7 +383,7 @@ describe("Atomic input marker publication", () => {
         assert.equal(editor.getText(), inserted);
         assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 4]);
         if (notification === "destroy") {
-          assert.ok(layer.getMarkerCount() === 0);
+          assert.equal(layer.getMarkerCount(), 0);
           assert.equal(
             markers.every((marker) => marker.isDestroyed()),
             true,

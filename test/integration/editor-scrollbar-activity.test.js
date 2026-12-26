@@ -68,8 +68,7 @@ describe("Editor scrollbar activity", () => {
     await lumine.commands.dispatch(element, "core:move-right");
     assert.equal(editor.getCursorBufferPosition().column, 1);
     assert.equal(
-      window.setTimeout.mock.calls.map((call) => call.arguments).filter((args) => args[1] === 700)
-        .length,
+      globalThis.callArgs(window.setTimeout).filter((args) => args[1] === 700).length,
       1,
     );
     clock.tick(100);
@@ -96,7 +95,7 @@ describe("Editor scrollbar activity", () => {
       assert.equal(event.defaultPrevented, true);
       assert.equal(revealed(), false);
       if (smoothScrolling) {
-        assert.ok(component.getScrollTop() === 0);
+        assert.equal(component.getScrollTop(), 0);
         component.scrollAnimator.advance(1000 / 60);
         assert.ok(component.getScrollTop() > 0);
         assert.equal(revealed(), false);
@@ -105,9 +104,10 @@ describe("Editor scrollbar activity", () => {
       assert.ok(component.getScrollTop() > 0);
       assert.ok(component.getScrollLeft() > 0);
       assert.equal(revealed(), false);
-      assert.ok(
+      assert.equal(
         window.setTimeout.mock.calls.map((call) => call.arguments).filter((args) => args[1] === 700)
-          .length === 0,
+          .length,
+        0,
       );
     });
 
@@ -133,7 +133,7 @@ describe("Editor scrollbar activity", () => {
   it("reveals an explicit cursor command inside the viewport without requiring a scroll", async () => {
     await lumine.commands.dispatch(element, "core:move-down");
     assert.equal(editor.getCursorBufferPosition().row, 1);
-    assert.ok(component.getScrollTop() === 0);
+    assert.equal(component.getScrollTop(), 0);
     assert.equal(revealed(), true);
     clock.tick(700);
     assert.equal(revealed(), false);
@@ -152,9 +152,10 @@ describe("Editor scrollbar activity", () => {
     assert.equal(component.getScrollLeft(), 40);
     component.refs.scrollContainer.dispatchEvent(new Event("scroll"));
     assert.equal(revealed(), false);
-    assert.ok(
+    assert.equal(
       window.setTimeout.mock.calls.map((call) => call.arguments).filter((args) => args[1] === 700)
-        .length === 0,
+        .length,
+      0,
     );
   });
 
@@ -177,8 +178,8 @@ describe("Editor scrollbar activity", () => {
   for (const command of ["core:move-up", "editor:scroll-up", "editor:scroll-to-cursor"]) {
     it(`reveals handled ${command} at the document boundary`, async () => {
       await lumine.commands.dispatch(element, command);
-      assert.ok(editor.getCursorBufferPosition().row === 0);
-      assert.ok(component.getScrollTop() === 0);
+      assert.equal(editor.getCursorBufferPosition().row, 0);
+      assert.equal(component.getScrollTop(), 0);
       assert.equal(revealed(), true);
       clock.tick(700);
       assert.equal(revealed(), false);
@@ -202,9 +203,10 @@ describe("Editor scrollbar activity", () => {
     window.setTimeout.mock.resetCalls();
     editor.moveRight();
     assert.equal(lumine.scrollbars.reveal(element), false);
-    assert.ok(
+    assert.equal(
       window.setTimeout.mock.calls.map((call) => call.arguments).filter((args) => args[1] === 700)
-        .length === 0,
+        .length,
+      0,
     );
   });
 
@@ -273,9 +275,10 @@ describe("Editor scrollbar activity", () => {
       assert.equal(revealed(), true);
       pointer(scrollbar.element, "pointerup", position);
       assert.equal(revealed(), false);
-      assert.ok(
+      assert.equal(
         window.setTimeout.mock.calls.map((call) => call.arguments).filter((args) => args[1] === 700)
-          .length === 0,
+          .length,
+        0,
       );
     });
   }
@@ -293,9 +296,10 @@ describe("Editor scrollbar activity", () => {
       component.setScrollLeft(40);
       assert.ok(!component.scrollbarActivity);
       assert.equal(component.revealScrollbars(), false);
-      assert.ok(
+      assert.equal(
         window.setTimeout.mock.calls.map((call) => call.arguments).filter((args) => args[1] === 700)
-          .length === 0,
+          .length,
+        0,
       );
       assert.equal(component.refs.scrollContainer.classList.contains("is-persistent"), true);
     });

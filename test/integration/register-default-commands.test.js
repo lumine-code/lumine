@@ -41,13 +41,10 @@ describe("registerDefaultCommands", () => {
       const actual = listener.didDispatch.call({ getModel: () => model }, { stopPropagation() {} });
       if (rejected) {
         await Promise.resolve(actual).then((result) => assert.deepEqual(result, false));
-        assert.ok(
-          notificationManager.addError.mock.calls.some((call) =>
-            isDeepStrictEqual(call.arguments, [
-              "Unable to complete the editor command.",
-              { detail: "editor:indent: Indent failed", dismissable: true },
-            ]),
-          ),
+        globalThis.assertCalledWith(
+          notificationManager.addError,
+          "Unable to complete the editor command.",
+          { detail: "editor:indent: Indent failed", dismissable: true },
         );
       } else {
         await Promise.resolve(actual).then((result) => assert.deepEqual(result, "indented"));
@@ -72,18 +69,15 @@ describe("registerDefaultCommands", () => {
 
       await listener.didDispatch.call({ getModel: () => model }, { stopPropagation() {} });
 
-      assert.deepEqual(
-        notificationManager.addInfo.mock.calls.map((call) => call.arguments),
+      assert.deepEqual(globalThis.callArgs(notificationManager.addInfo), [
         [
-          [
-            message,
-            {
-              detail: "source.python\nmeta[tuple]\nraw`scope",
-              dismissable: true,
-            },
-          ],
+          message,
+          {
+            detail: "source.python\nmeta[tuple]\nraw`scope",
+            dismissable: true,
+          },
         ],
-      );
+      ]);
     });
   }
 
@@ -188,10 +182,7 @@ describe("registerDefaultCommands", () => {
           await listener.didDispatch.call({ getModel: () => workspace }, mainEvent),
           1.2,
         );
-        assert.deepEqual(
-          main[method].mock.calls.map((call) => call.arguments),
-          [[]],
-        );
+        assert.deepEqual(globalThis.callArgs(main[method]), [[]]);
         assert.equal(detached[method].mock.callCount(), 0);
 
         main[method].mock.resetCalls();
@@ -201,10 +192,7 @@ describe("registerDefaultCommands", () => {
           await listener.didDispatch.call({ getModel: () => workspace }, detachedEvent),
           1.5,
         );
-        assert.deepEqual(
-          detached[method].mock.calls.map((call) => call.arguments),
-          [[]],
-        );
+        assert.deepEqual(globalThis.callArgs(detached[method]), [[]]);
         assert.equal(main[method].mock.callCount(), 0);
         assert.equal(workspace.getFocusedWindow.mock.callCount(), 0);
       });
@@ -268,10 +256,7 @@ describe("registerDefaultCommands", () => {
 
       didDispatch();
 
-      assert.deepEqual(
-        send.mock.calls.map((call) => call.arguments),
-        [["command", "application:reload-all-windows"]],
-      );
+      assert.deepEqual(globalThis.callArgs(send), [["command", "application:reload-all-windows"]]);
       send.mock.resetCalls();
     }
   });
@@ -289,10 +274,9 @@ describe("registerDefaultCommands", () => {
 
       listener.didDispatch();
 
-      assert.deepEqual(
-        send.mock.calls.map((call) => call.arguments),
-        [["command", "application:restart-window-in-developer-mode"]],
-      );
+      assert.deepEqual(globalThis.callArgs(send), [
+        ["command", "application:restart-window-in-developer-mode"],
+      ]);
       send.mock.resetCalls();
     }
   });
@@ -357,17 +341,14 @@ describe("registerDefaultCommands", () => {
       );
       assert.equal(dispatch(commands, "core:toggle-vcs-ignored-paths"), true);
       assert.equal(dispatch(commands, "core:toggle-vcs-ignored-paths"), true);
-      assert.deepEqual(
-        config.get.mock.calls.map((call) => call.arguments),
-        [["core.excludeVcsIgnoredPaths"], ["core.excludeVcsIgnoredPaths"]],
-      );
-      assert.deepEqual(
-        config.set.mock.calls.map((call) => call.arguments),
-        [
-          ["core.excludeVcsIgnoredPaths", false],
-          ["core.excludeVcsIgnoredPaths", true],
-        ],
-      );
+      assert.deepEqual(globalThis.callArgs(config.get), [
+        ["core.excludeVcsIgnoredPaths"],
+        ["core.excludeVcsIgnoredPaths"],
+      ]);
+      assert.deepEqual(globalThis.callArgs(config.set), [
+        ["core.excludeVcsIgnoredPaths", false],
+        ["core.excludeVcsIgnoredPaths", true],
+      ]);
       assert.equal(project.refreshFilePaths.mock.callCount(), 0);
     });
 
@@ -420,10 +401,7 @@ describe("registerDefaultCommands", () => {
         "Crawl the project again and update the shared file index.",
       );
       assert.equal(dispatch(commands, "core:refresh-file-index"), refresh);
-      assert.deepEqual(
-        project.refreshFilePaths.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(project.refreshFilePaths), [[]]);
     });
   });
 

@@ -207,10 +207,7 @@ describe("Modal panel departure policy", () => {
         }),
       );
       await frames();
-      assert.deepEqual(
-        tab.mock.calls.map((call) => call.arguments),
-        [[select.element]],
-      );
+      assert.deepEqual(globalThis.callArgs(tab), [[select.element]]);
       assert.equal(select.popup, null);
       assert.equal(document.activeElement, button);
       assert.equal(panel.isVisible(), true);

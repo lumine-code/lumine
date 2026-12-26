@@ -33,10 +33,7 @@ describe("longest-line measurement lifetime", () => {
       assert.equal(component.longestLineToMeasure, null);
 
       component.queryLongestLine();
-      assert.deepEqual(
-        component.requestLineToMeasure.mock.calls.map((call) => call.arguments),
-        [[0, line]],
-      );
+      assert.deepEqual(globalThis.callArgs(component.requestLineToMeasure), [[0, line]]);
       const element = document.createElement("div");
       element.appendChild(document.createElement("span"));
       t.mock.method(

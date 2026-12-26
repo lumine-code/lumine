@@ -906,8 +906,7 @@ process.stdout.write(JSON.stringify(require(${JSON.stringify(main)})));
     for (const source of sources) {
       assert.equal(requireModule(source), 42, source);
       assert.equal(
-        read.mock.calls.map((call) => call.arguments).filter(([filename]) => filename === source)
-          .length,
+        globalThis.callArgs(read).filter(([filename]) => filename === source).length,
         1,
         source,
       );

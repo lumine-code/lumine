@@ -56,14 +56,8 @@ describe("GrammarRegistry", () => {
       const replacement = grammarRegistry.loadGrammarSync(grammarPath);
 
       assert.equal(grammarRegistry.grammarForId(grammar.scopeName), replacement);
-      assert.deepEqual(
-        removed.mock.calls.map((call) => call.arguments),
-        [[other], [grammar]],
-      );
-      assert.deepEqual(
-        added.mock.calls.map((call) => call.arguments),
-        [[replacement]],
-      );
+      assert.deepEqual(globalThis.callArgs(removed), [[other], [grammar]]);
+      assert.deepEqual(globalThis.callArgs(added), [[replacement]]);
       assert.equal(buffer.getLanguageMode(), mode);
       assert.equal(replace.mock.callCount(), 0);
       assert.equal(rebuild.mock.callCount(), 0);
@@ -133,7 +127,7 @@ describe("GrammarRegistry", () => {
   });
 
   describe(".assignLanguageMode(buffer, languageId)", () => {
-    it("assigns to the buffer a language mode with the given language id", async () => {
+    it("assigns to the buffer a language mode with the given language id", () => {
       grammarRegistry.loadGrammarSync(
         require.resolve("language-javascript/grammars/javascript.json"),
       );
@@ -329,7 +323,7 @@ describe("GrammarRegistry", () => {
   });
 
   describe(".maintainLanguageMode(buffer)", () => {
-    it("assigns a grammar to the buffer based on its path", async () => {
+    it("assigns a grammar to the buffer based on its path", () => {
       const buffer = createBuffer();
 
       grammarRegistry.loadGrammarSync(
@@ -434,7 +428,7 @@ describe("GrammarRegistry", () => {
       assert.equal(buffer.getLanguageMode().getLanguageId(), "source.css");
     });
 
-    it("returns a disposable that can be used to stop the registry from updating the buffer", async () => {
+    it("returns a disposable that can be used to stop the registry from updating the buffer", () => {
       const buffer = createBuffer();
       grammarRegistry.loadGrammarSync(
         require.resolve("language-javascript/grammars/javascript.json"),
@@ -460,7 +454,7 @@ describe("GrammarRegistry", () => {
       assert.equal(retainedBufferCount(grammarRegistry), 0);
     });
 
-    it("doesn't do anything when called a second time with the same buffer", async () => {
+    it("doesn't do anything when called a second time with the same buffer", () => {
       const buffer = createBuffer();
       grammarRegistry.loadGrammarSync(
         require.resolve("language-javascript/grammars/javascript.json"),
@@ -961,8 +955,7 @@ describe("GrammarRegistry", () => {
 
       assert.equal((await grammarRegistry.selectGrammarAsync(filePath)).scopeName, "source.python");
       assert.equal(
-        read.mock.calls.map((call) => call.arguments).filter(([readPath]) => readPath === filePath)
-          .length,
+        globalThis.callArgs(read).filter(([readPath]) => readPath === filePath).length,
         1,
       );
       assert.equal(syncRead.mock.callCount(), 0);
@@ -1179,9 +1172,7 @@ describe("GrammarRegistry", () => {
 
       assert.equal(await grammarRegistry.selectGrammarAsync("removed.py"), plainText);
       assert.equal(
-        read.mock.calls
-          .map((call) => call.arguments)
-          .filter(([filePath]) => filePath === "removed.py").length,
+        globalThis.callArgs(read).filter(([filePath]) => filePath === "removed.py").length,
         1,
       );
     });
@@ -1223,9 +1214,7 @@ describe("GrammarRegistry", () => {
 
       assert.equal(await grammarRegistry.selectGrammarAsync("test.custom-change"), javascript);
       assert.equal(
-        read.mock.calls
-          .map((call) => call.arguments)
-          .filter(([filePath]) => filePath === "test.custom-change").length,
+        globalThis.callArgs(read).filter(([filePath]) => filePath === "test.custom-change").length,
         1,
       );
     });

@@ -136,18 +136,9 @@ describe("targeted key binding hints", () => {
       { keystrokes: "ctrl-k ctrl-y", command: "hint:alternate" },
       { keystrokes: "ctrl-k ctrl-x", command: "hint:chord" },
     ]);
-    assert.deepEqual(
-      find.mock.calls.map((call) => call.arguments),
-      [[]],
-    );
-    assert.deepEqual(
-      matchesEditor.mock.calls.map((call) => call.arguments),
-      [[".hint-editor"]],
-    );
-    assert.deepEqual(
-      matchesWorkspace.mock.calls.map((call) => call.arguments),
-      [[".hint-editor"]],
-    );
+    assert.deepEqual(globalThis.callArgs(find), [[]]);
+    assert.deepEqual(globalThis.callArgs(matchesEditor), [[".hint-editor"]]);
+    assert.deepEqual(globalThis.callArgs(matchesWorkspace), [[".hint-editor"]]);
     assert.equal(dispatch.mock.callCount(), 0);
     assert.equal(keymaps.queuedKeystrokes, queued);
     assert.equal(keymaps.pendingPartialMatches, pending);

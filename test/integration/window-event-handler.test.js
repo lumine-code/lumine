@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { constant } = require("@lumine-code/underscore-plus");
 const KeymapManager = require("../../src/keymap-manager");
 const WindowEventHandler = require("../../src/window-event-handler");
@@ -152,11 +151,7 @@ describe("WindowEventHandler", () => {
           // The effective ratio includes both monitor DPI and page zoom.
           notify(-18, { x: 240 * devicePixelRatio, y: 32 * devicePixelRatio });
 
-          assert.ok(
-            auxiliary.document.elementFromPoint.mock.calls.some((call) =>
-              isDeepStrictEqual(call.arguments, [240, 32]),
-            ),
-          );
+          globalThis.assertCalledWith(auxiliary.document.elementFromPoint, 240, 32);
           assert.equal(caption.mock.callCount(), 1);
           assert.equal(caption.mock.calls.at(-1).arguments[0] instanceof auxiliary.Event, true);
         } finally {
@@ -181,11 +176,7 @@ describe("WindowEventHandler", () => {
       try {
         notify(-18, { x: 240, y: 32 });
 
-        assert.ok(
-          auxiliary.document.elementFromPoint.mock.calls.some((call) =>
-            isDeepStrictEqual(call.arguments, [240, 32]),
-          ),
-        );
+        globalThis.assertCalledWith(auxiliary.document.elementFromPoint, 240, 32);
         assert.equal(caption.mock.callCount(), 0);
       } finally {
         titleBar.remove();
@@ -232,11 +223,7 @@ describe("WindowEventHandler", () => {
 
         assert.equal(first.document.elementFromPoint.mock.callCount(), 0);
         assert.equal(firstCaption.mock.callCount(), 0);
-        assert.ok(
-          second.document.elementFromPoint.mock.calls.some((call) =>
-            isDeepStrictEqual(call.arguments, [240, 32]),
-          ),
-        );
+        globalThis.assertCalledWith(second.document.elementFromPoint, 240, 32);
         assert.equal(secondCaption.mock.callCount(), 1);
       } finally {
         titleBar.remove();
@@ -441,11 +428,7 @@ describe("WindowEventHandler", () => {
 
       link.href = "mailto:issues@example.com";
       windowEventHandler.handleLinkClick(fakeEvent);
-      assert.ok(
-        lumine.shell.openExternal.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ["mailto:issues@example.com"]),
-        ),
-      );
+      globalThis.assertCalledWith(lumine.shell.openExternal, "mailto:issues@example.com");
       lumine.shell.openExternal.mock.resetCalls();
 
       link.href = "";
@@ -468,17 +451,10 @@ describe("WindowEventHandler", () => {
       windowEventHandler.handleLinkClick({ currentTarget: link, preventDefault() {} });
       await Promise.resolve();
 
-      assert.ok(
-        lumine.notifications.addWarning.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [
-            "Unable to open external link",
-            {
-              detail: error.message,
-              dismissable: true,
-            },
-          ]),
-        ),
-      );
+      globalThis.assertCalledWith(lumine.notifications.addWarning, "Unable to open external link", {
+        detail: error.message,
+        dismissable: true,
+      });
     });
 
     it('opens the "lumine://" links with URL handler', (t) => {
@@ -624,16 +600,8 @@ describe("WindowEventHandler", () => {
       lumine.dispatchApplicationMenuCommand("core:copy");
       lumine.dispatchApplicationMenuCommand("core:paste");
 
-      assert.ok(
-        lumine.applicationDelegate.performWebContentsAction.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ["copy"]),
-        ),
-      );
-      assert.ok(
-        lumine.applicationDelegate.performWebContentsAction.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ["paste"]),
-        ),
-      );
+      globalThis.assertCalledWith(lumine.applicationDelegate.performWebContentsAction, "copy");
+      globalThis.assertCalledWith(lumine.applicationDelegate.performWebContentsAction, "paste");
 
       lumine.applicationDelegate.performWebContentsAction.mock.resetCalls();
 

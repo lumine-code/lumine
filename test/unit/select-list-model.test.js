@@ -22,7 +22,7 @@ describe("SelectListModel", () => {
       )("cancel from callback"),
     );
     assert.equal(model._preparedSources?.has(items) ?? false, false);
-    assert.ok(model.getItemCount() === 0);
+    assert.equal(model.getItemCount(), 0);
   });
   it("reuses immutable snapshots while keeping mutable replacement and public copy semantics", () => {
     const items = Object.freeze([Object.freeze({ id: "a" }), Object.freeze({ id: "b" })]);
@@ -133,7 +133,7 @@ describe("SelectListModel", () => {
       const symbol = Symbol("symbol-item");
       const model = new SelectListModel({ items: [0, false, "text", symbol] });
 
-      assert.ok(model.getSelectedId() === 0);
+      assert.equal(model.getSelectedId(), 0);
       model.selectItem(false);
       assert.equal(model.getSelectedId(), false);
       model.selectId(symbol);
@@ -628,7 +628,7 @@ describe("SelectListModel", () => {
       model.update({ query: "a" });
 
       assert.equal(model.getSelectedItem(), "alpha");
-      assert.ok(model.getSelectedIndex() === 0);
+      assert.equal(model.getSelectedIndex(), 0);
     });
 
     it("selects none initially and after query changes when empty selection is allowed", () => {
@@ -670,7 +670,7 @@ describe("SelectListModel", () => {
       });
 
       assert.equal(model.getSelectedId(), "beta");
-      assert.ok(model.getSelectedIndex() === 0);
+      assert.equal(model.getSelectedIndex(), 0);
     });
 
     it("uses the previous filtered index when the selection is removed", () => {

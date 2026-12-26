@@ -893,11 +893,7 @@ describe("WorkspaceElement", () => {
             ),
           );
           root.paneContainer.dispatchEvent(event);
-          assert.ok(
-            getConfig.mock.calls.some((call) =>
-              isDeepStrictEqual(call.arguments, ["editor.ctrlWheelScrollsAllPanes"]),
-            ),
-          );
+          globalThis.assertCalledWith(getConfig, "editor.ctrlWheelScrollsAllPanes");
         }
       } finally {
         await lumine.workspace.discardEditorWindows();

@@ -45,7 +45,7 @@ describe("repository remote reads", () => {
     assert.equal(Object.isFrozen(remotes), true);
     assert.equal(Object.isFrozen(remote), true);
     assert.deepEqual(
-      request.mock.calls.map((call) => call.arguments).map(([operation]) => operation),
+      globalThis.callArgs(request).map(([operation]) => operation),
       ["readRemotes"],
     );
     assert.equal(repository.getStatusSnapshot().initialized, false);

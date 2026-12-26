@@ -1,7 +1,6 @@
 const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, mock, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const TextBuffer = require("../../src/text-buffer");
 const temp = require("../../spec/text-buffer-helpers/temp");
@@ -190,7 +189,7 @@ describe("custom marker range tracking", () => {
     buffer.insert([0, 2], "x");
     assert.equal(marker.isDestroyed(), true);
     assert.equal(onDestroy.mock.callCount(), 1);
-    assert.ok(layer.getMarkerCount() === 0);
+    assert.equal(layer.getMarkerCount(), 0);
   });
 
   it("does no extra indexed search or range materialization without a callback", () => {
@@ -443,12 +442,7 @@ describe("custom marker range tracking", () => {
       ]),
     );
     assert.equal(applied.mock.callCount(), 1);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        logged.mock.calls,
-        ["Error tracking marker ranges", error],
-      ),
-    );
+    globalThis.assertCalledWith(logged, "Error tracking marker ranges", error);
     layer.verifyHistorySnapshot(layer.createSnapshot());
     buffer.undo();
     assert.equal(buffer.getText(), "spri func\nsecond\n");

@@ -251,7 +251,7 @@ describe("Tree-sitter update budgets", () => {
     await editor.whenGrammarSettled();
     assert.ok(captures.mock.callCount() > 0);
     assert.ok(captures.mock.callCount() < 4);
-    for (const [, options] of captures.mock.calls.map((call) => call.arguments)) {
+    for (const [, options] of globalThis.callArgs(captures)) {
       assert.ok(options.startPosition.row > 700);
       assert.ok(options.endPosition.row < 900);
     }
@@ -347,9 +347,7 @@ describe("Tree-sitter update budgets", () => {
     assert.ok(first.at(-1).tags.filter((tag) => tag < 0).length > 2);
     assert.ok(boundaries.mock.callCount() > 0);
     assert.equal(
-      boundaries.mock.calls
-        .map((call) => call.arguments)
-        .every(([start]) => start.row < 64 || start.row >= 2944),
+      globalThis.callArgs(boundaries).every(([start]) => start.row < 64 || start.row >= 2944),
       true,
     );
     boundaries.mock.resetCalls();
@@ -394,9 +392,7 @@ describe("Tree-sitter update budgets", () => {
     }
     assert.ok(queries.mock.callCount() > 0);
     assert.equal(
-      queries.mock.calls
-        .map((call) => call.arguments)
-        .every(([start, end]) => end.row - start.row <= 3),
+      globalThis.callArgs(queries).every(([start, end]) => end.row - start.row <= 3),
       true,
     );
   });
@@ -464,7 +460,7 @@ describe("Tree-sitter update budgets", () => {
     await mode.atGrammarSettlement();
     assert.ok(boundaries.mock.callCount() > 0);
     assert.equal(
-      boundaries.mock.calls.map((call) => call.arguments).every(([start]) => start.row < 128),
+      globalThis.callArgs(boundaries).every(([start]) => start.row < 128),
       true,
     );
     assert.equal(mode.presentation.requestsByOwner.has(secondView), true);

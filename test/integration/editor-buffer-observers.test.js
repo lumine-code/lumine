@@ -114,18 +114,12 @@ describe("Workspace.observeTextEditorBuffers", () => {
     });
     const extra = await workspace.detachPane(workspace.paneForItem(editor));
     try {
-      assert.deepEqual(
-        started.mock.calls.map((call) => call.arguments),
-        [[editor]],
-      );
+      assert.deepEqual(globalThis.callArgs(started), [[editor]]);
       assert.equal(released.mock.callCount(), 0);
     } finally {
       await workspace.attachWindow(extra);
     }
-    assert.deepEqual(
-      started.mock.calls.map((call) => call.arguments),
-      [[editor]],
-    );
+    assert.deepEqual(globalThis.callArgs(started), [[editor]]);
     assert.equal(released.mock.callCount(), 0);
   });
 

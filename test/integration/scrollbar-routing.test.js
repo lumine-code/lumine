@@ -289,7 +289,7 @@ describe("Scrollbar event routing", () => {
     assert.equal(position[1].mock.callCount(), 0);
     assert.equal(position[2].mock.callCount(), 0);
     assert.deepEqual(
-      invalidate.mock.calls.map((call) => call.arguments).map(([controller]) => controller),
+      globalThis.callArgs(invalidate).map(([controller]) => controller),
       [inner.controller],
     );
     assert.ok(
@@ -308,15 +308,13 @@ describe("Scrollbar event routing", () => {
     const invalidate = t.mock.method(current.manager, "invalidate");
     current.scroll(ancestor);
     assert.deepEqual(
-      invalidate.mock.calls.map((call) => call.arguments).map(([controller]) => controller),
+      globalThis.callArgs(invalidate).map(([controller]) => controller),
       [inside.controller],
     );
     invalidate.mock.resetCalls();
     current.scroll(current.document);
     assert.deepEqual(
-      new Set(
-        invalidate.mock.calls.map((call) => call.arguments).map(([controller]) => controller),
-      ),
+      new Set(globalThis.callArgs(invalidate).map(([controller]) => controller)),
       new Set([inside.controller, outside.controller]),
     );
   });
@@ -348,10 +346,7 @@ describe("Scrollbar event routing", () => {
     current.scroll(old.ancestor);
     assert.equal(invalidate.mock.callCount(), 0);
     current.scroll(next.ancestor);
-    assert.deepEqual(
-      invalidate.mock.calls.map((call) => call.arguments),
-      [[port.controller]],
-    );
+    assert.deepEqual(globalThis.callArgs(invalidate), [[port.controller]]);
   });
 
   it("retires old-document routes when a scrollport is adopted", async (t) => {
@@ -496,9 +491,7 @@ describe("Scrollbar event routing", () => {
     const invalidate = t.mock.method(current.manager, "invalidate");
     ancestor.scrollTop = 30;
     current.scroll(ancestor);
-    assert.ok(
-      invalidate.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [port.controller])),
-    );
+    globalThis.assertCalledWith(invalidate, port.controller);
     current.drainWrites();
     assert.equal(port.controller.geometry, undefined);
     await current.flush();
@@ -524,9 +517,7 @@ describe("Scrollbar event routing", () => {
     const invalidate = t.mock.method(current.manager, "invalidate");
     nextAncestor.scrollTop = 30;
     current.scroll(nextAncestor);
-    assert.ok(
-      invalidate.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [port.controller])),
-    );
+    globalThis.assertCalledWith(invalidate, port.controller);
     current.drainWrites();
     assert.equal(port.controller.geometry, previous);
     await current.flush();

@@ -175,10 +175,10 @@ describe("Save confirmation", () => {
     buffer.setText("print('saved directly by the buffer')\n");
     await buffer.save();
     assert.equal(fs.readFileSync(filePath, "utf8"), "print('saved directly by the buffer')\n");
-    assert.deepEqual(
-      saved.mock.calls.map((call) => call.arguments),
-      [[{ path: filePath, autoSave: true }], [{ path: filePath }]],
-    );
+    assert.deepEqual(globalThis.callArgs(saved), [
+      [{ path: filePath, autoSave: true }],
+      [{ path: filePath }],
+    ]);
     assert.equal(added.mock.callCount(), 0);
 
     const detail = "The example warning has changed.";
@@ -327,10 +327,7 @@ describe("Save confirmation", () => {
     expectOriginalFile();
     click(notification, "Yes");
     await Promise.all([first.operation, second, third]);
-    assert.deepEqual(
-      saved.mock.calls.map((call) => call.arguments),
-      [[{ path: filePath }]],
-    );
+    assert.deepEqual(globalThis.callArgs(saved), [[{ path: filePath }]]);
     assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
   });
 
@@ -353,10 +350,7 @@ describe("Save confirmation", () => {
     await editor.save({ autoSave: true });
     assert.equal(manualSaves.length, 1);
     await Promise.all(manualSaves);
-    assert.deepEqual(
-      saved.mock.calls.map((call) => call.arguments),
-      [[{ path: filePath }]],
-    );
+    assert.deepEqual(globalThis.callArgs(saved), [[{ path: filePath }]]);
     assert.equal(fs.readFileSync(filePath, "utf8"), "updated after confirmation");
   });
 
@@ -428,10 +422,7 @@ describe("Save confirmation", () => {
     await editor.saveAs(copyPath, { autoSave: true });
     expectOriginalFile();
     assert.equal(fs.readFileSync(copyPath, "utf8"), changedText);
-    assert.deepEqual(
-      saved.mock.calls.map((call) => call.arguments),
-      [[{ path: copyPath, autoSave: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(saved), [[{ path: copyPath, autoSave: true }]]);
     assert.equal(editor.getPath(), copyPath);
     assert.equal(editor.getSaveConfirmation(), null);
     assert.equal(editor.canSaveAutomatically(), true);
@@ -485,10 +476,7 @@ describe("Save confirmation", () => {
     recovery.resolve(1);
 
     await assert.rejects(saving.operation, SaveCancelledError);
-    assert.deepEqual(
-      releaseRecovery.mock.calls.map((call) => call.arguments),
-      [[filePath, 1]],
-    );
+    assert.deepEqual(globalThis.callArgs(releaseRecovery), [[filePath, 1]]);
     expectOriginalFile();
   });
 

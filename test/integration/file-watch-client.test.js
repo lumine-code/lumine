@@ -112,10 +112,7 @@ describe("File watch client transport recovery", () => {
     service.enqueue(record, "changes", first);
     service.enqueue(record, "changes", second);
     await settlePromises();
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[first]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[first]]);
     assert.equal(record.state.inFlight, 1);
     clock.tick(250);
     await settlePromises();
@@ -127,13 +124,10 @@ describe("File watch client transport recovery", () => {
         { type: "ack", sequence: 2 },
       ],
     );
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[first], [second]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[first], [second]]);
     assert.equal(record.state.inFlight, null);
-    assert.ok(record.state.queuedEvents === 0);
-    assert.ok(client.acknowledgements.size === 0);
+    assert.equal(record.state.queuedEvents, 0);
+    assert.equal(client.acknowledgements.size, 0);
   });
 
   it("backs off failed acknowledgements and cancels retries on close", async () => {
@@ -157,7 +151,7 @@ describe("File watch client transport recovery", () => {
     clock.tick(60000);
     await settlePromises();
     assert.equal(requests.length, before);
-    assert.ok(client.acknowledgements.size === 0);
+    assert.equal(client.acknowledgements.size, 0);
   });
 
   it("discards obsolete retries when the service advanced despite a lost IPC reply", async () => {
@@ -194,7 +188,7 @@ describe("File watch client transport recovery", () => {
     clock.tick(60000);
     await settlePromises();
     assert.equal(requests.length, before);
-    assert.ok(client.acknowledgements.size === 0);
+    assert.equal(client.acknowledgements.size, 0);
   });
 
   it("does not restart acknowledgement retries after the client closes", async () => {
@@ -209,6 +203,6 @@ describe("File watch client transport recovery", () => {
     clock.tick(60000);
     await settlePromises();
     assert.equal(requests.length, before);
-    assert.ok(client.acknowledgements.size === 0);
+    assert.equal(client.acknowledgements.size, 0);
   });
 });

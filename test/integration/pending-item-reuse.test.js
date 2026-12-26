@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { Emitter } = require("@lumine-code/event-kit");
 const Environment = require("../../src/environment");
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
@@ -121,28 +120,14 @@ describe("Pending pane item reuse", () => {
     assert.equal(pane.getPendingItem(), item);
     assert.equal(pane.getActiveItem(), item);
     assert.equal(item.isDestroyed(), false);
-    assert.ok(
-      opened.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          { uri: "preview://b", pane, item, index: originalIndex },
-        ]),
-      ),
-    );
-    assert.ok(
-      uriChanged.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          {
-            item,
-            pane,
-            oldURI: "preview://a",
-            newURI: "preview://b",
-          },
-        ]),
-      ),
-    );
-    assert.ok(
-      hook.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["preview://b:uri-opened"])),
-    );
+    globalThis.assertCalledWith(opened, { uri: "preview://b", pane, item, index: originalIndex });
+    globalThis.assertCalledWith(uriChanged, {
+      item,
+      pane,
+      oldURI: "preview://a",
+      newURI: "preview://b",
+    });
+    globalThis.assertCalledWith(hook, "preview://b:uri-opened");
     assert.ok(workspace.destroyedItemURIs.includes("preview://a"));
     assert.ok(!workspace.destroyedItemURIs.includes("preview://b"));
     assert.equal(workspace.incoming.size, 0);
@@ -485,8 +470,8 @@ describe("Pending pane item reuse", () => {
     assert.deepEqual(workspace.getPaneItems(), []);
     assert.equal(created[0].isDestroyed(), true);
     assert.ok(
-      !hook.mock.calls
-        .map((call) => call.arguments)
+      !globalThis
+        .callArgs(hook)
         .map(([name]) => name)
         .includes(`${uri}:uri-opened`),
     );
@@ -742,9 +727,7 @@ describe("Pending pane item reuse", () => {
       assert.equal(await opening, undefined);
       assert.equal(item.isDestroyed(), true);
       assert.equal(
-        emit.mock.calls
-          .map((call) => call.arguments)
-          .some(([name, detail]) => name === "did-open" && detail != null),
+        globalThis.callArgs(emit).some(([name, detail]) => name === "did-open" && detail != null),
         false,
       );
       assert.equal(hook.mock.callCount(), 0);
@@ -763,9 +746,7 @@ describe("Pending pane item reuse", () => {
     next.request.gate.resolve();
     assert.equal(await next.opened, item);
     assert.ok(destination.getItems().includes(item));
-    assert.ok(
-      save.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["preview://b", "right"])),
-    );
+    globalThis.assertCalledWith(save, "preview://b", "right");
   });
 
   it("publishes item navigation and follows subscriptions across pane moves", async (t) => {
@@ -773,18 +754,12 @@ describe("Pending pane item reuse", () => {
     const uriChanged = t.mock.fn();
     const subscription = workspace.onDidChangePaneItemURI(uriChanged);
     item.setURI("preview://b");
-    assert.ok(
-      uriChanged.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          {
-            item,
-            pane,
-            oldURI: "preview://a",
-            newURI: "preview://b",
-          },
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(uriChanged, {
+      item,
+      pane,
+      oldURI: "preview://a",
+      newURI: "preview://b",
+    });
     const destination = pane.splitRight();
     pane.moveItemToPane(item, destination);
     item.setURI("preview://c");

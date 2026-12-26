@@ -170,11 +170,7 @@ describe("the system accent color", () => {
 
       await lumine.themes.refreshSystemAccentColor();
 
-      assert.ok(
-        lumine.themes.applicationDelegate.invokeApp.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, ["getAccentColor"]),
-        ),
-      );
+      globalThis.assertCalledWith(lumine.themes.applicationDelegate.invokeApp, "getAccentColor");
       assert.ok(accentStyleElement().textContent.includes("--accent-indicator-color: #0078d4;"));
     });
 

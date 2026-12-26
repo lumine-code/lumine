@@ -120,21 +120,18 @@ describe("GitRepositoryOperationProvider", () => {
     await operations.stageFiles(["one.txt"]);
     await operations.expandBlobToFile("output.txt", "abc");
 
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        gitHostClient.exec.mock.calls,
-        [["status"], workingDirectory, { priority: "interactive", allowedExitCodes: [0] }, true],
-      ),
+    globalThis.assertCalledWith(
+      gitHostClient.exec,
+      ["status"],
+      workingDirectory,
+      { priority: "interactive", allowedExitCodes: [0] },
+      true,
     );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        gitHostClient.performOperation.mock.calls,
-        [
-          context.repository.getHostDescriptor(),
-          "stageFiles",
-          [["one.txt"], { priority: "interactive" }],
-        ],
-      ),
+    globalThis.assertCalledWith(
+      gitHostClient.performOperation,
+      context.repository.getHostDescriptor(),
+      "stageFiles",
+      [["one.txt"], { priority: "interactive" }],
     );
     const [descriptor, name, args] = gitHostClient.performOperation.mock.calls.at(-1).arguments;
     assert.equal(descriptor, context.repository.getHostDescriptor());
@@ -989,7 +986,7 @@ describe("GitRepositoryOperationProvider", () => {
       ["init", "--initial-branch=main", `--separate-git-dir=${gitDirectory}`, "."],
       originalWorkingDirectory,
     );
-    assert.ok(initialized.exitCode === 0);
+    assert.equal(initialized.exitCode, 0);
     fs.renameSync(originalWorkingDirectory, movedWorkingDirectory);
     const descriptor = await discoverRepositoryDescriptorAsync(movedWorkingDirectory);
     const repository = new GitRepository(descriptor);

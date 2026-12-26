@@ -18,13 +18,10 @@ describe("fresh Git HEAD reads", () => {
     await provider.readHead("repository", { priority: "interactive", signal });
 
     const options = { priority: "interactive", signal, allowedExitCodes: [0, 1] };
-    assert.deepEqual(
-      runner.run.mock.calls.map((call) => call.arguments),
-      [
-        [["symbolic-ref", "--quiet", "HEAD"], "repository", options],
-        [["rev-parse", "--verify", "--quiet", "HEAD"], "repository", options],
-      ],
-    );
+    assert.deepEqual(globalThis.callArgs(runner.run), [
+      [["symbolic-ref", "--quiet", "HEAD"], "repository", options],
+      [["rev-parse", "--verify", "--quiet", "HEAD"], "repository", options],
+    ]);
   });
 
   it("reads unborn and detached HEAD and resolves linked worktree HEAD independently", async () => {

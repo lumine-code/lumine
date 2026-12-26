@@ -283,18 +283,15 @@ describe("Repository scan discovery ownership", () => {
       await new Promise((resolve) => setImmediate(resolve));
 
       if (state === "current") {
-        assert.deepEqual(
-          notifications.addWarning.mock.calls.map((call) => call.arguments),
+        assert.deepEqual(globalThis.callArgs(notifications.addWarning), [
           [
-            [
-              "Repository scan failed",
-              {
-                detail: failure.message,
-                dismissable: true,
-              },
-            ],
+            "Repository scan failed",
+            {
+              detail: failure.message,
+              dismissable: true,
+            },
           ],
-        );
+        ]);
       } else {
         assert.equal(notifications.addWarning.mock.callCount(), 0);
       }

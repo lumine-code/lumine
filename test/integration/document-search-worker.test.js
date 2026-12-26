@@ -16,10 +16,7 @@ describe("Document search worker in the renderer", () => {
       (error) => error === failure,
     );
     assert.equal(create.mock.callCount(), 1);
-    assert.deepEqual(
-      revoke.mock.calls.map((call) => call.arguments),
-      [[create.mock.calls.at(-1).result]],
-    );
+    assert.deepEqual(globalThis.callArgs(revoke), [[create.mock.calls.at(-1).result]]);
   });
 
   it("rejects a pending request and retires the transport on messageerror", async (t) => {
@@ -40,10 +37,7 @@ describe("Document search worker in the renderer", () => {
       worker.dispatchEvent(new MessageEvent("message", { data: { matches: [], done: true } }));
       assert.equal(search.pending, null);
       assert.equal(terminate.mock.callCount(), 1);
-      assert.deepEqual(
-        revoke.mock.calls.map((call) => call.arguments),
-        [[url]],
-      );
+      assert.deepEqual(globalThis.callArgs(revoke), [[url]]);
       await assert.rejects(search.request({ next: true }), { message });
     } finally {
       search.dispose();

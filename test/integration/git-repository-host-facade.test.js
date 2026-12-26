@@ -100,16 +100,16 @@ describe("GitRepository host facade", () => {
     const changed = t.mock.fn();
     const subscription = repo.onDidChangeCachedState(changed);
     await Promise.resolve();
-    assert.ok(repo.statusSnapshotSubscriberCount === 0);
-    assert.ok(repo.refsSnapshotSubscriberCount === 0);
+    assert.equal(repo.statusSnapshotSubscriberCount, 0);
+    assert.equal(repo.refsSnapshotSubscriberCount, 0);
     assert.ok(!(status.mock.callCount() > 0));
     assert.ok(!(refs.mock.callCount() > 0));
     assert.ok(!(read.mock.callCount() > 0));
     assert.ok(!(changed.mock.callCount() > 0));
     subscription.dispose();
     subscription.dispose();
-    assert.ok(repo.statusSnapshotSubscriberCount === 0);
-    assert.ok(repo.refsSnapshotSubscriberCount === 0);
+    assert.equal(repo.statusSnapshotSubscriberCount, 0);
+    assert.equal(repo.refsSnapshotSubscriberCount, 0);
   });
 
   it("does not notify passive observers for a response rejected after cancellation", async (t) => {
@@ -362,11 +362,11 @@ describe("GitRepository host facade", () => {
       )(controller.signal.reason),
     );
 
-    for (const [, , options] of getConfigValues.mock.calls.map((call) => call.arguments)) {
+    for (const [, , options] of globalThis.callArgs(getConfigValues)) {
       assert.notEqual(options.signal, controller.signal);
       assert.equal(options.signal.aborted, true);
     }
-    assert.ok(repo.repositoryReadControllers.size === 0);
+    assert.equal(repo.repositoryReadControllers.size, 0);
   });
 
   it("cancels one in-flight config read while preserving an independent caller", async (t) => {
@@ -396,7 +396,7 @@ describe("GitRepository host facade", () => {
     assert.equal(reads[1].signal.aborted, false);
     reads[1].resolve({ "user.email": "lumine@example.com" });
     assert.deepEqual(await batch, { "user.email": "lumine@example.com" });
-    assert.ok(repo.repositoryReadControllers.size === 0);
+    assert.equal(repo.repositoryReadControllers.size, 0);
   });
 
   it("discards a batched config result that finishes after its caller aborts", async (t) => {
@@ -415,7 +415,7 @@ describe("GitRepository host facade", () => {
           isDeepStrictEqual(error, expected)
       )(controller.signal.reason),
     );
-    assert.ok(repo.repositoryReadControllers.size === 0);
+    assert.equal(repo.repositoryReadControllers.size, 0);
   });
 
   it("reads the short HEAD from the latest status or refs refresh", async () => {
@@ -1128,7 +1128,7 @@ describe("GitRepository host facade", () => {
     assert.equal(repo.isDestroyed(), true);
     assert.equal(repo.emitter, null);
     assert.equal(repo.gitHostClient, null);
-    assert.ok(repo.repositoryReadControllers.size === 0);
+    assert.equal(repo.repositoryReadControllers.size, 0);
     assert.doesNotThrow(() => repo.destroy());
   });
 

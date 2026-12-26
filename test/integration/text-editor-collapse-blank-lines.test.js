@@ -347,8 +347,8 @@ describe("Collapsing whitespace preserves the reading position", () => {
     previousEditor.destroy();
     component.updateSync();
 
-    assert.ok(component.getScrollTop() === 0);
-    assert.ok(component.getMaxScrollTop() === 0);
+    assert.equal(component.getScrollTop(), 0);
+    assert.equal(component.getMaxScrollTop(), 0);
   });
 
   for (const ending of ["\n", "\r\n"]) {

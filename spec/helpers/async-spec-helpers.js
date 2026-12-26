@@ -33,7 +33,8 @@ async function conditionPromise(
     if (value) return value;
 
     if (now() - startTime > timeout) {
-      throw new Error(`Timed out waiting on ${description}`);
+      const detail = typeof description === "function" ? description() : description;
+      throw new Error(`Timed out waiting on ${detail}`);
     }
 
     await timeoutPromise(interval);

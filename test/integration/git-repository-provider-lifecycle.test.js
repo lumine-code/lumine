@@ -184,7 +184,7 @@ describe("Git repository provider filesystem lifecycle", () => {
     provider.sweepUnregisteredRepositories();
     provider.commitRepositoryForPath(repository, target);
     assert.equal(repository.isDestroyed(), true);
-    assert.ok(provider.pendingDescriptorsByPath.size === 0);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
     assert.deepEqual(Object.values(provider.pathToRepository), []);
   });
 
@@ -260,8 +260,8 @@ describe("Git repository provider filesystem lifecycle", () => {
     assert.equal(newer.isDestroyed(), false);
     provider.commitRepositoryForPath(newer, target);
     assert.equal(provider.getRepositoryForPath(target), newer);
-    assert.ok(provider.pendingDescriptorsByPath.size === 0);
-    assert.ok(provider.pendingDiscoveryRequestsByPath.size === 0);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
+    assert.equal(provider.pendingDiscoveryRequestsByPath.size, 0);
   });
 
   it("keeps an older accepted lookup alive when the newer overlapping lookup is abandoned", async () => {
@@ -272,8 +272,8 @@ describe("Git repository provider filesystem lifecycle", () => {
     assert.equal(provider.abandonRepositoryForPath(newer, target), true);
     assert.equal(older.isDestroyed(), false);
     assert.equal(provider.getRepositoryForPath(target), older);
-    assert.ok(provider.pendingDescriptorsByPath.size === 0);
-    assert.ok(provider.pendingDiscoveryRequestsByPath.size === 0);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
+    assert.equal(provider.pendingDiscoveryRequestsByPath.size, 0);
   });
 
   it("uses a new identity when Git is initialized again at the same path", async () => {
@@ -361,16 +361,16 @@ describe("Git repository provider filesystem lifecycle", () => {
     const runResult = t.mock.method(GitRunner.prototype, "runResult");
     const repositories = await Promise.all(files.map((file) => provider.repositoryForPath(file)));
     const marker = path.join(target, ".git");
-    const markerWalks = lstat.mock.calls
-      .map((call) => call.arguments)
+    const markerWalks = globalThis
+      .callArgs(lstat)
       .filter(([candidate, options]) => path.resolve(candidate) === marker && !options?.bigint);
-    const identityReads = stat.mock.calls
-      .map((call) => call.arguments)
+    const identityReads = globalThis
+      .callArgs(stat)
       .filter(
         ([candidate, options]) => path.resolve(candidate) === marker && options?.bigint === true,
       );
-    const ownershipProbes = runResult.mock.calls
-      .map((call) => call.arguments)
+    const ownershipProbes = globalThis
+      .callArgs(runResult)
       .filter(
         ([args, cwd]) =>
           args[0] === "rev-parse" &&
@@ -386,7 +386,7 @@ describe("Git repository provider filesystem lifecycle", () => {
     for (let index = 0; index < files.length; index++) {
       provider.commitRepositoryForPath(repositories[index], files[index]);
     }
-    assert.ok(provider.pendingDescriptorsByPath.size === 0);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
   });
 
   it("does not borrow a previous request's final identity after same-path replacement", async (t) => {

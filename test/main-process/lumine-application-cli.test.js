@@ -1,0 +1,958 @@
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const crypto = require("crypto");
+const electron = require("electron");
+const sinon = require("sinon").createSandbox();
+const LumineApplication = require("../../src/lumine-application");
+const parseCommandLine = require("../../src/parse-command-line");
+const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
+const LaunchScenario = require("../helpers/launch-scenario");
+
+describe("LumineApplication", function () {
+  let scenario;
+  beforeEach(async () => {
+    scenario = new LaunchScenario(sinon);
+    await scenario.init();
+  });
+  afterEach(() => scenario.destroy());
+
+  describe("command-line interface behavior", function () {
+    describe("with no open windows", function () {
+      // This is also the case when a user selects the application from the OS shell
+      it("opens an empty window", async function () {
+        await scenario.launch(parseCommandLine([]));
+        scenario.assert("[_ _]");
+      });
+
+      // This is also the case when a user clicks on a file in their file manager
+      it("opens a file", async function () {
+        await scenario.open(parseCommandLine(["a/1.md"]));
+        scenario.assert("[_ 1.md]");
+      });
+
+      // This is also the case when a user clicks on a folder in their file manager
+      // (or, on macOS, drags the folder to Lumine in their dock)
+      it("opens a directory", async function () {
+        await scenario.open(parseCommandLine(["a"]));
+        scenario.assert("[a _]");
+      });
+
+      it("opens a file with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a/1.md"]));
+        scenario.assert("[_ 1.md]");
+      });
+
+      it("opens a directory with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a"]));
+        scenario.assert("[a _]");
+      });
+
+      it("opens a file with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a/1.md"]));
+        scenario.assert("[_ 1.md]");
+      });
+
+      it("opens a directory with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a"]));
+        scenario.assert("[a _]");
+      });
+
+      describe("with previous window state", function () {
+        let app;
+
+        beforeEach(function () {
+          app = scenario.addApplication({
+            applicationJson: {
+              version: "1",
+              windows: [
+                { projectRoots: [scenario.convertRootPath("b")] },
+                { projectRoots: [scenario.convertRootPath("c")] },
+              ],
+            },
+          });
+        });
+
+        describe('with core.restorePreviousState set to "no"', function () {
+          beforeEach(function () {
+            app.config.set("core.restorePreviousState", "no");
+          });
+
+          it("doesn't restore windows when launched with no arguments", async function () {
+            await scenario.launch({ app });
+            scenario.assert("[_ _]");
+          });
+
+          it("doesn't restore windows when launched with paths to open", async function () {
+            await scenario.launch({ app, pathsToOpen: ["a/1.md"] });
+            scenario.assert("[_ 1.md]");
+          });
+
+          it("doesn't restore windows when --new-window is provided", async function () {
+            await scenario.launch({ app, newWindow: true });
+            scenario.assert("[_ _]");
+          });
+        });
+
+        describe('with core.restorePreviousState set to "yes"', function () {
+          beforeEach(function () {
+            app.config.set("core.restorePreviousState", "yes");
+          });
+
+          it("restores windows when launched with no arguments", async function () {
+            await scenario.launch({ app });
+            scenario.assert("[b _] [c _]");
+          });
+
+          it("doesn't restore windows when launched with paths to open", async function () {
+            await scenario.launch({ app, pathsToOpen: ["a/1.md"] });
+            scenario.assert("[_ 1.md]");
+          });
+
+          it("doesn't restore windows when --new-window is provided", async function () {
+            await scenario.launch({ app, newWindow: true });
+            scenario.assert("[_ _]");
+          });
+        });
+
+        describe('with core.restorePreviousState set to "always"', function () {
+          beforeEach(function () {
+            app.config.set("core.restorePreviousState", "always");
+          });
+
+          it("restores windows when launched with no arguments", async function () {
+            await scenario.launch({ app });
+            scenario.assert("[b _] [c _]");
+          });
+
+          it("restores windows when launched with a project path to open", async function () {
+            await scenario.launch({ app, pathsToOpen: ["a"] });
+            scenario.assert("[b _] [c _] [a _]");
+          });
+
+          it("restores windows when launched with a file path to open", async function () {
+            await scenario.launch({ app, pathsToOpen: ["a/1.md"] });
+            scenario.assert("[b _] [c 1.md]");
+          });
+
+          it("collapses new paths into restored windows when appropriate", async function () {
+            await scenario.launch({ app, pathsToOpen: ["b/2.md"] });
+            scenario.assert("[b 2.md] [c _]");
+          });
+
+          it("doesn't restore windows when --new-window is provided", async function () {
+            await scenario.launch({ app, newWindow: true });
+            scenario.assert("[_ _]");
+          });
+
+          it("doesn't restore windows on open, just launch", async function () {
+            await scenario.launch({ app, pathsToOpen: ["a"], newWindow: true });
+            await scenario.open(parseCommandLine(["b"]));
+            scenario.assert("[a _] [b _]");
+          });
+        });
+      });
+
+      describe("with unversioned application state", function () {
+        it('reads "initialPaths" as project roots', async function () {
+          const app = scenario.addApplication({
+            applicationJson: [
+              { initialPaths: [scenario.convertRootPath("a")] },
+              {
+                initialPaths: [scenario.convertRootPath("b"), scenario.convertRootPath("c")],
+              },
+            ],
+          });
+          app.config.set("core.restorePreviousState", "always");
+
+          await scenario.launch({ app });
+          scenario.assert("[a _] [b,c _]");
+        });
+
+        it("filters file paths from project root lists", async function () {
+          const app = scenario.addApplication({
+            applicationJson: [
+              {
+                initialPaths: [scenario.convertRootPath("b"), scenario.convertEditorPath("a/1.md")],
+              },
+            ],
+          });
+          app.config.set("core.restorePreviousState", "always");
+
+          await scenario.launch({ app });
+          scenario.assert("[b _]");
+        });
+      });
+    });
+
+    describe("with one empty window", function () {
+      beforeEach(async function () {
+        await scenario.preconditions("[_ _]");
+      });
+
+      // This is also the case when a user selects the application from the OS shell
+      it("opens a new, empty window", async function () {
+        await scenario.open(parseCommandLine([]));
+        scenario.assert("[_ _] [_ _]");
+      });
+
+      // This is also the case when a user clicks on a file in their file manager
+      it("opens a file", async function () {
+        await scenario.open(parseCommandLine(["a/1.md"]));
+        scenario.assert("[_ 1.md]");
+      });
+
+      // This is also the case when a user clicks on a folder in their file manager
+      it("opens a directory", async function () {
+        await scenario.open(parseCommandLine(["a"]));
+        scenario.assert("[a _]");
+      });
+
+      it("opens a file with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a/1.md"]));
+        scenario.assert("[_ 1.md]");
+      });
+
+      it("opens a directory with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a"]));
+        scenario.assert("[a _]");
+      });
+
+      it("reuses the empty window for a file with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a/1.md"]));
+        scenario.assert("[_ 1.md]");
+      });
+
+      it("reuses the empty window for a directory with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a"]));
+        scenario.assert("[a _]");
+      });
+
+      it("does not reuse an empty window when restoring a persistent window identity", async function () {
+        const windowStateId = crypto.randomUUID();
+
+        const restored = await scenario.open({
+          foldersToOpen: [scenario.convertRootPath("a")],
+          newWindow: true,
+          windowStateId,
+        });
+
+        scenario.assert("[_ _] [a _]");
+        assert.strictEqual(restored.windowStateId, windowStateId);
+      });
+    });
+
+    describe("with one window that has a project root", function () {
+      beforeEach(async function () {
+        await scenario.preconditions("[a _]");
+      });
+
+      // This is also the case when a user selects the application from the OS shell
+      it("opens a new, empty window", async function () {
+        await scenario.open(parseCommandLine([]));
+        scenario.assert("[a _] [_ _]");
+      });
+
+      // This is also the case when a user clicks on a file within the project root in their file manager
+      it("opens a file within the project root", async function () {
+        await scenario.open(parseCommandLine(["a/1.md"]));
+        scenario.assert("[a 1.md]");
+      });
+
+      it("keeps the window close listener count constant across repeated opens", async function () {
+        const window = scenario.getWindow(0);
+        const closeListenerCount = window.browserWindow.listenerCount("closed");
+
+        for (let i = 0; i < 12; i++) {
+          assert.strictEqual(await scenario.open(parseCommandLine(["a/1.md"])), window);
+        }
+
+        assert.strictEqual(window.browserWindow.listenerCount("closed"), closeListenerCount);
+        scenario.assert("[a 1.md]");
+      });
+
+      // This is also the case when a user clicks on a project root folder in their file manager
+      it("opens a directory that matches the project root", async function () {
+        await scenario.open(parseCommandLine(["a"]));
+        scenario.assert("[a _]");
+      });
+
+      // This is also the case when a user clicks on a file outside the project root in their file manager
+      it("opens a file outside the project root", async function () {
+        await scenario.open(parseCommandLine(["b/2.md"]));
+        scenario.assert("[a 2.md]");
+      });
+
+      // This is also the case when a user clicks on a new folder in their file manager
+      it("opens a directory other than the project root", async function () {
+        await scenario.open(parseCommandLine(["b"]));
+        scenario.assert("[a _] [b _]");
+      });
+
+      it("opens a file within the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a/1.md"]));
+        scenario.assert("[a 1.md]");
+      });
+
+      it("opens a directory that matches the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a"]));
+        scenario.assert("[a _]");
+      });
+
+      it("opens a file outside the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "b/2.md"]));
+        scenario.assert("[a 2.md]");
+      });
+
+      it("opens a directory other than the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "b"]));
+        scenario.assert("[a,b _]");
+      });
+
+      it("opens a file within the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a/1.md"]));
+        scenario.assert("[a _] [_ 1.md]");
+      });
+
+      it("opens a directory that matches the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a"]));
+        scenario.assert("[a _] [a _]");
+      });
+
+      it("opens a file outside the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "b/2.md"]));
+        scenario.assert("[a _] [_ 2.md]");
+      });
+
+      it("opens a directory other than the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "b"]));
+        scenario.assert("[a _] [b _]");
+      });
+    });
+
+    describe("with two windows, one with a project root and one empty", function () {
+      beforeEach(async function () {
+        await scenario.preconditions("[a _] [_ _]");
+      });
+
+      // This is also the case when a user selects the application from the OS shell
+      it("opens a new, empty window", async function () {
+        await scenario.open(parseCommandLine([]));
+        scenario.assert("[a _] [_ _] [_ _]");
+      });
+
+      // This is also the case when a user clicks on a file within the project root in their file manager
+      it("opens a file within the project root", async function () {
+        await scenario.open(parseCommandLine(["a/1.md"]));
+        scenario.assert("[a 1.md] [_ _]");
+      });
+
+      // This is also the case when a user clicks on a project root folder in their file manager
+      it("opens a directory that matches the project root", async function () {
+        await scenario.open(parseCommandLine(["a"]));
+        scenario.assert("[a _] [_ _]");
+      });
+
+      // This is also the case when a user clicks on a file outside the project root in their file manager
+      it("opens a file outside the project root", async function () {
+        await scenario.open(parseCommandLine(["b/2.md"]));
+        scenario.assert("[a _] [_ 2.md]");
+      });
+
+      // This is also the case when a user clicks on a new folder in their file manager
+      it("opens a directory other than the project root", async function () {
+        await scenario.open(parseCommandLine(["b"]));
+        scenario.assert("[a _] [b _]");
+      });
+
+      it("opens a file within the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a/1.md"]));
+        scenario.assert("[a 1.md] [_ _]");
+      });
+
+      it("opens a directory that matches the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a"]));
+        scenario.assert("[a _] [_ _]");
+      });
+
+      it("opens a file outside the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "b/2.md"]));
+        scenario.assert("[a _] [_ 2.md]");
+      });
+
+      it("opens a directory other than the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "b"]));
+        scenario.assert("[a _] [b _]");
+      });
+
+      it("opens a file within the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a/1.md"]));
+        scenario.assert("[a _] [_ 1.md]");
+      });
+
+      it("opens a directory that matches the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a"]));
+        scenario.assert("[a _] [a _]");
+      });
+
+      it("opens a file outside the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "b/2.md"]));
+        scenario.assert("[a _] [_ 2.md]");
+      });
+
+      it("opens a directory other than the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "b"]));
+        scenario.assert("[a _] [b _]");
+      });
+    });
+
+    describe("with two windows, one empty and one with a project root", function () {
+      beforeEach(async function () {
+        await scenario.preconditions("[_ _] [a _]");
+      });
+
+      // This is also the case when a user selects the application from the OS shell
+      it("opens a new, empty window", async function () {
+        await scenario.open(parseCommandLine([]));
+        scenario.assert("[_ _] [a _] [_ _]");
+      });
+
+      // This is also the case when a user clicks on a file within the project root in their file manager
+      it("opens a file within the project root", async function () {
+        await scenario.open(parseCommandLine(["a/1.md"]));
+        scenario.assert("[_ _] [a 1.md]");
+      });
+
+      // This is also the case when a user clicks on a project root folder in their file manager
+      it("opens a directory that matches the project root", async function () {
+        await scenario.open(parseCommandLine(["a"]));
+        scenario.assert("[_ _] [a _]");
+      });
+
+      // This is also the case when a user clicks on a file outside the project root in their file manager
+      it("opens a file outside the project root", async function () {
+        await scenario.open(parseCommandLine(["b/2.md"]));
+        scenario.assert("[_ 2.md] [a _]");
+      });
+
+      // This is also the case when a user clicks on a new folder in their file manager
+      it("opens a directory other than the project root", async function () {
+        await scenario.open(parseCommandLine(["b"]));
+        scenario.assert("[b _] [a _]");
+      });
+
+      it("opens a file within the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a/1.md"]));
+        scenario.assert("[_ _] [a 1.md]");
+      });
+
+      it("opens a directory that matches the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "a"]));
+        scenario.assert("[_ _] [a _]");
+      });
+
+      it("opens a file outside the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "b/2.md"]));
+        scenario.assert("[_ _] [a 2.md]");
+      });
+
+      it("opens a directory other than the project root with --add", async function () {
+        await scenario.open(parseCommandLine(["--add", "b"]));
+        scenario.assert("[_ _] [a,b _]");
+      });
+
+      it("opens a file within the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a/1.md"]));
+        scenario.assert("[_ 1.md] [a _]");
+      });
+
+      it("opens a directory that matches the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "a"]));
+        scenario.assert("[a _] [a _]");
+      });
+
+      it("opens a file outside the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "b/2.md"]));
+        scenario.assert("[_ 2.md] [a _]");
+      });
+
+      it("opens a directory other than the project root with --new-window", async function () {
+        await scenario.open(parseCommandLine(["--new-window", "b"]));
+        scenario.assert("[b _] [a _]");
+      });
+    });
+
+    describe("--wait", function () {
+      it("kills the specified pid after a newly-opened window is closed", async function () {
+        const [w0] = await scenario.launch(
+          parseCommandLine(["--new-window", "--wait", "--pid", "101"]),
+        );
+        const w1 = await scenario.open(
+          parseCommandLine(["--new-window", "--wait", "--pid", "202"]),
+        );
+
+        assert.equal(scenario.killedPids.length, 0);
+
+        w0.browserWindow.emit("closed");
+        assert.deepEqual(scenario.killedPids, [101]);
+
+        w1.browserWindow.emit("closed");
+        assert.deepEqual(scenario.killedPids, [101, 202]);
+      });
+
+      it("kills the specified pid after all newly-opened files in an existing window are closed", async function () {
+        const [w] = await scenario.launch(parseCommandLine(["--new-window", "a"]));
+        const app = scenario.getApplication(0);
+        await scenario.open(
+          parseCommandLine(["--add", "--wait", "--pid", "303", "a/1.md", "b/2.md"]),
+        );
+        scenario.assert("[a 1.md,2.md]");
+
+        assert.equal(scenario.killedPids.length, 0);
+
+        app.windowDidClosePathWithWaitSession(w, scenario.convertEditorPath("b/2.md"));
+        assert.equal(scenario.killedPids.length, 0);
+        app.windowDidClosePathWithWaitSession(w, scenario.convertEditorPath("a/1.md"));
+        assert.deepEqual(scenario.killedPids, [303]);
+        assert.equal(app.waitSessionsByWindow.has(w), false);
+      });
+
+      it("kills the specified pid after a newly-opened directory in an existing window is closed", async function () {
+        const [w] = await scenario.launch(parseCommandLine(["--new-window", "a"]));
+        await scenario.open(parseCommandLine(["--add", "--wait", "--pid", "404", "b"]));
+        scenario.assert("[a,b _]");
+
+        assert.equal(scenario.killedPids.length, 0);
+
+        scenario
+          .getApplication(0)
+          .windowDidClosePathWithWaitSession(w, scenario.convertRootPath("b"));
+        assert.deepEqual(scenario.killedPids, [404]);
+      });
+
+      it("releases concurrent waiters in one window as their files or the window close", async function () {
+        const windowPid = 500;
+        const singleFilePids = [501, 502, 503, 504, 505, 506];
+        const twoFilePids = [507, 508, 509, 510, 511, 512];
+        const [window] = await scenario.launch(
+          parseCommandLine(["--new-window", "--wait", "--pid", String(windowPid)]),
+        );
+        const app = scenario.getApplication(0);
+        const closeListenerCount = window.browserWindow.listenerCount("closed");
+
+        const openedWindows = await Promise.all([
+          ...singleFilePids.map((pid) =>
+            scenario.open(parseCommandLine(["--wait", "--pid", String(pid), "a/1.md"])),
+          ),
+          ...twoFilePids.map((pid) =>
+            scenario.open(parseCommandLine(["--wait", "--pid", String(pid), "a/1.md", "b/2.md"])),
+          ),
+        ]);
+
+        assert.equal(
+          openedWindows.every((openedWindow) => openedWindow === window),
+          true,
+        );
+        scenario.assert("[_ 1.md,2.md]");
+        assert.equal(scenario.killedPids.length, 0);
+        assert.strictEqual(window.browserWindow.listenerCount("closed"), closeListenerCount);
+
+        app.windowDidClosePathWithWaitSession(window, scenario.convertEditorPath("a/1.md"));
+        assert.deepEqual(
+          scenario.killedPids.toSorted((a, b) => a - b),
+          singleFilePids,
+        );
+
+        window.close();
+        assert.deepEqual(
+          scenario.killedPids.toSorted((a, b) => a - b),
+          [windowPid, ...singleFilePids, ...twoFilePids],
+        );
+      });
+    });
+
+    describe("lumine:// URLs", function () {
+      describe("with a package-name host", function () {
+        it("routes a URI away from a closing window", async function () {
+          const [closing] = await scenario.launch(parseCommandLine(["a"]));
+          const app = scenario.getApplication(0);
+          app.packages = { getAvailablePackageMetadata: () => [] };
+          closing.closing = true;
+          const uri = "lumine://package-without-url-main/after-close";
+
+          const [opened] = await scenario.open(parseCommandLine([uri]));
+          assert.notStrictEqual(opened, closing);
+          assert.equal(closing.sendURIMessage.called, false);
+          opened.emit("window:loaded");
+          assert.equal(opened.sendURIMessage.calledWith(uri), true);
+        });
+
+        it("retargets a URI if the selected window refuses it while closing", async function () {
+          const [closing] = await scenario.launch(parseCommandLine(["a"]));
+          const app = scenario.getApplication(0);
+          app.packages = { getAvailablePackageMetadata: () => [] };
+          closing.sendURIMessage = sinon.stub().callsFake(async () => {
+            closing.closing = true;
+            return false;
+          });
+          closing.focus.resetHistory();
+          const uri = "lumine://package-without-url-main/after-close";
+
+          const [opened] = await scenario.open(parseCommandLine([uri]));
+          assert.notStrictEqual(opened, closing);
+          assert.equal(closing.focus.called, false);
+          opened.emit("window:loaded");
+          assert.equal(opened.sendURIMessage.calledWith(uri), true);
+        });
+
+        it("loads the package's urlMain in a new window", async function () {
+          await scenario.launch({});
+
+          const app = scenario.getApplication(0);
+          app.packages = {
+            getAvailablePackageMetadata: () => [
+              { name: "package-with-url-main", urlMain: "some/url-main" },
+            ],
+            resolvePackagePath: () => path.resolve("packages/package-with-url-main"),
+          };
+
+          const [w1, w2] = await scenario.open(
+            parseCommandLine([
+              "lumine://package-with-url-main/test1",
+              "lumine://package-with-url-main/test2",
+            ]),
+          );
+
+          assert.strictEqual(
+            w1.loadSettings.windowInitializationScript,
+            path.resolve("packages/package-with-url-main/some/url-main"),
+          );
+          assert.strictEqual(w1.loadSettings.urlToOpen, "lumine://package-with-url-main/test1");
+
+          assert.strictEqual(
+            w2.loadSettings.windowInitializationScript,
+            path.resolve("packages/package-with-url-main/some/url-main"),
+          );
+          assert.strictEqual(w2.loadSettings.urlToOpen, "lumine://package-with-url-main/test2");
+        });
+
+        it("sends a URI message to the most recently focused non-spec window", async function () {
+          const [w0] = await scenario.launch({});
+          const w1 = await scenario.open(parseCommandLine(["--new-window"]));
+          const w2 = await scenario.open(parseCommandLine(["--new-window"]));
+          const w3 = await scenario.open(parseCommandLine(["--test", "a/1.md"]));
+
+          const app = scenario.getApplication(0);
+          app.packages = {
+            getAvailablePackageMetadata: () => [],
+          };
+
+          const [uw] = await scenario.open(
+            parseCommandLine(["lumine://package-without-url-main/test"]),
+          );
+          assert.strictEqual(uw, w2);
+
+          assert.equal(
+            w2.sendURIMessage.calledWith("lumine://package-without-url-main/test"),
+            true,
+          );
+          assert.strictEqual(w2.focus.callCount, 2);
+
+          for (const other of [w0, w1, w3]) {
+            assert.equal(other.sendURIMessage.called, false);
+          }
+        });
+
+        it("creates a new window and sends a URI message to it once it loads", async function () {
+          const [w0] = await scenario.launch(parseCommandLine(["--test", "a/1.md"]));
+
+          const app = scenario.getApplication(0);
+          app.packages = {
+            getAvailablePackageMetadata: () => [],
+          };
+
+          const [uw] = await scenario.open(
+            parseCommandLine(["lumine://package-without-url-main/test"]),
+          );
+          assert.notStrictEqual(uw, w0);
+          assert.strictEqual(
+            uw.loadSettings.windowInitializationScript,
+            path.resolve(__dirname, "../../src/initialize-application-window.js"),
+          );
+
+          uw.emit("window:loaded");
+          assert.equal(
+            uw.sendURIMessage.calledWith("lumine://package-without-url-main/test"),
+            true,
+          );
+        });
+      });
+
+      describe('with a "core" host', function () {
+        it("sends a URI message to the most recently focused non-spec window that owns the open locations", async function () {
+          const [w0] = await scenario.launch(parseCommandLine(["a"]));
+          const w1 = await scenario.open(parseCommandLine(["--new-window", "a"]));
+          const w2 = await scenario.open(parseCommandLine(["--new-window", "b"]));
+
+          const uri = `lumine://core/open/file?filename=${encodeURIComponent(
+            scenario.convertEditorPath("a/1.md"),
+          )}`;
+          const [uw] = await scenario.open(parseCommandLine([uri]));
+          assert.strictEqual(uw, w1);
+          assert.equal(w1.sendURIMessage.calledWith(uri), true);
+
+          for (const other of [w0, w2]) {
+            assert.equal(other.sendURIMessage.called, false);
+          }
+        });
+
+        it("creates a new window and sends a URI message to it once it loads", async function () {
+          const [w0] = await scenario.launch(parseCommandLine(["--test", "a/1.md"]));
+
+          const uri = `lumine://core/open/file?filename=${encodeURIComponent(
+            scenario.convertEditorPath("b/2.md"),
+          )}`;
+          const [uw] = await scenario.open(parseCommandLine([uri]));
+          assert.notStrictEqual(uw, w0);
+
+          uw.emit("window:loaded");
+          assert.equal(uw.sendURIMessage.calledWith(uri), true);
+        });
+      });
+    });
+
+    it("opens a file to a specific line number", async function () {
+      await scenario.open(parseCommandLine(["a/1.md:10"]));
+      scenario.assert("[_ 1.md]");
+
+      const w = scenario.getWindow(0);
+      assert.equal(w._locations.length, 1);
+      assert.strictEqual(w._locations[0].initialLine, 9);
+      assert.equal(w._locations[0].initialColumn, null);
+    });
+
+    it("opens a file to a specific line number and column", async function () {
+      await scenario.open(parseCommandLine(["b/2.md:12:5"]));
+      scenario.assert("[_ 2.md]");
+
+      const w = scenario.getWindow(0);
+      assert.equal(w._locations.length, 1);
+      assert.strictEqual(w._locations[0].initialLine, 11);
+      assert.strictEqual(w._locations[0].initialColumn, 4);
+    });
+
+    it("opens a directory with a non-file protocol", async function () {
+      await scenario.open(parseCommandLine(["remote://server:3437/some/directory/path"]));
+
+      const w = scenario.getWindow(0);
+      assert.equal(w._locations.length, 1);
+      assert.strictEqual(w._locations[0].pathToOpen, "remote://server:3437/some/directory/path");
+      assert.equal(w._locations[0].exists, false);
+      assert.equal(w._locations[0].isDirectory, false);
+      assert.equal(w._locations[0].isFile, false);
+    });
+
+    for (const [description, input] of [
+      ["a trailing separator", (root) => root + path.sep],
+      ["parent segments", (root) => root + path.sep + ".." + path.sep + "a" + path.sep],
+      ...(process.platform === "win32"
+        ? [
+            ["a lowercase drive letter", (root) => root[0].toLowerCase() + root.slice(1)],
+            ["forward slashes", (root) => root.replaceAll("\\", "/")],
+          ]
+        : []),
+    ]) {
+      it(`normalizes an absolute directory path with ${description} before creating the window`, async function () {
+        const app = scenario.addApplication();
+        const projectRoot = scenario.convertRootPath("a");
+
+        const window = await app.openPaths({
+          pathsToOpen: [input(projectRoot)],
+          executedFrom: scenario.root,
+        });
+
+        assert.strictEqual(window.loadSettings.locationsToOpen[0].pathToOpen, projectRoot);
+        assert.equal(window.loadSettings.locationsToOpen[0].isDirectory, true);
+        assert.deepEqual(window.projectRoots, [projectRoot]);
+        scenario.assert("[a _]");
+      });
+    }
+
+    it("keeps the selected directory opener when a new window normalizes a trailing separator", async function () {
+      const app = scenario.addApplication();
+      const root = scenario.convertRootPath("a");
+      const directory = root + path.sep;
+      const window = await app.openPaths({
+        pathsToOpen: [directory],
+        opener: "directory-viewer",
+        openerPath: directory,
+        newWindow: true,
+      });
+
+      const [location] = window.loadSettings.locationsToOpen;
+      assert.strictEqual(location.pathToOpen, root);
+      assert.strictEqual(location.opener, "directory-viewer");
+    });
+
+    it("preserves provider URL syntax when opening a directory", async function () {
+      const uri = "remote://server:3437/some%20directory/../path/";
+      await scenario.open(parseCommandLine([uri]));
+
+      const window = scenario.getWindow(0);
+      assert.strictEqual(window.loadSettings.locationsToOpen[0].pathToOpen, uri);
+      assert.equal(window.loadSettings.locationsToOpen[0].exists, false);
+    });
+
+    it("truncates trailing whitespace and colons", async function () {
+      await scenario.open(parseCommandLine(["b/2.md::  "]));
+      scenario.assert("[_ 2.md]");
+
+      const w = scenario.getWindow(0);
+      assert.equal(w._locations.length, 1);
+      assert.equal(w._locations[0].initialLine, null);
+      assert.equal(w._locations[0].initialColumn, null);
+    });
+
+    it("disregards test windows", async function () {
+      await scenario.launch(parseCommandLine(["--test", "b"]));
+      await scenario.open(parseCommandLine(["--new-window"]));
+      await scenario.open(parseCommandLine(["--test", "c"]));
+
+      await scenario.open(parseCommandLine(["a/1.md"]));
+
+      // Test StubWindows are visible as empty editor windows here.
+      scenario.assert("[_ _] [_ 1.md] [_ _]");
+    });
+  });
+
+  if (process.platform === "darwin" || process.platform === "win32") {
+    it("positions new windows at an offset from the previous window", async function () {
+      const [w0] = await scenario.launch(parseCommandLine(["a"]));
+      w0.setSize(400, 400);
+      const d0 = w0.getDimensions();
+
+      const w1 = await scenario.open(parseCommandLine(["b"]));
+      const d1 = w1.getDimensions();
+
+      assert.ok(d1.x > d0.x);
+      assert.ok(d1.y > d0.y);
+    });
+  }
+
+  if (process.platform === "darwin") {
+    describe("with no windows open", function () {
+      let app;
+
+      beforeEach(async function () {
+        const [w] = await scenario.launch(parseCommandLine([]));
+
+        app = scenario.getApplication(0);
+        app.removeWindow(w);
+        sinon.stub(app, "promptForPathToOpen");
+        global.lumine = { workspace: { getActiveTextEditor() {} } };
+      });
+
+      it("opens a new file", function () {
+        app.emit("application:open-file");
+        assert.equal(
+          app.promptForPathToOpen.calledWith("file", {
+            devMode: false,
+            safeMode: false,
+            window: null,
+          }),
+          true,
+        );
+      });
+
+      it("opens a new directory", function () {
+        app.emit("application:open-folder");
+        assert.equal(
+          app.promptForPathToOpen.calledWith("folder", {
+            devMode: false,
+            safeMode: false,
+            window: null,
+          }),
+          true,
+        );
+      });
+
+      it("opens a new file or directory", function () {
+        app.emit("application:open");
+        assert.equal(
+          app.promptForPathToOpen.calledWith("all", {
+            devMode: false,
+            safeMode: false,
+            window: null,
+          }),
+          true,
+        );
+      });
+
+      it("reopens a project in a new window", async function () {
+        const paths = scenario.convertPaths(["a", "b"]);
+        app.emit("application:reopen-project", { paths });
+
+        await conditionPromise(() => app.getAllWindows().length > 0);
+
+        assert.deepEqual(
+          app.getAllWindows().map((w) => Array.from(w._rootPaths)),
+          [paths],
+        );
+      });
+    });
+  }
+
+  describe("existing application re-use", function () {
+    let createApplication;
+
+    const version = electron.app.getVersion();
+
+    beforeEach(function () {
+      createApplication = async (options) => {
+        options.version = version;
+
+        const app = scenario.addApplication(options);
+        await app.listenForArgumentsFromNewProcess(options);
+        await app.launch(options);
+        return app;
+      };
+    });
+
+    it("creates a new application when no socket is present", async function () {
+      const app0 = await LumineApplication.open({ createApplication, version });
+      await app0.deleteSocketSecretFile();
+
+      const app1 = await LumineApplication.open({ createApplication, version });
+      assert.notEqual(app1, null);
+      assert.notStrictEqual(app0, app1);
+    });
+
+    it("creates a new application for spec windows", async function () {
+      const app0 = await LumineApplication.open({ createApplication, version });
+
+      const app1 = await LumineApplication.open({
+        createApplication,
+        version,
+        ...parseCommandLine(["--test", "a"]),
+      });
+      assert.notEqual(app1, null);
+      assert.notStrictEqual(app0, app1);
+    });
+
+    it("sends a request to an existing application when a socket is present", async function () {
+      const app0 = await LumineApplication.open({ createApplication, version });
+      assert.equal(app0.getAllWindows().length, 1);
+
+      const app1 = await LumineApplication.open({
+        createApplication,
+        version,
+        ...parseCommandLine(["--new-window"]),
+      });
+      assert.equal(app1, null);
+      assert.equal(electron.app.quit.called, true);
+
+      await conditionPromise(() => app0.getAllWindows().length === 2);
+      scenario.assert("[_ _] [_ _]");
+    });
+  });
+});

@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
@@ -372,9 +371,7 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     });
     drag("dragover", before.right - 8, 100);
     assert.equal(await drop(before.right - 8, 100), pane);
-    assert.ok(
-      console.error.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [failure])),
-    );
+    globalThis.assertCalledWith(console.error, failure);
     assert.deepEqual(dock.getPanes(), [pane]);
     assert.equal(dock.state.size, before.width);
   });

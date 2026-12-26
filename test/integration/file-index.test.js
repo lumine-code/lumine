@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const useTestClock = require("../../spec/helpers/test-clock");
 const clock = useTestClock();
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 
@@ -227,7 +226,7 @@ describe("FileIndex", () => {
       await attach([under("a.js")]);
       index.destroy();
       assert.deepEqual(index.getPaths(), []);
-      assert.ok(index.getPathCount() === 0);
+      assert.equal(index.getPathCount(), 0);
       assert.equal(index.isIndexing(), false);
     });
 
@@ -718,7 +717,7 @@ describe("FileIndex", () => {
       await index.whenIdle();
 
       assert.equal(index.has(created), false);
-      assert.ok(index.entries.get(ROOT).pendingAdmissions.size === 0);
+      assert.equal(index.entries.get(ROOT).pendingAdmissions.size, 0);
     });
 
     it("keeps create and delete order within the same watcher batch", async () => {
@@ -905,7 +904,7 @@ describe("FileIndex", () => {
       index.destroy();
       await index.whenIdle();
 
-      assert.ok(index.getPathCount() === 0);
+      assert.equal(index.getPathCount(), 0);
       assert.equal(index.isIndexing(), false);
     });
   });
@@ -929,7 +928,7 @@ describe("FileIndex", () => {
       await index.whenIdle();
 
       // Guessing 150 times is both slower and less accurate than one ripgrep run.
-      assert.ok(index.getPathCount() === 0);
+      assert.equal(index.getPathCount(), 0);
       assert.equal(project.crawls.length, before);
       clock.tick(2500);
       assert.equal(project.crawls.length, before + 1);
@@ -953,12 +952,7 @@ describe("FileIndex", () => {
 
       assert.equal(refreshStatusSnapshot.mock.callCount(), 1);
       assert.equal(repositoryForPath.mock.callCount(), 1);
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          repositoryForPath.mock.calls,
-          [path.dirname(visible), { refresh: false }],
-        ),
-      );
+      globalThis.assertCalledWith(repositoryForPath, path.dirname(visible), { refresh: false });
       assert.equal(index.has(visible), true);
       assert.equal(index.has(ignored), false);
     });

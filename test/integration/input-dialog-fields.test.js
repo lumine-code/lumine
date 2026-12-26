@@ -162,17 +162,14 @@ describe("InputDialog named fields", () => {
     press("Tab", true);
     assert.equal(url.hasFocus(), true);
     press("Enter");
-    assert.deepEqual(
-      confirmed.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(confirmed), [
       [
-        [
-          {
-            dialog: model,
-            values: { name: "Docs", url: "example" },
-          },
-        ],
+        {
+          dialog: model,
+          values: { name: "Docs", url: "example" },
+        },
       ],
-    );
+    ]);
     press("Escape");
     assert.equal(host.isVisible(), false);
   });

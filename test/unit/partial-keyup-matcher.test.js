@@ -1,0 +1,63 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+
+const PartialKeyupMatcher = require("../../src/partial-keyup-matcher.js");
+const { KeyBinding } = require("../../src/key-binding");
+
+describe("PartialKeyupMatcher", () => {
+  it("queries the next keyup and exact owner without consuming the pending match", () => {
+    const matcher = new PartialKeyupMatcher();
+    const binding = makeBinding("ctrl-shift-tab ^ctrl ^shift");
+    const target = {};
+    matcher.addPendingMatch(binding, target);
+    assert.equal(matcher.canMatchForTarget("^ctrl", target), true);
+    assert.equal(matcher.canMatchForTarget("^ctrl", target), true);
+    assert.equal(matcher.canMatchForTarget("^shift", target), false);
+    assert.equal(matcher.canMatchForTarget("^ctrl", {}), false);
+    matcher.getMatches("^ctrl");
+    assert.equal(matcher.canMatchForTarget("^shift", target), true);
+    matcher.clear();
+    assert.equal(matcher.canMatchForTarget("^shift", target), false);
+  });
+
+  for (const [binding, releases] of [
+    [
+      "ctrl-tab ^ctrl",
+      [
+        ["^ctrl", true],
+        ["^ctrl", false],
+      ],
+    ],
+    [
+      "ctrl-shift-tab ^ctrl-shift",
+      [
+        ["^ctrl", false],
+        ["^shift", false],
+      ],
+    ],
+    [
+      "ctrl-shift-tab ^ctrl ^shift",
+      [
+        ["^shift", false],
+        ["^ctrl", false],
+        ["^shift", true],
+        ["^ctrl", false],
+      ],
+    ],
+  ]) {
+    it(`tracks key releases for ${binding}`, () => {
+      const matcher = new PartialKeyupMatcher();
+      const pending = makeBinding(binding);
+      matcher.addPendingMatch(pending);
+      for (const [key, matched] of releases) {
+        const matches = matcher.getMatches(key);
+        assert.equal(matches.length, matched ? 1 : 0, key);
+        if (matched) assert.equal(matches[0], pending);
+      }
+    });
+  }
+});
+
+function makeBinding(binding) {
+  return new KeyBinding("test", "test", binding, "body", 0);
+}

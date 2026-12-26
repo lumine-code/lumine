@@ -135,7 +135,7 @@ describe("Root language ranges", () => {
     assert.equal(adapter.version, version);
     assert.equal(layer.currentRangesLayer.getMarkers()[0], marker);
     assert.equal(
-      parse.mock.calls.map((call) => call.arguments).every((args) => args[1] !== null),
+      globalThis.callArgs(parse).every((args) => args[1] !== null),
       true,
     );
     assert.equal(languageMode.tree.rootNode.hasError, false);

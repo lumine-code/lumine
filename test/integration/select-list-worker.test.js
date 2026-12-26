@@ -81,10 +81,7 @@ describe("SelectList worker search", () => {
       client.close();
       assert.equal(send.mock.callCount(), 2);
       assert.equal(terminate.mock.callCount(), 1);
-      assert.deepEqual(
-        revoke.mock.calls.map((call) => call.arguments),
-        [[url]],
-      );
+      assert.deepEqual(globalThis.callArgs(revoke), [[url]]);
       assert.equal(client.closed, true);
       assert.equal(client.pending.size, 0);
     } finally {
@@ -607,7 +604,7 @@ describe("SelectList worker search", () => {
 
     assert.equal(list.workerPreparation.client, client);
     assert.deepEqual(
-      requests.mock.calls.map((call) => call.arguments).map(([type]) => type),
+      globalThis.callArgs(requests).map(([type]) => type),
       ["scan", "rank"],
     );
     assert.deepEqual(list.getFilteredItems(), [replacement[1], replacement[0]]);
@@ -666,12 +663,12 @@ describe("SelectList worker search", () => {
 
     assert.equal(list.workerPreparation.client, client);
     assert.deepEqual(
-      requests.mock.calls.map((call) => call.arguments).map(([type]) => type),
+      globalThis.callArgs(requests).map(([type]) => type),
       ["compare", "compare", "compare", "rank"],
     );
     assert.deepEqual(
-      requests.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(requests)
         .slice(0, 3)
         .map(([, data]) => [data.offset, data.values.length]),
       [
@@ -694,7 +691,7 @@ describe("SelectList worker search", () => {
     await list.setItems(changed);
 
     assert.deepEqual(
-      requests.mock.calls.map((call) => call.arguments).map(([type]) => type),
+      globalThis.callArgs(requests).map(([type]) => type),
       ["compare", "compare", "compare", "truncate", "add", "rank"],
     );
     assert.deepEqual(requests.mock.calls[3].arguments[1], { offset: 2048 });
@@ -747,10 +744,7 @@ describe("SelectList worker search", () => {
 
       assert.equal(client.closed, true);
       assert.equal(client.pending.size, 0);
-      assert.equal(
-        requests.mock.calls.map((call) => call.arguments).filter(([type]) => type === phase).length,
-        1,
-      );
+      assert.equal(globalThis.callArgs(requests).filter(([type]) => type === phase).length, 1);
       assert.deepEqual(list.getFilteredItems(), phase === "truncate" ? ["different"] : replacement);
     });
   }

@@ -84,14 +84,8 @@ describe("EditorWindow", () => {
     try {
       assert.equal(await presentations[0].showOpenDialog(options), selected);
       assert.equal(await presentations[1].showOpenDialog(), canceled);
-      assert.deepEqual(
-        services[0].showOpenDialog.mock.calls.map((call) => call.arguments),
-        [[options]],
-      );
-      assert.deepEqual(
-        services[1].showOpenDialog.mock.calls.map((call) => call.arguments),
-        [[{}]],
-      );
+      assert.deepEqual(globalThis.callArgs(services[0].showOpenDialog), [[options]]);
+      assert.deepEqual(globalThis.callArgs(services[1].showOpenDialog), [[{}]]);
     } finally {
       for (const presentation of presentations) presentation.destroy();
     }
@@ -112,10 +106,7 @@ describe("EditorWindow", () => {
       try {
         const callback = t.mock.fn();
         assert.equal(presentation.onDidChangeZoomState(callback), subscription);
-        assert.deepEqual(
-          windowService.onDidChangeZoomState.mock.calls.map((call) => call.arguments),
-          [[callback]],
-        );
+        assert.deepEqual(globalThis.callArgs(windowService.onDidChangeZoomState), [[callback]]);
       } finally {
         presentation.destroy();
         subscription.dispose();
@@ -136,10 +127,7 @@ describe("EditorWindow", () => {
       try {
         const callback = t.mock.fn();
         assert.equal(presentation.onDidChangeZoomFactor(callback), subscription);
-        assert.deepEqual(
-          windowService.onDidChangeZoomFactor.mock.calls.map((call) => call.arguments),
-          [[callback]],
-        );
+        assert.deepEqual(globalThis.callArgs(windowService.onDidChangeZoomFactor), [[callback]]);
       } finally {
         presentation.destroy();
         subscription.dispose();
@@ -167,10 +155,7 @@ describe("EditorWindow", () => {
         assert.equal(await presentation.zoomOut(), 1.2);
         assert.equal(await presentation.resetZoom(), 1.1);
         for (const method of Object.values(windowService)) {
-          assert.deepEqual(
-            method.mock.calls.map((call) => call.arguments),
-            [[]],
-          );
+          assert.deepEqual(globalThis.callArgs(method), [[]]);
         }
       } finally {
         presentation.destroy();

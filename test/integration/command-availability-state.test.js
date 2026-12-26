@@ -93,18 +93,10 @@ describe("command availability follows model state", () => {
     registrations.push(lumine.commands.onDidChange(changes));
     const target = document.createElement("div");
     lumine.commands.invalidateAvailability({ target });
-    assert.ok(
-      changes.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [{ target }]),
-      ),
-    );
+    globalThis.assertCalledWith(changes, { target });
     changes.mock.resetCalls();
     lumine.commands.invalidateAvailability();
-    assert.ok(
-      changes.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [undefined]),
-      ),
-    );
+    globalThis.assertCalledWith(changes, undefined);
   });
 
   it("disables Save All in a native menu snapshot without listing empty panes", (t) => {
@@ -231,10 +223,7 @@ describe("command availability follows model state", () => {
     assert.equal(lumine.commands.canDispatch(lumine.workspace.element, "window:save-all"), true);
     await pane.saveItems();
     assert.equal(showSaveDialog.mock.callCount(), 1);
-    assert.deepEqual(
-      saveAs.mock.calls.map((call) => call.arguments),
-      [["chosen.txt"]],
-    );
+    assert.deepEqual(globalThis.callArgs(saveAs), [["chosen.txt"]]);
     assert.equal(pendingItem.savePendingChanges.mock.callCount(), 0);
   });
 

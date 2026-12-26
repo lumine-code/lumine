@@ -107,9 +107,7 @@ describe("win-registry", function () {
         const callback = t.mock.fn();
         option.register(callback);
 
-        const writes = execFileSpy.mock.calls
-          .map((call) => call.arguments)
-          .filter(([, args]) => args[0] === "ADD");
+        const writes = globalThis.callArgs(execFileSpy).filter(([, args]) => args[0] === "ADD");
         assert.equal(writes.length, option.parts.length);
         for (const [index, [file, args, options]] of writes.entries()) {
           const part = option.parts[index];
@@ -129,12 +127,9 @@ describe("win-registry", function () {
 
       winShell.fileContextMenu.register(callback);
 
-      assert.deepEqual(
-        callback.mock.calls.map((call) => call.arguments),
-        [[error]],
-      );
+      assert.deepEqual(globalThis.callArgs(callback), [[error]]);
       assert.equal(
-        execFileSpy.mock.calls.map((call) => call.arguments).every(([, args]) => args[0] === "ADD"),
+        globalThis.callArgs(execFileSpy).every(([, args]) => args[0] === "ADD"),
         true,
       );
     });

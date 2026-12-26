@@ -42,7 +42,7 @@ describe("TextEditor horizontal windows", () => {
     editor.setCursorBufferPosition([150, 16384]);
     component.updateSync();
     assert.deepEqual(
-      measure.mock.calls.map((call) => call.arguments).map(([row]) => row),
+      globalThis.callArgs(measure).map(([row]) => row),
       [150, 152],
     );
     assert.equal(mode.requestHighlighting.mock.callCount(), 1);
@@ -60,7 +60,7 @@ describe("TextEditor horizontal windows", () => {
     component.setScrollLeft(0);
     component.updateSync();
     assert.deepEqual(
-      measure.mock.calls.map((call) => call.arguments).map(([row]) => row),
+      globalThis.callArgs(measure).map(([row]) => row),
       [150, 152],
     );
     assert.equal(mode.requestHighlighting.mock.callCount(), 1);

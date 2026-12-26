@@ -58,10 +58,7 @@ describe("Scrollbar activity deadline", () => {
     assert.equal(time.timers.size, 1);
     time.tick(1);
     assert.equal(activity.active, false);
-    assert.deepEqual(
-      onChange.mock.calls.map((call) => call.arguments),
-      [[true], [false]],
-    );
+    assert.deepEqual(globalThis.callArgs(onChange), [[true], [false]]);
     assert.equal(time.timers.size, 0);
   });
 
@@ -71,22 +68,14 @@ describe("Scrollbar activity deadline", () => {
     const activity = new ScrollbarActivity({ window: time.window, onChange });
     activity.reveal();
     activity.clear();
-    assert.ok(
-      time.window.clearTimeout.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [0])),
-    );
-    assert.deepEqual(
-      onChange.mock.calls.map((call) => call.arguments),
-      [[true], [false]],
-    );
+    globalThis.assertCalledWith(time.window.clearTimeout, 0);
+    assert.deepEqual(globalThis.callArgs(onChange), [[true], [false]]);
     activity.reveal();
     activity.dispose();
     activity.reveal();
     time.tick(2000);
     assert.equal(activity.active, false);
-    assert.deepEqual(
-      onChange.mock.calls.map((call) => call.arguments),
-      [[true], [false], [true]],
-    );
+    assert.deepEqual(globalThis.callArgs(onChange), [[true], [false], [true]]);
     assert.equal(time.timers.size, 0);
   });
 });
@@ -136,40 +125,22 @@ describe("Shared overlay scrollbars", () => {
       const { component, onScroll, onDragChange } = bar(orientation);
       pointer(component, component.element, 50);
       assert.equal(component.thumbSize, 20);
-      assert.deepEqual(
-        onScroll.mock.calls.map((call) => call.arguments),
-        [[450, { jump: true }]],
-      );
+      assert.deepEqual(globalThis.callArgs(onScroll), [[450, { jump: true }]]);
       assert.equal(component.metrics.position, 450);
-      assert.ok(
-        onDragChange.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [true, 0])),
-      );
+      globalThis.assertCalledWith(onDragChange, true, 0);
       pointer(component, component.element, 100, "pointermove");
-      assert.ok(
-        onScroll.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [900, { jump: false }]),
-        ),
-      );
+      globalThis.assertCalledWith(onScroll, 900, { jump: false });
       pointer(component, component.element, 0, "pointermove");
-      assert.ok(
-        onScroll.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [0, { jump: false }])),
-      );
+      globalThis.assertCalledWith(onScroll, 0, { jump: false });
       assert.equal(component.element.getBoundingClientRect.mock.callCount(), 1);
     });
 
     it(`claims the ${orientation} thumb without changing its grab offset`, () => {
       const { component, onScroll } = bar(orientation, { position: 450 });
       pointer(component, component.thumb, 45);
-      assert.deepEqual(
-        onScroll.mock.calls.map((call) => call.arguments),
-        [[450, { jump: false }]],
-      );
+      assert.deepEqual(globalThis.callArgs(onScroll), [[450, { jump: false }]]);
       pointer(component, component.element, 53, "pointermove");
-      assert.ok(
-        onScroll.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [540, { jump: false }]),
-        ),
-      );
+      globalThis.assertCalledWith(onScroll, 540, { jump: false });
     });
   }
 
@@ -190,13 +161,10 @@ describe("Shared overlay scrollbars", () => {
     component.destroy();
     component.destroy();
     pointer(component, component.element, 80, "pointermove");
-    assert.deepEqual(
-      onDragChange.mock.calls.map((call) => call.arguments),
-      [
-        [true, 0],
-        [false, 450],
-      ],
-    );
+    assert.deepEqual(globalThis.callArgs(onDragChange), [
+      [true, 0],
+      [false, 450],
+    ]);
     assert.equal(onScroll.mock.callCount(), 1);
   });
 
@@ -764,7 +732,7 @@ describe("Shared overlay scrollbars", () => {
     ])
       lumine.commands.dispatch(element, command);
     assert.equal(lumine.scrollbars.reveal.mock.callCount(), 4);
-    for (const call of lumine.scrollbars.reveal.mock.calls.map((call) => call.arguments))
+    for (const call of globalThis.callArgs(lumine.scrollbars.reveal))
       assert.deepEqual(call, [list.component.refs.items]);
     lumine.commands.dispatch(element, "unknown:navigation");
     assert.equal(lumine.scrollbars.reveal.mock.callCount(), 4);

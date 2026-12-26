@@ -67,10 +67,7 @@ describe("MenuManager", function () {
       });
 
       assert.equal(result, "finished");
-      assert.deepEqual(
-        changed.mock.calls.map((call) => call.arguments),
-        [[menu.getTemplate()]],
-      );
+      assert.deepEqual(globalThis.callArgs(changed), [[menu.getTemplate()]]);
       assert.equal(scheduleNativeUpdate.mock.callCount(), 1);
     });
 
@@ -84,10 +81,7 @@ describe("MenuManager", function () {
         });
 
         await assert.rejects(transaction, (thrown) => thrown === failure);
-        assert.deepEqual(
-          changed.mock.calls.map((call) => call.arguments),
-          [[menu.getTemplate()]],
-        );
+        assert.deepEqual(globalThis.callArgs(changed), [[menu.getTemplate()]]);
         assert.equal(scheduleNativeUpdate.mock.callCount(), 1);
         menu.add([{ label: "Afterwards" }]);
         assert.equal(changed.mock.callCount(), 2);
@@ -110,10 +104,7 @@ describe("MenuManager", function () {
         menu.add([{ label: "After inner" }]);
       });
 
-      assert.deepEqual(
-        changed.mock.calls.map((call) => call.arguments),
-        [[menu.getTemplate()]],
-      );
+      assert.deepEqual(globalThis.callArgs(changed), [[menu.getTemplate()]]);
       assert.equal(scheduleNativeUpdate.mock.callCount(), 1);
     });
 
@@ -501,10 +492,7 @@ describe("MenuManager", function () {
           [true, true, true, true, true, true],
         );
         lumine.commands.dispatch(input, "core:copy");
-        assert.deepEqual(
-          performWebContentsAction.mock.calls.map((call) => call.arguments),
-          [["copy"]],
-        );
+        assert.deepEqual(globalThis.callArgs(performWebContentsAction), [["copy"]]);
         input.className = "";
         assert.deepEqual(
           menu.prepareNativeTemplate(input)[0].submenu.map((item) => item.enabled),
@@ -541,10 +529,7 @@ describe("MenuManager", function () {
       ]);
       const find = t.mock.method(lumine.keymaps, "findKeyBindings");
       menu.prepareNativeTemplate(target);
-      assert.deepEqual(
-        find.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(find), [[]]);
     });
 
     it("resolves explicit shortcut targets before sending serializable row state", () => {

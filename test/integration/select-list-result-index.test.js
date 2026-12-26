@@ -53,7 +53,7 @@ describe("SelectList prepared result positions", () => {
         add(record, position);
         if (position === 0 || position === records.length - 1) {
           assert.equal(this._filteredIndexById, publishedIndex);
-          assert.ok(this.getMatchCount() === 0);
+          assert.equal(this.getMatchCount(), 0);
         }
       };
       return prepared;

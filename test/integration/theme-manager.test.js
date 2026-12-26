@@ -909,8 +909,8 @@ describe("lumine.themes", () => {
       setActiveThemes(["theme-with-package-file", "theme-modern-syntax"]);
       await lumine.themes.activateThemes();
 
-      const warnings = console.warn.mock.calls
-        .map((call) => call.arguments)
+      const warnings = globalThis
+        .callArgs(console.warn)
         .map(([message]) => String(message))
         .filter((message) => message.includes("theme-with-package-file"));
       assert.equal(warnings.length, 1);
@@ -921,8 +921,8 @@ describe("lumine.themes", () => {
       setActiveThemes(["theme-modern-ui", "theme-modern-syntax"]);
       await lumine.themes.activateThemes();
 
-      const warnings = console.warn.mock.calls
-        .map((call) => call.arguments)
+      const warnings = globalThis
+        .callArgs(console.warn)
         .map(([message]) => String(message))
         .filter((message) => message.includes("variables.css"));
       assert.deepEqual(warnings, []);

@@ -144,16 +144,8 @@ describe("block decoration property lifecycle", () => {
     component.updateSync();
 
     assert.equal(rowTop(2), before + 70);
-    assert.ok(
-      observer.unobserve.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [previous]),
-      ),
-    );
-    assert.ok(
-      observer.observe.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [replacement]),
-      ),
-    );
+    globalThis.assertCalledWith(observer.unobserve, previous);
+    globalThis.assertCalledWith(observer.observe, replacement);
     assert.equal(component.blockDecorationsByElement.has(previous), false);
     assert.equal(component.blockDecorationElements.has(previous), false);
     assert.equal(previous.isConnected, false);

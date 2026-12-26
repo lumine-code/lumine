@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { constant } = require("@lumine-code/underscore-plus");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("path");
@@ -178,11 +177,7 @@ describe("WorkspaceDropManager", () => {
     const { token } = source.createSession({ exact: "item" }, { commit });
 
     assert.equal(await target.commit(token, { sourceWindowId: 1 }), false);
-    assert.ok(
-      commit.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [{ sourceWindowId: 1 }, { exact: "item" }]),
-      ),
-    );
+    globalThis.assertCalledWith(commit, { sourceWindowId: 1 }, { exact: "item" });
     assert.equal(source.getSession(token), undefined);
 
     source.destroy();
@@ -521,17 +516,14 @@ describe("WorkspaceDropManager", () => {
     await dropping;
 
     assert.equal(lumine.workspace.open.mock.callCount(), 0);
-    assert.deepEqual(
-      lumine.applicationDelegate.open.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(lumine.applicationDelegate.open), [
       [
-        [
-          {
-            pathsToOpen: [directoryPath],
-            here: true,
-          },
-        ],
+        {
+          pathsToOpen: [directoryPath],
+          here: true,
+        },
       ],
-    );
+    ]);
     assert.deepEqual(pane.getContainer().getPanes(), [pane]);
     assert.equal(manager.overlay.matches(":popover-open"), false);
     assert.equal(manager.activeClaim, null);
@@ -747,9 +739,7 @@ describe("WorkspaceDropManager", () => {
 
     assert.equal(manager.overlay.classList.contains("visible"), false);
     assert.equal(
-      console.error.mock.calls
-        .map((call) => call.arguments)
-        .some(([error]) => error.message === "rollback failed"),
+      globalThis.callArgs(console.error).some(([error]) => error.message === "rollback failed"),
       true,
     );
   });

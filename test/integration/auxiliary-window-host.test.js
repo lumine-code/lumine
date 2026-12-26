@@ -76,18 +76,10 @@ describe("Auxiliary editor windows", () => {
     const error = t.mock.method(lumine.notifications, "addError", () => {});
     lumine.commands.dispatch(lumine.workspace.getElement(), "window:new-detached-window");
     await conditionPromise(() => error.mock.callCount() === 1);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        error.mock.calls,
-        [
-          "Unable to open a detached window.",
-          {
-            detail: "Native host unavailable",
-            dismissable: true,
-          },
-        ],
-      ),
-    );
+    globalThis.assertCalledWith(error, "Unable to open a detached window.", {
+      detail: "Native host unavailable",
+      dismissable: true,
+    });
   });
 
   for (const hasFocus of [false, true]) {
@@ -354,10 +346,7 @@ describe("Auxiliary editor windows", () => {
         workspace.getMainWindow(),
         workspace.getMainWindow(),
       ]);
-      assert.deepEqual(
-        release.mock.calls.map((call) => call.arguments),
-        [[extra]],
-      );
+      assert.deepEqual(globalThis.callArgs(release), [[extra]]);
       assert.ok(workspace.getMainWindow().getEditorContainer().getPanes().includes(pane));
       assert.equal(editor.getElement(), element);
       assert.equal(element.ownerDocument, document);
@@ -462,7 +451,7 @@ describe("Auxiliary editor windows", () => {
         await recovery.catch(() => {});
         await discard;
       }
-      assert.ok(workspace.windowOperations.size === 0);
+      assert.equal(workspace.windowOperations.size, 0);
       assert.equal(workspace.windowLifecycleChanging, false);
       assert.equal(workspace.getMainWindow().getDocument(), document);
     });
@@ -732,7 +721,7 @@ describe("Auxiliary editor windows", () => {
       assert.equal(element.ownerDocument, extra.getDocument());
       assert.equal(editor.getText(), "Retain the exact dragged document");
       assert.equal(lumine.workspaceDrops.getSession(descriptor.token), undefined);
-      assert.ok(workspace.windowOperations.size === 0);
+      assert.equal(workspace.windowOperations.size, 0);
     } finally {
       releasePrepare();
       await completion;
@@ -788,7 +777,7 @@ describe("Auxiliary editor windows", () => {
       });
       assert.equal(lumine.workspaceDrops.getSession(descriptor.token), undefined);
       assert.equal(scope.sessions.has(descriptor.token), false);
-      assert.ok(workspace.windowOperations.size === 0);
+      assert.equal(workspace.windowOperations.size, 0);
     } finally {
       delete editor.prepareWindowChange;
       delete editor.didChangeWindow;
@@ -881,29 +870,16 @@ describe("Auxiliary editor windows", () => {
           "preserve a failed host's document",
         );
         assert.equal(windowNotifications.addWarning.mock.callCount(), 1);
-        assert.ok(
-          ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-            windowNotifications.addWarning.mock.calls,
-            [
-              "An editor window could not be restored. Its tabs were restored in the main window.",
-              { detail: "native host unavailable" },
-            ],
-          ),
+        globalThis.assertCalledWith(
+          windowNotifications.addWarning,
+          "An editor window could not be restored. Its tabs were restored in the main window.",
+          { detail: "native host unavailable" },
         );
         if (backgroundWarning) {
           assert.equal(publishBackgroundWarning.mock.callCount(), 1);
-          assert.ok(
-            ((calls, expected) =>
-              calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-              globalWarning.mock.calls,
-              [
-                "Background service changed",
-                {
-                  detail: "independent of window restoration",
-                },
-              ],
-            ),
-          );
+          globalThis.assertCalledWith(globalWarning, "Background service changed", {
+            detail: "independent of window restoration",
+          });
         } else {
           assert.equal(publishBackgroundWarning.mock.callCount(), 0);
         }
@@ -1087,12 +1063,7 @@ describe("Auxiliary editor windows", () => {
     const originalWindow = component.cursorBlinkWindow;
     const cancel = t.mock.method(originalWindow, "clearInterval");
     const extra = await workspace.detachPane(workspace.paneForItem(editor));
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        cancel.mock.calls,
-        [originalHandle],
-      ),
-    );
+    globalThis.assertCalledWith(cancel, originalHandle);
     assert.equal(component.blockDecorationWindow, extra.getDOMWindow());
     assert.equal(component.resizeObserver instanceof extra.getDOMWindow().ResizeObserver, true);
     component.startCursorBlinking();
@@ -1116,10 +1087,7 @@ describe("Auxiliary editor windows", () => {
     assert.equal(frames.length, 1);
     assert.equal(mainFrame.mock.callCount(), 0);
     frames[0]();
-    assert.deepEqual(
-      cancel.mock.calls.map((call) => call.arguments),
-      [["click-outside"]],
-    );
+    assert.deepEqual(globalThis.callArgs(cancel), [["click-outside"]]);
     await host.destroy();
   });
 

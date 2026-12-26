@@ -19,10 +19,9 @@ describe("MenuHelpers", function () {
       };
       const item = { command: "test:run", scope: ".menu-command-surface" };
       assert.equal(MenuHelpers.isMenuItemEnabled(item, target, commands), true);
-      assert.deepEqual(
-        commands.canDispatch.mock.calls.map((call) => call.arguments),
-        [[target, "test:run", undefined]],
-      );
+      assert.deepEqual(globalThis.callArgs(commands.canDispatch), [
+        [target, "test:run", undefined],
+      ]);
       commands.canDispatch.mock.resetCalls();
       surface.className = "other-surface";
       assert.equal(MenuHelpers.isMenuItemEnabled(item, target, commands), false);
@@ -383,10 +382,7 @@ describe("MenuManager::sortPackagesMenu", function () {
     const activate = () => lumine.packages.emitter.emit("did-activate-package", {});
 
     activate();
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[menu.getTemplate()]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[menu.getTemplate()]]);
     const [packages, view] = changed.mock.calls.at(-1).arguments[0];
     assert.deepEqual(
       packages.submenu.map(({ label }) => label),

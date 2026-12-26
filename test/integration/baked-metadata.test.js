@@ -55,10 +55,7 @@ describe("baked build metadata", () => {
       structuralIds: new Set(),
       add,
     });
-    assert.deepEqual(
-      add.mock.calls.map((call) => call.arguments),
-      [[metadata.menu.menu]],
-    );
+    assert.deepEqual(globalThis.callArgs(add), [[metadata.menu.menu]]);
   });
 
   it("loads baked context-menu selectors without source menu files", (t) => {
@@ -69,10 +66,7 @@ describe("baked build metadata", () => {
       devMode: false,
       add,
     });
-    assert.deepEqual(
-      add.mock.calls.map((call) => call.arguments),
-      [[metadata.menu["context-menu"], false]],
-    );
+    assert.deepEqual(globalThis.callArgs(add), [[metadata.menu["context-menu"], false]]);
   });
 
   it("loads baked key bindings with their core source identity", (t) => {
@@ -84,14 +78,10 @@ describe("baked build metadata", () => {
     keymaps.emitter = { emit: t.mock.fn() };
     assert.equal(keymaps.canLoadBundledKeymapsFromMemory(), true);
     keymaps.loadBundledKeymaps();
-    assert.deepEqual(
-      keymaps.add.mock.calls.map((call) => call.arguments),
-      [["core:common.json", metadata.keymaps["common.json"], 0, false]],
-    );
+    assert.deepEqual(globalThis.callArgs(keymaps.add), [
+      ["core:common.json", metadata.keymaps["common.json"], 0, false],
+    ]);
     assert.equal(keymaps.loadKeymap.mock.callCount(), 0);
-    assert.deepEqual(
-      keymaps.emitter.emit.mock.calls.map((call) => call.arguments),
-      [["did-load-bundled-keymaps"]],
-    );
+    assert.deepEqual(globalThis.callArgs(keymaps.emitter.emit), [["did-load-bundled-keymaps"]]);
   });
 });

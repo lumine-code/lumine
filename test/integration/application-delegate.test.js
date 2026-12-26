@@ -15,10 +15,7 @@ describe("ApplicationDelegate", function () {
       .find((candidate) => !existing.has(candidate));
     try {
       listener({}, { factor: 1.2, defaultFactor: 1.2 });
-      assert.deepEqual(
-        callback.mock.calls.map((call) => call.arguments),
-        [[{ factor: 1.2, defaultFactor: 1.2 }]],
-      );
+      assert.deepEqual(globalThis.callArgs(callback), [[{ factor: 1.2, defaultFactor: 1.2 }]]);
       subscription.dispose();
       assert.ok(!ipcRenderer.listeners("did-change-zoom-state").includes(listener));
     } finally {
@@ -37,10 +34,7 @@ describe("ApplicationDelegate", function () {
       .find((candidate) => !existing.has(candidate));
     try {
       listener({}, 1.25);
-      assert.deepEqual(
-        callback.mock.calls.map((call) => call.arguments),
-        [[1.25]],
-      );
+      assert.deepEqual(globalThis.callArgs(callback), [[1.25]]);
       subscription.dispose();
       assert.ok(!ipcRenderer.listeners("did-change-zoom-factor").includes(listener));
     } finally {
@@ -86,10 +80,7 @@ describe("ApplicationDelegate", function () {
       };
       const send = t.mock.method(ipcRenderer, "sendSync", mockResults.returns({ ok: true }));
       delegate.updatePackageResource(request);
-      assert.deepEqual(
-        send.mock.calls.map((call) => call.arguments),
-        [["lumine:package-resource", request]],
-      );
+      assert.deepEqual(globalThis.callArgs(send), [["lumine:package-resource", request]]);
     });
 
     it("reports a rejected resource publication instead of starting an unroutable package", (t) => {
@@ -120,14 +111,9 @@ describe("ApplicationDelegate", function () {
       const send = t.mock.method(ipcRenderer, "send", () => {});
       try {
         await listener({}, request);
+        assert.deepEqual(globalThis.callArgs(callback), [[request]]);
         assert.deepEqual(
-          callback.mock.calls.map((call) => call.arguments),
-          [[request]],
-        );
-        assert.deepEqual(
-          send.mock.calls
-            .map((call) => call.arguments)
-            .filter(([channel]) => channel === "did-prepare-to-unload"),
+          globalThis.callArgs(send).filter(([channel]) => channel === "did-prepare-to-unload"),
           [["did-prepare-to-unload", { id: request.id, approved: true }]],
         );
         subscription.dispose();
@@ -152,9 +138,7 @@ describe("ApplicationDelegate", function () {
       try {
         await listener({}, { id: "failed-request", reason: "reload" });
         assert.deepEqual(
-          send.mock.calls
-            .map((call) => call.arguments)
-            .filter(([channel]) => channel === "did-prepare-to-unload"),
+          globalThis.callArgs(send).filter(([channel]) => channel === "did-prepare-to-unload"),
           [["did-prepare-to-unload", { id: "failed-request", approved: false }]],
         );
       } finally {
@@ -166,10 +150,7 @@ describe("ApplicationDelegate", function () {
       const delegate = new ApplicationDelegate();
       const invoke = t.mock.method(delegate, "invokeWindow", async () => {});
       await delegate.commitWindowUnload("unload-request");
-      assert.deepEqual(
-        invoke.mock.calls.map((call) => call.arguments),
-        [["commitUnload", "unload-request"]],
-      );
+      assert.deepEqual(globalThis.callArgs(invoke), [["commitUnload", "unload-request"]]);
     });
   });
 
@@ -207,26 +188,20 @@ describe("ApplicationDelegate", function () {
       const options = { cwd: "/project" };
 
       assert.equal(await delegate.openApplication("/applications/wingraf", args, options), 123);
-      assert.ok(
-        delegate.invokeApp.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [
-            "openApplication",
-            "/applications/wingraf",
-            args,
-            options,
-          ]),
-        ),
+      globalThis.assertCalledWith(
+        delegate.invokeApp,
+        "openApplication",
+        "/applications/wingraf",
+        args,
+        options,
       );
       await delegate.openApplication("/applications/wingraf");
-      assert.ok(
-        delegate.invokeApp.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [
-            "openApplication",
-            "/applications/wingraf",
-            [],
-            {},
-          ]),
-        ),
+      globalThis.assertCalledWith(
+        delegate.invokeApp,
+        "openApplication",
+        "/applications/wingraf",
+        [],
+        {},
       );
     });
 
@@ -250,11 +225,7 @@ describe("ApplicationDelegate", function () {
 
       await applicationDelegate.setSheetOffset(28);
 
-      assert.ok(
-        applicationDelegate.invokeWindow.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, ["setSheetOffset", 28]),
-        ),
-      );
+      globalThis.assertCalledWith(applicationDelegate.invokeWindow, "setSheetOffset", 28);
     });
   });
 
@@ -266,13 +237,10 @@ describe("ApplicationDelegate", function () {
       await applicationDelegate.reserveProjectStateAdoption(["/project"]);
       await applicationDelegate.releaseProjectStateAdoption("reservation-id");
 
-      assert.deepEqual(
-        applicationDelegate.invokeWindow.mock.calls.map((call) => call.arguments),
-        [
-          ["reserveProjectStateAdoption", ["/project"]],
-          ["releaseProjectStateAdoption", "reservation-id"],
-        ],
-      );
+      assert.deepEqual(globalThis.callArgs(applicationDelegate.invokeWindow), [
+        ["reserveProjectStateAdoption", ["/project"]],
+        ["releaseProjectStateAdoption", "reservation-id"],
+      ]);
     });
   });
 });

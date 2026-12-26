@@ -48,8 +48,8 @@ describe("Configuration changes with worker syntax", () => {
     return scope.getScopesArray().includes("source.json");
   }
   const configurePayloads = (request) =>
-    request.mock.calls
-      .map((call) => call.arguments)
+    globalThis
+      .callArgs(request)
       .filter(([operation]) => operation === "configure")
       .map(([, payload]) => payload);
 
@@ -70,9 +70,7 @@ describe("Configuration changes with worker syntax", () => {
 
       assert.equal(configurePayloads(request).length, 1, "configuration RPCs");
       assert.equal(
-        receive.mock.calls
-          .map((call) => call.arguments)
-          .filter(([event]) => event.event === "invalidate").length,
+        globalThis.callArgs(receive).filter(([event]) => event.event === "invalidate").length,
         0,
         "worker invalidations",
       );
@@ -97,8 +95,8 @@ describe("Configuration changes with worker syntax", () => {
       const request = t.mock.method(service.client, "request");
       const receive = t.mock.method(service, "receive");
       const invalidated = () =>
-        receive.mock.calls
-          .map((call) => call.arguments)
+        globalThis
+          .callArgs(receive)
           .filter(([event]) => event.event === "invalidate")
           .map(([event]) => event.session);
 

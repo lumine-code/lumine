@@ -24,6 +24,17 @@ test("reports the condition and propagates probe failures", async () => {
   );
 });
 
+test("collects live diagnostics only when the wait expires", async (t) => {
+  const describeState = t.mock.fn(() => "last message from the server");
+  await conditionPromise(() => true, describeState);
+  assert.equal(describeState.mock.callCount(), 0);
+  await assert.rejects(
+    conditionPromise(() => false, describeState, 0, 1),
+    /last message/,
+  );
+  assert.equal(describeState.mock.callCount(), 1);
+});
+
 test("event waits remove their listener on success and timeout", async () => {
   const emitter = new EventEmitter();
   const value = emitterEventPromise(emitter, "value");

@@ -1,6 +1,5 @@
 const { describe, before, afterEach, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { isEqual } = require("@lumine-code/underscore-plus");
 let testMocks;
 beforeEach((t) => {
@@ -433,18 +432,9 @@ describe("TextBuffer IO", () => {
 
           await buffer.save();
           assert.equal(fs.readFileSync(filePath, "utf8"), "Unsaved contents - sync - async");
-          assert.deepEqual(
-            retainRecovery.mock.calls.map((call) => call.arguments),
-            [[buffer.getPath()]],
-          );
-          assert.deepEqual(
-            releaseRecovery.mock.calls.map((call) => call.arguments),
-            [[buffer.getPath(), 1]],
-          );
-          assert.deepEqual(
-            didSave.mock.calls.map((call) => call.arguments),
-            [[{ path: buffer.getPath() }]],
-          );
+          assert.deepEqual(globalThis.callArgs(retainRecovery), [[buffer.getPath()]]);
+          assert.deepEqual(globalThis.callArgs(releaseRecovery), [[buffer.getPath(), 1]]);
+          assert.deepEqual(globalThis.callArgs(didSave), [[{ path: buffer.getPath() }]]);
         });
       }
 
@@ -704,11 +694,7 @@ describe("TextBuffer IO", () => {
       buffer.setText("b");
       await buffer.saveAs(newPath);
       assert.deepEqual(fs.readFileSync(newPath, "utf8"), "b");
-      assert.ok(
-        didChangePathHandler.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [newPath]),
-        ),
-      );
+      globalThis.assertCalledWith(didChangePathHandler, newPath);
     });
 
     it("can save to a file in a non-existent directory", async () => {

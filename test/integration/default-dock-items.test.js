@@ -174,7 +174,7 @@ describe("default dock items", () => {
     workspace.prepareDefaultDockItems({ hasOpenFiles: true });
 
     assert.deepEqual(measure(), before);
-    assert.ok(measure().dock === 0);
+    assert.equal(measure().dock, 0);
     assert.equal(dock.isVisible(), false);
     await openDefaults({ hasOpenFiles: true });
     assert.deepEqual(measure(), before);
@@ -218,7 +218,7 @@ describe("default dock items", () => {
     assert.equal(dock.state.size, 241);
     assert.equal(dock.isVisible(), false);
     assert.deepEqual(measure(), before);
-    assert.ok(measure().dock === 0);
+    assert.equal(measure().dock, 0);
     await openDefaults({ hasProject: true });
     assert.equal(workspace.paneForItem(item), undefined);
     assert.deepEqual(measure(), before);

@@ -1,7 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const { isDeepStrictEqual } = require("node:util");
 const Clipboard = require("../../src/clipboard");
 const clipboardBridge = require("../../src/clipboard-bridge");
 
@@ -215,12 +214,7 @@ describe("Clipboard", () => {
       t.mock.method(clipboardBridge, "writeImage", mockResults.returns(Promise.resolve()));
 
       await lumine.clipboard.writeImage({ toPNG: () => png });
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          clipboardBridge.writeImage.mock.calls,
-          [png],
-        ),
-      );
+      globalThis.assertCalledWith(clipboardBridge.writeImage, png);
     });
 
     it("writes PNG bytes as they are", async (t) => {
@@ -228,36 +222,21 @@ describe("Clipboard", () => {
       t.mock.method(clipboardBridge, "writeImage", mockResults.returns(Promise.resolve()));
 
       await lumine.clipboard.writeImage(png);
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          clipboardBridge.writeImage.mock.calls,
-          [png],
-        ),
-      );
+      globalThis.assertCalledWith(clipboardBridge.writeImage, png);
     });
   });
 
   describe("the primary selection", () => {
     it("reads the selection rather than the clipboard", async () => {
       await lumine.clipboard.readSelectionText();
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          clipboardBridge.readText.mock.calls,
-          ["selection"],
-        ),
-      );
+      globalThis.assertCalledWith(clipboardBridge.readText, "selection");
     });
 
     it("writes through the asynchronous selection clipboard", async (t) => {
       t.mock.method(clipboardBridge, "writeSelectionText", mockResults.returns(Promise.resolve()));
 
       await lumine.clipboard.writeSelectionText("selected");
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          clipboardBridge.writeSelectionText.mock.calls,
-          ["selected"],
-        ),
-      );
+      globalThis.assertCalledWith(clipboardBridge.writeSelectionText, "selected");
       assert.equal(clipboardBridge.writeText.mock.callCount(), 0);
     });
   });

@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 describe("snapshot scheduling in editor windows", () => {
   beforeEach(() => {
     globalThis.attachToDOM(lumine.workspace.getElement());
@@ -20,9 +19,7 @@ describe("snapshot scheduling in editor windows", () => {
         .getElement()
         .dispatchEvent(new nativeWindow.KeyboardEvent("keydown", { bubbles: true, key: "a" }));
       await conditionPromise(() => save.mock.callCount() > 0);
-      assert.ok(
-        save.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ isUnloading: false }])),
-      );
+      globalThis.assertCalledWith(save, { isUnloading: false });
       assert.equal(idle.mock.callCount(), 0);
     } finally {
       lumine.saveStateDebounceInterval = interval;

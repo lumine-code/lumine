@@ -243,7 +243,7 @@ describe("GitAuthBroker", () => {
     assert.equal((await request) instanceof Error, true);
     assert.equal(promptSignal.aborted, true);
     session.dispose();
-    assert.ok(broker.sessions.size === 0);
+    assert.equal(broker.sessions.size, 0);
   });
 
   it("terminates active prompts and rejects unknown sessions", async (t) => {
@@ -273,7 +273,7 @@ describe("GitAuthBroker", () => {
     await prompting;
     await broker.terminate();
     assert.equal((await request) instanceof Error, true);
-    assert.ok(broker.connections.size === 0);
-    assert.ok(broker.sessions.size === 0);
+    assert.equal(broker.connections.size, 0);
+    assert.equal(broker.sessions.size, 0);
   });
 });

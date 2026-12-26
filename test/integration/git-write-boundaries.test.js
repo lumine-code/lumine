@@ -1,7 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
@@ -214,14 +213,9 @@ describe("Git write boundaries", () => {
     assert.equal(bound.mock.callCount(), 0);
     finish.resolve();
     assert.equal(await first, "written");
-    assert.ok((await next).exitCode === 0);
+    assert.equal((await next).exitCode, 0);
     assert.deepEqual(calls, ["commit", "raw"]);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        discovery.mock.calls,
-        [directory, { refresh: false }],
-      ),
-    );
+    globalThis.assertCalledWith(discovery, directory, { refresh: false });
     assert.equal(unbound.mock.callCount(), 0);
   });
 

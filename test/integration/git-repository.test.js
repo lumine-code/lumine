@@ -735,7 +735,7 @@ describe("GitRepository", () => {
       await runScheduler();
 
       assert.equal(repo.snapshotRefreshTimer, null);
-      assert.ok(statusSnapshotProvider.getStatus.mock.callCount() === 0);
+      assert.equal(statusSnapshotProvider.getStatus.mock.callCount(), 0);
       assert.equal((await repo.refreshStatusSnapshot()).initialized, true);
       assert.equal(statusSnapshotProvider.getStatus.mock.callCount(), 1);
     });
@@ -744,7 +744,7 @@ describe("GitRepository", () => {
       repo.scheduleStatusSnapshotRefresh();
       await runScheduler();
 
-      assert.ok(statusSnapshotProvider.getStatus.mock.callCount() === 0);
+      assert.equal(statusSnapshotProvider.getStatus.mock.callCount(), 0);
     });
 
     it("refreshes again when scheduled while a subscriber exists", async () => {
@@ -898,7 +898,7 @@ describe("GitRepository", () => {
       await runScheduler();
 
       assert.equal(repo.snapshotRefreshTimer, null);
-      assert.ok(refsSnapshotProvider.getRefs.mock.callCount() === 0);
+      assert.equal(refsSnapshotProvider.getRefs.mock.callCount(), 0);
       assert.equal((await repo.refreshRefsSnapshot()).initialized, true);
       assert.equal(refsSnapshotProvider.getRefs.mock.callCount(), 1);
     });

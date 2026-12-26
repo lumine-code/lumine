@@ -147,10 +147,7 @@ describe("Syntax failure containment in the editor", () => {
       assert.equal((await editor.analyzeSyntax(module, "summary")).text, editor.getText());
       assert.equal(service.client, replacement);
       assert.equal(terminate.mock.callCount(), 1);
-      assert.deepEqual(
-        revoke.mock.calls.map((call) => call.arguments),
-        [[url]],
-      );
+      assert.deepEqual(globalThis.callArgs(revoke), [[url]]);
       assert.equal(post.mock.callCount(), postsBeforeFailure);
     } finally {
       release.resolve();

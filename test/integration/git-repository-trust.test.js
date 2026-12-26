@@ -162,7 +162,7 @@ describe("Git repository ownership through the Git Host worker", () => {
           ["add", "--", "index.txt"],
           repositoryPath,
         );
-        assert.ok(exitCode === 0);
+        assert.equal(exitCode, 0);
         assert.equal(git(["diff", "--cached", "--name-only"], repositoryPath).trim(), "index.txt");
         assert.equal(
           (await repositories.discoverGitRepository(otherRepositoryPath)).status,

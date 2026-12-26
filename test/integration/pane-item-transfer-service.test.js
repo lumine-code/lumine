@@ -244,17 +244,14 @@ describe("PaneItemTransferService", () => {
     const result = await scope.performDrop(context(), scope.prepareDrop(descriptor, targetPane));
 
     assert.deepEqual(result, { pane: targetPane, item: stagedItem });
-    assert.deepEqual(
-      commit.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(commit), [
       [
-        [
-          descriptor.token,
-          {
-            sourceWindowId: descriptor.source.windowId,
-          },
-        ],
+        descriptor.token,
+        {
+          sourceWindowId: descriptor.source.windowId,
+        },
       ],
-    );
+    ]);
     assert.equal(added.mock.calls.at(-1).arguments[0].transferred, true);
     assert.notEqual(lumine.window.focus.mock.callCount(), 0);
     subscription.dispose();
@@ -964,14 +961,7 @@ describe("PaneItemTransferService", () => {
     const result = scope.openInNewWindow(pane, editor);
     const descriptor = delegate.invokeApp.mock.calls.at(-1).arguments[1];
     assert.equal(editor.isDestroyed(), false);
-    assert.ok(
-      delegate.invokeApp.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [
-          "openPaneItemInNewWindow",
-          descriptor,
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(delegate.invokeApp, "openPaneItemInNewWindow", descriptor);
     assert.equal(await lumine.workspaceDrops.commit(descriptor.token), true);
     assert.deepEqual(await result, { windowId: 22 });
     assert.equal(editor.isDestroyed(), true);

@@ -47,21 +47,18 @@ describe("keymap-extensions", function () {
 
     keymaps.loadUserKeymap();
 
-    assert.deepEqual(
-      notificationManager.addFatalError.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(notificationManager.addFatalError), [
       [
-        [
-          "Failed to load the user keymap",
-          {
-            detail: `Path: ${userKeymapPath}\n${error.message}`,
-            stack: error.stack,
-            reportTitle: error.message,
-            sourcePath: userKeymapPath,
-            dismissable: true,
-          },
-        ],
+        "Failed to load the user keymap",
+        {
+          detail: `Path: ${userKeymapPath}\n${error.message}`,
+          stack: error.stack,
+          reportTitle: error.message,
+          sourcePath: userKeymapPath,
+          dismissable: true,
+        },
       ],
-    );
+    ]);
     keymaps.destroy();
   });
 
@@ -74,15 +71,12 @@ describe("keymap-extensions", function () {
     try {
       lumine.keymaps.emitter.emit("did-fail-to-read-file", { path: filePath, error });
 
-      assert.deepEqual(
-        lumine.keymaps.notificationManager.addError.mock.calls.map((call) => call.arguments),
+      assert.deepEqual(globalThis.callArgs(lumine.keymaps.notificationManager.addError), [
         [
-          [
-            "Failed to load the user keymap",
-            { detail: `Path: ${filePath}\n${error.message}`, dismissable: true },
-          ],
+          "Failed to load the user keymap",
+          { detail: `Path: ${filePath}\n${error.message}`, dismissable: true },
         ],
-      );
+      ]);
     } finally {
       subscription.dispose();
     }

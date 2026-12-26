@@ -145,7 +145,7 @@ describe("git-host system Git contract", () => {
         { workingDirectory: descriptor.workingDirectory, args: ["status"], options: {} },
         {},
       );
-      assert.ok(execution.exitCode === 0);
+      assert.equal(execution.exitCode, 0);
     },
   );
 

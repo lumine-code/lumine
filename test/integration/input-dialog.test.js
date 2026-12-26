@@ -426,7 +426,7 @@ describe("InputDialog", () => {
       const editorIndex = children.findIndex((child) =>
         child.contains(view.getQueryEditor().getElement()),
       );
-      assert.ok(headerIndex === 0);
+      assert.equal(headerIndex, 0);
       assert.ok(headerIndex < editorIndex);
     });
   });
@@ -735,8 +735,8 @@ describe("InputDialog", () => {
         assert.equal(currentMouseDown.defaultPrevented, true);
         assert.equal(stepHost.isVisible(), true);
         assert.deepEqual(lumine.workspace.getModalTrail(), ["Root", "Step"]);
-        assert.ok(rootCancellations === 0);
-        assert.ok(stepCancellations === 0);
+        assert.equal(rootCancellations, 0);
+        assert.equal(stepCancellations, 0);
 
         rootCrumb.dispatchEvent(
           new MouseEvent("mousedown", { bubbles: true, button: 0, cancelable: true }),
@@ -749,8 +749,8 @@ describe("InputDialog", () => {
         assert.equal(host.isVisible(), true);
         assert.equal(stepHost.isVisible(), false);
         assert.deepEqual(lumine.workspace.getModalTrail(), ["Root"]);
-        assert.ok(rootCancellations === 0);
-        assert.ok(stepCancellations === 0);
+        assert.equal(rootCancellations, 0);
+        assert.equal(stepCancellations, 0);
       } finally {
         await stepHost.destroy();
       }
@@ -800,7 +800,7 @@ describe("InputDialog", () => {
         view.getQueryEditor().setText("query");
         stepHost.show({ crumb: "Step" });
         assert.equal(openCalls, 1);
-        assert.ok(resumeCalls === 0);
+        assert.equal(resumeCalls, 0);
 
         assert.equal(lumine.workspace.popModal(), true);
 
@@ -876,7 +876,7 @@ describe("InputDialog", () => {
         lumine.workspace.popModal();
 
         assert.equal(hides, 1);
-        assert.ok(cancellations === 0);
+        assert.equal(cancellations, 0);
         assert.equal(sourceSignal.aborted, true);
         finishLoad();
       } finally {
@@ -1265,10 +1265,7 @@ describe("InputDialog", () => {
         const readActions = () => view.getAvailableActions({ ...view.getActionContext(), opener });
         const [local, external] = readActions();
 
-        assert.deepEqual(
-          keymapReads.mock.calls.map((call) => call.arguments),
-          [[]],
-        );
+        assert.deepEqual(globalThis.callArgs(keymapReads), [[]]);
         assert.equal(local.displayName, "Use value");
         assert.equal(local.enabled, true);
         assert.deepEqual(local.commandKeystrokes, ["ctrl-alt-shift-f7"]);
@@ -1280,10 +1277,7 @@ describe("InputDialog", () => {
         keymaps.dispose();
         keymapReads.mock.resetCalls();
         const [updated, updatedExternal] = readActions();
-        assert.deepEqual(
-          keymapReads.mock.calls.map((call) => call.arguments),
-          [[]],
-        );
+        assert.deepEqual(globalThis.callArgs(keymapReads), [[]]);
         assert.equal(updated.enabled, false);
         assert.deepEqual(updated.commandKeystrokes, []);
         assert.deepEqual(updatedExternal.commandKeystrokes, []);

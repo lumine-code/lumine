@@ -41,24 +41,15 @@ describe("AnimationFrame", () => {
     a.cancelAnimationFrame = t.mock.fn();
     frame.schedule(b, old);
     frame.schedule(a, fresh);
-    assert.deepEqual(
-      cancelA.mock.calls.map((call) => call.arguments),
-      [[0]],
-    );
-    assert.deepEqual(
-      b.cancelAnimationFrame.mock.calls.map((call) => call.arguments),
-      [[0]],
-    );
+    assert.deepEqual(globalThis.callArgs(cancelA), [[0]]);
+    assert.deepEqual(globalThis.callArgs(b.cancelAnimationFrame), [[0]]);
     a.callbacks[0]();
     b.callbacks[0]();
     assert.equal(frame.pending, true);
     assert.equal(old.mock.callCount(), 0);
     assert.equal(fresh.mock.callCount(), 0);
     a.callbacks[1](2);
-    assert.deepEqual(
-      fresh.mock.calls.map((call) => call.arguments),
-      [[2]],
-    );
+    assert.deepEqual(globalThis.callArgs(fresh), [[2]]);
   });
 
   it("can request another frame from the callback even if that callback fails", (t) => {
@@ -76,10 +67,7 @@ describe("AnimationFrame", () => {
     );
     assert.equal(frame.pending, true);
     owner.callbacks[1](42);
-    assert.deepEqual(
-      next.mock.calls.map((call) => call.arguments),
-      [[42]],
-    );
+    assert.deepEqual(globalThis.callArgs(next), [[42]]);
   });
 
   it("releases a failed native request and can retry", (t) => {
@@ -97,10 +85,7 @@ describe("AnimationFrame", () => {
     native.mock.restore();
     frame.schedule(owner, callback);
     owner.callbacks[0](5);
-    assert.deepEqual(
-      callback.mock.calls.map((call) => call.arguments),
-      [[5]],
-    );
+    assert.deepEqual(globalThis.callArgs(callback), [[5]]);
   });
 
   it("allows reuse after cancellation but not after disposal", (t) => {

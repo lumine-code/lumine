@@ -1,6 +1,5 @@
 const { beforeEach, describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const {
   snapshotDeprecations,
   restoreDeprecationsSnapshot,
@@ -98,7 +97,7 @@ describe("Task", function () {
 
     await new Promise((resolve) => task.start(resolve));
 
-    assert.ok(eventSpy.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [1, 2, 3])));
+    globalThis.assertCalledWith(eventSpy, 1, 2, 3);
   });
 
   it("unregisters listeners when the Disposable returned by ::on is disposed", async function (t) {
@@ -267,10 +266,7 @@ describe("Task", function () {
       child.emit("exit", 1, null);
 
       assert.equal(task.childProcess, null);
-      assert.deepEqual(
-        observed.mock.calls.map((call) => call.arguments),
-        [[nativeError]],
-      );
+      assert.deepEqual(globalThis.callArgs(observed), [[nativeError]]);
       assert.equal(failed.mock.callCount(), 1);
       const [failure] = failed.mock.calls[0].arguments;
       assert.equal(failure.cause, nativeError);
@@ -305,10 +301,7 @@ describe("Task", function () {
       assert.equal(failure instanceof Error, true);
       assert.equal(failure.code, "ERR_TASK_EXIT");
       assert.equal(failure.exitCode, 23);
-      assert.deepEqual(
-        rawExit.mock.calls.map((call) => call.arguments),
-        [[23, null]],
-      );
+      assert.deepEqual(globalThis.callArgs(rawExit), [[23, null]]);
       assert.equal(child.kill.mock.callCount(), 0);
       assert.equal(completed.mock.callCount(), 0);
     });
@@ -326,17 +319,11 @@ describe("Task", function () {
       await report;
 
       assert.equal(task.childProcess, null);
-      assert.deepEqual(
-        child.kill.mock.calls.map((call) => call.arguments),
-        [["SIGKILL"]],
-      );
+      assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
       assert.equal(failed.mock.callCount(), 1);
       assert.equal(failed.mock.calls[0].arguments[0].code, "ERR_IPC_CHANNEL_CLOSED");
       child.emit("exit", null, "SIGKILL");
-      assert.deepEqual(
-        rawExit.mock.calls.map((call) => call.arguments),
-        [[null, "SIGKILL"]],
-      );
+      assert.deepEqual(globalThis.callArgs(rawExit), [[null, "SIGKILL"]]);
       assert.equal(failed.mock.callCount(), 1);
     });
 

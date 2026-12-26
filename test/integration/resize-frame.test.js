@@ -170,9 +170,7 @@ describe("frame-bound layout resizing", () => {
 
         assert.equal(dockSize(dock), 260);
         assert.equal(
-          update.mock.calls
-            .map((call) => call.arguments)
-            .filter(([component]) => component === dock).length,
+          globalThis.callArgs(update).filter(([component]) => component === dock).length,
           1,
         );
       });

@@ -168,10 +168,7 @@ describe("PaneContainer", () => {
         assert.equal(target.hasPaneItems(), false);
         assert.equal(source.paneForItem(item), moving);
         assert.equal(target.paneForItem(item), undefined);
-        assert.deepEqual(
-          register.mock.calls.map((call) => call.arguments),
-          [[item]],
-        );
+        assert.deepEqual(globalThis.callArgs(register), [[item]]);
         assert.equal(release.mock.callCount(), 0);
         moving.removeItem(item);
         assert.equal(release.mock.callCount(), 1);
@@ -267,10 +264,7 @@ describe("PaneContainer", () => {
         () => container.destroy(),
         (thrown) => thrown === failure,
       );
-      assert.deepEqual(
-        release.mock.calls.map((call) => call.arguments),
-        [[first], [second]],
-      );
+      assert.deepEqual(globalThis.callArgs(release), [[first], [second]]);
       assert.equal(registry.hasItem(first), false);
       assert.equal(registry.hasItem(second), false);
     });

@@ -163,7 +163,7 @@ describe("git-host real process", () => {
       options: {},
       raw: false,
     });
-    assert.ok(execution.exitCode === 0);
+    assert.equal(execution.exitCode, 0);
     assert.equal(execution.stdout.trim(), "true");
 
     const [object] = await host.request("readObjects", {
@@ -568,7 +568,7 @@ describe("git-host real process", () => {
       { code: "ERR_GIT_HOST_RESTART", retriable: true },
     );
     assert.equal(interrupted, true);
-    assert.ok(host.pending.size === 0);
+    assert.equal(host.pending.size, 0);
 
     const [recovered] = await host.request("readObjects", {
       descriptor,
@@ -614,7 +614,7 @@ describe("git-host real process", () => {
     assert.equal(cancelled, true);
     assert.equal(host.child, originalChild);
     assert.deepEqual(completed.content, content);
-    assert.ok(host.pending.size === 0);
+    assert.equal(host.pending.size, 0);
   });
 
   it("cancels a real Git child before a disconnected worker exits", async () => {
@@ -645,7 +645,7 @@ describe("git-host real process", () => {
       child.disconnect();
       await conditionPromise(() => !pidIsRunning(gitPid), "the cancelled Git child");
       fs.writeFileSync(hook.release, "complete");
-      assert.ok((await exited) === 0);
+      assert.equal(await exited, 0);
     } finally {
       fs.writeFileSync(hook.release, "complete");
       if (child.connected) child.disconnect();
@@ -701,7 +701,7 @@ describe("git-host real process", () => {
         result = await mark();
       }
       if (result instanceof Error) throw result;
-      assert.ok(result.exitCode === 0);
+      assert.equal(result.exitCode, 0);
       assert.equal(fs.readFileSync(marker, "utf8"), "successor");
     } finally {
       fs.writeFileSync(hook.release, "complete");
@@ -747,7 +747,7 @@ describe("git-host real process", () => {
       args: ["add", "--", "a.txt"],
       options: { priority: "interactive" },
     });
-    assert.ok(staged.exitCode === 0);
+    assert.equal(staged.exitCode, 0);
     assert.equal(fs.existsSync(lockPath), false);
   });
 
@@ -769,7 +769,7 @@ describe("git-host real process", () => {
     ]);
 
     assert.equal(result.stdout.trim(), expectedOid);
-    const messages = send.mock.calls.map((call) => call.arguments).map(([message]) => message);
+    const messages = globalThis.callArgs(send).map(([message]) => message);
     const commandEnvelopes = messages.filter(
       ({ op, payload }) =>
         op === "execRepository" &&

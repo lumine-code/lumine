@@ -116,10 +116,7 @@ describe("Workspace editor lookup", () => {
     );
     const editor = workspace.getTextEditorForPath(physical, { pane: right, resolveSymlinks: true });
     assert.equal(editor, split);
-    assert.deepEqual(
-      resolve.mock.calls.map((call) => call.arguments),
-      [[physical], [filePath]],
-    );
+    assert.deepEqual(globalThis.callArgs(resolve), [[physical], [filePath]]);
   });
 
   it("indexes a save and subsequent renames before previously registered observers run", async () => {
@@ -262,10 +259,7 @@ describe("Workspace editor lookup", () => {
     assert.deepEqual(workspace.getTextEditorsForPath(target), [editor]);
     moving.resolve();
     await move;
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[target]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[target]]);
     name = filePath;
     renamed();
     assert.deepEqual(workspace.getTextEditorsForPath(target), []);

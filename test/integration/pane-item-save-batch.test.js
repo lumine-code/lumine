@@ -172,9 +172,6 @@ describe("Saving shared documents", () => {
     await workspace.saveAll();
     assert.equal(first.isDestroyed(), true);
     assert.equal(leftSave.mock.callCount(), 1);
-    assert.deepEqual(
-      rightSave.mock.calls.map((call) => call.arguments),
-      [[split]],
-    );
+    assert.deepEqual(globalThis.callArgs(rightSave), [[split]]);
   });
 });

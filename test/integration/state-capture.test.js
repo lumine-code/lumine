@@ -80,10 +80,9 @@ describe("workspace state capture", () => {
     assert.equal(serialize.mock.callCount(), 0);
     finish();
     assert.deepEqual(await capture, { prepared: true });
-    assert.deepEqual(
-      serialize.mock.calls.map((call) => call.arguments),
-      [[{ isUnloading: true, retainTextSnapshots: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(serialize), [
+      [{ isUnloading: true, retainTextSnapshots: true }],
+    ]);
   });
 
   it("prepares a replacement module even when its package object survives a reload", async (t) => {

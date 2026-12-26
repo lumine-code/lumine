@@ -332,7 +332,7 @@ it(
       for (let i = 0; i < 200; i++) editor.insertText(i % 12 === 11 ? " " : "a");
       await editor.whenGrammarSettled();
       assert.equal(
-        capture.mock.calls.map((call) => call.arguments).some((args) => args[0] === first),
+        globalThis.callArgs(capture).some((args) => args[0] === first),
         true,
       );
       assert.equal(mode.tree.incremental, true);

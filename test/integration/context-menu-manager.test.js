@@ -1000,11 +1000,7 @@ describe("ContextMenuManager", function () {
           template.map((item) => item.keyBindingLabel),
           [controlALabel, controlALabel],
         );
-        assert.ok(
-          scope.mock.calls.some((call) =>
-            require("node:util").isDeepStrictEqual(call.arguments, [parent]),
-          ),
-        );
+        globalThis.assertCalledWith(scope, parent);
         assert.equal(template[1].command, "test:contextual-wrapper");
         assert.deepEqual(template[1].commandDetail, detail);
         assert.equal(template[1].keyBindingCommand, undefined);

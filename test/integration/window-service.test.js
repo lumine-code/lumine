@@ -1,7 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const { isDeepStrictEqual } = require("node:util");
 const WindowService = require("../../src/window-service");
 const AuxiliaryWindowService = require("../../src/auxiliary-window-service");
 const { Disposable } = require("@lumine-code/event-kit");
@@ -94,71 +93,53 @@ describe("WindowService", () => {
     await service.toggleDevTools();
     await service.executeJavaScriptInDevTools("1 + 1");
 
-    assert.deepEqual(
-      delegate.invokeWindow.mock.calls.map((call) => call.arguments),
-      [
-        ["getState"],
-        ["getZoomFactor"],
-        ["getZoomState"],
-        ["zoomIn"],
-        ["zoomOut"],
-        ["resetZoom"],
-        ["getSize"],
-        ["setSize", 800, 600],
-        ["getPosition"],
-        ["setPosition", 10, 20],
-        ["center"],
-        ["focus"],
-        ["show"],
-        ["hide"],
-        ["close"],
-        ["reload"],
-        ["minimize"],
-        ["maximize"],
-        ["unmaximize"],
-        ["isMaximized"],
-        ["isVisible"],
-        ["setFullScreen", true],
-        ["isFullScreen"],
-        ["setFullScreen", true],
-        ["pickFolder"],
-        ["showOpenDialog", { title: "Open" }],
-        ["showSaveDialog", { title: "Save" }],
-        ["downloadURL", "https://example.test/file"],
-        ["getPrimaryDisplayWorkAreaSize"],
-        ["openDevTools"],
-        ["closeDevTools"],
-        ["toggleDevTools"],
-        ["executeJavaScriptInDevTools", "1 + 1"],
-      ],
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.setSheetOffset.mock.calls,
-        [32],
-      ),
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.invokeWindow), [
+      ["getState"],
+      ["getZoomFactor"],
+      ["getZoomState"],
+      ["zoomIn"],
+      ["zoomOut"],
+      ["resetZoom"],
+      ["getSize"],
+      ["setSize", 800, 600],
+      ["getPosition"],
+      ["setPosition", 10, 20],
+      ["center"],
+      ["focus"],
+      ["show"],
+      ["hide"],
+      ["close"],
+      ["reload"],
+      ["minimize"],
+      ["maximize"],
+      ["unmaximize"],
+      ["isMaximized"],
+      ["isVisible"],
+      ["setFullScreen", true],
+      ["isFullScreen"],
+      ["setFullScreen", true],
+      ["pickFolder"],
+      ["showOpenDialog", { title: "Open" }],
+      ["showSaveDialog", { title: "Save" }],
+      ["downloadURL", "https://example.test/file"],
+      ["getPrimaryDisplayWorkAreaSize"],
+      ["openDevTools"],
+      ["closeDevTools"],
+      ["toggleDevTools"],
+      ["executeJavaScriptInDevTools", "1 + 1"],
+    ]);
+    globalThis.assertCalledWith(delegate.setSheetOffset, 32);
   });
 
   it("validates and forwards cross-window events", async (t) => {
     const payload = { sourceWindowId: 42, targetWindowId: 7 };
     await service.broadcast("package:item", payload);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.broadcastToOtherWindows.mock.calls,
-        ["package:item", payload],
-      ),
-    );
+    globalThis.assertCalledWith(delegate.broadcastToOtherWindows, "package:item", payload);
     await assert.rejects(service.broadcast("", payload), TypeError);
 
     const callback = t.mock.fn();
     service.onDidReceive("package:item", callback);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidReceiveWindowEvent.mock.calls,
-        ["package:item", callback],
-      ),
-    );
+    globalThis.assertCalledWith(delegate.onDidReceiveWindowEvent, "package:item", callback);
     assert.throws(() => service.onDidReceive("", callback), TypeError);
   });
 
@@ -173,54 +154,14 @@ describe("WindowService", () => {
     service.onDidChangeZoomFactor(callback);
     service.onDidChangeZoomState(callback);
 
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidEnterFullScreen.mock.calls,
-        [callback],
-      ),
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidLeaveFullScreen.mock.calls,
-        [callback],
-      ),
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidMaximizeWindow.mock.calls,
-        [callback],
-      ),
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidUnmaximizeWindow.mock.calls,
-        [callback],
-      ),
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidFocusWindow.mock.calls,
-        [callback],
-      ),
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidBlurWindow.mock.calls,
-        [callback],
-      ),
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidChangeZoomFactor.mock.calls,
-        [callback],
-      ),
-    );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.onDidChangeZoomState.mock.calls,
-        [callback],
-      ),
-    );
+    globalThis.assertCalledWith(delegate.onDidEnterFullScreen, callback);
+    globalThis.assertCalledWith(delegate.onDidLeaveFullScreen, callback);
+    globalThis.assertCalledWith(delegate.onDidMaximizeWindow, callback);
+    globalThis.assertCalledWith(delegate.onDidUnmaximizeWindow, callback);
+    globalThis.assertCalledWith(delegate.onDidFocusWindow, callback);
+    globalThis.assertCalledWith(delegate.onDidBlurWindow, callback);
+    globalThis.assertCalledWith(delegate.onDidChangeZoomFactor, callback);
+    globalThis.assertCalledWith(delegate.onDidChangeZoomState, callback);
   });
 });
 
@@ -245,10 +186,7 @@ describe("AuxiliaryWindowService", () => {
     const subscription = service.onDidChangeZoomFactor(callback);
     emit({ id: -18, type: "did-change-zoom-factor", zoomFactor: 1.5 });
     emit({ id: -17, type: "did-change-zoom-factor", zoomFactor: 1.25 });
-    assert.deepEqual(
-      callback.mock.calls.map((call) => call.arguments),
-      [[1.25]],
-    );
+    assert.deepEqual(globalThis.callArgs(callback), [[1.25]]);
     subscription.dispose();
     emit({ id: -17, type: "did-change-zoom-factor", zoomFactor: 2 });
     assert.equal(callback.mock.callCount(), 1);
@@ -269,10 +207,7 @@ describe("AuxiliaryWindowService", () => {
     const subscription = service.onDidChangeZoomState(callback);
     emit({ id: -18, type: "did-change-zoom-state", zoomState: { factor: 1.5, defaultFactor: 1 } });
     emit({ id: -17, type: "did-change-zoom-state", zoomState: { factor: 1.25, defaultFactor: 1 } });
-    assert.deepEqual(
-      callback.mock.calls.map((call) => call.arguments),
-      [[{ factor: 1.25, defaultFactor: 1 }]],
-    );
+    assert.deepEqual(globalThis.callArgs(callback), [[{ factor: 1.25, defaultFactor: 1 }]]);
     subscription.dispose();
     emit({
       id: -17,
@@ -300,26 +235,22 @@ describe("AuxiliaryWindowService", () => {
     assert.equal(await service.zoomIn(), 1.3);
     assert.equal(await service.zoomOut(), 1.2);
     assert.equal(await service.resetZoom(), 1.1);
-    assert.deepEqual(
-      delegate.invokeAuxiliaryWindow.mock.calls.map((call) => call.arguments),
-      [
-        ["invoke", -17, "getZoomFactor"],
-        ["invoke", -17, "getZoomState"],
-        ["invoke", -17, "zoomIn"],
-        ["invoke", -17, "zoomOut"],
-        ["invoke", -17, "resetZoom"],
-      ],
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.invokeAuxiliaryWindow), [
+      ["invoke", -17, "getZoomFactor"],
+      ["invoke", -17, "getZoomState"],
+      ["invoke", -17, "zoomIn"],
+      ["invoke", -17, "zoomOut"],
+      ["invoke", -17, "resetZoom"],
+    ]);
   });
 
   it("ignores zoom mutations and rejects zoom reads after its own presentation closes", async () => {
     delegate.invokeAuxiliaryWindow.mock.mockImplementation(mockResults.resolves(0.5));
     emit({ id: -18, type: "closed" });
     assert.equal(await service.zoomIn(), 0.5);
-    assert.deepEqual(
-      delegate.invokeAuxiliaryWindow.mock.calls.map((call) => call.arguments),
-      [["invoke", -17, "zoomIn"]],
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.invokeAuxiliaryWindow), [
+      ["invoke", -17, "zoomIn"],
+    ]);
 
     delegate.invokeAuxiliaryWindow.mock.resetCalls();
     emit({ id: -17, type: "closed" });
@@ -343,13 +274,10 @@ describe("AuxiliaryWindowService", () => {
     );
     assert.equal(await service.showOpenDialog(options), selected);
     assert.equal(await service.showOpenDialog(), canceled);
-    assert.deepEqual(
-      delegate.invokeAuxiliaryWindow.mock.calls.map((call) => call.arguments),
-      [
-        ["invoke", -17, "showOpenDialog", options],
-        ["invoke", -17, "showOpenDialog", {}],
-      ],
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.invokeAuxiliaryWindow), [
+      ["invoke", -17, "showOpenDialog", options],
+      ["invoke", -17, "showOpenDialog", {}],
+    ]);
   });
 
   it("rejects an open dialog after its presentation closes without sending native work", async () => {

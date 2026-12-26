@@ -21,19 +21,9 @@ describe("ShellService", () => {
     const options = { cwd: "/project" };
 
     assert.equal(await service.openApplication("/applications/wingraf", args, options), 42);
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.openApplication.mock.calls,
-        ["/applications/wingraf", args, options],
-      ),
-    );
+    globalThis.assertCalledWith(delegate.openApplication, "/applications/wingraf", args, options);
     await service.openApplication("/applications/wingraf");
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        delegate.openApplication.mock.calls,
-        ["/applications/wingraf", [], {}],
-      ),
-    );
+    globalThis.assertCalledWith(delegate.openApplication, "/applications/wingraf", [], {});
   });
 
   it("preserves application startup failures", async () => {

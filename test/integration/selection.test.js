@@ -39,18 +39,15 @@ describe("Selection", () => {
       selection.copy(false, false, clipboard);
 
       assert.equal(read.mock.callCount(), 1);
-      assert.deepEqual(
-        clipboard.write.mock.calls.map((call) => call.arguments),
+      assert.deepEqual(globalThis.callArgs(clipboard.write), [
         [
-          [
-            "needle",
-            {
-              indentBasis: 1.5,
-              fullLine: false,
-            },
-          ],
+          "needle",
+          {
+            indentBasis: 1.5,
+            fullLine: false,
+          },
         ],
-      );
+      ]);
     });
 
     for (const [text, start, end, expectedLevel] of [
@@ -70,18 +67,15 @@ describe("Selection", () => {
 
         selection.copy(false, false, clipboard);
 
-        assert.deepEqual(
-          clipboard.write.mock.calls.map((call) => call.arguments),
+        assert.deepEqual(globalThis.callArgs(clipboard.write), [
           [
-            [
-              text.slice(start, end),
-              {
-                indentBasis: expectedLevel,
-                fullLine: false,
-              },
-            ],
+            text.slice(start, end),
+            {
+              indentBasis: expectedLevel,
+              fullLine: false,
+            },
           ],
-        );
+        ]);
       });
     }
   });

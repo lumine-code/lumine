@@ -376,16 +376,13 @@ describe("Command choice state", () => {
         [false, false],
       ],
     );
+    assert.deepEqual(globalThis.callArgs(matches), [[".choice-state-target"]]);
     assert.deepEqual(
-      matches.mock.calls.map((call) => call.arguments),
-      [[".choice-state-target"]],
-    );
-    assert.deepEqual(
-      available.mock.calls.map((call) => call.arguments).map(([query]) => query.detail),
+      globalThis.callArgs(available).map(([query]) => query.detail),
       [1, 2, 3],
     );
     assert.deepEqual(
-      checked.mock.calls.map((call) => call.arguments).map(([query]) => query.detail),
+      globalThis.callArgs(checked).map(([query]) => query.detail),
       [1, 2, 4],
     );
 

@@ -350,10 +350,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         specClock.tick(4999);
         assert.equal(signal.mock.callCount(), 0);
         specClock.tick(1);
-        assert.deepEqual(
-          signal.mock.calls.map((call) => call.arguments),
-          [[-child.pid, "SIGKILL"]],
-        );
+        assert.deepEqual(globalThis.callArgs(signal), [[-child.pid, "SIGKILL"]]);
         assert.equal(child.kill.mock.callCount(), 0);
         assert.equal(child.stdout.destroyed, false);
 
@@ -378,10 +375,7 @@ describe("updateProcessEnv(launchEnv)", function () {
 
         specClock.tick(5000);
         await reading;
-        assert.deepEqual(
-          child.kill.mock.calls.map((call) => call.arguments),
-          [["SIGKILL"]],
-        );
+        assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
         assert.deepEqual(process.env, { KEEP: "old" });
         specClock.tick(250);
         assert.equal(child.unref.mock.callCount(), 0);

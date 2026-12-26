@@ -81,10 +81,7 @@ describe("Context view ownership", () => {
     assert.equal(parent.element.isConnected, false);
     assert.equal(dispose.mock.callCount(), 1);
     assert.equal(focus.mock.callCount(), 0);
-    assert.deepEqual(
-      changes.mock.calls.map((call) => call.arguments),
-      [[child]],
-    );
+    assert.deepEqual(globalThis.callArgs(changes), [[child]]);
     assert.equal(manager.activeHandle, child);
     assert.deepEqual(manager.getOwnedSurfaces(owner), [child.element]);
   });
@@ -193,10 +190,7 @@ describe("Context view ownership", () => {
     ownerWindow.dispatchEvent(new Event("scroll"));
     const late = ownerWindow.requestAnimationFrame.mock.calls.at(-1).arguments[0];
     handle.close();
-    assert.deepEqual(
-      ownerWindow.cancelAnimationFrame.mock.calls.map((call) => call.arguments),
-      [[7]],
-    );
+    assert.deepEqual(globalThis.callArgs(ownerWindow.cancelAnimationFrame), [[7]]);
     late(20);
     assert.equal(onLayout.mock.callCount(), 2);
   });
@@ -267,10 +261,7 @@ describe("Context view ownership", () => {
     );
     owner.append(selectBox.element);
     await selectBox.open();
-    assert.deepEqual(
-      ensure.mock.calls.map((call) => call.arguments),
-      [[selectBox.element.ownerDocument]],
-    );
+    assert.deepEqual(globalThis.callArgs(ensure), [[selectBox.element.ownerDocument]]);
     assert.equal(selectBox.listElement.ownerDocument, document);
     assert.equal(manager.containsOwnedElement(owner, selectBox.listElement), true);
     selectBox.listElement.dispatchEvent(

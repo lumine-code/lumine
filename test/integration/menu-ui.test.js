@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { constant } = require("@lumine-code/underscore-plus");
 const specClock = require("../../spec/helpers/test-clock")();
 const { Emitter } = require("@lumine-code/event-kit");
@@ -728,7 +727,7 @@ describe("HTML menu UI", () => {
     await popup.rootList.items[0].removalPromise;
 
     assert.equal(event.defaultPrevented, true);
-    assert.ok(removeProject.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [paths])));
+    globalThis.assertCalledWith(removeProject, paths);
     assert.equal(removeProject.mock.callCount(), 1);
     assert.equal(popup.element.isConnected, true);
     assert.equal(contextViews.activeHandle, popup.handle);

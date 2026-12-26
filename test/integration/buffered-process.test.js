@@ -264,14 +264,11 @@ describe("BufferedProcess", function () {
         assert.ok(!(child.kill.mock.callCount() > 0));
         clock.tick(5000);
         await flushMicrotasks();
-        assert.deepEqual(
-          child.kill.mock.calls.map((call) => call.arguments),
-          [["SIGKILL"]],
-        );
+        assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
         child.signalCode = "SIGKILL";
         child.emit("exit", null, child.signalCode);
         await flushMicrotasks();
-        assert.ok(child.listenerCount("exit") === 0);
+        assert.equal(child.listenerCount("exit"), 0);
       });
 
       it("avoids signalling an already exited wrapper when the sweep finishes", async function () {

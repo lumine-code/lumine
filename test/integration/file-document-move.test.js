@@ -118,7 +118,7 @@ describe("file document moves", () => {
     );
 
     await conditionPromise(() => workspace.fileDocuments.getPendingFileMoves(oldPath).length === 0);
-    assert.ok(editor.getBuffer().fileWatchOperationDepth === 0);
+    assert.equal(editor.getBuffer().fileWatchOperationDepth, 0);
     assert.equal(editor.getPath(), oldPath);
   });
 
@@ -148,7 +148,7 @@ describe("file document moves", () => {
     await conditionPromise(() => !workspace.hasPendingFileMoves());
     assert.deepEqual(workspace.fileDocuments.getPendingFileMoves(oldPath), []);
     assert.equal(lumine.project.repositoryRegistry.isFileMoveDestination(newPath), false);
-    assert.ok(editor.getBuffer().fileWatchOperationDepth === 0);
+    assert.equal(editor.getBuffer().fileWatchOperationDepth, 0);
     assert.equal(editor.getPath(), oldPath);
 
     match.mock.restore();
@@ -511,10 +511,7 @@ describe("file document moves", () => {
       await Promise.all([saving, later, transaction.ready]);
       // Check the actual close events at readiness, before any filesystem
       // delay could mask a writer or watch that the transaction failed to drain.
-      assert.deepEqual(
-        ready.mock.calls.map((call) => call.arguments),
-        [[true, process.platform === "win32" ? 1 : 0]],
-      );
+      assert.deepEqual(globalThis.callArgs(ready), [[true, process.platform === "win32" ? 1 : 0]]);
       const digest = buffer.serialize().digestWhenLastPersisted;
       // Windows can briefly deny a directory rename while another process
       // inspects the just-written file. Only retry that external fixture step.
@@ -628,6 +625,6 @@ describe("file document moves", () => {
     }
     await lumine.fileWatchClient.settlePendingTeardown();
     assert.equal(lumine.fileWatchClient.handles.size, before);
-    assert.ok(lumine.workspace.fileDocuments.documents.size === 0);
+    assert.equal(lumine.workspace.fileDocuments.documents.size, 0);
   });
 });

@@ -266,11 +266,7 @@ describe("external reloads in text editors", () => {
       { autoscroll: false },
     );
     await new Promise(setImmediate);
-    assert.ok(
-      writeSelection.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, ["abc"]),
-      ),
-    );
+    globalThis.assertCalledWith(writeSelection, "abc");
     writeSelection.mock.resetCalls();
 
     await reload("hello abcdef\nsecond line\n");
@@ -286,11 +282,7 @@ describe("external reloads in text editors", () => {
       { autoscroll: false },
     );
     await new Promise(setImmediate);
-    assert.ok(
-      writeSelection.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, ["second"]),
-      ),
-    );
+    globalThis.assertCalledWith(writeSelection, "second");
   });
 
   it("does not let an edit rewrite a deferred Linux PRIMARY selection gesture", async (t) => {
@@ -314,9 +306,6 @@ describe("external reloads in text editors", () => {
     await new Promise(setImmediate);
 
     assert.equal(editor.getSelectedText(), "aXbc");
-    assert.deepEqual(
-      writeSelection.mock.calls.map((call) => call.arguments),
-      [["abc"]],
-    );
+    assert.deepEqual(globalThis.callArgs(writeSelection), [["abc"]]);
   });
 });

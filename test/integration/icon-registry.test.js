@@ -1036,11 +1036,7 @@ describe("IconRegistry", () => {
       const spy = t.mock.fn();
       registry.onDidChange(spy);
       registry.invalidate({ paths: ["/a"] });
-      assert.ok(
-        spy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [{ paths: ["/a"] }]),
-        ),
-      );
+      globalThis.assertCalledWith(spy, { paths: ["/a"] });
     });
   });
 });

@@ -28,10 +28,7 @@ describe("Owned process termination", () => {
     const graceful = terminateOwnedProcess(child, { graceMs: 2000 });
     assert.equal(child.kill.mock.callCount(), 0);
     assert.equal(terminateOwnedProcess(child), graceful);
-    assert.deepEqual(
-      child.kill.mock.calls.map((call) => call.arguments),
-      [["SIGKILL"]],
-    );
+    assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
     assert.deepEqual(await graceful, { exited: true, verified: true, error: null });
     assert.equal(terminateOwnedProcess(child), graceful);
     assert.equal(child.listenerCount("exit"), 0);
@@ -62,10 +59,7 @@ describe("Owned process termination", () => {
     const confirmed = terminateOwnedProcess(child);
     assert.deepEqual(await confirmed, { exited: true, verified: true, error: null });
     assert.equal(terminateOwnedProcess(child), confirmed);
-    assert.deepEqual(
-      child.kill.mock.calls.map((call) => call.arguments),
-      [["SIGKILL"]],
-    );
+    assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
   });
 
   it("settles with the original spawn error if no child was created", async () => {
@@ -94,13 +88,10 @@ describe("Owned process termination", () => {
         verified: true,
         error: null,
       });
-      assert.deepEqual(
-        kill.mock.calls.map((call) => call.arguments),
-        [
-          [-4321, "SIGKILL"],
-          [-4321, 0],
-        ],
-      );
+      assert.deepEqual(globalThis.callArgs(kill), [
+        [-4321, "SIGKILL"],
+        [-4321, 0],
+      ]);
       assert.equal(child.kill.mock.callCount(), 0);
     } finally {
       Object.defineProperty(process, "platform", original);
@@ -139,7 +130,7 @@ describe("Owned process termination", () => {
       assert.equal(result.verified, disappears);
       assert.equal(result.error, disappears ? null : originalError);
       assert.deepEqual(kill.mock.calls[0].arguments, [-4321, "SIGKILL"]);
-      const probesAfterKill = kill.mock.calls.map((call) => call.arguments).slice(1);
+      const probesAfterKill = globalThis.callArgs(kill).slice(1);
       assert.ok(probesAfterKill.length > 0);
       assert.equal(
         probesAfterKill.every(([pid, signal]) => pid === -4321 && signal === 0),
@@ -243,10 +234,7 @@ if (windows) {
 
       const result = await done.promise;
       assert.equal(result.error.code, "ETIMEDOUT");
-      assert.deepEqual(
-        helper.kill.mock.calls.map((call) => call.arguments),
-        [["SIGKILL"]],
-      );
+      assert.deepEqual(globalThis.callArgs(helper.kill), [["SIGKILL"]]);
       assert.equal(complete.mock.callCount(), 1);
     });
 
@@ -276,10 +264,7 @@ if (windows) {
       await Promise.resolve();
       assert.equal(child.kill.mock.callCount(), 0);
       assert.deepEqual(await stopped, { exited: true, verified: true, error: null });
-      assert.deepEqual(
-        child.kill.mock.calls.map((call) => call.arguments),
-        [["SIGKILL"]],
-      );
+      assert.deepEqual(globalThis.callArgs(child.kill), [["SIGKILL"]]);
     });
   });
 }

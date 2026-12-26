@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { Emitter } = require("@lumine-code/event-kit");
 const installSpecErrorReporting = require("../../spec/helpers/spec-error-reporting");
 
@@ -40,16 +39,10 @@ describe("Spec error reporting", () => {
 
     emitter.emit("will-throw-error", event);
 
-    assert.ok(
-      log.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["Uncaught error during spec run: broken renderer"]),
-      ),
-    );
-    assert.ok(
-      log.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["  at source.js:12:3"])),
-    );
-    assert.ok(log.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [error.stack])));
-    assert.ok(listener.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [event])));
+    globalThis.assertCalledWith(log, "Uncaught error during spec run: broken renderer");
+    globalThis.assertCalledWith(log, "  at source.js:12:3");
+    globalThis.assertCalledWith(log, error.stack);
+    globalThis.assertCalledWith(listener, event);
     assert.equal(event.preventDefault.mock.callCount(), 0);
     await assert.doesNotReject(environment.window.openDevTools());
     await assert.doesNotReject(environment.window.executeJavaScriptInDevTools("console"));
@@ -66,15 +59,14 @@ describe("Spec error reporting", () => {
     environment.window.openDevTools();
     environment.window.executeJavaScriptInDevTools("console");
 
-    assert.deepEqual(
-      log.mock.calls.map((call) => call.arguments),
-      [["Uncaught error during spec run: unknown fault"], ["  at unknown location"]],
-    );
+    assert.deepEqual(globalThis.callArgs(log), [
+      ["Uncaught error during spec run: unknown fault"],
+      ["  at unknown location"],
+    ]);
     assert.notEqual(Object.getPrototypeOf(environment.window).openDevTools.mock.callCount(), 0);
-    assert.ok(
-      Object.getPrototypeOf(environment.window).executeJavaScriptInDevTools.mock.calls.some(
-        (call) => isDeepStrictEqual(call.arguments, ["console"]),
-      ),
+    globalThis.assertCalledWith(
+      Object.getPrototypeOf(environment.window).executeJavaScriptInDevTools,
+      "console",
     );
   });
 

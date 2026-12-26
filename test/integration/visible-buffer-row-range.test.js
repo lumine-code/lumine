@@ -33,10 +33,7 @@ describe("TextEditor visible buffer rows", () => {
     last.mock.mockImplementation(() => 3);
     const project = t.mock.method(editor, "bufferRowForScreenRow");
     assert.deepEqual(editor.getVisibleBufferRowRange({ margin: 1 }), [2, 4]);
-    assert.deepEqual(
-      project.mock.calls.map((call) => call.arguments),
-      [[3]],
-    );
+    assert.deepEqual(globalThis.callArgs(project), [[3]]);
   });
 
   it("does not translate invalid screen positions while awaiting measurement", (t) => {

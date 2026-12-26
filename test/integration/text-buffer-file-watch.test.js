@@ -721,10 +721,7 @@ describe("TextBuffer deferred file observation", () => {
         assert.equal(buffer.getPath(), move.newPath);
         assert.equal(buffer.getText(), "decoded contents with unsaved edits");
         assert.equal(buffer.getFileState(), "modified");
-        assert.deepEqual(
-          pathChanged.mock.calls.map((call) => call.arguments),
-          [[move.newPath]],
-        );
+        assert.deepEqual(globalThis.callArgs(pathChanged), [[move.newPath]]);
         // A provider may deliver a second asynchronous notification after its
         // setPath promise settles; it still represents the same path change.
         if (emitRename) for (const callback of renameListeners) callback();

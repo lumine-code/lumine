@@ -61,28 +61,16 @@ describe("Panel", () => {
 
       panel.hide();
       assert.equal(panel.isVisible(), false);
-      assert.ok(
-        spy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [false]),
-        ),
-      );
+      globalThis.assertCalledWith(spy, false);
       spy.mock.resetCalls();
 
       panel.show();
       assert.equal(panel.isVisible(), true);
-      assert.ok(
-        spy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [true]),
-        ),
-      );
+      globalThis.assertCalledWith(spy, true);
 
       panel.destroy();
       assert.equal(panel.isVisible(), false);
-      assert.ok(
-        spy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [false]),
-        ),
-      );
+      globalThis.assertCalledWith(spy, false);
     });
 
     it("marks and hides a panel created with visible: false", () => {

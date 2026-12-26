@@ -29,10 +29,7 @@ describe("Editor drag frame ownership", () => {
       assert.equal(frames.length, 1);
       owner.dispatchEvent(new Event(event));
       assert.equal(component.stopDragging, null);
-      assert.deepEqual(
-        owner.cancelAnimationFrame.mock.calls.map((call) => call.arguments),
-        [[0]],
-      );
+      assert.deepEqual(globalThis.callArgs(owner.cancelAnimationFrame), [[0]]);
       frames[0]();
       owner.dispatchEvent(new Event("mousemove"));
       assert.equal(didDrag.mock.callCount(), 0);

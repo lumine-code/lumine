@@ -1,0 +1,199 @@
+const { describe, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { createConfig } = require("../helpers/config");
+
+let config;
+beforeEach((t) => {
+  config = createConfig(t);
+});
+
+describe(".get(keyPath, {scope, sources, excludeSources})", () => {
+  it("allows a key path's value to be read", () => {
+    assert.equal(config.set("foo.bar.baz", 42), true);
+    assert.equal(config.get("foo.bar.baz"), 42);
+    assert.equal(config.get("foo.quux"), undefined);
+  });
+
+  it("returns a deep clone of the key path's value", () => {
+    config.set("value", { array: [1, { b: 2 }, 3] });
+    const retrievedValue = config.get("value");
+    retrievedValue.array[0] = 4;
+    retrievedValue.array[1].b = 2.1;
+    assert.deepEqual(config.get("value"), { array: [1, { b: 2 }, 3] });
+  });
+
+  it("merges defaults into the returned value if both the assigned value and the default value are objects", () => {
+    config.setDefaults("foo.bar", { baz: 1, ok: 2 });
+    config.set("foo.bar", { baz: 3 });
+    assert.deepEqual(config.get("foo.bar"), { baz: 3, ok: 2 });
+
+    config.setDefaults("other", { baz: 1 });
+    config.set("other", 7);
+    assert.equal(config.get("other"), 7);
+
+    config.set("bar.baz", { a: 3 });
+    config.setDefaults("bar", { baz: 7 });
+    assert.deepEqual(config.get("bar.baz"), { a: 3 });
+  });
+
+  describe("when a 'sources' option is specified", () => {
+    it("only retrieves values from the specified sources", () => {
+      config.set("x.y", 1, { scopeSelector: ".foo", source: "a" });
+      config.set("x.y", 2, { scopeSelector: ".foo", source: "b" });
+      config.set("x.y", 3, { scopeSelector: ".foo", source: "c" });
+      config.setSchema("x.y", { type: "integer", default: 4 });
+
+      assert.equal(config.get("x.y", { sources: ["a"], scope: [".foo"] }), 1);
+      assert.equal(config.get("x.y", { sources: ["b"], scope: [".foo"] }), 2);
+      assert.equal(config.get("x.y", { sources: ["c"], scope: [".foo"] }), 3);
+      // Schema defaults never match a specific source. We could potentially add a special "schema" source.
+      assert.equal(config.get("x.y", { sources: ["x"], scope: [".foo"] }), undefined);
+
+      assert.equal(config.get(null, { sources: ["a"], scope: [".foo"] }).x.y, 1);
+    });
+  });
+
+  describe("when an 'excludeSources' option is specified", () => {
+    it("only retrieves values from the specified sources", () => {
+      config.set("x.y", 0);
+      config.set("x.y", 1, { scopeSelector: ".foo", source: "a" });
+      config.set("x.y", 2, { scopeSelector: ".foo", source: "b" });
+      config.set("x.y", 3, { scopeSelector: ".foo", source: "c" });
+      config.setSchema("x.y", { type: "integer", default: 4 });
+
+      assert.equal(config.get("x.y", { excludeSources: ["a"], scope: [".foo"] }), 3);
+      assert.equal(config.get("x.y", { excludeSources: ["c"], scope: [".foo"] }), 2);
+      assert.equal(
+        config.get("x.y", {
+          excludeSources: ["b", "c"],
+          scope: [".foo"],
+        }),
+        1,
+      );
+      assert.equal(
+        config.get("x.y", {
+          excludeSources: ["b", "c", "a"],
+          scope: [".foo"],
+        }),
+        0,
+      );
+      assert.equal(
+        config.get("x.y", {
+          excludeSources: ["b", "c", "a", config.getUserConfigPath()],
+          scope: [".foo"],
+        }),
+        4,
+      );
+      assert.equal(
+        config.get("x.y", {
+          excludeSources: [config.getUserConfigPath()],
+        }),
+        4,
+      );
+    });
+  });
+
+  describe("when a 'scope' option is given", () => {
+    it("returns the property with the most specific scope selector", () => {
+      config.set("foo.bar.baz", 42, {
+        scopeSelector: ".source.coffee .string.quoted.double.coffee",
+      });
+      config.set("foo.bar.baz", 22, {
+        scopeSelector: ".source .string.quoted.double",
+      });
+      config.set("foo.bar.baz", 11, { scopeSelector: ".source" });
+
+      assert.equal(
+        config.get("foo.bar.baz", {
+          scope: [".source.coffee", ".string.quoted.double.coffee"],
+        }),
+        42,
+      );
+      assert.equal(
+        config.get("foo.bar.baz", {
+          scope: [".source.js", ".string.quoted.double.js"],
+        }),
+        22,
+      );
+      assert.equal(
+        config.get("foo.bar.baz", {
+          scope: [".source.js", ".variable.assignment.js"],
+        }),
+        11,
+      );
+      assert.equal(config.get("foo.bar.baz", { scope: [".text"] }), undefined);
+    });
+
+    it("favors the most recently added properties in the event of a specificity tie", () => {
+      config.set("foo.bar.baz", 42, {
+        scopeSelector: ".source.coffee .string.quoted.single",
+      });
+      config.set("foo.bar.baz", 22, {
+        scopeSelector: ".source.coffee .string.quoted.double",
+      });
+
+      assert.equal(
+        config.get("foo.bar.baz", {
+          scope: [".source.coffee", ".string.quoted.single"],
+        }),
+        42,
+      );
+      assert.equal(
+        config.get("foo.bar.baz", {
+          scope: [".source.coffee", ".string.quoted.single.double"],
+        }),
+        22,
+      );
+    });
+
+    describe("when there are global defaults", () =>
+      it("falls back to the global when there is no scoped property specified", () => {
+        config.setDefaults("foo", { hasDefault: "ok" });
+        assert.equal(
+          config.get("foo.hasDefault", {
+            scope: [".source.coffee", ".string.quoted.single"],
+          }),
+          "ok",
+        );
+      }));
+
+    describe("when package settings are added after user settings", () =>
+      it("returns the user's setting because the user's setting has higher priority", () => {
+        config.set("foo.bar.baz", 100, {
+          scopeSelector: ".source.coffee",
+        });
+        config.set("foo.bar.baz", 1, {
+          scopeSelector: ".source.coffee",
+          source: "some-package",
+        });
+        assert.equal(config.get("foo.bar.baz", { scope: [".source.coffee"] }), 100);
+      }));
+  });
+});
+
+describe(".getAll(keyPath, {scope, sources, excludeSources})", () => {
+  it("reads all of the values for a given key-path", () => {
+    assert.equal(config.set("foo", 41), true);
+    assert.equal(config.set("foo", 43, { scopeSelector: ".a .b" }), true);
+    assert.equal(config.set("foo", 42, { scopeSelector: ".a" }), true);
+    assert.equal(config.set("foo", 44, { scopeSelector: ".a .b.c" }), true);
+
+    assert.equal(config.set("foo", -44, { scopeSelector: ".d" }), true);
+
+    assert.deepEqual(config.getAll("foo", { scope: [".a", ".b.c"] }), [
+      { scopeSelector: ".a .b.c", value: 44 },
+      { scopeSelector: ".a .b", value: 43 },
+      { scopeSelector: ".a", value: 42 },
+      { scopeSelector: "*", value: 41 },
+    ]);
+  });
+
+  it("includes the schema's default value", () => {
+    config.setSchema("foo", { type: "number", default: 40 });
+    assert.equal(config.set("foo", 43, { scopeSelector: ".a .b" }), true);
+    assert.deepEqual(config.getAll("foo", { scope: [".a", ".b.c"] }), [
+      { scopeSelector: ".a .b", value: 43 },
+      { scopeSelector: "*", value: 40 },
+    ]);
+  });
+});

@@ -189,9 +189,7 @@ describe("Queued selection growth with the syntax worker", () => {
         for (let step = 0; step < 3; step++) await expected.selectLargerSyntaxNode();
         assert.equal(query.mock.callCount(), 3);
         assert.equal(
-          query.mock.calls
-            .map((call) => call.arguments)
-            .every(([ranges]) => ranges.length === count),
+          globalThis.callArgs(query).every(([ranges]) => ranges.length === count),
           true,
         );
         assert.deepEqual(actual.getSelectedBufferRanges(), expected.getSelectedBufferRanges());

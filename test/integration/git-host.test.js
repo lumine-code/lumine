@@ -345,11 +345,7 @@ describe("GitHost transport", () => {
     assert.equal(await pending, result);
     assert.deepEqual(result.status.value.files, [{ path: "a.txt" }, { path: "b.txt" }]);
     assert.deepEqual(result.refs.value.branches, [{ name: "main" }]);
-    assert.ok(
-      settled.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [result]),
-      ),
-    );
+    globalThis.assertCalledWith(settled, result);
   });
 
   it("drops a streamed accumulator but ACKs its in-pipe chunk after cancellation", async () => {

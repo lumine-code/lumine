@@ -33,19 +33,11 @@ describe("PanelContainer", () => {
 
       const panel1 = new Panel({ item: new TestPanelItem() }, lumine.views);
       container.addPanel(panel1);
-      assert.ok(
-        addPanelSpy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [{ panel: panel1, index: 0 }]),
-        ),
-      );
+      globalThis.assertCalledWith(addPanelSpy, { panel: panel1, index: 0 });
 
       const panel2 = new Panel({ item: new TestPanelItem() }, lumine.views);
       container.addPanel(panel2);
-      assert.ok(
-        addPanelSpy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [{ panel: panel2, index: 1 }]),
-        ),
-      );
+      globalThis.assertCalledWith(addPanelSpy, { panel: panel2, index: 1 });
     });
   });
 
@@ -62,18 +54,10 @@ describe("PanelContainer", () => {
       assert.equal(removePanelSpy.mock.callCount(), 0);
 
       panel2.destroy();
-      assert.ok(
-        removePanelSpy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [{ panel: panel2, index: 1 }]),
-        ),
-      );
+      globalThis.assertCalledWith(removePanelSpy, { panel: panel2, index: 1 });
 
       panel1.destroy();
-      assert.ok(
-        removePanelSpy.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [{ panel: panel1, index: 0 }]),
-        ),
-      );
+      globalThis.assertCalledWith(removePanelSpy, { panel: panel1, index: 0 });
     });
   });
 
@@ -117,11 +101,7 @@ describe("PanelContainer", () => {
           const panel = new Panel({ item: new TestPanelItem(), priority: 0 }, lumine.views);
           container.addPanel(panel);
 
-          assert.ok(
-            addPanelSpy.mock.calls.some((call) =>
-              require("node:util").isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
-            ),
-          );
+          globalThis.assertCalledWith(addPanelSpy, { panel, index: 0 });
           assert.equal(container.getPanels()[0], panel);
         });
       });
@@ -136,11 +116,7 @@ describe("PanelContainer", () => {
           panel = new Panel({ item: new TestPanelItem(), priority: 101 }, lumine.views);
           container.addPanel(panel);
 
-          assert.ok(
-            addPanelSpy.mock.calls.some((call) =>
-              require("node:util").isDeepStrictEqual(call.arguments, [{ panel, index: 1 }]),
-            ),
-          );
+          globalThis.assertCalledWith(addPanelSpy, { panel, index: 1 });
           assert.equal(container.getPanels()[1], panel);
         });
       });
@@ -162,11 +138,7 @@ describe("PanelContainer", () => {
           const panel = new Panel({ item: new TestPanelItem(), priority: 1000 }, lumine.views);
           container.addPanel(panel);
 
-          assert.ok(
-            addPanelSpy.mock.calls.some((call) =>
-              require("node:util").isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
-            ),
-          );
+          globalThis.assertCalledWith(addPanelSpy, { panel, index: 0 });
           assert.equal(container.getPanels()[0], panel);
         });
       });
@@ -178,11 +150,7 @@ describe("PanelContainer", () => {
           const panel = new Panel({ item: new TestPanelItem(), priority: 0 }, lumine.views);
           container.addPanel(panel);
 
-          assert.ok(
-            addPanelSpy.mock.calls.some((call) =>
-              require("node:util").isDeepStrictEqual(call.arguments, [{ panel, index: 1 }]),
-            ),
-          );
+          globalThis.assertCalledWith(addPanelSpy, { panel, index: 1 });
           assert.equal(container.getPanels()[1], panel);
         });
       });

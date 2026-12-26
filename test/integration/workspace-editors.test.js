@@ -1,0 +1,758 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isEqual } = require("@lumine-code/underscore-plus");
+const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
+const TextBuffer = require("../../src/text-buffer");
+const TextEditor = require("../../src/text-editor");
+const Workspace = require("../../src/workspace");
+const Project = require("../../src/project");
+const RepositoryRegistry = require("../../src/repository-registry");
+const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
+const PaneItemTransferService = require("../../src/pane-item-transfer-service");
+const { openFixtureDirectory } = require("../helpers/workspace");
+
+describe("Workspace", () => {
+  beforeEach(openFixtureDirectory);
+  let workspace;
+  beforeEach(() => {
+    workspace = lumine.workspace;
+  });
+  async function simulateReload() {
+    const workspaceState = workspace.serialize();
+    const projectState = lumine.project.serialize({ isUnloading: true });
+    lumine.paneItemTransfers.destroy();
+    workspace.destroy();
+    lumine.project.destroy();
+    lumine.repositories.destroy();
+    lumine.repositories = new RepositoryRegistry({
+      config: lumine.config,
+      notificationManager: lumine.notifications,
+    });
+    lumine.repositories.addOperationProvider(new GitRepositoryOperationProvider(), {
+      fallback: true,
+    });
+    lumine.project = new Project({
+      notificationManager: lumine.notifications,
+      packageManager: lumine.packages,
+      confirm: lumine.window.confirm.bind(lumine.window),
+      applicationDelegate: lumine.applicationDelegate,
+      grammarRegistry: lumine.grammars,
+      repositoryRegistry: lumine.repositories,
+    });
+
+    await lumine.project.deserialize(projectState);
+
+    workspace = lumine.workspace = new Workspace({
+      config: lumine.config,
+      project: lumine.project,
+      packageManager: lumine.packages,
+      grammarRegistry: lumine.grammars,
+      styleManager: lumine.styles,
+      deserializerManager: lumine.deserializers,
+      notificationManager: lumine.notifications,
+      commandRegistry: lumine.commands,
+      keymapManager: lumine.keymaps,
+      tooltipManager: lumine.tooltips,
+      applicationDelegate: lumine.applicationDelegate,
+      viewRegistry: lumine.views,
+      assert: lumine.assert.bind(lumine),
+      textEditorRegistry: lumine.textEditors,
+      textEditorFactory: lumine.textEditorFactory,
+    });
+    workspace.initializeEditorWindows(lumine.window, window);
+    workspace.editorWindowHost = lumine.auxiliaryWindowHost;
+    workspace.initialize({ configDirPath: lumine.getConfigDirPath() });
+    workspace.deserialize(workspaceState, lumine.deserializers);
+    lumine.themes.workspace = workspace;
+    lumine.repositories.attachWorkspace(workspace);
+    lumine.workspaceDrops.workspace = workspace;
+    workspace.workspaceDropManager = lumine.workspaceDrops;
+    lumine.paneItemTransfers = new PaneItemTransferService({
+      workspace,
+      workspaceDrops: lumine.workspaceDrops,
+      windowService: lumine.window,
+      applicationDelegate: lumine.applicationDelegate,
+    });
+    workspace.paneItemTransferService = lumine.paneItemTransfers;
+  }
+
+  describe("serialization", () => {
+    it("only treats pane roots with saved items as holding a restorable layout", () => {
+      const state = {
+        paneContainers: { center: { main: { root: { deserializer: "Pane", items: [null] } } } },
+      };
+      assert.equal(workspace.hasPaneItemsToRestore(state), false);
+
+      state.paneContainers.center.main.root.items.push({ deserializer: "TextEditor" });
+      assert.equal(workspace.hasPaneItemsToRestore(state), true);
+    });
+
+    describe("when the workspace contains text editors", () => {
+      it("registers every restored pane editor exactly once", async () => {
+        await workspace.open("a");
+        await workspace.open("b");
+        const additions = [];
+        const subscription = lumine.textEditors.observe((editor) => additions.push(editor));
+        additions.length = 0;
+
+        await simulateReload();
+
+        assert.deepEqual(additions, workspace.getTextEditors());
+        subscription.dispose();
+      });
+
+      it("constructs the view with the same panes", async () => {
+        const pane1 = lumine.workspace.getActivePane();
+        const pane2 = pane1.getActiveItem()
+          ? (
+              await workspace.copyPaneItem(pane1.getActiveItem(), {
+                sourcePane: pane1,
+                splitDirection: "right",
+              })
+            ).pane
+          : pane1.splitRight();
+        const pane3 = pane2.splitRight();
+        let pane4 = null;
+
+        await lumine.workspace.open(null).then((editor) => editor.setText("An untitled editor."));
+
+        await lumine.workspace.open("b").then((editor) => pane2.activateItem(editor.copy()));
+
+        await lumine.workspace.open("../sample.js").then((editor) => pane3.activateItem(editor));
+
+        pane3.activeItem.setCursorScreenPosition([2, 4]);
+        pane4 = pane2.splitDown();
+
+        await lumine.workspace.open("../sample.txt").then((editor) => pane4.activateItem(editor));
+
+        pane4.getActiveItem().setCursorScreenPosition([0, 2]);
+        pane2.activate();
+
+        await simulateReload();
+
+        assert.equal(lumine.workspace.getTextEditors().length, 5);
+        const [editor1, editor2, untitledEditor, editor3, editor4] =
+          lumine.workspace.getTextEditors();
+        const firstDirectory = lumine.project.getDirectories()[0];
+        assert.notEqual(firstDirectory, undefined);
+        assert.equal(editor1.getPath(), firstDirectory.resolve("b"));
+        assert.equal(editor2.getPath(), firstDirectory.resolve("../sample.txt"));
+        assert.ok(isEqual(editor2.getCursorScreenPosition(), [0, 2]));
+        assert.equal(editor3.getPath(), firstDirectory.resolve("b"));
+        assert.equal(editor4.getPath(), firstDirectory.resolve("../sample.js"));
+        assert.ok(isEqual(editor4.getCursorScreenPosition(), [2, 4]));
+        assert.equal(untitledEditor.getPath(), undefined);
+        assert.equal(untitledEditor.getText(), "An untitled editor.");
+
+        assert.equal(lumine.workspace.getActiveTextEditor().getPath(), editor3.getPath());
+      });
+    });
+
+    describe("where there are no open panes or editors", () => {
+      it("constructs the view with no open editors", async () => {
+        lumine.workspace.getActivePane().destroy();
+        assert.equal(lumine.workspace.getTextEditors().length, 0);
+        await simulateReload();
+
+        assert.equal(lumine.workspace.getTextEditors().length, 0);
+      });
+    });
+  });
+
+  describe("::isTextEditor(obj)", () => {
+    it("returns true when the passed object is an instance of `TextEditor`", () => {
+      assert.equal(workspace.isTextEditor(new TextEditor()), true);
+      assert.equal(workspace.isTextEditor({ getText: () => null }), false);
+      assert.equal(workspace.isTextEditor(null), false);
+      assert.equal(workspace.isTextEditor(undefined), false);
+    });
+  });
+
+  describe("::buildTextEditor()", () => {
+    it("maintains automatic plain text for normal, mini, and supplied-buffer editors", async () => {
+      await lumine.packages.activatePackage("language-text");
+      const suppliedBuffer = new TextBuffer();
+      const editors = [
+        workspace.buildTextEditor(),
+        workspace.buildTextEditor({ mini: true }),
+        workspace.buildTextEditor({ buffer: suppliedBuffer }),
+      ];
+
+      for (const editor of editors) {
+        assert.equal(editor.getGrammar().scopeName, "text.plain");
+      }
+
+      for (const editor of editors) editor.destroy();
+    });
+
+    it("shares maintenance for a supplied buffer and releases each editor's lease", async () => {
+      await lumine.packages.activatePackage("language-text");
+      const buffer = new TextBuffer();
+      buffer.retain();
+      const first = workspace.buildTextEditor({ buffer });
+      const second = workspace.buildTextEditor({ buffer });
+
+      first.destroy();
+      assert.equal(buffer.isDestroyed(), false);
+      assert.equal(lumine.grammars.grammarScoresByBuffer.has(buffer), true);
+
+      second.destroy();
+      assert.equal(buffer.isDestroyed(), false);
+      assert.equal(lumine.grammars.grammarScoresByBuffer.has(buffer), false);
+
+      buffer.release();
+    });
+  });
+
+  describe("::getActiveTextEditor()", () => {
+    describe("when the workspace center's active pane item is a text editor", () => {
+      describe("when the workspace center has focus", () => {
+        it("returns the text editor", () => {
+          const workspaceCenter = workspace.getCenter();
+          const editor = new TextEditor();
+          workspaceCenter.getActivePane().activateItem(editor);
+          workspaceCenter.activate();
+
+          assert.equal(workspace.getActiveTextEditor(), editor);
+        });
+      });
+
+      describe("when a dock has focus", () => {
+        it("returns the text editor", () => {
+          const workspaceCenter = workspace.getCenter();
+          const editor = new TextEditor();
+          workspaceCenter.getActivePane().activateItem(editor);
+          workspace.getLeftDock().activate();
+
+          assert.equal(workspace.getActiveTextEditor(), editor);
+        });
+      });
+    });
+
+    describe("when the workspace center's active pane item is not a text editor", () => {
+      it("returns undefined", () => {
+        const workspaceCenter = workspace.getCenter();
+        const nonEditorItem = copyableElement("div");
+        workspaceCenter.getActivePane().activateItem(nonEditorItem);
+
+        assert.equal(workspace.getActiveTextEditor(), undefined);
+      });
+    });
+  });
+
+  describe("::getTextEditorForElement()", () => {
+    it("resolves an unregistered editor structurally from a descendant", () => {
+      const editor = workspace.buildTextEditor();
+      const descendant = document.createElement("span");
+      editor.getElement().appendChild(descendant);
+
+      assert.equal(workspace.getTextEditorForElement(descendant), editor);
+      assert.equal(workspace.getTextEditorForElement(document), null);
+      assert.equal(workspace.getTextEditorForElement(null), null);
+      editor.destroy();
+    });
+
+    it("can exclude mini editors", () => {
+      const mini = workspace.buildTextEditor({ mini: true });
+      assert.equal(workspace.getTextEditorForElement(mini.getElement()), mini);
+      assert.equal(
+        workspace.getTextEditorForElement(mini.getElement(), { includeMini: false }),
+        null,
+      );
+      mini.destroy();
+    });
+
+    it("returns the innermost qualifying editor", () => {
+      const outer = workspace.buildTextEditor();
+      const inner = workspace.buildTextEditor();
+      const target = document.createElement("span");
+      inner.getElement().appendChild(target);
+      outer.getElement().appendChild(inner.getElement());
+
+      assert.equal(workspace.getTextEditorForElement(target), inner);
+      inner.destroy();
+      outer.destroy();
+    });
+  });
+
+  describe("::getPaneItemForTarget()", () => {
+    it("resolves a registered control without changing the active command context", async () => {
+      globalThis.attachToDOM(workspace.getElement());
+      const representedItem = await workspace.open();
+      const activeItem = await workspace.open();
+      const pane = workspace.paneForItem(representedItem);
+      const control = document.createElement("div");
+      const descendant = document.createElement("span");
+      const frame = document.createElement("iframe");
+      control.append(descendant, frame);
+      pane.getElement().append(control);
+      const registration = workspace.addPaneItemTarget(control, representedItem);
+
+      try {
+        assert.equal(workspace.getPaneItemForTarget(descendant), representedItem);
+        const context = workspace.resolveCommandContext(descendant);
+        assert.equal(context.pane, pane);
+        assert.equal(context.item, activeItem);
+        assert.equal(context.documentItem, activeItem);
+        assert.equal(context.fileEditor, activeItem);
+
+        const frameTarget = frame.contentDocument.body;
+        assert.equal(workspace.getPaneItemForTarget(frameTarget), undefined);
+        const frameContext = workspace.resolveCommandContext(frameTarget);
+        assert.equal(frameContext.window, context.window);
+        assert.equal(frameContext.pane, pane);
+        assert.equal(frameContext.documentItem, activeItem);
+
+        registration.dispose();
+        assert.equal(workspace.getPaneItemForTarget(descendant), undefined);
+        assert.equal(workspace.paneForItem(representedItem), pane);
+      } finally {
+        registration.dispose();
+        control.remove();
+      }
+    });
+  });
+
+  describe("::resolveCommandContext()", () => {
+    it("captures a directly targeted file editor and the backing editor of an embedded cell", async () => {
+      globalThis.attachToDOM(workspace.getElement());
+      const direct = await workspace.open();
+      const backing = workspace.buildTextEditor();
+      const cell = workspace.buildTextEditor();
+      const element = document.createElement("div");
+      element.append(cell.getElement());
+      const notebook = {
+        element,
+        getTitle: () => "Notebook",
+        getFileTextEditor: () => backing,
+        getActiveEmbeddedTextEditor: () => cell,
+        destroy() {
+          cell.destroy();
+          backing.destroy();
+        },
+      };
+      await workspace.open(notebook);
+
+      const directContext = workspace.resolveCommandContext(direct.getElement());
+      assert.equal(directContext.documentItem, notebook);
+      assert.equal(directContext.fileEditor, direct);
+      const embeddedContext = workspace.resolveCommandContext(cell.getElement());
+      assert.equal(embeddedContext.documentItem, notebook);
+      assert.equal(embeddedContext.embeddedEditor, cell);
+      assert.equal(embeddedContext.fileEditor, backing);
+    });
+
+    it("checks pane ownership without enumerating the workspace layout", (t) => {
+      const active = workspace.getCenter().getActivePane();
+      const split = active.splitRight({ activate: false });
+      const splitElement = split.getElement();
+      const parent = split.getParent();
+      const unregisteredCenter = workspace.createCenter();
+      const unregistered = unregisteredCenter.getActivePane().getElement();
+      const enumerate = t.mock.method(workspace, "getPanes");
+
+      try {
+        assert.equal(workspace.resolveCommandContext(splitElement).pane, split);
+        assert.equal(workspace.resolveCommandContext(unregistered).pane, active);
+        assert.equal(enumerate.mock.callCount(), 0);
+
+        split.destroy();
+        assert.equal(split.getParent(), parent);
+        enumerate.mock.resetCalls();
+        assert.equal(workspace.resolveCommandContext(splitElement).pane, active);
+        assert.equal(enumerate.mock.callCount(), 0);
+      } finally {
+        if (!split.isDestroyed()) split.destroy();
+        unregisteredCenter.destroy();
+      }
+    });
+  });
+
+  describe("::getFocusedTextEditor()", () => {
+    it("resolves DOM focus without materializing other registered editors", () => {
+      const unrelated = workspace.buildTextEditor();
+      lumine.textEditors.add(unrelated, { role: "viewer" });
+      const focused = workspace.buildTextEditor({ mini: true });
+      globalThis.attachToDOM(focused.getElement());
+      focused.getElement().focus();
+
+      assert.equal(workspace.getFocusedTextEditor(), focused);
+      assert.equal(workspace.getFocusedTextEditor({ includeMini: false }), null);
+      assert.equal(unrelated.component, undefined);
+      focused.destroy();
+      unrelated.destroy();
+    });
+  });
+
+  describe("::observeTextEditors()", () => {
+    it("invokes the observer with current and future text editors", async () => {
+      const observed = [];
+
+      await workspace.open();
+      await workspace.open();
+      await workspace.openLicense();
+
+      workspace.observeTextEditors((editor) => observed.push(editor));
+
+      await workspace.open();
+
+      assert.deepEqual(observed, workspace.getTextEditors());
+    });
+
+    it("observes reentrant additions once and still observes a later reopening", async () => {
+      const pane = workspace.getCenter().getActivePane();
+      const first = workspace.buildTextEditor();
+      const second = workspace.buildTextEditor();
+      const added = workspace.buildTextEditor();
+      pane.addItem(first);
+      pane.addItem(second);
+
+      const observed = [];
+      const subscription = workspace.observeTextEditors((editor) => {
+        observed.push(editor);
+        if (editor === first) {
+          pane.removeItem(second, false);
+          pane.addItem(second);
+          pane.addItem(added);
+        }
+      });
+      try {
+        assert.ok(isEqual(observed, [first, second, added]));
+
+        pane.removeItem(added, false);
+        pane.addItem(added);
+        assert.ok(isEqual(observed, [first, second, added, added]));
+
+        await workspace.movePaneItem(added, { sourcePane: pane, splitDirection: "right" });
+        assert.ok(isEqual(observed, [first, second, added, added]));
+      } finally {
+        subscription.dispose();
+      }
+    });
+
+    it("unsubscribes if an initial callback throws", (t) => {
+      const pane = workspace.getCenter().getActivePane();
+      const first = workspace.buildTextEditor();
+      pane.addItem(first);
+      const failure = new Error("Editor observation failed");
+      const observe = t.mock.fn(() => {
+        throw failure;
+      });
+
+      assert.throws(
+        () => workspace.observeTextEditors(observe),
+        (thrown) => thrown === failure,
+      );
+      pane.addItem(workspace.buildTextEditor());
+
+      assert.ok(isEqual(globalThis.callArgs(observe), [[first]]));
+    });
+
+    it("ignores a live notification copied before the observer is disposed", (t) => {
+      const pane = workspace.getCenter().getActivePane();
+      const observe = t.mock.fn();
+      let observation;
+      const stopBeforeDelivery = workspace.onDidAddTextEditor(() => observation.dispose());
+      try {
+        observation = workspace.observeTextEditors(observe);
+        pane.addItem(workspace.buildTextEditor());
+        assert.equal(observe.mock.callCount(), 0);
+      } finally {
+        stopBeforeDelivery.dispose();
+        observation?.dispose();
+      }
+    });
+  });
+
+  describe("::observeActiveTextEditor()", () => {
+    it("invokes the observer with current active text editor and each time a different text editor becomes active", () => {
+      const pane = workspace.getCenter().getActivePane();
+      const observed = [];
+
+      const inactiveEditorBeforeRegisteringObserver = new TextEditor();
+      const activeEditorBeforeRegisteringObserver = new TextEditor();
+      pane.activateItem(inactiveEditorBeforeRegisteringObserver);
+      pane.activateItem(activeEditorBeforeRegisteringObserver);
+
+      workspace.observeActiveTextEditor((editor) => observed.push(editor));
+
+      const editorAddedAfterRegisteringObserver = new TextEditor();
+      pane.activateItem(editorAddedAfterRegisteringObserver);
+
+      assert.ok(
+        isEqual(observed, [
+          activeEditorBeforeRegisteringObserver,
+          editorAddedAfterRegisteringObserver,
+        ]),
+      );
+    });
+  });
+
+  describe("::onDidChangeActiveTextEditor()", () => {
+    let center, pane, observed;
+
+    beforeEach(() => {
+      center = workspace.getCenter();
+      pane = center.getActivePane();
+      observed = [];
+    });
+
+    it("invokes the observer when a text editor becomes the workspace center's active pane item while a dock has focus", () => {
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+
+      const dock = workspace.getLeftDock();
+      dock.activate();
+      assert.equal(lumine.workspace.getActivePaneContainer(), dock);
+
+      const editor = new TextEditor();
+      center.getActivePane().activateItem(editor);
+      assert.equal(lumine.workspace.getActivePaneContainer(), dock);
+
+      assert.ok(isEqual(observed, [editor]));
+    });
+
+    it("publishes only the selected editor when selecting and focusing another pane", () => {
+      const leftEditor = new TextEditor();
+      const previousRightEditor = new TextEditor();
+      const selectedRightEditor = new TextEditor();
+      pane.activateItem(leftEditor);
+      const rightPane = pane.splitRight({
+        items: [previousRightEditor, selectedRightEditor],
+        activate: false,
+      });
+      const activeItems = [];
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+      workspace.onDidChangeActivePaneItem((item) => activeItems.push(item));
+
+      rightPane.activateItem(selectedRightEditor, { activatePane: true });
+
+      assert.equal(workspace.getActiveTextEditor(), selectedRightEditor);
+      assert.ok(isEqual(observed, [selectedRightEditor]));
+      assert.ok(isEqual(activeItems, [selectedRightEditor]));
+    });
+
+    it("does not expose the source fallback editor when splitting its active item", async () => {
+      const editor = new TextEditor();
+      const fallbackEditor = new TextEditor();
+      pane.addItems([editor, fallbackEditor]);
+      const activeItems = [];
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+      workspace.onDidChangeActivePaneItem((item) => activeItems.push(item));
+
+      const { pane: split } = await workspace.movePaneItem(editor, {
+        sourcePane: pane,
+        splitDirection: "right",
+      });
+
+      assert.equal(workspace.getActivePane(), split);
+      assert.equal(pane.getActiveItem(), fallbackEditor);
+      assert.ok(isEqual(observed, [editor]));
+      assert.ok(isEqual(activeItems, [editor]));
+    });
+
+    it("does not expose an empty editor context when closing the last item of an active pane", () => {
+      lumine.config.set("core.destroyEmptyPanes", true);
+      const editor = new TextEditor();
+      const survivorEditor = new TextEditor();
+      pane.activateItem(editor);
+      const survivor = pane.splitRight({ items: [survivorEditor], activate: false });
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+
+      pane.destroyItem(editor);
+
+      assert.equal(workspace.getActivePane(), survivor);
+      assert.ok(isEqual(observed, [survivorEditor]));
+    });
+
+    it("invokes the observer when the last text editor is closed", () => {
+      const editor = new TextEditor();
+      pane.activateItem(editor);
+
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+      pane.destroyItem(editor);
+      assert.ok(isEqual(observed, [undefined]));
+    });
+
+    it("invokes the observer when the workspace center's active pane item changes from an editor item to a non-editor item", () => {
+      const editor = new TextEditor();
+      const nonEditorItem = copyableElement("div");
+      pane.activateItem(editor);
+
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+      pane.activateItem(nonEditorItem);
+      assert.ok(isEqual(observed, [undefined]));
+    });
+
+    it("does not invoke the observer when the workspace center's active pane item changes from a non-editor item to another non-editor item", () => {
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+
+      const nonEditorItem1 = copyableElement("div");
+      const nonEditorItem2 = copyableElement("div");
+      pane.activateItem(nonEditorItem1);
+      pane.activateItem(nonEditorItem2);
+
+      assert.ok(isEqual(observed, []));
+    });
+
+    it("invokes the observer when closing the one and only text editor after deserialization", async () => {
+      pane.activateItem(new TextEditor());
+
+      await simulateReload();
+
+      workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
+      workspace.closeActivePaneItemOrEmptyPaneOrWindow();
+      assert.ok(isEqual(observed, [undefined]));
+    });
+  });
+
+  describe("file and embedded text editor resolution", () => {
+    let pane, fileEditor, cellEditorA, cellEditorB, activeEmbedded, changeCallbacks, item;
+
+    beforeEach(() => {
+      pane = workspace.getCenter().getActivePane();
+      fileEditor = new TextEditor();
+      cellEditorA = new TextEditor();
+      cellEditorB = new TextEditor();
+      activeEmbedded = cellEditorA;
+      changeCallbacks = [];
+      // The protocol shape a notebook-like item implements: a backing editor
+      // holding the file, an embedded editor being edited, one change signal.
+      item = {
+        canCopy: () => false,
+        getTitle: () => "Fake Notebook",
+        getFileTextEditor: () => fileEditor,
+        getActiveEmbeddedTextEditor: () => activeEmbedded,
+        onDidChangeActiveTextEditors(callback) {
+          changeCallbacks.push(callback);
+          return {
+            dispose: () => {
+              changeCallbacks = changeCallbacks.filter((cb) => cb !== callback);
+            },
+          };
+        },
+      };
+    });
+
+    afterEach(() => {
+      fileEditor.destroy();
+      cellEditorA.destroy();
+      cellEditorB.destroy();
+    });
+
+    it("resolves both editors through the active item's protocol methods", () => {
+      const files = [];
+      const embedded = [];
+      workspace.onDidChangeActiveFileTextEditor((editor) => files.push(editor));
+      workspace.onDidChangeActiveEmbeddedTextEditor((editor) => embedded.push(editor));
+
+      pane.activateItem(item);
+
+      assert.equal(workspace.getActiveTextEditor(), undefined);
+      assert.equal(workspace.getActiveFileTextEditor(), fileEditor);
+      assert.equal(workspace.getActiveEmbeddedTextEditor(), cellEditorA);
+      assert.ok(isEqual(files, [fileEditor]));
+      assert.ok(isEqual(embedded, [cellEditorA]));
+    });
+
+    it("follows the item's change signal and dedupes each resolution", () => {
+      pane.activateItem(item);
+
+      const files = [];
+      const embedded = [];
+      workspace.onDidChangeActiveFileTextEditor((editor) => files.push(editor));
+      workspace.onDidChangeActiveEmbeddedTextEditor((editor) => embedded.push(editor));
+
+      activeEmbedded = cellEditorB;
+      changeCallbacks.forEach((callback) => callback());
+
+      // The file editor did not change, so only the embedded event fired.
+      assert.ok(isEqual(files, []));
+      assert.ok(isEqual(embedded, [cellEditorB]));
+
+      changeCallbacks.forEach((callback) => callback());
+      assert.ok(isEqual(embedded, [cellEditorB]));
+    });
+
+    it("reports both a notebook's source grammar and its active cell grammar", async (t) => {
+      await Promise.all([
+        lumine.packages.activatePackage("language-json"),
+        lumine.packages.activatePackage("language-python"),
+      ]);
+      lumine.grammars.assignLanguageMode(fileEditor, "source.json");
+      lumine.grammars.assignLanguageMode(cellEditorA, "source.python");
+
+      const sourceGrammarUsed = t.mock.fn();
+      const cellGrammarUsed = t.mock.fn();
+      lumine.hooks.on("language-json:grammar-used", sourceGrammarUsed);
+      lumine.hooks.on("language-python:grammar-used", cellGrammarUsed);
+
+      pane.activateItem(item);
+
+      assert.equal(sourceGrammarUsed.mock.callCount(), 1);
+      assert.equal(cellGrammarUsed.mock.callCount(), 1);
+    });
+
+    it("resolves a plain text editor to itself on both axes", () => {
+      const editor = new TextEditor();
+      const files = [];
+      const embedded = [];
+      workspace.onDidChangeActiveFileTextEditor((e) => files.push(e));
+      workspace.onDidChangeActiveEmbeddedTextEditor((e) => embedded.push(e));
+
+      pane.activateItem(editor);
+
+      assert.equal(workspace.getActiveFileTextEditor(), editor);
+      assert.equal(workspace.getActiveEmbeddedTextEditor(), editor);
+      assert.ok(isEqual(files, [editor]));
+      assert.ok(isEqual(embedded, [editor]));
+
+      editor.destroy();
+    });
+
+    it("resolves to undefined for an item without the protocol and unsubscribes the previous item", () => {
+      pane.activateItem(item);
+      // Workspace and command-state observers may each resolve this protocol.
+      // Every listener must still be released when the item stops being active.
+      assert.ok(changeCallbacks.length > 0);
+
+      const files = [];
+      const embedded = [];
+      workspace.onDidChangeActiveFileTextEditor((e) => files.push(e));
+      workspace.onDidChangeActiveEmbeddedTextEditor((e) => embedded.push(e));
+
+      pane.activateItem(copyableElement("div"));
+
+      assert.equal(workspace.getActiveFileTextEditor(), undefined);
+      assert.equal(workspace.getActiveEmbeddedTextEditor(), undefined);
+      assert.ok(isEqual(files, [undefined]));
+      assert.ok(isEqual(embedded, [undefined]));
+      // The old item's signal is let go when it stops being active.
+      assert.equal(changeCallbacks.length, 0);
+    });
+  });
+
+  describe("when an editor is destroyed", () => {
+    it("removes the editor", async () => {
+      const editor = await workspace.open("a");
+      assert.equal(workspace.getTextEditors().length, 1);
+      editor.destroy();
+      assert.equal(workspace.getTextEditors().length, 0);
+    });
+  });
+
+  describe("when an editor is copied because its pane is split", () => {
+    it("sets up the new editor to be configured by the text editor factory", async () => {
+      await lumine.packages.activatePackage("language-javascript");
+
+      const editor = await workspace.open("a");
+
+      lumine.grammars.assignLanguageMode(editor, "source.js");
+      assert.equal(editor.getGrammar().name, "JavaScript");
+
+      await workspace.copyPaneItem(workspace.getActivePaneItem(), { splitDirection: "right" });
+      const newEditor = workspace.getActiveTextEditor();
+      assert.notEqual(newEditor, editor);
+      assert.equal(newEditor.getGrammar().name, "JavaScript");
+    });
+  });
+});

@@ -113,17 +113,14 @@ describe("SecretStore", () => {
     const error = new Error("Cannot watch [settings] _cache");
     callbacks.get("error")(error);
 
-    assert.deepEqual(
-      notify.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(notify), [
       [
-        [
-          "Unable to observe secret storage",
-          {
-            detail: `Path: ${storagePath}\n${error.message}`,
-          },
-        ],
+        "Unable to observe secret storage",
+        {
+          detail: `Path: ${storagePath}\n${error.message}`,
+        },
       ],
-    );
+    ]);
     store.dispose();
   });
 

@@ -65,10 +65,9 @@ describe("EditorViewport", () => {
     element.style.removeProperty("display");
     element.getComponent().didShow();
     clock.tick(150);
-    assert.deepEqual(
-      stale.mock.calls.map((call) => call.arguments),
-      [[{ editor, range: tracker.rangeForEditor(editor) }]],
-    );
+    assert.deepEqual(globalThis.callArgs(stale), [
+      [{ editor, range: tracker.rangeForEditor(editor) }],
+    ]);
   });
 
   it("does not deliver an initial callback from a previous watch in the same window", async (t) => {
@@ -105,10 +104,7 @@ describe("EditorViewport", () => {
     element.emitter.emit("did-change-scroll-top", 30);
     editor.destroy();
     clock.tick(150);
-    assert.deepEqual(
-      destroyed.mock.calls.map((call) => call.arguments),
-      [[editor]],
-    );
+    assert.deepEqual(globalThis.callArgs(destroyed), [[editor]]);
     assert.ok(!(stale.mock.callCount() > 0));
   });
 });

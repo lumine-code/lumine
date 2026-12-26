@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { constant } = require("@lumine-code/underscore-plus");
 const { setTimeout: waitForTask } = require("node:timers/promises");
 const ViewRegistry = require("../../src/view-registry");
@@ -349,11 +348,7 @@ describe("ViewRegistry", () => {
       visibility = "hidden";
       presentationDocument.dispatchEvent(new Event("visibilitychange"));
       await done;
-      assert.ok(
-        presentation.cancelAnimationFrame.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [51]),
-        ),
-      );
+      globalThis.assertCalledWith(presentation.cancelAnimationFrame, 51);
       assert.equal(presentation.requestAnimationFrame.mock.callCount(), 1);
       assert.equal(update.mock.callCount(), 1);
     });

@@ -55,17 +55,14 @@ describe("Window participant registration lifetime", () => {
     first.dispose();
     const attached = t.mock.fn();
     registrations.push(lumine.views.addWindowParticipant(root, { didAttachToWindow: attached }));
-    assert.deepEqual(
-      attached.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(attached), [
       [
-        [
-          {
-            window: lumine.workspace.getMainWindow(),
-            document,
-          },
-        ],
+        {
+          window: lumine.workspace.getMainWindow(),
+          document,
+        },
       ],
-    );
+    ]);
   });
 
   it("allows recovery when the initial presentation binding throws", (t) => {

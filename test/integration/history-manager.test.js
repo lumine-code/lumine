@@ -117,20 +117,20 @@ describe("HistoryManager", () => {
       it("clears the list of projects", async () => {
         assert.ok(!(historyManager.getProjects().length === 0));
         await historyManager.clearProjects();
-        assert.ok(historyManager.getProjects().length === 0);
+        assert.equal(historyManager.getProjects().length, 0);
       });
 
       it("saves the state", async () => {
         await historyManager.clearProjects();
         const historyManager2 = await buildOtherManager();
-        assert.ok(historyManager2.getProjects().length === 0);
+        assert.equal(historyManager2.getProjects().length, 0);
       });
 
       it("fires the onDidChangeProjects event", async (testContext) => {
         const didChangeSpy = testContext.mock.fn();
         historyManager.onDidChangeProjects(didChangeSpy);
         await historyManager.clearProjects();
-        assert.ok(historyManager.getProjects().length === 0);
+        assert.equal(historyManager.getProjects().length, 0);
         assert.notEqual(didChangeSpy.mock.callCount(), 0);
       });
     });
@@ -521,10 +521,9 @@ describe("HistoryManager", () => {
         project.didChangePathsListener(["/failed-auto"]);
         await conditionPromise(() => warning.mock.callCount() > 0);
         await wait(0);
-        assert.deepEqual(
-          warning.mock.calls.map((call) => call.arguments),
-          [["Unable to save recent project history", failure]],
-        );
+        assert.deepEqual(globalThis.callArgs(warning), [
+          ["Unable to save recent project history", failure],
+        ]);
         assert.equal(unhandled.mock.callCount(), 0);
         assert.ok(
           !((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(paths(), [

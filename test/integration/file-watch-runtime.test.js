@@ -728,7 +728,7 @@ describe("File watch runtime", () => {
       { action: "updated", path: path.join(directory, "replacement") },
       { action: "deleted", path: path.join(directory, "removed") },
     ]);
-    assert.ok(service.owners.get("paused").queuedEvents === 0);
+    assert.equal(service.owners.get("paused").queuedEvents, 0);
     await service.closeOwner("paused");
   });
 
@@ -860,7 +860,7 @@ describe("File watch runtime", () => {
     );
     await Promise.all([1, 2, 3].map((id) => worker.unsubscribe(id)));
     assert.deepEqual(worker.diagnostics().sources, []);
-    assert.ok(engine.sources.size === 0);
+    assert.equal(engine.sources.size, 0);
   });
 
   it("shares concurrent preliminary reads but verifies topology with fresh filesystem reads", async () => {
@@ -876,7 +876,7 @@ describe("File watch runtime", () => {
     const logical = { path: directory, kind: "directory", recursive: true };
     await Promise.all(Array.from({ length: 20 }, () => worker.plan(logical, true)));
     assert.equal(reads, 1);
-    assert.ok(worker.planningReads.size === 0);
+    assert.equal(worker.planningReads.size, 0);
     await worker.plan(logical);
     assert.equal(reads, 2);
   });
@@ -893,8 +893,8 @@ describe("File watch runtime", () => {
       await subscribe(i, "file", first);
       await worker.unsubscribe(i);
     }
-    assert.ok(worker.subscriptions.size === 0);
-    assert.ok(engine.sources.size === 0);
+    assert.equal(worker.subscriptions.size, 0);
+    assert.equal(engine.sources.size, 0);
   });
 
   it("cancels a pending shared source without waiting for the other owner's ready", async () => {
@@ -911,7 +911,7 @@ describe("File watch runtime", () => {
     for (const source of engine.sources) source.arm();
     await second;
     await worker.unsubscribe(2);
-    assert.ok(engine.sources.size === 0);
+    assert.equal(engine.sources.size, 0);
   });
 
   it("cancels startup without waiting for a stalled filesystem metadata read", async () => {
@@ -932,7 +932,7 @@ describe("File watch runtime", () => {
       await until(() => worker.subscriptions.size === 0, "cancelled startup");
       await closed;
       await assert.rejects(ready, { code: "ABORT_ERR" });
-      assert.ok(engine.created.length === 0);
+      assert.equal(engine.created.length, 0);
     } finally {
       finish.resolve();
       await ready.catch(() => {});
@@ -940,7 +940,7 @@ describe("File watch runtime", () => {
     }
     await until(() => worker.planningReads.size === 0);
     assert.deepEqual(events, []);
-    assert.ok(engine.created.length === 0);
+    assert.equal(engine.created.length, 0);
   });
 
   it("releases an active source without waiting for a stalled content stat", async () => {
@@ -964,7 +964,7 @@ describe("File watch runtime", () => {
     try {
       await until(() => worker.subscriptions.size === 0, "cancelled reconciliation");
       await closed;
-      assert.ok(engine.sources.size === 0);
+      assert.equal(engine.sources.size, 0);
       assert.deepEqual(events, []);
     } finally {
       finish.resolve();
@@ -1103,8 +1103,8 @@ describe("File watch runtime", () => {
     fs.writeFileSync(target, "file");
     await assert.rejects(subscribe(1, "directory", target), { code: "ENOTDIR" });
     await assert.rejects(subscribe(2, "file", directory), { code: "EISDIR" });
-    assert.ok(engine.sources.size === 0);
-    assert.ok(worker.subscriptions.size === 0);
+    assert.equal(engine.sources.size, 0);
+    assert.equal(worker.subscriptions.size, 0);
   });
 
   it("preserves explicit native content changes when size and mtime remain equal", async () => {
@@ -1190,7 +1190,7 @@ describe("File watch runtime", () => {
     await client.close();
     assert.equal(client.isClosed, true);
     assert.deepEqual((await client.diagnostics()).subscriptions, []);
-    assert.ok(service.owners.size === 0);
+    assert.equal(service.owners.size, 0);
   });
 
   it("rejects permanent worker startup errors instead of retrying unresolved ready forever", async () => {
@@ -1206,7 +1206,7 @@ describe("File watch runtime", () => {
     assert.equal(children.length, 1);
     assert.deepEqual(service.diagnostics().subscriptions, []);
     await client.close();
-    assert.ok(service.owners.size === 0);
+    assert.equal(service.owners.size, 0);
   });
 
   it("retains desired subscriptions when a recovered worker temporarily cannot rearm them", async () => {
@@ -1273,7 +1273,7 @@ describe("File watch runtime", () => {
         path: path.join(directory, String(i)),
       })),
     });
-    assert.ok(service.owners.get("blocked").queuedEvents === 0);
+    assert.equal(service.owners.get("blocked").queuedEvents, 0);
     children[0].engine.emit({ action: "created", path: path.join(directory, "responsive") });
     await until(() => received.length);
     await service.dispatch("blocked", { type: "ack", sequence: blocked[0].sequence });
@@ -1603,8 +1603,8 @@ describe("File watch runtime", () => {
       directoryLink(second, first);
       directoryLink(first, second);
       await assert.rejects(subscribe(1, "directory", first, true), { code: "ELOOP" });
-      assert.ok(engine.sources.size === 0);
-      assert.ok(worker.subscriptions.size === 0);
+      assert.equal(engine.sources.size, 0);
+      assert.equal(worker.subscriptions.size, 0);
     });
 
     it("recovers promptly when a symlink loop is repaired during retry backoff", async () => {

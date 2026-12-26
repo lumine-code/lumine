@@ -319,10 +319,7 @@ describe("TreeSitterGrammar", () => {
       const results = await Promise.all(
         Array.from({ length: 2000 }, () => TreeSitterGrammar.loadLanguage(wasmPath)),
       );
-      assert.equal(
-        read.mock.calls.map((call) => call.arguments).filter(([file]) => file === wasmPath).length,
-        1,
-      );
+      assert.equal(globalThis.callArgs(read).filter(([file]) => file === wasmPath).length, 1);
       assert.equal(
         results.every((language) => language === results[0]),
         true,
@@ -421,9 +418,7 @@ describe("TreeSitterGrammar", () => {
       assert.ok(grammar.highlightsQuery.includes("@current"));
       assert.ok(!grammar.highlightsQuery.includes("@discarded"));
       assert.equal(
-        loaded.mock.calls
-          .map((call) => call.arguments)
-          .filter(([name]) => name === "did-load-query-files").length,
+        globalThis.callArgs(loaded).filter(([name]) => name === "did-load-query-files").length,
         1,
       );
       grammar.deactivate();
@@ -728,8 +723,8 @@ describe("TreeSitterGrammar", () => {
       await Promise.all([layer.ensureQuery("foldsQuery"), layer.ensureQuery("indentsQuery")]);
 
       // Both failures were reported — not just the first.
-      let reportedTypes = grammar.reportQueryError.mock.calls
-        .map((call) => call.arguments)
+      let reportedTypes = globalThis
+        .callArgs(grammar.reportQueryError)
         .map(([, queryType]) => queryType)
         .sort();
       assert.deepEqual(reportedTypes, ["foldsQuery", "highlightsQuery"]);

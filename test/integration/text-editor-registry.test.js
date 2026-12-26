@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const TextEditorRegistry = require("../../src/text-editor-registry");
 const TextEditorFactory = require("../../src/text-editor-factory");
 const TextEditor = require("../../src/text-editor");
@@ -121,7 +120,7 @@ describe("TextEditorRegistry", function () {
       const lease = registry.add(editor, { role: "viewer" });
 
       assert.deepEqual(registry.getEditors(), []);
-      assert.ok(removed.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [editor])));
+      globalThis.assertCalledWith(removed, editor);
       assert.doesNotThrow(() => lease.dispose());
     });
 
@@ -210,13 +209,10 @@ describe("TextEditorRegistry", function () {
       factory.maintainConfig(editor);
       await initialPackageActivation;
       await Promise.resolve();
-      assert.ok(
-        diagnostic.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [
-            "Unable to finish an editor settings update.",
-            failure,
-          ]),
-        ),
+      globalThis.assertCalledWith(
+        diagnostic,
+        "Unable to finish an editor settings update.",
+        failure,
       );
     });
 

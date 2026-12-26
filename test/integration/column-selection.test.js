@@ -1,7 +1,6 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const TextEditor = require("../../src/text-editor");
 
 describe("Column selection sessions", () => {
@@ -502,10 +501,7 @@ describe("Column selection sessions", () => {
     const counts = [];
     editor.onDidRemoveSelection(() => counts.push(editor.getCursorCount()));
     editor.setSelectedBufferRanges(ranges, { reversed: true });
-    assert.equal(
-      destroy.mock.calls.map((call) => call.arguments).filter(([items]) => items.length).length,
-      1,
-    );
+    assert.equal(globalThis.callArgs(destroy).filter(([items]) => items.length).length, 1);
     assert.deepEqual(counts, Array(160).fill(160));
     assert.deepEqual(
       editor
@@ -686,7 +682,7 @@ describe("Independent multicursor edits", () => {
       [3, 2],
       [3, 3],
     ]);
-    assert.ok(editor.getBuffer().transactionPositions.size === 0);
+    assert.equal(editor.getBuffer().transactionPositions.size, 0);
   });
 
   it("restores projection and history after a nested edit rolls back", () => {
@@ -722,7 +718,7 @@ describe("Independent multicursor edits", () => {
       (error) => error instanceof Error && error.message === "stop",
     );
     subscription.dispose();
-    assert.ok(editor.getBuffer().transactionPositions.size === 0);
+    assert.equal(editor.getBuffer().transactionPositions.size, 0);
     assert.deepEqual(state(), before);
   });
 
@@ -744,18 +740,12 @@ describe("Independent multicursor edits", () => {
     editor.onDidChangeSelectionSet(changed);
     editor.onDidChangeCursorBufferPosition(cursor);
     editor.moveRight();
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[{ rangesChanged: true, textChanged: false }]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[{ rangesChanged: true, textChanged: false }]]);
     assert.equal(cursor.mock.callCount(), count);
     changed.mock.resetCalls();
     cursor.mock.resetCalls();
     editor.insertText("x");
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[{ rangesChanged: true, textChanged: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[{ rangesChanged: true, textChanged: true }]]);
     assert.equal(cursor.mock.callCount(), count);
     changed.mock.resetCalls();
     const drag = editor.beginColumnSelection([0, 2]);
@@ -860,10 +850,7 @@ describe("Independent multicursor edits", () => {
     const ranges = t.mock.method(editor, "selectionBufferRangeChanged");
     editor.insertText("a");
     assert.equal(editor.hasDistinctPointSelections(), true);
-    assert.deepEqual(
-      changed.mock.calls.map((call) => call.arguments),
-      [[{ textChanged: true, rangesChanged: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(changed), [[{ textChanged: true, rangesChanged: true }]]);
     assert.equal(ranges.mock.callCount(), 0);
 
     const active = editor.getLastSelection();
@@ -958,12 +945,7 @@ describe("Column selection on the editor surface", () => {
     component.didPaste({ clipboardData, preventDefault() {} });
     drag(1, 3);
     await Promise.resolve();
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        read.mock.calls,
-        [3],
-      ),
-    );
+    globalThis.assertCalledWith(read, 3);
     assert.equal(editor.getText(), before);
     assert.deepEqual(editor.getSelectionPreview().head.serialize(), [3, 3]);
   });

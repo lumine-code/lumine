@@ -48,10 +48,7 @@ describe("TextEditorElement", () => {
         assert.equal(element.isVisible(), true);
       }
 
-      assert.deepEqual(
-        observed.mock.calls.map((call) => call.arguments),
-        [[true], [false], [true], [false], [true]],
-      );
+      assert.deepEqual(globalThis.callArgs(observed), [[true], [false], [true], [false], [true]]);
       assert.equal(geometryChanged.mock.callCount(), 0);
     } finally {
       for (const subscription of subscriptions) subscription.dispose();
@@ -221,7 +218,7 @@ describe("TextEditorElement", () => {
     assert.equal(element.getModel().isLineNumberGutterVisible(), false);
   });
 
-  it("honors the 'readonly' attribute", async function () {
+  it("honors the 'readonly' attribute", function () {
     testContent.innerHTML = "<lumine-text-editor readonly>";
     const element = testContent.firstChild;
 
@@ -429,7 +426,7 @@ describe("TextEditorElement", () => {
     });
 
     describe("when the element already has an editor", () => {
-      it("unbinds it and then swaps it with the supplied one", async () => {
+      it("unbinds it and then swaps it with the supplied one", () => {
         const element = buildTextEditorElement({ attach: true });
         const previousEditor = element.getModel();
         assert.equal(previousEditor.element, element);

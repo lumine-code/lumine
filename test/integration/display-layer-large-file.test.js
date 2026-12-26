@@ -168,7 +168,7 @@ describe("DisplayLayer sparse unwrapped projection", () => {
     assert.equal(copy.softWrapColumn, 8);
     assert.equal(copy.layoutState, layer.layoutState);
     assert.equal(
-      layouts.mock.calls.map((call) => call.arguments).every((args) => args[2] <= 1),
+      globalThis.callArgs(layouts).every((args) => args[2] <= 1),
       true,
     );
   });

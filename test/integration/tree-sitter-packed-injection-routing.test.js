@@ -75,9 +75,9 @@ describe("Packed Tree-sitter injection change routing", () => {
   }
 
   const routes = ({ markers, mode }) => ({
-    root: mode.rootLanguageLayer.handleTextChange.mock.calls.map((call) => call.arguments),
+    root: globalThis.callArgs(mode.rootLanguageLayer.handleTextChange),
     children: markers.map((marker) => ({
-      changes: marker.languageLayer.handleTextChange.mock.calls.map((call) => call.arguments),
+      changes: globalThis.callArgs(marker.languageLayer.handleTextChange),
       resets: marker.languageLayer.foldResolver.reset.mock.callCount(),
     })),
     folds: mode.isFoldableCache,

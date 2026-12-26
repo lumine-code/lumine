@@ -227,7 +227,7 @@ describe("Snapshot-backed editor operations", () => {
     editor.undo();
     assert.equal(buffer.getTextSnapshot().equals(source), true);
     buffer.setTextInIndependentRanges([{ range: buffer.getRange(), text: "" }]);
-    assert.ok(buffer.getLength() === 0);
+    assert.equal(buffer.getLength(), 0);
     editor.undo();
     assert.equal(buffer.getTextSnapshot().equals(source), true);
   });

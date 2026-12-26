@@ -102,10 +102,7 @@ describe("ScrollAnimator", () => {
       assert.ok(component.scrollTop < 100);
       component.element.ownerDocument = { defaultView: windows[1] };
       animator.cancel();
-      assert.deepEqual(
-        windows[0].cancelAnimationFrame.mock.calls.map((call) => call.arguments),
-        [[2]],
-      );
+      assert.deepEqual(globalThis.callArgs(windows[0].cancelAnimationFrame), [[2]]);
       assert.equal(windows[1].cancelAnimationFrame.mock.callCount(), 0);
       const initial = component.scrollTop;
       animator.scrollBy({ y: 100, duration: 120 });

@@ -13,6 +13,10 @@ Use `node:test` with `node:assert/strict`. Keep tests close to the behavior they
 
 Name files `*.test.js`. Include the integration directory and all its fixtures in your package's `files` list. Declare peer packages used by the suite in `specPackages`. The test environment resolves the checkout being tested and provides the editor API.
 
+Run a candidate with `node --test path/to/file.test.js` before moving it into `test/unit`. Check what it actually exercises. A browser timer, editor service, native watcher or window needs its original runtime even when an isolated import happens to work. A standalone suite must also pass in a clean checkout without the editor on its module search path. Include the unit command in `npm test` and the package checks.
+
+Group cases by behavior. Keep the setup for each group small. Open a file or activate a grammar only in cases that need it. A helper can accept the test context and register `t.after` as soon as it acquires a resource. Use a suite's `afterEach` when cleanup must precede the outer editor reset. Keep helpers free of test declarations and include them in the package payload when integration tests import them.
+
 ```js
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -27,17 +31,29 @@ test("the greeting command posts a notification", async () => {
 });
 ```
 
+## Assertions
+
+Prefer the result a user or caller observes. Check call counts, arguments or ordering when the interaction itself matters, for example to guard against duplicate writes. Use `assert.equal(actual, expected)` for scalar values and identity, and `assert.deepEqual` for structures. A table of inputs can generate a separate, named test for each case.
+
+The renderer exposes two helpers for Node mocks. `globalThis.assertCalledWith(fn, ...args)` checks that at least one call matched the complete argument list by deep strict equality. `globalThis.callArgs(fn)` returns every argument list in order, preserving duplicates and empty calls. For example, `assert.deepEqual(globalThis.callArgs(save), [[path]])` requires exactly one call with one argument.
+
+## Grammar fixtures
+
+In the renderer, `globalThis.grammarFixtures.open(t, packageName, scopeName)` opens an editor with the requested grammar. For query tests, `load(packageName)` returns the active package's Tree-sitter grammars and `compileQueries(grammars)` checks every declared query. Use `parse(t, descriptorPath, text)` for independent syntax trees. It returns the buffer, mode and grammar after parsing settles and tears down its private registry with the test.
+
 ## Waiting
 
 Await the operation under test. For a renderer update that has no completion promise, choose the helper that observes its result.
 
-| Waiter                                              | Use it for                                                              |
-| --------------------------------------------------- | ----------------------------------------------------------------------- |
-| `flushMicrotasks(count)`                            | a promise chain with no timer in it. Cheapest, and it cannot hang.      |
-| `waitForFrames(condition, { frames })`              | something that needs a paint: a rendered view, a measurement, a scroll. |
-| `conditionPromise(condition, description, timeout)` | real I/O — a subprocess, a file watcher, a network round trip.          |
-| `emitterEventPromise(emitter, event, timeout)`      | the next event from a Node-style emitter, with a real-clock timeout.    |
-| `timeoutPromise(ms)`                                | a fixed pause on the real clock.                                        |
+| Waiter                                                        | Use it for                                                              |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `flushMicrotasks(count)`                                      | a promise chain with no timer in it. Cheapest, and it cannot hang.      |
+| `waitForFrames(condition, { frames })`                        | something that needs a paint: a rendered view, a measurement, a scroll. |
+| `conditionPromise(condition, description, timeout, interval)` | Poll real I/O until the first truthy observation and return that value. |
+| `emitterEventPromise(emitter, event, timeout)`                | the next event from a Node-style emitter, with a real-clock timeout.    |
+| `timeoutPromise(ms)`                                          | a fixed pause on the real clock.                                        |
+
+Subscribe before triggering an event. When polling is necessary, describe the expected state or pass a function that gathers diagnostics on timeout. The polling interval defaults to 100 ms. Reserve a fixed delay for tests where elapsed time is itself part of the behavior.
 
 Node suites use real time by default. Use `t.mock.timers` for controlled clock tests and `t.mock.method` for test-local replacements. Attach views with `attachToDOM(element)`. Use `t.after` to release resources, including listeners and child processes. Reacquire modules after a package unload.
 

@@ -10,7 +10,7 @@ const {
 describe("Repository status snapshots", () => {
   it("starts with an immutable uninitialized snapshot", () => {
     assert.equal(EMPTY_STATUS_SNAPSHOT.initialized, false);
-    assert.ok(EMPTY_STATUS_SNAPSHOT.generation === 0);
+    assert.equal(EMPTY_STATUS_SNAPSHOT.generation, 0);
     assert.deepEqual(EMPTY_STATUS_SNAPSHOT.files, []);
     assert.equal(Object.isFrozen(EMPTY_STATUS_SNAPSHOT), true);
     assert.equal(Object.isFrozen(EMPTY_STATUS_SNAPSHOT.files), true);

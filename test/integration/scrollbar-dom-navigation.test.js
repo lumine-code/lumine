@@ -153,11 +153,7 @@ describe("DOM scrollbar navigation", () => {
       assert.ok(Math.abs(element.scrollLeft - 16) <= 1);
       assert.equal(controller.scrollTop, element.scrollTop);
       assert.equal(controller.scrollLeft, element.scrollLeft);
-      assert.ok(
-        paint.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [element.scrollTop, element.scrollLeft]),
-        ),
-      );
+      globalThis.assertCalledWith(paint, element.scrollTop, element.scrollLeft);
     });
 
     it("applies line units and Alt speed exactly once with motion disabled", async () => {
@@ -772,8 +768,7 @@ describe("DOM scrollbar navigation", () => {
       };
       native.focus({ preventScroll: true });
       const activityChanged = t.mock.method(controller.activity, "onChange");
-      const didReveal = () =>
-        activityChanged.mock.calls.map((call) => call.arguments).some(([active]) => active);
+      const didReveal = () => globalThis.callArgs(activityChanged).some(([active]) => active);
       await input("Down");
       await window.waitForFrames(() => element.scrollTop > 0 && didReveal(), {
         description: "native ArrowDown to scroll and reveal the scrollbar",
