@@ -1,0 +1,237 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const TextEditor = require("../../src/text-editor");
+const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
+
+describe("TextEditor auto-height layout outside the viewport", () => {
+  let host;
+  let editor;
+  let component;
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    host.style.cssText =
+      "position:fixed;left:0;top:0;width:420px;height:120px;overflow:auto;display:none;";
+    const spacer = document.createElement("div");
+    spacer.style.height = "1000px";
+    host.appendChild(spacer);
+    editor = new TextEditor({
+      autoHeight: true,
+      autoWidth: false,
+      softWrapped: true,
+      softWrapMinColumn: 0,
+      softWrapMaxColumn: 0,
+      showInvisibles: false,
+    });
+    editor.setText("a long example with enough words to wrap ".repeat(16));
+    host.appendChild(editor.getElement());
+    globalThis.attachToDOM(host);
+    component = editor.getElement().getComponent();
+    assert.equal(component.hasInitialMeasurements, false);
+    assert.equal(component.visible, false);
+  });
+
+  afterEach(() => {
+    editor.destroy();
+    host.remove();
+  });
+
+  function expandHost() {
+    host.style.display = "block";
+    // ResizeObserver delivers this same callback after the collapsed parent
+    // expands. Invoke it directly to keep the layout assertion deterministic.
+    component.didResize();
+  }
+
+  function expectFullContentHeight() {
+    const lineCount = editor.getApproximateScreenLineCount();
+    assert.equal(lineCount, editor.getScreenLineCount());
+    assert.ok(
+      Math.abs(editor.getElement().offsetHeight - lineCount * component.getLineHeight()) <
+        0.5 * 10 ** -0,
+    );
+    assert.equal(component.visible, false);
+  }
+
+  it("establishes wrapped height when its collapsed parent expands offscreen", async (t) => {
+    const setVisible = t.mock.method(editor, "setVisible");
+    const render = t.mock.method(component, "renderSync");
+    expandHost();
+
+    assert.equal(component.hasInitialMeasurements, true);
+    assert.ok(editor.getElement().offsetHeight > component.getLineHeight());
+    expectFullContentHeight();
+    assert.equal(render.mock.callCount(), 0);
+    assert.equal(editor.getElement().querySelector(".line:not(.dummy)"), null);
+    assert.equal(editor.getElement().querySelector(".line-number:not(.dummy)"), null);
+    await conditionPromise(() => !component.visible);
+    assert.equal(
+      setVisible.mock.calls.map((call) => call.arguments).some(([visible]) => visible),
+      false,
+    );
+    const height = host.scrollHeight;
+    host.scrollTop = 1000;
+    await conditionPromise(() => component.visible);
+    assert.equal(host.scrollHeight, height);
+    assert.notEqual(render.mock.callCount(), 0);
+    assert.notEqual(editor.getElement().querySelector(".line:not(.dummy)"), null);
+    assert.notEqual(editor.getElement().querySelector(".line-number:not(.dummy)"), null);
+  });
+
+  it("reflows and updates its content height while outside the viewport", async () => {
+    expandHost();
+    const wideHeight = editor.getElement().offsetHeight;
+    host.style.width = "220px";
+    component.didResize();
+
+    assert.ok(editor.getElement().offsetHeight > wideHeight);
+    expectFullContentHeight();
+    const wrappedHeight = editor.getElement().offsetHeight;
+    editor.setText(`${editor.getText()}\n${editor.getText()}`);
+    await conditionPromise(() => editor.getElement().offsetHeight > wrappedHeight);
+    expectFullContentHeight();
+  });
+
+  for (const layout of ["gutter", "overlay"]) {
+    it(`includes horizontal overflow when fixed-column content expands offscreen with ${layout} scrollbars`, () => {
+      editor.getElement().dataset.scrollbarLayout = layout;
+      editor.update({ softWrapMinColumn: 80, softWrapMaxColumn: 80 });
+      host.style.width = "220px";
+      expandHost();
+      component.updateSync();
+
+      assert.equal(component.visible, false);
+      assert.equal(editor.getSoftWrapColumn(), 80);
+      assert.equal(component.canScrollHorizontally(), true);
+      const height =
+        editor.getScreenLineCount() * component.getLineHeight() +
+        component.getHorizontalScrollbarHeight();
+      assert.ok(Math.abs(editor.getElement().offsetHeight - height) < 0.5 * 10 ** -0);
+      assert.ok(component.getMaxScrollLeft() > 0);
+      component.setScrollLeft(component.getMaxScrollLeft());
+      assert.ok(component.getScrollRight() >= component.getContentWidth());
+
+      const offscreenHeight = host.scrollHeight;
+      component.didShow();
+      assert.equal(host.scrollHeight, offscreenHeight);
+    });
+  }
+
+  it("shrinks previously rendered content without painting it again offscreen", async (t) => {
+    expandHost();
+    component.didShow();
+    const oldHeight = editor.getElement().offsetHeight;
+    assert.notEqual(editor.getElement().querySelector(".line:not(.dummy)"), null);
+    component.didHide();
+    const render = t.mock.method(component, "renderSync");
+
+    editor.setText("Short example.");
+    await conditionPromise(() => editor.getElement().offsetHeight < oldHeight);
+    expectFullContentHeight();
+    assert.equal(render.mock.callCount(), 0);
+    const height = host.scrollHeight;
+    component.didShow();
+    assert.equal(host.scrollHeight, height);
+    assert.ok(
+      editor.getElement().querySelector(".line:not(.dummy)").textContent.includes("Short example."),
+    );
+  });
+
+  it("reconciles wider gutter digits before sizing offscreen content", () => {
+    expandHost();
+    const oldGutterWidth = component.getGutterContainerWidth();
+    editor.setText(Array.from({ length: 100 }, () => "long wrapped example ".repeat(8)).join("\n"));
+    component.updateSync();
+
+    assert.ok(component.getGutterContainerWidth() > oldGutterWidth);
+    assert.equal(component.lineNumbersToRender.maxDigits, 3);
+    expectFullContentHeight();
+    const height = host.scrollHeight;
+    component.didShow();
+    assert.equal(host.scrollHeight, height);
+  });
+
+  it("fully measures custom gutters before sizing offscreen content", (t) => {
+    editor.addGutter({
+      name: "custom-numbers",
+      type: "line-number",
+      labelFn: ({ bufferRow }) => `label ${bufferRow}`,
+    });
+    const render = t.mock.method(component, "renderSync");
+    expandHost();
+
+    assert.notEqual(render.mock.callCount(), 0);
+    expectFullContentHeight();
+    const height = host.scrollHeight;
+    component.didShow();
+    assert.equal(host.scrollHeight, height);
+  });
+
+  it("keeps offscreen block growth in the parent's layout", async () => {
+    const item = document.createElement("div");
+    item.style.height = "20px";
+    const decoration = editor.decorateMarker(editor.markBufferPosition([0, 0]), {
+      type: "block",
+      position: "after",
+      item,
+    });
+    expandHost();
+    const oldHeight = editor.getElement().offsetHeight;
+    const oldScrollHeight = host.scrollHeight;
+    assert.equal(component.heightsByBlockDecoration.get(decoration), 20);
+    assert.equal(component.visible, false);
+
+    item.style.height = "120px";
+    await conditionPromise(
+      () => component.heightsByBlockDecoration.get(decoration) === 120,
+      "offscreen block resize measurement",
+    );
+    assert.equal(editor.getElement().offsetHeight, oldHeight + 100);
+    assert.equal(host.scrollHeight, oldScrollHeight + 100);
+    assert.equal(component.visible, false);
+    component.didShow();
+    assert.equal(host.scrollHeight, oldScrollHeight + 100);
+  });
+
+  it("ignores block resize callbacks without an eligible offscreen layout", (t) => {
+    const item = document.createElement("div");
+    item.style.height = "20px";
+    editor.decorateMarker(editor.markBufferPosition([0, 0]), {
+      type: "block",
+      position: "after",
+      item,
+    });
+    expandHost();
+    assert.equal(editor.getElement().contains(item), true);
+    const invalidate = t.mock.method(component, "invalidateBlockDecorationDimensions");
+    const entries = [{ target: item, contentRect: { height: 120 } }];
+    host.style.display = "none";
+    component.didResizeBlockDecorations(entries);
+    assert.equal(invalidate.mock.callCount(), 0);
+
+    host.style.display = "block";
+    editor.update({ autoHeight: false });
+    component.didResizeBlockDecorations(entries);
+    assert.equal(invalidate.mock.callCount(), 0);
+
+    editor.update({ autoHeight: true });
+    host.remove();
+    component.didResizeBlockDecorations(entries);
+    assert.equal(invalidate.mock.callCount(), 0);
+  });
+
+  it("keeps display:none and fixed-height editors suppressed", (t) => {
+    const measure = t.mock.method(component, "measureDimensions");
+    component.updateSync();
+    assert.equal(measure.mock.callCount(), 0);
+    assert.equal(component.hasInitialMeasurements, false);
+
+    editor.update({ autoHeight: false });
+    host.style.display = "block";
+    component.didResize();
+    component.updateSync();
+    assert.equal(measure.mock.callCount(), 0);
+    assert.equal(component.hasInitialMeasurements, false);
+    assert.equal(component.visible, false);
+  });
+});
