@@ -1,6 +1,8 @@
-const { copyableElement } = require("./helpers/pane-item-fixtures");
-const TextEditor = require("../src/text-editor");
-const PaneContainer = require("../src/pane-container");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
+const TextEditor = require("../../src/text-editor");
+const PaneContainer = require("../../src/pane-container");
 
 describe("WorkspaceCenter", () => {
   describe("multiple document containers", () => {
@@ -16,18 +18,18 @@ describe("WorkspaceCenter", () => {
       container.destroy();
     });
 
-    it("checks occupied windows without collecting their pane items", () => {
+    it("checks occupied windows without collecting their pane items", (t) => {
       center.addPaneContainer(container);
-      expect(center.hasPaneItems()).toBeFalse();
+      assert.equal(center.hasPaneItems(), false);
       container.getActivePane().addItem(copyableElement());
-      const items = spyOn(container, "getPaneItems").and.callThrough();
-      const containers = spyOn(center, "getPaneContainers").and.callThrough();
-      expect(center.hasPaneItems()).toBeTrue();
-      expect(items).not.toHaveBeenCalled();
-      expect(containers).not.toHaveBeenCalled();
+      const items = t.mock.method(container, "getPaneItems");
+      const containers = t.mock.method(center, "getPaneContainers");
+      assert.equal(center.hasPaneItems(), true);
+      assert.equal(items.mock.callCount(), 0);
+      assert.equal(containers.mock.callCount(), 0);
       center.removePaneContainer(container);
-      expect(center.hasPaneItems()).toBeFalse();
-      expect(container.hasPaneItems()).toBeTrue();
+      assert.equal(center.hasPaneItems(), false);
+      assert.equal(container.hasPaneItems(), true);
     });
 
     it("observes panes and documents in containers created after subscription", () => {
@@ -40,10 +42,16 @@ describe("WorkspaceCenter", () => {
       const editor = new TextEditor();
       pane.activateItem(editor);
 
-      expect(panes.filter((candidate) => candidate === pane)).toEqual([pane]);
-      expect(editors.filter((candidate) => candidate === editor)).toEqual([editor]);
-      expect(lumine.workspace.getTextEditors()).toContain(editor);
-      expect(lumine.workspace.paneForItem(editor)).toBe(pane);
+      assert.deepEqual(
+        panes.filter((candidate) => candidate === pane),
+        [pane],
+      );
+      assert.deepEqual(
+        editors.filter((candidate) => candidate === editor),
+        [editor],
+      );
+      assert.ok(lumine.workspace.getTextEditors().includes(editor));
+      assert.equal(lumine.workspace.paneForItem(editor), pane);
       observedPanes.dispose();
       observedEditors.dispose();
     });
@@ -57,13 +65,13 @@ describe("WorkspaceCenter", () => {
       const auxiliaryEditor = new TextEditor();
       auxiliaryPane.activateItem(auxiliaryEditor, { activatePane: true });
 
-      expect(center.getActiveTextEditor()).toBe(auxiliaryEditor);
-      expect(lumine.workspace.getActiveTextEditor()).toBe(auxiliaryEditor);
-      expect(center.paneContainer.getActivePaneItem()).toBe(mainEditor);
+      assert.equal(center.getActiveTextEditor(), auxiliaryEditor);
+      assert.equal(lumine.workspace.getActiveTextEditor(), auxiliaryEditor);
+      assert.equal(center.paneContainer.getActivePaneItem(), mainEditor);
 
       mainPane.activate();
-      expect(center.getActiveTextEditor()).toBe(mainEditor);
-      expect(container.getActivePaneItem()).toBe(auxiliaryEditor);
+      assert.equal(center.getActiveTextEditor(), mainEditor);
+      assert.equal(container.getActivePaneItem(), auxiliaryEditor);
     });
 
     it("does not let a background tab change replace the active document", () => {
@@ -80,8 +88,8 @@ describe("WorkspaceCenter", () => {
       const subscription = center.onDidChangeActivePaneItem((item) => changes.push(item));
       pane.activateItem(second, { activatePane: false });
 
-      expect(center.getActivePaneItem()).toBe(main);
-      expect(changes).toEqual([]);
+      assert.equal(center.getActivePaneItem(), main);
+      assert.deepEqual(changes, []);
       subscription.dispose();
     });
 
@@ -91,12 +99,12 @@ describe("WorkspaceCenter", () => {
       container.getActivePane().activateItem(editor, { activatePane: true });
       center.removePaneContainer(container);
 
-      expect(center.getPaneContainers()).toEqual([center.paneContainer]);
-      expect(center.getActivePane()).toBe(center.paneContainer.getActivePane());
-      expect(center.getPaneItems()).not.toContain(editor);
-      expect(lumine.workspace.paneForItem(editor)).toBeUndefined();
-      expect(lumine.workspace.getTextEditorsForBuffer(editor.getBuffer())).toEqual([]);
-      expect(lumine.workspace.getTextEditorForId(editor.id)).toBeUndefined();
+      assert.deepEqual(center.getPaneContainers(), [center.paneContainer]);
+      assert.equal(center.getActivePane(), center.paneContainer.getActivePane());
+      assert.ok(!center.getPaneItems().includes(editor));
+      assert.equal(lumine.workspace.paneForItem(editor), undefined);
+      assert.deepEqual(lumine.workspace.getTextEditorsForBuffer(editor.getBuffer()), []);
+      assert.equal(lumine.workspace.getTextEditorForId(editor.id), undefined);
     });
   });
 
@@ -104,9 +112,9 @@ describe("WorkspaceCenter", () => {
     await lumine.packages.activatePackage("language-text");
 
     const editor = await lumine.workspace.open();
-    expect(lumine.workspace.getCenter().getActiveTextEditor()).toBe(editor);
-    expect(editor.getGrammar().scopeName).toBe("text.plain");
-    expect(lumine.grammars.getAssignedLanguageId(editor.getBuffer())).toBeUndefined();
+    assert.equal(lumine.workspace.getCenter().getActiveTextEditor(), editor);
+    assert.equal(editor.getGrammar().scopeName, "text.plain");
+    assert.equal(lumine.grammars.getAssignedLanguageId(editor.getBuffer()), undefined);
   });
 
   it("prefers a matching JUnit report over plain text for .txt files", async () => {
@@ -117,8 +125,8 @@ describe("WorkspaceCenter", () => {
     editor.setText("Testsuite: com.example.Sample\nTestcase: passes took 0.12 sec\n");
     lumine.grammars.autoAssignLanguageMode(editor.getBuffer());
 
-    expect(editor.getGrammar().scopeName).toBe("text.junit-test-report");
-    expect(editor.getGrammar().packageName).toBe("language-log");
+    assert.equal(editor.getGrammar().scopeName, "text.junit-test-report");
+    assert.equal(editor.getGrammar().packageName, "language-log");
   });
 
   describe(".observeTextEditors()", () => {
@@ -139,7 +147,7 @@ describe("WorkspaceCenter", () => {
       pane.activateItem(editorAddedAfterRegisteringObserver);
       pane.activateItem(nonEditorItemAddedAfterRegisteringObserver);
 
-      expect(observed).toEqual([
+      assert.deepEqual(observed, [
         editorAddedBeforeRegisteringObserver,
         editorAddedAfterRegisteringObserver,
       ]);

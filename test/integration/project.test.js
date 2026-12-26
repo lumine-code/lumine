@@ -1,15 +1,23 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant } = require("@lumine-code/underscore-plus");
 const temp = require("@lumine-code/fs-temp").track();
-const TextBuffer = require("../src/text-buffer");
-const Project = require("../src/project");
-const RepositoryDiscovery = require("../src/repository-discovery");
+const TextBuffer = require("../../src/text-buffer");
+const Project = require("../../src/project");
+const RepositoryDiscovery = require("../../src/repository-discovery");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const ProjectDirectory = require("../src/project-directory");
-const GitRepository = require("../src/git-repository");
-const RepositoryRegistry = require("../src/repository-registry");
+const ProjectDirectory = require("../../src/project-directory");
+const GitRepository = require("../../src/git-repository");
+const RepositoryRegistry = require("../../src/repository-registry");
 const { Disposable } = require("@lumine-code/event-kit");
 
 describe("Project", () => {
+  let testMocks;
+  beforeEach((t) => {
+    testMocks = t.mock;
+  });
   const standaloneRegistries = [];
   const standaloneProjects = [];
   const buildProject = (options) => {
@@ -45,8 +53,11 @@ describe("Project", () => {
         grammarRegistry: lumine.grammars,
       });
 
-      expect(await detached.setState([__dirname])).toBe(false);
-      expect(detached.getPaths()).toEqual([]);
+      assert.equal(
+        await detached.setState([require("node:path").resolve(__dirname, "../../spec")]),
+        false,
+      );
+      assert.deepEqual(detached.getPaths(), []);
     });
   });
 
@@ -80,8 +91,8 @@ describe("Project", () => {
       let err = null;
       await deserializedProject.deserialize(state, lumine.deserializers).catch((e) => (err = e));
 
-      expect(deserializedProject.getPaths()).toEqual(lumine.project.getPaths());
-      expect(err.missingProjectPaths).toEqual(["/directory/that/does/not/exist"]);
+      assert.deepEqual(deserializedProject.getPaths(), lumine.project.getPaths());
+      assert.deepEqual(err.missingProjectPaths, ["/directory/that/does/not/exist"]);
     });
 
     it("does not deserialize paths that are now files", async () => {
@@ -103,14 +114,14 @@ describe("Project", () => {
       let err = null;
       await deserializedProject.deserialize(state, lumine.deserializers).catch((e) => (err = e));
 
-      expect(deserializedProject.getPaths()).toEqual([]);
-      expect(err.missingProjectPaths).toEqual([childPath]);
+      assert.deepEqual(deserializedProject.getPaths(), []);
+      assert.deepEqual(err.missingProjectPaths, [childPath]);
     });
 
     it("does not include unretained buffers in the serialized state", async () => {
       await lumine.project.bufferForPath("a");
 
-      expect(lumine.project.getBuffers().length).toBe(1);
+      assert.equal(lumine.project.getBuffers().length, 1);
 
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
@@ -121,13 +132,13 @@ describe("Project", () => {
 
       await deserializedProject.deserialize(lumine.project.serialize({ isUnloading: false }));
 
-      expect(deserializedProject.getBuffers().length).toBe(0);
+      assert.equal(deserializedProject.getBuffers().length, 0);
     });
 
     it("listens for destroyed events on deserialized buffers and removes them when they are destroyed", async () => {
       await lumine.workspace.open("a");
 
-      expect(lumine.project.getBuffers().length).toBe(1);
+      assert.equal(lumine.project.getBuffers().length, 1);
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
         packageManager: lumine.packages,
@@ -137,12 +148,12 @@ describe("Project", () => {
 
       await deserializedProject.deserialize(lumine.project.serialize({ isUnloading: false }));
 
-      expect(deserializedProject.getBuffers().length).toBe(1);
+      assert.equal(deserializedProject.getBuffers().length, 1);
       deserializedProject.getBuffers()[0].destroy();
-      expect(deserializedProject.getBuffers().length).toBe(0);
+      assert.equal(deserializedProject.getBuffers().length, 0);
     });
 
-    it("reads restored text before grammar discovery and waits to publish its language mode", async () => {
+    it("reads restored text before grammar discovery and waits to publish its language mode", async (t) => {
       await lumine.workspace.open("a");
       const state = lumine.project.serialize({ isUnloading: false });
       deserializedProject = buildProject({
@@ -151,25 +162,25 @@ describe("Project", () => {
         grammarRegistry: lumine.grammars,
       });
       const grammar = Promise.withResolvers();
-      spyOn(lumine.packages, "getPendingInitialActivation").and.returnValue(grammar.promise);
+      t.mock.method(lumine.packages, "getPendingInitialActivation", () => grammar.promise);
       const read = Promise.withResolvers();
       const deserialize = TextBuffer.deserialize.bind(TextBuffer);
-      spyOn(TextBuffer, "deserialize").and.callFake(async (...args) => {
+      t.mock.method(TextBuffer, "deserialize", async (...args) => {
         const buffer = await deserialize(...args);
         read.resolve(buffer);
         return buffer;
       });
-      const maintain = spyOn(lumine.grammars, "maintainLanguageMode").and.callThrough();
+      const maintain = t.mock.method(lumine.grammars, "maintainLanguageMode");
 
       const restoration = deserializedProject.deserialize(state);
       try {
         const buffer = await read.promise;
-        expect(deserializedProject.getBuffers()).toEqual([]);
-        expect(maintain).not.toHaveBeenCalledWith(buffer);
+        assert.deepEqual(deserializedProject.getBuffers(), []);
+        assert.ok(!maintain.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [buffer])));
         grammar.resolve();
         await restoration;
-        expect(deserializedProject.getBuffers()).toEqual([buffer]);
-        expect(maintain).toHaveBeenCalledWith(buffer);
+        assert.deepEqual(deserializedProject.getBuffers(), [buffer]);
+        assert.ok(maintain.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [buffer])));
       } finally {
         grammar.resolve();
         await restoration;
@@ -181,7 +192,7 @@ describe("Project", () => {
 
       await lumine.workspace.open(pathToOpen);
 
-      expect(lumine.project.getBuffers().length).toBe(1);
+      assert.equal(lumine.project.getBuffers().length, 1);
       fs.mkdirSync(pathToOpen);
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
@@ -192,7 +203,7 @@ describe("Project", () => {
 
       await deserializedProject.deserialize(lumine.project.serialize({ isUnloading: false }));
 
-      expect(deserializedProject.getBuffers().length).toBe(0);
+      assert.equal(deserializedProject.getBuffers().length, 0);
     });
 
     if (process.platform !== "win32") {
@@ -202,7 +213,7 @@ describe("Project", () => {
 
         await lumine.workspace.open(pathToOpen);
 
-        expect(lumine.project.getBuffers().length).toBe(1);
+        assert.equal(lumine.project.getBuffers().length, 1);
         fs.chmodSync(pathToOpen, "000");
         deserializedProject = buildProject({
           notificationManager: lumine.notifications,
@@ -213,7 +224,7 @@ describe("Project", () => {
 
         await deserializedProject.deserialize(lumine.project.serialize({ isUnloading: false }));
 
-        expect(deserializedProject.getBuffers().length).toBe(0);
+        assert.equal(deserializedProject.getBuffers().length, 0);
       });
     }
 
@@ -223,7 +234,7 @@ describe("Project", () => {
 
       await lumine.workspace.open(pathToOpen);
 
-      expect(lumine.project.getBuffers().length).toBe(1);
+      assert.equal(lumine.project.getBuffers().length, 1);
       fs.unlinkSync(pathToOpen);
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
@@ -234,7 +245,7 @@ describe("Project", () => {
 
       await deserializedProject.deserialize(lumine.project.serialize({ isUnloading: false }));
 
-      expect(deserializedProject.getBuffers().length).toBe(0);
+      assert.equal(deserializedProject.getBuffers().length, 0);
     });
 
     it("deserializes buffers that have never been saved before", async () => {
@@ -243,7 +254,7 @@ describe("Project", () => {
       await lumine.workspace.open(pathToOpen);
 
       lumine.workspace.getActiveTextEditor().setText("unsaved\n");
-      expect(lumine.project.getBuffers().length).toBe(1);
+      assert.equal(lumine.project.getBuffers().length, 1);
 
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
@@ -254,9 +265,9 @@ describe("Project", () => {
 
       await deserializedProject.deserialize(lumine.project.serialize({ isUnloading: false }));
 
-      expect(deserializedProject.getBuffers().length).toBe(1);
-      expect(deserializedProject.getBuffers()[0].getPath()).toBe(pathToOpen);
-      expect(deserializedProject.getBuffers()[0].getText()).toBe("unsaved\n");
+      assert.equal(deserializedProject.getBuffers().length, 1);
+      assert.equal(deserializedProject.getBuffers()[0].getPath(), pathToOpen);
+      assert.equal(deserializedProject.getBuffers()[0].getText(), "unsaved\n");
     });
 
     it("resolves saved buffer identities to a retained live buffer for the same path", async () => {
@@ -270,11 +281,11 @@ describe("Project", () => {
         preserveRetainedBuffers: true,
       });
 
-      expect(lumine.project.getBuffers()).toEqual([buffer]);
-      expect(lumine.project.bufferForIdSync(savedId)).toBe(buffer);
+      assert.deepEqual(lumine.project.getBuffers(), [buffer]);
+      assert.equal(lumine.project.bufferForIdSync(savedId), buffer);
     });
 
-    it("refuses obsolete restoration before starting buffer reads", async () => {
+    it("refuses obsolete restoration before starting buffer reads", async (t) => {
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
         packageManager: lumine.packages,
@@ -284,24 +295,28 @@ describe("Project", () => {
       const retiredBufferPaths = deserializedProject.retiredBufferPaths;
       const aliases = deserializedProject.restoredBufferAliases;
       const cancelled = Object.assign(new Error("Restoration cancelled"), { code: "ABORT_ERR" });
-      spyOn(TextBuffer, "deserialize");
+      t.mock.method(TextBuffer, "deserialize", () => {});
 
-      await expectAsync(
+      await assert.rejects(
         deserializedProject.deserialize(
-          { paths: [__dirname], buffers: [{ id: "obsolete" }] },
+          {
+            paths: [require("node:path").resolve(__dirname, "../../spec")],
+            buffers: [{ id: "obsolete" }],
+          },
           lumine.deserializers,
           {},
           () => {
             throw cancelled;
           },
         ),
-      ).toBeRejectedWith(cancelled);
+        (thrown) => thrown === cancelled,
+      );
 
-      expect(TextBuffer.deserialize).not.toHaveBeenCalled();
-      expect(deserializedProject.getPaths()).toEqual([]);
-      expect(deserializedProject.retiredBufferIDs).toBe(retiredBufferIDs);
-      expect(deserializedProject.retiredBufferPaths).toBe(retiredBufferPaths);
-      expect(deserializedProject.restoredBufferAliases).toBe(aliases);
+      assert.equal(TextBuffer.deserialize.mock.callCount(), 0);
+      assert.deepEqual(deserializedProject.getPaths(), []);
+      assert.equal(deserializedProject.retiredBufferIDs, retiredBufferIDs);
+      assert.equal(deserializedProject.retiredBufferPaths, retiredBufferPaths);
+      assert.equal(deserializedProject.restoredBufferAliases, aliases);
     });
 
     it("ignores buffers serialized with an unsupported version", async () => {
@@ -316,32 +331,32 @@ describe("Project", () => {
         buffers: [{ id: "unsupported", version: TextBuffer.version + 1 }],
       });
 
-      expect(deserializedProject.getBuffers()).toEqual([]);
-      expect([...deserializedProject.retiredBufferIDs]).toEqual([]);
+      assert.deepEqual(deserializedProject.getBuffers(), []);
+      assert.deepEqual([...deserializedProject.retiredBufferIDs], []);
     });
 
-    it("disposes obsolete buffer reads without changing reset roots, bookkeeping or retained buffers", async () => {
-      const maintainRestoredLanguageMode = jasmine.createSpy("maintainRestoredLanguageMode");
+    it("disposes obsolete buffer reads without changing reset roots, bookkeeping or retained buffers", async (t) => {
+      const maintainRestoredLanguageMode = t.mock.fn();
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
         packageManager: lumine.packages,
         grammarRegistry: { maintainRestoredLanguageMode },
       });
-      deserializedProject.setPaths([__dirname]);
+      deserializedProject.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
       const retained = new TextBuffer({ text: "retained by a dock" });
       retained.retain();
       deserializedProject.buffers = [retained];
       const completedBuffer = new TextBuffer({ text: "completed obsolete read" });
       const lateBuffer = new TextBuffer({ text: "late obsolete read" });
       const currentBuffer = new TextBuffer({ text: "new generation" });
-      spyOn(completedBuffer, "destroy").and.callThrough();
-      spyOn(lateBuffer, "destroy").and.callThrough();
+      t.mock.method(completedBuffer, "destroy");
+      t.mock.method(lateBuffer, "destroy");
       const completedDestroyed = new Promise((resolve) => completedBuffer.onDidDestroy(resolve));
       let rejectRead, completeLateRead, completeUnsupportedRead;
       const failedRead = new Promise((_resolve, reject) => (rejectRead = reject));
       const lateRead = new Promise((resolve) => (completeLateRead = resolve));
       const lateUnsupportedRead = new Promise((resolve) => (completeUnsupportedRead = resolve));
-      spyOn(TextBuffer, "deserialize").and.callFake(({ id }) => {
+      t.mock.method(TextBuffer, "deserialize", ({ id }) => {
         if (id === "completed") return Promise.resolve(completedBuffer);
         if (id === "unsupported") return Promise.resolve(undefined);
         if (id === "late-unsupported") return lateUnsupportedRead;
@@ -353,7 +368,7 @@ describe("Project", () => {
       const restoration = deserializedProject
         .deserialize(
           {
-            paths: [path.join(__dirname, "fixtures")],
+            paths: [path.join(require("node:path").resolve(__dirname, "../../spec"), "fixtures")],
             buffers: [
               { id: retained.getId() },
               { id: "completed" },
@@ -380,32 +395,34 @@ describe("Project", () => {
       deserializedProject.retiredBufferIDs = retiredBufferIDs;
       deserializedProject.retiredBufferPaths = retiredBufferPaths;
       deserializedProject.restoredBufferAliases = aliases;
-      spyOn(deserializedProject, "subscribeToBuffer").and.callThrough();
-      spyOn(deserializedProject, "setPaths").and.callThrough();
+      t.mock.method(deserializedProject, "subscribeToBuffer");
+      t.mock.method(deserializedProject, "setPaths");
       rejectRead(new Error("Old read failed after reset"));
 
       try {
         await completedDestroyed;
-        expect(completedBuffer.destroy).toHaveBeenCalledTimes(1);
-        expect(lateBuffer.isDestroyed()).toBe(false);
+        assert.equal(completedBuffer.destroy.mock.callCount(), 1);
+        assert.equal(lateBuffer.isDestroyed(), false);
         completeUnsupportedRead(undefined);
         completeLateRead(lateBuffer);
-        expect(await restoration).toBe(cancelled);
+        assert.equal(await restoration, cancelled);
 
-        expect(lateBuffer.destroy).toHaveBeenCalledTimes(1);
-        expect(deserializedProject.getPaths()).toEqual([__dirname]);
-        expect(deserializedProject.getBuffers()).toEqual([retained, currentBuffer]);
-        expect(deserializedProject.retiredBufferIDs).toBe(retiredBufferIDs);
-        expect([...retiredBufferIDs]).toEqual(["current-id"]);
-        expect(deserializedProject.retiredBufferPaths).toBe(retiredBufferPaths);
-        expect([...retiredBufferPaths]).toEqual(["current-path"]);
-        expect(deserializedProject.restoredBufferAliases).toBe(aliases);
-        expect([...aliases.keys()]).toEqual(["current-alias"]);
-        expect(maintainRestoredLanguageMode).not.toHaveBeenCalled();
-        expect(deserializedProject.subscribeToBuffer).not.toHaveBeenCalled();
-        expect(deserializedProject.setPaths).not.toHaveBeenCalled();
-        expect(retained.isDestroyed()).toBe(false);
-        expect(currentBuffer.isDestroyed()).toBe(false);
+        assert.equal(lateBuffer.destroy.mock.callCount(), 1);
+        assert.deepEqual(deserializedProject.getPaths(), [
+          require("node:path").resolve(__dirname, "../../spec"),
+        ]);
+        assert.deepEqual(deserializedProject.getBuffers(), [retained, currentBuffer]);
+        assert.equal(deserializedProject.retiredBufferIDs, retiredBufferIDs);
+        assert.deepEqual([...retiredBufferIDs], ["current-id"]);
+        assert.equal(deserializedProject.retiredBufferPaths, retiredBufferPaths);
+        assert.deepEqual([...retiredBufferPaths], ["current-path"]);
+        assert.equal(deserializedProject.restoredBufferAliases, aliases);
+        assert.deepEqual([...aliases.keys()], ["current-alias"]);
+        assert.equal(maintainRestoredLanguageMode.mock.callCount(), 0);
+        assert.equal(deserializedProject.subscribeToBuffer.mock.callCount(), 0);
+        assert.equal(deserializedProject.setPaths.mock.callCount(), 0);
+        assert.equal(retained.isDestroyed(), false);
+        assert.equal(currentBuffer.isDestroyed(), false);
       } finally {
         completeUnsupportedRead(undefined);
         completeLateRead(lateBuffer);
@@ -414,7 +431,7 @@ describe("Project", () => {
       }
     });
 
-    it("observes late cleanup failures and disposes every owned buffer while preserving cancellation", async () => {
+    it("observes late cleanup failures and disposes every owned buffer while preserving cancellation", async (t) => {
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
         packageManager: lumine.packages,
@@ -428,15 +445,19 @@ describe("Project", () => {
       const failedRead = new Promise((_resolve, reject) => (rejectRead = reject));
       const lateRead = new Promise((resolve) => (completeLateRead = resolve));
       const firstBuffer = {
-        destroy: jasmine.createSpy("first buffer destroy").and.throwError(firstCleanupError),
+        destroy: t.mock.fn(() => {
+          throw firstCleanupError;
+        }),
       };
       const secondBuffer = {
-        destroy: jasmine.createSpy("second buffer destroy").and.callFake(() => cleanupStarted()),
+        destroy: t.mock.fn(() => cleanupStarted()),
       };
       const lateBuffer = {
-        destroy: jasmine.createSpy("late buffer destroy").and.throwError(lateCleanupError),
+        destroy: t.mock.fn(() => {
+          throw lateCleanupError;
+        }),
       };
-      spyOn(TextBuffer, "deserialize").and.callFake(({ id }) => {
+      t.mock.method(TextBuffer, "deserialize", ({ id }) => {
         if (id === "first") return Promise.resolve(firstBuffer);
         if (id === "second") return Promise.resolve(secondBuffer);
         if (id === "failed") return failedRead;
@@ -463,55 +484,63 @@ describe("Project", () => {
       completeLateRead(lateBuffer);
 
       const error = await restoration;
-      expect(error instanceof AggregateError).toBe(true);
-      expect(error.errors).toEqual([cancelled, firstCleanupError, lateCleanupError]);
-      expect(error.cause).toBe(cancelled);
-      expect(firstBuffer.destroy).toHaveBeenCalledTimes(1);
-      expect(secondBuffer.destroy).toHaveBeenCalledTimes(1);
-      expect(lateBuffer.destroy).toHaveBeenCalledTimes(1);
-      expect(deserializedProject.getBuffers()).toEqual([]);
+      assert.equal(error instanceof AggregateError, true);
+      assert.deepEqual(error.errors, [cancelled, firstCleanupError, lateCleanupError]);
+      assert.equal(error.cause, cancelled);
+      assert.equal(firstBuffer.destroy.mock.callCount(), 1);
+      assert.equal(secondBuffer.destroy.mock.callCount(), 1);
+      assert.equal(lateBuffer.destroy.mock.callCount(), 1);
+      assert.deepEqual(deserializedProject.getBuffers(), []);
     });
 
-    it("stops subscribing or changing roots when grammar maintenance invalidates restoration", async () => {
+    it("stops subscribing or changing roots when grammar maintenance invalidates restoration", async (t) => {
       const buffer = new TextBuffer({ text: "obsolete" });
       const replacement = new TextBuffer({ text: "current" });
       let current = true;
-      const maintainRestoredLanguageMode = jasmine
-        .createSpy("maintainRestoredLanguageMode")
-        .and.callFake(() => {
-          current = false;
-          deserializedProject.buffers = [replacement];
-        });
+      const maintainRestoredLanguageMode = t.mock.fn(() => {
+        current = false;
+        deserializedProject.buffers = [replacement];
+      });
       deserializedProject = buildProject({
         notificationManager: lumine.notifications,
         packageManager: lumine.packages,
         grammarRegistry: { maintainRestoredLanguageMode },
       });
-      deserializedProject.setPaths([__dirname]);
-      spyOn(TextBuffer, "deserialize").and.returnValue(Promise.resolve(buffer));
-      spyOn(deserializedProject, "subscribeToBuffer").and.callThrough();
-      spyOn(deserializedProject, "setPaths").and.callThrough();
+      deserializedProject.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
+      t.mock.method(TextBuffer, "deserialize", constant(Promise.resolve(buffer)));
+      t.mock.method(deserializedProject, "subscribeToBuffer");
+      t.mock.method(deserializedProject, "setPaths");
       const cancelled = Object.assign(new Error("Restoration cancelled"), { code: "ABORT_ERR" });
 
       try {
-        await expectAsync(
+        await assert.rejects(
           deserializedProject.deserialize(
-            { paths: [path.join(__dirname, "fixtures")], buffers: [{ id: "obsolete" }] },
+            {
+              paths: [path.join(require("node:path").resolve(__dirname, "../../spec"), "fixtures")],
+              buffers: [{ id: "obsolete" }],
+            },
             lumine.deserializers,
             {},
             () => {
               if (!current) throw cancelled;
             },
           ),
-        ).toBeRejectedWith(cancelled);
+          (thrown) => thrown === cancelled,
+        );
 
-        expect(maintainRestoredLanguageMode).toHaveBeenCalledWith(buffer);
-        expect(deserializedProject.subscribeToBuffer).not.toHaveBeenCalled();
-        expect(deserializedProject.setPaths).not.toHaveBeenCalled();
-        expect(deserializedProject.getPaths()).toEqual([__dirname]);
-        expect(deserializedProject.getBuffers()).toEqual([replacement]);
-        expect(buffer.isDestroyed()).toBe(true);
-        expect(replacement.isDestroyed()).toBe(false);
+        assert.ok(
+          maintainRestoredLanguageMode.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [buffer]),
+          ),
+        );
+        assert.equal(deserializedProject.subscribeToBuffer.mock.callCount(), 0);
+        assert.equal(deserializedProject.setPaths.mock.callCount(), 0);
+        assert.deepEqual(deserializedProject.getPaths(), [
+          require("node:path").resolve(__dirname, "../../spec"),
+        ]);
+        assert.deepEqual(deserializedProject.getBuffers(), [replacement]);
+        assert.equal(buffer.isDestroyed(), true);
+        assert.equal(replacement.isDestroyed(), false);
       } finally {
         buffer.destroy();
       }
@@ -535,17 +564,18 @@ describe("Project", () => {
       });
 
       const autosave = lumine.project.serialize({ isUnloading: false });
-      expect(autosave.buffers[0].markerLayers[ephemeral.id]).toBeUndefined();
+      assert.equal(autosave.buffers[0].markerLayers[ephemeral.id], undefined);
       await notQuittingProject.deserialize(autosave);
 
-      expect(
+      assert.deepEqual(
         notQuittingProject
           .getBuffers()[0]
           .getMarkerLayer(layerA.id)
           ?.getMarker(markerA.id)
           ?.getStartPosition(),
-      ).toEqual(markerA.getStartPosition());
-      expect(notQuittingProject.getBuffers()[0].undo()).toBe(true);
+        markerA.getStartPosition(),
+      );
+      assert.equal(notQuittingProject.getBuffers()[0].undo(), true);
       quittingProject = buildProject({
         notificationManager: lumine.notifications,
         packageManager: lumine.packages,
@@ -554,17 +584,18 @@ describe("Project", () => {
       });
 
       const shutdown = lumine.project.serialize({ isUnloading: true });
-      expect(shutdown.buffers[0].markerLayers[ephemeral.id]).toBeUndefined();
+      assert.equal(shutdown.buffers[0].markerLayers[ephemeral.id], undefined);
       await quittingProject.deserialize(shutdown);
 
-      expect(
+      assert.deepEqual(
         quittingProject
           .getBuffers()[0]
           .getMarkerLayer(layerA.id)
           ?.getMarker(markerA.id)
           ?.getStartPosition(),
-      ).toEqual(markerA.getStartPosition());
-      expect(quittingProject.getBuffers()[0].undo()).toBe(true);
+        markerA.getStartPosition(),
+      );
+      assert.equal(quittingProject.getBuffers()[0].undo(), true);
     });
   });
 
@@ -572,12 +603,12 @@ describe("Project", () => {
     it("sets the project's path to the saved file's parent directory", async () => {
       const tempFile = temp.openSync().path;
       lumine.project.setPaths([]);
-      expect(lumine.project.getPaths()[0]).toBeUndefined();
+      assert.equal(lumine.project.getPaths()[0], undefined);
       let editor = await lumine.workspace.open();
 
       await editor.saveAs(tempFile);
 
-      expect(lumine.project.getPaths()[0]).toBe(path.dirname(tempFile));
+      assert.equal(lumine.project.getPaths()[0], path.dirname(tempFile));
     });
   });
 
@@ -596,20 +627,20 @@ describe("Project", () => {
       };
     });
     it("sets a project specification", () => {
-      expect(lumine.config.get("baz")).toBeUndefined();
+      assert.equal(lumine.config.get("baz"), undefined);
       lumine.project.replace(projectSpecification);
-      expect(lumine.project.getPaths()).toEqual([projectPath1, projectPath2]);
-      expect(lumine.config.get("baz")).toBe("buzz");
+      assert.deepEqual(lumine.project.getPaths(), [projectPath1, projectPath2]);
+      assert.equal(lumine.config.get("baz"), "buzz");
     });
 
     it("clears a project through replace with no params", () => {
-      expect(lumine.config.get("baz")).toBeUndefined();
+      assert.equal(lumine.config.get("baz"), undefined);
       lumine.project.replace(projectSpecification);
-      expect(lumine.config.get("baz")).toBe("buzz");
-      expect(lumine.project.getPaths()).toEqual([projectPath1, projectPath2]);
+      assert.equal(lumine.config.get("baz"), "buzz");
+      assert.deepEqual(lumine.project.getPaths(), [projectPath1, projectPath2]);
       lumine.project.replace();
-      expect(lumine.config.get("baz")).toBeUndefined();
-      expect(lumine.project.getPaths()).toEqual([]);
+      assert.equal(lumine.config.get("baz"), undefined);
+      assert.deepEqual(lumine.project.getPaths(), []);
     });
 
     it("responds to change of project specification", () => {
@@ -619,36 +650,43 @@ describe("Project", () => {
       };
       lumine.project.onDidReplace(callback);
       lumine.project.replace(projectSpecification);
-      expect(wasCalled).toBe(true);
+      assert.equal(wasCalled, true);
       wasCalled = false;
       lumine.project.replace();
-      expect(wasCalled).toBe(true);
+      assert.equal(wasCalled, true);
     });
   });
 
   describe("before and after saving a buffer", () => {
     let buffer;
     beforeEach(async () => {
-      buffer = await lumine.project.bufferForPath(path.join(__dirname, "fixtures", "sample.js"));
+      buffer = await lumine.project.bufferForPath(
+        path.join(require("node:path").resolve(__dirname, "../../spec"), "fixtures", "sample.js"),
+      );
       buffer.retain();
     });
 
-    afterEach(() => buffer.release());
+    afterEach(() => {
+      return buffer.release();
+    });
 
-    it("emits save events on the main process", async () => {
-      spyOn(lumine.project.applicationDelegate, "emitDidSavePath");
-      spyOn(lumine.project.applicationDelegate, "emitWillSavePath").and.resolveTo(1);
+    it("emits save events on the main process", async (t) => {
+      t.mock.method(lumine.project.applicationDelegate, "emitDidSavePath", () => {});
+      t.mock.method(lumine.project.applicationDelegate, "emitWillSavePath", async () => 1);
 
       await buffer.save();
 
-      expect(lumine.project.applicationDelegate.emitDidSavePath.calls.count()).toBe(1);
-      expect(lumine.project.applicationDelegate.emitDidSavePath).toHaveBeenCalledWith(
-        buffer.getPath(),
-        1,
+      assert.equal(lumine.project.applicationDelegate.emitDidSavePath.mock.callCount(), 1);
+      assert.ok(
+        lumine.project.applicationDelegate.emitDidSavePath.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [buffer.getPath(), 1]),
+        ),
       );
-      expect(lumine.project.applicationDelegate.emitWillSavePath.calls.count()).toBe(1);
-      expect(lumine.project.applicationDelegate.emitWillSavePath).toHaveBeenCalledWith(
-        buffer.getPath(),
+      assert.equal(lumine.project.applicationDelegate.emitWillSavePath.mock.callCount(), 1);
+      assert.ok(
+        lumine.project.applicationDelegate.emitWillSavePath.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [buffer.getPath()]),
+        ),
       );
     });
   });
@@ -656,26 +694,27 @@ describe("Project", () => {
   describe("when a watch error is thrown from the TextBuffer", () => {
     let editor = null;
     beforeEach(async () => {
-      editor = await lumine.workspace.open(require.resolve("./fixtures/dir/a"));
+      editor = await lumine.workspace.open(require.resolve("../../spec/fixtures/dir/a"));
     });
 
-    it("creates a warning notification", () => {
+    it("creates a warning notification", (t) => {
       let noteSpy;
-      lumine.notifications.onDidAddNotification((noteSpy = jasmine.createSpy()));
+      lumine.notifications.onDidAddNotification((noteSpy = t.mock.fn()));
 
       const error = new Error("SomeError");
       error.eventType = "resurrect";
       editor.buffer.emitter.emit("will-throw-watch-error", {
-        handle: jasmine.createSpy(),
+        handle: t.mock.fn(),
         error,
       });
 
-      expect(noteSpy).toHaveBeenCalled();
+      assert.notEqual(noteSpy.mock.callCount(), 0);
 
-      const notification = noteSpy.calls.mostRecent().args[0];
-      expect(notification.getType()).toBe("warning");
-      expect(notification.getMessage()).toBe("Unable to read file after a filesystem event");
-      expect(notification.getDetail()).toBe(
+      const notification = noteSpy.mock.calls.at(-1).arguments[0];
+      assert.equal(notification.getType(), "warning");
+      assert.equal(notification.getMessage(), "Unable to read file after a filesystem event");
+      assert.equal(
+        notification.getDetail(),
         `Path: ${editor.getPath()}\nEvent: resurrect\nSomeError`,
       );
     });
@@ -719,28 +758,28 @@ describe("Project", () => {
     it("uses it to create repositories for any paths that need one", async () => {
       const projectPath = temp.mkdirSync("lumine-project");
       lumine.project.setPaths([projectPath]);
-      expect(lumine.repositories.getForPath(projectPath)).toBeNull();
+      assert.equal(lumine.repositories.getForPath(projectPath), null);
 
       lumine.packages.serviceHub.provide(
         "project.repository-provider",
         "1.0.0",
         fakeRepositoryProvider,
       );
-      expect(await lumine.repositories.resolveForPath(projectPath)).toBe(fakeRepository);
+      assert.equal(await lumine.repositories.resolveForPath(projectPath), fakeRepository);
     });
 
     it("allows a newly provided repository to become the nearest repository", async () => {
       const projectPath = lumine.project.getPaths()[0];
       const repository = await lumine.repositories.resolveForPath(projectPath);
-      expect(repository).toBeTruthy();
+      assert.ok(repository);
 
       lumine.packages.serviceHub.provide(
         "project.repository-provider",
         "1.0.0",
         fakeRepositoryProvider,
       );
-      expect(await lumine.repositories.resolveForPath(projectPath)).toBe(fakeRepository);
-      expect(repository.isDestroyed()).toBe(false);
+      assert.equal(await lumine.repositories.resolveForPath(projectPath), fakeRepository);
+      assert.equal(repository.isDestroyed(), false);
     });
 
     it("stops using it to create repositories when the service is removed", () => {
@@ -755,7 +794,7 @@ describe("Project", () => {
       disposable.dispose();
       const projectPath = temp.mkdirSync("lumine-project");
       lumine.project.addPath(projectPath);
-      expect(lumine.repositories.getForPath(projectPath)).toBeNull();
+      assert.equal(lumine.repositories.getForPath(projectPath), null);
     });
 
     it("discards an in-flight result from a provider that was removed", async () => {
@@ -778,9 +817,9 @@ describe("Project", () => {
       disposable.dispose();
       resolveRepository(fakeRepository);
 
-      expect(await pending).toBeNull();
+      assert.equal(await pending, null);
       await Promise.resolve();
-      expect(lumine.repositories.getRepositories()).not.toContain(fakeRepository);
+      assert.ok(!lumine.repositories.getRepositories().includes(fakeRepository));
     });
   });
 
@@ -848,31 +887,31 @@ describe("Project", () => {
       lumine.project.setPaths([localPath, remotePath]);
 
       let directories = lumine.project.getDirectories();
-      expect(directories[0].getPath()).toBe(localPath);
-      expect(directories[0] instanceof ProjectDirectory).toBe(true);
-      expect(directories[1].getPath()).toBe(remotePath);
-      expect(directories[1] instanceof DummyDirectory).toBe(true);
+      assert.equal(directories[0].getPath(), localPath);
+      assert.equal(directories[0] instanceof ProjectDirectory, true);
+      assert.equal(directories[1].getPath(), remotePath);
+      assert.equal(directories[1] instanceof DummyDirectory, true);
 
       // It does not add new remote paths that do not exist
       const nonExistentRemotePath = "ssh://another-directory:8080/does-not-exist";
       lumine.project.addPath(nonExistentRemotePath);
-      expect(lumine.project.getDirectories().length).toBe(2);
+      assert.equal(lumine.project.getDirectories().length, 2);
 
       // It adds new remote paths if their directories exist.
       const newRemotePath = "ssh://another-directory:8080/does-exist";
       lumine.project.addPath(newRemotePath);
       directories = lumine.project.getDirectories();
-      expect(directories[2].getPath()).toBe(newRemotePath);
-      expect(directories[2] instanceof DummyDirectory).toBe(true);
+      assert.equal(directories[2].getPath(), newRemotePath);
+      assert.equal(directories[2] instanceof DummyDirectory, true);
     });
 
     it("stops using the provider when the service is removed", () => {
       serviceDisposable.dispose();
       lumine.project.setPaths(["ssh://foreign-directory:8080/does-exist"]);
-      expect(lumine.project.getDirectories().length).toBe(0);
+      assert.equal(lumine.project.getDirectories().length, 0);
     });
 
-    it("uses the custom onDidChangeFiles as the watcher if available", async () => {
+    it("uses the custom onDidChangeFiles as the watcher if available", async (t) => {
       // Ensure that all preexisting watchers are stopped
       await lumine.fileWatchClient.disposeAll();
 
@@ -880,15 +919,15 @@ describe("Project", () => {
       lumine.project.setPaths([remotePath]);
       await lumine.project.getWatcherPromise(remotePath);
 
-      expect(onDidChangeFilesCallback).not.toBeNull();
+      assert.notEqual(onDidChangeFilesCallback, null);
 
-      const changeSpy = jasmine.createSpy("lumine.project.onDidChangeFiles");
+      const changeSpy = t.mock.fn();
       const disposable = lumine.project.onDidChangeFiles(changeSpy);
 
       const events = [{ action: "created", path: remotePath + "/test.txt" }];
       onDidChangeFilesCallback(events);
 
-      expect(changeSpy).toHaveBeenCalledWith(events);
+      assert.ok(changeSpy.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [events])));
       disposable.dispose();
     });
   });
@@ -896,9 +935,9 @@ describe("Project", () => {
   describe(".open(path)", () => {
     let absolutePath, newBufferHandler;
 
-    beforeEach(() => {
-      absolutePath = require.resolve("./fixtures/dir/a");
-      newBufferHandler = jasmine.createSpy("newBufferHandler");
+    beforeEach((t) => {
+      absolutePath = require.resolve("../../spec/fixtures/dir/a");
+      newBufferHandler = t.mock.fn();
       lumine.project.onDidAddBuffer(newBufferHandler);
     });
 
@@ -906,8 +945,12 @@ describe("Project", () => {
       it("returns a new edit session for the given path and emits 'buffer-created'", async () => {
         let editor = await lumine.workspace.open(absolutePath);
 
-        expect(editor.buffer.getPath()).toBe(absolutePath);
-        expect(newBufferHandler).toHaveBeenCalledWith(editor.buffer);
+        assert.equal(editor.buffer.getPath(), absolutePath);
+        assert.ok(
+          newBufferHandler.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [editor.buffer]),
+          ),
+        );
       });
     });
 
@@ -915,8 +958,12 @@ describe("Project", () => {
       it("returns a new edit session for the given path (relative to the project root) and emits 'buffer-created'", async () => {
         let editor = await lumine.workspace.open(absolutePath);
 
-        expect(editor.buffer.getPath()).toBe(absolutePath);
-        expect(newBufferHandler).toHaveBeenCalledWith(editor.buffer);
+        assert.equal(editor.buffer.getPath(), absolutePath);
+        assert.ok(
+          newBufferHandler.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [editor.buffer]),
+          ),
+        );
       });
     });
 
@@ -925,14 +972,14 @@ describe("Project", () => {
         let editor = await lumine.workspace.open(absolutePath);
         let buffer;
 
-        newBufferHandler.calls.reset();
+        newBufferHandler.mock.resetCalls();
 
         buffer = (await lumine.workspace.open(absolutePath)).buffer;
-        expect(buffer).toBe(editor.buffer);
+        assert.equal(buffer, editor.buffer);
 
         buffer = (await lumine.workspace.open("a")).buffer;
-        expect(buffer).toBe(editor.buffer);
-        expect(newBufferHandler).not.toHaveBeenCalled();
+        assert.equal(buffer, editor.buffer);
+        assert.equal(newBufferHandler.mock.callCount(), 0);
       });
     });
 
@@ -940,8 +987,12 @@ describe("Project", () => {
       it("returns a new edit session and emits 'buffer-created'", async () => {
         let editor = await lumine.workspace.open();
 
-        expect(editor.buffer.getPath()).toBeUndefined();
-        expect(newBufferHandler).toHaveBeenCalledWith(editor.buffer);
+        assert.equal(editor.buffer.getPath(), undefined);
+        assert.ok(
+          newBufferHandler.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [editor.buffer]),
+          ),
+        );
       });
     });
   });
@@ -954,39 +1005,45 @@ describe("Project", () => {
       buffer.retain();
     });
 
-    afterEach(() => buffer.release());
+    afterEach(() => {
+      return buffer.release();
+    });
 
     describe("when opening a previously opened path", () => {
       it("does not create a new buffer", async () => {
-        expect(await lumine.project.bufferForPath("a")).toBe(buffer);
-        expect(await lumine.project.bufferForPath("b")).not.toBe(buffer);
+        assert.equal(await lumine.project.bufferForPath("a"), buffer);
+        assert.notEqual(await lumine.project.bufferForPath("b"), buffer);
 
         const [buffer1, buffer2] = await Promise.all([
           lumine.project.bufferForPath("c"),
           lumine.project.bufferForPath("c"),
         ]);
 
-        expect(buffer1).toBe(buffer2);
+        assert.equal(buffer1, buffer2);
       });
 
-      it("retries loading the buffer if it previously failed", async () => {
+      it("retries loading the buffer if it previously failed", async (t) => {
         const error = new Error("Could not open file");
-        spyOn(TextBuffer, "load").and.callFake(() => Promise.reject(error));
-        await lumine.project.bufferForPath("b").catch((e) => expect(e).toBe(error));
+        t.mock.method(TextBuffer, "load", () => Promise.reject(error));
+        await lumine.project.bufferForPath("b").catch((e) => assert.equal(e, error));
 
-        TextBuffer.load.and.callThrough();
+        TextBuffer.load.mock.restore();
         await lumine.project.bufferForPath("b");
       });
 
       it("creates a new buffer if the previous buffer was destroyed", async () => {
         buffer.release();
-        expect(await lumine.project.bufferForPath("b")).not.toBe(buffer);
+        assert.notEqual(await lumine.project.bufferForPath("b"), buffer);
       });
     });
   });
 
   describe("asynchronous buffer load ownership", () => {
-    const filePath = path.join(__dirname, "fixtures", "sample.js");
+    const filePath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+      "sample.js",
+    );
     let project, grammarRegistry, buffers;
     const deferred = () => {
       let resolve, reject;
@@ -998,19 +1055,17 @@ describe("Project", () => {
     };
     const createBuffer = () => {
       const buffer = new TextBuffer({ text: "loaded contents" });
-      spyOn(buffer, "getPath").and.returnValue(filePath);
-      spyOn(buffer, "destroy").and.callThrough();
+      testMocks.method(buffer, "getPath", () => filePath);
+      testMocks.method(buffer, "destroy");
       buffers.push(buffer);
       return buffer;
     };
 
-    beforeEach(() => {
+    beforeEach((t) => {
       buffers = [];
       grammarRegistry = {
-        autoAssignLanguageMode: jasmine.createSpy("autoAssignLanguageMode"),
-        maintainLanguageMode: jasmine
-          .createSpy("maintainLanguageMode")
-          .and.callFake(() => new Disposable()),
+        autoAssignLanguageMode: t.mock.fn(),
+        maintainLanguageMode: t.mock.fn(() => new Disposable()),
       };
       project = buildProject({
         notificationManager: lumine.notifications,
@@ -1026,112 +1081,119 @@ describe("Project", () => {
     });
 
     for (const oldResult of ["success", "failure"]) {
-      it(`keeps the new same-path load when an obsolete load ends with ${oldResult}`, async () => {
+      it(`keeps the new same-path load when an obsolete load ends with ${oldResult}`, async (t) => {
         const oldRead = deferred();
         const newRead = deferred();
         const oldBuffer = createBuffer();
         const newBuffer = createBuffer();
         const readError = new Error("Old load failed");
-        spyOn(TextBuffer, "load").and.returnValues(oldRead.promise, newRead.promise);
-        spyOn(project, "addBuffer").and.callThrough();
-        const added = jasmine.createSpy("buffer added");
+        t.mock.method(
+          TextBuffer,
+          "load",
+          (
+            (values) => () =>
+              values.shift()
+          )([oldRead.promise, newRead.promise]),
+        );
+        t.mock.method(project, "addBuffer");
+        const added = t.mock.fn();
         const previous = project.bufferForPath(filePath).catch((error) => error);
         const oldLoads = project.loadPromisesByPath;
         project.reset(lumine.packages);
         project.onDidAddBuffer(added);
         const current = project.bufferForPath(filePath);
         const currentSlot = project.loadPromisesByPath[filePath];
-        expect(project.loadPromisesByPath).not.toBe(oldLoads);
+        assert.notEqual(project.loadPromisesByPath, oldLoads);
         if (oldResult === "success") oldRead.resolve(oldBuffer);
         else oldRead.reject(readError);
 
         const cancellation = await previous;
-        expect(cancellation.code).toBe("ABORT_ERR");
-        if (oldResult === "failure") expect(cancellation.cause).toBe(readError);
-        else expect(oldBuffer.destroy).toHaveBeenCalledTimes(1);
-        expect(project.loadPromisesByPath[filePath]).toBe(currentSlot);
-        expect(project.getBuffers()).toEqual([]);
-        expect(project.getPaths()).toEqual([]);
-        expect(grammarRegistry.autoAssignLanguageMode).not.toHaveBeenCalled();
+        assert.equal(cancellation.code, "ABORT_ERR");
+        if (oldResult === "failure") assert.equal(cancellation.cause, readError);
+        else assert.equal(oldBuffer.destroy.mock.callCount(), 1);
+        assert.equal(project.loadPromisesByPath[filePath], currentSlot);
+        assert.deepEqual(project.getBuffers(), []);
+        assert.deepEqual(project.getPaths(), []);
+        assert.equal(grammarRegistry.autoAssignLanguageMode.mock.callCount(), 0);
         const concurrent = project.bufferForPath(filePath);
-        expect(TextBuffer.load).toHaveBeenCalledTimes(2);
+        assert.equal(TextBuffer.load.mock.callCount(), 2);
         newRead.resolve(newBuffer);
 
-        expect(await current).toBe(newBuffer);
-        expect(await concurrent).toBe(newBuffer);
-        expect(project.getBuffers()).toEqual([newBuffer]);
-        expect(project.addBuffer).toHaveBeenCalledTimes(1);
-        expect(grammarRegistry.autoAssignLanguageMode).not.toHaveBeenCalled();
-        expect(grammarRegistry.maintainLanguageMode).toHaveBeenCalledTimes(1);
-        expect(added).toHaveBeenCalledTimes(1);
-        expect(added).toHaveBeenCalledWith(newBuffer);
-        expect(project.loadPromisesByPath[filePath]).toBeUndefined();
+        assert.equal(await current, newBuffer);
+        assert.equal(await concurrent, newBuffer);
+        assert.deepEqual(project.getBuffers(), [newBuffer]);
+        assert.equal(project.addBuffer.mock.callCount(), 1);
+        assert.equal(grammarRegistry.autoAssignLanguageMode.mock.callCount(), 0);
+        assert.equal(grammarRegistry.maintainLanguageMode.mock.callCount(), 1);
+        assert.equal(added.mock.callCount(), 1);
+        assert.ok(added.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [newBuffer])));
+        assert.equal(project.loadPromisesByPath[filePath], undefined);
       });
     }
 
-    it("disposes a late buffer after destruction and rejects future loads without starting them", async () => {
+    it("disposes a late buffer after destruction and rejects future loads without starting them", async (t) => {
       const read = deferred();
       const buffer = createBuffer();
-      spyOn(TextBuffer, "load").and.returnValue(read.promise);
+      t.mock.method(TextBuffer, "load", () => read.promise);
       const loading = project.bufferForPath(filePath).catch((error) => error);
       const oldLoads = project.loadPromisesByPath;
       project.destroy();
-      expect(project.loadPromisesByPath).not.toBe(oldLoads);
+      assert.notEqual(project.loadPromisesByPath, oldLoads);
       read.resolve(buffer);
 
-      expect((await loading).code).toBe("ABORT_ERR");
-      expect(buffer.destroy).toHaveBeenCalledTimes(1);
-      expect(project.getBuffers()).toEqual([]);
-      expect(project.getPaths()).toEqual([]);
-      expect(grammarRegistry.autoAssignLanguageMode).not.toHaveBeenCalled();
-      expect(grammarRegistry.maintainLanguageMode).not.toHaveBeenCalled();
+      assert.equal((await loading).code, "ABORT_ERR");
+      assert.equal(buffer.destroy.mock.callCount(), 1);
+      assert.deepEqual(project.getBuffers(), []);
+      assert.deepEqual(project.getPaths(), []);
+      assert.equal(grammarRegistry.autoAssignLanguageMode.mock.callCount(), 0);
+      assert.equal(grammarRegistry.maintainLanguageMode.mock.callCount(), 0);
       const future = await project.bufferForPath(filePath).catch((error) => error);
-      expect(future.code).toBe("ABORT_ERR");
-      expect(TextBuffer.load).toHaveBeenCalledTimes(1);
+      assert.equal(future.code, "ABORT_ERR");
+      assert.equal(TextBuffer.load.mock.callCount(), 1);
     });
 
-    it("publishes a buffer once for concurrent consumers in the current generation", async () => {
+    it("publishes a buffer once for concurrent consumers in the current generation", async (t) => {
       const read = deferred();
       const buffer = createBuffer();
-      spyOn(TextBuffer, "load").and.returnValue(read.promise);
-      spyOn(project, "addBuffer").and.callThrough();
-      const added = jasmine.createSpy("buffer added");
+      t.mock.method(TextBuffer, "load", () => read.promise);
+      t.mock.method(project, "addBuffer");
+      const added = t.mock.fn();
       project.onDidAddBuffer(added);
       const first = project.bufferForPath(filePath);
       const second = project.bufferForPath(filePath);
-      expect(TextBuffer.load).toHaveBeenCalledTimes(1);
+      assert.equal(TextBuffer.load.mock.callCount(), 1);
       read.resolve(buffer);
 
-      expect(await first).toBe(buffer);
-      expect(await second).toBe(buffer);
-      expect(project.getBuffers()).toEqual([buffer]);
-      expect(project.addBuffer).toHaveBeenCalledTimes(1);
-      expect(grammarRegistry.autoAssignLanguageMode).not.toHaveBeenCalled();
-      expect(grammarRegistry.maintainLanguageMode).toHaveBeenCalledTimes(1);
-      expect(added).toHaveBeenCalledTimes(1);
+      assert.equal(await first, buffer);
+      assert.equal(await second, buffer);
+      assert.deepEqual(project.getBuffers(), [buffer]);
+      assert.equal(project.addBuffer.mock.callCount(), 1);
+      assert.equal(grammarRegistry.autoAssignLanguageMode.mock.callCount(), 0);
+      assert.equal(grammarRegistry.maintainLanguageMode.mock.callCount(), 1);
+      assert.equal(added.mock.callCount(), 1);
     });
 
-    it("does not subscribe or publish a buffer when grammar maintenance resets its project", async () => {
+    it("does not subscribe or publish a buffer when grammar maintenance resets its project", async (t) => {
       const buffer = createBuffer();
-      const disposeGrammar = jasmine.createSpy("dispose obsolete grammar observation");
-      grammarRegistry.maintainLanguageMode.and.callFake(() => {
+      const disposeGrammar = t.mock.fn();
+      grammarRegistry.maintainLanguageMode.mock.mockImplementation(() => {
         project.reset(lumine.packages);
         return new Disposable(disposeGrammar);
       });
-      spyOn(TextBuffer, "load").and.returnValue(Promise.resolve(buffer));
-      spyOn(project, "subscribeToBuffer").and.callThrough();
-      const added = jasmine.createSpy("buffer added");
+      t.mock.method(TextBuffer, "load", constant(Promise.resolve(buffer)));
+      t.mock.method(project, "subscribeToBuffer");
+      const added = t.mock.fn();
       project.onDidAddBuffer(added);
 
       const cancellation = await project.bufferForPath(filePath).catch((error) => error);
 
-      expect(cancellation.code).toBe("ABORT_ERR");
-      expect(buffer.destroy).toHaveBeenCalledTimes(1);
-      expect(disposeGrammar).toHaveBeenCalledTimes(1);
-      expect(project.subscribeToBuffer).not.toHaveBeenCalled();
-      expect(added).not.toHaveBeenCalled();
-      expect(project.getBuffers()).toEqual([]);
-      expect(project.getPaths()).toEqual([]);
+      assert.equal(cancellation.code, "ABORT_ERR");
+      assert.equal(buffer.destroy.mock.callCount(), 1);
+      assert.equal(disposeGrammar.mock.callCount(), 1);
+      assert.equal(project.subscribeToBuffer.mock.callCount(), 0);
+      assert.equal(added.mock.callCount(), 0);
+      assert.deepEqual(project.getBuffers(), []);
+      assert.deepEqual(project.getPaths(), []);
     });
   });
 
@@ -1140,42 +1202,47 @@ describe("Project", () => {
       const directory = new ProjectDirectory("/tmp");
       const result = await lumine.project.repositoryForDirectory(directory);
 
-      expect(result).toBeNull();
-      expect(lumine.project.repositoryDiscovery.repositoryProviders.length).toBeGreaterThan(0);
-      expect(
+      assert.equal(result, null);
+      assert.ok(lumine.project.repositoryDiscovery.repositoryProviders.length > 0);
+      assert.equal(
         lumine.project.repositoryDiscovery.repositoryPromisesByPath.has(
           path.resolve(directory.getPath()),
         ),
-      ).toBe(false);
+        false,
+      );
     });
 
     it("resolves to a GitRepository and is cached when the given directory is a Git repo", async () => {
-      const directory = new ProjectDirectory(path.join(__dirname, ".."));
+      const directory = new ProjectDirectory(
+        path.join(require("node:path").resolve(__dirname, "../../spec"), ".."),
+      );
 
       const promise = lumine.project.repositoryForDirectory(directory);
       const result = await promise;
 
-      expect(result).toEqual(jasmine.any(GitRepository));
+      assert.ok(result instanceof GitRepository);
       const dirPath = directory.getRealPathSync();
-      expect(result.getPath()).toBe(path.join(dirPath, ".git"));
+      assert.equal(result.getPath(), path.join(dirPath, ".git"));
 
       // Verify that the repository identity is cached.
-      expect(await lumine.project.repositoryForDirectory(directory)).toBe(result);
+      assert.equal(await lumine.project.repositoryForDirectory(directory), result);
     });
 
     it("creates a new repository if a previous one with the same directory had been destroyed", async () => {
       let repository;
-      const directory = new ProjectDirectory(path.join(__dirname, ".."));
+      const directory = new ProjectDirectory(
+        path.join(require("node:path").resolve(__dirname, "../../spec"), ".."),
+      );
 
       repository = await lumine.project.repositoryForDirectory(directory);
 
-      expect(repository.isDestroyed()).toBe(false);
+      assert.equal(repository.isDestroyed(), false);
       repository.destroy();
-      expect(repository.isDestroyed()).toBe(true);
+      assert.equal(repository.isDestroyed(), true);
 
       repository = await lumine.project.repositoryForDirectory(directory);
 
-      expect(repository.isDestroyed()).toBe(false);
+      assert.equal(repository.isDestroyed(), false);
     });
   });
 
@@ -1191,45 +1258,50 @@ describe("Project", () => {
     };
 
     it("resolves to null for a falsy path", async () => {
-      expect(await lumine.project.repositoryForPath("")).toBeNull();
-      expect(await lumine.project.repositoryForPath(null)).toBeNull();
+      assert.equal(await lumine.project.repositoryForPath(""), null);
+      assert.equal(await lumine.project.repositoryForPath(null), null);
     });
 
     it("resolves to null when the path is not inside a repository", async () => {
       const dir = temp.mkdirSync("linter-no-repo");
-      expect(await lumine.project.repositoryForPath(path.join(dir, "file.txt"))).toBeNull();
+      assert.equal(await lumine.project.repositoryForPath(path.join(dir, "file.txt")), null);
     });
 
     it("resolves the repository that contains a given file path", async () => {
       // The caller passes a file path (not a Directory); it resolves to the
       // repository containing that file, mirroring repositoryForDirectory.
-      const filePath = path.join(__dirname, "project-spec.js");
+      const filePath = path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "project-spec.js",
+      );
       const result = await lumine.project.repositoryForPath(filePath);
 
-      expect(result).toEqual(jasmine.any(GitRepository));
-      const dirPath = new ProjectDirectory(path.join(__dirname, "..")).getRealPathSync();
-      expect(result.getPath()).toBe(path.join(dirPath, ".git"));
+      assert.ok(result instanceof GitRepository);
+      const dirPath = new ProjectDirectory(
+        path.join(require("node:path").resolve(__dirname, "../../spec"), ".."),
+      ).getRealPathSync();
+      assert.equal(result.getPath(), path.join(dirPath, ".git"));
     });
 
-    it("does not construct a Directory on the built-in asynchronous path", async () => {
-      spyOn(lumine.project, "getDirectoryForProjectPath").and.throwError(
-        "synchronous directory lookup",
-      );
+    it("does not construct a Directory on the built-in asynchronous path", async (t) => {
+      t.mock.method(lumine.project, "getDirectoryForProjectPath", () => {
+        throw new Error("synchronous directory lookup");
+      });
 
       const result = await lumine.project.repositoryForPath(
-        path.join(__dirname, "project-spec.js"),
+        path.join(require("node:path").resolve(__dirname, "../../spec"), "project-spec.js"),
       );
 
-      expect(result).toEqual(jasmine.any(GitRepository));
-      expect(lumine.project.getDirectoryForProjectPath).not.toHaveBeenCalled();
+      assert.ok(result instanceof GitRepository);
+      assert.equal(lumine.project.getDirectoryForProjectPath.mock.callCount(), 0);
     });
 
-    it("waits for every provider before sweeping unregistered built-in results", async () => {
+    it("waits for every provider before sweeping unregistered built-in results", async (t) => {
       let resolveSlowProvider;
       const repository = {};
       const fastProvider = {
         repositoryForPath: async () => repository,
-        sweepUnregisteredRepositories: jasmine.createSpy("sweep unregistered repositories"),
+        sweepUnregisteredRepositories: t.mock.fn(),
       };
       const slowProvider = {
         repositoryForPath: () =>
@@ -1243,23 +1315,23 @@ describe("Project", () => {
         { refresh: true },
       );
       await new Promise((resolve) => setImmediate(resolve));
-      expect(fastProvider.sweepUnregisteredRepositories).not.toHaveBeenCalled();
+      assert.equal(fastProvider.sweepUnregisteredRepositories.mock.callCount(), 0);
 
       resolveSlowProvider(null);
-      expect(await pending).toBe(repository);
+      assert.equal(await pending, repository);
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
-      expect(fastProvider.sweepUnregisteredRepositories).toHaveBeenCalled();
+      assert.notEqual(fastProvider.sweepUnregisteredRepositories.mock.callCount(), 0);
     });
 
-    it("waits for slower discovery before sweeping after another provider rejects", async () => {
+    it("waits for slower discovery before sweeping after another provider rejects", async (t) => {
       let resolveSlowProvider;
       const sweepingProvider = {
         repositoryForPath: () =>
           new Promise((resolve) => {
             resolveSlowProvider = resolve;
           }),
-        sweepUnregisteredRepositories: jasmine.createSpy("sweep unregistered repositories"),
+        sweepUnregisteredRepositories: t.mock.fn(),
       };
       const rejectingProvider = {
         repositoryForPath: async () => {
@@ -1271,44 +1343,51 @@ describe("Project", () => {
         path.join(temp.mkdirSync("rejecting-provider-aggregate"), "file.txt"),
         { refresh: true },
       );
-      await expectAsync(pending).toBeRejectedWithError(/provider failed/);
+      await assert.rejects(pending, { message: /provider failed/ });
       await new Promise((resolve) => setImmediate(resolve));
-      expect(sweepingProvider.sweepUnregisteredRepositories).not.toHaveBeenCalled();
+      assert.equal(sweepingProvider.sweepUnregisteredRepositories.mock.callCount(), 0);
 
       resolveSlowProvider({});
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
-      expect(sweepingProvider.sweepUnregisteredRepositories).toHaveBeenCalled();
+      assert.notEqual(sweepingProvider.sweepUnregisteredRepositories.mock.callCount(), 0);
     });
   });
 
   describe(".setPaths(paths, options)", () => {
-    it("reports normalized roots without duplicate file inputs", () => {
-      const filePath = require.resolve("./fixtures/dir/a");
-      const didChangePaths = jasmine.createSpy("didChangePaths");
+    it("reports normalized roots without duplicate file inputs", (t) => {
+      const filePath = require.resolve("../../spec/fixtures/dir/a");
+      const didChangePaths = t.mock.fn();
       const subscription = lumine.project.onDidChangePaths(didChangePaths);
       try {
         lumine.project.setPaths([filePath, filePath]);
 
-        expect(didChangePaths).toHaveBeenCalledOnceWith([path.dirname(filePath)]);
-        expect(didChangePaths.calls.mostRecent().args[0]).toEqual(lumine.project.getPaths());
+        assert.deepEqual(
+          didChangePaths.mock.calls.map((call) => call.arguments),
+          [[[path.dirname(filePath)]]],
+        );
+        assert.deepEqual(didChangePaths.mock.calls.at(-1).arguments[0], lumine.project.getPaths());
       } finally {
         subscription.dispose();
       }
     });
 
-    it("reports accepted roots before rejecting missing paths", () => {
+    it("reports accepted roots before rejecting missing paths", (t) => {
       const root = temp.mkdirSync("exists");
       const missing = path.join(root, "missing", "child");
-      const didChangePaths = jasmine.createSpy("didChangePaths");
+      const didChangePaths = t.mock.fn();
       const subscription = lumine.project.onDidChangePaths(didChangePaths);
       try {
-        expect(() =>
-          lumine.project.setPaths([root, missing], { mustExist: true, exact: true }),
-        ).toThrowError("One or more project directories do not exist");
+        assert.throws(
+          () => lumine.project.setPaths([root, missing], { mustExist: true, exact: true }),
+          { message: "One or more project directories do not exist" },
+        );
 
-        expect(didChangePaths).toHaveBeenCalledOnceWith([root]);
-        expect(didChangePaths.calls.mostRecent().args[0]).toEqual(lumine.project.getPaths());
+        assert.deepEqual(
+          didChangePaths.mock.calls.map((call) => call.arguments),
+          [[[root]]],
+        );
+        assert.deepEqual(didChangePaths.mock.calls.at(-1).arguments[0], lumine.project.getPaths());
       } finally {
         subscription.dispose();
       }
@@ -1316,10 +1395,10 @@ describe("Project", () => {
 
     describe("when path is a file", () => {
       it("sets its path to the file's parent directory and updates the root directory", () => {
-        const filePath = require.resolve("./fixtures/dir/a");
+        const filePath = require.resolve("../../spec/fixtures/dir/a");
         lumine.project.setPaths([filePath]);
-        expect(lumine.project.getPaths()[0]).toEqual(path.dirname(filePath));
-        expect(lumine.project.getDirectories()[0].path).toEqual(path.dirname(filePath));
+        assert.deepEqual(lumine.project.getPaths()[0], path.dirname(filePath));
+        assert.deepEqual(lumine.project.getDirectories()[0].path, path.dirname(filePath));
       });
     });
 
@@ -1329,7 +1408,14 @@ describe("Project", () => {
         const directory2 = temp.mkdirSync("git-repo1");
         const directory3 = temp.mkdirSync("git-repo2");
 
-        const gitDirPath = fs.absolute(path.join(__dirname, "fixtures", "git", "master.git"));
+        const gitDirPath = fs.absolute(
+          path.join(
+            require("node:path").resolve(__dirname, "../../spec"),
+            "fixtures",
+            "git",
+            "master.git",
+          ),
+        );
         fs.copySync(gitDirPath, path.join(directory2, ".git"));
         fs.copySync(gitDirPath, path.join(directory3, ".git"));
 
@@ -1340,28 +1426,28 @@ describe("Project", () => {
           lumine.repositories.resolveForPath(directory2),
           lumine.repositories.resolveForPath(directory3),
         ]);
-        expect(repo1).toBeNull();
+        assert.equal(repo1, null);
         // The short head is read from the refs snapshot, loaded on demand.
         await repo2.ensureRefsSnapshot();
         await repo3.ensureRefsSnapshot();
-        expect(repo2.getShortHead()).toBe("master");
+        assert.equal(repo2.getShortHead(), "master");
         // `realpathSync.native` canonicalizes 8.3 short path segments (e.g. a
         // shortened temp dir) to their long form, matching how the repository
         // resolves its path. Plain `realpathSync` leaves them short.
-        expect(repo2.getPath()).toBe(fs.realpathSync.native(path.join(directory2, ".git")));
-        expect(repo3.getShortHead()).toBe("master");
-        expect(repo3.getPath()).toBe(fs.realpathSync.native(path.join(directory3, ".git")));
+        assert.equal(repo2.getPath(), fs.realpathSync.native(path.join(directory2, ".git")));
+        assert.equal(repo3.getShortHead(), "master");
+        assert.equal(repo3.getPath(), fs.realpathSync.native(path.join(directory3, ".git")));
       });
 
-      it("calls callbacks registered with ::onDidChangePaths", () => {
-        const onDidChangePathsSpy = jasmine.createSpy("onDidChangePaths spy");
+      it("calls callbacks registered with ::onDidChangePaths", (t) => {
+        const onDidChangePathsSpy = t.mock.fn();
         lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
         const paths = [temp.mkdirSync("dir1"), temp.mkdirSync("dir2")];
         lumine.project.setPaths(paths);
 
-        expect(onDidChangePathsSpy.calls.count()).toBe(1);
-        expect(onDidChangePathsSpy.calls.mostRecent().args[0]).toEqual(paths);
+        assert.equal(onDidChangePathsSpy.mock.callCount(), 1);
+        assert.deepEqual(onDidChangePathsSpy.mock.calls.at(-1).arguments[0], paths);
       });
 
       it("optionally throws an error with any paths that did not exist", () => {
@@ -1374,39 +1460,41 @@ describe("Project", () => {
 
         try {
           lumine.project.setPaths(paths, { mustExist: true });
-          expect("no exception thrown").toBeUndefined();
+          assert.equal("no exception thrown", undefined);
         } catch (e) {
-          expect(e.missingProjectPaths).toEqual([paths[1], paths[3]]);
+          assert.deepEqual(e.missingProjectPaths, [paths[1], paths[3]]);
         }
 
-        expect(lumine.project.getPaths()).toEqual([paths[0], paths[2]]);
+        assert.deepEqual(lumine.project.getPaths(), [paths[0], paths[2]]);
       });
     });
 
     describe("when no paths are given", () => {
       it("clears its path", () => {
         lumine.project.setPaths([]);
-        expect(lumine.project.getPaths()).toEqual([]);
-        expect(lumine.project.getDirectories()).toEqual([]);
+        assert.deepEqual(lumine.project.getPaths(), []);
+        assert.deepEqual(lumine.project.getDirectories(), []);
       });
     });
 
     it("normalizes the path to remove consecutive slashes, ., and .. segments", () => {
       lumine.project.setPaths([
-        `${require.resolve("./fixtures/dir/a")}${path.sep}b${path.sep}${path.sep}..`,
+        `${require.resolve("../../spec/fixtures/dir/a")}${path.sep}b${path.sep}${path.sep}..`,
       ]);
-      expect(lumine.project.getPaths()[0]).toEqual(
-        path.dirname(require.resolve("./fixtures/dir/a")),
+      assert.deepEqual(
+        lumine.project.getPaths()[0],
+        path.dirname(require.resolve("../../spec/fixtures/dir/a")),
       );
-      expect(lumine.project.getDirectories()[0].path).toEqual(
-        path.dirname(require.resolve("./fixtures/dir/a")),
+      assert.deepEqual(
+        lumine.project.getDirectories()[0].path,
+        path.dirname(require.resolve("../../spec/fixtures/dir/a")),
       );
     });
   });
 
   describe(".addPath(path, options)", () => {
-    it("calls callbacks registered with ::onDidChangePaths", () => {
-      const onDidChangePathsSpy = jasmine.createSpy("onDidChangePaths spy");
+    it("calls callbacks registered with ::onDidChangePaths", (t) => {
+      const onDidChangePathsSpy = t.mock.fn();
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
       const [oldPath] = lumine.project.getPaths();
@@ -1414,50 +1502,50 @@ describe("Project", () => {
       const newPath = temp.mkdirSync("dir");
       lumine.project.addPath(newPath);
 
-      expect(onDidChangePathsSpy.calls.count()).toBe(1);
-      expect(onDidChangePathsSpy.calls.mostRecent().args[0]).toEqual([oldPath, newPath]);
+      assert.equal(onDidChangePathsSpy.mock.callCount(), 1);
+      assert.deepEqual(onDidChangePathsSpy.mock.calls.at(-1).arguments[0], [oldPath, newPath]);
     });
 
-    it("doesn't add redundant paths", () => {
-      const onDidChangePathsSpy = jasmine.createSpy("onDidChangePaths spy");
+    it("doesn't add redundant paths", (t) => {
+      const onDidChangePathsSpy = t.mock.fn();
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
       const [oldPath] = lumine.project.getPaths();
 
       // Doesn't re-add an existing root directory
       lumine.project.addPath(oldPath);
-      expect(lumine.project.getPaths()).toEqual([oldPath]);
-      expect(onDidChangePathsSpy).not.toHaveBeenCalled();
+      assert.deepEqual(lumine.project.getPaths(), [oldPath]);
+      assert.equal(onDidChangePathsSpy.mock.callCount(), 0);
 
       // Doesn't add an entry for a file-path within an existing root directory
       lumine.project.addPath(path.join(oldPath, "some-file.txt"));
-      expect(lumine.project.getPaths()).toEqual([oldPath]);
-      expect(onDidChangePathsSpy).not.toHaveBeenCalled();
+      assert.deepEqual(lumine.project.getPaths(), [oldPath]);
+      assert.equal(onDidChangePathsSpy.mock.callCount(), 0);
 
       // Does add an entry for a directory within an existing directory
       const newPath = path.join(oldPath, "a-dir");
       lumine.project.addPath(newPath);
-      expect(lumine.project.getPaths()).toEqual([oldPath, newPath]);
-      expect(onDidChangePathsSpy).toHaveBeenCalled();
+      assert.deepEqual(lumine.project.getPaths(), [oldPath, newPath]);
+      assert.notEqual(onDidChangePathsSpy.mock.callCount(), 0);
     });
 
     it("doesn't add non-existent directories", () => {
       const previousPaths = lumine.project.getPaths();
       lumine.project.addPath("/this-definitely/does-not-exist");
-      expect(lumine.project.getPaths()).toEqual(previousPaths);
+      assert.deepEqual(lumine.project.getPaths(), previousPaths);
     });
 
     it("optionally throws on non-existent directories", () => {
-      expect(() =>
+      assert.throws(() =>
         lumine.project.addPath("/this-definitely/does-not-exist", {
           mustExist: true,
         }),
-      ).toThrow();
+      );
     });
   });
 
   describe(".addPaths(projectPaths, options)", () => {
-    it("adds multiple paths and emits a single did-change-paths event", () => {
-      const onDidChangePathsSpy = jasmine.createSpy("onDidChangePaths spy");
+    it("adds multiple paths and emits a single did-change-paths event", (t) => {
+      const onDidChangePathsSpy = t.mock.fn();
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
       const [oldPath] = lumine.project.getPaths();
@@ -1465,66 +1553,77 @@ describe("Project", () => {
       const newPath2 = temp.mkdirSync("dir2");
       lumine.project.addPaths([newPath1, newPath2]);
 
-      expect(lumine.project.getPaths()).toEqual([oldPath, newPath1, newPath2]);
-      expect(onDidChangePathsSpy.calls.count()).toBe(1);
-      expect(onDidChangePathsSpy.calls.mostRecent().args[0]).toEqual([oldPath, newPath1, newPath2]);
+      assert.deepEqual(lumine.project.getPaths(), [oldPath, newPath1, newPath2]);
+      assert.equal(onDidChangePathsSpy.mock.callCount(), 1);
+      assert.deepEqual(onDidChangePathsSpy.mock.calls.at(-1).arguments[0], [
+        oldPath,
+        newPath1,
+        newPath2,
+      ]);
     });
 
-    it("does not fire an event if all paths are already project paths", () => {
-      const onDidChangePathsSpy = jasmine.createSpy("onDidChangePaths spy");
+    it("does not fire an event if all paths are already project paths", (t) => {
+      const onDidChangePathsSpy = t.mock.fn();
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
       const [oldPath] = lumine.project.getPaths();
       lumine.project.addPaths([oldPath]);
 
-      expect(onDidChangePathsSpy).not.toHaveBeenCalled();
+      assert.equal(onDidChangePathsSpy.mock.callCount(), 0);
     });
 
-    it("fires an event if only some paths are already project paths", () => {
-      const onDidChangePathsSpy = jasmine.createSpy("onDidChangePaths spy");
+    it("fires an event if only some paths are already project paths", (t) => {
+      const onDidChangePathsSpy = t.mock.fn();
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
       const [oldPath] = lumine.project.getPaths();
       const newPath = temp.mkdirSync("dir");
       lumine.project.addPaths([oldPath, newPath]);
 
-      expect(lumine.project.getPaths()).toEqual([oldPath, newPath]);
-      expect(onDidChangePathsSpy.calls.count()).toBe(1);
+      assert.deepEqual(lumine.project.getPaths(), [oldPath, newPath]);
+      assert.equal(onDidChangePathsSpy.mock.callCount(), 1);
     });
   });
 
   describe(".removePath(path)", () => {
     let onDidChangePathsSpy = null;
 
-    beforeEach(() => {
-      onDidChangePathsSpy = jasmine.createSpy("onDidChangePaths listener");
+    beforeEach((t) => {
+      onDidChangePathsSpy = t.mock.fn();
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
     });
 
     it("removes the directory and repository for the path", () => {
       const result = lumine.project.removePath(lumine.project.getPaths()[0]);
-      expect(lumine.project.getDirectories()).toEqual([]);
-      expect(lumine.repositories.getRepositories()).toEqual([]);
-      expect(lumine.project.getPaths()).toEqual([]);
-      expect(result).toBe(true);
-      expect(onDidChangePathsSpy).toHaveBeenCalled();
+      assert.deepEqual(lumine.project.getDirectories(), []);
+      assert.deepEqual(lumine.repositories.getRepositories(), []);
+      assert.deepEqual(lumine.project.getPaths(), []);
+      assert.equal(result, true);
+      assert.notEqual(onDidChangePathsSpy.mock.callCount(), 0);
     });
 
     it("does nothing if the path is not one of the project's root paths", () => {
       const originalPaths = lumine.project.getPaths();
       const result = lumine.project.removePath(originalPaths[0] + "xyz");
-      expect(result).toBe(false);
-      expect(lumine.project.getPaths()).toEqual(originalPaths);
-      expect(onDidChangePathsSpy).not.toHaveBeenCalled();
+      assert.equal(result, false);
+      assert.deepEqual(lumine.project.getPaths(), originalPaths);
+      assert.equal(onDidChangePathsSpy.mock.callCount(), 0);
     });
 
     it("doesn't destroy the repository if it is shared by another root directory", async () => {
-      lumine.project.setPaths([__dirname, path.join(__dirname, "..", "src")]);
-      const repository = await lumine.repositories.resolveForPath(__dirname);
-      lumine.project.removePath(__dirname);
-      expect(lumine.project.getPaths()).toEqual([path.join(__dirname, "..", "src")]);
-      expect(repository.isDestroyed()).toBe(false);
-      expect(repository.isSubmodule("src")).toBe(false);
+      lumine.project.setPaths([
+        require("node:path").resolve(__dirname, "../../spec"),
+        path.join(require("node:path").resolve(__dirname, "../../spec"), "..", "src"),
+      ]);
+      const repository = await lumine.repositories.resolveForPath(
+        require("node:path").resolve(__dirname, "../../spec"),
+      );
+      lumine.project.removePath(require("node:path").resolve(__dirname, "../../spec"));
+      assert.deepEqual(lumine.project.getPaths(), [
+        path.join(require("node:path").resolve(__dirname, "../../spec"), "..", "src"),
+      ]);
+      assert.equal(repository.isDestroyed(), false);
+      assert.equal(repository.isSubmodule("src"), false);
     });
 
     it("removes a path that is represented as a URI", () => {
@@ -1551,10 +1650,10 @@ describe("Project", () => {
       const ftpURI = "ftp://example.com/some/folder";
 
       lumine.project.setPaths([ftpURI]);
-      expect(lumine.project.getPaths()).toEqual([ftpURI]);
+      assert.deepEqual(lumine.project.getPaths(), [ftpURI]);
 
       lumine.project.removePath(ftpURI);
-      expect(lumine.project.getPaths()).toEqual([]);
+      assert.deepEqual(lumine.project.getPaths(), []);
     });
   });
 
@@ -1571,7 +1670,9 @@ describe("Project", () => {
       });
     });
 
-    afterEach(() => sub.dispose());
+    afterEach(() => {
+      return sub.dispose();
+    });
 
     // Watcher-event round-trips on a loaded CI runner can far exceed the
     // default spec deadline.
@@ -1609,8 +1710,8 @@ describe("Project", () => {
 
     it(
       "reports filesystem changes within project paths",
+      { timeout: CHANGE_NOTIFICATION_DEADLINE },
       async () => {
-        jasmine.useRealClock();
         const dirOne = temp.mkdirSync("lumine-spec-project-one");
         const fileOne = path.join(dirOne, "file-one.txt");
         const fileTwo = path.join(dirOne, "file-two.txt");
@@ -1646,24 +1747,31 @@ describe("Project", () => {
         });
         events = [];
 
-        expect(lumine.project.watchersByPath.get(dirTwo)).toEqual(undefined);
+        assert.deepEqual(lumine.project.watchersByPath.get(dirTwo), undefined);
         fs.writeFileSync(fileThree, "three\n");
         fs.writeFileSync(fileTwo, "two\n");
         fs.writeFileSync(fileOne, "one\n");
         await waitForEvents([fileOne, fileTwo]);
-        expect(events.some((event) => event.path === fileThree)).toBeFalsy();
+        assert.ok(!events.some((event) => event.path === fileThree));
       },
-      CHANGE_NOTIFICATION_DEADLINE,
     );
 
     it(
       "removes and rediscovers a real repository moved by the recursive watcher",
+      { timeout: CHANGE_NOTIFICATION_DEADLINE },
       async () => {
-        jasmine.useRealClock();
         const rootPath = temp.mkdirSync("lumine-real-repository-move");
         const originalPath = path.join(rootPath, "packages", "original");
         const movedPath = path.join(rootPath, "packages", "renamed");
-        fs.copySync(path.join(__dirname, "fixtures", "git", "working-dir"), originalPath);
+        fs.copySync(
+          path.join(
+            require("node:path").resolve(__dirname, "../../spec"),
+            "fixtures",
+            "git",
+            "working-dir",
+          ),
+          originalPath,
+        );
         fs.renameSync(path.join(originalPath, "git.git"), path.join(originalPath, ".git"));
         const previousWatchDiscovery = lumine.config.get("git.watchDiscovery");
         const previousWatchDepth = lumine.config.get("git.watchDepth");
@@ -1724,16 +1832,19 @@ describe("Project", () => {
             }, 50);
           });
 
-          expect(events).toContain(
-            jasmine.objectContaining({ action: "deleted", path: originalPath }),
+          assert.equal(
+            events.some((event) => event.action === "deleted" && event.path === originalPath),
+            true,
           );
-          expect(events).toContain(
-            jasmine.objectContaining({ action: "created", path: movedPath }),
+          assert.equal(
+            events.some((event) => event.action === "created" && event.path === movedPath),
+            true,
           );
-          expect(removed.filter((repository) => repository === original)).toHaveSize(1);
-          expect(added.filter((repository) => repository === moved)).toHaveSize(1);
-          expect(moved).toEqual(jasmine.any(GitRepository));
-          expect(fs.realpathSync.native(moved.getWorkingDirectory())).toBe(
+          assert.equal(removed.filter((repository) => repository === original).length, 1);
+          assert.equal(added.filter((repository) => repository === moved).length, 1);
+          assert.ok(moved instanceof GitRepository);
+          assert.equal(
+            fs.realpathSync.native(moved.getWorkingDirectory()),
             fs.realpathSync.native(movedPath),
           );
         } finally {
@@ -1746,7 +1857,6 @@ describe("Project", () => {
           else lumine.config.set("git.watchDepth", previousWatchDepth);
         }
       },
-      CHANGE_NOTIFICATION_DEADLINE,
     );
 
     // POSIX only: creating a symlink on Windows needs elevation or Developer
@@ -1754,8 +1864,8 @@ describe("Project", () => {
     if (process.platform !== "win32") {
       it(
         "reports paths spelled the way the root was registered, not resolved",
+        { timeout: CHANGE_NOTIFICATION_DEADLINE },
         async () => {
-          jasmine.useRealClock();
           const realDir = fs.realpathSync(temp.mkdirSync("lumine-spec-project-real"));
           const linkDir = path.join(temp.mkdirSync("lumine-spec-project-link"), "link");
           fs.symlinkSync(realDir, linkDir);
@@ -1790,9 +1900,11 @@ describe("Project", () => {
           // The whole point: a consumer can compare an event path against a path
           // it stored. Reporting the resolved spelling here is what silently
           // broke icon invalidation and every package-side path cache.
-          expect(events.every((event) => !event.path.startsWith(realDir))).toBe(true);
+          assert.equal(
+            events.every((event) => !event.path.startsWith(realDir)),
+            true,
+          );
         },
-        CHANGE_NOTIFICATION_DEADLINE,
       );
     }
   });
@@ -1802,15 +1914,15 @@ describe("Project", () => {
       const buffers = [];
       const added = [];
 
-      buffers.push(await lumine.project.buildBuffer(require.resolve("./fixtures/dir/a")));
+      buffers.push(await lumine.project.buildBuffer(require.resolve("../../spec/fixtures/dir/a")));
 
-      expect(buffers.length).toBe(1);
+      assert.equal(buffers.length, 1);
       lumine.project.onDidAddBuffer((buffer) => added.push(buffer));
 
-      buffers.push(await lumine.project.buildBuffer(require.resolve("./fixtures/dir/b")));
+      buffers.push(await lumine.project.buildBuffer(require.resolve("../../spec/fixtures/dir/b")));
 
-      expect(buffers.length).toBe(2);
-      expect(added).toEqual([buffers[1]]);
+      assert.equal(buffers.length, 2);
+      assert.deepEqual(added, [buffers[1]]);
     });
   });
 
@@ -1819,18 +1931,18 @@ describe("Project", () => {
       const buffers = [];
       const observed = [];
 
-      buffers.push(await lumine.project.buildBuffer(require.resolve("./fixtures/dir/a")));
-      buffers.push(await lumine.project.buildBuffer(require.resolve("./fixtures/dir/b")));
+      buffers.push(await lumine.project.buildBuffer(require.resolve("../../spec/fixtures/dir/a")));
+      buffers.push(await lumine.project.buildBuffer(require.resolve("../../spec/fixtures/dir/b")));
 
-      expect(buffers.length).toBe(2);
+      assert.equal(buffers.length, 2);
       lumine.project.observeBuffers((buffer) => observed.push(buffer));
-      expect(observed).toEqual(buffers);
+      assert.deepEqual(observed, buffers);
 
-      buffers.push(await lumine.project.buildBuffer(require.resolve("./fixtures/dir/b")));
+      buffers.push(await lumine.project.buildBuffer(require.resolve("../../spec/fixtures/dir/b")));
 
-      expect(observed.length).toBe(3);
-      expect(buffers.length).toBe(3);
-      expect(observed).toEqual(buffers);
+      assert.equal(observed.length, 3);
+      assert.equal(buffers.length, 3);
+      assert.deepEqual(observed, buffers);
     });
   });
 
@@ -1839,12 +1951,25 @@ describe("Project", () => {
       const observed = [];
 
       const directory1 = temp.mkdirSync("git-repo1");
-      const gitDirPath1 = fs.absolute(path.join(__dirname, "fixtures", "git", "master.git"));
+      const gitDirPath1 = fs.absolute(
+        path.join(
+          require("node:path").resolve(__dirname, "../../spec"),
+          "fixtures",
+          "git",
+          "master.git",
+        ),
+      );
       fs.copySync(gitDirPath1, path.join(directory1, ".git"));
 
       const directory2 = temp.mkdirSync("git-repo2");
       const gitDirPath2 = fs.absolute(
-        path.join(__dirname, "fixtures", "git", "repo-with-submodules", "git.git"),
+        path.join(
+          require("node:path").resolve(__dirname, "../../spec"),
+          "fixtures",
+          "git",
+          "repo-with-submodules",
+          "git.git",
+        ),
       );
       fs.copySync(gitDirPath2, path.join(directory2, ".git"));
 
@@ -1853,17 +1978,19 @@ describe("Project", () => {
 
       const disposable = lumine.repositories.observeRepositories((repo) => observed.push(repo));
       const firstRepository = lumine.repositories.getForPath(directory1);
-      expect(observed).toContain(firstRepository);
+      assert.ok(observed.includes(firstRepository));
       await firstRepository.ensureRefsSnapshot();
-      expect(firstRepository.getReferenceTarget("refs/heads/master")).toBe(
+      assert.equal(
+        firstRepository.getReferenceTarget("refs/heads/master"),
         "ef046e9eecaa5255ea5e9817132d4001724d6ae1",
       );
 
       lumine.project.addPath(directory2);
       const secondRepository = await lumine.repositories.resolveForPath(directory2);
-      expect(observed).toContain(secondRepository);
+      assert.ok(observed.includes(secondRepository));
       await secondRepository.ensureRefsSnapshot();
-      expect(secondRepository.getReferenceTarget("refs/heads/master")).toBe(
+      assert.equal(
+        secondRepository.getReferenceTarget("refs/heads/master"),
         "d2b0ad9cbc6f6c4372e8956e5cc5af771b2342e5",
       );
 
@@ -1877,14 +2004,24 @@ describe("Project", () => {
       const disposable = lumine.repositories.onDidAddRepository((repo) => observed.push(repo));
 
       const projectRootPath = temp.mkdirSync();
-      const fixtureRepoPath = fs.absolute(path.join(__dirname, "fixtures", "git", "master.git"));
+      const fixtureRepoPath = fs.absolute(
+        path.join(
+          require("node:path").resolve(__dirname, "../../spec"),
+          "fixtures",
+          "git",
+          "master.git",
+        ),
+      );
       fs.copySync(fixtureRepoPath, path.join(projectRootPath, ".git"));
 
       lumine.project.addPath(projectRootPath);
       const repository = await lumine.repositories.resolveForPath(projectRootPath);
-      expect(observed).toContain(repository);
+      assert.ok(observed.includes(repository));
       await repository.ensureRefsSnapshot();
-      expect(repository.getOriginURL()).toEqual("https://github.com/example-user/example-repo.git");
+      assert.deepEqual(
+        repository.getOriginURL(),
+        "https://github.com/example-user/example-repo.git",
+      );
 
       disposable.dispose();
     });
@@ -1894,7 +2031,14 @@ describe("Project", () => {
       const disposable = lumine.repositories.onDidAddRepository((repo) => observed.push(repo));
 
       const projectRootPath = temp.mkdirSync();
-      const fixtureRepoPath = fs.absolute(path.join(__dirname, "fixtures", "git", "master.git"));
+      const fixtureRepoPath = fs.absolute(
+        path.join(
+          require("node:path").resolve(__dirname, "../../spec"),
+          "fixtures",
+          "git",
+          "master.git",
+        ),
+      );
       fs.copySync(fixtureRepoPath, path.join(projectRootPath, ".git"));
 
       const projectSubDirPath = path.join(projectRootPath, "sub-dir");
@@ -1902,9 +2046,12 @@ describe("Project", () => {
 
       lumine.project.addPath(projectSubDirPath);
       const repository = await lumine.repositories.resolveForPath(projectSubDirPath);
-      expect(observed).toContain(repository);
+      assert.ok(observed.includes(repository));
       await repository.ensureRefsSnapshot();
-      expect(repository.getOriginURL()).toEqual("https://github.com/example-user/example-repo.git");
+      assert.deepEqual(
+        repository.getOriginURL(),
+        "https://github.com/example-user/example-repo.git",
+      );
 
       disposable.dispose();
     });
@@ -1915,8 +2062,9 @@ describe("Project", () => {
 
       const projectPath = temp.mkdirSync("not-a-repository");
       lumine.project.addPath(projectPath);
-      expect(await lumine.repositories.resolveForPath(projectPath)).toBeNull();
-      expect(observed.some((repository) => repository.getWorkingDirectory() === projectPath)).toBe(
+      assert.equal(await lumine.repositories.resolveForPath(projectPath), null);
+      assert.equal(
+        observed.some((repository) => repository.getWorkingDirectory() === projectPath),
         false,
       );
 
@@ -1927,74 +2075,78 @@ describe("Project", () => {
   describe("the file index", () => {
     let project;
 
-    beforeEach(() => {
+    beforeEach((t) => {
       project = buildProject({
         notificationManager: lumine.notifications,
         packageManager: lumine.packages,
         config: lumine.config,
         grammarRegistry: lumine.grammars,
       });
-      spyOn(project, "crawl").and.callFake(() => {
+      t.mock.method(project, "crawl", () => {
         const promise = Promise.resolve();
         promise.cancel = () => {};
         return promise;
       });
     });
 
-    afterEach(() => project.destroy());
+    afterEach(() => {
+      return project.destroy();
+    });
 
     // The guarantee the whole design rests on, and the one most likely to
     // regress silently when someone adds an innocuous-looking call to a
     // package's `activate()`.
     it("is not built, and crawls nothing, until something asks", () => {
-      project.setPaths([__dirname]);
-      expect(project.fileIndex).toBe(null);
-      expect(project.crawl).not.toHaveBeenCalled();
+      project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
+      assert.equal(project.fileIndex, null);
+      assert.equal(project.crawl.mock.callCount(), 0);
     });
 
     it("is built by the first request and reused by later ones", () => {
-      project.setPaths([__dirname]);
+      project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
 
-      expect(project.getFilePaths()).toEqual([]);
-      expect(project.fileIndex).not.toBe(null);
-      expect(project.crawl.calls.count()).toBe(1);
+      assert.deepEqual(project.getFilePaths(), []);
+      assert.notEqual(project.fileIndex, null);
+      assert.equal(project.crawl.mock.callCount(), 1);
 
       const built = project.fileIndex;
       project.getFilePathCount();
       project.hasFilePath(__filename);
       project.observeFilePaths(() => {}).dispose();
-      expect(project.fileIndex).toBe(built);
-      expect(project.crawl.calls.count()).toBe(1);
+      assert.equal(project.fileIndex, built);
+      assert.equal(project.crawl.mock.callCount(), 1);
     });
 
     it("reports that it is indexing until the first crawl settles", async () => {
-      project.setPaths([__dirname]);
-      expect(project.isIndexing()).toBe(true);
+      project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
+      assert.equal(project.isIndexing(), true);
       await project.refreshFilePaths();
-      expect(project.isIndexing()).toBe(false);
+      assert.equal(project.isIndexing(), false);
     });
 
     it("drops the index on reset, and rebuilds it against the new emitter", () => {
-      project.setPaths([__dirname]);
+      project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
       project.getFilePaths();
-      expect(project.fileIndex).not.toBe(null);
+      assert.notEqual(project.fileIndex, null);
 
       project.reset(lumine.packages);
-      expect(project.fileIndex).toBe(null);
+      assert.equal(project.fileIndex, null);
 
       // `reset` replaces the emitter, so a rebuilt index has to subscribe to the
       // new one — proved by a root change reaching it.
       project.getFilePaths();
       const rebuilt = project.fileIndex;
-      project.setPaths([__dirname]);
-      expect(rebuilt.getRootPaths()).toEqual([__dirname]);
+      project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
+      assert.deepEqual(rebuilt.getRootPaths(), [
+        require("node:path").resolve(__dirname, "../../spec"),
+      ]);
     });
 
     it("drops the index when the project is destroyed", () => {
-      project.setPaths([__dirname]);
+      project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
       project.getFilePaths();
       project.destroy();
-      expect(project.fileIndex).toBe(null);
+      assert.equal(project.fileIndex, null);
     });
   });
 
@@ -2026,10 +2178,10 @@ describe("Project", () => {
       const matcher = project.compileIgnoredNames(["package-only", "shared"]);
       lumine.config.set("core.ignoredNames", ["changed-later"]);
 
-      expect(matcher.patterns).toEqual(["core-only", "shared", "package-only"]);
-      expect(matcher.matches("src/core-only/file.js")).toBe(true);
-      expect(matcher.matches("src/package-only/file.js")).toBe(true);
-      expect(matcher.matches("changed-later/file.js")).toBe(false);
+      assert.deepEqual(matcher.patterns, ["core-only", "shared", "package-only"]);
+      assert.equal(matcher.matches("src/core-only/file.js"), true);
+      assert.equal(matcher.matches("src/package-only/file.js"), true);
+      assert.equal(matcher.matches("changed-later/file.js"), false);
     });
 
     it("can compile package names without the core list", () => {
@@ -2037,9 +2189,9 @@ describe("Project", () => {
         useCoreIgnoredNames: false,
       });
 
-      expect(matcher.patterns).toEqual(["package-only"]);
-      expect(matcher.matches("core-only/file.js")).toBe(false);
-      expect(matcher.matches("package-only/file.js")).toBe(true);
+      assert.deepEqual(matcher.patterns, ["package-only"]);
+      assert.equal(matcher.matches("core-only/file.js"), false);
+      assert.equal(matcher.matches("package-only/file.js"), true);
     });
 
     it("passes merged names and resolved VCS policy to the crawler", () => {
@@ -2053,33 +2205,38 @@ describe("Project", () => {
         },
       };
 
-      expect(
+      assert.equal(
         project.crawl({
           ignoredNames: ["package-only"],
           excludeVcsIgnoredPaths: false,
         }),
-      ).toBe(completed);
-      expect(receivedOptions.ignoredNames).toEqual(["core-only", "shared", "package-only"]);
-      expect(receivedOptions.excludeVcsIgnoredPaths).toBe(false);
+        completed,
+      );
+      assert.deepEqual(receivedOptions.ignoredNames, ["core-only", "shared", "package-only"]);
+      assert.equal(receivedOptions.excludeVcsIgnoredPaths, false);
 
       project.crawl({
         ignoredNames: ["package-only"],
         useCoreIgnoredNames: false,
       });
-      expect(receivedOptions.ignoredNames).toEqual(["package-only"]);
-      expect(receivedOptions.excludeVcsIgnoredPaths).toBe(true);
+      assert.deepEqual(receivedOptions.ignoredNames, ["package-only"]);
+      assert.equal(receivedOptions.excludeVcsIgnoredPaths, true);
     });
   });
 
   describe(".reset()", () => {
     it("revives a destroyed project and re-attaches its repository registry", async () => {
       lumine.project.destroy();
-      expect(lumine.project.isDestroyed()).toBe(true);
-      expect(() => lumine.project.reset(lumine.packages)).not.toThrow();
-      expect(lumine.project.isAlive()).toBe(true);
+      assert.equal(lumine.project.isDestroyed(), true);
+      assert.doesNotThrow(() => lumine.project.reset(lumine.packages));
+      assert.equal(lumine.project.isAlive(), true);
 
-      lumine.project.setPaths([__dirname]);
-      expect(await lumine.repositories.resolveForPath(__dirname)).toBeTruthy();
+      lumine.project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
+      assert.ok(
+        await lumine.repositories.resolveForPath(
+          require("node:path").resolve(__dirname, "../../spec"),
+        ),
+      );
     });
   });
 
@@ -2089,16 +2246,16 @@ describe("Project", () => {
 
       let rootPath = lumine.project.getPaths()[0];
       let childPath = path.join(rootPath, "some", "child", "directory");
-      expect(lumine.project.relativize(childPath)).toBe(path.join("some", "child", "directory"));
+      assert.equal(lumine.project.relativize(childPath), path.join("some", "child", "directory"));
 
       rootPath = lumine.project.getPaths()[1];
       childPath = path.join(rootPath, "some", "child", "directory");
-      expect(lumine.project.relativize(childPath)).toBe(path.join("some", "child", "directory"));
+      assert.equal(lumine.project.relativize(childPath), path.join("some", "child", "directory"));
     });
 
     it("returns the given path if it is not in any of the root directories", () => {
       const randomPath = path.join("some", "random", "path");
-      expect(lumine.project.relativize(randomPath)).toBe(randomPath);
+      assert.equal(lumine.project.relativize(randomPath), randomPath);
     });
   });
 
@@ -2108,14 +2265,14 @@ describe("Project", () => {
 
       let rootPath = lumine.project.getPaths()[0];
       let childPath = path.join(rootPath, "some", "child", "directory");
-      expect(lumine.project.relativizePath(childPath)).toEqual([
+      assert.deepEqual(lumine.project.relativizePath(childPath), [
         rootPath,
         path.join("some", "child", "directory"),
       ]);
 
       rootPath = lumine.project.getPaths()[1];
       childPath = path.join(rootPath, "some", "child", "directory");
-      expect(lumine.project.relativizePath(childPath)).toEqual([
+      assert.deepEqual(lumine.project.relativizePath(childPath), [
         rootPath,
         path.join("some", "child", "directory"),
       ]);
@@ -2124,14 +2281,14 @@ describe("Project", () => {
     describe("when the given path isn't inside of any of the project's path", () => {
       it("returns null for the root path, and the given path unchanged", () => {
         const randomPath = path.join("some", "random", "path");
-        expect(lumine.project.relativizePath(randomPath)).toEqual([null, randomPath]);
+        assert.deepEqual(lumine.project.relativizePath(randomPath), [null, randomPath]);
       });
     });
 
     describe("when the given path is a URL", () => {
       it("returns null for the root path, and the given path unchanged", () => {
         const url = "http://the-path";
-        expect(lumine.project.relativizePath(url)).toEqual([null, url]);
+        assert.deepEqual(lumine.project.relativizePath(url), [null, url]);
       });
     });
 
@@ -2141,9 +2298,9 @@ describe("Project", () => {
 
         const inputPath = path.join(lumine.project.getPaths()[1], "somewhere/something.txt");
 
-        expect(lumine.project.getDirectories()[0].contains(inputPath)).toBe(true);
-        expect(lumine.project.getDirectories()[1].contains(inputPath)).toBe(true);
-        expect(lumine.project.relativizePath(inputPath)).toEqual([
+        assert.equal(lumine.project.getDirectories()[0].contains(inputPath), true);
+        assert.equal(lumine.project.getDirectories()[1].contains(inputPath), true);
+        assert.deepEqual(lumine.project.relativizePath(inputPath), [
           lumine.project.getPaths()[1],
           path.join("somewhere", "something.txt"),
         ]);
@@ -2155,17 +2312,17 @@ describe("Project", () => {
     it("returns whether or not the given path is in one of the root directories", () => {
       const rootPath = lumine.project.getPaths()[0];
       const childPath = path.join(rootPath, "some", "child", "directory");
-      expect(lumine.project.contains(childPath)).toBe(true);
+      assert.equal(lumine.project.contains(childPath), true);
 
       const randomPath = path.join("some", "random", "path");
-      expect(lumine.project.contains(randomPath)).toBe(false);
+      assert.equal(lumine.project.contains(randomPath), false);
     });
   });
 
   if (process.platform === "win32") {
     describe(".resolvePath(uri)", () => {
       it("normalizes disk drive letter in passed path on win32", () => {
-        expect(lumine.project.resolvePath("d:\\file.txt")).toEqual("D:\\file.txt");
+        assert.deepEqual(lumine.project.resolvePath("d:\\file.txt"), "D:\\file.txt");
       });
     });
   }

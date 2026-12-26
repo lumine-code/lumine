@@ -1,5 +1,8 @@
-const { copyableElement } = require("./helpers/pane-item-fixtures");
-const { flushMicrotasks } = require("./helpers/async-spec-helpers");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
+const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("tab drops at the workspace-facing edge of a dock", () => {
   let root, rootStyle, manager, scope, provider, dock, pane, item, dataTransfer;
@@ -8,14 +11,14 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     root = lumine.workspace.getElement();
     rootStyle = root.style.cssText;
     root.style.cssText = "position: fixed; top: 0; left: 0; width: 800px; height: 500px;";
-    jasmine.attachToDOM(root);
+    globalThis.attachToDOM(root);
     // The interactive reporter covers the workspace and would intercept hit testing.
     const style = document.createElement("style");
     style.textContent = `
       .spec-reporter-container { visibility: hidden; }
       .lumine-dock-toggle-button-inner { transition: none !important; }
     `;
-    jasmine.attachToDOM(style);
+    globalThis.attachToDOM(style);
     manager = lumine.workspaceDrops;
     scope = lumine.paneItemTransfers.createScope();
     provider = manager.addProvider({
@@ -60,24 +63,22 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
       clientY,
     });
     target.dispatchEvent(event);
-    if (type !== "dragend") expect(event.defaultPrevented).toBeTrue();
+    if (type !== "dragend") assert.equal(event.defaultPrevented, true);
     return target;
   }
 
   async function drop(x, y) {
     drag("drop", x, y);
     await flushMicrotasks();
-    expect(manager.activeClaim).toBeNull();
-    expect(manager.overlay.matches(":popover-open")).toBeFalse();
+    assert.equal(manager.activeClaim, null);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
     return lumine.workspace.paneForItem(item);
   }
 
   function expectBounds(actual, expected) {
     // Allow for the one-pixel divider between the dock and the editor.
     for (const [field, value] of Object.entries(expected)) {
-      expect(Math.abs(actual[field] - value))
-        .withContext(field)
-        .toBeLessThanOrEqual(1);
+      assert.ok(Math.abs(actual[field] - value) <= 1, field);
     }
   }
 
@@ -88,7 +89,7 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
       const rect = grip.getBoundingClientRect();
       const x = Math.floor(rect.left + rect.width / 4);
       const y = Math.floor(rect.top + rect.height / 4);
-      expect(drag("dragover", x, y)).toBe(grip);
+      assert.equal(drag("dragover", x, y), grip);
       const preview = manager.overlay.getBoundingClientRect();
       const adjacent = {
         left: { left: before.right, top: before.top },
@@ -96,12 +97,12 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
         bottom: { left: before.left, bottom: before.top },
       };
       expectBounds(preview, { ...adjacent[location], width: before.width, height: before.height });
-      expect(dock.getPanes()).toEqual([pane]);
-      expect(dock.state.size).toBe(120);
+      assert.deepEqual(dock.getPanes(), [pane]);
+      assert.equal(dock.state.size, 120);
 
       const destination = await drop(x, y);
-      expect(destination).not.toBe(pane);
-      expect(destination.getActiveItem()).toBe(item);
+      assert.notEqual(destination, pane);
+      assert.equal(destination.getActiveItem(), item);
       expectBounds(destination.getElement().getBoundingClientRect(), {
         left: preview.left,
         top: preview.top,
@@ -114,7 +115,7 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
       });
 
       await lumine.commands.dispatch(destination.getElement(), "dock:close-pane-and-shrink");
-      expect(dock.getPanes()).toEqual([pane]);
+      assert.deepEqual(dock.getPanes(), [pane]);
       expectBounds(dock.getElement().getBoundingClientRect(), {
         width: before.width,
         height: before.height,
@@ -122,7 +123,7 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     });
   }
 
-  it("keeps the preview open across the divider, toggle and icon until drop", async () => {
+  it("keeps the preview open across the divider, toggle and icon until drop", async (t) => {
     const before = startDrag();
     dock.setHovered(true);
     await new Promise((resolve) => lumine.views.readDocument(resolve));
@@ -130,7 +131,7 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     const y = before.top + before.height / 2;
     const toggle = dock.refs.toggleButton.element;
     let previous = drag("dragover", x - 8, y);
-    const hide = spyOn(manager.overlay, "hidePopover").and.callThrough();
+    const hide = t.mock.method(manager.overlay, "hidePopover");
     // Chromium enters the next DOM node before leaving the previous one.
     for (const [clientX, clientY] of [
       [x, y - 32],
@@ -151,26 +152,26 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
           }),
         );
       }
-      expect(manager.overlay.matches(":popover-open")).toBeTrue();
+      assert.equal(manager.overlay.matches(":popover-open"), true);
       previous = drag("dragover", clientX, clientY);
     }
-    expect(toggle.contains(previous)).toBeTrue();
-    expect(hide).not.toHaveBeenCalled();
+    assert.equal(toggle.contains(previous), true);
+    assert.equal(hide.mock.callCount(), 0);
     expectBounds(manager.overlay.getBoundingClientRect(), { left: before.right });
-    expect(await drop(x, y)).not.toBe(pane);
-    expect(dock.getElement().offsetWidth).toBeGreaterThan(before.width);
+    assert.notEqual(await drop(x, y), pane);
+    assert.ok(dock.getElement().offsetWidth > before.width);
   });
 
   it("clears the preview when the drag leaves the divider for the document body", () => {
     const before = startDrag();
     const grip = drag("dragover", before.right - 1, before.top + before.height / 4);
-    expect(grip.classList.contains("lumine-dock-resize-handle")).toBeTrue();
-    expect(manager.overlay.matches(":popover-open")).toBeTrue();
+    assert.equal(grip.classList.contains("lumine-dock-resize-handle"), true);
+    assert.equal(manager.overlay.matches(":popover-open"), true);
     grip.dispatchEvent(
       new DragEvent("dragleave", { bubbles: true, dataTransfer, relatedTarget: document.body }),
     );
-    expect(manager.overlay.matches(":popover-open")).toBeFalse();
-    expect(manager.activeClaim).toBeNull();
+    assert.equal(manager.overlay.matches(":popover-open"), false);
+    assert.equal(manager.activeClaim, null);
   });
 
   for (const [location, edge, opposite] of [
@@ -193,23 +194,23 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
       };
       hover(21);
       const inside = manager.overlay.getBoundingClientRect();
-      expect(inside[edge]).toBe(rect[edge]);
+      assert.equal(inside[edge], rect[edge]);
       for (const inset of [20, 21]) {
         hover(inset);
         const motion = manager.overlay
           .getAnimations()
           .find((a) => a.transitionProperty === "transform");
-        expect(motion).toBeDefined();
+        assert.notEqual(motion, undefined);
         motion.pause();
         motion.currentTime = 60;
         const midway = manager.overlay.getBoundingClientRect();
-        expect(Math.min(midway[edge], midway[opposite])).toBeLessThan(rect[edge]);
-        expect(Math.max(midway[edge], midway[opposite])).toBeGreaterThan(rect[edge]);
+        assert.ok(Math.min(midway[edge], midway[opposite]) < rect[edge]);
+        assert.ok(Math.max(midway[edge], midway[opposite]) > rect[edge]);
         motion.finish();
         const preview = manager.overlay.getBoundingClientRect();
-        if (inset === 20) expect(preview[opposite]).toBe(rect[edge]);
-        else expect(preview[edge]).toBe(rect[edge]);
-        expect(content.getBoundingClientRect()[edge]).toBe(rect[edge]);
+        if (inset === 20) assert.equal(preview[opposite], rect[edge]);
+        else assert.equal(preview[edge], rect[edge]);
+        assert.equal(content.getBoundingClientRect()[edge], rect[edge]);
       }
     });
   }
@@ -219,22 +220,22 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     const before = startDrag();
     const { right } = pane.getElement().getBoundingClientRect();
     drag("dragover", right - 24, 100);
-    expect(manager.overlay.getBoundingClientRect().right).toBe(right);
+    assert.equal(manager.overlay.getBoundingClientRect().right, right);
     drag("dragover", right - 8, 100);
-    expect(manager.overlay.getBoundingClientRect().left).toBeLessThan(right);
+    assert.ok(manager.overlay.getBoundingClientRect().left < right);
     const destination = await drop(right - 8, 100);
-    expect(dock.getPanes()).toEqual([pane, destination]);
+    assert.deepEqual(dock.getPanes(), [pane, destination]);
     expectBounds(destination.getElement().getBoundingClientRect(), { left: before.right });
-    expect(dock.getElement().offsetWidth).toBeGreaterThan(before.width);
+    assert.ok(dock.getElement().offsetWidth > before.width);
   });
 
   it("keeps a single tab in its own pane even at the edge", async () => {
     const before = startDrag("left", 160, true);
     drag("dragover", before.right - 8, 100);
-    expect(manager.overlay.getBoundingClientRect().right).toBeLessThanOrEqual(before.right);
-    expect(await drop(before.right - 8, 100)).toBe(pane);
-    expect(dock.getPanes()).toEqual([pane]);
-    expect(dock.state.size).toBe(before.width);
+    assert.ok(manager.overlay.getBoundingClientRect().right <= before.right);
+    assert.equal(await drop(before.right - 8, 100), pane);
+    assert.deepEqual(dock.getPanes(), [pane]);
+    assert.equal(dock.state.size, before.width);
   });
 
   it("keeps the bottom tab bar available for insertion and expands just below it", async () => {
@@ -246,9 +247,9 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     try {
       const x = before.left + before.width / 2;
       const barRect = bar.getBoundingClientRect();
-      expect(drag("dragover", x, barRect.top + 8)).toBe(bar);
-      expect(manager.activeClaim.context.surface).toBe("tab-bar");
-      expect(manager.overlay.matches(":popover-open")).toBeFalse();
+      assert.equal(drag("dragover", x, barRect.top + 8), bar);
+      assert.equal(manager.activeClaim.context.surface, "tab-bar");
+      assert.equal(manager.overlay.matches(":popover-open"), false);
 
       drag("dragover", x, barRect.bottom + 8);
       expectBounds(manager.overlay.getBoundingClientRect(), {
@@ -256,7 +257,7 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
         height: before.height,
       });
       const destination = await drop(x, barRect.bottom + 8);
-      expect(dock.getPanes()).toEqual([destination, pane]);
+      assert.deepEqual(dock.getPanes(), [destination, pane]);
       expectBounds(destination.getElement().getBoundingClientRect(), {
         bottom: before.top,
         height: before.height,
@@ -273,11 +274,11 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     const x = before.right - 8;
     const y = before.top + before.height / 4;
     drag("dragover", x, y);
-    expect(manager.overlay.getBoundingClientRect().height).toBe(before.height);
+    assert.equal(manager.overlay.getBoundingClientRect().height, before.height);
     const destination = await drop(x, y);
-    expect(destination.getElement().getBoundingClientRect().height).toBe(before.height);
-    expect(pane.getParent()).toBe(below.getParent());
-    expect(pane.getParent().getParent().getChildren()).toEqual([pane.getParent(), destination]);
+    assert.equal(destination.getElement().getBoundingClientRect().height, before.height);
+    assert.equal(pane.getParent(), below.getParent());
+    assert.deepEqual(pane.getParent().getParent().getChildren(), [pane.getParent(), destination]);
   });
 
   it("matches the edge column and preserves unequal existing widths", async () => {
@@ -290,7 +291,7 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
     drag("dragover", before.right - 8, 100);
     expectBounds(manager.overlay.getBoundingClientRect(), { width: edgeWidth });
     const destination = await drop(before.right - 8, 100);
-    expect(dock.getPanes()).toEqual([pane, edge, destination]);
+    assert.deepEqual(dock.getPanes(), [pane, edge, destination]);
     expectBounds(pane.getElement().getBoundingClientRect(), { width: firstWidth });
     expectBounds(edge.getElement().getBoundingClientRect(), { width: edgeWidth });
     expectBounds(destination.getElement().getBoundingClientRect(), { width: edgeWidth });
@@ -310,8 +311,8 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
         right: before.right,
       });
       const destination = await drop(x, y);
-      expect(dock.state.size).toBe(size);
-      expect(destination).not.toBe(pane);
+      assert.equal(dock.state.size, size);
+      assert.notEqual(destination, pane);
       expectBounds(destination.getElement().getBoundingClientRect(), { width: size / 2 });
     });
   }
@@ -343,36 +344,38 @@ describe("tab drops at the workspace-facing edge of a dock", () => {
   it("cancels the edge preview without changing the layout", () => {
     const before = startDrag();
     drag("dragover", before.right - 8, 100);
-    expect(manager.overlay.getBoundingClientRect().left).toBeGreaterThanOrEqual(before.right - 1);
+    assert.ok(manager.overlay.getBoundingClientRect().left >= before.right - 1);
     drag("dragend", before.right - 8, 100);
-    expect(manager.overlay.matches(":popover-open")).toBeFalse();
-    expect(dock.getPanes()).toEqual([pane]);
-    expect(dock.state.size).toBe(before.width);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
+    assert.deepEqual(dock.getPanes(), [pane]);
+    assert.equal(dock.state.size, before.width);
   });
 
   it("does not grow the dock when moving the only tab of another column", async () => {
     const before = startDrag("left", 280, true);
     pane.splitRight({ items: [copyableElement("div", ["left"])], activate: false });
     drag("dragover", before.right - 8, 100);
-    expect(manager.overlay.getBoundingClientRect().right).toBeLessThanOrEqual(before.right);
+    assert.ok(manager.overlay.getBoundingClientRect().right <= before.right);
     const destination = await drop(before.right - 8, 100);
-    expect(dock.getPanes()).toHaveLength(2);
-    expect(destination).not.toBe(pane);
-    expect(dock.state.size).toBe(before.width);
+    assert.equal(dock.getPanes().length, 2);
+    assert.notEqual(destination, pane);
+    assert.equal(dock.state.size, before.width);
   });
 
-  it("removes a failed split without growing the dock", async () => {
+  it("removes a failed split without growing the dock", async (t) => {
     const before = startDrag();
     const failure = new Error("transfer failed");
-    spyOn(console, "error");
-    spyOn(scope, "performDrop").and.callFake((context) => {
-      expect(context.resolvePane()).not.toBe(pane);
+    t.mock.method(console, "error", () => {});
+    t.mock.method(scope, "performDrop", (context) => {
+      assert.notEqual(context.resolvePane(), pane);
       throw failure;
     });
     drag("dragover", before.right - 8, 100);
-    expect(await drop(before.right - 8, 100)).toBe(pane);
-    expect(console.error).toHaveBeenCalledWith(failure);
-    expect(dock.getPanes()).toEqual([pane]);
-    expect(dock.state.size).toBe(before.width);
+    assert.equal(await drop(before.right - 8, 100), pane);
+    assert.ok(
+      console.error.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [failure])),
+    );
+    assert.deepEqual(dock.getPanes(), [pane]);
+    assert.equal(dock.state.size, before.width);
   });
 });

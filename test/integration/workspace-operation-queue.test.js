@@ -1,6 +1,8 @@
+const { describe, mock, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("path");
-const WorkspaceOperationQueue = require("../src/workspace-operation-queue");
-const { flushMicrotasks } = require("./helpers/async-spec-helpers");
+const WorkspaceOperationQueue = require("../../src/workspace-operation-queue");
+const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("WorkspaceOperationQueue", () => {
   const deferred = () => {
@@ -13,7 +15,7 @@ describe("WorkspaceOperationQueue", () => {
     let nextId = 1;
     const events = [];
     const observer = { callback: null };
-    const execute = jasmine.createSpy("execute").and.callFake(async (name) => name);
+    const execute = mock.fn(async (name) => name);
     const queue = new WorkspaceOperationQueue({
       keyForPath: (directory) => {
         if (typeof directory !== "string" || !directory.length) throw new TypeError("Invalid path");
@@ -31,8 +33,8 @@ describe("WorkspaceOperationQueue", () => {
   }
 
   for (const stage of ["queue", "start", "finish"]) {
-    it(`cleans up a throwing ${stage} observer and allows another operation on that path`, async () => {
-      const report = spyOn(console, "error");
+    it(`cleans up a throwing ${stage} observer and allows another operation on that path`, async (t) => {
+      const report = t.mock.method(console, "error", () => {});
       const fixture = buildQueue();
       const failure = Object.freeze(new Error(`${stage} observer failed`));
       fixture.observer.callback = (event, operation) => {
@@ -43,20 +45,23 @@ describe("WorkspaceOperationQueue", () => {
         .enqueue("initialize", "destination")
         .catch((error) => error);
 
-      expect(result).toBe(stage === "finish" ? "initialize" : failure);
+      assert.equal(result, stage === "finish" ? "initialize" : failure);
       if (stage === "finish") {
-        expect(report.calls.count()).toBe(1);
-        expect(report.calls.mostRecent().args[0]).toBe(failure);
-        expect(report.calls.mostRecent().args[1].phase).toBe("completion");
-      } else expect(report).not.toHaveBeenCalled();
-      expect(fixture.queue.getPendingOperations()).toEqual([]);
-      expect(fixture.execute.calls.count()).toBe(stage === "finish" ? 1 : 0);
+        assert.equal(report.mock.callCount(), 1);
+        assert.equal(report.mock.calls.at(-1).arguments[0], failure);
+        assert.equal(report.mock.calls.at(-1).arguments[1].phase, "completion");
+      } else assert.equal(report.mock.callCount(), 0);
+      assert.deepEqual(fixture.queue.getPendingOperations(), []);
+      assert.equal(fixture.execute.mock.callCount(), stage === "finish" ? 1 : 0);
       const finished = fixture.events.filter(({ event }) => event === "did-finish-operation");
-      expect(finished.length).toBe(1);
-      expect(finished[0].operation.repository).toBeNull();
-      expect(finished[0].operation.status).toBe(stage === "finish" ? "succeeded" : "failed");
-      expect(await fixture.queue.enqueue("clone", "destination", ["remote"])).toBe("clone");
-      expect(fixture.execute.calls.mostRecent().args.slice(0, 2)).toEqual(["clone", ["remote"]]);
+      assert.equal(finished.length, 1);
+      assert.equal(finished[0].operation.repository, null);
+      assert.equal(finished[0].operation.status, stage === "finish" ? "succeeded" : "failed");
+      assert.equal(await fixture.queue.enqueue("clone", "destination", ["remote"]), "clone");
+      assert.deepEqual(fixture.execute.mock.calls.at(-1).arguments.slice(0, 2), [
+        "clone",
+        ["remote"],
+      ]);
     });
   }
 
@@ -66,7 +71,7 @@ describe("WorkspaceOperationQueue", () => {
     const destination = path.resolve("destination");
     const alias = `${destination}${path.sep}child${path.sep}..`;
     let clone;
-    fixture.execute.and.callFake(async (name) => {
+    fixture.execute.mock.mockImplementation(async (name) => {
       if (name === "initialize") await initial.promise;
       return name;
     });
@@ -78,19 +83,25 @@ describe("WorkspaceOperationQueue", () => {
     const initialize = fixture.queue.enqueue("initialize", destination);
     await flushMicrotasks();
 
-    expect(fixture.execute.calls.allArgs().map(([name]) => name)).toEqual(["initialize"]);
+    assert.deepEqual(
+      fixture.execute.mock.calls.map((call) => call.arguments).map(([name]) => name),
+      ["initialize"],
+    );
     initial.resolve();
-    expect(await initialize).toBe("initialize");
-    expect(await clone).toBe("clone");
-    expect(fixture.execute.calls.allArgs().map(([name]) => name)).toEqual(["initialize", "clone"]);
-    expect(fixture.execute.calls.mostRecent().args[2].workingDirectory).toBe(alias);
+    assert.equal(await initialize, "initialize");
+    assert.equal(await clone, "clone");
+    assert.deepEqual(
+      fixture.execute.mock.calls.map((call) => call.arguments).map(([name]) => name),
+      ["initialize", "clone"],
+    );
+    assert.equal(fixture.execute.mock.calls.at(-1).arguments[2].workingDirectory, alias);
   });
 
   it("keeps a failed queued slot's path barrier until its running predecessor completes", async () => {
     const fixture = buildQueue();
     const initial = deferred();
     const failure = new Error("Queued observer failed");
-    fixture.execute.and.callFake(async (name) => {
+    fixture.execute.mock.mockImplementation(async (name) => {
       if (name === "initialize") await initial.promise;
       return name;
     });
@@ -108,19 +119,22 @@ describe("WorkspaceOperationQueue", () => {
     const clone = fixture.queue.enqueue("clone", "destination");
     await flushMicrotasks();
 
-    expect(rejected).toBe(true);
-    expect(fixture.execute.calls.allArgs().map(([name]) => name)).toEqual(["initialize"]);
+    assert.equal(rejected, true);
+    assert.deepEqual(
+      fixture.execute.mock.calls.map((call) => call.arguments).map(([name]) => name),
+      ["initialize"],
+    );
     initial.resolve();
-    expect(await failed).toBe(failure);
-    expect(await initialize).toBe("initialize");
-    expect(await clone).toBe("clone");
-    expect(fixture.queue.getPendingOperations()).toEqual([]);
+    assert.equal(await failed, failure);
+    assert.equal(await initialize, "initialize");
+    assert.equal(await clone, "clone");
+    assert.deepEqual(fixture.queue.getPendingOperations(), []);
   });
 
   it("runs different destination queues in parallel", async () => {
     const fixture = buildQueue();
     const writes = deferred();
-    fixture.execute.and.callFake(async (name) => {
+    fixture.execute.mock.mockImplementation(async (name) => {
       await writes.promise;
       return name;
     });
@@ -128,19 +142,19 @@ describe("WorkspaceOperationQueue", () => {
     const second = fixture.queue.enqueue("clone", "destination-b");
     await flushMicrotasks();
 
-    expect(fixture.execute.calls.count()).toBe(2);
-    expect(fixture.queue.getPendingOperations().map(({ status }) => status)).toEqual([
-      "running",
-      "running",
-    ]);
+    assert.equal(fixture.execute.mock.callCount(), 2);
+    assert.deepEqual(
+      fixture.queue.getPendingOperations().map(({ status }) => status),
+      ["running", "running"],
+    );
     writes.resolve();
-    expect(await Promise.all([first, second])).toEqual(["initialize", "clone"]);
+    assert.deepEqual(await Promise.all([first, second]), ["initialize", "clone"]);
   });
 
   it("orders pending snapshots by shared ids across keys while preserving each caller's path", async () => {
     const fixture = buildQueue();
     const writes = deferred();
-    fixture.execute.and.callFake(async () => writes.promise);
+    fixture.execute.mock.mockImplementation(async () => writes.promise);
     const firstPath = path.resolve("destination-a");
     const alias = `${firstPath}${path.sep}child${path.sep}..`;
     const first = fixture.queue.enqueue("initialize", firstPath);
@@ -149,20 +163,29 @@ describe("WorkspaceOperationQueue", () => {
     await flushMicrotasks();
     const pending = fixture.queue.getPendingOperations();
 
-    expect(pending.map(({ id }) => id)).toEqual([1, 2, 3]);
-    expect(pending.map(({ workingDirectory }) => workingDirectory)).toEqual([
-      firstPath,
-      "destination-b",
-      alias,
-    ]);
-    expect(pending.map(({ repository }) => repository)).toEqual([null, null, null]);
-    expect(pending.map(({ status }) => status)).toEqual(["running", "running", "queued"]);
-    expect(Object.isFrozen(pending)).toBe(true);
+    assert.deepEqual(
+      pending.map(({ id }) => id),
+      [1, 2, 3],
+    );
+    assert.deepEqual(
+      pending.map(({ workingDirectory }) => workingDirectory),
+      [firstPath, "destination-b", alias],
+    );
+    assert.deepEqual(
+      pending.map(({ repository }) => repository),
+      [null, null, null],
+    );
+    assert.deepEqual(
+      pending.map(({ status }) => status),
+      ["running", "running", "queued"],
+    );
+    assert.equal(Object.isFrozen(pending), true);
     writes.resolve();
     await Promise.all([first, second, third]);
     for (const { operation } of fixture.events) {
-      expect(operation.repository).toBeNull();
-      expect(operation.workingDirectory).toBe(
+      assert.equal(operation.repository, null);
+      assert.equal(
+        operation.workingDirectory,
         [firstPath, "destination-b", alias][operation.id - 1],
       );
     }
@@ -171,20 +194,20 @@ describe("WorkspaceOperationQueue", () => {
   it("rejects a path normalization failure as a Promise without pending operations", async () => {
     const fixture = buildQueue();
     let operation;
-    expect(() => {
+    assert.doesNotThrow(() => {
       operation = fixture.queue.enqueue("initialize", null);
-    }).not.toThrow();
-    await expectAsync(operation).toBeRejected();
-    expect(fixture.execute).not.toHaveBeenCalled();
-    expect(fixture.events).toEqual([]);
-    expect(fixture.queue.getPendingOperations()).toEqual([]);
+    });
+    await assert.rejects(operation);
+    assert.equal(fixture.execute.mock.callCount(), 0);
+    assert.deepEqual(fixture.events, []);
+    assert.deepEqual(fixture.queue.getPendingOperations(), []);
   });
 
   it("preserves the execution failure when its finish observer also throws", async () => {
     const fixture = buildQueue();
     const original = Object.freeze(new Error("Repository creation failed"));
     const finish = new Error("Completion observer failed");
-    fixture.execute.and.callFake(async () => {
+    fixture.execute.mock.mockImplementation(async () => {
       throw original;
     });
     fixture.observer.callback = (event) => {
@@ -195,9 +218,9 @@ describe("WorkspaceOperationQueue", () => {
       .enqueue("initialize", "destination")
       .catch((error) => error);
 
-    expect(failure.errors).toEqual([original, finish]);
-    expect(failure.errors[0]).toBe(original);
-    expect(failure.cause).toBe(original);
-    expect(fixture.queue.getPendingOperations()).toEqual([]);
+    assert.deepEqual(failure.errors, [original, finish]);
+    assert.equal(failure.errors[0], original);
+    assert.equal(failure.cause, original);
+    assert.deepEqual(fixture.queue.getPendingOperations(), []);
   });
 });

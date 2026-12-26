@@ -1,11 +1,13 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { Emitter } = require("@lumine-code/event-kit");
-const RepositoryRegistry = require("../src/repository-registry");
-const GitRepositoryProvider = require("../src/git-repository-provider");
-const { deferred } = require("../src/file-watch-protocol");
+const RepositoryRegistry = require("../../src/repository-registry");
+const GitRepositoryProvider = require("../../src/git-repository-provider");
+const { deferred } = require("../../src/file-watch-protocol");
 
 describe("Repository filesystem lifecycle", () => {
   let directory;
@@ -15,7 +17,6 @@ describe("Repository filesystem lifecycle", () => {
   let registry;
 
   beforeEach(() => {
-    jasmine.useRealClock?.();
     directory = fs.realpathSync.native(
       fs.mkdtempSync(path.join(os.tmpdir(), "lumine-repository-lifecycle-")),
     );
@@ -54,9 +55,18 @@ describe("Repository filesystem lifecycle", () => {
   });
 
   function copyRepository(targetPath) {
-    fs.cpSync(path.join(__dirname, "fixtures", "git", "working-dir"), targetPath, {
-      recursive: true,
-    });
+    fs.cpSync(
+      path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "git",
+        "working-dir",
+      ),
+      targetPath,
+      {
+        recursive: true,
+      },
+    );
     fs.renameSync(path.join(targetPath, "git.git"), path.join(targetPath, ".git"));
     return targetPath;
   }
@@ -70,7 +80,7 @@ describe("Repository filesystem lifecycle", () => {
         windowsHide: true,
       },
     );
-    expect(result.status).withContext(result.stderr).toBe(0);
+    assert.equal(result.status, 0, result.stderr);
   }
 
   for (const readyEntry of ["HEAD", "objects", "refs"]) {
@@ -80,13 +90,14 @@ describe("Repository filesystem lifecycle", () => {
       await registry.handleProjectFileChanges([
         { action: "created", path: path.join(workdir, ".git") },
       ]);
-      expect(registry.getForPath(workdir)).toBeNull();
+      assert.equal(registry.getForPath(workdir), null);
 
       gitInit(workdir);
       await registry.handleProjectFileChanges([
         { action: "created", path: path.join(workdir, ".git", readyEntry) },
       ]);
-      expect(path.normalize(registry.getForPath(workdir)?.getWorkingDirectory() || "")).toBe(
+      assert.equal(
+        path.normalize(registry.getForPath(workdir)?.getWorkingDirectory() || ""),
         workdir,
       );
     });
@@ -98,15 +109,15 @@ describe("Repository filesystem lifecycle", () => {
       const savedMetadata = path.join(directory, "saved-metadata");
       fs.renameSync(metadata, savedMetadata);
       await registry.handleProjectFileChanges([{ action: "deleted", path: metadata }]);
-      expect(registry.getRepositories()).toEqual([]);
-      expect(original.isDestroyed()).toBe(true);
+      assert.deepEqual(registry.getRepositories(), []);
+      assert.equal(original.isDestroyed(), true);
 
       fs.renameSync(savedMetadata, metadata);
       await registry.handleProjectFileChanges([{ action: "created", path: metadata }]);
       const replacement = registry.getForPath(workdir);
-      expect(replacement).not.toBeNull();
-      expect(replacement).not.toBe(original);
-      expect(replacement.getGitDirectoryIdentity()).toEqual(original.getGitDirectoryIdentity());
+      assert.notEqual(replacement, null);
+      assert.notEqual(replacement, original);
+      assert.deepEqual(replacement.getGitDirectoryIdentity(), original.getGitDirectoryIdentity());
     });
   }
 
@@ -114,15 +125,15 @@ describe("Repository filesystem lifecycle", () => {
     const workdir = path.join(rootPath, "bare.git");
     fs.mkdirSync(workdir);
     await registry.handleProjectFileChanges([{ action: "created", path: workdir }]);
-    expect(registry.getForPath(workdir)).toBeNull();
+    assert.equal(registry.getForPath(workdir), null);
     gitInit(workdir, { bare: true });
     await registry.handleProjectFileChanges([
       { action: "created", path: path.join(workdir, "HEAD") },
     ]);
     const repository = registry.getForPath(workdir);
-    expect(repository).not.toBeNull();
-    expect(repository.getWorkingDirectory()).toBeNull();
-    expect(path.normalize(repository.getPath())).toBe(workdir);
+    assert.notEqual(repository, null);
+    assert.equal(repository.getWorkingDirectory(), null);
+    assert.equal(path.normalize(repository.getPath()), workdir);
   });
 
   it("forgets registry ownership when .git is removed and registers its replacement", async () => {
@@ -132,18 +143,18 @@ describe("Repository filesystem lifecycle", () => {
     await registry.handleProjectFileChanges([
       { action: "deleted", path: path.join(workdir, ".git") },
     ]);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(registry.hasRepository(original)).toBe(false);
-    expect(original.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(registry.hasRepository(original), false);
+    assert.equal(original.isDestroyed(), true);
 
     gitInit(workdir);
     await registry.handleProjectFileChanges([
       { action: "created", path: path.join(workdir, ".git") },
     ]);
     const replacement = registry.getForPath(workdir);
-    expect(replacement).not.toBeNull();
-    expect(replacement).not.toBe(original);
-    expect(replacement.getGitDirectoryIdentity()).not.toEqual(original.getGitDirectoryIdentity());
+    assert.notEqual(replacement, null);
+    assert.notEqual(replacement, original);
+    assert.notDeepEqual(replacement.getGitDirectoryIdentity(), original.getGitDirectoryIdentity());
   });
 
   it("does not resurrect a scan result whose .git disappeared while discovery was pending", async () => {
@@ -171,9 +182,9 @@ describe("Repository filesystem lifecycle", () => {
     }
     await scan;
     await new Promise((resolve) => setImmediate(resolve));
-    expect(registry.getRepositories()).toEqual([]);
-    expect(obsolete.isDestroyed()).toBe(true);
-    expect(provider.pendingDescriptorsByPath.size).toBe(0);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(obsolete.isDestroyed(), true);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
   });
 
   it("rejects a stale completed result waiting behind another scan candidate", async () => {
@@ -205,8 +216,8 @@ describe("Repository filesystem lifecycle", () => {
     }
     await scan;
     await new Promise((resolve) => setImmediate(resolve));
-    expect(registry.getRepositories()).toEqual([first]);
-    expect(obsolete.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), [first]);
+    assert.equal(obsolete.isDestroyed(), true);
   });
 
   it("accepts a scan's fresh retry after a delayed .git creation hint", async () => {
@@ -226,44 +237,42 @@ describe("Repository filesystem lifecycle", () => {
       return repository;
     };
     await registry.scanProjectRoots();
-    expect(discovered.length).toBe(2);
-    expect(discovered[0].isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([discovered[1]]);
-    expect(registry.getForPath(workdir)).toBe(discovered[1]);
+    assert.equal(discovered.length, 2);
+    assert.equal(discovered[0].isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), [discovered[1]]);
+    assert.equal(registry.getForPath(workdir), discovered[1]);
   });
 
-  it("does not retry an authoritative negative discovery after a topology hint", async () => {
+  it("does not retry an authoritative negative discovery after a topology hint", async (t) => {
     const workdir = copyRepository(path.join(rootPath, "negative-discovery"));
-    const lookup = spyOn(project, "repositoryForPathFromProviders").and.callFake(async () => {
+    const lookup = t.mock.method(project, "repositoryForPathFromProviders", async () => {
       registry.recordRepositoryDiscoveryChanges([
         { action: "created", path: path.join(workdir, ".git") },
       ]);
       return null;
     });
-    expect(await registry.resolveForPath(workdir)).toBeNull();
-    expect(lookup).toHaveBeenCalledTimes(1);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.equal(await registry.resolveForPath(workdir), null);
+    assert.equal(lookup.mock.callCount(), 1);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
-  it("does not retry a provider facade destroyed before its discovery returns", async () => {
+  it("does not retry a provider facade destroyed before its discovery returns", async (t) => {
     const workdir = copyRepository(path.join(rootPath, "destroyed-discovery"));
-    const lookup = spyOn(project, "repositoryForPathFromProviders").and.callFake(
-      async (filePath) => {
-        const repository = await provider.repositoryForPath(filePath);
-        registry.recordRepositoryDiscoveryChanges([
-          { action: "created", path: path.join(workdir, ".git") },
-        ]);
-        repository.destroy();
-        return repository;
-      },
-    );
-    expect(await registry.resolveForPath(workdir)).toBeNull();
-    expect(lookup).toHaveBeenCalledTimes(1);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(provider.pendingDescriptorsByPath.size).toBe(0);
+    const lookup = t.mock.method(project, "repositoryForPathFromProviders", async (filePath) => {
+      const repository = await provider.repositoryForPath(filePath);
+      registry.recordRepositoryDiscoveryChanges([
+        { action: "created", path: path.join(workdir, ".git") },
+      ]);
+      repository.destroy();
+      return repository;
+    });
+    assert.equal(await registry.resolveForPath(workdir), null);
+    assert.equal(lookup.mock.callCount(), 1);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
   });
 
-  it("rejects topology changed while the scan awaits its destination guard", async () => {
+  it("rejects topology changed while the scan awaits its destination guard", async (t) => {
     const workdir = copyRepository(path.join(rootPath, "guard-race"));
     const started = deferred();
     const finish = deferred();
@@ -275,7 +284,7 @@ describe("Repository filesystem lifecycle", () => {
       return repository;
     };
     let checks = 0;
-    spyOn(registry, "isFileMoveDestinationAsync").and.callFake(async (filePath) => {
+    t.mock.method(registry, "isFileMoveDestinationAsync", async (filePath) => {
       if (filePath === workdir && ++checks === 2) {
         started.resolve();
         await finish.promise;
@@ -294,9 +303,9 @@ describe("Repository filesystem lifecycle", () => {
     }
     await scan;
     await new Promise((resolve) => setImmediate(resolve));
-    expect(registry.getRepositories()).toEqual([]);
-    expect(discovered.length).toBe(1);
-    expect(discovered[0].isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(discovered.length, 1);
+    assert.equal(discovered[0].isDestroyed(), true);
   });
 
   it("keeps discovery current through unrelated working-tree writes", async () => {
@@ -324,11 +333,11 @@ describe("Repository filesystem lifecycle", () => {
       finish.resolve();
     }
     await scan;
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(repository.isDestroyed()).toBe(false);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.equal(repository.isDestroyed(), false);
   });
 
-  it("keeps object bursts and existing HEAD writes out of filesystem rediscovery", async () => {
+  it("keeps object bursts and existing HEAD writes out of filesystem rediscovery", async (t) => {
     const workdir = copyRepository(path.join(rootPath, "busy-metadata"));
     const repository = await registry.resolveForPath(workdir);
     const objects = path.join(workdir, ".git", "objects", "ab");
@@ -338,28 +347,28 @@ describe("Repository filesystem lifecycle", () => {
       fs.writeFileSync(objectPath, "object contents");
       return { action: "created", path: objectPath };
     });
-    const discovery = spyOn(project, "repositoryForPathFromProviders").and.callThrough();
-    const stat = spyOn(fs.promises, "stat").and.callThrough();
-    const status = spyOn(repository, "scheduleStatusSnapshotRefresh").and.callThrough();
-    const refs = spyOn(repository, "scheduleRefsSnapshotRefresh").and.callThrough();
+    const discovery = t.mock.method(project, "repositoryForPathFromProviders");
+    const stat = t.mock.method(fs.promises, "stat");
+    const status = t.mock.method(repository, "scheduleStatusSnapshotRefresh");
+    const refs = t.mock.method(repository, "scheduleRefsSnapshotRefresh");
     events.push({ action: "updated", path: path.join(workdir, ".git", "HEAD") });
     await registry.handleProjectFileChanges(events);
-    expect(discovery).not.toHaveBeenCalled();
-    expect(stat).not.toHaveBeenCalled();
-    expect(status).toHaveBeenCalledTimes(1);
-    expect(refs).toHaveBeenCalledTimes(1);
+    assert.equal(discovery.mock.callCount(), 0);
+    assert.equal(stat.mock.callCount(), 0);
+    assert.equal(status.mock.callCount(), 1);
+    assert.equal(refs.mock.callCount(), 1);
   });
 
-  it("refreshes refs after a condensed update to the refs directory", async () => {
+  it("refreshes refs after a condensed update to the refs directory", async (t) => {
     const workdir = copyRepository(path.join(rootPath, "condensed-refs"));
     const repository = await registry.resolveForPath(workdir);
-    const status = spyOn(repository, "scheduleStatusSnapshotRefresh").and.callThrough();
-    const refs = spyOn(repository, "scheduleRefsSnapshotRefresh").and.callThrough();
+    const status = t.mock.method(repository, "scheduleStatusSnapshotRefresh");
+    const refs = t.mock.method(repository, "scheduleRefsSnapshotRefresh");
     await registry.handleProjectFileChanges([
       { action: "updated", path: path.join(workdir, ".git", "refs") },
     ]);
-    expect(status).toHaveBeenCalledTimes(1);
-    expect(refs).toHaveBeenCalledTimes(1);
+    assert.equal(status.mock.callCount(), 1);
+    assert.equal(refs.mock.callCount(), 1);
   });
 
   it("keeps copies distinct and does not correlate removal with an unrelated copy", async () => {
@@ -369,16 +378,16 @@ describe("Repository filesystem lifecycle", () => {
     fs.cpSync(source, copiedPath, { recursive: true });
     await registry.handleProjectFileChanges([{ action: "created", path: copiedPath }]);
     const copied = registry.getForPath(copiedPath);
-    expect(copied).not.toBeNull();
-    expect(copied).not.toBe(original);
-    expect(copied.getGitDirectoryIdentity()).not.toEqual(original.getGitDirectoryIdentity());
-    expect(registry.getRepositories().length).toBe(2);
+    assert.notEqual(copied, null);
+    assert.notEqual(copied, original);
+    assert.notDeepEqual(copied.getGitDirectoryIdentity(), original.getGitDirectoryIdentity());
+    assert.equal(registry.getRepositories().length, 2);
 
     fs.rmSync(source, { recursive: true });
     await registry.handleProjectFileChanges([{ action: "deleted", path: source }]);
-    expect(registry.getRepositories()).toEqual([copied]);
-    expect(copied.isDestroyed()).toBe(false);
-    expect(original.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), [copied]);
+    assert.equal(copied.isDestroyed(), false);
+    assert.equal(original.isDestroyed(), true);
   });
 
   it("replaces a moved repository within the project and removes one moved outside it", async () => {
@@ -391,16 +400,16 @@ describe("Repository filesystem lifecycle", () => {
       { action: "created", path: movedPath },
     ]);
     const moved = registry.getForPath(movedPath);
-    expect(moved).not.toBeNull();
-    expect(moved).not.toBe(original);
-    expect(moved.getGitDirectoryIdentity()).toEqual(original.getGitDirectoryIdentity());
-    expect(original.isDestroyed()).toBe(true);
-    expect(registry.getForPath(source)).toBeNull();
+    assert.notEqual(moved, null);
+    assert.notEqual(moved, original);
+    assert.deepEqual(moved.getGitDirectoryIdentity(), original.getGitDirectoryIdentity());
+    assert.equal(original.isDestroyed(), true);
+    assert.equal(registry.getForPath(source), null);
 
     fs.renameSync(movedPath, path.join(directory, "outside"));
     await registry.handleProjectFileChanges([{ action: "deleted", path: movedPath }]);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(moved.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(moved.isDestroyed(), true);
   });
 
   it("discovers a repository moved into the project from an external directory", async () => {
@@ -408,19 +417,20 @@ describe("Repository filesystem lifecycle", () => {
     const destination = path.join(rootPath, "arrived");
     fs.renameSync(outside, destination);
     await registry.handleProjectFileChanges([{ action: "created", path: destination }]);
-    expect(path.normalize(registry.getForPath(destination)?.getWorkingDirectory() || "")).toBe(
+    assert.equal(
+      path.normalize(registry.getForPath(destination)?.getWorkingDirectory() || ""),
       destination,
     );
-    expect(registry.getRepositories().length).toBe(1);
+    assert.equal(registry.getRepositories().length, 1);
   });
 
-  it("rejects a queued write after the repository is replaced without invoking its provider", async () => {
+  it("rejects a queued write after the repository is replaced without invoking its provider", async (t) => {
     const workdir = copyRepository(path.join(rootPath, "queued"));
     const repository = await registry.resolveForPath(workdir);
     const started = deferred();
     const finish = deferred();
     const writes = [];
-    const create = jasmine.createSpy("create operation implementation").and.callFake(() => ({
+    const create = t.mock.fn(() => ({
       async commit(message) {
         writes.push(message);
         if (message === "first") {
@@ -445,14 +455,14 @@ describe("Repository filesystem lifecycle", () => {
         { action: "deleted", path: path.join(workdir, ".git") },
         { action: "created", path: path.join(workdir, ".git") },
       ]);
-      expect(repository.isDestroyed()).toBe(true);
+      assert.equal(repository.isDestroyed(), true);
     } finally {
       finish.resolve();
     }
     await first;
     const outcome = await queued;
-    expect(outcome.error?.code).toBe("ERR_GIT_REPOSITORY_DESTROYED");
-    expect(writes).toEqual(["first"]);
-    expect(create).toHaveBeenCalledTimes(1);
+    assert.equal(outcome.error?.code, "ERR_GIT_REPOSITORY_DESTROYED");
+    assert.deepEqual(writes, ["first"]);
+    assert.equal(create.mock.callCount(), 1);
   });
 });

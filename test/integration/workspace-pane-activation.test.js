@@ -1,3 +1,5 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 
 describe("Workspace pane activation captures", () => {
@@ -17,13 +19,13 @@ describe("Workspace pane activation captures", () => {
       acceptsItem: (item) => item === expected,
     });
     try {
-      expect(activation.isCurrent()).toBeTrue();
+      assert.equal(activation.isCurrent(), true);
       pane.activateItem(expected);
-      expect(activation.isCurrent()).toBeTrue();
+      assert.equal(activation.isCurrent(), true);
       pane.activateItem(unrelated);
       pane.activateItem(source);
-      expect(activation.isCurrent()).toBeFalse();
-      expect(activation.signal.aborted).toBeTrue();
+      assert.equal(activation.isCurrent(), false);
+      assert.equal(activation.signal.aborted, true);
     } finally {
       activation.dispose();
     }
@@ -33,28 +35,28 @@ describe("Workspace pane activation captures", () => {
     const sibling = pane.splitRight({ activate: false });
     const activation = workspace.capturePaneActivation(pane);
     try {
-      expect(activation.isCurrent()).toBeTrue();
+      assert.equal(activation.isCurrent(), true);
       sibling.activate();
       pane.activate();
-      expect(activation.isCurrent()).toBeFalse();
+      assert.equal(activation.isCurrent(), false);
     } finally {
       activation.dispose();
     }
   });
 
-  it("detects a change in the focused window and expires on disposal", () => {
+  it("detects a change in the focused window and expires on disposal", (t) => {
     const initialWindow = pane.getContainer().getWindow();
-    const focus = spyOn(workspace, "getFocusedWindow").and.returnValue(initialWindow);
+    const focus = t.mock.method(workspace, "getFocusedWindow", () => initialWindow);
     const activation = workspace.capturePaneActivation(pane);
     try {
-      expect(activation.isCurrent()).toBeTrue();
-      focus.and.returnValue(null);
-      expect(activation.isCurrent()).toBeFalse();
-      focus.and.returnValue(initialWindow);
+      assert.equal(activation.isCurrent(), true);
+      focus.mock.mockImplementation(() => null);
+      assert.equal(activation.isCurrent(), false);
+      focus.mock.mockImplementation(() => initialWindow);
     } finally {
       activation.dispose();
     }
-    expect(activation.isCurrent()).toBeFalse();
+    assert.equal(activation.isCurrent(), false);
   });
 
   it("stays expired when DOM focus moves away and then back", () => {
@@ -62,15 +64,15 @@ describe("Workspace pane activation captures", () => {
     const first = document.createElement("button");
     const second = document.createElement("button");
     controls.append(first, second);
-    jasmine.attachToDOM(controls);
+    globalThis.attachToDOM(controls);
     first.focus();
     const activation = workspace.capturePaneActivation(pane);
     try {
-      expect(activation.isCurrent()).toBeTrue();
+      assert.equal(activation.isCurrent(), true);
       second.focus();
       first.focus();
-      expect(activation.signal.aborted).toBeTrue();
-      expect(activation.isCurrent()).toBeFalse();
+      assert.equal(activation.signal.aborted, true);
+      assert.equal(activation.isCurrent(), false);
     } finally {
       activation.dispose();
     }
@@ -81,10 +83,10 @@ describe("Workspace pane activation captures", () => {
     const sibling = pane.splitRight({ activate: false });
     const activation = workspace.capturePaneActivation(pane);
     try {
-      expect(await workspace.open(target, { pane: sibling, activation })).toBe(target);
-      expect(sibling.getActiveItem()).toBe(target);
-      expect(sibling.getContainer().getActivePane()).toBe(sibling);
-      expect(activation.signal.aborted).toBeTrue();
+      assert.equal(await workspace.open(target, { pane: sibling, activation }), target);
+      assert.equal(sibling.getActiveItem(), target);
+      assert.equal(sibling.getContainer().getActivePane(), sibling);
+      assert.equal(activation.signal.aborted, true);
     } finally {
       activation.dispose();
     }
@@ -108,10 +110,10 @@ describe("Workspace pane activation captures", () => {
       sibling.activate();
       gate.resolve(target);
 
-      expect(await opening).toBeUndefined();
-      expect(target.isDestroyed()).toBeTrue();
-      expect(pane.getActiveItem()).toBe(source);
-      expect(pane.getContainer().getActivePane()).toBe(sibling);
+      assert.equal(await opening, undefined);
+      assert.equal(target.isDestroyed(), true);
+      assert.equal(pane.getActiveItem(), source);
+      assert.equal(pane.getContainer().getActivePane(), sibling);
     } finally {
       activation.dispose();
       gate.resolve(target);
@@ -142,13 +144,13 @@ describe("Workspace pane activation captures", () => {
       sibling.activate();
       retry = workspace.open(uri, { pane: sibling });
       await conditionPromise(() => attempts === 2, "the retry to reach the opener");
-      expect(await retry).toBe(target);
-      expect(workspace.paneForItem(target)).toBe(sibling);
+      assert.equal(await retry, target);
+      assert.equal(workspace.paneForItem(target), sibling);
 
       gate.resolve(obsolete);
-      expect(await opening).toBeUndefined();
+      assert.equal(await opening, undefined);
       await conditionPromise(() => obsolete.isDestroyed(), "the obsolete item to be disposed");
-      expect(target.isDestroyed()).toBeFalse();
+      assert.equal(target.isDestroyed(), false);
     } finally {
       activation.dispose();
       gate.resolve(obsolete);
@@ -157,7 +159,7 @@ describe("Workspace pane activation captures", () => {
     }
   });
 
-  it("releases the request and its pane observer while the cancelled opener is still pending", async () => {
+  it("releases the request and its pane observer while the cancelled opener is still pending", async (t) => {
     const uri = "lumine-test://activation-release";
     const entered = Promise.withResolvers();
     const gate = Promise.withResolvers();
@@ -165,9 +167,9 @@ describe("Workspace pane activation captures", () => {
     const controller = new AbortController();
     const observe = pane.onWillDestroy.bind(pane);
     const disposals = [];
-    spyOn(pane, "onWillDestroy").and.callFake((callback) => {
+    t.mock.method(pane, "onWillDestroy", (callback) => {
       const subscription = observe(callback);
-      disposals.push(spyOn(subscription, "dispose").and.callThrough());
+      disposals.push(t.mock.method(subscription, "dispose"));
       return subscription;
     });
     const opener = workspace.addOpener((requestedURI) => {
@@ -184,11 +186,11 @@ describe("Workspace pane activation captures", () => {
       await entered.promise;
       controller.abort();
       await conditionPromise(() => settled, "the cancelled opener's caller to finish");
-      expect(await opening).toBeUndefined();
-      expect(workspace.incoming.size).toBe(0);
-      expect(disposals.length).toBeGreaterThan(0);
-      for (const dispose of disposals) expect(dispose).toHaveBeenCalledTimes(1);
-      expect(target.isDestroyed()).toBeFalse();
+      assert.equal(await opening, undefined);
+      assert.equal(workspace.incoming.size, 0);
+      assert.ok(disposals.length > 0);
+      for (const dispose of disposals) assert.equal(dispose.mock.callCount(), 1);
+      assert.equal(target.isDestroyed(), false);
 
       gate.resolve(target);
       await conditionPromise(() => target.isDestroyed(), "the retired result to be disposed");
@@ -220,10 +222,10 @@ describe("Workspace pane activation captures", () => {
       await conditionPromise(() => attempts === 2, "the retry to join the shared opener");
       gate.resolve(target);
 
-      expect(await opening).toBeUndefined();
-      expect(await retry).toBe(target);
-      expect(workspace.paneForItem(target)).toBe(pane);
-      expect(target.isDestroyed()).toBeFalse();
+      assert.equal(await opening, undefined);
+      assert.equal(await retry, target);
+      assert.equal(workspace.paneForItem(target), pane);
+      assert.equal(target.isDestroyed(), false);
     } finally {
       gate.resolve(target);
       await Promise.all([opening, retry]);
@@ -231,13 +233,13 @@ describe("Workspace pane activation captures", () => {
     }
   });
 
-  it("stops a cancelled request waiting for an active same-URI opening", async () => {
+  it("stops a cancelled request waiting for an active same-URI opening", async (t) => {
     const uri = "lumine-test://cancel-queued-open";
     const entered = Promise.withResolvers();
     const gate = Promise.withResolvers();
     const target = workspace.buildTextEditor();
     const controller = new AbortController();
-    const opener = jasmine.createSpy("open item").and.callFake((requestedURI) => {
+    const opener = t.mock.fn((requestedURI) => {
       if (requestedURI !== uri) return;
       entered.resolve();
       return gate.promise;
@@ -254,12 +256,12 @@ describe("Workspace pane activation captures", () => {
       });
       controller.abort();
       await conditionPromise(() => settled, "the cancelled queue wait to finish");
-      expect(await queued).toBeUndefined();
-      expect(opener).toHaveBeenCalledTimes(1);
-      expect(workspace.incoming.size).toBe(1);
+      assert.equal(await queued, undefined);
+      assert.equal(opener.mock.callCount(), 1);
+      assert.equal(workspace.incoming.size, 1);
 
       gate.resolve(target);
-      expect(await opening).toBe(target);
+      assert.equal(await opening, target);
     } finally {
       gate.resolve(target);
       await Promise.all([opening, queued]);
@@ -267,16 +269,20 @@ describe("Workspace pane activation captures", () => {
     }
   });
 
-  it("aborts a pending item's async reuse before its provider replaces the document", async () => {
+  it("aborts a pending item's async reuse before its provider replaces the document", async (t) => {
     lumine.config.set("core.allowPendingPaneItems", true);
     pane.setPendingItem(source);
-    const file = path.join(__dirname, "fixtures", "sample.txt");
+    const file = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+      "sample.txt",
+    );
     const started = Promise.withResolvers();
     const gate = Promise.withResolvers();
     const sibling = pane.splitRight({ activate: false });
     const activation = workspace.capturePaneActivation(pane);
-    const publish = jasmine.createSpy("publish a new document");
-    const freshOpen = jasmine.createSpy("open a fresh item");
+    const publish = t.mock.fn();
+    const freshOpen = t.mock.fn();
     const opener = workspace.addPathOpener({
       id: "preview-activation-gate",
       label: "Activation Guard Preview",
@@ -300,14 +306,14 @@ describe("Workspace pane activation captures", () => {
     try {
       const reuseSignal = await started.promise;
       sibling.activate();
-      expect(reuseSignal.aborted).toBeTrue();
+      assert.equal(reuseSignal.aborted, true);
       gate.resolve();
 
-      expect(await opening).toBeUndefined();
-      expect(publish).not.toHaveBeenCalled();
-      expect(freshOpen).not.toHaveBeenCalled();
-      expect(pane.getPendingItem()).toBe(source);
-      expect(source.isDestroyed()).toBeFalse();
+      assert.equal(await opening, undefined);
+      assert.equal(publish.mock.callCount(), 0);
+      assert.equal(freshOpen.mock.callCount(), 0);
+      assert.equal(pane.getPendingItem(), source);
+      assert.equal(source.isDestroyed(), false);
     } finally {
       activation.dispose();
       gate.resolve();

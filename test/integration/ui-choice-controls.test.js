@@ -1,5 +1,7 @@
-const ContextViewManager = require("../src/context-view-manager");
-const { showMenuPopup } = require("../src/menu-view");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const ContextViewManager = require("../../src/context-view-manager");
+const { showMenuPopup } = require("../../src/menu-view");
 
 describe("shared native and popup choice presentation", () => {
   let fixture;
@@ -9,7 +11,7 @@ describe("shared native and popup choice presentation", () => {
   beforeEach(() => {
     fixture = document.createElement("div");
     fixture.className = "ui-choice-controls-spec";
-    jasmine.attachToDOM(fixture);
+    globalThis.attachToDOM(fixture);
     stylesheet = lumine.styles.addStyleSheet(
       `:root {
         --use-custom-controls: true;
@@ -67,7 +69,7 @@ describe("shared native and popup choice presentation", () => {
       "marginLeft",
       "marginTop",
     ]) {
-      expect(actual[property]).withContext(`${pseudo} ${property}`).toBe(expected[property]);
+      assert.equal(actual[property], expected[property], `${pseudo} ${property}`);
     }
     // Absolute pseudo-elements start inside the padding box. A popup outline
     // must not push the mark away from the borderless form control's centre.
@@ -79,9 +81,10 @@ describe("shared native and popup choice presentation", () => {
         parseFloat(getComputedStyle(indicator)[border]) + parseFloat(actual[position]);
       const expectedOrigin =
         parseFloat(getComputedStyle(input)[border]) + parseFloat(expected[position]);
-      expect(actualOrigin)
-        .withContext(`${pseudo} outer ${position}`)
-        .toBeCloseTo(expectedOrigin, 2);
+      assert.ok(
+        Math.abs(actualOrigin - expectedOrigin) < 0.5 * 10 ** -2,
+        `${pseudo} outer ${position}`,
+      );
     }
   }
 
@@ -98,15 +101,17 @@ describe("shared native and popup choice presentation", () => {
           const nativeStyle = getComputedStyle(input);
           const popupStyle = getComputedStyle(indicator);
           for (const property of ["width", "height", "borderRadius", "backgroundColor"]) {
-            expect(popupStyle[property])
-              .withContext(`${size}/${radius} ${property}`)
-              .toBe(nativeStyle[property]);
+            assert.equal(
+              popupStyle[property],
+              nativeStyle[property],
+              `${size}/${radius} ${property}`,
+            );
           }
-          expect(popupStyle.borderRadius).toBe(`${radius}px`);
+          assert.equal(popupStyle.borderRadius, `${radius}px`);
           expectSameMark(input, indicator, "::before");
           expectSameMark(input, indicator, "::after");
-          expect(getComputedStyle(indicator, "::before").opacity).toBe("1");
-          expect(getComputedStyle(indicator, "::after").opacity).toBe("1");
+          assert.equal(getComputedStyle(indicator, "::before").opacity, "1");
+          assert.equal(getComputedStyle(indicator, "::after").opacity, "1");
         } finally {
           fixture.replaceChildren();
           scope.dispose();
@@ -119,14 +124,16 @@ describe("shared native and popup choice presentation", () => {
     const { input, indicator } = pair("checkbox");
     settle(fixture);
     for (const property of ["width", "height", "borderRadius"]) {
-      expect(getComputedStyle(indicator)[property])
-        .withContext(property)
-        .toBe(getComputedStyle(input)[property]);
+      assert.equal(
+        getComputedStyle(indicator)[property],
+        getComputedStyle(input)[property],
+        property,
+      );
     }
-    expect(parseFloat(getComputedStyle(indicator).borderTopWidth)).toBeGreaterThan(0);
+    assert.ok(parseFloat(getComputedStyle(indicator).borderTopWidth) > 0);
     for (const pseudo of ["::before", "::after"]) {
       expectSameMark(input, indicator, pseudo);
-      expect(getComputedStyle(indicator, pseudo).opacity).toBe("0");
+      assert.equal(getComputedStyle(indicator, pseudo).opacity, "0");
     }
   });
 
@@ -136,18 +143,19 @@ describe("shared native and popup choice presentation", () => {
       input.indeterminate = true;
       indicator.dataset.checked = "mixed";
       settle(fixture);
-      expect(getComputedStyle(indicator).backgroundColor).toBe(
+      assert.equal(
+        getComputedStyle(indicator).backgroundColor,
         getComputedStyle(input).backgroundColor,
       );
-      expect(getComputedStyle(input, "::before").opacity).withContext(String(checked)).toBe("0");
-      expect(getComputedStyle(indicator, "::before").opacity).toBe("0");
-      expect(getComputedStyle(input, "::after").opacity).toBe("1");
+      assert.equal(getComputedStyle(input, "::before").opacity, "0", String(checked));
+      assert.equal(getComputedStyle(indicator, "::before").opacity, "0");
+      assert.equal(getComputedStyle(input, "::after").opacity, "1");
       expectSameMark(input, indicator, "::after");
       const dash = getComputedStyle(indicator, "::after");
-      expect(parseFloat(dash.width)).toBeGreaterThan(parseFloat(dash.height));
+      assert.ok(parseFloat(dash.width) > parseFloat(dash.height));
       const transform = new DOMMatrix(dash.transform);
-      expect(transform.b).toBe(0);
-      expect(transform.c).toBe(0);
+      assert.equal(transform.b, 0);
+      assert.equal(transform.c, 0);
     }
   });
 
@@ -155,23 +163,24 @@ describe("shared native and popup choice presentation", () => {
     for (const checked of [false, true]) {
       const { input, indicator } = pair("radio", checked);
       settle(fixture);
-      expect(getComputedStyle(input).borderRadius).toBe("50%");
-      expect(getComputedStyle(indicator).borderRadius).toBe("50%");
+      assert.equal(getComputedStyle(input).borderRadius, "50%");
+      assert.equal(getComputedStyle(indicator).borderRadius, "50%");
       expectSameMark(input, indicator, "::before");
       const dot = getComputedStyle(indicator, "::before");
-      expect(dot.width).toBe(dot.height);
-      expect(parseFloat(dot.width)).toBeCloseTo(
-        parseFloat(getComputedStyle(indicator).width) / 3,
-        1,
+      assert.equal(dot.width, dot.height);
+      assert.ok(
+        Math.abs(parseFloat(dot.width) - parseFloat(getComputedStyle(indicator).width) / 3) <
+          0.5 * 10 ** -1,
       );
-      expect(dot.borderRadius).toBe("50%");
+      assert.equal(dot.borderRadius, "50%");
       if (checked) {
-        expect(getComputedStyle(indicator).backgroundColor).toBe(
+        assert.equal(
+          getComputedStyle(indicator).backgroundColor,
           getComputedStyle(input).backgroundColor,
         );
-        expect(dot.opacity).toBe("1");
+        assert.equal(dot.opacity, "1");
       } else {
-        expect(dot.opacity).toBe("0");
+        assert.equal(dot.opacity, "0");
       }
     }
   });
@@ -189,25 +198,25 @@ describe("shared native and popup choice presentation", () => {
       --choice-control-mark-color: rgb(240, 245, 250);
       --choice-control-disabled-opacity: 0.35;
     `;
-    expect(getComputedStyle(indicator).width).toBe("24px");
-    expect(getComputedStyle(indicator).borderRadius).toBe("8px");
-    expect(getComputedStyle(indicator).borderTopWidth).toBe("2px");
-    expect(getComputedStyle(indicator).borderTopColor).toBe("rgb(50, 60, 70)");
-    expect(getComputedStyle(indicator).backgroundColor).toBe("rgb(230, 235, 240)");
-    expect(getComputedStyle(input).width).toBe("16px");
-    expect(getComputedStyle(input).borderRadius).toBe("6px");
+    assert.equal(getComputedStyle(indicator).width, "24px");
+    assert.equal(getComputedStyle(indicator).borderRadius, "8px");
+    assert.equal(getComputedStyle(indicator).borderTopWidth, "2px");
+    assert.equal(getComputedStyle(indicator).borderTopColor, "rgb(50, 60, 70)");
+    assert.equal(getComputedStyle(indicator).backgroundColor, "rgb(230, 235, 240)");
+    assert.equal(getComputedStyle(input).width, "16px");
+    assert.equal(getComputedStyle(input).borderRadius, "6px");
     for (const checked of ["true", "mixed"]) {
       indicator.dataset.checked = checked;
-      expect(getComputedStyle(indicator).borderTopColor).toBe("rgb(70, 80, 90)");
-      expect(getComputedStyle(indicator).backgroundColor).toBe("rgb(90, 110, 130)");
-      expect(getComputedStyle(indicator, "::after").backgroundColor).toBe("rgb(240, 245, 250)");
+      assert.equal(getComputedStyle(indicator).borderTopColor, "rgb(70, 80, 90)");
+      assert.equal(getComputedStyle(indicator).backgroundColor, "rgb(90, 110, 130)");
+      assert.equal(getComputedStyle(indicator, "::after").backgroundColor, "rgb(240, 245, 250)");
     }
     indicator.dataset.disabled = "true";
-    expect(getComputedStyle(indicator).opacity).toBe("0.35");
+    assert.equal(getComputedStyle(indicator).opacity, "0.35");
     indicator.classList.add("choice-control-radio");
     indicator.dataset.checked = "true";
-    expect(getComputedStyle(indicator).borderRadius).toBe("50%");
-    expect(getComputedStyle(indicator, "::before").width).toBe("8px");
+    assert.equal(getComputedStyle(indicator).borderRadius, "50%");
+    assert.equal(getComputedStyle(indicator, "::before").width, "8px");
   });
 
   it("leaves semantics and keyboard focus on the owning menu row", () => {
@@ -224,36 +233,37 @@ describe("shared native and popup choice presentation", () => {
     });
     const [choice, unavailable, action] = popup.rootList.items;
     popup.rootList.selectItem(choice, { focus: true });
-    expect(document.activeElement).toBe(choice.element);
-    expect(choice.element.getAttribute("role")).toBe("menuitemcheckbox");
-    expect(choice.element.getAttribute("aria-checked")).toBe("true");
+    assert.equal(document.activeElement, choice.element);
+    assert.equal(choice.element.getAttribute("role"), "menuitemcheckbox");
+    assert.equal(choice.element.getAttribute("aria-checked"), "true");
     choice.indicatorElement.focus();
-    expect(document.activeElement).toBe(choice.element);
-    expect(choice.indicatorElement.getAttribute("aria-hidden")).toBe("true");
-    expect(choice.indicatorElement.tabIndex).toBe(-1);
-    expect(getComputedStyle(choice.indicatorElement).pointerEvents).toBe("none");
-    expect(unavailable.element.getAttribute("aria-disabled")).toBe("true");
-    expect(unavailable.element.getAttribute("aria-checked")).toBe("mixed");
-    expect(unavailable.indicatorElement.dataset.disabled).toBe("true");
-    expect(action.indicatorElement).toBeNull();
-    expect(action.element.hasAttribute("aria-checked")).toBe(false);
-    expect(popup.element.querySelector("input")).toBeNull();
+    assert.equal(document.activeElement, choice.element);
+    assert.equal(choice.indicatorElement.getAttribute("aria-hidden"), "true");
+    assert.equal(choice.indicatorElement.tabIndex, -1);
+    assert.equal(getComputedStyle(choice.indicatorElement).pointerEvents, "none");
+    assert.equal(unavailable.element.getAttribute("aria-disabled"), "true");
+    assert.equal(unavailable.element.getAttribute("aria-checked"), "mixed");
+    assert.equal(unavailable.indicatorElement.dataset.disabled, "true");
+    assert.equal(action.indicatorElement, null);
+    assert.equal(action.element.hasAttribute("aria-checked"), false);
+    assert.equal(popup.element.querySelector("input"), null);
   });
 
   it("keeps native fallback controls and readable decorative indicators when custom controls are off", () => {
     fixture.style.setProperty("--use-custom-controls", "false");
     for (const type of ["checkbox", "radio"]) {
       const { input, indicator } = pair(type, true);
-      expect(getComputedStyle(input).appearance).not.toBe("none");
+      assert.notEqual(getComputedStyle(input).appearance, "none");
       for (const pseudo of ["::before", "::after"]) {
-        expect(["none", "normal"]).toContain(getComputedStyle(input, pseudo).content);
+        assert.ok(["none", "normal"].includes(getComputedStyle(input, pseudo).content));
       }
-      expect(indicator.getBoundingClientRect().width).toBeGreaterThan(0);
-      expect(getComputedStyle(indicator, type === "radio" ? "::before" : "::after").opacity).toBe(
+      assert.ok(indicator.getBoundingClientRect().width > 0);
+      assert.equal(
+        getComputedStyle(indicator, type === "radio" ? "::before" : "::after").opacity,
         "1",
       );
-      expect(indicator.tabIndex).toBe(-1);
-      expect(indicator.querySelector("input")).toBeNull();
+      assert.equal(indicator.tabIndex, -1);
+      assert.equal(indicator.querySelector("input"), null);
     }
   });
 });

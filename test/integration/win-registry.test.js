@@ -1,7 +1,9 @@
+const { describe, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const ChildProcess = require("child_process");
-const Registry = require("../src/win-registry");
+const Registry = require("../../src/win-registry");
 const path = require("path");
-const winShell = require("../src/win-shell");
+const winShell = require("../../src/win-shell");
 
 // Regression coverage for the winreg replacement. The whole point of this module
 // is to talk to reg.exe *without* `shell: true`, which Node deprecates (DEP0190)
@@ -11,37 +13,37 @@ const winShell = require("../src/win-shell");
 describe("win-registry", function () {
   describe("constructor", function () {
     it("rejects an unknown hive", function () {
-      expect(() => new Registry({ hive: "BOGUS", key: "\\x" })).toThrow();
+      assert.throws(() => new Registry({ hive: "BOGUS", key: "\\x" }));
     });
 
     it("builds an unquoted reg path from hive and key", function () {
       const reg = new Registry({ hive: "HKCU", key: "\\Software\\Lumine" });
-      expect(reg.path).toBe("HKCU\\Software\\Lumine");
+      assert.equal(reg.path, "HKCU\\Software\\Lumine");
     });
   });
 
   describe("when talking to reg.exe", function () {
     let execFileSpy;
 
-    beforeEach(function () {
-      execFileSpy = spyOn(ChildProcess, "execFile");
+    beforeEach(function (t) {
+      execFileSpy = t.mock.method(ChildProcess, "execFile", () => {});
     });
 
     function lastCall() {
-      return execFileSpy.calls.mostRecent().args;
+      return execFileSpy.mock.calls.at(-1).arguments;
     }
 
     it("never spawns with a shell (avoids DEP0190)", function () {
-      execFileSpy.and.callFake((file, args, options, cb) => cb(null, ""));
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(null, ""));
 
       new Registry({ hive: "HKCU", key: "\\Software\\Lumine" }).keyExists(() => {});
 
       const [file, args, options] = lastCall();
-      expect(file).toContain("reg.exe");
-      expect(Array.isArray(args)).toBe(true);
-      expect(options.shell).not.toBe(true);
-      expect(options.shell).toBeUndefined();
-      expect(options.windowsHide).toBe(true);
+      assert.ok(file.includes("reg.exe"));
+      assert.equal(Array.isArray(args), true);
+      assert.notEqual(options.shell, true);
+      assert.equal(options.shell, undefined);
+      assert.equal(options.windowsHide, true);
     });
 
     if (process.platform === "win32") {
@@ -51,14 +53,14 @@ describe("win-registry", function () {
         try {
           process.env.SystemRoot = "C:\\Windows Root";
           process.env.windir = "C:\\Other Windows";
-          execFileSpy.and.callFake((file, args, options, cb) => cb(null, ""));
+          execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(null, ""));
 
           new Registry({ key: "\\Software\\Lumine" }).keyExists(() => {});
 
-          expect(lastCall()[0]).toBe(path.join(process.env.SystemRoot, "System32", "reg.exe"));
+          assert.equal(lastCall()[0], path.join(process.env.SystemRoot, "System32", "reg.exe"));
           delete process.env.SystemRoot;
           new Registry({ key: "\\Software\\Lumine" }).keyExists(() => {});
-          expect(lastCall()[0]).toBe(path.join(process.env.windir, "System32", "reg.exe"));
+          assert.equal(lastCall()[0], path.join(process.env.windir, "System32", "reg.exe"));
         } finally {
           if (previousRoot === undefined) delete process.env.SystemRoot;
           else process.env.SystemRoot = previousRoot;
@@ -69,7 +71,7 @@ describe("win-registry", function () {
     }
 
     it("writes string values with literal quotes, spaces and shell placeholders", () => {
-      execFileSpy.and.callFake((file, args, options, cb) => cb(null, ""));
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(null, ""));
       const value = '"C:\\Program Files\\Lumine\\lumine.exe" "%1" & %V';
       let result;
 
@@ -77,7 +79,7 @@ describe("win-registry", function () {
         result = error;
       });
 
-      expect(lastCall()[1]).toEqual([
+      assert.deepEqual(lastCall()[1], [
         "ADD",
         "HKLM\\Software\\Lumine Test",
         "/ve",
@@ -87,13 +89,13 @@ describe("win-registry", function () {
         value,
         "/f",
       ]);
-      expect(lastCall()[2].shell).not.toBe(true);
-      expect(lastCall()[2].windowsHide).toBe(true);
-      expect(result).toBeNull();
+      assert.notEqual(lastCall()[2].shell, true);
+      assert.equal(lastCall()[2].windowsHide, true);
+      assert.equal(result, null);
     });
 
-    it("registers every application and context-menu value through the same writer", () => {
-      execFileSpy.and.callFake((file, args, options, cb) => cb(null, ""));
+    it("registers every application and context-menu value through the same writer", (t) => {
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(null, ""));
 
       for (const option of [
         winShell.fileHandler,
@@ -101,36 +103,44 @@ describe("win-registry", function () {
         winShell.folderContextMenu,
         winShell.folderBackgroundContextMenu,
       ]) {
-        execFileSpy.calls.reset();
-        const callback = jasmine.createSpy("registered");
+        execFileSpy.mock.resetCalls();
+        const callback = t.mock.fn();
         option.register(callback);
 
-        const writes = execFileSpy.calls.allArgs().filter(([, args]) => args[0] === "ADD");
-        expect(writes.length).toBe(option.parts.length);
+        const writes = execFileSpy.mock.calls
+          .map((call) => call.arguments)
+          .filter(([, args]) => args[0] === "ADD");
+        assert.equal(writes.length, option.parts.length);
         for (const [index, [file, args, options]] of writes.entries()) {
           const part = option.parts[index];
-          expect(file).toContain("reg.exe");
-          expect(options.windowsHide).toBe(true);
-          expect(options.shell).not.toBe(true);
-          expect(args[args.indexOf("/d") + 1]).toBe(part.value);
+          assert.ok(file.includes("reg.exe"));
+          assert.equal(options.windowsHide, true);
+          assert.notEqual(options.shell, true);
+          assert.equal(args[args.indexOf("/d") + 1], part.value);
         }
-        expect(callback).toHaveBeenCalledTimes(1);
+        assert.equal(callback.mock.callCount(), 1);
       }
     });
 
-    it("reports registration failures without claiming success or deleting obsolete keys", () => {
+    it("reports registration failures without claiming success or deleting obsolete keys", (t) => {
       const error = Object.assign(new Error("access denied"), { code: 5 });
-      execFileSpy.and.callFake((file, args, options, cb) => cb(error, ""));
-      const callback = jasmine.createSpy("registered");
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(error, ""));
+      const callback = t.mock.fn();
 
       winShell.fileContextMenu.register(callback);
 
-      expect(callback).toHaveBeenCalledOnceWith(error);
-      expect(execFileSpy.calls.allArgs().every(([, args]) => args[0] === "ADD")).toBe(true);
+      assert.deepEqual(
+        callback.mock.calls.map((call) => call.arguments),
+        [[error]],
+      );
+      assert.equal(
+        execFileSpy.mock.calls.map((call) => call.arguments).every(([, args]) => args[0] === "ADD"),
+        true,
+      );
     });
 
     it("queries the default value and parses it", function () {
-      execFileSpy.and.callFake((file, args, options, cb) =>
+      execFileSpy.mock.mockImplementation((file, args, options, cb) =>
         cb(null, "\r\nHKEY_CLASSES_ROOT\\.txt\r\n    (Default)    REG_SZ    txtfilelegacy\r\n\r\n"),
       );
 
@@ -139,14 +149,14 @@ describe("win-registry", function () {
         result = { err, item };
       });
 
-      expect(lastCall()[1]).toEqual(["QUERY", "HKCR\\.txt", "/ve"]);
-      expect(result.err).toBeNull();
-      expect(result.item.type).toBe("REG_SZ");
-      expect(result.item.value).toBe("txtfilelegacy");
+      assert.deepEqual(lastCall()[1], ["QUERY", "HKCR\\.txt", "/ve"]);
+      assert.equal(result.err, null);
+      assert.equal(result.item.type, "REG_SZ");
+      assert.equal(result.item.value, "txtfilelegacy");
     });
 
     it("queries a named value", function () {
-      execFileSpy.and.callFake((file, args, options, cb) =>
+      execFileSpy.mock.mockImplementation((file, args, options, cb) =>
         cb(null, "\r\nHKEY_CURRENT_USER\\X\r\n    Hidden    REG_DWORD    0x1\r\n\r\n"),
       );
 
@@ -155,60 +165,60 @@ describe("win-registry", function () {
         result = { err, item };
       });
 
-      expect(lastCall()[1]).toEqual(["QUERY", "HKCU\\X", "/v", "Hidden"]);
-      expect(result.item.name).toBe("Hidden");
-      expect(result.item.value).toBe("0x1");
+      assert.deepEqual(lastCall()[1], ["QUERY", "HKCU\\X", "/v", "Hidden"]);
+      assert.equal(result.item.name, "Hidden");
+      assert.equal(result.item.value, "0x1");
     });
 
     it("reports a missing value as null with the error forwarded", function () {
       const err = new Error("not found");
       err.code = 1;
-      execFileSpy.and.callFake((file, args, options, cb) => cb(err, ""));
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(err, ""));
 
       let result;
       new Registry({ hive: "HKCU", key: "\\Missing" }).get("", (e, item) => {
         result = { e, item };
       });
 
-      expect(result.e).toBe(err);
-      expect(result.item).toBeNull();
+      assert.equal(result.e, err);
+      assert.equal(result.item, null);
     });
 
     it("maps exit code 1 to keyExists=false", function () {
       const err = new Error("not found");
       err.code = 1;
-      execFileSpy.and.callFake((file, args, options, cb) => cb(err));
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(err));
 
       let result;
       new Registry({ hive: "HKCU", key: "\\Missing" }).keyExists((e, exists) => {
         result = { e, exists };
       });
 
-      expect(result.e).toBeNull();
-      expect(result.exists).toBe(false);
+      assert.equal(result.e, null);
+      assert.equal(result.exists, false);
     });
 
     it("reports keyExists=true when reg.exe succeeds", function () {
-      execFileSpy.and.callFake((file, args, options, cb) => cb(null, "some output"));
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(null, "some output"));
 
       let result;
       new Registry({ hive: "HKLM", key: "\\SOFTWARE" }).keyExists((e, exists) => {
         result = { e, exists };
       });
 
-      expect(result.exists).toBe(true);
+      assert.equal(result.exists, true);
     });
 
     it("deletes a key with DELETE /f", function () {
-      execFileSpy.and.callFake((file, args, options, cb) => cb(null, ""));
+      execFileSpy.mock.mockImplementation((file, args, options, cb) => cb(null, ""));
 
       let called = false;
       new Registry({ hive: "HKCU", key: "\\Gone" }).destroy(() => {
         called = true;
       });
 
-      expect(lastCall()[1]).toEqual(["DELETE", "HKCU\\Gone", "/f"]);
-      expect(called).toBe(true);
+      assert.deepEqual(lastCall()[1], ["DELETE", "HKCU\\Gone", "/f"]);
+      assert.equal(called, true);
     });
   });
 
@@ -227,7 +237,7 @@ describe("win-registry", function () {
           const item = await new Promise((resolve, reject) =>
             key.get("", (error, item) => (error ? reject(error) : resolve(item))),
           );
-          expect(item.value).toBe(value);
+          assert.equal(item.value, value);
         } finally {
           await new Promise((resolve, reject) =>
             key.destroy((error) => (error ? reject(error) : resolve())),
@@ -241,14 +251,14 @@ describe("win-registry", function () {
             err ? reject(err) : resolve(e),
           ),
         );
-        expect(exists).toBe(true);
+        assert.equal(exists, true);
 
         const missing = await new Promise((resolve, reject) =>
           new Registry({ hive: "HKCU", key: "\\Software\\LumineNoSuchKey_ZZZ" }).keyExists(
             (err, e) => (err ? reject(err) : resolve(e)),
           ),
         );
-        expect(missing).toBe(false);
+        assert.equal(missing, false);
       });
     });
   }

@@ -1,3 +1,6 @@
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 
@@ -7,11 +10,11 @@ const {
   parseCommitRecords,
   parseNameStatusTokens,
   parseBlamePorcelain,
-} = require("../src/repository-history");
-const GitRepositoryOperationProvider = require("../src/git-repository-operation-provider");
-const GitRepositoryHistoryProvider = require("../src/git-repository-history-provider");
-const CoreGitRepository = require("../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../src/git-repository-descriptor");
+} = require("../../src/repository-history");
+const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
+const GitRepositoryHistoryProvider = require("../../src/git-repository-history-provider");
+const CoreGitRepository = require("../../src/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
 
 async function createGitRepository(filePath, options) {
   return new CoreGitRepository(await discoverRepositoryDescriptorAsync(filePath), options);
@@ -62,19 +65,19 @@ describe("repository history", () => {
 
       const commits = parseCommitRecords(output);
 
-      expect(commits.length).toBe(2);
-      expect(commits[0].parents).toEqual(["b".repeat(40), "c".repeat(40)]);
-      expect(commits[0].body).toBe("First paragraph.\n\nSecond paragraph.");
-      expect(commits[0].author.name).toBe("Author");
-      expect(commits[0].author.date.toISOString()).toBe("2026-07-16T08:00:00.000Z");
-      expect(commits[1].parents).toEqual([]);
-      expect(commits[1].body).toBe("");
-      expect(Object.isFrozen(commits[0])).toBe(true);
-      expect(parseCommitRecords("")).toEqual([]);
+      assert.equal(commits.length, 2);
+      assert.deepEqual(commits[0].parents, ["b".repeat(40), "c".repeat(40)]);
+      assert.equal(commits[0].body, "First paragraph.\n\nSecond paragraph.");
+      assert.equal(commits[0].author.name, "Author");
+      assert.equal(commits[0].author.date.toISOString(), "2026-07-16T08:00:00.000Z");
+      assert.deepEqual(commits[1].parents, []);
+      assert.equal(commits[1].body, "");
+      assert.equal(Object.isFrozen(commits[0]), true);
+      assert.deepEqual(parseCommitRecords(""), []);
     });
 
     it("rejects a token stream with broken arity", () => {
-      expect(() => parseCommitRecords("only\0three\0fields\0")).toThrow();
+      assert.throws(() => parseCommitRecords("only\0three\0fields\0"));
     });
   });
 
@@ -93,15 +96,15 @@ describe("repository history", () => {
       const tabJoined = ["M\tchanged.txt", "R100\told.txt", "new.txt", ""].join("\0");
 
       const nulFiles = parseNameStatusTokens(nulSeparated);
-      expect(nulFiles).toEqual([
+      assert.deepEqual(nulFiles, [
         { path: "changed.txt", originalPath: null, status: "modified", similarity: null },
         { path: "new.txt", originalPath: "old.txt", status: "renamed", similarity: 100 },
         { path: "born.txt", originalPath: null, status: "added", similarity: null },
       ]);
 
       const tabFiles = parseNameStatusTokens(tabJoined);
-      expect(tabFiles[0].status).toBe("modified");
-      expect(tabFiles[1]).toEqual({
+      assert.equal(tabFiles[0].status, "modified");
+      assert.deepEqual(tabFiles[1], {
         path: "new.txt",
         originalPath: "old.txt",
         status: "renamed",
@@ -138,15 +141,15 @@ describe("repository history", () => {
 
       const lines = parseBlamePorcelain(output);
 
-      expect(lines.length).toBe(3);
-      expect(lines[0].sha).toBe(sha1);
-      expect(lines[0].author.name).toBe("First Author");
-      expect(lines[0].author.email).toBe("first@example.com");
-      expect(lines[1].sha).toBe(sha1);
-      expect(lines[1].author.name).toBe("First Author");
-      expect(lines[1].line).toBe(2);
-      expect(lines[2].sha).toBe(sha2);
-      expect(lines[2].summary).toBe("second commit");
+      assert.equal(lines.length, 3);
+      assert.equal(lines[0].sha, sha1);
+      assert.equal(lines[0].author.name, "First Author");
+      assert.equal(lines[0].author.email, "first@example.com");
+      assert.equal(lines[1].sha, sha1);
+      assert.equal(lines[1].author.name, "First Author");
+      assert.equal(lines[1].line, 2);
+      assert.equal(lines[2].sha, sha2);
+      assert.equal(lines[2].summary, "second commit");
     });
 
     it("accepts SHA-256 object ids", () => {
@@ -162,9 +165,9 @@ describe("repository history", () => {
         ].join("\n"),
       );
 
-      expect(lines.length).toBe(1);
-      expect(lines[0].sha).toBe(sha);
-      expect(lines[0].author.name).toBe("SHA-256 Author");
+      assert.equal(lines.length, 1);
+      assert.equal(lines[0].sha, sha);
+      assert.equal(lines[0].author.name, "SHA-256 Author");
     });
   });
 
@@ -206,17 +209,23 @@ describe("repository history", () => {
 
     it("paginates commit history with a stable cursor", async () => {
       const firstPage = await repo.getCommits({ limit: 2 });
-      expect(firstPage.commits.map((commit) => commit.subject)).toEqual(["rename", "second"]);
-      expect(firstPage.hasMore).toBe(true);
-      expect(firstPage.nextCursor).toEqual({ revision: "HEAD", skip: 2 });
-      expect(firstPage.commits[0].parents).toEqual([firstPage.commits[1].sha]);
+      assert.deepEqual(
+        firstPage.commits.map((commit) => commit.subject),
+        ["rename", "second"],
+      );
+      assert.equal(firstPage.hasMore, true);
+      assert.deepEqual(firstPage.nextCursor, { revision: "HEAD", skip: 2 });
+      assert.deepEqual(firstPage.commits[0].parents, [firstPage.commits[1].sha]);
 
       const secondPage = await repo.getCommits({ limit: 2, cursor: firstPage.nextCursor });
-      expect(secondPage.commits.map((commit) => commit.subject)).toEqual(["first"]);
-      expect(secondPage.hasMore).toBe(false);
-      expect(secondPage.nextCursor).toBeNull();
-      expect(secondPage.commits[0].parents).toEqual([]);
-      expect(secondPage.commits[0].author.name).toBe("Author One");
+      assert.deepEqual(
+        secondPage.commits.map((commit) => commit.subject),
+        ["first"],
+      );
+      assert.equal(secondPage.hasMore, false);
+      assert.equal(secondPage.nextCursor, null);
+      assert.deepEqual(secondPage.commits[0].parents, []);
+      assert.equal(secondPage.commits[0].author.name, "Author One");
     });
 
     it("returns UTF-8 commit metadata when Git config requests another output encoding", async () => {
@@ -228,9 +237,9 @@ describe("repository history", () => {
       const commit = await repo.getCommit("HEAD");
 
       for (const result of [page.commits[0], commit]) {
-        expect(result.author.name).toBe("Żaneta Test");
-        expect(result.subject).toBe("Żółć message");
-        expect(result.body).toBe("Treść wiadomości.");
+        assert.equal(result.author.name, "Żaneta Test");
+        assert.equal(result.subject, "Żółć message");
+        assert.equal(result.body, "Treść wiadomości.");
       }
     });
 
@@ -270,17 +279,16 @@ describe("repository history", () => {
       );
       const [commit] = parseCommitRecords(output);
 
-      expect(commit.sha).toBe(sha);
-      expect(commit.subject).toBe("Signed commit");
+      assert.equal(commit.sha, sha);
+      assert.equal(commit.subject, "Signed commit");
     });
 
     it("follows renames for path-limited history", async () => {
       const history = await repo.getCommits({ path: path.join(workingDirectory, "moved.txt") });
-      expect(history.commits.map((commit) => commit.subject)).toEqual([
-        "rename",
-        "second",
-        "first",
-      ]);
+      assert.deepEqual(
+        history.commits.map((commit) => commit.subject),
+        ["rename", "second", "first"],
+      );
     });
 
     it("limits history to literal file names containing glob metacharacters", async () => {
@@ -294,9 +302,12 @@ describe("repository history", () => {
       await operations.commit("modify different file");
 
       const history = await repo.getCommits({ path: "file[1].txt" });
-      expect(history.commits.map((commit) => commit.subject)).toEqual(["add ambiguous file names"]);
+      assert.deepEqual(
+        history.commits.map((commit) => commit.subject),
+        ["add ambiguous file names"],
+      );
       const missing = await repo.getCommits({ path: "file[12].txt" });
-      expect(missing.commits).toEqual([]);
+      assert.deepEqual(missing.commits, []);
     });
 
     it("walks all refs through a structured repository option", async () => {
@@ -309,35 +320,36 @@ describe("repository history", () => {
       const first = await repo.getCommits({ allRefs: true, limit: 1 });
       // Commits created within the same second have no defined relative order
       // in `git log --all`, so either branch tip may begin the first page.
-      expect(["side only", "rename"]).toContain(first.commits[0].subject);
-      expect(first.nextCursor).toEqual({ revision: "HEAD", allRefs: true, skip: 1 });
+      assert.ok(["side only", "rename"].includes(first.commits[0].subject));
+      assert.deepEqual(first.nextCursor, { revision: "HEAD", allRefs: true, skip: 1 });
       const rest = await repo.getCommits({ limit: 10, cursor: first.nextCursor });
       const subjects = [first.commits[0], ...rest.commits].map((commit) => commit.subject);
-      expect(subjects).toContain("side only");
-      expect(subjects).toContain("rename");
+      assert.ok(subjects.includes("side only"));
+      assert.ok(subjects.includes("rename"));
     });
 
     it("reads a commit with its changed-file summary and multiline body", async () => {
       const { commits } = await repo.getCommits();
       const renameCommit = await repo.getCommit(commits[0].sha);
       const renamedFile = renameCommit.changedFiles.find((file) => file.status === "renamed");
-      expect(renamedFile).toEqual({
+      assert.deepEqual(renamedFile, {
         path: "moved.txt",
         originalPath: "file.txt",
         status: "renamed",
         similarity: 100,
       });
-      expect(renameCommit.changedFiles.find((file) => file.path === "bin.dat").status).toBe(
+      assert.equal(
+        renameCommit.changedFiles.find((file) => file.path === "bin.dat").status,
         "added",
       );
 
       const bodyCommit = await repo.getCommit(commits[1].sha);
-      expect(bodyCommit.subject).toBe("second");
-      expect(bodyCommit.body).toBe("Body line one.\n\nBody line two.");
+      assert.equal(bodyCommit.subject, "second");
+      assert.equal(bodyCommit.body, "Body line one.\n\nBody line two.");
 
       const rootCommit = await repo.getCommit(commits[2].sha);
-      expect(rootCommit.parents).toEqual([]);
-      expect(rootCommit.changedFiles).toEqual([
+      assert.deepEqual(rootCommit.parents, []);
+      assert.deepEqual(rootCommit.changedFiles, [
         { path: "file.txt", originalPath: null, status: "added", similarity: null },
       ]);
     });
@@ -359,32 +371,39 @@ describe("repository history", () => {
       );
 
       const merge = await repo.getCommit("HEAD");
-      expect(merge.parents.length).toBe(2);
-      expect(merge.changedFiles).toContain({
-        path: "feature.txt",
-        originalPath: null,
-        status: "added",
-        similarity: null,
-      });
-      expect(merge.changedFiles.some((file) => file.path === "main.txt")).toBe(false);
+      assert.equal(merge.parents.length, 2);
+      assert.ok(
+        merge.changedFiles.some((file) =>
+          isDeepStrictEqual(file, {
+            path: "feature.txt",
+            originalPath: null,
+            status: "added",
+            similarity: null,
+          }),
+        ),
+      );
+      assert.equal(
+        merge.changedFiles.some((file) => file.path === "main.txt"),
+        false,
+      );
     });
 
     it("returns empty results for unknown full object ids", async () => {
-      expect(await repo.getCommit("f".repeat(40))).toBeNull();
-      expect(await repo.getCommit("f".repeat(64))).toBeNull();
-      expect((await repo.getCommits({ revision: "e".repeat(40) })).commits).toEqual([]);
-      expect((await repo.getCommits({ revision: "e".repeat(64) })).commits).toEqual([]);
+      assert.equal(await repo.getCommit("f".repeat(40)), null);
+      assert.equal(await repo.getCommit("f".repeat(64)), null);
+      assert.deepEqual((await repo.getCommits({ revision: "e".repeat(40) })).commits, []);
+      assert.deepEqual((await repo.getCommits({ revision: "e".repeat(64) })).commits, []);
     });
 
     it("reads file contents at arbitrary revisions", async () => {
-      expect(await repo.getFileAtRevision("moved.txt", "HEAD")).toBe("alpha\nBETA\n");
-      expect(await repo.getFileAtRevision("file.txt", "HEAD~2")).toBe("alpha\nbeta\n");
-      expect(await repo.getFileAtRevision("missing.txt", "HEAD")).toBeNull();
-      expect(await repo.getFileAtRevision("moved.txt", "HEAD~2")).toBeNull();
+      assert.equal(await repo.getFileAtRevision("moved.txt", "HEAD"), "alpha\nBETA\n");
+      assert.equal(await repo.getFileAtRevision("file.txt", "HEAD~2"), "alpha\nbeta\n");
+      assert.equal(await repo.getFileAtRevision("missing.txt", "HEAD"), null);
+      assert.equal(await repo.getFileAtRevision("moved.txt", "HEAD~2"), null);
 
       const buffer = await repo.getFileAtRevision("bin.dat", "HEAD", { encoding: "buffer" });
-      expect(Buffer.isBuffer(buffer)).toBe(true);
-      expect(Buffer.compare(buffer, Buffer.from([0, 1, 2, 255]))).toBe(0);
+      assert.equal(Buffer.isBuffer(buffer), true);
+      assert.equal(Buffer.compare(buffer, Buffer.from([0, 1, 2, 255])), 0);
     });
 
     // `git show <rev>:<path>` cannot resolve a path holding a glob
@@ -399,43 +418,43 @@ describe("repository history", () => {
       await operations.stageFiles([trackedPath]);
       await operations.commit("glob");
 
-      expect(await repo.getFileAtRevision(trackedPath, "HEAD")).toBe("one\ntwo\n");
-      expect(await repo.getFileAtRevision(trackedPath, "HEAD~1")).toBeNull();
-      expect(await repo.getFileAtRevision("[e] dir/absent[1].log", "HEAD")).toBeNull();
-      expect(await repo.getFileAtRevision("plain*.log", "HEAD")).toBeNull();
+      assert.equal(await repo.getFileAtRevision(trackedPath, "HEAD"), "one\ntwo\n");
+      assert.equal(await repo.getFileAtRevision(trackedPath, "HEAD~1"), null);
+      assert.equal(await repo.getFileAtRevision("[e] dir/absent[1].log", "HEAD"), null);
+      assert.equal(await repo.getFileAtRevision("plain*.log", "HEAD"), null);
     });
 
     it("reads blob contents by object id", async () => {
       const oid = (
         await runFixtureGit(operationProvider, ["rev-parse", "HEAD:moved.txt"], workingDirectory)
       ).trim();
-      expect(await repo.getBlob(oid)).toBe("alpha\nBETA\n");
+      assert.equal(await repo.getBlob(oid), "alpha\nBETA\n");
 
       const binOid = (
         await runFixtureGit(operationProvider, ["rev-parse", "HEAD:bin.dat"], workingDirectory)
       ).trim();
       const blob = await repo.getBlob(binOid, { encoding: "buffer" });
-      expect(Buffer.isBuffer(blob)).toBe(true);
-      expect(Buffer.compare(blob, Buffer.from([0, 1, 2, 255]))).toBe(0);
+      assert.equal(Buffer.isBuffer(blob), true);
+      assert.equal(Buffer.compare(blob, Buffer.from([0, 1, 2, 255])), 0);
 
-      expect(await repo.getBlob("0000000000000000000000000000000000000000")).toBeNull();
+      assert.equal(await repo.getBlob("0000000000000000000000000000000000000000"), null);
     });
 
     it("exposes describe, branch-contains, index file mode, and submodule paths", async () => {
       const { commits } = await repo.getCommits({ limit: 1 });
       const head = commits[0].sha;
 
-      expect(await repo.getDescription()).toMatch(/\S/);
-      expect(await repo.getBranchesContaining(head)).toEqual(["refs/heads/main"]);
-      expect(await repo.getFileMode("moved.txt")).toBe("100644");
-      expect(await repo.getFileMode("does-not-exist.txt")).toBeNull();
-      expect(await repo.getSubmodulePaths()).toEqual([]);
+      assert.match(await repo.getDescription(), /\S/);
+      assert.deepEqual(await repo.getBranchesContaining(head), ["refs/heads/main"]);
+      assert.equal(await repo.getFileMode("moved.txt"), "100644");
+      assert.equal(await repo.getFileMode("does-not-exist.txt"), null);
+      assert.deepEqual(await repo.getSubmodulePaths(), []);
 
       fs.writeFileSync(
         path.join(workingDirectory, ".gitmodules"),
         '[submodule "spaced"]\n\tpath = vendor/dir with space/żółć\n\turl = ../module.git\n',
       );
-      expect(await repo.getSubmodulePaths()).toEqual(["vendor/dir with space/żółć"]);
+      assert.deepEqual(await repo.getSubmodulePaths(), ["vendor/dir with space/żółć"]);
     });
 
     it("reads the index mode of literal paths containing glob metacharacters", async () => {
@@ -448,21 +467,21 @@ describe("repository history", () => {
         workingDirectory,
       );
 
-      expect(await repo.getFileMode("file1.txt")).toBe("100755");
-      expect(await repo.getFileMode("file[1].txt")).toBe("100644");
-      expect(await repo.getFileMode("file[12].txt")).toBeNull();
+      assert.equal(await repo.getFileMode("file1.txt"), "100755");
+      assert.equal(await repo.getFileMode("file[1].txt"), "100644");
+      assert.equal(await repo.getFileMode("file[12].txt"), null);
     });
 
     it("attributes blame lines to the right commits and authors", async () => {
       const blame = await repo.getBlame(path.join(workingDirectory, "moved.txt"));
-      expect(blame.lines.length).toBe(2);
-      expect(blame.lines[0].line).toBe(1);
-      expect(blame.lines[0].author.name).toBe("Author One");
-      expect(blame.lines[0].summary).toBe("first");
-      expect(blame.lines[1].line).toBe(2);
-      expect(blame.lines[1].author.name).toBe("Author Two");
-      expect(blame.lines[1].summary).toBe("second");
-      expect(blame.lines[0].sha).not.toBe(blame.lines[1].sha);
+      assert.equal(blame.lines.length, 2);
+      assert.equal(blame.lines[0].line, 1);
+      assert.equal(blame.lines[0].author.name, "Author One");
+      assert.equal(blame.lines[0].summary, "first");
+      assert.equal(blame.lines[1].line, 2);
+      assert.equal(blame.lines[1].author.name, "Author Two");
+      assert.equal(blame.lines[1].summary, "second");
+      assert.notEqual(blame.lines[0].sha, blame.lines[1].sha);
     });
 
     it("looks past a whitespace-only change when asked to", async () => {
@@ -475,11 +494,11 @@ describe("repository history", () => {
 
       const filePath = path.join(workingDirectory, "moved.txt");
       const attributed = await repo.getBlame(filePath);
-      expect(attributed.lines[0].author.name).toBe("Author Three");
+      assert.equal(attributed.lines[0].author.name, "Author Three");
 
       const ignoring = await repo.getBlame(filePath, { ignoreWhitespace: true });
-      expect(ignoring.lines[0].author.name).toBe("Author One");
-      expect(ignoring.lines[1].author.name).toBe("Author Two");
+      assert.equal(ignoring.lines[0].author.name, "Author One");
+      assert.equal(ignoring.lines[1].author.name, "Author Two");
     });
 
     it("resolves an empty page for an unborn repository", async () => {
@@ -488,7 +507,7 @@ describe("repository history", () => {
       const unbornRepo = await createGitRepository(unbornDirectory);
 
       try {
-        expect(await unbornRepo.getCommits()).toEqual({
+        assert.deepEqual(await unbornRepo.getCommits(), {
           commits: [],
           hasMore: false,
           nextCursor: null,

@@ -1,5 +1,7 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("path");
-const { conditionPromise, waitForFrames } = require("./helpers/async-spec-helpers");
+const { conditionPromise, waitForFrames } = require("../../spec/helpers/async-spec-helpers");
 
 function dispatchDrag(type, target, dataTransfer, x, y) {
   const event = new DragEvent(type, {
@@ -15,12 +17,16 @@ function dispatchDrag(type, target, dataTransfer, x, y) {
 
 function expectBounds(actual, expected) {
   for (const field of ["left", "top", "width", "height"]) {
-    expect(actual[field]).toBeCloseTo(expected[field], 3);
+    assert.ok(Math.abs(actual[field] - expected[field]) < 0.5 * 10 ** -3);
   }
 }
 
 describe("workspace drop preview rendering", () => {
-  const filePath = path.join(__dirname, "fixtures", "sample.js");
+  const filePath = path.join(
+    require("node:path").resolve(__dirname, "../../spec"),
+    "fixtures",
+    "sample.js",
+  );
   let workspaceElement,
     workspaceStyle,
     manager,
@@ -34,11 +40,10 @@ describe("workspace drop preview rendering", () => {
     reporterVisibility;
 
   beforeEach(() => {
-    jasmine.useRealClock();
     workspaceElement = lumine.workspace.getElement();
     workspaceStyle = workspaceElement.style.cssText;
     workspaceElement.style.cssText = `position: fixed; left: 17px; top: 23px; width: ${Math.min(640, window.innerWidth - 40)}px; height: ${Math.min(480, window.innerHeight - 60)}px;`;
-    jasmine.attachToDOM(workspaceElement);
+    globalThis.attachToDOM(workspaceElement);
     reporter = document.querySelector(".spec-reporter-container");
     if (reporter) {
       reporterVisibility = reporter.style.visibility;
@@ -94,7 +99,7 @@ describe("workspace drop preview rendering", () => {
       rect.left + rect.width / 2,
       rect.top + rect.height / 2,
     );
-    expect(event.defaultPrevented).toBe(true);
+    assert.equal(event.defaultPrevented, true);
     return { rect, dataTransfer };
   }
 
@@ -106,8 +111,8 @@ describe("workspace drop preview rendering", () => {
     // Exercise motion even when the test machine requests reduced motion.
     manager.overlay.style.setProperty("--lumine-reveal-transition", "120ms ease-out");
     const { rect, dataTransfer } = showFullPreview();
-    expect(transitionFor("opacity")).toBeDefined();
-    expect(transitionFor("transform")).toBeUndefined();
+    assert.notEqual(transitionFor("opacity"), undefined);
+    assert.equal(transitionFor("transform"), undefined);
     const x = rect.left + 5;
     const y = rect.top + rect.height / 2;
     dispatchDrag("dragover", item, dataTransfer, x, y);
@@ -121,10 +126,10 @@ describe("workspace drop preview rendering", () => {
     const overlay = manager.overlay;
     const { rect, dataTransfer, x, y, motion } = startLeftTransition();
     const midway = overlay.getBoundingClientRect();
-    expect(midway.width).toBeGreaterThan(rect.width / 2);
-    expect(midway.width).toBeLessThan(rect.width);
+    assert.ok(midway.width > rect.width / 2);
+    assert.ok(midway.width < rect.width);
     dispatchDrag("dragover", item, dataTransfer, x, y);
-    expect(transitionFor("transform")).toBe(motion);
+    assert.equal(transitionFor("transform"), motion);
 
     dispatchDrag("dragover", item, dataTransfer, rect.left + rect.width / 2, rect.top + 5);
     expectBounds(overlay.getBoundingClientRect(), midway);
@@ -144,7 +149,7 @@ describe("workspace drop preview rendering", () => {
       target.left + target.width / 2,
       target.top + target.height / 2,
     );
-    expect(transitionFor("transform")).toBeUndefined();
+    assert.equal(transitionFor("transform"), undefined);
     expectBounds(manager.overlay.getBoundingClientRect(), target);
   });
 
@@ -154,30 +159,30 @@ describe("workspace drop preview rendering", () => {
     const resized = itemViews.getBoundingClientRect();
     const x = resized.left + resized.width / 2;
     dispatchDrag("dragover", item, dataTransfer, x, y);
-    expect(transitionFor("transform")).toBeUndefined();
+    assert.equal(transitionFor("transform"), undefined);
     expectBounds(manager.overlay.getBoundingClientRect(), resized);
     dispatchDrag("dragover", item, dataTransfer, resized.left + 5, y);
-    expect(transitionFor("transform")).toBeDefined();
+    assert.notEqual(transitionFor("transform"), undefined);
   });
 
   it("uses the drop position and closes immediately during a transition", async () => {
     const { rect, dataTransfer, y } = startLeftTransition();
     dispatchDrag("drop", item, dataTransfer, rect.right - 5, y);
-    expect(manager.overlay.matches(":popover-open")).toBeFalse();
-    expect(manager.overlay.getAnimations()).toEqual([]);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
+    assert.deepEqual(manager.overlay.getAnimations(), []);
     await conditionPromise(() => !manager.activeClaim, "tree file drop");
     const [left, right] = pane.getParent().getChildren();
-    expect(left).toBe(pane);
-    expect(right.getActiveItem().getPath()).toBe(filePath);
+    assert.equal(left, pane);
+    assert.equal(right.getActiveItem().getPath(), filePath);
   });
 
   it("shows the destination immediately when animations are disabled", () => {
     workspaceElement.classList.add("disable-animations");
     try {
       const { rect, dataTransfer } = showFullPreview();
-      expect(manager.overlay.getAnimations()).toEqual([]);
+      assert.deepEqual(manager.overlay.getAnimations(), []);
       dispatchDrag("dragover", item, dataTransfer, rect.left + 5, rect.top + rect.height / 2);
-      expect(manager.overlay.getAnimations()).toEqual([]);
+      assert.deepEqual(manager.overlay.getAnimations(), []);
       expectBounds(manager.overlay.getBoundingClientRect(), {
         ...rect.toJSON(),
         width: rect.width / 2,
@@ -189,46 +194,46 @@ describe("workspace drop preview rendering", () => {
 
   it("paints above pane controls and indicators without intercepting the drag", () => {
     controls.focus();
-    expect(document.activeElement).toBe(controls);
+    assert.equal(document.activeElement, controls);
     const { rect } = showFullPreview();
     const overlay = manager.overlay;
     expectBounds(overlay.getBoundingClientRect(), rect);
-    expect(getComputedStyle(overlay).pointerEvents).toBe("none");
-    expect(overlay.matches(":popover-open")).toBe(true);
-    expect(document.activeElement).toBe(controls);
+    assert.equal(getComputedStyle(overlay).pointerEvents, "none");
+    assert.equal(overlay.matches(":popover-open"), true);
+    assert.equal(document.activeElement, controls);
 
     try {
       for (const element of [controls, indicator]) {
         const bounds = element.getBoundingClientRect();
         const x = bounds.left + bounds.width / 2;
         const y = bounds.top + bounds.height / 2;
-        expect(bounds.width).toBeGreaterThan(0);
-        expect(bounds.height).toBeGreaterThan(0);
-        expect(document.elementFromPoint(x, y)).toBe(element);
+        assert.ok(bounds.width > 0);
+        assert.ok(bounds.height > 0);
+        assert.equal(document.elementFromPoint(x, y), element);
         // Temporarily hit-test the visual-only preview to inspect its paint order.
         overlay.style.pointerEvents = "auto";
-        expect(document.elementFromPoint(x, y)).toBe(overlay);
+        assert.equal(document.elementFromPoint(x, y), overlay);
         overlay.style.pointerEvents = "none";
       }
     } finally {
       overlay.style.cssText = overlayStyle;
     }
     manager.clearActiveClaim();
-    expect(document.activeElement).toBe(controls);
+    assert.equal(document.activeElement, controls);
   });
 
   it("removes the preview from the top layer when a drag ends", () => {
     const { dataTransfer } = showFullPreview();
-    expect(manager.overlay.matches(":popover-open")).toBe(true);
+    assert.equal(manager.overlay.matches(":popover-open"), true);
     dispatchDrag("dragend", item, dataTransfer, 0, 0);
-    expect(manager.overlay.matches(":popover-open")).toBe(false);
-    expect(manager.activeClaim).toBe(null);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
+    assert.equal(manager.activeClaim, null);
   });
 
   for (const entry of [null, { isDirectory: true }]) {
     it(`closes a file preview for native folders with ${entry ? "readable" : "protected"} entry details`, () => {
       const { rect } = showFullPreview();
-      expect(manager.overlay.matches(":popover-open")).toBe(true);
+      assert.equal(manager.overlay.matches(":popover-open"), true);
       const dataTransfer = new DataTransfer();
       Object.defineProperty(dataTransfer, "items", {
         value: [{ kind: "file", webkitGetAsEntry: () => entry }],
@@ -242,9 +247,9 @@ describe("workspace drop preview rendering", () => {
         rect.top + rect.height / 2,
       );
 
-      expect(manager.overlay.classList.contains("visible")).toBe(false);
-      expect(manager.overlay.matches(":popover-open")).toBe(false);
-      expect(pane.getContainer().getPanes()).toEqual([pane]);
+      assert.equal(manager.overlay.classList.contains("visible"), false);
+      assert.equal(manager.overlay.matches(":popover-open"), false);
+      assert.deepEqual(pane.getContainer().getPanes(), [pane]);
     });
   }
 
@@ -265,7 +270,7 @@ describe("workspace drop preview rendering", () => {
         rect.left + rect.width / 2,
         rect.top + rect.height / 2,
       );
-      expect(observer.takeRecords().length).toBe(0);
+      assert.equal(observer.takeRecords().length, 0);
 
       workspaceElement.style.width = "451.625px";
       const resizedRect = itemViews.getBoundingClientRect();
@@ -277,7 +282,7 @@ describe("workspace drop preview rendering", () => {
         resizedRect.top + resizedRect.height / 2,
       );
       expectBounds(manager.overlay.getBoundingClientRect(), resizedRect);
-      expect(observer.takeRecords().length).toBe(1);
+      assert.equal(observer.takeRecords().length, 1);
     } finally {
       observer.disconnect();
     }
@@ -290,10 +295,10 @@ describe("workspace drop preview rendering", () => {
     workspaceElement.appendChild(replacement);
     try {
       manager.rebind(replacement);
-      expect(previousOverlay.matches(":popover-open")).toBe(false);
-      expect(previousOverlay.isConnected).toBe(false);
-      expect(manager.overlay.matches(":popover-open")).toBe(false);
-      expect(manager.activeClaim).toBe(null);
+      assert.equal(previousOverlay.matches(":popover-open"), false);
+      assert.equal(previousOverlay.isConnected, false);
+      assert.equal(manager.overlay.matches(":popover-open"), false);
+      assert.equal(manager.activeClaim, null);
     } finally {
       manager.rebind(workspaceElement);
       replacement.remove();
@@ -309,7 +314,7 @@ describe("workspace drop preview rendering", () => {
       const y = rect.top + rect.height * (horizontal ? 1 / 2 : before ? 1 / 6 : 5 / 6);
       const dataTransfer = treeFileDrag();
       const drag = dispatchDrag("dragover", item, dataTransfer, x, y);
-      expect(drag.defaultPrevented).toBe(true);
+      assert.equal(drag.defaultPrevented, true);
       expectBounds(manager.overlay.getBoundingClientRect(), {
         left: rect.left + (direction === "right" ? rect.width / 2 : 0),
         top: rect.top + (direction === "down" ? rect.height / 2 : 0),
@@ -318,7 +323,7 @@ describe("workspace drop preview rendering", () => {
       });
 
       const drop = dispatchDrag("drop", item, dataTransfer, x, y);
-      expect(drop.defaultPrevented).toBe(true);
+      assert.equal(drop.defaultPrevented, true);
       await conditionPromise(
         () => !manager.activeClaim && lumine.workspace.getCenter().getPanes().length === 2,
         "tree file split",
@@ -328,12 +333,13 @@ describe("workspace drop preview rendering", () => {
         .getPanes()
         .find((candidate) => candidate !== pane);
       const editor = destination.getActiveItem();
-      expect(lumine.workspace.isTextEditor(editor)).toBe(true);
-      expect(editor.getPath()).toBe(filePath);
-      expect(pane.getActiveItem()).toBe(item);
-      expect(lumine.workspace.paneForItem(item)).toBe(pane);
-      expect(pane.getParent().getOrientation()).toBe(horizontal ? "horizontal" : "vertical");
-      expect(pane.getParent().getChildren()).toEqual(
+      assert.equal(lumine.workspace.isTextEditor(editor), true);
+      assert.equal(editor.getPath(), filePath);
+      assert.equal(pane.getActiveItem(), item);
+      assert.equal(lumine.workspace.paneForItem(item), pane);
+      assert.equal(pane.getParent().getOrientation(), horizontal ? "horizontal" : "vertical");
+      assert.deepEqual(
+        pane.getParent().getChildren(),
         before ? [destination, pane] : [pane, destination],
       );
       await waitForFrames(() => editor.getElement().offsetHeight > 0, {
@@ -343,7 +349,7 @@ describe("workspace drop preview rendering", () => {
         editor.getElement().getBoundingClientRect(),
         destination.getElement().querySelector(":scope > .item-views").getBoundingClientRect(),
       );
-      expect(manager.overlay.matches(":popover-open")).toBe(false);
+      assert.equal(manager.overlay.matches(":popover-open"), false);
     });
   }
 });

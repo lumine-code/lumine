@@ -1,5 +1,7 @@
-const WindowContributionRegistry = require("../src/window-contribution-registry");
-const EditorWindow = require("../src/editor-window");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const WindowContributionRegistry = require("../../src/window-contribution-registry");
+const EditorWindow = require("../../src/editor-window");
 
 describe("WindowContributionRegistry", () => {
   let registry, windows;
@@ -37,14 +39,14 @@ describe("WindowContributionRegistry", () => {
     });
     const defaultMounts = mounted.length;
     addWindow();
-    expect(mounted.length).toBe(defaultMounts);
+    assert.equal(mounted.length, defaultMounts);
     registry.add({
       windows: "all",
       create: ({ document }) => ({ element: document.createElement("span"), dispose() {} }),
     });
     const future = addWindow();
-    expect(mounted.filter(({ presentation }) => presentation === future).length).toBe(1);
-    expect(new Set(mounted.map(({ element }) => element)).size).toBe(mounted.length);
+    assert.equal(mounted.filter(({ presentation }) => presentation === future).length, 1);
+    assert.equal(new Set(mounted.map(({ element }) => element)).size, mounted.length);
   });
 
   it("disposes only the closed window instance and then stops future mounts on registration disposal", () => {
@@ -62,15 +64,15 @@ describe("WindowContributionRegistry", () => {
     });
     const extra = addWindow();
     extra.destroy();
-    expect(releases).toEqual([extra]);
+    assert.deepEqual(releases, [extra]);
     registration.dispose();
-    expect(releases).toEqual([extra, lumine.workspace.getMainWindow()]);
+    assert.deepEqual(releases, [extra, lumine.workspace.getMainWindow()]);
     addWindow();
-    expect(releases.length).toBe(2);
+    assert.equal(releases.length, 2);
   });
 
-  it("cleans every factory instance even when a closed window client throws", () => {
-    const released = jasmine.createSpy("released");
+  it("cleans every factory instance even when a closed window client throws", (t) => {
+    const released = t.mock.fn();
     registry = new WindowContributionRegistry({
       workspace: lumine.workspace,
       mount: () => ({ destroy() {} }),
@@ -92,10 +94,10 @@ describe("WindowContributionRegistry", () => {
       }),
     });
     const extra = addWindow();
-    expect(() => extra.destroy()).toThrowError(AggregateError);
-    expect(released).toHaveBeenCalledTimes(1);
-    expect(lumine.workspace.getWindows()).not.toContain(extra);
-    expect(() => registry.dispose()).toThrowError(AggregateError);
-    expect(released).toHaveBeenCalledTimes(2);
+    assert.throws(() => extra.destroy(), AggregateError);
+    assert.equal(released.mock.callCount(), 1);
+    assert.ok(!lumine.workspace.getWindows().includes(extra));
+    assert.throws(() => registry.dispose(), AggregateError);
+    assert.equal(released.mock.callCount(), 2);
   });
 });

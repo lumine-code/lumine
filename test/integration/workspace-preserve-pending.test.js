@@ -1,3 +1,5 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("Workspace background openings that preserve pending items", () => {
   let workspace, pane;
 
@@ -27,14 +29,14 @@ describe("Workspace background openings that preserve pending items", () => {
       await started.promise;
       const preview = workspace.buildTextEditor();
       await workspace.open(preview, { pane, pending: true });
-      expect(pane.getPendingItem()).toBe(preview);
+      assert.equal(pane.getPendingItem(), preview);
       loading.resolve(target);
 
-      expect(await background).toBe(target);
-      expect(workspace.paneForItem(target)).toBe(pane);
-      expect(pane.getPendingItem()).toBe(preview);
-      expect(pane.getActiveItem()).toBe(preview);
-      expect(preview.isDestroyed()).toBeFalse();
+      assert.equal(await background, target);
+      assert.equal(workspace.paneForItem(target), pane);
+      assert.equal(pane.getPendingItem(), preview);
+      assert.equal(pane.getActiveItem(), preview);
+      assert.equal(preview.isDestroyed(), false);
     } finally {
       loading.resolve(target);
       await background;
@@ -51,7 +53,7 @@ describe("Workspace background openings that preserve pending items", () => {
       activateItem: false,
       activatePane: false,
     });
-    expect(result).toBe(preview);
-    expect(pane.getPendingItem()).toBe(preview);
+    assert.equal(result, preview);
+    assert.equal(pane.getPendingItem(), preview);
   });
 });

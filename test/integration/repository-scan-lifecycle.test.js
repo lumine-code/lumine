@@ -1,27 +1,37 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { Emitter } = require("@lumine-code/event-kit");
-const RepositoryDiscovery = require("../src/repository-discovery");
-const RepositoryRegistry = require("../src/repository-registry");
-const { deferred } = require("../src/file-watch-protocol");
+const RepositoryDiscovery = require("../../src/repository-discovery");
+const RepositoryRegistry = require("../../src/repository-registry");
+const { deferred } = require("../../src/file-watch-protocol");
 
 describe("Repository scan discovery ownership", () => {
   let directory, rootPath, emitter, project, registry, discovery, provider, notifications;
   let started, finish;
 
-  beforeEach(() => {
-    jasmine.useRealClock?.();
+  beforeEach((t) => {
     directory = fs.realpathSync.native(
       fs.mkdtempSync(path.join(os.tmpdir(), "lumine-scan-lifecycle-")),
     );
     rootPath = path.join(directory, "project");
-    fs.cpSync(path.join(__dirname, "fixtures", "git", "working-dir"), rootPath, {
-      recursive: true,
-    });
+    fs.cpSync(
+      path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "git",
+        "working-dir",
+      ),
+      rootPath,
+      {
+        recursive: true,
+      },
+    );
     fs.renameSync(path.join(rootPath, "git.git"), path.join(rootPath, ".git"));
     emitter = new Emitter();
-    notifications = { addWarning: jasmine.createSpy("addWarning") };
+    notifications = { addWarning: t.mock.fn() };
     registry = new RepositoryRegistry({
       config: { get: (key) => (key === "git.scanDepth" ? 0 : undefined) },
       notificationManager: notifications,
@@ -45,7 +55,7 @@ describe("Repository scan discovery ownership", () => {
     started = deferred();
     finish = deferred();
     const discover = provider.repositoryForPath.bind(provider);
-    spyOn(provider, "repositoryForPath").and.callFake(async (filePath) => {
+    t.mock.method(provider, "repositoryForPath", async (filePath) => {
       const repository = await discover(filePath);
       started.resolve(repository);
       await finish.promise;
@@ -63,10 +73,10 @@ describe("Repository scan discovery ownership", () => {
     fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
-  it("keeps the current startup scan's repository when an older scan abandons their shared lookup", async () => {
+  it("keeps the current startup scan's repository when an older scan abandons their shared lookup", async (t) => {
     const scans = [];
     const scanProjectRoots = registry.scanProjectRoots.bind(registry);
-    spyOn(registry, "scanProjectRoots").and.callFake((...args) => {
+    t.mock.method(registry, "scanProjectRoots", (...args) => {
       const scan = scanProjectRoots(...args);
       scans.push(scan);
       return scan;
@@ -74,7 +84,7 @@ describe("Repository scan discovery ownership", () => {
     const secondLookup = deferred();
     let lookups = 0;
     const lookup = project.repositoryForPathFromProviders;
-    spyOn(project, "repositoryForPathFromProviders").and.callFake((...args) => {
+    t.mock.method(project, "repositoryForPathFromProviders", (...args) => {
       const result = lookup(...args);
       if (++lookups === 2) secondLookup.resolve();
       return result;
@@ -88,11 +98,14 @@ describe("Repository scan discovery ownership", () => {
     const results = await Promise.allSettled(scans);
     await new Promise((resolve) => setImmediate(resolve));
 
-    expect(provider.repositoryForPath).toHaveBeenCalledTimes(1);
-    expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
-    expect(notifications.addWarning).not.toHaveBeenCalled();
-    expect(registry.getForPath(rootPath)).toBe(repository);
-    expect(repository.isDestroyed()).toBe(false);
+    assert.equal(provider.repositoryForPath.mock.callCount(), 1);
+    assert.deepEqual(
+      results.map((result) => result.status),
+      ["fulfilled", "fulfilled"],
+    );
+    assert.equal(notifications.addWarning.mock.callCount(), 0);
+    assert.equal(registry.getForPath(rootPath), repository);
+    assert.equal(repository.isDestroyed(), false);
   });
 
   it("lets one joined caller abandon a discovery while another caller commits it", async () => {
@@ -105,17 +118,17 @@ describe("Repository scan discovery ownership", () => {
     finish.resolve();
     const [first, second] = await Promise.all([firstLookup, secondLookup]);
 
-    expect(first).toBe(second);
+    assert.equal(first, second);
     project.abandonRepositoryForPath(first, rootPath);
-    expect(second.isDestroyed()).toBe(false);
+    assert.equal(second.isDestroyed(), false);
     project.commitRepositoryForPath(second, rootPath);
     registry.register(second);
 
-    expect(registry.getForPath(rootPath)).toBe(second);
-    expect(provider.getRepositoryForPath(rootPath)).toBe(second);
+    assert.equal(registry.getForPath(rootPath), second);
+    assert.equal(provider.getRepositoryForPath(rootPath), second);
   });
 
-  it("releases an unregistered discovery after every joined caller abandons it", async () => {
+  it("releases an unregistered discovery after every joined caller abandons it", async (t) => {
     const firstLookup = project.repositoryForPathFromProviders(rootPath, { refresh: true });
     await started.promise;
     const secondLookup = project.repositoryForPathFromProviders(rootPath, {
@@ -124,17 +137,17 @@ describe("Repository scan discovery ownership", () => {
     });
     finish.resolve();
     const [first, second] = await Promise.all([firstLookup, secondLookup]);
-    const destroyed = jasmine.createSpy("destroyed");
+    const destroyed = t.mock.fn();
     second.onDidDestroy(destroyed);
 
     project.abandonRepositoryForPath(first, rootPath);
-    expect(second.isDestroyed()).toBe(false);
+    assert.equal(second.isDestroyed(), false);
     project.abandonRepositoryForPath(second, rootPath);
 
-    expect(second.isDestroyed()).toBe(true);
-    expect(destroyed).toHaveBeenCalledTimes(1);
-    expect(provider.pendingDescriptorsByPath.size).toBe(0);
-    expect(discovery.repositoryPromisesByPath.size).toBe(0);
+    assert.equal(second.isDestroyed(), true);
+    assert.equal(destroyed.mock.callCount(), 1);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
+    assert.equal(discovery.repositoryPromisesByPath.size, 0);
   });
 
   it("keeps a settled candidate alive for a later caller using the exact-path cache", async () => {
@@ -145,13 +158,13 @@ describe("Repository scan discovery ownership", () => {
     const second = await project.repositoryForPathFromProviders(rootPath);
 
     project.abandonRepositoryForPath(first, rootPath);
-    expect(second.isDestroyed()).toBe(false);
+    assert.equal(second.isDestroyed(), false);
     project.commitRepositoryForPath(second, rootPath);
     registry.register(second);
 
-    expect(provider.repositoryForPath).toHaveBeenCalledTimes(1);
-    expect(registry.getForPath(rootPath)).toBe(second);
-    expect(provider.pendingDescriptorsByPath.size).toBe(0);
+    assert.equal(provider.repositoryForPath.mock.callCount(), 1);
+    assert.equal(registry.getForPath(rootPath), second);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
   });
 
   it("settles every provider claim when independent lookups resolve to the same candidate", async () => {
@@ -161,15 +174,15 @@ describe("Repository scan discovery ownership", () => {
     finish.resolve();
     const [first, second] = await Promise.all([firstLookup, secondLookup]);
 
-    expect(first).toBe(second);
+    assert.equal(first, second);
     project.abandonRepositoryForPath(first, rootPath);
-    expect(second.isDestroyed()).toBe(false);
+    assert.equal(second.isDestroyed(), false);
     project.commitRepositoryForPath(second, rootPath);
     registry.register(second);
 
-    expect(provider.repositoryForPath).toHaveBeenCalledTimes(2);
-    expect(provider.pendingDescriptorsByPath.size).toBe(0);
-    expect(registry.getForPath(rootPath)).toBe(second);
+    assert.equal(provider.repositoryForPath.mock.callCount(), 2);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
+    assert.equal(registry.getForPath(rootPath), second);
   });
 
   it("preserves a replacement's path cache when the previous candidate is abandoned", async () => {
@@ -179,7 +192,13 @@ describe("Repository scan discovery ownership", () => {
     const first = await firstLookup;
     fs.renameSync(path.join(rootPath, ".git"), path.join(directory, "old-metadata.git"));
     fs.cpSync(
-      path.join(__dirname, "fixtures", "git", "working-dir", "git.git"),
+      path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "git",
+        "working-dir",
+        "git.git",
+      ),
       path.join(rootPath, ".git"),
       {
         recursive: true,
@@ -193,12 +212,12 @@ describe("Repository scan discovery ownership", () => {
     project.commitRepositoryForPath(replacement, rootPath);
     registry.register(replacement);
 
-    expect(replacement).not.toBe(first);
-    expect(cached).toBe(replacement);
-    expect(provider.repositoryForPath).toHaveBeenCalledTimes(2);
-    expect(first.isDestroyed()).toBe(true);
-    expect(replacement.isDestroyed()).toBe(false);
-    expect(registry.getForPath(rootPath)).toBe(replacement);
+    assert.notEqual(replacement, first);
+    assert.equal(cached, replacement);
+    assert.equal(provider.repositoryForPath.mock.callCount(), 2);
+    assert.equal(first.isDestroyed(), true);
+    assert.equal(replacement.isDestroyed(), false);
+    assert.equal(registry.getForPath(rootPath), replacement);
   });
 
   it("releases a pending candidate through its original provider after that provider disappears", async () => {
@@ -209,19 +228,19 @@ describe("Repository scan discovery ownership", () => {
 
     registration.dispose();
     finish.resolve();
-    expect(await lookup).toBeNull();
+    assert.equal(await lookup, null);
     await new Promise((resolve) => setImmediate(resolve));
 
-    expect(repository.isDestroyed()).toBe(true);
-    expect(provider.pendingDescriptorsByPath.size).toBe(0);
-    expect(discovery.repositoryPromisesByPath.size).toBe(0);
+    assert.equal(repository.isDestroyed(), true);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
+    assert.equal(discovery.repositoryPromisesByPath.size, 0);
   });
 
-  it("discards a candidate destroyed while the scan awaits its final readiness guard", async () => {
+  it("discards a candidate destroyed while the scan awaits its final readiness guard", async (t) => {
     const guardStarted = deferred();
     const finishGuard = deferred();
     let checks = 0;
-    spyOn(registry, "isFileMoveDestinationAsync").and.callFake(async () => {
+    t.mock.method(registry, "isFileMoveDestinationAsync", async () => {
       if (++checks === 2) {
         guardStarted.resolve();
         await finishGuard.promise;
@@ -239,17 +258,17 @@ describe("Repository scan discovery ownership", () => {
       finishGuard.resolve();
     }
 
-    expect(await scan).toEqual([]);
-    expect(registry.getForPath(rootPath)).toBeNull();
-    expect(provider.pendingDescriptorsByPath.size).toBe(0);
+    assert.deepEqual(await scan, []);
+    assert.equal(registry.getForPath(rootPath), null);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
   });
 
   for (const state of ["current", "superseded", "destroyed"]) {
-    it(`reports a background scan rejection only while its registry generation is current (${state})`, async () => {
+    it(`reports a background scan rejection only while its registry generation is current (${state})`, async (t) => {
       const scanStarted = deferred();
       const rejected = deferred();
       const failure = new Error("Repository provider failed");
-      spyOn(registry, "scanProjectRoots").and.callFake(() => {
+      t.mock.method(registry, "scanProjectRoots", () => {
         scanStarted.resolve();
         return rejected.promise;
       });
@@ -264,12 +283,20 @@ describe("Repository scan discovery ownership", () => {
       await new Promise((resolve) => setImmediate(resolve));
 
       if (state === "current") {
-        expect(notifications.addWarning).toHaveBeenCalledOnceWith("Repository scan failed", {
-          detail: failure.message,
-          dismissable: true,
-        });
+        assert.deepEqual(
+          notifications.addWarning.mock.calls.map((call) => call.arguments),
+          [
+            [
+              "Repository scan failed",
+              {
+                detail: failure.message,
+                dismissable: true,
+              },
+            ],
+          ],
+        );
       } else {
-        expect(notifications.addWarning).not.toHaveBeenCalled();
+        assert.equal(notifications.addWarning.mock.callCount(), 0);
       }
     });
   }

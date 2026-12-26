@@ -1,10 +1,12 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("base custom control focus", () => {
   it("provides a keyboard ring for non-text controls without a UI theme", () => {
     const host = document.createElement("div");
     host.style.cssText = "--use-custom-controls: true; --accent-indicator-color: rgb(20,80,180);";
     const text = document.createElement("input");
     host.appendChild(text);
-    jasmine.attachToDOM(host);
+    globalThis.attachToDOM(host);
     try {
       text.focus();
       for (const type of ["radio", "toggle", "range", "select", "color"]) {
@@ -13,10 +15,8 @@ describe("base custom control focus", () => {
         control.className = `input-${type}`;
         host.appendChild(control);
         control.focus();
-        expect(control.matches(":focus-visible")).withContext(type).toBe(true);
-        expect(getComputedStyle(control).boxShadow)
-          .withContext(type)
-          .toBe("rgb(20, 80, 180) 0px 0px 0px 2px");
+        assert.equal(control.matches(":focus-visible"), true, type);
+        assert.equal(getComputedStyle(control).boxShadow, "rgb(20, 80, 180) 0px 0px 0px 2px", type);
       }
     } finally {
       host.remove();
@@ -31,15 +31,15 @@ describe("base custom control focus", () => {
     checkbox.type = "checkbox";
     checkbox.className = "input-checkbox";
     host.append(text, checkbox);
-    jasmine.attachToDOM(host);
+    globalThis.attachToDOM(host);
     try {
       // Programmatic focus preserves the previous control's visible focus state.
       text.focus();
       checkbox.focus();
-      expect(checkbox.matches(":focus-visible")).toBe(true);
+      assert.equal(checkbox.matches(":focus-visible"), true);
       const style = getComputedStyle(checkbox);
-      expect(style.outlineStyle).toBe("none");
-      expect(style.boxShadow).toBe("rgb(20, 80, 180) 0px 0px 0px 2px");
+      assert.equal(style.outlineStyle, "none");
+      assert.equal(style.boxShadow, "rgb(20, 80, 180) 0px 0px 0px 2px");
     } finally {
       host.remove();
     }

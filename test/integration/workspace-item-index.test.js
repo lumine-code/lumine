@@ -1,3 +1,5 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 
@@ -37,25 +39,25 @@ describe("Workspace pane item lookup", () => {
     };
   }
 
-  it("finds attached items and misses by URI or key without walking panes or other tabs", () => {
+  it("finds attached items and misses by URI or key without walking panes or other tabs", (t) => {
     const other = view("tool://other");
     const target = view("tool://target", "tool:main");
     pane.addItem(other);
     pane.addItem(target);
-    const paths = spyOn(other, "getPath").and.callThrough();
-    const uris = spyOn(other, "getURI").and.callThrough();
-    const tabs = spyOn(pane, "getItems").and.callThrough();
-    const panes = spyOn(workspace, "getPanes").and.callThrough();
-    const items = spyOn(workspace, "getPaneItems").and.callThrough();
+    const paths = t.mock.method(other, "getPath");
+    const uris = t.mock.method(other, "getURI");
+    const tabs = t.mock.method(pane, "getItems");
+    const panes = t.mock.method(workspace, "getPanes");
+    const items = t.mock.method(workspace, "getPaneItems");
     for (let i = 0; i < 50; i++) {
-      expect(workspace.getPaneItemForURI(target.uri)).toBe(target);
-      expect(workspace.getPaneItemForSingletonKey(target.key)).toBe(target);
-      expect(workspace.paneForURI(target.uri)).toBe(pane);
-      expect(workspace.paneContainerForURI(target.uri)).toBe(workspace.getCenter());
-      expect(workspace.getPaneItemForURI("tool://missing")).toBeUndefined();
-      expect(workspace.getPaneItemsForURI(target.uri.toUpperCase())).toEqual([]);
+      assert.equal(workspace.getPaneItemForURI(target.uri), target);
+      assert.equal(workspace.getPaneItemForSingletonKey(target.key), target);
+      assert.equal(workspace.paneForURI(target.uri), pane);
+      assert.equal(workspace.paneContainerForURI(target.uri), workspace.getCenter());
+      assert.equal(workspace.getPaneItemForURI("tool://missing"), undefined);
+      assert.deepEqual(workspace.getPaneItemsForURI(target.uri.toUpperCase()), []);
     }
-    for (const spy of [paths, uris, tabs, panes, items]) expect(spy).not.toHaveBeenCalled();
+    for (const spy of [paths, uris, tabs, panes, items]) assert.equal(spy.mock.callCount(), 0);
   });
 
   it("combines editors and custom views in live tab order and returns independent snapshots", () => {
@@ -71,30 +73,30 @@ describe("Workspace pane item lookup", () => {
     const split = editor.copy();
     const right = pane.splitRight({ items: [split] });
     const lookup = () => workspace.getPaneItemsForURI(file);
-    expect(lookup()).toEqual([editor, preview, split]);
+    assert.deepEqual(lookup(), [editor, preview, split]);
     lookup().splice(0);
     pane.moveItem(preview, 0);
-    expect(workspace.getPaneItemForURI(file)).toBe(preview);
+    assert.equal(workspace.getPaneItemForURI(file), preview);
     pane.moveItemToPane(preview, right, 1);
-    expect(lookup()).toEqual([editor, split, preview]);
+    assert.deepEqual(lookup(), [editor, split, preview]);
     editor.getBuffer().setPath(file + ".moved");
-    expect(lookup()).toEqual([preview]);
-    expect(workspace.getPaneItemsForURI(file + ".moved")).toEqual([editor, split]);
+    assert.deepEqual(lookup(), [preview]);
+    assert.deepEqual(workspace.getPaneItemsForURI(file + ".moved"), [editor, split]);
     preview.destroy();
-    expect(lookup()).toEqual([]);
-    expect(workspace.getPaneItemForURI(alias.uri)).toBe(alias);
+    assert.deepEqual(lookup(), []);
+    assert.equal(workspace.getPaneItemForURI(alias.uri), alias);
   });
 
   it("updates singleton and URI membership before delivery and ignores retired observers", () => {
     const item = view("tool://first", "tool:first");
     pane.addItem(item);
     const listener = workspace.onDidChangePaneItemURI(({ oldURI, newURI }) => {
-      expect(oldURI).toBe("tool://first");
-      expect(newURI).toBe("tool://second");
-      expect(workspace.getPaneItemForURI(oldURI)).toBeUndefined();
-      expect(workspace.getPaneItemForURI(newURI)).toBe(item);
-      expect(workspace.getPaneItemForSingletonKey("tool:first")).toBeUndefined();
-      expect(workspace.getPaneItemForSingletonKey("tool:second")).toBe(item);
+      assert.equal(oldURI, "tool://first");
+      assert.equal(newURI, "tool://second");
+      assert.equal(workspace.getPaneItemForURI(oldURI), undefined);
+      assert.equal(workspace.getPaneItemForURI(newURI), item);
+      assert.equal(workspace.getPaneItemForSingletonKey("tool:first"), undefined);
+      assert.equal(workspace.getPaneItemForSingletonKey("tool:second"), item);
     });
     try {
       item.uri = "tool://second";
@@ -103,10 +105,10 @@ describe("Workspace pane item lookup", () => {
       pane.removeItem(item, false);
       item.uri = "tool://third";
       item.emitter.emit("uri");
-      expect(workspace.getPaneItemForSingletonKey(item.key)).toBeUndefined();
-      expect(workspace.getPaneItemForURI(item.uri)).toBeUndefined();
+      assert.equal(workspace.getPaneItemForSingletonKey(item.key), undefined);
+      assert.equal(workspace.getPaneItemForURI(item.uri), undefined);
       pane.addItem(item);
-      expect(workspace.getPaneItemForURI(item.uri)).toBe(item);
+      assert.equal(workspace.getPaneItemForURI(item.uri), item);
     } finally {
       listener.dispose();
     }
@@ -128,8 +130,8 @@ describe("Workspace pane item lookup", () => {
     const calls = [];
     const listener = workspace.onDidChangePaneItemURI(({ item }) => {
       if (!calls.length) {
-        expect(workspace.getPaneItemsForURI("tool://old")).toEqual([]);
-        expect(workspace.getPaneItemsForURI(doc.path)).toEqual(layout);
+        assert.deepEqual(workspace.getPaneItemsForURI("tool://old"), []);
+        assert.deepEqual(workspace.getPaneItemsForURI(doc.path), layout);
       }
       calls.push(item);
     });
@@ -140,51 +142,54 @@ describe("Workspace pane item lookup", () => {
         item.emitter.emit("uri");
         item.emitter.emit("path");
       }
-      expect(reads).toBeLessThanOrEqual(6 * views.length);
-      expect(calls).toEqual(views);
+      assert.ok(reads <= 6 * views.length);
+      assert.deepEqual(calls, views);
     } finally {
       listener.dispose();
     }
   });
 
-  it("releases valid observers when an optional hook returns no subscription", () => {
+  it("releases valid observers when an optional hook returns no subscription", (t) => {
     const item = view("tool://optional");
     delete item.getSingletonKey;
-    const dispose = jasmine.createSpy("dispose");
+    const dispose = t.mock.fn();
     item.onDidChangeURI = () => undefined;
     item.onDidChangePath = () => new Disposable(dispose);
     pane.addItem(item);
     pane.removeItem(item, false);
-    expect(dispose).toHaveBeenCalledTimes(1);
-    expect(workspace.getPaneItemsForURI(item.uri)).toEqual([]);
+    assert.equal(dispose.mock.callCount(), 1);
+    assert.deepEqual(workspace.getPaneItemsForURI(item.uri), []);
   });
 
-  it("rejects an invalid subscription at registration and releases previous observers", () => {
+  it("rejects an invalid subscription at registration and releases previous observers", (t) => {
     const item = view("tool://invalid");
     delete item.getSingletonKey;
-    const dispose = jasmine.createSpy("dispose");
+    const dispose = t.mock.fn();
     item.onDidChangeURI = () => new Disposable(dispose);
     item.onDidChangePath = () => ({});
-    expect(() => pane.addItem(item)).toThrowError(TypeError, "Expected a pane item disposable.");
-    expect(dispose).toHaveBeenCalledTimes(1);
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(workspace.getPaneItemsForURI(item.uri)).toEqual([]);
+    assert.throws(
+      () => pane.addItem(item),
+      (error) => error instanceof TypeError && error.message === "Expected a pane item disposable.",
+    );
+    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.deepEqual(workspace.getPaneItemsForURI(item.uri), []);
   });
 
-  it("releases a partially registered view when its path subscription fails", () => {
+  it("releases a partially registered view when its path subscription fails", (t) => {
     const item = view("tool://broken");
-    const dispose = jasmine.createSpy("dispose");
+    const dispose = t.mock.fn();
     item.onDidChangeURI = () => new Disposable(dispose);
     delete item.getSingletonKey;
     item.onDidChangePath = () => {
       throw new Error("failed path subscription");
     };
-    expect(() => pane.addItem(item)).toThrowError("failed path subscription");
-    expect(dispose).toHaveBeenCalledTimes(1);
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(workspace.getPaneItemsForURI(item.uri)).toEqual([]);
+    assert.throws(() => pane.addItem(item), { message: "failed path subscription" });
+    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.deepEqual(workspace.getPaneItemsForURI(item.uri), []);
     delete item.onDidChangePath;
     pane.addItem(item);
-    expect(workspace.getPaneItemsForURI(item.uri)).toEqual([item]);
+    assert.deepEqual(workspace.getPaneItemsForURI(item.uri), [item]);
   });
 });

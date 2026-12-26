@@ -1,8 +1,10 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const temp = require("@lumine-code/fs-temp");
 const fs = require("fs");
 const path = require("path");
-const { watchFile, watchDirectory } = require("../src/file-watch");
-const { conditionPromise } = require("./helpers/async-spec-helpers");
+const { watchFile, watchDirectory } = require("../../src/file-watch");
+const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 temp.track();
 
@@ -13,7 +15,6 @@ describe("watchFile", function () {
   let root;
 
   beforeEach(function () {
-    jasmine.useRealClock();
     handles = [];
     unresolvedRoot = temp.mkdirSync("watch-file-spec-");
     root = fs.realpathSync.native(unresolvedRoot);
@@ -41,7 +42,7 @@ describe("watchFile", function () {
   }
 
   it("rejects a missing path at the API boundary", function () {
-    expect(() => watchFile(undefined)).toThrowError(TypeError);
+    assert.throws(() => watchFile(undefined), TypeError);
   });
 
   it("reports an external write to a file named by its real path", async function () {
@@ -64,7 +65,7 @@ describe("watchFile", function () {
     fs.readFileSync(file);
     await new Promise((resolve) => setTimeout(resolve, 200));
 
-    expect(changes).toEqual([]);
+    assert.deepEqual(changes, []);
   });
 
   // The shape every consumer in the config directory has: `getConfigDirPath()`
@@ -190,7 +191,7 @@ describe("watchFile", function () {
       () => events.some((event) => event.action === "deleted"),
       "rename-away deletion",
     );
-    expect(handle.path).toBe(file);
+    assert.equal(handle.path, file);
     fs.writeFileSync(file, "recreated");
     await conditionPromise(() => events.some((event) => event.action === "created"), "recreation");
   });
@@ -208,7 +209,10 @@ describe("watchFile", function () {
       () => events.some((event) => event.action === "updated"),
       "atomic replacement",
     );
-    expect(events.some((event) => event.action === "deleted")).toBe(false);
+    assert.equal(
+      events.some((event) => event.action === "deleted"),
+      false,
+    );
     const count = events.length;
     fs.writeFileSync(file, "later external write");
     await conditionPromise(() => events.length > count, "post-replacement write");

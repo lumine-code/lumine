@@ -1,7 +1,9 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("distinct shared status surfaces", () => {
   it("keeps severity colors in alerts, tables and form addons independent of the UI backdrop", () => {
     const host = document.createElement("div");
-    jasmine.attachToDOM(host);
+    globalThis.attachToDOM(host);
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d");
@@ -34,9 +36,7 @@ describe("distinct shared status surfaces", () => {
             ]) {
               const actual = rgba(style[property]);
               for (const [channel, value] of rgba(expected).entries())
-                expect(Math.abs(actual[channel] - value))
-                  .withContext(`${status} ${property}`)
-                  .toBeLessThanOrEqual(1);
+                assert.ok(Math.abs(actual[channel] - value) <= 1, `${status} ${property}`);
             }
           }
         }

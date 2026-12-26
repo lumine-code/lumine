@@ -1,9 +1,19 @@
+const { describe, mock, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 
 describe("Workspace window-local opening", () => {
-  const file = path.join(__dirname, "fixtures", "sample.js");
-  const otherFile = path.join(__dirname, "fixtures", "sample.txt");
+  const file = path.join(
+    require("node:path").resolve(__dirname, "../../spec"),
+    "fixtures",
+    "sample.js",
+  );
+  const otherFile = path.join(
+    require("node:path").resolve(__dirname, "../../spec"),
+    "fixtures",
+    "sample.txt",
+  );
   let workspace, mainPane, auxiliary, anchor, registrations;
 
   function local(options = {}) {
@@ -16,7 +26,7 @@ describe("Workspace window-local opening", () => {
       getURI: () => uri,
       getTitle: () => "Window viewer",
       getSingletonKey: () => singletonKey,
-      destroy: jasmine.createSpy("destroy viewer"),
+      destroy: mock.fn(),
     };
   }
 
@@ -33,9 +43,8 @@ describe("Workspace window-local opening", () => {
   }
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    globalThis.attachToDOM(workspace.getElement());
     registrations = new CompositeDisposable();
     mainPane = workspace.getMainWindow().getEditorContainer().getActivePane();
     auxiliary = await workspace.openEditorWindow({ show: false });
@@ -50,40 +59,46 @@ describe("Workspace window-local opening", () => {
   it("reuses only in the requested window and leaves boolean search global", async () => {
     const main = await workspace.open(file, { pane: mainPane, opener: "text-editor" });
     const item = await workspace.open(file, local({ opener: "text-editor" }));
-    expect(item).not.toBe(main);
-    expect(workspace.paneForItem(item)).toBe(anchor);
+    assert.notEqual(item, main);
+    assert.equal(workspace.paneForItem(item), anchor);
     const beside = anchor.splitRight({ activate: false });
 
-    expect(await workspace.open(file, local({ pane: beside, opener: "text-editor" }))).toBe(item);
+    assert.equal(await workspace.open(file, local({ pane: beside, opener: "text-editor" })), item);
     const mainOnly = await workspace.open(otherFile, { pane: mainPane, opener: "text-editor" });
-    expect(
+    assert.equal(
       await workspace.open(otherFile, {
         pane: beside,
         searchAllPanes: true,
         opener: "text-editor",
       }),
-    ).toBe(mainOnly);
-    expect(beside.getItems()).toEqual([]);
+      mainOnly,
+    );
+    assert.deepEqual(beside.getItems(), []);
   });
 
-  it("matches the requested opener in the window before routing a sibling split", async () => {
+  it("matches the requested opener in the window before routing a sibling split", async (t) => {
     const main = viewer(file);
     const localViewer = viewer(file);
-    const open = jasmine.createSpy("window opener").and.returnValues(main, localViewer);
+    const open = t.mock.fn(
+      (
+        (values) => () =>
+          values.shift()
+      )([main, localViewer]),
+    );
     register(open, (item) => item === main || item === localViewer);
     const opener = "window-route-viewer";
     await workspace.open(file, { pane: mainPane, opener });
     const incompatible = await workspace.open(file, local({ opener: "text-editor" }));
 
     const options = local({ split: "right", reuseSplitSibling: true, opener });
-    expect(await workspace.open(file, options)).toBe(localViewer);
+    assert.equal(await workspace.open(file, options), localViewer);
     const sibling = anchor.findRightmostSibling();
-    expect(sibling).not.toBe(anchor);
-    expect(workspace.paneForItem(localViewer)).toBe(sibling);
-    expect(anchor.getItems()).toContain(incompatible);
-    expect(await workspace.open(file, options)).toBe(localViewer);
-    expect(open).toHaveBeenCalledTimes(2);
-    expect(auxiliary.getEditorContainer().getPanes()).toEqual([anchor, sibling]);
+    assert.notEqual(sibling, anchor);
+    assert.equal(workspace.paneForItem(localViewer), sibling);
+    assert.ok(anchor.getItems().includes(incompatible));
+    assert.equal(await workspace.open(file, options), localViewer);
+    assert.equal(open.mock.callCount(), 2);
+    assert.deepEqual(auxiliary.getEditorContainer().getPanes(), [anchor, sibling]);
   });
 
   for (const [direction, splitMethod, findSibling, opposite, findOpposite] of [
@@ -94,18 +109,18 @@ describe("Workspace window-local opening", () => {
       const sibling = anchor[splitMethod]({ activate: false });
       mainPane.activate();
       const item = await workspace.open(file, local({ split: direction, reuseSplitSibling: true }));
-      expect(workspace.paneForItem(item)).toBe(sibling);
-      expect(anchor[findSibling]()).toBe(sibling);
-      expect(auxiliary.getEditorContainer().getPanes()).toEqual([anchor, sibling]);
+      assert.equal(workspace.paneForItem(item), sibling);
+      assert.equal(anchor[findSibling](), sibling);
+      assert.deepEqual(auxiliary.getEditorContainer().getPanes(), [anchor, sibling]);
 
       const split = await workspace.open(
         otherFile,
         local({ split: opposite, reuseSplitSibling: true }),
       );
-      expect(workspace.paneForItem(split)).toBe(anchor[findOpposite]());
-      expect(workspace.paneForItem(split)).not.toBe(anchor);
-      expect(auxiliary.getEditorContainer().getPanes()).toHaveSize(3);
-      expect(workspace.getMainWindow().getEditorContainer().getPanes()).toEqual([mainPane]);
+      assert.equal(workspace.paneForItem(split), anchor[findOpposite]());
+      assert.notEqual(workspace.paneForItem(split), anchor);
+      assert.equal(auxiliary.getEditorContainer().getPanes().length, 3);
+      assert.deepEqual(workspace.getMainWindow().getEditorContainer().getPanes(), [mainPane]);
     });
   }
 
@@ -114,48 +129,53 @@ describe("Workspace window-local opening", () => {
     const next = await workspace.open(file, local({ split: "right" }));
     const legacy = await workspace.open(file, local({ searchAllPanes: true, split: "right" }));
 
-    expect(new Set([original, next, legacy]).size).toBe(3);
-    expect(auxiliary.getEditorContainer().getPanes()).toHaveSize(3);
-    expect(workspace.paneForItem(original)).toBe(anchor);
-    expect(workspace.paneForItem(next)).not.toBe(anchor);
-    expect(workspace.paneForItem(legacy)).not.toBe(workspace.paneForItem(next));
+    assert.equal(new Set([original, next, legacy]).size, 3);
+    assert.equal(auxiliary.getEditorContainer().getPanes().length, 3);
+    assert.equal(workspace.paneForItem(original), anchor);
+    assert.notEqual(workspace.paneForItem(next), anchor);
+    assert.notEqual(workspace.paneForItem(legacy), workspace.paneForItem(next));
   });
 
-  it("refuses an item or singleton already owned by another window", async () => {
+  it("refuses an item or singleton already owned by another window", async (t) => {
     const existing = viewer(file, "window-route-singleton");
     await workspace.open(existing, { pane: mainPane });
     const selected = await workspace.open(otherFile, { pane: mainPane });
     const candidate = viewer(file, "window-route-singleton");
-    const open = jasmine.createSpy("window opener").and.returnValues(existing, candidate);
+    const open = t.mock.fn(
+      (
+        (values) => () =>
+          values.shift()
+      )([existing, candidate]),
+    );
     register(open);
-    const activate = spyOn(mainPane, "activate").and.callThrough();
+    const activate = t.mock.method(mainPane, "activate");
 
-    expect(await workspace.open(existing, local())).toBeUndefined();
-    expect(await workspace.open(file, local({ opener: "window-route-viewer" }))).toBeUndefined();
-    expect(await workspace.open(file, local({ opener: "window-route-viewer" }))).toBeUndefined();
-    expect(open).toHaveBeenCalledTimes(2);
-    expect(candidate.destroy).toHaveBeenCalledTimes(1);
-    expect(existing.destroy).not.toHaveBeenCalled();
-    expect(workspace.paneForItem(existing)).toBe(mainPane);
-    expect(mainPane.getActiveItem()).toBe(selected);
-    expect(activate).not.toHaveBeenCalled();
-    expect(anchor.getItems()).toEqual([]);
+    assert.equal(await workspace.open(existing, local()), undefined);
+    assert.equal(await workspace.open(file, local({ opener: "window-route-viewer" })), undefined);
+    assert.equal(await workspace.open(file, local({ opener: "window-route-viewer" })), undefined);
+    assert.equal(open.mock.callCount(), 2);
+    assert.equal(candidate.destroy.mock.callCount(), 1);
+    assert.equal(existing.destroy.mock.callCount(), 0);
+    assert.equal(workspace.paneForItem(existing), mainPane);
+    assert.equal(mainPane.getActiveItem(), selected);
+    assert.equal(activate.mock.callCount(), 0);
+    assert.deepEqual(anchor.getItems(), []);
   });
 
-  it("cancels activation if the item is moved to another window during publication", async () => {
+  it("cancels activation if the item is moved to another window during publication", async (t) => {
     const item = viewer(file);
     await workspace.open(item, local());
     const selected = await workspace.open(otherFile, { pane: mainPane });
-    spyOn(workspace, "itemOpened").and.callFake(() => {
+    t.mock.method(workspace, "itemOpened", () => {
       anchor.removeItem(item, true, { preservePane: true });
       mainPane.addItem(item);
     });
 
-    expect(await workspace.open(item, local())).toBeUndefined();
-    expect(workspace.paneForItem(item)).toBe(mainPane);
-    expect(mainPane.getActiveItem()).toBe(selected);
-    expect(anchor.isDestroyed()).toBeFalse();
-    expect(item.destroy).not.toHaveBeenCalled();
+    assert.equal(await workspace.open(item, local()), undefined);
+    assert.equal(workspace.paneForItem(item), mainPane);
+    assert.equal(mainPane.getActiveItem(), selected);
+    assert.equal(anchor.isDestroyed(), false);
+    assert.equal(item.destroy.mock.callCount(), 0);
   });
 
   it("does not return a result that a did-open subscriber moves out of the window", async () => {
@@ -168,32 +188,35 @@ describe("Workspace window-local opening", () => {
       }),
     );
 
-    expect(await workspace.open(item, local())).toBeUndefined();
-    expect(workspace.paneForItem(item)).toBe(mainPane);
-    expect(item.destroy).not.toHaveBeenCalled();
+    assert.equal(await workspace.open(item, local()), undefined);
+    assert.equal(workspace.paneForItem(item), mainPane);
+    assert.equal(item.destroy.mock.callCount(), 0);
   });
 
-  it("requires an explicit pane and cancels an open whose requested pane closes", async () => {
-    await expectAsync(workspace.open(file, { searchAllPanes: "window" })).toBeRejectedWithError(
-      TypeError,
-      /requires an explicit pane/,
+  it("requires an explicit pane and cancels an open whose requested pane closes", async (t) => {
+    await assert.rejects(
+      workspace.open(file, { searchAllPanes: "window" }),
+      (error) => error instanceof TypeError && /requires an explicit pane/.test(error.message),
     );
     const neighbor = anchor.splitRight({ activate: false });
     const lateViewer = viewer(file);
     const gate = Promise.withResolvers();
-    const open = jasmine.createSpy("delayed opener").and.returnValue(gate.promise);
+    const open = t.mock.fn(() => gate.promise);
     register(open);
     const pending = workspace.open(file, local({ opener: "window-route-viewer" }));
     try {
-      await conditionPromise(() => open.calls.any(), "the scoped opener to start");
+      await conditionPromise(() => open.mock.callCount() > 0, "the scoped opener to start");
       await anchor.destroy();
-      expect(await workspace.open(file, local())).toBeUndefined();
+      assert.equal(await workspace.open(file, local()), undefined);
     } finally {
       gate.resolve(lateViewer);
     }
-    expect(await pending).toBeUndefined();
-    await conditionPromise(() => lateViewer.destroy.calls.any(), "the late viewer to be discarded");
-    expect(neighbor.getItems()).toEqual([]);
-    expect(mainPane.getItems()).toEqual([]);
+    assert.equal(await pending, undefined);
+    await conditionPromise(
+      () => lateViewer.destroy.mock.callCount() > 0,
+      "the late viewer to be discarded",
+    );
+    assert.deepEqual(neighbor.getItems(), []);
+    assert.deepEqual(mainPane.getItems(), []);
   });
 });

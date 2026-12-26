@@ -1,15 +1,16 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { webFrame } = require("electron");
-const { conditionPromise } = require("./helpers/async-spec-helpers");
+const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("Window zoom", () => {
   let main;
   let originalFontSize;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     main = lumine.workspace.getMainWindow();
     originalFontSize = lumine.config.get("editor.fontSize");
-    jasmine.attachToDOM(main.getElement());
+    globalThis.attachToDOM(main.getElement());
     await main.resetZoom();
     await conditionPromise(
       () => Math.abs(webFrame.getZoomFactor() - 1) < 1e-9,
@@ -28,39 +29,39 @@ describe("Window zoom", () => {
     const editor = await lumine.workspace.open();
 
     await lumine.commands.dispatch(editor.getElement(), "window:zoom-in");
-    expect(await main.getZoomFactor()).toBeCloseTo(1.05, 8);
+    assert.ok(Math.abs((await main.getZoomFactor()) - 1.05) < 0.5 * 10 ** -8);
     // Other suites replace devicePixelRatio with fixed display-density mocks.
     // Read Chromium's renderer scale directly instead of that global property.
     await conditionPromise(
       () => Math.abs(webFrame.getZoomFactor() - 1.05) < 1e-9,
       "the page scale to update",
     );
-    expect(lumine.config.get("editor.fontSize")).toBe(21);
-    expect(parseFloat(getComputedStyle(editor.getElement()).fontSize)).toBe(21);
+    assert.equal(lumine.config.get("editor.fontSize"), 21);
+    assert.equal(parseFloat(getComputedStyle(editor.getElement()).fontSize), 21);
 
     await lumine.commands.dispatch(editor.getElement(), "window:zoom-out");
-    expect(await main.getZoomFactor()).toBeCloseTo(1, 8);
+    assert.ok(Math.abs((await main.getZoomFactor()) - 1) < 0.5 * 10 ** -8);
     await main.zoomIn();
     await lumine.commands.dispatch(editor.getElement(), "window:reset-zoom");
-    expect(await main.getZoomFactor()).toBeCloseTo(1, 8);
-    expect(lumine.config.get("editor.fontSize")).toBe(21);
+    assert.ok(Math.abs((await main.getZoomFactor()) - 1) < 0.5 * 10 ** -8);
+    assert.equal(lumine.config.get("editor.fontSize"), 21);
   });
 
   it("routes each command to its own presentation without changing another window", async () => {
     const extra = await lumine.workspace.openEditorWindow({ show: false });
-    expect(await extra.getZoomFactor()).toBeCloseTo(1, 8);
+    assert.ok(Math.abs((await extra.getZoomFactor()) - 1) < 0.5 * 10 ** -8);
 
     await lumine.commands.dispatch(extra.getElement(), "window:zoom-in");
-    expect(await extra.getZoomFactor()).toBeCloseTo(1.05, 8);
-    expect(await main.getZoomFactor()).toBeCloseTo(1, 8);
+    assert.ok(Math.abs((await extra.getZoomFactor()) - 1.05) < 0.5 * 10 ** -8);
+    assert.ok(Math.abs((await main.getZoomFactor()) - 1) < 0.5 * 10 ** -8);
 
     await lumine.commands.dispatch(main.getElement(), "window:zoom-out");
-    expect(await main.getZoomFactor()).toBeCloseTo(0.95, 8);
-    expect(await extra.getZoomFactor()).toBeCloseTo(1.05, 8);
+    assert.ok(Math.abs((await main.getZoomFactor()) - 0.95) < 0.5 * 10 ** -8);
+    assert.ok(Math.abs((await extra.getZoomFactor()) - 1.05) < 0.5 * 10 ** -8);
 
     await lumine.commands.dispatch(extra.getElement(), "window:reset-zoom");
-    expect(await extra.getZoomFactor()).toBeCloseTo(1, 8);
-    expect(await main.getZoomFactor()).toBeCloseTo(0.95, 8);
+    assert.ok(Math.abs((await extra.getZoomFactor()) - 1) < 0.5 * 10 ** -8);
+    assert.ok(Math.abs((await main.getZoomFactor()) - 0.95) < 0.5 * 10 ** -8);
   });
 
   it("reports zoom changes only to the affected presentation and supports disposal", async () => {
@@ -76,23 +77,23 @@ describe("Window zoom", () => {
         () => mainChanges.length === 1 && extraChanges.length === 1,
         "both presentations to report their own zoom changes",
       );
-      expect(mainChanges).toEqual([1.05]);
-      expect(extraChanges).toEqual([0.95]);
+      assert.deepEqual(mainChanges, [1.05]);
+      assert.deepEqual(extraChanges, [0.95]);
 
       await extra.resetZoom();
       await conditionPromise(() => extraChanges.length === 2, "the reset zoom notification");
-      expect(extraChanges).toEqual([0.95, 1]);
+      assert.deepEqual(extraChanges, [0.95, 1]);
       await extra.resetZoom();
       await extra.getZoomFactor();
-      expect(extraChanges).toEqual([0.95, 1]);
+      assert.deepEqual(extraChanges, [0.95, 1]);
 
       mainSubscription.dispose();
       extraSubscription.dispose();
       await main.resetZoom();
       await extra.zoomIn();
       await extra.getZoomFactor();
-      expect(mainChanges).toEqual([1.05]);
-      expect(extraChanges).toEqual([0.95, 1]);
+      assert.deepEqual(mainChanges, [1.05]);
+      assert.deepEqual(extraChanges, [0.95, 1]);
     } finally {
       mainSubscription.dispose();
       extraSubscription.dispose();
@@ -101,8 +102,8 @@ describe("Window zoom", () => {
 
   it("snapshots and observes applied zoom state independently for each presentation", async () => {
     const extra = await lumine.workspace.openEditorWindow({ show: false });
-    expect(await main.getZoomState()).toEqual({ factor: 1, defaultFactor: 1 });
-    expect(await extra.getZoomState()).toEqual({ factor: 1, defaultFactor: 1 });
+    assert.deepEqual(await main.getZoomState(), { factor: 1, defaultFactor: 1 });
+    assert.deepEqual(await extra.getZoomState(), { factor: 1, defaultFactor: 1 });
     const mainChanges = [];
     const extraChanges = [];
     const mainSubscription = main.onDidChangeZoomState((state) => mainChanges.push(state));
@@ -114,17 +115,17 @@ describe("Window zoom", () => {
         () => mainChanges.length === 1 && extraChanges.length === 1,
         "both presentations to report their own applied zoom state",
       );
-      expect(mainChanges).toEqual([{ factor: 1.05, defaultFactor: 1 }]);
-      expect(extraChanges).toEqual([{ factor: 0.95, defaultFactor: 1 }]);
-      expect(await main.getZoomState()).toEqual({ factor: 1.05, defaultFactor: 1 });
-      expect(await extra.getZoomState()).toEqual({ factor: 0.95, defaultFactor: 1 });
+      assert.deepEqual(mainChanges, [{ factor: 1.05, defaultFactor: 1 }]);
+      assert.deepEqual(extraChanges, [{ factor: 0.95, defaultFactor: 1 }]);
+      assert.deepEqual(await main.getZoomState(), { factor: 1.05, defaultFactor: 1 });
+      assert.deepEqual(await extra.getZoomState(), { factor: 0.95, defaultFactor: 1 });
       mainSubscription.dispose();
       extraSubscription.dispose();
       await main.resetZoom();
       await extra.resetZoom();
       await extra.getZoomState();
-      expect(mainChanges).toEqual([{ factor: 1.05, defaultFactor: 1 }]);
-      expect(extraChanges).toEqual([{ factor: 0.95, defaultFactor: 1 }]);
+      assert.deepEqual(mainChanges, [{ factor: 1.05, defaultFactor: 1 }]);
+      assert.deepEqual(extraChanges, [{ factor: 0.95, defaultFactor: 1 }]);
     } finally {
       mainSubscription.dispose();
       extraSubscription.dispose();
@@ -135,13 +136,13 @@ describe("Window zoom", () => {
     await main.zoomIn();
     const first = await lumine.workspace.openEditorWindow({ show: false });
     const persistentId = first.persistentId;
-    expect(await first.getZoomFactor()).toBeCloseTo(1, 8);
+    assert.ok(Math.abs((await first.getZoomFactor()) - 1) < 0.5 * 10 ** -8);
     await first.zoomOut();
-    expect(await first.getZoomFactor()).toBeCloseTo(0.95, 8);
+    assert.ok(Math.abs((await first.getZoomFactor()) - 0.95) < 0.5 * 10 ** -8);
     await lumine.workspace.closeEditorWindow(first);
 
     const reopened = await lumine.workspace.openEditorWindow({ show: false, persistentId });
-    expect(await reopened.getZoomFactor()).toBeCloseTo(1, 8);
-    expect(await main.getZoomFactor()).toBeCloseTo(1.05, 8);
+    assert.ok(Math.abs((await reopened.getZoomFactor()) - 1) < 0.5 * 10 ** -8);
+    assert.ok(Math.abs((await main.getZoomFactor()) - 1.05) < 0.5 * 10 ** -8);
   });
 });
