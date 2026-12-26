@@ -8,6 +8,19 @@ describe("Git line diff worker", () => {
 
   afterEach(() => client?.dispose());
 
+  it("returns unambiguous inserted and deleted rows before preparing a Git process", async () => {
+    client = new GitLineDiffWorker();
+    const before = "one\r\nthree\r\n";
+    const after = "one\ntwo\nthree\n";
+    assert.deepEqual(await client.request(Buffer.from(before), after, { ignoreCrAtEol: true }), [
+      { oldStart: 2, oldLines: 0, newStart: 2, newLines: 1 },
+    ]);
+    assert.deepEqual(await client.request(after, before, { ignoreCrAtEol: true }), [
+      { oldStart: 2, oldLines: 1, newStart: 1, newLines: 0 },
+    ]);
+    assert.equal(await client.request("one\nthree\n", "one\none\nthree\n"), false);
+  });
+
   it("converts blobs off the host thread and defers ambiguous ranges to Git", async () => {
     client = new GitLineDiffWorker();
     assert.equal(

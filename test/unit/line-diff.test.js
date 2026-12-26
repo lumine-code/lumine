@@ -4,13 +4,7 @@ const { simpleLineDiff } = require("../../src/git/diff/line-diff");
 const GitRepositoryDiffProvider = require("../../src/git/providers/diff-provider");
 const provider = new GitRepositoryDiffProvider();
 function gitHunks(a, b, options = {}) {
-  return provider.getBufferHunks(
-    require("node:path").resolve(__dirname, "../../spec"),
-    a,
-    b,
-    "histogram",
-    options,
-  );
+  return provider.getBufferHunks(__dirname, a, b, "histogram", options);
 }
 
 // Gutter decorations read {newStart, oldLines, newLines} from these hunks to place
@@ -50,10 +44,79 @@ describe("editor line diffs", () => {
     assert.deepEqual(compare("one\n\nthree\n"), [
       { oldStart: 2, oldLines: 1, newStart: 2, newLines: 1 },
     ]);
-    assert.equal(compare("one\nthree\n"), false);
-    assert.equal(compare("one\ntwo\nthree\nfour\n"), false);
+    assert.deepEqual(compare("one\nthree\n"), [
+      { oldStart: 2, oldLines: 1, newStart: 1, newLines: 0 },
+    ]);
+    assert.deepEqual(compare("one\ntwo\nthree\nfour\n"), [
+      { oldStart: 4, oldLines: 0, newStart: 4, newLines: 1 },
+    ]);
+    assert.equal(compare("one\ntwo\ntwo\nthree\n"), false);
+    assert.equal(compare("one\nthree\nfour\n"), false);
     assert.equal(compare("one\ntwo\nthree"), false);
     assert.equal(compare("ONE\ntwo\nTHREE\n"), false);
+  });
+
+  it("recognizes complete rows, trailing edits and partial prefix matches", () => {
+    const insert = (line) => [{ oldStart: line, oldLines: 0, newStart: line, newLines: 1 }];
+    const remove = (line) => [{ oldStart: line, oldLines: 1, newStart: line - 1, newLines: 0 }];
+    for (const [before, after, row] of [
+      ["end\n", "first\nend\n", 1],
+      ["start\nsame\n", "start\nsample\nsame\n", 2],
+      ["start\nend", "start\n\nend", 2],
+      ["first\n", "first\nlast", 2],
+      ["\nsecond\n", "\n😀漢字\nsecond\n", 2],
+      ["a\r\nb\r\n", "a\r\nnew\r\nb\r\n", 2],
+    ]) {
+      assert.deepEqual(simpleLineDiff(before, after), insert(row));
+      assert.deepEqual(simpleLineDiff(after, before), remove(row));
+    }
+    const change = [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1 }];
+    assert.deepEqual(simpleLineDiff("first\nz", "first\nz😀"), change);
+    assert.deepEqual(simpleLineDiff("first\nz😀", "first\nz"), change);
+  });
+
+  it("leaves ambiguous duplicates, missing terminators and noncontiguous changes to Git", () => {
+    for (const [a, b] of [
+      ["x\n", "x\nx\n"],
+      ["\nx\n", "\n\nx\n"],
+      ["a\nb", "a\nb\nb"],
+      ["a\n", "a"],
+      ["one\n", "one\ntwo\nthree\n"],
+      ["a\nb\nc\n", "x\na\nb\ny\n"],
+    ]) {
+      assert.equal(simpleLineDiff(a, b, { ignoreCrAtEol: true }), false);
+      assert.equal(simpleLineDiff(b, a, { ignoreCrAtEol: true }), false);
+    }
+  });
+
+  it("counts dense rows and Unicode around a long shared prefix", () => {
+    const prefix = "\n".repeat(200) + "😀".repeat(17000) + "\n";
+    assert.deepEqual(simpleLineDiff(prefix + "after", prefix + "new\nafter"), [
+      { oldStart: 202, oldLines: 0, newStart: 202, newLines: 1 },
+    ]);
+    assert.deepEqual(simpleLineDiff(null, prefix), [
+      { oldStart: 1, oldLines: 0, newStart: 1, newLines: 201 },
+    ]);
+  });
+
+  it("applies the comparison deadline and distinguishes caller cancellation", async (t) => {
+    const deadline = new AbortController();
+    const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    const provider = new GitRepositoryDiffProvider({
+      runner: {
+        run(_args, _directory, { signal }) {
+          deadline.abort();
+          signal.throwIfAborted();
+        },
+      },
+    });
+    const compare = (options) =>
+      provider.getBufferHunks(__dirname, "a\n", "b\n", "histogram", options);
+    await assert.rejects(compare({}), { code: "ERR_GIT_LINE_DIFF_TOO_LARGE" });
+    assert.equal(timeout.mock.calls[0].arguments[0], 1500);
+    const caller = new AbortController();
+    caller.abort();
+    await assert.rejects(compare({ signal: caller.signal }), { name: "AbortError" });
   });
 
   it("reports a modified line", () => {
