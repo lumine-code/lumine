@@ -12,6 +12,8 @@ const {
   fingerprint,
 } = require("./project-search-replacements");
 const MAX_MATCHES_PER_FILE = 100000;
+const DENSE_LINE_THRESHOLD = 2048;
+const MATCH_BATCH_SIZE = 512;
 
 async function isSearchableDirectory(root, relativeDirectory, follow, signal) {
   try {
@@ -119,22 +121,18 @@ function cleanResultLine(resultLine) {
 // Ripgrep reports ordered byte offsets. Decode each intervening span once.
 // When a line was sent as base64, re-encoding its replacement characters
 // would shift every match after the first invalid UTF-8 byte.
-function processUnicodeMatch(match, text, bytes) {
+function columnReader(text, bytes) {
   if (!bytes && text.length === Buffer.byteLength(text)) return;
   bytes ??= Buffer.from(text);
   let byte = 0,
     column = 0;
-  const convert = (position) => {
+  return (position) => {
     if (position !== byte) {
       column += bytes.toString("utf8", byte, position).length;
       byte = position;
     }
     return column;
   };
-  for (const submatch of match.submatches) {
-    submatch.start = convert(submatch.start);
-    submatch.end = convert(submatch.end);
-  }
 }
 
 // This function processes a ripgrep submatch to create the correct
@@ -369,68 +367,70 @@ module.exports = class RipgrepDirectorySearcher {
         } else bufferError += chunk;
       });
 
-      const completed = [];
-      const messages = new BoundedJsonLines((message) => {
-        updateTrailingContexts(message, pendingTrailingContexts, options);
+      // A minified document can arrive as one large JSON message. Yield
+      // after parsing it, then map its byte offsets in bounded slices.
+      const appendDenseLine = async (append, count) => {
+        for (let i = 0; i < count; i += MATCH_BATCH_SIZE) {
+          const pause = this.#queue.checkpoint(i === 0);
+          if (pause) await pause;
+          if (cancelled || processError) return;
+          append(i, Math.min(i + MATCH_BATCH_SIZE, count));
+        }
+      };
+      const appendLine = (message) => {
+        const trailingContextLines = [];
+        if (options.trailingContextLineCount) pendingTrailingContexts.add(trailingContextLines);
 
-        if (message.type === "begin") {
-          pendingEvent = {
-            filePath: path.join(directoryPath, getText(message.data.path)),
-            matches: [],
-          };
-          pendingPlan = options.prepareReplacement ? { matches: [], blocks: [] } : null;
-          pendingLeadingContext = [];
-          pendingTrailingContexts = new Set();
-        } else if (message.type === "match") {
-          const trailingContextLines = [];
-          if (options.trailingContextLineCount) pendingTrailingContexts.add(trailingContextLines);
+        if (pendingEvent.matches.length + message.data.submatches.length > MAX_MATCHES_PER_FILE) {
+          throw Object.assign(
+            new RangeError(
+              `Project search found more than ${MAX_MATCHES_PER_FILE} matches in ${pendingEvent.filePath}. Narrow the query or use buffer search. Results are incomplete.`,
+            ),
+            { code: "ERR_PROJECT_SEARCH_MATCH_LIMIT" },
+          );
+        }
+        const { absolute_offset: offset, lines, submatches } = message.data;
+        const sourceBytes = "text" in lines ? null : Buffer.from(lines.bytes, "base64");
+        const rawLineText = sourceBytes ? sourceBytes.toString("utf8") : lines.text;
+        if (pendingPlan && !pendingPlan.error) {
+          const bytes = sourceBytes ?? Buffer.from(rawLineText);
+          pendingPlan.blocks.push({ offset, bytes });
+        }
+        const column = columnReader(rawLineText, sourceBytes);
+        const firstNewline = rawLineText.indexOf("\n");
+        const singleLine =
+          firstNewline < 0 || firstNewline === rawLineText.length - 1
+            ? cleanResultLine({ text: rawLineText })
+            : null;
 
-          if (pendingEvent.matches.length + message.data.submatches.length > MAX_MATCHES_PER_FILE) {
-            throw Object.assign(
-              new RangeError(
-                `Project search found more than ${MAX_MATCHES_PER_FILE} matches in ${pendingEvent.filePath}. Narrow the query or use buffer search. Results are incomplete.`,
-              ),
-              { code: "ERR_PROJECT_SEARCH_MATCH_LIMIT" },
-            );
-          }
-          const { absolute_offset: offset, lines, submatches } = message.data;
-          const sourceBytes = "text" in lines ? null : Buffer.from(lines.bytes, "base64");
-          const rawLineText = sourceBytes ? sourceBytes.toString("utf8") : lines.text;
-          if (pendingPlan && !pendingPlan.error) {
-            const bytes = sourceBytes ?? Buffer.from(rawLineText);
-            pendingPlan.blocks.push({ offset, bytes });
-            try {
-              for (const { start, end, replacement } of submatches) {
+        const firstRow = message.data.line_number - 1;
+        const geometry = submatchGeometry(rawLineText, firstRow);
+        const append = (from, to) => {
+          for (let index = from; index < to; index++) {
+            const submatch = submatches[index];
+            if (pendingPlan && !pendingPlan.error) {
+              try {
                 pendingPlan.matches.push([
-                  offset + start,
-                  offset + end,
-                  captureValues(layout, replacement),
+                  offset + submatch.start,
+                  offset + submatch.end,
+                  captureValues(layout, submatch.replacement),
                 ]);
+              } catch (error) {
+                pendingPlan = { error };
               }
-            } catch (error) {
-              pendingPlan = { error };
             }
-          }
-          processUnicodeMatch(message.data, rawLineText, sourceBytes);
-          const firstNewline = rawLineText.indexOf("\n");
-          const singleLine =
-            firstNewline < 0 || firstNewline === rawLineText.length - 1
-              ? cleanResultLine({ text: rawLineText })
-              : null;
-
-          const firstRow = message.data.line_number - 1;
-          const geometry = submatchGeometry(rawLineText, firstRow);
-          for (const submatch of message.data.submatches) {
+            const start = column ? column(submatch.start) : submatch.start;
+            const end = column ? column(submatch.end) : submatch.end;
             const { lineText, range } =
-              singleLine !== null && submatch.end <= singleLine.length
+              singleLine !== null && end <= singleLine.length
                 ? {
                     lineText: singleLine,
                     range: [
-                      [firstRow, submatch.start],
-                      [firstRow, submatch.end],
+                      [firstRow, start],
+                      [firstRow, end],
                     ],
                   }
-                : geometry(submatch);
+                : geometry({ start, end });
 
             pendingEvent.matches.push({
               matchText: getText(submatch.match),
@@ -441,17 +441,38 @@ module.exports = class RipgrepDirectorySearcher {
               trailingContextLines,
             });
           }
-        } else if (message.type === "end") {
-          completed.push({ result: pendingEvent, plan: pendingPlan, end: message.data });
-          pendingEvent = null;
-        }
+        };
+        if (submatches.length <= DENSE_LINE_THRESHOLD) return append(0, submatches.length);
+        return appendDenseLine(append, submatches.length);
+      };
 
-        updateLeadingContext(message, pendingLeadingContext, options);
-      });
+      const completed = [];
+      const messages = new BoundedJsonLines();
       try {
         for await (const chunk of child.stdout) {
           if (cancelled || processError) break;
-          messages.write(chunk);
+          for (const message of messages.read(chunk)) {
+            if (cancelled || processError) break;
+            updateTrailingContexts(message, pendingTrailingContexts, options);
+
+            if (message.type === "begin") {
+              pendingEvent = {
+                filePath: path.join(directoryPath, getText(message.data.path)),
+                matches: [],
+              };
+              pendingPlan = options.prepareReplacement ? { matches: [], blocks: [] } : null;
+              pendingLeadingContext = [];
+              pendingTrailingContexts = new Set();
+            } else if (message.type === "match") {
+              const pending = appendLine(message);
+              if (pending) await pending;
+            } else if (message.type === "end") {
+              completed.push({ result: pendingEvent, plan: pendingPlan, end: message.data });
+              pendingEvent = null;
+            }
+
+            updateLeadingContext(message, pendingLeadingContext, options);
+          }
           for (const { result, plan, end } of completed) {
             if (cancelled || processError) break;
             const preparation =

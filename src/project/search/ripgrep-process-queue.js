@@ -14,10 +14,10 @@ module.exports = class RipgrepProcessQueue {
 
   // A fast pipe can deliver many chunks before the next browser frame.
   // Concurrent roots share one slice and resume together on a later turn.
-  checkpoint() {
+  checkpoint(force = false) {
     const now = performance.now();
     if (!this.#deadline) this.#deadline = now + OUTPUT_SLICE_MS;
-    if (now < this.#deadline) return;
+    if (!force && now < this.#deadline) return;
     return (this.#pause ??= new Promise((resolve) => {
       setImmediate(() => {
         this.#deadline = performance.now() + OUTPUT_SLICE_MS;

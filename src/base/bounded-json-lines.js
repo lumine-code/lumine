@@ -2,14 +2,14 @@
 // one message. The legacy project-search result contract needs a string for
 // that payload, so reject oversized messages before concatenation/JSON.parse.
 class BoundedJsonLines {
-  constructor(onMessage, maxUnits = 8 * 1024 * 1024) {
-    this.onMessage = onMessage;
+  constructor(maxUnits = 8 * 1024 * 1024) {
     this.maxUnits = maxUnits;
     this.parts = [];
     this.units = 0;
   }
 
-  write(chunk) {
+  read(chunk) {
+    const messages = [];
     let start = 0;
     while (start < chunk.length) {
       const newline = chunk.indexOf("\n", start);
@@ -31,9 +31,10 @@ class BoundedJsonLines {
       const line = this.parts.join("");
       this.parts = [];
       this.units = 0;
-      if (line) this.onMessage(JSON.parse(line));
+      if (line) messages.push(JSON.parse(line));
       start = end + 1;
     }
+    return messages;
   }
 }
 

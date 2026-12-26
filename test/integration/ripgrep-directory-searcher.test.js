@@ -2,6 +2,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
+const RipgrepProcessQueue = require("../../src/project/search/ripgrep-process-queue");
+const RipgrepDirectorySearcher = require("../../src/project/search/ripgrep-directory-searcher");
 
 describe("RipgrepDirectorySearcher", () => {
   it("converts every UTF-8 submatch range from bytes to buffer columns", async () => {
@@ -54,15 +56,51 @@ describe("RipgrepDirectorySearcher", () => {
     assert.ok(results[0].matches.every((match) => match.lineText === line));
   });
 
+  it("can cancel a dense line between batches without publishing an incomplete file", async (t) => {
+    const dir = fs.realpathSync.native(globalThis.createTempDirectory("ripgrep-held-"));
+    const text = "😀 ż item ".repeat(12000);
+    fs.writeFileSync(path.join(dir, "dense.txt"), text);
+    const ready = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const pause = t.mock.method(RipgrepProcessQueue.prototype, "checkpoint", () => {
+      ready.resolve();
+      return gate.promise;
+    });
+    const searcher = new RipgrepDirectorySearcher();
+    const roots = [{ getPath: () => dir }];
+    const didMatch = t.mock.fn();
+    const didSearchPaths = t.mock.fn();
+    const options = { inclusions: [], exclusions: [], didMatch, didSearchPaths };
+    const request = searcher.search(roots, /item/g, options);
+    await ready.promise;
+    request.cancel();
+    gate.resolve();
+    await request;
+    assert.equal(didMatch.mock.callCount(), 0);
+    assert.equal(didSearchPaths.mock.callCount(), 0);
+    pause.mock.restore();
+
+    await searcher.search(roots, /item/g, options);
+    assert.equal(didMatch.mock.callCount(), 1);
+    const result = didMatch.mock.calls[0].arguments[0];
+    assert.equal(result.matches.length, 12000);
+    for (const i of [0, 511, 512, 1023, 2048, 11999]) {
+      const col = i * "😀 ż item ".length + "😀 ż ".length;
+      assert.deepEqual(result.matches[i].range, [
+        [0, col],
+        [0, col + 4],
+      ]);
+    }
+  });
+
   it("rejects an oversized JSON line explicitly before publishing partial file results", async (t) => {
     const projectDirectory = fs.realpathSync.native(
       globalThis.createTempDirectory("ripgrep-large-line-"),
     );
     fs.writeFileSync(path.join(projectDirectory, "large.txt"), "x".repeat(8 * 1024 * 1024 + 1));
-    const Searcher = require("../../src/project/search/ripgrep-directory-searcher");
     const didMatch = t.mock.fn();
     await assert.rejects(
-      new Searcher().searchInDirectory(
+      new RipgrepDirectorySearcher().searchInDirectory(
         { getPath: () => projectDirectory },
         /x+/,
         {
@@ -83,10 +121,9 @@ describe("RipgrepDirectorySearcher", () => {
       globalThis.createTempDirectory("ripgrep-dense-line-"),
     );
     fs.writeFileSync(path.join(projectDirectory, "dense.txt"), "x ".repeat(100001));
-    const Searcher = require("../../src/project/search/ripgrep-directory-searcher");
     const didMatch = t.mock.fn();
     await assert.rejects(
-      new Searcher().searchInDirectory(
+      new RipgrepDirectorySearcher().searchInDirectory(
         { getPath: () => projectDirectory },
         /x/,
         {

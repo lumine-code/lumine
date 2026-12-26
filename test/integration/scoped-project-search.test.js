@@ -202,6 +202,32 @@ describe("Workspace.scan with a literal directory scope", () => {
     assert.equal(didMatch.mock.callCount(), 0);
   });
 
+  it("keeps capture groups and raw byte positions across slices of a dense line", async () => {
+    const file = writeMatch(projectRoot, "dense/items.txt");
+    const text = Array.from({ length: 4097 }, (_, i) => "🧩 ż item-" + i).join(" ") + "\r\n";
+    fs.writeFileSync(file, text);
+    const results = [];
+    await lumine.workspace.scan(
+      /item-(\d+)/g,
+      { pathScope: scope("dense"), prepareReplacement: true },
+      (result) => results.push(result),
+    );
+    assert.equal(results.length, 1);
+    assert.equal(results[0].matches.length, 4097);
+    for (const i of [0, 511, 512, 2048, 4096]) {
+      assert.equal(results[0].previewReplacement(i, "fix-$1"), "fix-" + i);
+      assert.equal(results[0].matches[i].range[0][1], text.indexOf("item-" + i));
+    }
+
+    const replacements = [];
+    await lumine.workspace.replaceSearchResults("fix-$1", results, (result, error) => {
+      if (error) throw error;
+      replacements.push(result);
+    });
+    assert.deepEqual(replacements, [{ filePath: file, replacements: 4097 }]);
+    assert.ok(fs.readFileSync(file, "utf8") === text.replaceAll("item-", "fix-"));
+  });
+
   it("prepares exact replacements only within the literal scope", async () => {
     const file = path.join("!folder [one], {two}", "match.txt");
     const selected = writeMatch(projectRoot, file);
