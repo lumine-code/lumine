@@ -1,4 +1,4 @@
-const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+const { describe, beforeEach, afterEach, after, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const {
@@ -20,6 +20,12 @@ function setActiveThemes(names) {
 }
 
 describe("lumine.themes", () => {
+  after(() => {
+    // A leaked normal-window mock makes later grammars watch their query
+    // files and overwrite the test queries when the watcher becomes ready.
+    assert.equal(lumine.window.isSpecMode(), true, "Theme tests must restore spec mode");
+  });
+
   beforeEach((t) => {
     t.mock.method(lumine.window, "isSpecMode", () => false);
     t.mock.method(console, "warn", () => {});
@@ -658,7 +664,6 @@ describe("lumine.themes", () => {
     });
 
     it("adds a notification when a theme's stylesheet cannot be read", async (t) => {
-      t.mock.method(lumine.window, "isSpecMode", () => false);
       const addErrorHandler = t.mock.fn();
       lumine.notifications.onDidAddNotification(addErrorHandler);
       await lumine.packages.activatePackage("theme-with-invalid-styles").catch(() => {});
