@@ -200,6 +200,7 @@ module.exports = [
         attachToDOM: "readonly",
         itWithDocumentFocus: "readonly",
         describeWithDocumentFocus: "readonly",
+        describeWithNativeWindowFocus: "readonly",
         timeoutPromise: "readonly",
         waitForFrames: "readonly",
       },

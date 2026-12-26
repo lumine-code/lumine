@@ -5,6 +5,7 @@ const { inspect } = require("node:util");
 const { beforeEach, afterEach, describe, it, mock } = require("node:test");
 const runInElectron = require("./node-test-runner");
 const { registerTestModule } = require("../../src/module-loader");
+const isBenignResizeObserverNotification = require("../../src/is-benign-resize-observer-notification");
 const focusTestWindow = require("../../src/focus-test-window");
 const {
   ensureNoDeprecatedFunctionCalls,
@@ -42,6 +43,12 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
       body();
     });
   };
+  window.describeWithNativeWindowFocus = (title, body) => {
+    if (require("../../src/get-window-load-settings")().offscreen) {
+      return it.skip(title, { skip: "Native window focus unavailable offscreen" }, () => {});
+    }
+    return window.describeWithDocumentFocus(title, body);
+  };
   window.itWithDocumentFocus = (title, body) =>
     it(title, focusOptions(), async (t) => {
       await focusTestWindow();
@@ -61,6 +68,12 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
   };
   let uncaught = false;
   function onError(event) {
+    if (
+      event.type === "error" &&
+      event.error == null &&
+      isBenignResizeObserverNotification(event.message)
+    )
+      return;
     uncaught = true;
     write(String(event.error?.stack || event.reason?.stack || event.reason || event.message));
   }
