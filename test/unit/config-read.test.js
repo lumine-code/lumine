@@ -22,6 +22,21 @@ describe(".get(keyPath, {scope, sources, excludeSources})", () => {
     assert.deepEqual(config.get("value"), { array: [1, { b: 2 }, 3] });
   });
 
+  it("keeps edits to a scoped result out of cached values and later default merges", () => {
+    const options = { scope: [".source.js"] };
+    config.set("display", { size: 12, nested: { fallback: true } });
+    config.set("display", { nested: { colors: ["blue"] } }, { scopeSelector: ".source.js" });
+    const first = config.get("display", options);
+    first.nested.colors.push("red");
+    first.size = 99;
+    assert.deepEqual(config.get("display", options), {
+      size: 12,
+      nested: { fallback: true, colors: ["blue"] },
+    });
+    config.set("display.size", 16);
+    assert.equal(config.get("display", options).size, 16);
+  });
+
   it("merges defaults into the returned value if both the assigned value and the default value are objects", () => {
     config.setDefaults("foo.bar", { baz: 1, ok: 2 });
     config.set("foo.bar", { baz: 3 });
@@ -172,6 +187,29 @@ describe(".get(keyPath, {scope, sources, excludeSources})", () => {
 });
 
 describe(".getAll(keyPath, {scope, sources, excludeSources})", () => {
+  it("appends the global value exactly once across repeated scoped reads", () => {
+    const options = { scope: [".a"] };
+    config.set("count", 1);
+    config.set("count", 2, { scopeSelector: ".a" });
+    const expected = [
+      { scopeSelector: ".a", value: 2 },
+      { scopeSelector: "*", value: 1 },
+    ];
+    for (let i = 0; i < 5; i++) assert.deepEqual(config.getAll("count", options), expected);
+  });
+
+  it("returns independent rows, arrays and nested values when a scope has no fallback", () => {
+    const options = { scope: [".a"] };
+    config.set("rules", { colors: ["red"] }, { scopeSelector: ".a" });
+    const rows = config.getAll("rules", options);
+    rows[0].value.colors.push("blue");
+    rows[0].scopeSelector = "modified";
+    rows.length = 0;
+    assert.deepEqual(config.getAll("rules", options), [
+      { scopeSelector: ".a", value: { colors: ["red"] } },
+    ]);
+  });
+
   it("reads all of the values for a given key-path", () => {
     assert.equal(config.set("foo", 41), true);
     assert.equal(config.set("foo", 43, { scopeSelector: ".a .b" }), true);

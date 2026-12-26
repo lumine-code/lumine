@@ -678,7 +678,10 @@ class Config {
     }
 
     if (scope != null) {
-      const value = this.getRawScopedValue(scope, keyPath, options);
+      // The selector store shares a hit across reads. Merge defaults into
+      // the caller's copy so later reads can use the current global value.
+      const scoped = this.getRawScopedValue(scope, keyPath, options);
+      const value = scoped && typeof scoped === "object" ? this.deepClone(scoped) : scoped;
       const globalValue = this.getRawValue(keyPath, options);
       if (value != null) {
         if (isPlainObject(value) && isPlainObject(globalValue)) {
@@ -715,11 +718,10 @@ class Config {
 
     if (scope != null) {
       const scopeDescriptor = ScopeDescriptor.fromObject(scope);
-      result = this.getScopedSettingsStore(options).getAll(
-        scopeDescriptor.getScopeChain(),
-        keyPath,
-        options,
-      );
+      // The cached rows must never acquire a global entry or a caller's edits.
+      result = this.getScopedSettingsStore(options)
+        .getAll(scopeDescriptor.getScopeChain(), keyPath, options)
+        .map(({ scopeSelector, value }) => ({ scopeSelector, value: this.deepClone(value) }));
     } else {
       result = [];
     }
