@@ -12,9 +12,25 @@ function random(seed) {
   };
 }
 
-function position(text, index) {
-  const prefix = text.slice(0, index);
-  return { row: prefix.split("\n").length - 1, column: index - prefix.lastIndexOf("\n") - 1 };
+// Read coordinates directly from the independent flat string. Do not copy
+// and split the entire prefix at every probe, especially after bulk edits.
+function flatPositionReader(text) {
+  let row = 0;
+  let start = 0;
+  let next = text.indexOf("\n");
+  return function position(index) {
+    if (index < start) {
+      row = 0;
+      start = 0;
+      next = text.indexOf("\n");
+    }
+    while (next !== -1 && next < index) {
+      row++;
+      start = next + 1;
+      next = text.indexOf("\n", start);
+    }
+    return { row, column: index - start };
+  };
 }
 
 test("line lookup cursors stay local to immutable and fragmented snapshots", () => {
@@ -159,8 +175,9 @@ test("piece coordinates preserve CRLF, lone CR, surrogates, NUL and trailing LF"
     const text = new PieceTree(source);
     assert.equal(text.toString(), source);
     assert.equal(text.lineCount, source.split("\n").length);
+    const position = flatPositionReader(source);
     for (let index = 0; index <= source.length; index++) {
-      const point = position(source, index);
+      const point = position(index);
       assert.deepEqual(text.positionAt(index), point);
       assert.equal(text.offsetAt(point), index);
       if (index < source.length) assert.equal(text.charCodeAt(index), source.charCodeAt(index));
@@ -184,8 +201,9 @@ test("persistent piece edits match a flat string across fragmented random histor
       text = text.replace(start, end, insertion);
       source = source.slice(0, start) + insertion + source.slice(end);
       assert.equal(text.length, source.length);
+      const position = flatPositionReader(source);
       for (const index of [start, next(source.length + 1), source.length]) {
-        assert.deepEqual(text.positionAt(index), position(source, index));
+        assert.deepEqual(text.positionAt(index), position(index));
         assert.equal(text.slice(index, index + 70), source.slice(index, index + 70));
       }
       if (edit % 40 === 0) {
@@ -248,11 +266,12 @@ test("a draft publishes one revision and sequential exact deltas only on commit"
   assert.equal(events.length, 1);
   let replay = initial.text.toString();
   for (const edit of batch.changes) {
-    assert.deepEqual(edit.oldRange.start, position(replay, edit.startIndex));
-    assert.deepEqual(edit.oldRange.end, position(replay, edit.oldEndIndex));
+    const before = flatPositionReader(replay);
+    assert.deepEqual(edit.oldRange.start, before(edit.startIndex));
+    assert.deepEqual(edit.oldRange.end, before(edit.oldEndIndex));
     assert.equal(edit.oldText, replay.slice(edit.startIndex, edit.oldEndIndex));
     replay = replay.slice(0, edit.startIndex) + edit.newText + replay.slice(edit.oldEndIndex);
-    assert.deepEqual(edit.newRange.end, position(replay, edit.newEndIndex));
+    assert.deepEqual(edit.newRange.end, flatPositionReader(replay)(edit.newEndIndex));
   }
   assert.equal(document.getText(), replay);
   assert.equal(initial.text.toString(), "a\r\nb😀");
@@ -347,14 +366,16 @@ test("bulk tree assembly matches sequential edits and exact deltas across fragme
       let replay = original;
       for (const edit of batch.changes) {
         assert.equal(replay.slice(edit.startIndex, edit.oldEndIndex), edit.oldText);
+        const beforeEdit = flatPositionReader(replay);
         assert.deepEqual(edit.oldRange, {
-          start: position(replay, edit.startIndex),
-          end: position(replay, edit.oldEndIndex),
+          start: beforeEdit(edit.startIndex),
+          end: beforeEdit(edit.oldEndIndex),
         });
         replay = replay.slice(0, edit.startIndex) + edit.newText + replay.slice(edit.oldEndIndex);
+        const afterEdit = flatPositionReader(replay);
         assert.deepEqual(edit.newRange, {
-          start: position(replay, edit.startIndex),
-          end: position(replay, edit.newEndIndex),
+          start: afterEdit(edit.startIndex),
+          end: afterEdit(edit.newEndIndex),
         });
       }
       assert.equal(replay, expected);

@@ -3,12 +3,15 @@ const { test } = require("node:test");
 const RowSequence = require("../../src/row-sequence");
 const ScreenLineCache = require("../../src/screen-line-cache");
 
-test("row sequence matches array edits and keeps persistent copies independent", () => {
-  let seed = 0x51eed;
-  const random = (maximum) => {
+function randomGenerator(seed) {
+  return (maximum) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed % maximum;
   };
+}
+
+test("row sequence matches array edits and keeps persistent copies independent", () => {
+  const random = randomGenerator(0x51eed);
   const sequence = new RowSequence();
   const expected = [];
   for (let iteration = 0; iteration < 3000; iteration++) {
@@ -26,6 +29,57 @@ test("row sequence matches array edits and keeps persistent copies independent",
     assert.equal(sequence.maximumIndex, maximum > 0 ? expected.indexOf(maximum) : 0);
     assertBalanced(sequence.root);
   }
+});
+
+test("slices match dense arrays across stored and implicit blocks after edits", () => {
+  const random = randomGenerator(0xfeed);
+  const rows = new RowSequence(900);
+  const expected = new Array(900).fill(undefined);
+  for (let edit = 0; edit < 300; edit++) {
+    const index = random(expected.length + 1);
+    const removed = random(75);
+    const count = random(80);
+    const inserted =
+      edit % 2 ? count : Array.from({ length: count }, () => (random(4) ? random(100) : undefined));
+    rows.spliceRows(index, removed, inserted);
+    expected.splice(
+      index,
+      removed,
+      ...(typeof inserted === "number" ? new Array(count).fill(undefined) : inserted),
+    );
+    const bound = () => random(3 * expected.length + 1) - expected.length - 100;
+    for (const [start, end] of [
+      [bound(), bound()],
+      [index - 3, index + count + 3],
+      [-40, -1],
+      [0, expected.length * 2],
+    ]) {
+      assert.deepEqual(rows.slice(start, end), expected.slice(start, end));
+    }
+  }
+  assert.deepEqual(new RowSequence().slice(), []);
+  const huge = new RowSequence(12_530_436);
+  assert.deepEqual(huge.slice(-3), [undefined, undefined, undefined]);
+  assert.equal(huge.storedCount, 0);
+});
+
+test("slices keep ordered live lookups when a resolver populates later rows", () => {
+  const rows = new RowSequence(5);
+  const calls = [];
+  rows.resolve = (index) => {
+    calls.push(index);
+    rows.set(index + 1, index + 10);
+    return index;
+  };
+  assert.deepEqual(rows.slice(1), [1, 11, 3, 13]);
+  assert.deepEqual(calls, [1, 3]);
+  class CustomRows extends RowSequence {
+    get(index) {
+      return index;
+    }
+  }
+  assert.deepEqual(new CustomRows(5).slice(-3), [2, 3, 4]);
+  assert.deepEqual(new RowSequence([1, 2, 3]).slice(0.5, 2), [undefined, undefined]);
 });
 
 test("empty rows remain implicit across distant reads, edits, and copies", () => {

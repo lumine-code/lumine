@@ -63,8 +63,21 @@ class RowSequence {
     if (start < 0) start = Math.max(0, this.length + start);
     if (end < 0) end = Math.max(0, this.length + end);
     end = Math.min(this.length, end);
-    const result = [];
-    for (let index = start; index < end; index++) result.push(this.get(index));
+    // A resolver can populate rows during the read. Keep those live lookups
+    // and custom getters, but traverse ordinary ranges just once.
+    if (
+      this.resolve ||
+      this.get !== RowSequence.prototype.get ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end)
+    ) {
+      const result = [];
+      for (let index = start; index < end; index++) result.push(this.get(index));
+      return result;
+    }
+    if (start >= end) return [];
+    const result = new Array(end - start);
+    copyRows(this.root, start, end, result, 0);
     return result;
   }
 
@@ -92,6 +105,23 @@ class RowSequence {
   get storedCount() {
     return this.root?.storedCount ?? 0;
   }
+}
+
+function copyRows(node, start, end, result, offset) {
+  if (!node.left) {
+    // Implicit rows are real undefined entries in a slice, not array holes.
+    if (!node.values) result.fill(undefined, offset, offset + end - start);
+    else for (let i = start; i < end; i++) result[offset++] = node.values[i];
+    return;
+  }
+  const boundary = node.left.count;
+  if (start < boundary) {
+    const stop = Math.min(end, boundary);
+    copyRows(node.left, start, stop, result, offset);
+    offset += stop - start;
+  }
+  if (end > boundary)
+    copyRows(node.right, Math.max(0, start - boundary), end - boundary, result, offset);
 }
 
 function size(node) {
