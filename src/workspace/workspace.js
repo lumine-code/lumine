@@ -3853,64 +3853,71 @@ module.exports = class Workspace extends Model {
       }
     }
 
-    const buffer = await this.project.bufferForPath(filePath, options);
-    // A cached/shared buffer can resolve after reset or teardown without being
-    // owned by this request. Leave it with its current owner and stop before
-    // entering a replaced or destroyed editor factory.
-    if (!isCurrent()) return;
-    let initialMetrics;
-    if (
-      options.activateItem !== false &&
-      buffer.getTextSnapshot?.().maxLineSpan >= LARGE_DOCUMENT_UNITS
-    ) {
-      const previous = options.pane?.getActiveItem() ?? this.getActiveTextEditor();
-      const row =
-        Number.isSafeInteger(options.initialLine) && options.initialLine > 0
-          ? Math.min(options.initialLine, buffer.getLastRow())
-          : 0;
-      // Another view could close while we yield. Keep the synchronous handoff
-      // for retained buffers without adding a reference that counts as a view.
-      if (buffer.isRetained()) {
-        initialMetrics =
-          this.getTextEditorsForBuffer(buffer)[0]?.displayLayer.shareUnwrappedMetrics();
-      } else if (
-        previous instanceof TextEditor &&
-        previous.getDefaultCharWidth() > 0 &&
-        buffer.lineLengthForRow(row) >= LARGE_DOCUMENT_UNITS
-      ) {
-        // Keep the previous item visible. The buffer may be shared by other
-        // openings, so cancellation only stops this request's preparation.
-        initialMetrics = await previous.displayLayer.prepareUnwrappedMetrics(
-          buffer,
-          row,
-          isCurrent,
-        );
-        if (!isCurrent() || buffer.isDestroyed()) return;
-      }
-    }
-    let editor;
+    const signal = openRequest?.controller.signal ?? options.signal;
+    const opening = this.project.openBufferForEditor(filePath, signal);
+    let buffer, editor;
     try {
-      const params = Object.assign({ buffer, autoHeight: false }, options);
-      if (initialMetrics) params.initialUnwrappedMetrics = initialMetrics;
-      editor = this.textEditorFactory.build(params);
+      buffer = await opening.result;
+      if (!isCurrent() || buffer.isDestroyed()) return;
+      let initialMetrics;
+      if (
+        options.activateItem !== false &&
+        buffer.getTextSnapshot?.().maxLineSpan >= LARGE_DOCUMENT_UNITS
+      ) {
+        const previous = options.pane?.getActiveItem() ?? this.getActiveTextEditor();
+        const row =
+          Number.isSafeInteger(options.initialLine) && options.initialLine > 0
+            ? Math.min(options.initialLine, buffer.getLastRow())
+            : 0;
+        // Another view could close while we yield. Keep the synchronous handoff
+        // for retained buffers without adding a reference that counts as a view.
+        if (buffer.isRetained()) {
+          initialMetrics =
+            this.getTextEditorsForBuffer(buffer)[0]?.displayLayer.shareUnwrappedMetrics();
+        } else if (
+          previous instanceof TextEditor &&
+          previous.getDefaultCharWidth() > 0 &&
+          buffer.lineLengthForRow(row) >= LARGE_DOCUMENT_UNITS
+        ) {
+          // Keep the previous item visible. The buffer may be shared by other
+          // openings, so cancellation only stops this request's preparation.
+          initialMetrics = await previous.displayLayer.prepareUnwrappedMetrics(
+            buffer,
+            row,
+            isCurrent,
+          );
+          if (!isCurrent() || buffer.isDestroyed()) return;
+        }
+      }
+      try {
+        const params = Object.assign({ buffer, autoHeight: false }, options);
+        if (initialMetrics) params.initialUnwrappedMetrics = initialMetrics;
+        editor = this.textEditorFactory.build(params);
+      } catch (error) {
+        if (openRequest) openRequest.synchronousFailure = { error };
+        throw error;
+      }
+    } finally {
+      opening.release();
+    }
+
+    try {
+      const preparation =
+        options.activateItem === false
+          ? null
+          : buffer
+              .getLanguageMode()
+              .prepareInitialHighlighting?.(
+                options.initialLine ?? editor.getCursorBufferPosition().row,
+              );
+      if (preparation) await waitWithSignal(preparation, signal, () => undefined);
     } catch (error) {
-      if (openRequest) openRequest.synchronousFailure = { error };
+      editor.destroy();
       throw error;
     }
-    const preparation =
-      options.activateItem === false
-        ? null
-        : buffer
-            .getLanguageMode()
-            .prepareInitialHighlighting?.(
-              options.initialLine ?? editor.getCursorBufferPosition().row,
-            );
-    if (preparation) {
-      await preparation;
-      if (!isCurrent()) {
-        editor.destroy();
-        return;
-      }
+    if (!isCurrent()) {
+      editor.destroy();
+      return;
     }
     return editor;
   }

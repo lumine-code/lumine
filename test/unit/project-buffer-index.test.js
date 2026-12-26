@@ -40,6 +40,111 @@ function fileAt(filePath) {
   };
 }
 
+function editorReads(t) {
+  const project = createProject(t);
+  const read = t.mock.method(TextBuffer, "load", (file) => {
+    const buffer = new TextBuffer();
+    buffer.setFile(fileAt(file));
+    return buffer;
+  });
+  return { project, read };
+}
+
+test("a cancelled editor never takes a shared read away from another opener", async (t) => {
+  const { project, read } = editorReads(t);
+  const gate = Promise.withResolvers();
+  const delayed = new TextBuffer();
+  delayed.setFile(fileAt(__filename));
+  read.mock.mockImplementationOnce(() => gate.promise);
+  const a = new AbortController();
+  const first = project.openBufferForEditor(__filename, a.signal);
+  const second = project.openBufferForEditor(__filename);
+  a.abort();
+  assert.equal(await first.result, undefined);
+  first.release();
+  assert.equal(read.mock.callCount(), 1);
+  assert.equal(read.mock.calls[0].arguments[1].signal.aborted, false);
+  gate.resolve(delayed);
+  const buffer = await second.result;
+  buffer.retain();
+  second.release();
+  assert.deepEqual(project.getBuffers(), [buffer]);
+  buffer.release();
+});
+
+test("aborting the last open frees its slot before another caller retries", async (t) => {
+  const { project, read } = editorReads(t);
+  const gate = Promise.withResolvers();
+  const stale = new TextBuffer();
+  const disposed = Promise.withResolvers();
+  stale.onDidDestroy(disposed.resolve);
+  read.mock.mockImplementationOnce(() => gate.promise);
+  const controller = new AbortController();
+  const opening = project.openBufferForEditor(__filename, controller.signal);
+  const signal = read.mock.calls[0].arguments[1].signal;
+  controller.abort();
+  assert.ok(signal.aborted);
+  assert.equal(project.loadPromisesByPath[__filename], undefined);
+  const replacement = project.bufferForPath(__filename);
+  gate.resolve(stale);
+  await disposed.promise;
+  assert.equal(await opening.result, undefined);
+  opening.release();
+  assert.equal(read.mock.callCount(), 2);
+  assert.deepEqual(project.getBuffers(), [await replacement]);
+});
+
+test("keeps a published buffer until the last editor finishes preparation", async (t) => {
+  const { project } = editorReads(t);
+  const first = project.openBufferForEditor(__filename);
+  const buffer = await first.result;
+  const second = project.openBufferForEditor(__filename);
+  first.release();
+  assert.equal(await second.result, buffer);
+  assert.equal(buffer.isRetained(), false);
+  assert.equal(buffer.isDestroyed(), false);
+  second.release();
+  assert.equal(buffer.isDestroyed(), true);
+  assert.deepEqual(project.getBuffers(), []);
+});
+
+for (const stage of ["before publication", "after publication", "after an edit"]) {
+  test(`leaves a buffer adopted ${stage} alive when an editor gives up`, async (t) => {
+    const { project } = editorReads(t);
+    const opening = project.openBufferForEditor(__filename);
+    const other = stage === "before publication" ? project.bufferForPath(__filename) : undefined;
+    const buffer = await opening.result;
+    if (stage === "after an edit") buffer.setText("uncommitted");
+    else assert.equal(await (other ?? project.bufferForPath(__filename)), buffer);
+    opening.release();
+    assert.deepEqual(project.getBuffers(), [buffer]);
+    assert.equal(buffer.isDestroyed(), false);
+  });
+}
+
+test("cancels the read while activation still owns the publication barrier", async (t) => {
+  const project = createProject(t);
+  const controller = new AbortController();
+  const activation = Promise.withResolvers();
+  const waiting = Promise.withResolvers();
+  const disposed = Promise.withResolvers();
+  const buffer = new TextBuffer();
+  buffer.onDidDestroy(disposed.resolve);
+  t.mock.method(TextBuffer, "load", async () => buffer);
+  t.mock.method(project.packageManager, "getPendingInitialActivation", () => {
+    waiting.resolve();
+    return activation.promise;
+  });
+  const opening = project.openBufferForEditor(__filename, controller.signal);
+  await waiting.promise;
+  controller.abort();
+  assert.equal(await opening.result, undefined);
+  opening.release();
+  await disposed.promise;
+  assert.deepEqual(project.getBuffers(), []);
+  activation.reject(new Error("Late startup failure"));
+});
+
 test("a path subscription can outlive an index and be released independently", (t) => {
   const project = createProject(t);
   const buffer = new TextBuffer();

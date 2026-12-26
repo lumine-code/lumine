@@ -4,6 +4,8 @@ const fs = require("@lumine-code/fs-plus");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../buffer/text-buffer");
 const ProjectBufferIndex = require("./buffer-index");
+const { BufferLoad, BufferOpening } = require("./buffer-load");
+const waitWithSignal = require("../base/wait-with-signal");
 const ProjectWrites = require("./writes");
 const { watchDirectory } = require("../platform/file-watch/file-watch");
 
@@ -61,7 +63,7 @@ module.exports = class Project extends Model {
       registry: repositoryRegistry,
       isAvailable: () => !this.isDestroyed(),
     });
-    this.loadPromisesByPath = {};
+    this.loadPromisesByPath = Object.create(null);
     this.watchersByPath = new Map();
     this.retiredBufferIDs = new Set();
     this.retiredBufferPaths = new Set();
@@ -70,8 +72,14 @@ module.exports = class Project extends Model {
     this.consumeServices(packageManager);
   }
 
+  cancelBufferLoads() {
+    const loads = this.loadPromisesByPath;
+    this.loadPromisesByPath = Object.create(null);
+    for (const load of Object.values(loads)) load.cancel();
+  }
+
   destroyed() {
-    this.loadPromisesByPath = {};
+    this.cancelBufferLoads();
     for (const buffer of this.buffers) {
       buffer.destroy();
     }
@@ -92,7 +100,7 @@ module.exports = class Project extends Model {
   }
 
   reset(packageManager) {
-    this.loadPromisesByPath = {};
+    this.cancelBufferLoads();
     // Reset is the test environment's reusable lifecycle boundary. A project
     // destroyed by a preceding spec must become destroyable again; otherwise
     // every later destroy is a no-op and any watchers created after the reset
@@ -1318,16 +1326,24 @@ module.exports = class Project extends Model {
   // * `filePath` A `String` representing a path. If `null`, an "Untitled" buffer is created.
   //
   // Returns a `Promise` that resolves to the {@link TextBuffer}.
-  bufferForPath(absoluteFilePath) {
+  bufferForPath(absoluteFilePath, opening) {
     let existingBuffer;
     if (absoluteFilePath != null) {
       existingBuffer = this.findBufferForPath(absoluteFilePath);
     }
     if (existingBuffer) {
-      return Promise.resolve(existingBuffer);
+      return BufferLoad.claimExisting(existingBuffer, opening);
     } else {
-      return this.buildBuffer(absoluteFilePath);
+      return this.buildBuffer(absoluteFilePath, opening);
     }
+  }
+
+  // Editor preparation can yield after the read, before any view retains
+  // the buffer. Keep that interval separate from the editor reference count.
+  openBufferForEditor(filePath, signal) {
+    const opening = new BufferOpening(signal);
+    opening.result = this.bufferForPath(filePath, opening);
+    return opening;
   }
 
   // Still needed when synchronously deserializing an editor or in specs.
@@ -1348,9 +1364,11 @@ module.exports = class Project extends Model {
   // * `text` The `String` text to use as a buffer.
   //
   // Returns a `Promise` that resolves to the {@link TextBuffer}.
-  async buildBuffer(absoluteFilePath) {
+  async buildBuffer(absoluteFilePath, opening) {
     const loads = this.loadPromisesByPath;
-    const isCurrent = () => this.isAlive() && this.loadPromisesByPath === loads;
+    let load;
+    const isCurrent = () =>
+      this.isAlive() && this.loadPromisesByPath === loads && !load?.signal.aborted;
     const cancellationError = (cause) =>
       Object.assign(new Error("Project buffer load was cancelled", { cause }), {
         code: "ABORT_ERR",
@@ -1393,55 +1411,43 @@ module.exports = class Project extends Model {
       }
     };
 
-    if (absoluteFilePath == null) {
-      const startup = this.packageManager.getPendingInitialActivation();
-      if (startup) await startup;
-      if (!isCurrent()) throw cancellationError();
-      return publishBuffer(new TextBuffer({ fileWatchClient: this.fileWatchClient }));
-    }
-    if (loads[absoluteFilePath] != null) return loads[absoluteFilePath];
+    const existing = absoluteFilePath == null ? null : loads[absoluteFilePath];
+    if (existing) return existing.join(opening);
 
-    // Publish the shared slot before starting native loading. Every consumer
-    // shares publication too, so concurrent requests register one buffer once.
-    let resolveLoad, rejectLoad;
-    const loading = new Promise((resolve, reject) => {
-      resolveLoad = resolve;
-      rejectLoad = reject;
+    // Share the slot before starting I/O, including reentrant opens from
+    // file providers. Untitled buffers have no shared path.
+    load = new BufferLoad(() => {
+      if (loads[absoluteFilePath] === load) delete loads[absoluteFilePath];
     });
-    loads[absoluteFilePath] = loading;
-    const clearSlot = () => {
-      if (loads[absoluteFilePath] === loading) delete loads[absoluteFilePath];
-    };
-    const rejectLoading = (error) => {
-      clearSlot();
-      rejectLoad(isCurrent() ? error : cancellationError(error));
-    };
-    try {
-      Promise.resolve(
-        TextBuffer.load(absoluteFilePath, { fileWatchClient: this.fileWatchClient }),
-      ).then(async (buffer) => {
-        try {
-          const startup = this.packageManager.getPendingInitialActivation();
-          if (startup) {
-            try {
-              await startup;
-            } catch (error) {
-              buffer.destroy();
-              throw error;
-            }
-          }
-          const published = publishBuffer(buffer);
-          clearSlot();
-          resolveLoad(published);
-        } catch (error) {
-          clearSlot();
-          rejectLoad(error);
+    if (absoluteFilePath != null) loads[absoluteFilePath] = load;
+    const result = load.join(opening);
+    const start = async () => {
+      let buffer;
+      try {
+        if (absoluteFilePath != null) {
+          buffer = await TextBuffer.load(absoluteFilePath, {
+            fileWatchClient: this.fileWatchClient,
+            signal: load.signal,
+          });
         }
-      }, rejectLoading);
-    } catch (error) {
-      rejectLoading(error);
-    }
-    return loading;
+        const startup = this.packageManager.getPendingInitialActivation();
+        if (startup) await waitWithSignal(startup, load.signal, () => undefined);
+      } catch (error) {
+        buffer?.destroy();
+        throw isCurrent() ? error : cancellationError(error);
+      }
+      if (!buffer) {
+        if (!isCurrent()) throw cancellationError();
+        buffer = new TextBuffer({ fileWatchClient: this.fileWatchClient });
+      }
+      load.preparing(buffer);
+      return publishBuffer(buffer);
+    };
+    start().then(
+      (buffer) => load.resolve(buffer),
+      (error) => load.reject(error),
+    );
+    return result;
   }
 
   addBuffer(buffer, _options = {}, assertCurrent = () => {}) {

@@ -374,9 +374,12 @@ class TextBuffer {
    * @param {Object} [params] - An `Object` with the following properties:
    * @param {String} [params.encoding] - The file's encoding.
    * @param {Boolean} [params.mustExist=false] - Reject a missing path instead of creating an empty buffer.
+   * @param {AbortSignal} [params.signal] - Cancel the initial read and discard its unpublished buffer.
    * @returns {Promise<TextBuffer>} Resolves to the buffer when the operation completes.
    */
   static load(source, params) {
+    const signal = params?.signal;
+    if (signal?.aborted) return Promise.reject(signal.reason);
     const buffer = new TextBuffer(params);
     if (typeof source === "string") {
       buffer.setPath(source);
@@ -384,8 +387,11 @@ class TextBuffer {
       buffer.setFile(source);
     }
     return buffer
-      .load({ clearHistory: true, internal: true, mustExist: params && params.mustExist })
-      .then(() => buffer)
+      .load({ clearHistory: true, internal: true, mustExist: params?.mustExist, signal })
+      .then(() => {
+        signal?.throwIfAborted();
+        return buffer;
+      })
       .catch((err) => {
         buffer.destroy();
         throw err;
