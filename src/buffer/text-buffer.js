@@ -39,6 +39,7 @@ const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
 const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
 const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
 const validatedRanges = Symbol("validated independent ranges");
+const preparedDiff = Symbol("prepared diff");
 const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
 const MIN_INDEPENDENT_EDITS = 64;
 const BLANK_ROW_READ_UNITS = 4096;
@@ -1722,8 +1723,15 @@ class TextBuffer {
     // Diffs use physical UTF-16 boundaries, including the middle of CRLF.
     // Apply edits backwards at their original offsets so storage can expand
     // such boundaries without clipping them or flattening shared snapshots.
-    this.transact(() => {
-      if (this.#tryApplyDiffBatch(changes)) return;
+    const options = {};
+    this.transact(options, () => {
+      if (this.#tryApplyDiffBatch(changes)) {
+        // Only this transaction's successful publication can reuse the
+        // ordered patch. Single-row changes already have a cheap composer.
+        if (this.transactCallDepth === 1 && changes.some((c) => c.oldStart.row !== c.oldEnd.row))
+          options[preparedDiff] = { changes, revision: this._textRevision };
+        return;
+      }
       for (let i = changes.length - 1; i >= 0; i--) {
         const { oldStart, oldEnd, oldTextSource, newTextSource } = changes[i];
         this.emitWillChangeEvent();
@@ -3204,7 +3212,7 @@ class TextBuffer {
         if (transfer && coordinateMap && transfer.mode === this.languageMode)
           this.languageMode.applyPresentationMap?.(coordinateMap);
       } finally {
-        this.emitDidChangeTextAndMarkerEvents(endMarkerSnapshot);
+        this.emitDidChangeTextAndMarkerEvents(endMarkerSnapshot, options?.[preparedDiff]);
       }
       return result;
     } catch (error) {
@@ -5743,11 +5751,11 @@ class TextBuffer {
     }
   }
 
-  emitDidChangeTextAndMarkerEvents(snapshot) {
+  emitDidChangeTextAndMarkerEvents(snapshot, diff) {
     let origin = changeOrigin(this.changeOriginsSinceLastDidChangeTextEvent),
       failure;
     try {
-      origin = this.emitDidChangeTextEvent();
+      origin = this.emitDidChangeTextEvent(diff);
     } catch (error) {
       failure = error;
     }
@@ -5760,7 +5768,7 @@ class TextBuffer {
     return origin;
   }
 
-  emitDidChangeTextEvent() {
+  emitDidChangeTextEvent(diff) {
     this.cachedHasAstral = null;
     const origin = changeOrigin(this.changeOriginsSinceLastDidChangeTextEvent);
     if (this.transactCallDepth !== 0) return origin;
@@ -5782,8 +5790,14 @@ class TextBuffer {
         const beforeRevision = this.appliedChangesBeforeRevision;
         this.appliedChanges = null;
         this.appliedChangesBeforeRevision = null;
-        const compactedChanges = compactPatchChanges(this.changesSinceLastDidChangeTextEvent);
-        this.changesSinceLastDidChangeTextEvent.length = 0;
+        // A history provider can edit again before publication. Require
+        // both the original revision and a journal containing just this diff.
+        const pending = this.changesSinceLastDidChangeTextEvent;
+        const compactedChanges =
+          diff?.revision === this._textRevision && pending.length === diff.changes.length
+            ? diff.changes
+            : compactPatchChanges(pending);
+        pending.length = 0;
         this.transactionsSinceLastStoppedChangingEvent.push({ origin, changes: compactedChanges });
         // Applied-change observers can edit again before receiving this transaction's
         // consolidated event. Capture its text while it still matches these coordinates.
