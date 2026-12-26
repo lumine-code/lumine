@@ -1,86 +1,86 @@
 [
   {
     "repo": "archive-view",
-    "sha": "3843df6d774451f3a89d35502ff2f46efa37ee8a"
+    "sha": "2103fb9f93aabeb859a7fcb49d7dfe75b9e8c8ec"
   },
   {
     "repo": "image-editor",
-    "sha": "d4fec67ed873d9e63c765526c0da3571cb4af9cb"
+    "sha": "ac4580e865eb128e2d95fb7e0a7ef30394d5de6e"
   },
   {
     "repo": "jupyter-view",
-    "sha": "4f71b8282dbcd2cfa3049b547f3fcfe1774e7a0a"
+    "sha": "02bbb9f9c8cc362622af3f610ac8f26259af1b3d"
   },
   {
     "repo": "markdown-preview",
-    "sha": "a1a08de53979c45d7ae0921d668c85f8c156766c"
+    "sha": "0c2793c78c8f7b18bb50e4182ccc10f85803393b"
   },
   {
     "repo": "pdf-view",
-    "sha": "7bc1191d74ed2aede920cb71e0f384d036bbeac0"
+    "sha": "1792341c61b547ac67cff99ebfc9a7abb8b1c249"
   },
   {
     "repo": "sqlite-view",
-    "sha": "212a1f8325c3cd3e47daa54f496a9b59b7467a40"
+    "sha": "c9fdf3486778ed0d221168e0bec0c791a22f78a9"
   },
   {
     "repo": "table-editor",
-    "sha": "52e46973a7b05f295fc1a81eac4abfe218b1cac3"
+    "sha": "34c28c77a5cc4fd16ab800c14cb6bb0fec3ec38a"
   },
   {
     "repo": "tree-view",
-    "sha": "ad7710f0164ddce13236049bf630edba2694090c"
+    "sha": "6418b4d1e6d53f694db474ebbe0c8da3303d0b31"
   },
   {
     "repo": "file-operations",
-    "sha": "38b6507bfd00628c9c44a39e321a38889544b7a2"
+    "sha": "189a28669f2282f5e379b0f5936218ec0cd836f6"
   },
   {
     "repo": "ide",
-    "sha": "3c81e4bd9751b7c6c732f9e22deedffcf2bee307"
+    "sha": "5e1d5b2cb46c4535da09804291a69d8307a02d9a"
   },
   {
     "repo": "native-clip",
-    "sha": "5801a2f85f2d629c8fcb2686ffafe4337fc25214"
+    "sha": "f5e2d9b64d1ee6fbf92fbd45482ef50aab2d5c70"
   },
   {
     "repo": "dev-live-reload",
-    "sha": "5179685be719097cbdd2211aeec1ecd8e1c4be90"
+    "sha": "c2660f7adead8607d2e99dbe532ab559ae0ad2ad"
   },
   {
     "repo": "jupyter-repl",
-    "sha": "79acadce0d2b24ae2fceffc037fcd002a5b6dc84"
+    "sha": "fd4ea503b8853b3f4f83c5aba09487dec9763272"
   },
   {
     "repo": "latex-tools",
-    "sha": "51c6faa59961bb680acbc4b8a99c03a84a3f0d0e"
+    "sha": "e4e67d0da33656ac78701c66930ff7fc51c14fe0"
   },
   {
     "repo": "typst-tools",
-    "sha": "da97c5e530eb3125f790d3756aa15a0a5c71fcba"
+    "sha": "1cab101cfae053739802d14b573e997af14be398"
   },
   {
     "repo": "tree-view-favourite",
-    "sha": "3532df5b1ee608e8379f2b5b5e313c49ba74cbc6"
+    "sha": "9f26f1b98585566fae9ef7ad74bfbac599a47c03"
   },
   {
     "repo": "project-list",
-    "sha": "bf35f94e7ab8e72163404984111395f343b454da"
+    "sha": "c9ff016c7da864d2d0326f3f7b7acae9e7f10648"
   },
   {
     "repo": "snippets",
-    "sha": "809e5c8a82a42f8656420e3e6901740f7293dab7"
+    "sha": "3e8ef5ca811b19da72711b34ebe530254492a4f5"
   },
   {
     "repo": "git-panel",
-    "sha": "6b04ec8612c28a29fb47c35adf510b2e606402a9"
+    "sha": "c886acbecbccf3b8ae4638858fbd88fc601a172d"
   },
   {
     "repo": "git-chunk",
-    "sha": "8f7459788d5241e4bcedcffa3d7a0771577ae603"
+    "sha": "6687b0f74fca477f4d3e676b147088c103bbe20d"
   },
   {
     "repo": "graviss",
-    "sha": "ddf2cab226cd7f3d19e35edcbb06ed09d88c20f0"
+    "sha": "3e5ddb92d334258b1b3d7b2ececc6a350a745ab2"
   }
 ]

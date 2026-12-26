@@ -10,8 +10,7 @@ timers.clearImmediate(immediate);
 const ids = new WeakMap();
 let nextId = 1;
 
-// Jasmine formats both sides even for a passing toBe assertion. Node timer
-// handles can carry an opaque V8 async-context frame under an enumerable
+// Node timer handles can carry an opaque V8 async-context frame under an enumerable
 // symbol; traversing that value aborts Electron instead of throwing JS.
 // Treat handles as identities, without inspecting their private fields.
 module.exports = function formatNodeTimer(value) {

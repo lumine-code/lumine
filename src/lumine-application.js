@@ -1954,7 +1954,6 @@ module.exports = class LumineApplication extends EventEmitter {
       return null;
     }
 
-    const legacyTestRunnerPath = this.resolveLegacyTestRunnerPath();
     const testRunnerPath = this.resolveTestRunnerPath(testPaths[0]);
     if (testRunnerPath == null) return null;
 
@@ -1977,7 +1976,6 @@ module.exports = class LumineApplication extends EventEmitter {
       isSpec,
       devMode,
       testRunnerPath,
-      legacyTestRunnerPath,
       testPaths,
       logFile,
       safeMode,
@@ -2002,14 +2000,7 @@ module.exports = class LumineApplication extends EventEmitter {
     }
 
     const packageMetadata = require(path.join(packageRoot, "package.json"));
-    const defaultRunner = "runners/jasmine-test-runner";
-    const useNode = /(?:^|[\\/])test[\\/]integration(?:[\\/]|$)|\.test\.jsx?$/.test(testPath);
-    const declared = packageMetadata.lumineTestRunner;
-    const lumineTestRunner =
-      useNode && (!declared || declared === defaultRunner)
-        ? "runners/renderer-test-runner"
-        : declared || defaultRunner;
-
+    const lumineTestRunner = packageMetadata.lumineTestRunner || "runners/renderer-test-runner";
     process.stdout.write(`Using test runner: ${lumineTestRunner}\n`);
 
     // First try to run with local runners (e.g: `./test/runner.js`) or
@@ -2039,14 +2030,6 @@ module.exports = class LumineApplication extends EventEmitter {
     process.stderr.write(`Error: Could not resolve test runner path '${lumineTestRunner}'.\n`);
     this.exit(1);
     return null;
-  }
-
-  resolveLegacyTestRunnerPath() {
-    try {
-      return require.resolve(path.resolve(this.devResourcePath, "spec", "jasmine-test-runner.js"));
-    } catch {
-      return require.resolve(path.resolve(__dirname, "..", "spec", "jasmine-test-runner.js"));
-    }
   }
 
   async parsePathToOpen(pathToOpen, executedFrom, extra) {

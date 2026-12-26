@@ -3,6 +3,8 @@
 const MODIFIERS = new Set(["ctrl", "alt", "shift", "cmd"]);
 const WHITESPACE_REGEX = /\s+/;
 const isKeyup = (keystroke) => keystroke.startsWith("^") && keystroke !== "^";
+const isBareModifier = (keystroke) => /(ctrl|alt|shift|cmd)$/.test(keystroke);
+const isModifierKeyup = (keystroke) => isKeyup(keystroke) && isBareModifier(keystroke);
 
 function normalizeKeystrokes(keystrokes, platform = process.platform) {
   const normalizedKeystrokes = [];
@@ -59,4 +61,11 @@ function parseKeystroke(keystroke) {
   return keys;
 }
 
-module.exports = { normalizeKeystroke, normalizeKeystrokes, MODIFIERS, isKeyup };
+module.exports = {
+  normalizeKeystroke,
+  normalizeKeystrokes,
+  MODIFIERS,
+  isKeyup,
+  isBareModifier,
+  isModifierKeyup,
+};

@@ -25,7 +25,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     env:
-      LUMINE_JASMINE_REPORTER: list
       LUMINE_FILE_WATCH_TRACE: "1"
       FULL_SUITE: ${{ inputs.full_suite }}
     steps:
@@ -106,28 +105,11 @@ jobs:
               git-host-real-process
               git-repository-lifecycle-host
             )
-            native=()
-            legacy=()
+            files=()
             for name in "${names[@]}"; do
-              file="test/integration/$name.test.js"
-              old="spec/$name-spec.js"
-              if [ -f "$file" ] && [ ! -f "$old" ]; then
-                native+=("$file")
-              elif [ -f "$old" ] && [ ! -f "$file" ]; then
-                legacy+=("$old")
-              else
-                echo "::error::Expected exactly one renderer test for $name"
-                exit 1
-              fi
+              files+=("test/integration/$name.test.js")
             done
-            status=0
-            if (( ${#native[@]} )); then
-              $prefix node script/test-renderer.js "${native[@]}" 2>&1 | tee file-watch-trace.log || status=1
-            fi
-            if (( ${#legacy[@]} )); then
-              $prefix node script/test-renderer.js "${legacy[@]}" 2>&1 | tee -a file-watch-trace.log || status=1
-            fi
-            exit "$status"
+            $prefix node script/test-renderer.js "${files[@]}" 2>&1 | tee file-watch-trace.log
           fi
       - uses: actions/upload-artifact@v7
         if: always()

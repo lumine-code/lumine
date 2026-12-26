@@ -12,11 +12,12 @@ const {
   normalizeKeystrokes,
   MODIFIERS,
   isKeyup,
+  isBareModifier,
+  isModifierKeyup,
 } = require("./keymap-normalization");
 const { calculateSpecificity } = require("./css-selectors");
 const KeyboardLayout = require("@lumine-code/keyboard-layout");
 
-const ENDS_IN_MODIFIER_REGEX = /(ctrl|alt|shift|cmd)$/;
 const KEY_NAMES_BY_KEYBOARD_EVENT_CODE = {
   Space: "space",
   Backspace: "backspace",
@@ -362,10 +363,8 @@ exports.characterForKeyboardEvent = function (event) {
 
 exports.calculateSpecificity = calculateSpecificity;
 
-exports.isBareModifier = (keystroke) => ENDS_IN_MODIFIER_REGEX.test(keystroke);
-
-exports.isModifierKeyup = (keystroke) =>
-  isKeyup(keystroke) && ENDS_IN_MODIFIER_REGEX.test(keystroke);
+exports.isBareModifier = isBareModifier;
+exports.isModifierKeyup = isModifierKeyup;
 
 exports.isKeyup = isKeyup;
 

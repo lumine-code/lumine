@@ -3,18 +3,15 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Each suite needs a separate renderer so its hooks and clock cannot affect
-// the other. A migrated package can still keep helpers and fixtures in spec.
-module.exports = function integrationTestPaths(directory) {
-  const integration = path.join(directory, "test", "integration");
-  const spec = path.join(directory, "spec");
-  const paths = [];
-  if (fs.existsSync(integration)) paths.push(integration);
+// Refuse incomplete package payloads before starting a renderer.
+module.exports = function integrationTestPath(directory) {
+  const suite = path.join(directory, "test", "integration");
   if (
-    fs.existsSync(spec) &&
-    (!paths.length || fs.globSync("**/*-spec.{js,jsx}", { cwd: spec }).length)
-  ) {
-    paths.push(spec);
-  }
-  return paths;
+    !fs.existsSync(suite) ||
+    !fs
+      .globSync("**/*.test.{js,jsx}", { cwd: suite })
+      .some((file) => fs.statSync(path.join(suite, file)).isFile())
+  )
+    throw new Error("Missing editor integration tests in " + directory);
+  return suite;
 };

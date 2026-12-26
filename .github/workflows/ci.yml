@@ -52,11 +52,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Print one line per spec instead of dots; CI logs stay readable and a hang
-  # points at the exact spec.
-  LUMINE_JASMINE_REPORTER: list
-
 # Master pushes run Linux and Windows plus macOS for platform-sensitive changes.
 # The daily run covers macOS. PRs and release calls exercise all three systems.
 
@@ -339,8 +334,7 @@ jobs:
           elif command -v gtimeout >/dev/null 2>&1; then guard="gtimeout 2700"
           else guard=""; fi
           $guard $prefix node script/test-renderer.js test/integration
-      # Each bundled suite gets a fresh renderer. During migration, preserve
-      # both the Node and legacy suites, including their failure statuses.
+      # Each bundled package gets a fresh renderer and an isolated home.
       - name: Run bundled package specs
         shell: bash
         timeout-minutes: 90
@@ -366,16 +360,14 @@ jobs:
           # core changes.
           dirs=$(node -e '
             const path = require("path");
-            const integrationTestPaths = require("./src/integration-test-paths");
+            const integrationTestPath = require("./src/integration-test-paths");
             const { scanBundledPackageNames, resolveBundledPackageDir } = require("./src/bundled-packages");
             const out = [];
             for (const name of scanBundledPackageNames(".")) {
               const dir = resolveBundledPackageDir(".", name);
-              const suites = dir && integrationTestPaths(dir);
-              if (!suites?.length) throw new Error("Missing bundled integration tests for " + name);
-              for (const suite of suites) {
-                out.push([name, dir, suite].map(item => item.split(path.sep).join("/")).join("\t"));
-              }
+              if (!dir) throw new Error("Cannot resolve " + name);
+              const suite = integrationTestPath(dir);
+              out.push([name, dir, suite].map(item => item.split(path.sep).join("/")).join("\t"));
             }
             console.log(out.join("\n"));
           ')
@@ -390,7 +382,7 @@ jobs:
               const manifest = JSON.parse(fs.readFileSync(path.join(process.argv[1], "package.json"), "utf8"));
               process.stdout.write((manifest.specPackages || []).join(" "));
             ' "$package_dir")
-            spec_home="$RUNNER_TEMP/lumine-bundled-specs/$pkg/${d##*/}"
+            spec_home="$RUNNER_TEMP/lumine-bundled-specs/$pkg"
             if [ -n "$spec_packages" ]; then
               if ! node script/install-spec-packages.js --package "$package_dir" --home "$spec_home" --lock script/spec-packages.lock.json; then
                 echo "::error::Spec package installation failed: $pkg"

@@ -17,7 +17,7 @@ const ipcHelpers = require("./ipc-helpers");
 // DataTransfer-backed adapter; programmatic clipboard access follows Electron's
 // Promise-based contract.
 //
-// This module is the seam specs replace — see `spec/helpers/jasmine-spies.js`,
+// This module is the seam specs replace — see `spec/helpers/prepare-editor.js`,
 // which fakes the two text methods so a spec run never touches the real
 // clipboard.
 

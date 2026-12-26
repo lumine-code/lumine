@@ -17,7 +17,7 @@ test("native boundaries, dependencies and CI changes include macOS", () => {
     "test/system/restart.test.js",
     "spec/runners/node-test-runner.js",
     "src/auxiliary-window-host.js",
-    "spec/file-watch-spec.js",
+    "test/integration/file-watch.test.js",
     "src/menu-manager.js",
     "src/buffered-node-process.js",
     "keymaps/darwin.json",
@@ -30,7 +30,11 @@ test("native boundaries, dependencies and CI changes include macOS", () => {
     ".github/workflows/ci.yml",
   ])
     assert.equal(platformPath(name), true, name);
-  for (const name of ["docs/install.md", "src/text-buffer.js", "spec/scrollbar-spec.js"])
+  for (const name of [
+    "docs/install.md",
+    "src/text-buffer.js",
+    "test/integration/scrollbar.test.js",
+  ])
     assert.equal(platformPath(name), false, name);
 });
 

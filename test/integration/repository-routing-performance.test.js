@@ -248,7 +248,7 @@ describe("Repository routing across large filesystem batches", () => {
       ]);
       assert.equal(plan.pending.get(repository), "both");
     } finally {
-      // The editor's outer afterEach reloads keymaps before Jasmine restores
+      // The editor's outer afterEach reloads keymaps before Node restores
       // spies, so restore real filesystem behavior before environment teardown.
       for (const spy of spies) spy.mock.restore();
     }

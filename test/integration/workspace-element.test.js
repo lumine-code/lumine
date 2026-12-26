@@ -1125,7 +1125,7 @@ describe("WorkspaceElement", () => {
         ipcRenderer.send.mock.calls.some((call) =>
           isDeepStrictEqual(call.arguments, [
             "run-package-specs",
-            path.join(projectPaths[0], "spec"),
+            path.join(projectPaths[0], "test", "integration"),
             {},
           ]),
         ),
@@ -1140,7 +1140,7 @@ describe("WorkspaceElement", () => {
         ipcRenderer.send.mock.calls.some((call) =>
           isDeepStrictEqual(call.arguments, [
             "run-package-specs",
-            path.join(projectPaths[0], "spec"),
+            path.join(projectPaths[0], "test", "integration"),
             {},
           ]),
         ),
@@ -1154,7 +1154,7 @@ describe("WorkspaceElement", () => {
         ipcRenderer.send.mock.calls.some((call) =>
           isDeepStrictEqual(call.arguments, [
             "run-package-specs",
-            path.join(projectPaths[0], "spec"),
+            path.join(projectPaths[0], "test", "integration"),
             {},
           ]),
         ),
@@ -1168,7 +1168,7 @@ describe("WorkspaceElement", () => {
         ipcRenderer.send.mock.calls.some((call) =>
           isDeepStrictEqual(call.arguments, [
             "run-package-specs",
-            path.join(projectPaths[1], "spec"),
+            path.join(projectPaths[1], "test", "integration"),
             {},
           ]),
         ),
@@ -1190,7 +1190,7 @@ describe("WorkspaceElement", () => {
         ipcRenderer.send.mock.calls.some((call) =>
           isDeepStrictEqual(call.arguments, [
             "run-package-specs",
-            path.join(projectPath, "spec"),
+            path.join(projectPath, "test", "integration"),
             { env: { LUMINE_GITHUB_BABEL_ENV: "coverage" } },
           ]),
         ),

@@ -3064,7 +3064,7 @@ describe("LumineApplication", function () {
       const runnerPath = app.resolveTestRunnerPath(specPath);
 
       assert.notEqual(runnerPath, null);
-      assert.match(runnerPath, /jasmine-test-runner/);
+      assert.match(runnerPath, /renderer-test-runner/);
       assert.equal(app.exit.called, false);
     });
 

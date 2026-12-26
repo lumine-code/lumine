@@ -80,7 +80,7 @@ module.exports = async function ({ blobStore }) {
 
     ipcRenderer.on("environment", (event, env) => updateProcessEnv(env));
 
-    const { testRunnerPath, legacyTestRunnerPath, headless, offscreen, logFile, testPaths, env } =
+    const { testRunnerPath, headless, offscreen, logFile, testPaths, env } =
       getWindowLoadSettings();
     if (headless) {
       // Install console functions that output to stdout and stderr.
@@ -185,7 +185,6 @@ module.exports = async function ({ blobStore }) {
     TextEditor.viewForItem = (item) => lumine.views.getView(item);
 
     const testRunner = requireModule(testRunnerPath);
-    const legacyTestRunner = (...args) => require(legacyTestRunnerPath)(...args);
     const buildDefaultApplicationDelegate = () => new ApplicationDelegate();
     const buildEnvironment = function (params) {
       params = cloneObject(params);
@@ -214,7 +213,6 @@ module.exports = async function ({ blobStore }) {
       testPaths,
       buildEnvironment,
       buildDefaultApplicationDelegate,
-      legacyTestRunner,
     });
 
     if (headless) await exitWithStatusCode(statusCode);

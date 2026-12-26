@@ -23,7 +23,6 @@
   "engines": {
     "node": ">=24.18.0 <25"
   },
-  "lumineTestRunner": "runners/jasmine-test-runner",
   "license": "MIT",
   "electronVersion": "45.8.2",
   "dependencies": {
@@ -36,7 +35,6 @@
     "@babel/plugin-transform-typescript": "8.1.8",
     "@babel/preset-flow": "8.1.7",
     "@babel/preset-react": "8.1.5",
-    "@jasminejs/reporters": "1.1.0",
     "@lumine-code/etch": "github:lumine-code/etch#f1e94156bceb159358b529b9c879aa8f0c3bed78",
     "@lumine-code/event-kit": "github:lumine-code/event-kit#a607546c53b1007225375b7e830ce8a6a3913519",
     "@lumine-code/fs-admin": "github:lumine-code/fs-admin#4897861887f0870df9e40829e6a6379a6d17ada5",
@@ -67,7 +65,6 @@
     "grammar-selector": "github:lumine-code/grammar-selector#30102f47952493b42cbe7dd65041b13c3ce48374",
     "iconv-lite": "^0.7.3",
     "incompatible-packages": "github:lumine-code/incompatible-packages#a6a5c978179539d10007b12a9dd7f3435e626410",
-    "jasmine-core": "7.1.0",
     "keybinding-resolver": "github:lumine-code/keybinding-resolver#38fa197585a4eb6f0ca38fed7f4a541e56b5d0f7",
     "language-c": "github:lumine-code/language-c#2a1819b8749b199275012453945cd2398efa79db",
     "language-css": "github:lumine-code/language-css#ec1307711cc7ef73c60295a8e6911b01320f630b",
@@ -178,7 +175,8 @@
     "check:branding": "electron --no-sandbox script/generate-branding.js --check",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
-    "test": "npm run test:unit && npm run test:integration && npm run test:main && npm run test:launchers",
+    "test": "npm run test:unit && npm run test:integration && npm run test:main && npm run test:tooling",
+    "test:tooling": "node --test --test-concurrency=1 \"script/*.test.js\"",
     "test:unit": "node --test --test-concurrency=4 \"test/unit/**/*.test.js\"",
     "test:integration": "node script/test-renderer.js test/integration",
     "test:editor": "npm run test:integration",

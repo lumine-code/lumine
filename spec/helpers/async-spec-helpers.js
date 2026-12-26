@@ -1,35 +1,8 @@
-// The waiting primitives every spec suite in the ecosystem shares.
-//
-// These are installed as globals (see the bottom of this file) the same way
-// `advanceClock` and `jasmine.attachToDOM` are, so a package spec uses them
-// without requiring anything: a package checkout cannot resolve a path inside
-// the editor's own `spec/` directory, which is why every package used to
-// vendor its own copy of this file and why the newer ones each hand-rolled a
-// waiter at the top of every spec.
-//
-// Picking one:
-//
-//   flushMicrotasks()  the thing you are waiting on is a promise chain with no
-//                      timer in it. Cheapest, and it cannot hang.
-//   waitForFrames()    the thing you are waiting on needs a paint — an etch
-//                      update, a DOM measurement, a scroll.
-//   conditionPromise() the thing you are waiting on is real I/O: a subprocess,
-//                      a file watcher, a network round trip. Polls on the real
-//                      clock, so the spec must call `jasmine.useRealClock()`
-//                      first if the code under test also waits on a timer.
-//
-// The runner freezes time for every spec (`jasmine-time.js` spies
-// `window.setTimeout` and `Date.now` in a global `beforeEach`), so both of the
-// bindings this file needs are captured here, at load time, before any spy is
-// installed. Reading them off `window` at call time would hand back the fake
-// clock and hang.
+// Capture real timers before an individual test installs a controlled clock.
 const realGlobal = typeof window !== "undefined" ? window : global;
 const realSetTimeout = realGlobal.setTimeout.bind(realGlobal);
 const realClearTimeout = realGlobal.clearTimeout.bind(realGlobal);
 
-// `Date.now` is spied too, and frozen at 0 until something calls
-// `advanceClock`. Elapsed time has to come from a clock the harness does not
-// fake, or every timeout below silently becomes infinite.
 const now = () => performance.now();
 
 // Filesystem-watcher and other event-driven conditions are markedly slower to
@@ -115,7 +88,7 @@ function waitForFrames(condition, { frames = 600, description = "anonymous condi
 }
 
 // Resolves when `emitter` next emits `event`. Rejects on the real clock, so a
-// missed event fails with this message rather than hanging until Jasmine's own
+// missed event fails with this message rather than hanging until the runner's
 // timeout reports an anonymous one.
 function emitterEventPromise(emitter, event, timeout = 15000) {
   return new Promise((resolve, reject) => {

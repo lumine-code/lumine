@@ -15,4 +15,3 @@ function restoreDeprecationsSnapshot() {
 }
 
 module.exports = { snapshotDeprecations, restoreDeprecationsSnapshot };
-if (globalThis.jasmine) Object.assign(globalThis.jasmine, module.exports);

@@ -2,7 +2,7 @@ const fs = require("@lumine-code/fs-plus");
 
 module.exports = function openTestEnvironment(buildEnvironment) {
   // Build the Lumine environment.
-  const { lumineHome, applicationDelegate } = require("../helpers/build-environment");
+  const { lumineHome, applicationDelegate } = require("./build-environment");
   const cleanupSpecHome = () => {
     try {
       fs.removeSync(lumineHome);
@@ -22,10 +22,10 @@ module.exports = function openTestEnvironment(buildEnvironment) {
 
   // Load general helpers
   require("../../src/window");
-  require("../helpers/async-spec-helpers");
-  require("../helpers/normalize-comments");
-  require("../helpers/document-title");
-  require("../helpers/load-jasmine-stylesheet");
-  require("../helpers/fixture-packages");
+  require("./async-spec-helpers");
+  require("./normalize-comments");
+  require("./document-title");
+  require("./load-test-stylesheet");
+  require("./fixture-packages");
   return cleanupSpecHome;
 };

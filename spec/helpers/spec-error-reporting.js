@@ -1,7 +1,7 @@
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 
 // Keep renderer errors visible without opening DevTools into the test viewport.
-// The error events and Jasmine's own uncaught-error handling remain intact.
+// The error events and Node's uncaught-error handling remain intact.
 module.exports = function installSpecErrorReporting(
   environment,
   { headless, log = (...args) => console.log(...args) },

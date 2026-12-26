@@ -7,7 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
-const integrationTestPaths = require("../src/integration-test-paths");
+const integrationTestPath = require("../src/integration-test-paths");
 
 const coreDirectory = path.resolve(__dirname, "..");
 const packages = require("./file-watch-packages.json");
@@ -87,11 +87,7 @@ function revision(directory) {
   return result.stdout.trim();
 }
 
-function suiteCounts(output, nodeSuite) {
-  if (!nodeSuite) {
-    const match = [...output.matchAll(/(\d+) specs?, (\d+) failures?/g)].at(-1);
-    return match && { tests: Number(match[1]), failed: Number(match[2]) };
-  }
+function suiteCounts(output) {
   for (const line of output.split(/\r?\n/).reverse()) {
     if (!line.startsWith("{")) continue;
     try {
@@ -110,8 +106,8 @@ async function main() {
   if (args.length && (args.length !== 2 || args[0] !== "--package")) {
     throw new Error("Usage: node script/test-file-watch-packages.js [--package <name>]");
   }
-  if (packages.length !== 22)
-    throw new Error("The migration acceptance set must contain 22 packages");
+  if (packages.length !== 21)
+    throw new Error("The migration acceptance set must contain 21 packages");
   const seen = new Set();
   for (const entry of packages) {
     if (!NAME.test(entry.repo) || !/^[a-f0-9]{40}$/.test(entry.sha) || seen.has(entry.repo)) {
@@ -177,8 +173,8 @@ async function main() {
       if (revision(directory) !== result.sha)
         throw new Error("Checkout does not match the pinned SHA");
       const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
-      const suites = integrationTestPaths(directory);
-      if (manifest.name !== result.repo || !suites.length) {
+      const suite = integrationTestPath(directory);
+      if (manifest.name !== result.repo) {
         throw new Error("Checkout must contain the named package and its integration tests");
       }
 
@@ -220,36 +216,18 @@ async function main() {
 
       phase("specs");
       const specOptions = { ...options, cwd: coreDirectory };
-      const errors = [];
-      result.specCount = result.failureCount = 0;
-      for (const suite of suites) {
-        const offset = fs.statSync(logPath).size;
-        // The launcher validates the completion marker even if Electron exits
-        // with zero before the renderer has reported the end of the suite.
-        const args = ["script/test-renderer.js", suite];
-        let error;
-        try {
-          if (process.platform === "linux") {
-            await run("xvfb-run", ["--auto-servernum", process.execPath, ...args], specOptions);
-          } else {
-            await run(process.execPath, args, specOptions);
-          }
-        } catch (failure) {
-          error = failure.message;
-        }
-        const output = fs.readFileSync(logPath).subarray(offset).toString();
-        const counts = suiteCounts(output, path.basename(suite) === "integration");
-        if (counts) {
-          result.specCount += counts.tests;
-          result.failureCount += counts.failed;
-        }
-        if (error || !counts?.tests || counts.failed) {
-          errors.push(
-            path.relative(directory, suite) + ": " + (error || "no passing suite summary"),
-          );
-        }
+      const offset = fs.statSync(logPath).size;
+      const args = ["script/test-renderer.js", suite];
+      try {
+        if (process.platform === "linux")
+          await run("xvfb-run", ["--auto-servernum", process.execPath, ...args], specOptions);
+        else await run(process.execPath, args, specOptions);
+      } finally {
+        const counts = suiteCounts(fs.readFileSync(logPath).subarray(offset).toString());
+        result.specCount = counts?.tests;
+        result.failureCount = counts?.failed;
       }
-      if (errors.length) throw new Error(errors.join("; "));
+      if (!result.specCount || result.failureCount) throw new Error("Missing passing test summary");
       result.status = "passed";
     } catch (error) {
       result.status = "failed";

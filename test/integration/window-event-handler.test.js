@@ -81,7 +81,7 @@ describe("WindowEventHandler", () => {
 
     afterEach(() => {
       // Environment cleanup needs the real presentation registry before
-      // Jasmine restores this spec's spies.
+      // Node restores this spec's spies.
       lumine.workspace.getWindows.mock.restore();
     });
 

@@ -10,9 +10,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  LUMINE_JASMINE_REPORTER: list
-
 jobs:
   integration:
     name: Package specs on ${{ matrix.os }}

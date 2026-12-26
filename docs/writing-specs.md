@@ -47,7 +47,7 @@ Run `npm test` in the repository. Packages with both kinds of tests offer `npm r
 
 Leave `CI` unset for local runs. On Windows this keeps the spec window offscreen without throttling animation frames. Use `describeWithDocumentFocus` or `itWithDocumentFocus` for scenarios that require focus. A local window without focus skips these cases. Remote CI must run them.
 
-During migration, legacy `spec/**/*-spec.js` files run through Jasmine in a separate window with its original fake clock. Run these with `lumine --test spec`. Keep both suites in the package scripts and CI until every case has moved.
+Standalone tests, editor integration tests, and main-process tests run separately. Use the same Node assertions and per-test mocks in each environment. Use `npm run test:tooling` in the editor checkout to exercise build and launcher scripts.
 
 ## Tips
 

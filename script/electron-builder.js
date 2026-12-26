@@ -74,7 +74,7 @@ let options = {
       "node_modules/**/*",
 
       // Core Repo Test Inclusions
-      "spec/jasmine-test-runner.js",
+      "spec/main-process/node-test-runner.js",
       "spec/helpers/**/*",
       "spec/runners/**/*",
 
@@ -152,7 +152,6 @@ let options = {
       "!**/node_modules/@lumine-code/native-spelling/vendor/hunspell/.*",
       "!**/get-parameter-names/node_modules/testla",
       "!**/get-parameter-names/node_modules/.bin/testla",
-      "!**/jasmine-reporters/ext",
       // Exclusions borrowed from `node-prune`
       // - Files
       "!**/{Jenkinsfile}",

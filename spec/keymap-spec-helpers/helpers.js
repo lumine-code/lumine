@@ -20,7 +20,7 @@ processPlatform = process.platform;
 // Register the per-spec setup/teardown. Called from within a spec's `describe`
 // so the fake clock and sinon sandbox are scoped to that block rather than the
 // whole lumine suite (which auto-loads no helpers of its own).
-function installHooks({ beforeEach, afterEach } = globalThis) {
+function installHooks({ beforeEach, afterEach }) {
   beforeEach(function () {
     // Re-install the `process.platform` getter each spec. Other lumine specs
     // (buffered-process, clipboard, grammar-registry, menu-manager, …) redefine
@@ -34,7 +34,7 @@ function installHooks({ beforeEach, afterEach } = globalThis) {
       configurable: true,
     });
     // Don't wipe `document.body` — lumine's harness owns the test container
-    // (`#jasmine-content`). Track our own appended elements and remove them.
+    // (`#test-content`). Track our own appended elements and remove them.
     appendedElements = [];
     sinonSandbox = sinon.createSandbox();
     fakeClock = FakeTimers.install();

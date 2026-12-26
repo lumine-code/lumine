@@ -179,20 +179,14 @@ module.exports = [
     },
   },
   {
-    // Test files — jasmine, both the editor runner and the plain-Node
-    // `*.test.js` suites (the main-process specs, the completion updaters), and
-    // Lumine's async helpers. Also relax dependency-resolution rules: specs require
-    // devDependencies and load fixture modules by path the resolver can't follow.
-    files: ["spec/**", "**/spec/**", "**/*-spec.js", "**/*-spec.jsx", "**/*.test.js"],
+    // Tests import dev dependencies and resolve fixture modules dynamically.
+    files: ["spec/**", "**/*.test.js", "**/*.test.jsx"],
     languageOptions: {
       globals: {
-        ...globals.jasmine,
-        test: "readonly",
         // Grammar-test helpers injected onto `window` by spec/helpers/normalize-comments.js.
         runGrammarTests: "readonly",
         runFoldsTests: "readonly",
         normalizeTreeSitterTextData: "readonly",
-        advanceClock: "readonly",
         // Waiting primitives injected onto `window` by spec/helpers/async-spec-helpers.js.
         conditionPromise: "readonly",
         emitterEventPromise: "readonly",

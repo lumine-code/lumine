@@ -931,7 +931,7 @@ describe("GitHost transport", () => {
     await ready();
     await flush();
     // Reply to anything the broken transport sent so a failed regression can
-    // finish without leaving either request or the Jasmine harness hanging.
+    // finish without leaving either request or the test runner hanging.
     for (const { id, payload } of current().sent) {
       current().emit("message", { event: "git:reply", id, result: payload.args[0] });
     }
