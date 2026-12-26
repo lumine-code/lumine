@@ -175,13 +175,14 @@ function snapshotMatcher(snapshot) {
 // Decode once, retaining the saved immutable backing buffers wherever the new
 // stream matches them. An unchanged reload must not allocate a third complete
 // document while the old base, current edit and undo history remain alive.
-function sourceAccumulator(reference) {
+function sourceAccumulator(reference, digest) {
   const matches = snapshotMatcher(reference);
   let offset = 0,
     text = null;
   return {
     append(decoded) {
       if (!decoded) return;
+      digest?.update(decoded, "utf16le");
       const end = offset + decoded.length;
       const same = matches(decoded, offset);
       if (!same && text === null) text = reference.subtext(0, offset);
@@ -213,9 +214,9 @@ function openSource(source) {
   return typeof source === "function" ? source() : source;
 }
 
-async function readSource(source, encoding, reference, signal) {
+async function readSource(source, encoding, reference, signal, digest) {
   const decoder = createSourceDecoder(encoding);
-  const accumulator = sourceAccumulator(reference);
+  const accumulator = sourceAccumulator(reference, digest);
   const stream = openSource(source);
   if (signal) addAbortSignal(signal, stream);
   for await (const chunk of stream)
@@ -870,11 +871,16 @@ class TextStore {
     }
     if (!options.force && this.isModified()) return null;
     const before = this.#text;
+    // Initial editor loads always need a saved-base digest. Hash bounded
+    // decoded chunks between reads instead of blocking on the whole document
+    // at EOF. Publish nothing until the same guards accept the new text.
+    const digest = options.digestOnLoad ? crypto.createHash("sha256") : null;
     const { text, hasDecodingErrors } = await readSource(
       source,
       options.encoding,
       this.#base,
       options.signal,
+      digest,
     );
     if (!options.force && (this.isModified() || !this.#text.equals(before))) return null;
     const patch = options.patch === false ? null : diff(this.#text, text);
@@ -886,6 +892,7 @@ class TextStore {
     }
     if (!options.force && !this.#text.equals(before)) return null;
     this.reset(text);
+    if (digest) this.#digest = digest.digest("hex");
     options.didLoad?.(hasDecodingErrors);
     if (error) throw error;
     return patch;

@@ -52,6 +52,50 @@ test("synchronous load closes its descriptor and leaves prior text intact on rea
   assert.deepEqual(close.mock.calls[0].arguments, [123]);
 });
 
+test("initial buffer reads digest decoded UTF-16 units without a second snapshot walk", async (t) => {
+  const { createHash } = require("node:crypto");
+  const { PieceTree } = require("../../src/text-model");
+  const TextBuffer = require("../../src/text-buffer");
+  const iconv = require("iconv-lite");
+  const chunks = t.mock.method(PieceTree.prototype, "chunks");
+  for (const [encoding, bytes] of [
+    ["utf8", Buffer.alloc(0)],
+    ["utf8", Buffer.from("\ufeff" + "k".repeat(65531) + "😀\r\n" + "żółć")],
+    ["utf8", Buffer.from([0x61, 0x80, 0x62, 0xf0, 0x9f])],
+    ["utf16le", Buffer.from("a\ud800x\r\nb", "utf16le")],
+    ["windows1252", Buffer.from([0x41, 0x80, 0x0a, 0xe9])],
+  ]) {
+    const text = iconv.decode(bytes, encoding, { stripBOM: false });
+    const expected = createHash("sha256").update(Buffer.from(text, "utf16le")).digest("hex");
+    const file = {
+      getPath: () => "fixture.txt",
+      existsSync: () => true,
+      onDidChange: () => ({ dispose() {} }),
+      createReadStream: () => Readable.from([bytes.subarray(0, 1), bytes.subarray(1)]),
+    };
+    chunks.mock.resetCalls();
+    const buffer = await TextBuffer.load(file, { encoding });
+    try {
+      assert.equal(buffer.digestWhenLastPersisted, expected, encoding);
+      assert.equal(chunks.mock.callCount(), 0, encoding);
+      assert.equal(buffer.getText(), text, encoding);
+    } finally {
+      buffer.destroy();
+    }
+  }
+});
+
+test("a vetoed stream cannot replace the saved digest before publication", async () => {
+  const store = new TextStore("before");
+  const original = store.baseTextDigest();
+  const options = { digestOnLoad: true, patch: false };
+  await store.load(Readable.from([Buffer.from("after")]), options, () => false);
+  assert.equal(store.getText(), "before");
+  assert.equal(store.baseTextDigest(), original);
+  await store.load(Readable.from([Buffer.from("accepted")]), options);
+  assert.equal(store.baseTextDigest(), new TextStore("accepted").baseTextDigest());
+});
+
 test("unchanged reload reuses the exact saved root and digest across decoder boundaries", async (t) => {
   const iconv = require("iconv-lite");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-reload-root-"));

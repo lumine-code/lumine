@@ -4673,6 +4673,7 @@ class TextBuffer {
           encoding,
           force: options && options.discardChanges,
           patch: this.loaded,
+          digestOnLoad: !this.loaded,
           signal: options?.signal,
           didLoad: (decodingErrors) => {
             if (changesText) this._textRevision++;
