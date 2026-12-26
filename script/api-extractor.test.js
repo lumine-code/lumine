@@ -608,3 +608,41 @@ test("requires registered public objects to remain in the extracted API", (conte
     /Required API objects were not extracted: missing/,
   );
 });
+
+test("finds documented properties in synchronous private constructor phases only", (context) => {
+  const source = fs.readFileSync(fixturePath, "utf8").replace(
+    "  constructor() {",
+    `  constructor() {
+    this.#setup();
+    this.#setup();
+    this.#later();
+    this.publicHelper();
+    if (this.condition) this.#conditional();
+  }
+
+  #setup(){ this.#createServices(); }
+  async #later(){
+    /** @public */
+    this.delayed = 1;
+  }
+  publicHelper(){
+    /** @public */
+    this.other = 1;
+  }
+  #conditional(){
+    /** @public */
+    this.maybe = 1;
+  }
+  #createServices(){`,
+  );
+  const root = editorFixture(source);
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const api = extractApi({ editorRoot: root, parser });
+  assert.deepEqual(
+    api.classes[0].members.map((m) => m.name),
+    ["fixture"],
+  );
+  const property = api.classes[0].members[0];
+  assert.equal(property.propertyType, "FixtureService");
+  assert.match(source.split("\n")[property.line - 1], /this\.fixture =/);
+});

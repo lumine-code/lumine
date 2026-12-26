@@ -125,6 +125,21 @@ class Environment {
   constructor(params = {}) {
     this.id = params.id != null ? params.id : nextId++;
 
+    // Build the synchronous package API before initialize() binds a window.
+    // Registration comes last so handlers can use the completed workspace.
+    this.#createWindowServices(params);
+    this.#createViews();
+    this.#createConfiguration();
+    this.#createCommandServices();
+    this.#createPackageServices(params);
+    this.#createThemesAndMenus();
+    this.#createProjectServices();
+    this.#createWorkspace();
+    this.#connectWorkspace();
+    this.#installDefaults();
+  }
+
+  #createWindowServices(params) {
     /**
      * @public
      * @status public
@@ -185,7 +200,9 @@ class Environment {
     /** @private */
     this.disposables = new CompositeDisposable();
     this.pathsWithWaitSessions = new Set();
+  }
 
+  #createViews() {
     /**
      * @public
      * @status public
@@ -225,7 +242,9 @@ class Environment {
      * @type {NotificationManager}
      */
     this.notifications = new NotificationManager();
+  }
 
+  #createConfiguration() {
     /**
      * @public
      * @status public
@@ -251,7 +270,9 @@ class Environment {
     this.stateStore = new StateStore("Environments", SESSION_STATE_VERSION);
     /** @private Maps a project identity to its most recently saved private state. */
     this.projectStateIndex = new StateStore("ProjectStateIndex", SESSION_STATE_VERSION);
+  }
 
+  #createCommandServices() {
     /**
      * @public
      * @status public
@@ -289,7 +310,9 @@ class Environment {
      * @type {URIHandlerRegistry}
      */
     this.uriHandlers = new URIHandlerRegistry();
+  }
 
+  #createPackageServices(params) {
     /**
      * @public
      * @status public
@@ -339,7 +362,9 @@ class Environment {
      * @type {Object}
      */
     this.hooks = this.packages.hooks;
+  }
 
+  #createThemesAndMenus() {
     /**
      * @public
      * @status public
@@ -399,7 +424,9 @@ class Environment {
       grammarRegistry: this.grammars,
       packageManager: this.packages,
     });
+  }
 
+  #createProjectServices() {
     /**
      * @public
      * @status public
@@ -469,7 +496,9 @@ class Environment {
     this.icons.attachProject(this.project);
     this.#commandInstaller = new CommandInstaller(this.applicationDelegate);
     this.#protocolHandlerInstaller = new ProtocolHandlerInstaller();
+  }
 
+  #createWorkspace() {
     /**
      * @public
      * @status public
@@ -524,7 +553,9 @@ class Environment {
     this.commands.resolveContext = (event) => this.workspace?.resolveCommandContext(event);
     this.auxiliaryWindowHost = new AuxiliaryWindowHost(this);
     this.workspace.editorWindowHost = this.auxiliaryWindowHost;
+  }
 
+  #connectWorkspace() {
     this.#projectStateController = new ProjectStateController({
       project: this.project,
       workspace: this.workspace,
@@ -577,7 +608,9 @@ class Environment {
 
     this.themes.workspace = this.workspace;
     this.repositories.attachWorkspace(this.workspace);
+  }
 
+  #installDefaults() {
     if (this.keymaps.canLoadBundledKeymapsFromMemory()) {
       this.keymaps.loadBundledKeymaps();
     }

@@ -527,14 +527,49 @@ function functionSignature(node, source, name) {
     .join(", ")})`;
 }
 
-function constructorProperties(classNode, options) {
-  const constructorNode = classNode.body.body.find(
-    (member) => member.type === "ClassMethod" && member.kind === "constructor",
-  );
-  if (!constructorNode) return [];
+// Follow direct calls to synchronous private initializers. A callback,
+// conditional branch or public method is not guaranteed to run at construction.
+function* initializationStatements(classNode) {
+  const methods = new Map();
+  let constructor;
+  for (const member of classNode.body.body) {
+    if (member.kind === "constructor") constructor = member;
+    if (
+      member.type === "ClassPrivateMethod" &&
+      member.kind === "method" &&
+      !member.static &&
+      !member.async &&
+      !member.generator
+    )
+      methods.set(member.key.id.name, member);
+  }
+  if (!constructor) return;
 
+  function* statements(method) {
+    for (const statement of method.body.body) {
+      const expression = statement.expression;
+      const callee = expression?.callee;
+      if (
+        expression?.type === "CallExpression" &&
+        callee.type === "MemberExpression" &&
+        callee.object.type === "ThisExpression" &&
+        callee.property.type === "PrivateName"
+      ) {
+        const name = callee.property.id.name;
+        const initializer = methods.get(name);
+        if (initializer) {
+          methods.delete(name);
+          yield* statements(initializer);
+        }
+      } else yield statement;
+    }
+  }
+  yield* statements(constructor);
+}
+
+function constructorProperties(classNode, options) {
   const properties = [];
-  for (const statement of constructorNode.body.body) {
+  for (const statement of initializationStatements(classNode)) {
     if (statement.type !== "ExpressionStatement") continue;
     const assignment = statement.expression;
     if (assignment.type !== "AssignmentExpression") continue;
