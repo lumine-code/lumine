@@ -1,4 +1,3 @@
-const _ = require("@lumine-code/underscore-plus");
 const path = require("path");
 const resourceRoot = require("../platform/resource-root");
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
@@ -1245,7 +1244,7 @@ module.exports = class Workspace extends Model {
       this.paneContainers.right.destroy();
       this.paneContainers.bottom.destroy();
 
-      _.values(this.panelContainers).forEach((panelContainer) => {
+      Object.values(this.panelContainers).forEach((panelContainer) => {
         panelContainer.destroy();
       });
 
@@ -1829,16 +1828,9 @@ module.exports = class Workspace extends Model {
   }
 
   getPackageNamesWithActiveGrammars() {
-    const packageNames = [];
+    const packageNames = new Set();
     const addGrammar = ({ packageName } = {}) => {
-      if (!packageName) {
-        return;
-      }
-      if (packageNames.indexOf(packageName) !== -1) {
-        return;
-      }
-
-      packageNames.push(packageName);
+      if (packageName) packageNames.add(packageName);
     };
 
     const editors = this.getTextEditors();
@@ -1853,7 +1845,7 @@ module.exports = class Workspace extends Model {
       }
     }
 
-    return _.uniq(packageNames);
+    return [...packageNames];
   }
 
   didActivatePaneContainer(paneContainer) {
@@ -1989,7 +1981,7 @@ module.exports = class Workspace extends Model {
   }
 
   setDraggingItem(draggingItem) {
-    _.values(this.paneContainers).forEach((dock) => {
+    Object.values(this.paneContainers).forEach((dock) => {
       dock.setDraggingItem(draggingItem);
     });
   }
@@ -4449,7 +4441,7 @@ module.exports = class Workspace extends Model {
    * @returns {Array<Object>} of items.
    */
   getPaneItems() {
-    return _.flatten(this.getPaneContainers().map((container) => container.getPaneItems()));
+    return this.getPaneContainers().flatMap((container) => container.getPaneItems());
   }
 
   /**
@@ -4852,7 +4844,7 @@ module.exports = class Workspace extends Model {
    * @returns {Array<Pane>} of {@link Pane Panes}.
    */
   getPanes() {
-    return _.flatten(this.getPaneContainers().map((container) => container.getPanes()));
+    return this.getPaneContainers().flatMap((container) => container.getPanes());
   }
 
   /**
@@ -4866,12 +4858,12 @@ module.exports = class Workspace extends Model {
    * @category Panes
    */
   getVisiblePanes() {
-    return _.flatten(
-      this.getVisiblePaneContainers().map((container) => container.getPanes()),
-    ).filter((pane) => {
-      const presented = pane.getContainer().getPresentedPane();
-      return !presented || presented === pane;
-    });
+    return this.getVisiblePaneContainers()
+      .flatMap((container) => container.getPanes())
+      .filter((pane) => {
+        const presented = pane.getContainer().getPresentedPane();
+        return !presented || presented === pane;
+      });
   }
 
   /**
@@ -5059,7 +5051,8 @@ module.exports = class Workspace extends Model {
     }
 
     if (uri != null) {
-      _.remove(this.destroyedItemURIs, uri);
+      const index = this.destroyedItemURIs.indexOf(uri);
+      if (index >= 0) this.destroyedItemURIs.splice(index, 1);
     }
   }
 

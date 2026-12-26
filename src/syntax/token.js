@@ -1,5 +1,4 @@
-const _ = require("@lumine-code/underscore-plus");
-const StartDotRegex = /^\.?/;
+const { selectorMatchesAnyScope } = require("./scope-selector");
 
 // Represents a single unit of text as selected by a grammar.
 module.exports = class Token {
@@ -34,19 +33,17 @@ module.exports = class Token {
   }
 
   isEqual(other) {
-    // TODO: scopes is deprecated. This is here for the sake of lang package tests
-    return this.value === other.value && _.isEqual(this.scopes, other.scopes);
+    if (this.value !== other.value) return false;
+    if (this.scopes === other.scopes) return true;
+    if (!this.scopes || !other.scopes || this.scopes.length !== other.scopes.length) return false;
+    return this.scopes.every((scope, i) => scope === other.scopes[i]);
   }
 
   isBracket() {
-    return /^meta\.brace\b/.test(_.last(this.scopes));
+    return /^meta\.brace\b/.test(this.scopes?.at(-1));
   }
 
   matchesScopeSelector(selector) {
-    let targetClasses = selector.replace(StartDotRegex, "").split(".");
-    return _.any(this.scopes, (scope) => {
-      let scopeClasses = scope.split(".");
-      return _.isSubset(targetClasses, scopeClasses);
-    });
+    return selectorMatchesAnyScope(selector, this.scopes ?? []);
   }
 };

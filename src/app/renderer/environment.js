@@ -3,7 +3,6 @@ const path = require("path");
 const util = require("util");
 const { setTimeout: delay } = require("node:timers/promises");
 
-const _ = require("@lumine-code/underscore-plus");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 const { mapSourcePosition } = require("source-map-support");
@@ -245,7 +244,7 @@ class Environment {
     });
     this.config.setSchema(null, {
       type: "object",
-      properties: _.clone(ConfigSchema),
+      properties: { ...ConfigSchema },
     });
 
     /** @private Window-state persistence. `TextEditor` consults it before
@@ -979,7 +978,7 @@ class Environment {
       capture(() =>
         this.config.setSchema(null, {
           type: "object",
-          properties: _.clone(ConfigSchema),
+          properties: { ...ConfigSchema },
         }),
       );
 

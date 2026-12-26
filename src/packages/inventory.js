@@ -1,9 +1,14 @@
 const path = require("path");
-const _ = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const { scanBundledPackageNames } = require("./bundled-packages");
 
 let normalizePackageData = null;
+
+function sameDirectories(previous, current) {
+  return (
+    previous.length === current.length && previous.every((directory, i) => directory === current[i])
+  );
+}
 
 // Most manifests are strict JSON. Reading through the selected directory
 // avoids a stat and a realpath walk for every development link. Keep season's
@@ -116,7 +121,7 @@ module.exports = class PackageInventory {
 
   getAvailablePackageIndex() {
     const current = this.availablePackageIndex;
-    if (current && _.isEqual(current.directories, this.packageDirPaths)) return current.index;
+    if (current && sameDirectories(current.directories, this.packageDirPaths)) return current.index;
 
     const index = this.#buildAvailablePackageIndex(this.scanAvailablePackages());
     const batch = { index, directories: this.packageDirPaths.slice() };
@@ -146,7 +151,7 @@ module.exports = class PackageInventory {
 
   async loadAvailablePackageIndex() {
     const current = this.availablePackageIndex;
-    if (current && _.isEqual(current.directories, this.packageDirPaths)) return current.index;
+    if (current && sameDirectories(current.directories, this.packageDirPaths)) return current.index;
 
     for (;;) {
       const revision = this.#packageIndexRevision;
@@ -185,7 +190,10 @@ module.exports = class PackageInventory {
           sliceStart = performance.now();
         }
       }
-      if (revision === this.#packageIndexRevision && _.isEqual(directories, this.packageDirPaths)) {
+      if (
+        revision === this.#packageIndexRevision &&
+        sameDirectories(directories, this.packageDirPaths)
+      ) {
         return this.#buildAvailablePackageIndex(this.#selectAvailablePackageCopies(copies));
       }
     }

@@ -1,4 +1,3 @@
-const _ = require("@lumine-code/underscore-plus");
 const ChildProcess = require("child_process");
 const { clearTimeout, setTimeout } = require("node:timers");
 const { Emitter } = require("@lumine-code/event-kit");
@@ -227,7 +226,7 @@ module.exports = class Task {
     if (this.childProcess == null) {
       throw new Error("Cannot start terminated process");
     }
-    if (_.isFunction(callback)) {
+    if (typeof callback === "function") {
       this.callback = callback;
     } else {
       args.push(callback);

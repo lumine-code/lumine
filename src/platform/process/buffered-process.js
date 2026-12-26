@@ -1,4 +1,3 @@
-const _ = require("@lumine-code/underscore-plus");
 const ChildProcess = require("child_process");
 const { Emitter } = require("@lumine-code/event-kit");
 const path = require("path");
@@ -98,8 +97,7 @@ module.exports = class BufferedProcess {
     // The command itself is quoted if it contains spaces, &, ^, | or # chars
     cmdArgs.unshift(/\s|&|\^|\(|\)|\||#/.test(command) ? `"${command}"` : command);
 
-    const cmdOptions = _.clone(options);
-    cmdOptions.windowsVerbatimArguments = true;
+    const cmdOptions = { ...options, windowsVerbatimArguments: true };
 
     this.spawn(this.getCmdPath(), ["/s", "/d", "/c", `"${cmdArgs.join(" ")}"`], cmdOptions);
   }

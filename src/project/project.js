@@ -1,6 +1,5 @@
 const path = require("path");
 
-const _ = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../buffer/text-buffer");
@@ -298,19 +297,18 @@ module.exports = class Project extends Model {
     return {
       deserializer: "Project",
       paths: this.getPaths(),
-      buffers: _.compact(
-        this.buffers.map(function (buffer) {
-          if (buffer.isRetained()) {
-            return buffer.serialize({
-              // Session documents refer to persistent layers by ID, including
-              // in autosaves used after an unexpected shutdown.
-              markerLayers: true,
-              history: true,
-              textSnapshots: retainTextSnapshots,
-            });
-          }
-        }),
-      ),
+      buffers: this.buffers
+        .filter((buffer) => buffer.isRetained())
+        .map((buffer) =>
+          buffer.serialize({
+            // Session documents refer to persistent layers by ID, including
+            // in autosaves used after an unexpected shutdown.
+            markerLayers: true,
+            history: true,
+            textSnapshots: retainTextSnapshots,
+          }),
+        )
+        .filter(Boolean),
     };
   }
 

@@ -1,5 +1,4 @@
 const { Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
-const { flatten } = require("@lumine-code/underscore-plus");
 const Model = require("../../base/model");
 const { createPaneAxisElement } = require("./pane-axis-element");
 
@@ -86,11 +85,11 @@ class PaneAxis extends Model {
   }
 
   getPanes() {
-    return flatten(this.children.map((child) => child.getPanes()));
+    return this.children.flatMap((child) => child.getPanes());
   }
 
   getItems() {
-    return flatten(this.children.map((child) => child.getItems()));
+    return this.children.flatMap((child) => child.getItems());
   }
 
   onDidAddChild(fn) {

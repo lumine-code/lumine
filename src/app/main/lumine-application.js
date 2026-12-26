@@ -37,7 +37,6 @@ const parseUri = require("../../platform/parse-uri");
 const { promisify } = require("util");
 const { EventEmitter } = require("events");
 const { createRequire } = require("node:module");
-const _ = require("@lumine-code/underscore-plus");
 let FindParentDir = null;
 const ConfigSchema = require("../../config/schema");
 
@@ -266,7 +265,7 @@ module.exports = class LumineApplication extends EventEmitter {
     });
     this.config.setSchema(null, {
       type: "object",
-      properties: _.clone(ConfigSchema),
+      properties: { ...ConfigSchema },
     });
 
     this.fileRecoveryService = new FileRecoveryService(

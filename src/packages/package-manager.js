@@ -5,7 +5,6 @@ const {
   clearTimeout: cancelLifecycleTimeout,
 } = require("node:timers");
 
-const _ = require("@lumine-code/underscore-plus");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 const ServiceHub = require("./service-hub");
@@ -26,6 +25,11 @@ const {
 const ThemePackage = require("./theme-package");
 const { cloneSessionSnapshot } = require("../buffer/serialized-text");
 const packageJSON = require("../../package.json");
+
+function changedPackageNames(names, previous) {
+  const existing = new Set(previous);
+  return names?.filter((name) => !existing.has(name)) ?? [];
+}
 
 // Resolves true if `promise` settles within `ms`, false if it is still pending
 // then. The timer is always cleared: a pending one keeps the process alive, and
@@ -297,7 +301,7 @@ module.exports = class PackageManager {
    * @returns {Array<String>} of `String` directory paths.
    */
   getPackageDirPaths() {
-    return _.clone(this.packageDirPaths);
+    return this.packageDirPaths.slice();
   }
 
   /**
@@ -407,7 +411,7 @@ module.exports = class PackageManager {
    * @returns {Boolean}
    */
   isPackageDisabled(name) {
-    return _.include(this.config.get("core.disabledPackages") || [], name);
+    return this.config.get("core.disabledPackages")?.includes(name) ?? false;
   }
 
   /**
@@ -422,7 +426,7 @@ module.exports = class PackageManager {
    * @returns {Array<Package>}
    */
   getActivePackages() {
-    return _.values(this.activePackages);
+    return Object.values(this.activePackages);
   }
 
   // Move already-active package names to the end of the active ordering in the
@@ -534,7 +538,7 @@ module.exports = class PackageManager {
    * @returns {Array<Package>}
    */
   getLoadedPackages() {
-    return _.values(this.loadedPackages);
+    return Object.values(this.loadedPackages);
   }
 
   // Get packages for a certain package type
@@ -754,8 +758,8 @@ module.exports = class PackageManager {
     this.disabledPackagesSubscription = this.config.onDidChange(
       "core.disabledPackages",
       ({ newValue, oldValue }) => {
-        const packagesToEnable = _.difference(oldValue, newValue);
-        const packagesToDisable = _.difference(newValue, oldValue);
+        const packagesToEnable = changedPackageNames(oldValue, newValue);
+        const packagesToDisable = changedPackageNames(newValue, oldValue);
         packagesToDisable.forEach((name) => {
           this.deactivatePackage(name).catch((error) => {
             console.error(`Failed to deactivate disabled package '${name}'`, error);
@@ -797,8 +801,8 @@ module.exports = class PackageManager {
     this.packagesWithKeymapsDisabledSubscription = this.config.onDidChange(
       "core.packagesWithKeymapsDisabled",
       ({ newValue, oldValue }) => {
-        const keymapsToEnable = _.difference(oldValue, newValue);
-        const keymapsToDisable = _.difference(newValue, oldValue);
+        const keymapsToEnable = changedPackageNames(oldValue, newValue);
+        const keymapsToDisable = changedPackageNames(newValue, oldValue);
 
         const disabledPackageNames = new Set(this.config.get("core.disabledPackages"));
         performOnLoadedActivePackages(keymapsToDisable, disabledPackageNames, (p) =>
@@ -1224,7 +1228,7 @@ module.exports = class PackageManager {
 
   async unloadPackages({ serialize = true } = {}) {
     const results = await Promise.allSettled(
-      _.keys(this.loadedPackages).map((name) => this.unloadPackage(name, { serialize })),
+      Object.keys(this.loadedPackages).map((name) => this.unloadPackage(name, { serialize })),
     );
     const failures = [];
     for (const result of results) {

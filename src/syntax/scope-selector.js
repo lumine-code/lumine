@@ -1,7 +1,5 @@
 module.exports = { selectorMatchesAnyScope, matcherForSelector };
 
-const { isSubset } = require("@lumine-code/underscore-plus");
-
 /**
  * Parse a selector into parts.
  *          If already parsed, returns the selector unmodified.
@@ -30,7 +28,14 @@ const always = (_scope) => true;
 function matcherForSelector(selector) {
   const parts = parse(selector);
   if (typeof parts === "function") return parts;
-  return selector ? (scope) => isSubset(parts, parse(scope)) : always;
+  if (!selector) return always;
+  return (scope) => {
+    const classes = parse(scope);
+    for (const part of parts) {
+      if (!classes?.includes(part)) return false;
+    }
+    return true;
+  };
 }
 
 /**

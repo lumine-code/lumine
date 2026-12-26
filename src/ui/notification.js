@@ -1,5 +1,4 @@
 const { Emitter } = require("@lumine-code/event-kit");
-const _ = require("@lumine-code/underscore-plus");
 
 /**
  * @public
@@ -29,7 +28,7 @@ module.exports = class Notification {
       throw new Error(`Notification must be created with string message: ${this.message}`);
     }
 
-    if (!_.isObject(this.options) || Array.isArray(this.options)) {
+    if (this.options === null || typeof this.options !== "object" || Array.isArray(this.options)) {
       throw new Error(`Notification must be created with an options object: ${this.options}`);
     }
   }

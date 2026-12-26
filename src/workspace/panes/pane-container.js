@@ -1,4 +1,3 @@
-const { find } = require("@lumine-code/underscore-plus");
 const { Emitter, CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const { fileEditorForItem, embeddedEditorForItem } = require("../items/item-text-editors");
 const { confirmItemsClose } = require("./pane-item-close-batch");
@@ -151,8 +150,9 @@ module.exports = class PaneContainer {
       );
     }
     const activePane =
-      find(this.getRoot().getPanes(), (pane) => pane.id === state.activePaneId) ||
-      this.getPanes()[0];
+      this.getRoot()
+        .getPanes()
+        .find((pane) => pane.id === state.activePaneId) || this.getPanes()[0];
     if (this.shouldDestroyEmptyPanes()) this.destroyEmptyPanes();
     const restoredActivePane = activePane.isAlive() ? activePane : this.getPanes()[0];
     // A restored layout starts a new activation order without retaining panes
@@ -575,7 +575,7 @@ module.exports = class PaneContainer {
   }
 
   paneForURI(uri) {
-    return find(this.getPanes(), (pane) => pane.itemForURI(uri) != null);
+    return this.getPanes().find((pane) => pane.itemForURI(uri) != null);
   }
 
   paneForItem(item) {

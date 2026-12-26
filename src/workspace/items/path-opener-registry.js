@@ -1,6 +1,5 @@
 const path = require("path");
 const { fileURLToPath } = require("url");
-const _ = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 
@@ -93,7 +92,8 @@ class PathOpenerRegistry {
     this.openers.push(opener);
     this.openerReuseCapabilities.set(opener, options);
     return new Disposable(() => {
-      _.remove(this.openers, opener);
+      const index = this.openers.indexOf(opener);
+      if (index >= 0) this.openers.splice(index, 1);
       this.openerReuseCapabilities.delete(opener);
     });
   }
