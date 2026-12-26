@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const _ = require("@lumine-code/underscore-plus");
+const ctrlX = process.platform === "darwin" ? "⌃X" : "Ctrl+X";
 const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
 const {
   keyBindingsForTarget,
@@ -40,10 +40,7 @@ describe("targeted key binding hints", () => {
 
     assert.deepEqual(mappings(), [{ keystrokes: "ctrl-x", command: "hint:editor" }]);
     assert.equal(keyBindingLabelForCommand(keymaps, "hint:workspace", editor), undefined);
-    assert.equal(
-      keyBindingLabelForCommand(keymaps, "hint:editor", editor),
-      _.humanizeKeystroke("ctrl-x"),
-    );
+    assert.equal(keyBindingLabelForCommand(keymaps, "hint:editor", editor), ctrlX);
   });
 
   it("respects user overrides, specificity and priority without caching old bindings", () => {
@@ -153,6 +150,6 @@ describe("targeted key binding hints", () => {
     assert.deepEqual(keyBindingsForTarget(keymaps, window), []);
     assert.deepEqual(keyBindingsForTarget(null, editor), []);
     assert.equal(keyBindingLabelForCommand(keymaps, "hint:editor", null), undefined);
-    assert.equal(keyBindingLabelForCommand(keymaps, "hint:editor"), _.humanizeKeystroke("ctrl-x"));
+    assert.equal(keyBindingLabelForCommand(keymaps, "hint:editor"), ctrlX);
   });
 });

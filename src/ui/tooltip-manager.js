@@ -2,7 +2,7 @@ const {
   keyBindingLabelForCommand,
   resolveKeyBindingTarget,
 } = require("../commands/keymaps/key-binding-helpers");
-const _ = require("@lumine-code/underscore-plus");
+const { formatKeystroke } = require("../commands/labels");
 const { Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 let Tooltip = null;
 
@@ -246,7 +246,7 @@ module.exports = class TooltipManager {
         const keyBindingGroup = keyBindings.length
           ? `<span class="key-bindings">${keyBindings.join(" ")}</span>`
           : null;
-        return [plainTitle ? _.escape(base ?? "") : base, keyBindingGroup]
+        return [plainTitle ? escapeText(base ?? "") : base, keyBindingGroup]
           .filter(Boolean)
           .join(" ");
       };
@@ -254,10 +254,11 @@ module.exports = class TooltipManager {
     }
 
     delete options.selector;
-    options = _.defaults(options, this.defaults);
-    if (options.trigger === "hover") {
-      options = _.defaults(options, this.hoverDefaults);
+    for (const key of Object.keys(this.defaults)) {
+      if (options[key] === undefined) options[key] = this.defaults[key];
     }
+    if (options.trigger === "hover" && options.delay === undefined)
+      options.delay = this.hoverDefaults.delay;
 
     return options;
   }
@@ -350,13 +351,17 @@ function getKeyBinding(keymapManager, command, target) {
   if (label) return getKeyBindingLabel(label);
 }
 
+function escapeText(text) {
+  return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 function getKeyBindingLabel(label) {
-  return `<span class="keystroke">${label}</span>`;
+  return `<span class="keystroke">${escapeText(label)}</span>`;
 }
 
 function getKeyBindingExtraLabel(label) {
   const keystroke = label
     .replace(/\+/g, "-")
     .replace(/\b(cmdorctrl|cmd|ctrl|alt|option|shift)\b/gi, (modifier) => modifier.toLowerCase());
-  return getKeyBindingLabel(_.humanizeKeystroke(keystroke));
+  return getKeyBindingLabel(formatKeystroke(keystroke));
 }

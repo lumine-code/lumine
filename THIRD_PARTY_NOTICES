@@ -1,3 +1,32 @@
+----- BEGIN THIRD-PARTY LICENSE: adapted:underscore-plus_labels -----
+Source: https://github.com/lumine-code/underscore-plus
+Revision: 848fd50f7a88020e75cd0a4a960fce2c32925db7
+Upstream: https://github.com/pulsar-edit/underscore-plus
+Upstream revision: ee71e8695eac6e169668621b5b8735d83ec70889
+Components: src/commands/labels.js adapts command title casing, package names and platform-specific keyboard shortcut labels.
+
+Copyright (c) 2013 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+----- END THIRD-PARTY LICENSE: adapted:underscore-plus_labels -----
+
 ----- BEGIN THIRD-PARTY LICENSE: adapted:superstring_document_algorithms -----
 Source: https://github.com/lumine-code/superstring
 Revision: 809c57b536eca226a6cb9433bc75e07a39462574

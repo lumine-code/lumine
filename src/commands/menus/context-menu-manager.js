@@ -241,8 +241,7 @@ module.exports = class ContextMenuManager {
   }
 
   // Resolve displayed key bindings at the element the command will target.
-  // The HTML renderer receives one canonical label produced by
-  // underscore-plus for both single strokes and chords.
+  // Single strokes and chords share the same labels as the application menu.
   addAccelerators(template, target, focusTarget = target, bindingsByTarget = new Map()) {
     for (const item of template) {
       const commandTarget = MenuHelpers.normalizeCommandTarget(

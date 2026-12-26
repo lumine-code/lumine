@@ -2,7 +2,7 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
-const { humanizeKeystroke } = require("@lumine-code/underscore-plus");
+const { formatKeystroke } = require("../../commands/labels");
 const changeAffectsTarget = require("../../commands/availability-change");
 
 /**
@@ -273,7 +273,7 @@ module.exports = class ModalActionService {
               ? action.disabledReason || action.description
               : action.description,
           trailing: (action.keystrokes ?? []).map((keystrokes) => ({
-            text: humanizeKeystroke(keystrokes),
+            text: formatKeystroke(keystrokes),
             className: "key-binding",
           })),
           didRender: (element) => {

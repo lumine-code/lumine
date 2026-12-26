@@ -4,13 +4,13 @@ const specClock = require("../../spec/helpers/test-clock")();
 const { CompositeDisposable } = require("lumine");
 const TooltipManager = require("../../src/ui/tooltip-manager");
 const Tooltip = require("../../src/ui/tooltip");
-const _ = require("@lumine-code/underscore-plus");
+const mac = process.platform === "darwin";
 
 describe("TooltipManager", () => {
   let manager, element;
 
-  const ctrlX = _.humanizeKeystroke("ctrl-x");
-  const ctrlY = _.humanizeKeystroke("ctrl-y");
+  const ctrlX = mac ? "⌃X" : "Ctrl+X";
+  const ctrlY = mac ? "⌃Y" : "Ctrl+Y";
 
   const hover = function (element, fn) {
     mouseEnter(element);
@@ -155,6 +155,21 @@ describe("TooltipManager", () => {
       } finally {
         binding.dispose();
       }
+    });
+
+    it("treats extra key labels as text even beside an HTML title", () => {
+      const options = manager.getTooltipOptions({
+        title: "<b>Save</b>",
+        keyBindingExtra: "<b>custom</b>&",
+        placement: undefined,
+        delay: 0,
+      });
+      const node = document.createElement("div");
+      node.innerHTML = options.title();
+      assert.equal(node.querySelectorAll("b").length, 1);
+      assert.equal(node.querySelector(".keystroke").textContent, "<b>custom</b>&");
+      assert.equal(options.placement, manager.defaults.placement);
+      assert.equal(options.delay, 0);
     });
 
     it("resolves changing keyboard targets at hover time and suppresses absent targets", () => {
@@ -785,10 +800,7 @@ describe("TooltipManager", () => {
             document.body.querySelectorAll(".keystroke"),
             (element) => element.textContent,
           );
-          assert.deepEqual(keystrokes, [
-            _.humanizeKeystroke("cmdorctrl-RMB"),
-            _.humanizeKeystroke("shift-LMB"),
-          ]);
+          assert.deepEqual(keystrokes, [mac ? "⌘RMB" : "Ctrl+RMB", mac ? "⇧LMB" : "Shift+LMB"]);
         });
       });
 

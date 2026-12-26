@@ -1,14 +1,14 @@
 // Verifies a command's two pieces of prose — its label and its description.
 // See "Command display names" and "Command descriptions" in the workspace
-// CLAUDE.md for the rules.
+// AGENTS.md for the rules.
 //
 //   node script/check-commands.js                     the bundled fleet
 //   node script/check-commands.js --root ..           every repository here
 //   node script/check-commands.js --root .. --uncovered
 //
 // A command's label is derived: `extractDescriptor` (src/commands/command-registry.js)
-// falls back to `_.humanizeEventName`, which spells the words with a casing of
-// their own from the `ACRONYMS` map in underscore-plus. A `displayName` is the
+// falls back to `formatCommandName`, which spells the words with a casing of
+// their own from the shared labels module. A `displayName` is the
 // escape hatch for a label that vocabulary still cannot reach, so it may
 // differ from the derived label only in letter case and internal spacing.
 // Anything else is a rename wearing a label, and belongs in the command name.
@@ -58,7 +58,7 @@ const { parse } = require("@babel/parser");
 
 const ROOT = path.join(__dirname, "..");
 const CSON = require("@lumine-code/season");
-const _ = require("@lumine-code/underscore-plus");
+const { formatCommandName } = require("../src/commands/labels");
 
 // A command name literal used as an object key or a string argument. The
 // namespace is anchored to the package's own name, so `core:save` written by a
@@ -70,7 +70,7 @@ const _ = require("@lumine-code/underscore-plus");
 // from a manifest trigger list. Command metadata now lives beside the runtime
 // registration, so every command is visited through this source pattern.
 const commandPattern = (packageName) =>
-  new RegExp(`["'\`]${_.escapeRegExp(packageName)}:([A-Za-z0-9-]+)["'\`]`, "g");
+  new RegExp(`["'\`]${RegExp.escape(packageName)}:([A-Za-z0-9-]+)["'\`]`, "g");
 
 // For a non-cold command, `description: "…"` as the *first* key of the
 // descriptor a command name opens.
@@ -84,7 +84,7 @@ const commandPattern = (packageName) =>
 // the same descriptor, so both are credited.
 const descriptionPattern = (command) =>
   new RegExp(
-    `["'\`]${_.escapeRegExp(command)}["'\`]\\s*[:,]\\s*\\{` +
+    `["'\`]${RegExp.escape(command)}["'\`]\\s*[:,]\\s*\\{` +
       `(?:\\s*//[^\\n]*)*` +
       `\\s*description\\s*:\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1`,
   );
@@ -94,7 +94,7 @@ const descriptionPattern = (command) =>
 // description still comes first, directly after the name it belongs to.
 const jsxDescriptionPattern = (command) =>
   new RegExp(
-    `command=(["'\`])${_.escapeRegExp(command)}\\1` +
+    `command=(["'\`])${RegExp.escape(command)}\\1` +
       `\\s*description=(["'\`])((?:\\\\.|(?!\\2).)*)\\2`,
   );
 
@@ -534,7 +534,7 @@ function inventory(name, dir) {
 // the palette joins the description to the fuzzy candidate, so a wasted line
 // also costs the command score for a query aimed at its own name.
 function checkDescription(command, description, report) {
-  const label = _.humanizeEventName(command).replace(/^[^:]+:\s*/, "");
+  const label = formatCommandName(command).replace(/^[^:]+:\s*/, "");
 
   if (comparable(description.replace(/[.!?]+$/, "")) === comparable(label)) {
     report(`${command}: description "${description}" only restates the label "${label}"`);
@@ -572,7 +572,7 @@ function checkPackage(name, dir, report) {
     }
 
     if (displayName == null) continue;
-    const derived = _.humanizeEventName(command);
+    const derived = formatCommandName(command);
 
     if (displayName === derived) {
       report(`${command}: displayName "${displayName}" is what the humanizer already derives`);

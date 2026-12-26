@@ -3,7 +3,7 @@
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const { calculateSpecificity, validateSelector } = require("./css-selectors");
 const { keyBindingsForTarget } = require("./keymaps/key-binding-helpers");
-const _ = require("@lumine-code/underscore-plus");
+const { formatCommandName } = require("./labels");
 
 let SequenceCount = 0;
 
@@ -870,11 +870,8 @@ function extractDescriptor(name, listener) {
 }
 
 function commandPresentation({ descriptor, state, enabled }, keystrokes) {
-  const metadata = _.omit(
-    descriptor,
-    "checked",
-    ...(["checkbox", "radio"].includes(descriptor.type) ? ["type"] : []),
-  );
+  const { checked: _checked, ...metadata } = descriptor;
+  if (metadata.type === "checkbox" || metadata.type === "radio") delete metadata.type;
   return Object.freeze({
     ...metadata,
     ...state,
@@ -884,14 +881,17 @@ function commandPresentation({ descriptor, state, enabled }, keystrokes) {
 }
 
 function descriptorFromMetadata(name, metadata) {
-  return Object.assign({}, metadata, {
-    name,
-    displayName: metadata.displayName ? metadata.displayName : _.humanizeEventName(name),
-  });
+  return { ...metadata, name, displayName: metadata.displayName || formatCommandName(name) };
 }
 
 function extractMetadata(listener) {
-  return _.omit(listener, "didDispatch", "isAvailable", "name");
+  // A listener can inherit presentation metadata from its registration prototype.
+  const metadata = {};
+  for (const key in listener) {
+    if (key !== "didDispatch" && key !== "isAvailable" && key !== "name" && key !== "__proto__")
+      metadata[key] = listener[key];
+  }
+  return metadata;
 }
 
 function createAvailabilityQuery(registry, target, commandName, detail, resolveContext) {

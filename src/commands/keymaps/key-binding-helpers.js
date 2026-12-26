@@ -1,4 +1,4 @@
-const _ = require("@lumine-code/underscore-plus");
+const { formatKeystroke } = require("../labels");
 
 // Resolve static keymap precedence without dispatching or changing a pending
 // keyboard sequence. A handler can still abort its binding at runtime; a hint
@@ -66,7 +66,7 @@ function keyBindingLabelForCommand(keymapManager, command, target, bindingsByTar
     target === undefined
       ? keymapManager?.findKeyBindings({ command, target })?.[0]
       : bindings.find((binding) => binding.command === command);
-  return binding?.keystrokes ? _.humanizeKeystroke(binding.keystrokes) : undefined;
+  return binding?.keystrokes ? formatKeystroke(binding.keystrokes) : undefined;
 }
 
 function resolveKeyBindingTarget(option, invokingElement, fallback) {

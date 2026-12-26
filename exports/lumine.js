@@ -21,6 +21,7 @@ const ServiceSelection = require("../src/packages/service-selection");
 const waitWithSignal = require("../src/base/wait-with-signal");
 const ProjectPathIndex = require("../src/project/project-path-index");
 const classifyPaths = require("../src/project/classify-paths");
+const { formatKeystroke, formatPackageName } = require("../src/commands/labels");
 
 const lumineExport = {
   BufferedNodeProcess,
@@ -46,6 +47,8 @@ const lumineExport = {
   waitWithSignal,
   ProjectPathIndex,
   classifyPaths,
+  formatKeystroke,
+  formatPackageName,
   watchDirectory,
   watchFile,
   // The factories an `icons.provider` builds its answers with. `Icon.none()` in
