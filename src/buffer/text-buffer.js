@@ -2281,6 +2281,7 @@ class TextBuffer {
       const displayChange = {
         oldRange: range,
         newRange: new Range(range.start, changes.at(-1).newEnd),
+        preservesBufferRows: changes.every((change) => change.oldEnd.row === change.newEnd.row),
         startIndex: firstIndex,
         oldEndIndex: endIndex,
         newEndIndex: endIndex + offset,

@@ -1551,16 +1551,23 @@ class DisplayLayer {
         newRange.end.column === 0 &&
         newRange.end.row > oldRange.start.row &&
         oldRange.isEmpty();
-      if (resetsProjection || insertsLinesAtStart) {
+      // One display invalidation can cover edits both above and below the
+      // viewport. Its total wrap delta cannot locate the first visible row.
+      const reflowsRows =
+        change.preservesBufferRows &&
+        this.softWrapColumn !== Infinity &&
+        oldRange.start.row < oldRange.end.row;
+      if (resetsProjection || insertsLinesAtStart || reflowsRows) {
         const anchor =
-          this.captureEditScrollAnchor?.(resetsProjection ? null : oldRange.start) ?? null;
-        if (anchor && !resetsProjection) anchor.passiveInsertion = true;
+          this.captureEditScrollAnchor?.(resetsProjection || reflowsRows ? null : oldRange.start) ??
+          null;
+        if (anchor && !resetsProjection) anchor.preserveBlockProjection = true;
         if (anchor || resetsProjection) this.editScrollCapture = { change, anchor };
       }
-    } else if (resetsProjection && this.editScrollAnchor?.passiveInsertion) {
+    } else if (resetsProjection && this.editScrollAnchor?.preserveBlockProjection) {
       this.editScrollCapture = {
         change,
-        anchor: { ...this.editScrollAnchor, passiveInsertion: false },
+        anchor: { ...this.editScrollAnchor, preserveBlockProjection: false },
       };
     }
     if (!resetsProjection) return;
@@ -1599,12 +1606,18 @@ class DisplayLayer {
       this.editScrollCapture = null;
     }
     const anchor = this.editScrollAnchor;
-    if (anchor?.bufferPosition)
-      anchor.bufferPosition = bufferPositionAfterChange(
+    if (anchor?.bufferPosition) {
+      const position = bufferPositionAfterChange(
         anchor.bufferPosition,
         change,
         projectionEdits,
+        !change.preservesBufferRows,
       );
+      // A whole-line replacement may end at column zero of the next row.
+      // Keep the viewport on its original row when no rows moved.
+      if (!change.preservesBufferRows || position.row === anchor.bufferPosition.row)
+        anchor.bufferPosition = position;
+    }
   }
 
   hasStandardCharacterWidth() {

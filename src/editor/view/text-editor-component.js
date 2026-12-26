@@ -1825,6 +1825,21 @@ module.exports = class TextEditorComponent {
       windows = undefined;
     this.renderedScreenLines = this.screenLinesForRendering(startRow, endRow, windows);
     this.renderedScreenLinesStartRow = startRow;
+    if (layer.softWrapColumn === Infinity) {
+      // A batch can retire the cached width of an unchanged visible line.
+      // Use the rendered text to pick one candidate without measuring the
+      // entire buffer, or even every row in the viewport.
+      let widest = layer.getApproximateRightmostScreenPosition().column;
+      let candidate;
+      for (let i = 0; i < this.renderedScreenLines.length; i++) {
+        const length = this.renderedScreenLines[i].lineText.length;
+        if (length > widest) {
+          widest = length;
+          candidate = startRow + i;
+        }
+      }
+      if (candidate != null) layer.lineLengthForScreenRow(candidate);
+    }
   }
 
   screenLinesForRendering(startRow, endRow, windows) {
@@ -5312,7 +5327,7 @@ module.exports = class TextEditorComponent {
       editAnchor && editAnchor.scrollIntentVersion === this.scrollIntentVersion;
     if (restoreEditAnchor && (!this.visible || this.blockProjectionPending))
       this.pendingReflowScrollAnchor = editAnchor;
-    if (editAnchor !== undefined && !editAnchor?.passiveInsertion) {
+    if (editAnchor !== undefined && !editAnchor?.preserveBlockProjection) {
       // Automatic wrap changes replace the coordinate space itself. Rebuild
       // the block index and restore the translated buffer point instead of
       // applying a screen-row difference across the two projections.
