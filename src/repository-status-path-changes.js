@@ -28,19 +28,9 @@ function fileStatusEqual(left, right) {
   );
 }
 
-function directoryStatusEqual(left, right) {
-  return (
-    left.conflicted === right.conflicted &&
-    left.modified === right.modified &&
-    left.added === right.added &&
-    left.staged === right.staged &&
-    left.unstaged === right.unstaged
-  );
-}
-
 const COLLECTIONS = [
   ["files", "statusEntriesByPath", fileStatusEqual],
-  ["directories", "directoryStatusAggregates", directoryStatusEqual],
+  ["directories", "directoryStatusAggregates", Object.is],
   ["ignoredFiles", "ignoredFileKeys"],
   ["ignoredDirectories", "ignoredDirKeys"],
 ];
@@ -52,33 +42,56 @@ module.exports = async function statusPathChanges(
 ) {
   const change = { generation, reset, headChanged };
   for (const [name, property, equal] of COLLECTIONS) {
-    const keys = new Set();
+    const keys = [];
     change[name] = keys;
-    if (reset) continue;
+    if (reset) {
+      Object.freeze(keys);
+      continue;
+    }
 
     const before = previous[property];
     const after = next[property];
-    const isFileCollection = name === "files";
-    const add = (key, value) => {
-      if (isFileCollection && value?.ignored) return;
-      keys.add(key);
-      if (isFileCollection && value?.originalPath) keys.add(pathKey(value.originalPath));
+    // Only files can occur twice, e.g. a rename's old path and a new file
+    // with the same spelling. Append incrementally to avoid copying a large
+    // Set into an array in a single turn just before publication.
+    const seen = name === "files" ? new Set() : null;
+    const append = (key) => {
+      if (seen?.has(key)) return;
+      seen?.add(key);
+      keys.push(key);
     };
+    const add = (key, value) => {
+      if (seen && value.ignored) return;
+      append(key);
+      if (seen && value.originalPath) append(pathKey(value.originalPath));
+    };
+    let removed = before.size;
     for (const [key, value] of after.entries()) {
-      if (!before.has(key)) add(key, value);
-      else if (equal && !equal(before.get(key), value)) {
-        add(key, before.get(key));
-        add(key, value);
+      const previousValue = equal ? before.get(key) : before.has(key) ? key : undefined;
+      if (previousValue === undefined) add(key, value);
+      else {
+        removed--;
+        if (equal && !equal(previousValue, value)) {
+          if (seen) add(key, previousValue);
+          add(key, value);
+        }
       }
       const pendingYield = checkpoint();
       if (pendingYield && !(await pendingYield)) return null;
     }
-    for (const [key, value] of before.entries()) {
-      if (!after.has(key)) add(key, value);
-      const pendingYield = checkpoint();
-      if (pendingYield && !(await pendingYield)) return null;
+    // A changed status normally leaves the set of parent directories intact.
+    // Revisit old keys only until all removals have been accounted for.
+    if (removed) {
+      for (const [key, value] of before.entries()) {
+        if (!after.has(key)) {
+          add(key, value);
+          if (--removed === 0) break;
+        }
+        const pendingYield = checkpoint();
+        if (pendingYield && !(await pendingYield)) return null;
+      }
     }
+    Object.freeze(keys);
   }
-  for (const [name] of COLLECTIONS) change[name] = Object.freeze([...change[name]]);
   return Object.freeze(change);
 };

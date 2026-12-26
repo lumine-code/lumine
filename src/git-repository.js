@@ -30,8 +30,13 @@ function deepFreeze(value) {
 }
 
 function statusPathKey(filePath) {
-  const normalized = filePath.split(path.sep).join("/").replace(/^\.\//, "");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  // Porcelain already uses forward slashes. A backslash can be a literal
+  // filename character on POSIX.
+  if (process.platform === "win32") {
+    if (filePath.includes("\\")) filePath = filePath.replaceAll("\\", "/");
+    filePath = filePath.toLowerCase();
+  }
+  return filePath.startsWith("./") ? filePath.slice(2) : filePath;
 }
 
 function cachedHeadsEqual(left, right) {
@@ -57,24 +62,32 @@ function repositoryDestroyedError() {
   return error;
 }
 
-function yieldToRenderer() {
-  return new Promise((resolve) => setImmediate(resolve));
-}
-
-// Leave enough of a 60 Hz frame for input, layout, and paint even when a Git
-// snapshot contains tens of thousands of paths or refs. The checkpoint returns
-// null on the hot path so callers only create/await a Promise when the budget is
-// actually exhausted.
+// All repositories in this renderer share one turn. Giving each its own
+// budget lets a burst of 100 status replies block input for 100 × 2 ms.
 const SNAPSHOT_RENDERER_SLICE_BUDGET_MS = 2;
+const SNAPSHOT_MAX_STEPS = 2048;
+let rendererSlice;
 
 function createSnapshotRendererCheckpoint(repository, signal) {
-  let sliceStartedAt = performance.now();
+  let steps = 0;
   return () => {
-    if (performance.now() - sliceStartedAt < SNAPSHOT_RENDERER_SLICE_BUDGET_MS) return null;
-    return yieldToRenderer().then(() => {
+    const now = performance.now();
+    if (!rendererSlice) {
+      rendererSlice = {
+        deadline: now + SNAPSHOT_RENDERER_SLICE_BUDGET_MS,
+        resume: new Promise((resolve) =>
+          setImmediate(() => {
+            rendererSlice = null;
+            resolve();
+          }),
+        ),
+      };
+    }
+    if (++steps < SNAPSHOT_MAX_STEPS && now < rendererSlice.deadline) return null;
+    steps = 0;
+    return rendererSlice.resume.then(() => {
       if (signal?.aborted) throw snapshotAbortError();
       if (repository.isDestroyed()) return false;
-      sliceStartedAt = performance.now();
       return true;
     });
   };
@@ -117,19 +130,33 @@ async function freezeRefsSnapshotInRendererSlices(snapshot, checkpoint) {
   return true;
 }
 
-// Classify a snapshot entry using the public repository precedence: modified
-// beats added.
+// The same precedence applies to files and directories. Each directory
+// stores the union of its descendants' flags as one number.
+const CONFLICTED = 1;
+const MODIFIED = 2;
+const ADDED = 4;
+const STAGED = 8;
+const UNSTAGED = 16;
+
+function statusFlags(entry) {
+  let flags;
+  if (entry.conflicted) flags = CONFLICTED;
+  else if ((entry.indexStatus != null && entry.indexStatus !== "A") || entry.worktreeStatus != null)
+    flags = MODIFIED;
+  else if (entry.untracked || entry.indexStatus === "A") flags = ADDED;
+  else return 0;
+  if (entry.staged) flags |= STAGED;
+  if (entry.unstaged) flags |= UNSTAGED;
+  return flags;
+}
+
 function summaryFromStatusEntry(entry) {
-  const conflicted = entry.conflicted;
-  const modified =
-    !conflicted &&
-    ((entry.indexStatus != null && entry.indexStatus !== "A") || entry.worktreeStatus != null);
-  const added = !conflicted && !modified && (entry.untracked || entry.indexStatus === "A");
+  const flags = statusFlags(entry);
   return Object.freeze({
     source: "snapshot",
-    conflicted,
-    modified,
-    added,
+    conflicted: entry.conflicted,
+    modified: Boolean(flags & MODIFIED),
+    added: Boolean(flags & ADDED),
     renamed: entry.kind === "renamed" || entry.kind === "copied",
     staged: Boolean(entry.staged),
     unstaged: Boolean(entry.unstaged),
@@ -234,6 +261,7 @@ module.exports = class GitRepository {
     this.directoryStatusAggregates = new Map();
     this.ignoredFileKeys = new Set();
     this.ignoredDirKeys = new Set();
+    this.longestIgnoredDirKey = 0;
     this.submodulePathKeys = new Set();
     this.statusSnapshotSubscriberCount = 0;
     this.statusSnapshotDebounceMs = options.statusSnapshotDebounceMs ?? 150;
@@ -282,6 +310,8 @@ module.exports = class GitRepository {
     this.gitHostClient = null;
     this.statusEntriesByPath.clear();
     this.directoryStatusAggregates.clear();
+    this.ignoredFileKeys.clear();
+    this.ignoredDirKeys.clear();
     this.submodulePathKeys.clear();
     if (this.snapshotRefreshTimer != null) {
       clearTimeout(this.snapshotRefreshTimer);
@@ -990,15 +1020,18 @@ module.exports = class GitRepository {
    */
   isPathIgnoredCached(filePath) {
     if (this.isDestroyed() || !this.statusSnapshot.initialized) return false;
+    if (!this.ignoredFileKeys.size && !this.ignoredDirKeys.size) return false;
 
-    let key = this.getStatusPathKey(filePath);
+    const key = this.getStatusPathKey(filePath);
     if (!key) return false;
     if (this.ignoredFileKeys.has(key)) return true;
-    while (key) {
-      if (this.ignoredDirKeys.has(key)) return true;
-      const separator = key.lastIndexOf("/");
-      if (separator === -1) return false;
-      key = key.slice(0, separator);
+    if (!this.ignoredDirKeys.size) return false;
+    // A deeply nested file cannot match any longer directory prefix.
+    if (key.length <= this.longestIgnoredDirKey && this.ignoredDirKeys.has(key)) return true;
+    let separator = key.lastIndexOf("/", this.longestIgnoredDirKey);
+    while (separator > 0) {
+      if (this.ignoredDirKeys.has(key.slice(0, separator))) return true;
+      separator = key.lastIndexOf("/", separator - 1);
     }
     return false;
   }
@@ -1016,7 +1049,8 @@ module.exports = class GitRepository {
     if (!this.workingDirectoryPath || typeof filePath !== "string") return null;
     const relativePath = this.relativize(filePath);
     if (relativePath == null || path.isAbsolute(relativePath)) return null;
-    const key = statusPathKey(relativePath).replace(/\/$/, "");
+    const normalized = statusPathKey(relativePath);
+    const key = normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
     if (key === ".") return "";
     return key === ".." || key.startsWith("../") ? null : key;
   }
@@ -1507,6 +1541,7 @@ module.exports = class GitRepository {
     const directoryStatusAggregates = new Map();
     const ignoredFileKeys = new Set();
     const ignoredDirKeys = new Set();
+    let longestIgnoredDirKey = 0;
     const checkpoint = createSnapshotRendererCheckpoint(this, signal);
     const submodulePaths = snapshot.submodulePaths || [];
     const submodulePathKeys = new Set();
@@ -1523,36 +1558,23 @@ module.exports = class GitRepository {
       statusEntriesByPath.set(entryKey, entry);
 
       if (entry.ignored) {
-        if (entry.path.endsWith("/")) ignoredDirKeys.add(statusPathKey(entry.path.slice(0, -1)));
-        else ignoredFileKeys.add(entryKey);
+        if (entry.path.endsWith("/")) {
+          const directory = statusPathKey(entry.path.slice(0, -1));
+          ignoredDirKeys.add(directory);
+          longestIgnoredDirKey = Math.max(longestIgnoredDirKey, directory.length);
+        } else ignoredFileKeys.add(entryKey);
       } else {
-        const conflicted = entry.conflicted;
-        const modified =
-          !conflicted &&
-          ((entry.indexStatus != null && entry.indexStatus !== "A") ||
-            entry.worktreeStatus != null);
-        const added = !conflicted && !modified && (entry.untracked || entry.indexStatus === "A");
-        if (conflicted || modified || added) {
+        const flags = statusFlags(entry);
+        if (flags) {
           let separatorIndex = entryKey.length;
           do {
             separatorIndex = entryKey.lastIndexOf("/", separatorIndex - 1);
             const key = separatorIndex === -1 ? "" : entryKey.slice(0, separatorIndex);
-            let aggregate = directoryStatusAggregates.get(key);
-            if (!aggregate) {
-              aggregate = {
-                conflicted: false,
-                modified: false,
-                added: false,
-                staged: false,
-                unstaged: false,
-              };
-              directoryStatusAggregates.set(key, aggregate);
-            }
-            aggregate.conflicted ||= conflicted;
-            aggregate.modified ||= modified;
-            aggregate.added ||= added;
-            aggregate.staged ||= Boolean(entry.staged);
-            aggregate.unstaged ||= Boolean(entry.unstaged);
+            const previous = directoryStatusAggregates.get(key) ?? 0;
+            const combined = previous | flags;
+            // Every flag already present here has reached every ancestor.
+            if (previous === combined) break;
+            directoryStatusAggregates.set(key, combined);
 
             const pendingYield = checkpoint();
             if (pendingYield && !(await pendingYield)) return this.statusSnapshot;
@@ -1593,6 +1615,7 @@ module.exports = class GitRepository {
         this.directoryStatusAggregates = directoryStatusAggregates;
         this.ignoredFileKeys = ignoredFileKeys;
         this.ignoredDirKeys = ignoredDirKeys;
+        this.longestIgnoredDirKey = longestIgnoredDirKey;
         this.submodulePathKeys = submodulePathKeys;
       },
       emit: () =>
@@ -1752,15 +1775,15 @@ module.exports = class GitRepository {
     const relativePath = this.relativize(String(directoryPath));
     if (relativePath == null) return null;
 
-    const aggregate = this.directoryStatusAggregates.get(statusPathKey(relativePath));
-    if (!aggregate) return null;
+    const flags = this.directoryStatusAggregates.get(statusPathKey(relativePath));
+    if (!flags) return null;
     return Object.freeze({
       source: "snapshot",
-      conflicted: aggregate.conflicted,
-      modified: aggregate.modified,
-      added: aggregate.added,
-      staged: aggregate.staged,
-      unstaged: aggregate.unstaged,
+      conflicted: Boolean(flags & CONFLICTED),
+      modified: Boolean(flags & MODIFIED),
+      added: Boolean(flags & ADDED),
+      staged: Boolean(flags & STAGED),
+      unstaged: Boolean(flags & UNSTAGED),
     });
   }
 
