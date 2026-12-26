@@ -985,6 +985,55 @@ describe("Shared overlay scrollbars", () => {
     assert.equal(host.querySelector("[data-scrollbar-chrome]"), null);
   });
 
+  for (const deliverTwice of [false, true]) {
+    it(`skips redundant focus-class scans across ${deliverTwice ? "two deliveries" : "one delivery"}`, async (t) => {
+      const { content, controller } = scrollport();
+      const host = document.createElement("section");
+      host.className = "pane is-focused";
+      const sibling = document.createElement("div");
+      host.appendChild(sibling);
+      content.appendChild(host);
+      await flush();
+      const manager = controller.manager;
+      const scan = t.mock.method(manager, "scan");
+      host.classList.remove("is-focused");
+      if (deliverTwice) await Promise.resolve();
+      const extra = document.createElement("section");
+      extra.style.cssText = "height:25px;overflow:auto";
+      host.appendChild(extra);
+      host.classList.add("is-focused");
+      await flush();
+      assert.equal(
+        scan.mock.calls.some((call) => call.arguments[0] === host),
+        false,
+      );
+      assert.equal(manager.controllers.has(extra), true);
+      assert.equal(manager.controllers.has(sibling), false);
+      components.push(manager.controllers.get(extra));
+    });
+  }
+
+  it("still discovers descendant scrollports when the final class changes", async (t) => {
+    const { content, controller } = scrollport();
+    const host = document.createElement("section");
+    const style = document.createElement("style");
+    const row = document.createElement("div");
+    style.textContent = ".changed-scroll-fixture > div {height:28px;overflow:auto}";
+    host.append(style, row);
+    content.appendChild(host);
+    await flush();
+    const manager = controller.manager;
+    assert.equal(manager.controllers.has(row), false);
+    const scan = t.mock.method(manager, "scan");
+    host.className = "intermediate";
+    await Promise.resolve();
+    host.className = "changed-scroll-fixture";
+    await flush();
+    assert.equal(scan.mock.calls.filter((call) => call.arguments[0] === host).length, 1);
+    assert.equal(manager.controllers.has(row), true);
+    components.push(manager.controllers.get(row));
+  });
+
   it("skips detached icon cleanup but discovers the row when mounted again", async (t) => {
     const { content, controller } = scrollport();
     const row = document.createElement("div");

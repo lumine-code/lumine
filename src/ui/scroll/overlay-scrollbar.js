@@ -1149,6 +1149,7 @@ function createScrollbarRuntime() {
       this.retiredEndStyles = new WeakMap();
       this.dirty = new Set();
       this.roots = new Set([document.body]);
+      this.classRoots = new Map();
       this.listeners = {
         scroll: (event) => {
           const port = event.target;
@@ -1185,6 +1186,7 @@ function createScrollbarRuntime() {
         const affected = new Map();
         const stylesChanged = new Set();
         const ignored = new Set();
+        const classTargets = new Set();
         let relevant = false;
         for (const record of records) {
           const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
@@ -1202,6 +1204,12 @@ function createScrollbarRuntime() {
             continue;
           }
           if (record.type === "attributes") {
+            // MutationRecord carries the old class but the target already
+            // has the last value of this delivery. Compare only the first.
+            if (record.attributeName === "class") {
+              if (classTargets.has(target)) continue;
+              classTargets.add(target);
+            }
             // Moving a fixed overlay also moves its tracks. The renderer writes
             // these coordinates on every placement, even with unchanged content.
             if (target.localName === "lumine-overlay" && record.attributeName === "style") continue;
@@ -1215,7 +1223,11 @@ function createScrollbarRuntime() {
             affected.set(controller, affected.get(controller) || directChildrenChanged);
           }
           if (record.type === "attributes") {
-            this.addRoot(target);
+            if (record.attributeName === "class") {
+              if (!this.classRoots.has(target)) this.classRoots.set(target, record.oldValue || "");
+            } else {
+              this.addRoot(target);
+            }
             // An ancestor's visibility, overflow or positioning can change the
             // geometry and clipping of scrollports below it.
             for (const current of this.controllers.values())
@@ -1241,6 +1253,7 @@ function createScrollbarRuntime() {
         }
         if (
           this.roots.size ||
+          this.classRoots.size ||
           this.dirty.size ||
           [...this.controllers.keys()].some(
             (element) => !element.isConnected || element.ownerDocument !== this.document,
@@ -1340,10 +1353,9 @@ function createScrollbarRuntime() {
             )
             .sort()
             .join(" ");
-        return (
-          withoutChrome(record.oldValue || "") ===
-          withoutChrome(record.target.getAttribute("class") || "")
-        );
+        const before = record.oldValue || "";
+        const after = record.target.getAttribute("class") || "";
+        return before === after || withoutChrome(before) === withoutChrome(after);
       }
       if (record.attributeName !== "style") return false;
       this.attributeStyle ??= this.document.createElement("span").style;
@@ -1457,6 +1469,19 @@ function createScrollbarRuntime() {
         }
         for (const [element, controller] of this.controllers)
           if (!element.isConnected || element.ownerDocument !== this.document) controller.destroy();
+        // Focus may leave and return across multiple mutation deliveries
+        // before paint. Existing controllers still need their layout check,
+        // but only a lasting class change can reveal new scrollports. Keep
+        // inserted children and other attribute changes as independent roots.
+        for (const [element, before] of this.classRoots) {
+          if (
+            element.isConnected &&
+            element.ownerDocument === this.document &&
+            (element.getAttribute("class") || "") !== before
+          )
+            this.addRoot(element);
+        }
+        this.classRoots.clear();
         const roots = [...this.roots].filter((root) => {
           for (let ancestor = root.parentElement; ancestor; ancestor = ancestor.parentElement)
             if (this.roots.has(ancestor)) return false;
@@ -1589,6 +1614,7 @@ function createScrollbarRuntime() {
       this.visibilityTargets.clear();
       this.scrollDependents.clear();
       this.roots.clear();
+      this.classRoots.clear();
       this.dirty.clear();
     }
   }
