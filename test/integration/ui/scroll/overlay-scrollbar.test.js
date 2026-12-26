@@ -204,6 +204,23 @@ describe("Shared overlay scrollbars", () => {
     return { fixture, element, content, controller };
   }
 
+  it("updates only the changed row observations when a list scrolls", async (t) => {
+    const { element, content, controller } = scrollport();
+    const outgoing = document.createElement("div");
+    const incoming = document.createElement("div");
+    element.append(outgoing);
+    await Promise.resolve();
+    const observe = t.mock.method(controller.observer, "observe");
+    const unobserve = t.mock.method(controller.observer, "unobserve");
+    const disconnect = t.mock.method(controller.observer, "disconnect");
+    outgoing.replaceWith(incoming);
+    content.textContent = "retained";
+    await Promise.resolve();
+    assert.deepEqual(globalThis.callArgs(observe), [[incoming]]);
+    assert.deepEqual(globalThis.callArgs(unobserve), [[outgoing]]);
+    assert.equal(disconnect.mock.callCount(), 0);
+  });
+
   it("fits the thumb to a resized track before the next document batch", () => {
     const { fixture, controller } = scrollport({ policy: "always" });
     for (const width of [180, 400, 300]) {

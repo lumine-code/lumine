@@ -374,15 +374,25 @@ function createScrollbarRuntime() {
         if (stylesChanged) manager.resizePort(this);
         else manager.invalidate(this);
       });
-      this.observeChildren();
+      this.observer.observe(element, { box: "border-box" });
+      this.observeChildren(element.children);
       this.refresh();
     }
 
-    observeChildren() {
-      this.observer.disconnect();
-      this.observer.observe(this.element, { box: "border-box" });
-      for (const child of this.element.children)
-        if (!child.classList.contains("lumine-scrollbar-overlay")) this.observer.observe(child);
+    // Virtual lists replace a few children at a time. Disconnecting would
+    // trigger a fresh size delivery for every retained row and the port.
+    observeChildren(added, removed) {
+      if (removed)
+        for (const child of removed)
+          if (child.nodeType === 1 && child.parentElement !== this.element)
+            this.observer.unobserve(child);
+      for (const child of added)
+        if (
+          child.nodeType === 1 &&
+          child.parentElement === this.element &&
+          !child.classList.contains("lumine-scrollbar-overlay")
+        )
+          this.observer.observe(child);
     }
 
     hasPendingPaddingChange() {
@@ -1183,7 +1193,7 @@ function createScrollbarRuntime() {
         const port = this.hoverPort;
         if (port && (!port.isConnected || port.ownerDocument !== document))
           this.releaseScrollHover();
-        const affected = new Map();
+        const affected = new Set();
         const stylesChanged = new Set();
         const ignored = new Set();
         const classTargets = new Set();
@@ -1218,9 +1228,9 @@ function createScrollbarRuntime() {
           relevant = true;
           const controller = this.nearestController(target);
           if (controller) {
-            const directChildrenChanged =
-              record.type === "childList" && target === controller.element;
-            affected.set(controller, affected.get(controller) || directChildrenChanged);
+            if (record.type === "childList" && target === controller.element)
+              controller.observeChildren(record.addedNodes, record.removedNodes);
+            affected.add(controller);
           }
           if (record.type === "attributes") {
             if (record.attributeName === "class") {
@@ -1232,7 +1242,7 @@ function createScrollbarRuntime() {
             // geometry and clipping of scrollports below it.
             for (const current of this.controllers.values())
               if (target.contains(current.element)) {
-                if (!affected.has(current)) affected.set(current, false);
+                affected.add(current);
                 stylesChanged.add(current);
               }
           } else {
@@ -1247,8 +1257,7 @@ function createScrollbarRuntime() {
           }
         }
         if (!relevant) return;
-        for (const [controller, childrenChanged] of affected) {
-          if (childrenChanged) controller.observeChildren();
+        for (const controller of affected) {
           this.invalidate(controller, stylesChanged.has(controller));
         }
         if (

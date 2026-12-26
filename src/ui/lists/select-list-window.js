@@ -3,6 +3,7 @@
 const etch = require("@lumine-code/etch");
 const $ = etch.dom;
 const ListGeometry = require("./list-geometry");
+const DOMWheelScroll = require("../scroll/dom-wheel-scroll");
 
 // The normal 99-result page needs no window. Repeated Show More actions and
 // selection by ID can expose thousands of results. Keep contiguous blocks in
@@ -37,6 +38,7 @@ module.exports = class SelectListWindow {
     }
     etch.initialize(this);
     const port = this.element;
+    port.style.overflowAnchor = "none";
     this.onScroll = () => this.updateViewport();
     port.addEventListener("scroll", this.onScroll, { passive: true });
     this.navigation = list.services.scrollbarManager?.createPageScroller(port, {
@@ -97,8 +99,8 @@ module.exports = class SelectListWindow {
   updateViewport() {
     const port = this.element;
     if (this.destroyed || this.list.destroyed || !port.clientHeight) return;
-    const top = port.scrollTop,
-      bottom = top + port.clientHeight;
+    const top = port.scrollTop;
+    let bottom = top + port.clientHeight;
     // Unmeasured blocks use an estimate. Only actual row edges can tell
     // whether the current window still covers a variable-height viewport.
     const first = this.visible.get(this.start).rows[0].component.element;
@@ -108,9 +110,21 @@ module.exports = class SelectListWindow {
       (this.end === this.blocks || last.offsetTop + last.offsetHeight >= bottom)
     )
       return;
+    // When scrolling back into an estimated gap, the old first row is
+    // still visible. Keep it at the same screen position as real rows
+    // replace that gap. A distant thumb jump has no shared anchor.
+    const anchorTop =
+      this.start && top < first.offsetTop && first.offsetTop < bottom ? first.offsetTop : null;
     this.measureBlocks();
     this.setRange(top, port.clientHeight);
     this.patch();
+    if (anchorTop != null && first.parentElement === port) {
+      const shift = first.offsetTop - anchorTop;
+      if (shift) {
+        DOMWheelScroll.restoreAnchor(port, top, top + shift);
+        bottom = port.scrollTop + port.clientHeight;
+      }
+    }
     // A jump may land in much shorter rows than the estimated blocks.
     // Extend until the bottom of the viewport is covered.
     while (this.end < this.blocks) {

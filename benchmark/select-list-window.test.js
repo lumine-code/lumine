@@ -49,6 +49,25 @@ describe("SelectList deep selection benchmark", () => {
         }
         costs.sort((a, b) => a - b);
         assert.equal(uncovered, 0);
+        // A filled viewport can still jump backwards when estimated gaps
+        // turn into real blocks. Track content at the middle of the port.
+        const contentPosition = () => {
+          const row = document
+            .elementFromPoint(viewport.left + 8, viewport.top + viewport.height / 2)
+            .closest('[role="option"]');
+          const index = Number(row.textContent.slice("File ".length));
+          return Math.floor(index / 2) * 60 + (index % 2) * 36 + port.scrollTop - row.offsetTop;
+        };
+        list.setScrollTop(200000);
+        let previous = contentPosition();
+        let maxDrift = 0;
+        for (let i = 0; i < 160; i++) {
+          list.setScrollTop(port.scrollTop - 15);
+          const position = contentPosition();
+          maxDrift = Math.max(maxDrift, Math.abs(position - previous + 15));
+          previous = position;
+        }
+        assert.ok(maxDrift <= 1, `Unexpected movement of ${maxDrift}px`);
         console.log(
           "SELECT_LIST_WINDOW=" +
             JSON.stringify({
@@ -56,7 +75,9 @@ describe("SelectList deep selection benchmark", () => {
               revealMs,
               mounted,
               uncovered,
+              maxDrift,
               p95: costs[Math.ceil(costs.length * 0.95) - 1],
+              p99: costs[Math.ceil(costs.length * 0.99) - 1],
             }),
         );
       } finally {

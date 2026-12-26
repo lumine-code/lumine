@@ -130,6 +130,32 @@ describe("show more", () => {
     assert.equal(port.isConnected, false);
   });
 
+  for (const height of [24, 48]) {
+    it(`keeps ${height}px rows moving continuously when scrolling back into an estimated gap`, async () => {
+      const view = bigListView(1000, {
+        renderItem(item) {
+          const element = document.createElement("li");
+          element.style.height = height + "px";
+          element.textContent = item;
+          return element;
+        },
+      });
+      globalThis.attachToDOM(fixture.listElement());
+      for (let i = 0; i < 5; i++) await view.showMore();
+      const port = view.itemViewport;
+      view.setScrollTop(Math.round(port.scrollHeight * 0.68));
+      const window = view.component.refs.windowedList;
+      const first = window.visible.get(window.start).rows[0].component.element;
+      const boundary = first.offsetTop;
+      view.setScrollTop(boundary + 5);
+      const before = first.getBoundingClientRect().top;
+      view.setScrollTop(port.scrollTop - 15);
+      assert.ok(first.isConnected);
+      assert.ok(Math.abs(first.getBoundingClientRect().top - before - 15) <= 1);
+      assert.ok(first.previousElementSibling.matches('[role="option"]'));
+    });
+  }
+
   it("keeps the previous page in place when Show More first enables windowing", async () => {
     const view = bigListView(1000);
     globalThis.attachToDOM(fixture.listElement());
