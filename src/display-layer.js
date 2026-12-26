@@ -2395,6 +2395,16 @@ class DisplayLayer {
       );
       if (screenPosition.column === 0) {
         return bufferRow;
+      } else if (this.layoutState.unwrapped) {
+        // Only folds join rows in this layout. The next screen row starts
+        // at the first buffer row beyond the entire folded span. Resolve it
+        // from the old patch alone: a deletion may already have removed the
+        // source rows needed to measure the old line's width.
+        return this.translateScreenPositionWithSpatialIndex(
+          Point(screenPosition.row + 1, 0),
+          "backward",
+          false,
+        ).row;
       } else {
         const endOfScreenRow = Point(
           screenPosition.row,

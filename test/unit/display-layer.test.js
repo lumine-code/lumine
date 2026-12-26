@@ -371,6 +371,34 @@ describe("DisplayLayer", () => {
   });
 
   describe("folds", () => {
+    it("deletes unmeasured rows inside a fold and preserves its history", () => {
+      const buffer = new TextBuffer({ text: "line 0\nline 1\nline 2\nline 3\nline 4" });
+      const layer = buffer.addDisplayLayer({ tabLength: 4 });
+      try {
+        layer.foldBufferRange([
+          [0, 2],
+          [4, 2],
+        ]);
+        // Reading the line before this edit would populate the width cache
+        // and hide the stale source lookup that the deletion used to cause.
+        buffer.setTextInRange(
+          [
+            [0, 1],
+            [3, 3],
+          ],
+          "x",
+        );
+        assert.equal(layer.getText(), "lxe 3\nline 4");
+        assert.equal(layer.getScreenLineCount(), 2);
+        buffer.undo();
+        assert.equal(layer.getText(), "li⋯ne 4");
+        buffer.redo();
+        assert.equal(layer.getText(), "lxe 3\nline 4");
+      } finally {
+        buffer.destroy();
+      }
+    });
+
     it("keeps folds in the undo history", () => {
       const buffer = new TextBuffer({ text: "a\nb\nc\nd\ne\nf\n" });
       const displayLayer = buffer.addDisplayLayer();
@@ -3269,8 +3297,8 @@ describe("DisplayLayer", () => {
   it("updates the displayed text correctly when the underlying buffer changes", () => {
     const now = Date.now();
 
-    for (let i = 0; i < 200; i++) {
-      let seed = now + i;
+    for (let i = -1; i < 200; i++) {
+      const seed = i === -1 ? 1798249125610 : now + i;
 
       try {
         const random = createRandom(seed);
