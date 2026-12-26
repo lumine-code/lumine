@@ -202,6 +202,53 @@ describe("DisplayLayer mixed Unicode line fast paths", () => {
     expectEquivalentLayouts(pair, "unwrapped Unicode");
   });
 
+  it("keeps long Unicode windows aligned with scalar hit testing after an edit and undo", () => {
+    // Split the first emoji between two backing pieces. The half-width
+    // characters also exercise inversion at repeated pixel positions.
+    const text = "a".repeat(32767) + "😀\t漢ｶe\u0301\u200d한x\ufe0f\0".repeat(4000);
+    const width = standardWidthProvider({ double: 1.75, half: 0, korean: 2.25 });
+    let spaceReads = 0;
+    const ratio = (character) => {
+      if (character === " ") spaceReads++;
+      return width(character);
+    };
+    const pair = buildPair(text, { softWrapColumn: Infinity, tabLength: 4 }, { ratio });
+    const { actual, expected } = pair;
+
+    function checkWindows() {
+      const end = actual.lineLengthForScreenRow(0);
+      assert.equal(end, expected.lineLengthForScreenRow(0));
+      for (const column of [32767, 32768, 32769, 32770, 32773, 32774, 65536, end - 180]) {
+        const view = actual.getScreenLineWindow(0, column, column + 180);
+        const scalar = expected.getScreenLineWindow(0, column, column + 180);
+        assert.equal(view.totalPixelColumns, scalar.totalPixelColumns);
+        assert.equal(view.startPixelColumn, scalar.startPixelColumn);
+        const pixel = actual.pixelColumnForScreenColumn(0, column);
+        assert.equal(pixel, expected.pixelColumnForScreenColumn(0, column));
+        assert.equal(
+          actual.screenColumnForPixelColumn(0, pixel),
+          expected.screenColumnForPixelColumn(0, pixel),
+        );
+      }
+    }
+
+    actual.getScreenLineWindow(0, 0, 180);
+    assert.ok(spaceReads < 64, `the first window queried space width ${spaceReads} times`);
+    checkWindows();
+    for (const buffer of [pair.buffer, pair.expectedBuffer]) {
+      buffer.setTextInRange(
+        [
+          [0, 32767],
+          [0, 32769],
+        ],
+        "e\u0301",
+      );
+    }
+    checkWindows();
+    for (const buffer of [pair.buffer, pair.expectedBuffer]) buffer.undo();
+    checkWindows();
+  });
+
   it("keeps independent run scans when a Unicode width callback indexes another layer", () => {
     const nestedBuffer = createBuffer(`漢${"nested-word/".repeat(500)}\ttail`);
     const nested = nestedBuffer.addDisplayLayer({ softWrapColumn: 43, isWrapBoundary });

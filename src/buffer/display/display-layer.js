@@ -987,11 +987,15 @@ class DisplayLayer {
       this.unwrappedPixelRatio !== this.ratioForCharacter ||
       this.unwrappedPixelSignature !== signature
     ) {
+      const standard = this.hasStandardCharacterWidth();
+      const spaceRatio = this.ratioForCharacter(" ");
       this.unwrappedPixelMetrics = new UnwrappedPixelMetrics(
         metrics,
-        (...args) => measureUnwrappedPixelColumns(this, ...args),
-        this.ratioForCharacter(" "),
-        this.hasStandardCharacterWidth(),
+        standard && spaceRatio === 1
+          ? (text) => measureWholeLeaf(this, text)
+          : (...args) => measureUnwrappedPixelColumns(this, ...args),
+        spaceRatio,
+        standard,
       );
       this.unwrappedPixelRatio = this.ratioForCharacter;
       this.unwrappedPixelSignature = signature;
@@ -2888,6 +2892,59 @@ function measureUnwrappedRow(state, screenRow) {
 // Stable prefix estimates are computed once per chunk, independent of the
 // viewport window. DOM measurements refine visible glyph positions; changing
 // the window must never redefine the coordinate of an already-known prefix.
+//
+// A whole leaf starts at the origin. Its tree corrects for shifted tab stops
+// and split surrogate pairs. Keep the same addition order as hit testing,
+// without interpolating individual glyphs or measuring each space again.
+function measureWholeLeaf(layer, text) {
+  const events = /[\t\u0080-\uffff]/g;
+  let column = 0,
+    pixel = 0,
+    start = 0;
+  for (let index = 0; index < text.length; index++) {
+    // Scan short ASCII runs inline. Switch to a bulk search when Unicode
+    // characters and tabs are sparse.
+    if (index - start === 16) {
+      events.lastIndex = index;
+      if (!events.test(text)) break;
+      index = events.lastIndex - 1;
+    }
+    const code = text.charCodeAt(index);
+    if (code < 128 && code !== 9) continue;
+
+    const run = index - start;
+    column += run;
+    pixel += run;
+    start = index + 1;
+    if (code === 9) {
+      const spaces = layer.tabLength - (column % layer.tabLength);
+      column += spaces;
+      pixel += spaces;
+    } else {
+      const width = unwrappedGlyphWidth(layer, text, index, code, text.charCodeAt(index - 1), 1);
+      column++;
+      pixel += Number.isFinite(width) && width >= 0 ? width : 1;
+    }
+  }
+  return { pixel: pixel + (text.length - start) };
+}
+
+function unwrappedGlyphWidth(layer, text, index, code, previousCode, spaceRatio) {
+  if (
+    (code >= 0xdc00 && code <= 0xdfff && previousCode >= 0xd800 && previousCode <= 0xdbff) ||
+    code === 0x200d ||
+    (code >= 0x0300 && code <= 0x036f) ||
+    (code >= 0x1ab0 && code <= 0x1aff) ||
+    (code >= 0x1dc0 && code <= 0x1dff) ||
+    (code >= 0x20d0 && code <= 0x20ff) ||
+    (code >= 0xfe00 && code <= 0xfe0f) ||
+    (code >= 0xfe20 && code <= 0xfe2f)
+  )
+    return 0;
+  if (code >= 0xd800 && code <= 0xdbff) return 2 * (spaceRatio ?? layer.ratioForCharacter(" "));
+  return layer.ratioForCharacter(text[index]);
+}
+
 function measureUnwrappedPixelColumns(
   layer,
   text,
@@ -2913,20 +2970,7 @@ function measureUnwrappedPixelColumns(
     } else if (code === 9) {
       columns = layer.tabLength - (column % layer.tabLength);
       width = columns * layer.ratioForCharacter(" ");
-    } else if (
-      (code >= 0xdc00 && code <= 0xdfff && previousCode >= 0xd800 && previousCode <= 0xdbff) ||
-      code === 0x200d ||
-      (code >= 0x0300 && code <= 0x036f) ||
-      (code >= 0x1ab0 && code <= 0x1aff) ||
-      (code >= 0x1dc0 && code <= 0x1dff) ||
-      (code >= 0x20d0 && code <= 0x20ff) ||
-      (code >= 0xfe00 && code <= 0xfe0f) ||
-      (code >= 0xfe20 && code <= 0xfe2f)
-    ) {
-      width = 0;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      width = 2 * layer.ratioForCharacter(" ");
-    } else width = layer.ratioForCharacter(text[index]);
+    } else width = unwrappedGlyphWidth(layer, text, index, code, previousCode);
     if (!Number.isFinite(width) || width < 0) width = columns;
     const fraction = whole
       ? 1
