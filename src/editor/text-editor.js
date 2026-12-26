@@ -292,6 +292,7 @@ module.exports = class TextEditor {
     this.horizontalScrollMargin = 6;
     this.lineHeightInPixels = null;
     this.defaultCharWidth = null;
+    this.usedCharacterWidths = 0;
     this.height = null;
     this.width = null;
     this.atomicSoftTabs = true;
@@ -325,14 +326,8 @@ module.exports = class TextEditor {
 
     if (params.displayLayer) {
       this.displayLayer = params.displayLayer;
-      const ratioForCharacter = this.ratioForCharacter.bind(this);
-      this.displayLayer.reset({
-        ratioForCharacter,
-        standardRatioForCharacter:
-          this.ratioForCharacter === standardRatioForCharacter ? ratioForCharacter : null,
-      });
+      this.displayLayer.reset(characterWidthParams(this));
     } else {
-      const ratioForCharacter = this.ratioForCharacter.bind(this);
       const displayLayerParams = {
         initialUnwrappedMetrics: params.initialUnwrappedMetrics,
         resolveSoftWrapColumn: (size) => this.softWrapColumnForDocumentSize(size),
@@ -340,9 +335,7 @@ module.exports = class TextEditor {
         softWrapColumn: this.getSoftWrapColumn(),
         atomicSoftTabs: params.atomicSoftTabs != null ? params.atomicSoftTabs : true,
         tabLength,
-        ratioForCharacter,
-        standardRatioForCharacter:
-          this.ratioForCharacter === standardRatioForCharacter ? ratioForCharacter : null,
+        ...characterWidthParams(this),
         isWrapBoundary,
         foldCharacter: ZERO_WIDTH_NBSP,
         softWrapHangingIndent:
@@ -8160,41 +8153,56 @@ module.exports = class TextEditor {
 
   ratioForCharacter(character) {
     if (isKoreanCharacter(character)) {
-      return this.getKoreanCharWidth() / this.getDefaultCharWidth();
-    } else if (isHalfWidthCharacter(character)) {
-      return this.getHalfWidthCharWidth() / this.getDefaultCharWidth();
-    } else if (isDoubleWidthCharacter(character)) {
-      return this.getDoubleWidthCharWidth() / this.getDefaultCharWidth();
-    } else {
-      return 1;
+      this.usedCharacterWidths |= KOREAN_WIDTH;
+      return widthRatio(this.getKoreanCharWidth(), this.getDefaultCharWidth());
     }
+    if (isHalfWidthCharacter(character)) {
+      this.usedCharacterWidths |= HALF_WIDTH;
+      return widthRatio(this.getHalfWidthCharWidth(), this.getDefaultCharWidth());
+    }
+    if (isDoubleWidthCharacter(character)) {
+      this.usedCharacterWidths |= DOUBLE_WIDTH;
+      return widthRatio(this.getDoubleWidthCharWidth(), this.getDefaultCharWidth());
+    }
+    return 1;
   }
 
   setDefaultCharWidth(defaultCharWidth, doubleWidthCharWidth, halfWidthCharWidth, koreanCharWidth) {
-    if (doubleWidthCharWidth == null) {
-      doubleWidthCharWidth = defaultCharWidth;
-    }
-    if (halfWidthCharWidth == null) {
-      halfWidthCharWidth = defaultCharWidth;
-    }
-    if (koreanCharWidth == null) {
-      koreanCharWidth = defaultCharWidth;
-    }
+    doubleWidthCharWidth ??= defaultCharWidth;
+    halfWidthCharWidth ??= defaultCharWidth;
+    koreanCharWidth ??= defaultCharWidth;
+    const previous = this.defaultCharWidth;
     if (
-      defaultCharWidth !== this.defaultCharWidth ||
-      (doubleWidthCharWidth !== this.doubleWidthCharWidth &&
-        halfWidthCharWidth !== this.halfWidthCharWidth &&
-        koreanCharWidth !== this.koreanCharWidth)
-    ) {
-      this.defaultCharWidth = defaultCharWidth;
-      this.doubleWidthCharWidth = doubleWidthCharWidth;
-      this.halfWidthCharWidth = halfWidthCharWidth;
-      this.koreanCharWidth = koreanCharWidth;
-      if (this.isSoftWrapped()) {
-        this.displayLayer.reset({
-          softWrapColumn: this.getSoftWrapColumn(),
-        });
-      }
+      defaultCharWidth === previous &&
+      doubleWidthCharWidth === this.doubleWidthCharWidth &&
+      halfWidthCharWidth === this.halfWidthCharWidth &&
+      koreanCharWidth === this.koreanCharWidth
+    )
+      return defaultCharWidth;
+
+    // Safety wrapping uses the same width ratios as ordinary soft wrapping.
+    // Rebuild only if the projection consulted a ratio that actually changed.
+    // Unwrapped pixel measurements already track their own font signature.
+    const changed = (kind, oldWidth, width) =>
+      (this.usedCharacterWidths & kind) !== 0 &&
+      widthRatio(oldWidth, previous) !== widthRatio(width, defaultCharWidth);
+    const remeasure =
+      this.displayLayer.softWrapColumn !== Infinity &&
+      this.displayLayer.hasStandardCharacterWidth() &&
+      (changed(DOUBLE_WIDTH, this.doubleWidthCharWidth, doubleWidthCharWidth) ||
+        changed(HALF_WIDTH, this.halfWidthCharWidth, halfWidthCharWidth) ||
+        changed(KOREAN_WIDTH, this.koreanCharWidth, koreanCharWidth));
+
+    this.defaultCharWidth = defaultCharWidth;
+    this.doubleWidthCharWidth = doubleWidthCharWidth;
+    this.halfWidthCharWidth = halfWidthCharWidth;
+    this.koreanCharWidth = koreanCharWidth;
+    if (remeasure || this.isSoftWrapped()) {
+      if (remeasure) this.usedCharacterWidths = 0;
+      this.displayLayer.reset({
+        softWrapColumn: this.getSoftWrapColumn(),
+        ...(remeasure ? characterWidthParams(this) : null),
+      });
     }
     return defaultCharWidth;
   }
@@ -8652,6 +8660,26 @@ module.exports = class TextEditor {
 // Capture the implementation once so later prototype spies or subclass
 // overrides do not inherit the geometry-preserving replacement fast path.
 const standardRatioForCharacter = module.exports.prototype.ratioForCharacter;
+
+const DOUBLE_WIDTH = 1;
+const HALF_WIDTH = 2;
+const KOREAN_WIDTH = 4;
+
+function characterWidthParams(editor) {
+  const ratioForCharacter = editor.ratioForCharacter.bind(editor);
+  return {
+    ratioForCharacter,
+    standardRatioForCharacter:
+      editor.ratioForCharacter === standardRatioForCharacter ? ratioForCharacter : null,
+  };
+}
+
+// A hidden or newly built editor may not yet have a measurable font.
+// Invalid widths must not poison the wrap calculation for the rest of a line.
+function widthRatio(width, base) {
+  const ratio = width / base;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+}
 
 // Drops the `doomed` members from `array` in place, keeping the survivors in
 // order. In place is the requirement rather than the optimization: packages
