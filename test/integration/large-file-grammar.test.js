@@ -90,6 +90,22 @@ describe("Syntax analysis size limit", () => {
     assert.equal(lumine.applicationDelegate.confirm.mock.callCount(), 0);
   });
 
+  it("applies limit changes between documents and to later open editors", async () => {
+    const first = openUntitledJavaScript();
+    first.destroy();
+    lumine.config.set("core.grammarLoadLimit", limitForLength(javascript.length));
+
+    const next = openUntitledJavaScript();
+    detachedEditors.push(next);
+    assert.deepEqual(next.getSyntaxAvailability(), paused);
+    assert.equal(pauseWarnings().length, 1);
+
+    lumine.config.set("core.grammarLoadLimit", 0);
+    assert.deepEqual(next.getSyntaxAvailability(), { available: true });
+    assert.equal(await next.whenGrammarSettled(), true);
+    assert.deepEqual(pauseWarnings(), []);
+  });
+
   it("pauses at the exact limit when pasting into an initially empty untitled editor", async () => {
     const editor = await lumine.workspace.open();
     const grammar = editor.getGrammar();

@@ -280,6 +280,13 @@ module.exports = class GrammarRegistry {
     return true;
   }
 
+  // Keep the registry-wide listener out of the first buffer's closure scope.
+  // The buffer-specific subscriptions below are released when its views close.
+  #didChangeSyntaxLoadLimit({ newValue }) {
+    this.syntaxLoadLimit = newValue;
+    for (const buffer of this.syntaxPoliciesByBuffer.keys()) this.updateDocumentSyntax(buffer);
+  }
+
   // Each document has one admission policy across grammar changes and split views.
   trackDocumentSyntax(buffer) {
     if (this.syntaxPoliciesByBuffer.has(buffer)) return;
@@ -288,11 +295,7 @@ module.exports = class GrammarRegistry {
       this.syntaxLoadLimit = this.config?.get("core.grammarLoadLimit");
       this.syntaxLoadLimitSubscription = this.config?.onDidChange?.(
         "core.grammarLoadLimit",
-        ({ newValue }) => {
-          this.syntaxLoadLimit = newValue;
-          for (const buffer of this.syntaxPoliciesByBuffer.keys())
-            this.updateDocumentSyntax(buffer);
-        },
+        this.#didChangeSyntaxLoadLimit.bind(this),
       );
     }
 
