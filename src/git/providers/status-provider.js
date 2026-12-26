@@ -88,7 +88,11 @@ async function normalizeWorktreeStatus(
   before,
 ) {
   if (before == null) return output;
-  const records = String(output).split("\0");
+  // Only a modified worktree file with N... submodule flags is eligible.
+  // Avoid splitting every porcelain record for large adds or deletions.
+  const text = String(output);
+  if (!text.includes("M N... ")) return output;
+  const records = text.split("\0");
   const candidates = contentCandidates(records);
   if (candidates.length === 0) return output;
   // A replaced index makes this status ineligible for content verification.

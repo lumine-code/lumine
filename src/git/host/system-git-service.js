@@ -51,6 +51,9 @@ function errorForPendingWrite(failure) {
 }
 
 const MAX_SUBMODULE_CACHE_ENTRIES = 1000;
+// At most one large response per host, up to 16 MiB in UTF-16 storage.
+const MIN_STATUS_CACHE_UNITS = 64 * 1024;
+const MAX_STATUS_CACHE_UNITS = 8 * 1024 * 1024;
 const EMPTY_SUBMODULE_PATHS = Object.freeze([]);
 const VALIDATED_REPOSITORY_DESCRIPTOR = Symbol("validated-repository-descriptor");
 const DEFER_REPOSITORY_READ_POSTFLIGHT = Symbol("defer-repository-read-postflight");
@@ -218,6 +221,8 @@ async function resolveLineUnsafeObjectExpression(runner, expression, workingDire
 // git-host, so GitRepository and packages consume domain structures rather
 // than CLI output.
 module.exports = class SystemGitService {
+  #previousStatus;
+
   constructor({
     runner,
     repositoryTrust,
@@ -239,6 +244,7 @@ module.exports = class SystemGitService {
   }
 
   dispose() {
+    this.#previousStatus = null;
     this.invalidateDiffs();
     this.lineDiffWorker.dispose();
   }
@@ -395,24 +401,49 @@ module.exports = class SystemGitService {
       : null;
     const result = {};
     if (statusRequested) {
-      const value = canonicalStatusSnapshot(
-        bare
-          ? bareStatusSnapshot(refsValue, {
-              generation: request.generations?.status ?? 1,
-              includesIgnored: includeIgnored,
-            })
-          : parseStatusSnapshot(statusOutput, {
-              generation: request.generations?.status ?? 1,
-              includesIgnored: includeIgnored,
-              submodulePaths,
-            }),
-      );
-      result.status = snapshotSection(value, request.knownFingerprints?.status);
+      const known = request.knownFingerprints?.status;
+      const statusOptions = {
+        generation: request.generations?.status ?? 1,
+        includesIgnored: includeIgnored,
+        submodulePaths,
+      };
+      result.status = bare
+        ? snapshotSection(
+            canonicalStatusSnapshot(bareStatusSnapshot(refsValue, statusOptions)),
+            known,
+          )
+        : this.#statusSection(statusOutput, statusOptions, known);
     }
     if (refsRequested) {
       result.refs = snapshotSection(refsValue, request.knownFingerprints?.refs);
     }
     return result;
+  }
+
+  #statusSection(output, options, known) {
+    // Always read Git, including any content checks. Only skip parsing,
+    // sorting and serialization when the client still has the exact result
+    // of this normalized listing. A changed listing uses the canonical
+    // fingerprint as usual, including when only record order changed.
+    const large =
+      typeof output === "string" &&
+      output.length >= MIN_STATUS_CACHE_UNITS &&
+      output.length <= MAX_STATUS_CACHE_UNITS;
+    const metadata = large && JSON.stringify([options.includesIgnored, options.submodulePaths]);
+    const previous = large && this.#previousStatus;
+    if (
+      known &&
+      previous &&
+      known === previous.fingerprint &&
+      previous.metadata === metadata &&
+      previous.output === output
+    )
+      return { fingerprint: known, unchanged: true };
+    const value = canonicalStatusSnapshot(parseStatusSnapshot(output, options));
+    const section = snapshotSection(value, known);
+    if (large && output.length + metadata.length <= MAX_STATUS_CACHE_UNITS)
+      this.#previousStatus = { output, metadata, fingerprint: section.fingerprint };
+    return section;
   }
 
   async resolveDiffAlgorithm(descriptor, algorithm, options) {

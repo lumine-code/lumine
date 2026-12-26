@@ -42,6 +42,12 @@ function createDirectoryMarkerDescriptor(
   });
 }
 
+function writeGitMetadata(directory) {
+  fs.writeFileSync(path.join(directory, "HEAD"), "ref: refs/heads/main\n");
+  fs.mkdirSync(path.join(directory, "objects"));
+  fs.mkdirSync(path.join(directory, "refs"));
+}
+
 function createGitfileDescriptor(t) {
   const rootDirectory = temporaryDirectory(t, "git-service-gitfile-");
   const workingDirectory = path.join(rootDirectory, "worktree");
@@ -283,6 +289,58 @@ describe("SystemGitService", () => {
     }
   });
 
+  it("can reuse a large status only after Git returns the same complete result", async (t) => {
+    const descriptor = createDirectoryMarkerDescriptor(t);
+    writeGitMetadata(descriptor.gitDirectory);
+    const files = Array.from(
+      { length: 3000 },
+      (_, i) => "? app/large-package/entry-" + i + ".js\0",
+    );
+    let output = files.join("");
+    const run = t.mock.fn(async () => output);
+    const service = new SystemGitService({ runner: { run } });
+    t.after(() => service.dispose());
+    const read = async (known, includeIgnored = false) =>
+      (
+        await service.snapshot(descriptor, {
+          status: true,
+          refs: false,
+          includeIgnored,
+          knownFingerprints: { status: known },
+          generations: { status: run.mock.callCount() + 1 },
+        })
+      ).status;
+
+    const first = await read();
+    assert.equal(first.value.files.length, files.length);
+    assert.deepEqual(await read(first.fingerprint), {
+      fingerprint: first.fingerprint,
+      unchanged: true,
+    });
+    const copy = await read();
+    assert.equal(copy.unchanged, false);
+    assert.equal(copy.value.generation, 3);
+    assert.equal(copy.fingerprint, first.fingerprint);
+
+    const ignored = await read(first.fingerprint, true);
+    assert.equal(ignored.unchanged, false);
+    assert.equal(ignored.value.includesIgnored, true);
+    t.mock.method(service, "cachedSubmodulePaths", async () => ["submodule"]);
+    const changed = await read(ignored.fingerprint, true);
+    assert.equal(changed.unchanged, false);
+    assert.deepEqual(changed.value.submodulePaths, ["submodule"]);
+    output = files.toReversed().join("");
+    assert.equal((await read(changed.fingerprint, true)).unchanged, true);
+
+    output = output.replace("entry-0.js", "moved-0.js");
+    const moved = await read(changed.fingerprint, true);
+    assert.equal(moved.unchanged, false);
+    assert.ok(moved.value.files.some((entry) => entry.path.endsWith("moved-0.js")));
+    output += "invalid record\0";
+    await assert.rejects(read(moved.fingerprint, true), /Unsupported Git status record/);
+    assert.equal(run.mock.callCount(), 8);
+  });
+
   it("changes the status fingerprint when index content changes with the same status", async (t) => {
     const descriptor = createDirectoryMarkerDescriptor(t);
     const head = "a".repeat(40);
@@ -427,9 +485,7 @@ describe("SystemGitService", () => {
 
   it("classifies partial Git metadata removal as unavailable before the directory disappears", async (t) => {
     const descriptor = createDirectoryMarkerDescriptor(t);
-    fs.writeFileSync(path.join(descriptor.gitDirectory, "HEAD"), "ref: refs/heads/main\n");
-    fs.mkdirSync(path.join(descriptor.gitDirectory, "objects"));
-    fs.mkdirSync(path.join(descriptor.gitDirectory, "refs"));
+    writeGitMetadata(descriptor.gitDirectory);
     const originalError = new Error("Git status failed: fatal: not a git repository");
     const runner = {
       run: t.mock.fn(async () => {
@@ -449,9 +505,7 @@ describe("SystemGitService", () => {
 
   it("preserves a Git failure when its required repository metadata is intact", async (t) => {
     const descriptor = createDirectoryMarkerDescriptor(t);
-    fs.writeFileSync(path.join(descriptor.gitDirectory, "HEAD"), "ref: refs/heads/main\n");
-    fs.mkdirSync(path.join(descriptor.gitDirectory, "objects"));
-    fs.mkdirSync(path.join(descriptor.gitDirectory, "refs"));
+    writeGitMetadata(descriptor.gitDirectory);
     const originalError = new Error("Git config failed: invalid key");
     const runner = {
       run: t.mock.fn(async () => {
