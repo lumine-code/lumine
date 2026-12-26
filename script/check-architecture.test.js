@@ -164,3 +164,35 @@ test("follow computed local imports without executing their expressions", () => 
     assert.match(errors.join("\n"), /cannot import editor\/view/);
   }
 });
+
+test("require literal local paths while leaving external plugin paths to their loader", () => {
+  for (const expression of ['require("./" + moduleName)', "import(`../${moduleName}`)"]) {
+    assert.match(check({ "tools/load.js": expression }).join("\n"), /literal path segments/);
+  }
+  assert.deepEqual(
+    check({
+      "tools/load.js": 'require(`./${"parser"}`); require(plugin.path)',
+      "tools/parser.js": "",
+    }),
+    [],
+  );
+});
+
+test("check the standalone task and snapshot processes through indirect dependencies", () => {
+  for (const file of [
+    "platform/process/task-bootstrap.js",
+    "session/snapshots/text-snapshot-writer-bootstrap.js",
+  ]) {
+    const sources = {
+      [file]: 'require("../../base/runtime")',
+      "base/runtime.js": 'require("./io")',
+      "base/io.js": "",
+    };
+    assert.deepEqual(check(sources), []);
+    sources["base/io.js"] = 'require("electron/renderer")';
+    assert.ok(check(sources).includes(file + " loads electron/renderer"));
+    sources["base/io.js"] = 'require("../ui/browser")';
+    sources["ui/browser.js"] = "";
+    assert.ok(check(sources).includes(file + " loads ui/browser.js"));
+  }
+});

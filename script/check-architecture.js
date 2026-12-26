@@ -69,6 +69,8 @@ function checkArchitecture(files) {
     if (
       /\bworker(?:-bootstrap)?\.js$/.test(file) ||
       file === "git/host/bootstrap.js" ||
+      file === "platform/process/task-bootstrap.js" ||
+      file === "session/snapshots/text-snapshot-writer-bootstrap.js" ||
       file === "syntax/worker/bootstrap.js"
     )
       workers.add(file);
@@ -87,7 +89,13 @@ function checkArchitecture(files) {
           !(file === "text/model/piece-tree.js" && request === "node:buffer")
         )
           fail("unexpected text dependency " + request);
-        if (request === "electron" || request === "@lumine-code/etch") edges.add(request);
+        if (
+          !resolve &&
+          (request === "electron" ||
+            request.startsWith("electron/") ||
+            request === "@lumine-code/etch")
+        )
+          edges.add(request);
         continue;
       }
       const relative = path.posix.join(fromRoot ? "." : path.posix.dirname(file), request);
@@ -151,7 +159,7 @@ function checkArchitecture(files) {
     const reachable = new Set([entry]);
     for (const file of reachable) {
       if (
-        /^(?:app\/renderer|editor\/view|workspace)\//.test(file) ||
+        /^(?:app\/renderer|editor\/view|workspace|ui|electron)\//.test(file) ||
         file === "electron" ||
         file === "@lumine-code/etch"
       )

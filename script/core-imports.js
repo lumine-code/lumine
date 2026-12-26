@@ -5,13 +5,26 @@ const { parse } = require("@babel/parser");
 // Read only expressions whose value is known without executing project code.
 function literal(node) {
   if (node?.type === "StringLiteral") return node.value;
-  if (node?.type === "TemplateLiteral" && node.expressions.length === 0)
-    return node.quasis[0].value.cooked;
+  if (node?.type === "TemplateLiteral") {
+    let text = node.quasis[0].value.cooked;
+    for (const [i, expression] of node.expressions.entries()) {
+      const value = literal(expression);
+      if (value == null) return;
+      text += value + node.quasis[i + 1].value.cooked;
+    }
+    return text;
+  }
   if (node?.type === "BinaryExpression" && node.operator === "+") {
     const left = literal(node.left);
     const right = literal(node.right);
     if (left != null && right != null) return left + right;
   }
+}
+
+function startsWithRelativePath(node) {
+  while (node.type === "BinaryExpression" && node.operator === "+") node = node.left;
+  const prefix = node.type === "TemplateLiteral" ? node.quasis[0].value.cooked : literal(node);
+  return prefix?.startsWith("./") || prefix?.startsWith("../");
 }
 
 // The selected checkout can differ from the one running main.js. Validate
@@ -21,7 +34,7 @@ function localPath(node) {
   const { callee, arguments: args } = node;
   if (
     callee.type !== "MemberExpression" ||
-    callee.object.name !== "path" ||
+    (callee.object.name !== "path" && callee.object.name !== "Path") ||
     !["join", "resolve"].includes(callee.property.name)
   )
     return;
@@ -43,6 +56,7 @@ function imports(source) {
     else {
       const local = localPath(argument);
       if (local) edges.push({ ...local, resolve });
+      else if (startsWithRelativePath(argument)) edges.push({ dynamic: true });
     }
   }
 
