@@ -56,17 +56,14 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
       await focusTestWindow();
       return body(t);
     });
-  let output;
-  if (!headless) {
-    output = document.createElement("pre");
-    output.className = "spec-reporter";
-    document.body.appendChild(output);
-  }
+  const view = headless
+    ? null
+    : require("../helpers/test-report-view")(document, () => lumine.window.reload());
   if (logFile) fs.writeFileSync(logFile, "");
   const write = (line) => {
     if (logFile) fs.appendFileSync(logFile, line + "\n");
     else if (headless) process.stderr.write(line + "\n");
-    if (output) output.append(line + "\n");
+    view?.write(line);
   };
   let uncaught = false;
   function onError(event) {
@@ -113,10 +110,18 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
         }
       },
     });
-    write(JSON.stringify(counts));
     const status = Number(!success || uncaught);
+    if (logFile || headless) {
+      const line = JSON.stringify(counts) + "\n";
+      if (logFile) fs.appendFileSync(logFile, line);
+      else process.stderr.write(line);
+    }
+    view?.finish(counts, status);
     if (headless) process.stderr.write("LUMINE_TEST_EXIT_STATUS=" + status + "\n");
     return status;
+  } catch (error) {
+    view?.write(error.stack ?? String(error));
+    throw error;
   } finally {
     window.removeEventListener("error", onError);
     window.removeEventListener("unhandledrejection", onError);
