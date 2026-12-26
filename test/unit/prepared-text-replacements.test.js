@@ -1,6 +1,66 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/buffer/text-buffer");
+const ReplacementMarkerPlan = require("../../src/buffer/markers/replacement-marker-plan");
+
+test("repeated marker guards compare live coordinates and state without copying them", (t) => {
+  const buffer = new TextBuffer("one\ntwo\nthree");
+  t.after(() => buffer.destroy());
+  const layer = buffer.addMarkerLayer();
+  const marker = layer.markRange(
+    [
+      [1, 0],
+      [1, 2],
+    ],
+    { invalidate: "never" },
+  );
+  const plan = new ReplacementMarkerPlan(buffer, buffer.getTextSnapshot());
+  const copy = t.mock.method(marker, "getSnapshot");
+  const read = t.mock.method(marker, "getRange");
+  plan.verify();
+  plan.verify();
+  assert.equal(copy.mock.callCount(), 0);
+  assert.equal(read.mock.callCount(), 0);
+  marker.setProperties({ label: "different" });
+  assert.throws(() => plan.verify(), { code: "ERR_STALE_EDIT" });
+});
+
+test("a prepared marker guard rejects either moved endpoint, a direction change or a substituted marker", (t) => {
+  const buffer = new TextBuffer("one\ntwo\nthree");
+  t.after(() => buffer.destroy());
+  const layer = buffer.addMarkerLayer();
+  const marker = layer.markRange(
+    [
+      [1, 0],
+      [1, 2],
+    ],
+    { invalidate: "never" },
+  );
+  const plan = new ReplacementMarkerPlan(buffer, buffer.getTextSnapshot());
+  const original = marker.getRange();
+  for (const range of [
+    [
+      [1, 0],
+      [1, 3],
+    ],
+    [
+      [0, 2],
+      [1, 2],
+    ],
+  ]) {
+    marker.setRange(range);
+    assert.throws(() => plan.verify(), { code: "ERR_STALE_EDIT" });
+    marker.setRange(original);
+    plan.verify();
+  }
+  marker.setRange(original, { reversed: true });
+  assert.throws(() => plan.verify(), { code: "ERR_STALE_EDIT" });
+  marker.setRange(original, { reversed: false });
+  plan.verify();
+  marker.destroy();
+  layer.markRange(original, { invalidate: "never" });
+  assert.throws(() => plan.verify(), { code: "ERR_STALE_EDIT" });
+});
 
 async function pair() {
   const left = new TextBuffer("x gap x"),

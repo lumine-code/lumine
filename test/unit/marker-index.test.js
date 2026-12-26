@@ -192,6 +192,19 @@ test("affinity changes and cached or unresolved removals preserve lazy coordinat
   );
 });
 
+test("range equality resolves both endpoints through pending translations", () => {
+  const index = new MarkerIndex();
+  for (let id = 1; id <= 256; id++) index.insert(id, point(id, 1), point(id + 1, 4));
+  index.splice(point(0), point(0), point(3));
+  for (let id = 256; id >= 1; id--) {
+    const start = point(id + 3, 1);
+    const end = point(id + 4, 4);
+    assert.equal(index.matchesRange(id, { start, end }), true);
+    assert.equal(index.matchesRange(id, { start: point(id + 3, 0), end }), false);
+    assert.equal(index.matchesRange(id, { start, end: point(id + 4, 3) }), false);
+  }
+});
+
 test("isolated row moves retain endpoint affinity, lazy shifts and interval bounds", () => {
   const index = new MarkerIndex();
   for (let id = 1; id <= 128; id++) {

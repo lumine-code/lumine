@@ -22,11 +22,13 @@ module.exports = class ReplacementMarkerPlan {
           { code: "ERR_REPLACE_RANGE_TRACKER" },
         );
       if (layer.trackRanges) this.requiresIntermediateEdits = true;
+      // Rollback restores this ID-keyed snapshot, including markers that
+      // the forward plan invalidates and removes before publication.
       const original = layer.createEagerSnapshot();
       const planned = new Map();
       const index = new MarkerIndex();
-      for (const [idText, state] of Object.entries(original)) {
-        const id = Number(idText);
+      for (const state of Object.values(original)) {
+        const { id } = state.marker;
         planned.set(id, { ...state });
         index.insert(
           id,
@@ -38,6 +40,7 @@ module.exports = class ReplacementMarkerPlan {
       this.layers.push({
         layer,
         original,
+        originalCount: planned.size,
         planned,
         index,
         tracker: layer.trackRanges,
@@ -134,20 +137,17 @@ module.exports = class ReplacementMarkerPlan {
   }
 
   verify() {
-    for (const { layer, original, tracker, destroyInvalidatedMarkers } of this.layers) {
+    for (const { layer, original, originalCount, tracker, destroyInvalidatedMarkers } of this
+      .layers) {
       if (
         layer.trackRanges !== tracker ||
         layer.destroyInvalidatedMarkers !== destroyInvalidatedMarkers
       )
         this.stale();
-      const entries = Object.entries(original);
-      if (layer.isDestroyed() || layer.getMarkerCount() !== entries.length) this.stale();
-      for (const [id, before] of entries) {
-        const marker = layer.getMarker(Number(id));
-        if (!marker || !marker.getRange().isEqual(before.range)) this.stale();
-        const now = marker.getSnapshot(null);
-        for (const key of ["valid", "reversed", "tailed", "exclusive", "invalidate", "properties"])
-          if (now[key] !== before[key]) this.stale();
+      if (layer.isDestroyed() || layer.getMarkerCount() !== originalCount) this.stale();
+      for (const marker of layer.markersById.values()) {
+        const before = original[marker.id];
+        if (before?.marker !== marker || !marker.matchesSnapshot(before)) this.stale();
       }
     }
     const oldLayers = new Set(this.layers.map(({ layer }) => layer));

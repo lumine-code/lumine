@@ -383,6 +383,10 @@ class MarkerIndex {
     const node = this.#node(id);
     return { start: copy(node.start), end: copy(node.end) };
   }
+  matchesRange(id, range) {
+    const node = this.#node(id);
+    return compare(node.start, range.start) === 0 && compare(node.end, range.end) === 0;
+  }
   compare(a, b) {
     const first = this.#node(a),
       second = this.#node(b);

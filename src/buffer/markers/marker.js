@@ -774,6 +774,21 @@ class Marker {
     return Object.freeze(snapshot);
   }
 
+  // Publication guards can run several times for the same edit, including
+  // after user callbacks. Compare live state without copying every range
+  // and freezing a second snapshot on each pass.
+  matchesSnapshot(state) {
+    return (
+      this.properties === state.properties &&
+      this.reversed === state.reversed &&
+      this.tailed === state.tailed &&
+      this.valid === state.valid &&
+      this.invalidate === state.invalidate &&
+      this.exclusive === state.exclusive &&
+      this.layer.index.matchesRange(this.id, state.range)
+    );
+  }
+
   toString() {
     return `[Marker ${this.id}, ${this.getRange()}]`;
   }
