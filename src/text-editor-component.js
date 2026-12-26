@@ -3500,6 +3500,31 @@ module.exports = class TextEditorComponent {
   }
 
   didResize() {
+    // A tab can become active while focus stays on a toolbar or another
+    // pane. Refresh its retained lines in the pre-paint resize delivery:
+    // waiting for IntersectionObserver can expose the previous buffer text
+    // for a frame. Embedded editors keep their normal visibility policy.
+    if (
+      this.attached &&
+      !this.visible &&
+      this.element.hasAttribute("data-active-pane-item") &&
+      !this.props.model.getAutoHeight() &&
+      !this.props.model.isDestroyed()
+    ) {
+      // A pane outside the viewport also receives resize notifications,
+      // but it has no imminent paint and must stay suspended.
+      const { left, top, right, bottom } = this.element.getBoundingClientRect();
+      if (
+        right > 0 &&
+        bottom > 0 &&
+        left < this.window.innerWidth &&
+        top < this.window.innerHeight
+      ) {
+        this.didShow();
+        return;
+      }
+    }
+
     // Prevent the component from measuring the client container dimensions when
     // getting spurious resize events.
     if (this.isVisible()) {

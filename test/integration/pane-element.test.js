@@ -349,6 +349,65 @@ describe("PaneElement", function () {
   });
 
   describe("when the active item changes", function () {
+    for (const previous of ["", "old text"]) {
+      it(`paints a hidden edit before revealing a ${previous ? "stale" : "blank"} tab without taking focus`, async (t) => {
+        containerElement.style.cssText = "width: 640px; height: 360px";
+        globalThis.attachToDOM(containerElement);
+        const editor = lumine.workspace.buildTextEditor({ autoHeight: false });
+        t.after(() => editor.destroy());
+        editor.setText(previous);
+        const element = editor.getElement();
+        element.setUpdatedSynchronously(false);
+        pane.activateItem(editor);
+        const line = () => element.querySelector(".line:not(.dummy):not([data-off-screen])");
+        await waitForFrames(() => line()?.textContent.trim() === previous);
+        const other = copyableElement("div");
+        pane.activateItem(other);
+        const control = document.createElement("button");
+        globalThis.attachToDOM(control);
+        control.focus();
+        await waitForFrames(() => !element.component.visible && !element.offsetWidth);
+        editor.setText("current text");
+
+        // Resize observers run after layout and before paint. Waiting only
+        // for the next animation frame misses a stale frame on tab reveal.
+        let firstPaint;
+        const observer = new ResizeObserver(([entry]) => {
+          if (entry.contentRect.width > 0 && !firstPaint) {
+            firstPaint = { text: line()?.textContent.trim(), focus: document.activeElement };
+          }
+        });
+        t.after(() => observer.disconnect());
+        observer.observe(element);
+        pane.activateItem(editor);
+        await waitForFrames(() => firstPaint);
+        assert.equal(firstPaint.text, "current text");
+        assert.equal(firstPaint.focus, control);
+        assert.equal(document.activeElement, control);
+      });
+    }
+
+    it("does not resume an active editor resized outside the viewport", async (t) => {
+      containerElement.style.cssText = "position:fixed;left:-2000px;width:640px;height:360px";
+      globalThis.attachToDOM(containerElement);
+      const editor = lumine.workspace.buildTextEditor({ autoHeight: false });
+      t.after(() => editor.destroy());
+      const element = editor.getElement();
+      pane.activateItem(editor);
+      await waitForFrames(() => element.offsetWidth > 0 && !element.component.visible);
+
+      const initialWidth = element.offsetWidth;
+      let resized = false;
+      const observer = new ResizeObserver(() => {
+        if (element.offsetWidth !== initialWidth) resized = true;
+      });
+      observer.observe(element);
+      t.after(() => observer.disconnect());
+      containerElement.style.width = "480px";
+      await waitForFrames(() => resized);
+      assert.equal(element.component.visible, false);
+    });
+
     it("hides all item elements except the active one", function () {
       const item1 = copyableElement("div");
       const item2 = copyableElement("div");
