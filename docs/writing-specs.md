@@ -1,24 +1,35 @@
 # Writing specs
 
-Lumine and its packages are tested with **specs** — Jasmine-based tests that run inside a real editor window, so they can exercise the actual editor API.
+Use `node:test` with `node:assert/strict`. Keep tests close to the behavior they check. Start with a standalone test if the code can run without the editor.
 
-## Where specs live
+## Where tests live
 
-Put specs in your package's `spec/` directory, named `*-spec.js` (or `*-spec.jsx` for a spec that itself contains JSX). A spec uses the familiar Jasmine structure and has the full `lumine` API available:
+| Directory            | Environment                               | Command                                |
+| -------------------- | ----------------------------------------- | -------------------------------------- |
+| `test/unit/`         | Node.js                                   | `node --test "test/unit/**/*.test.js"` |
+| `test/integration/`  | Lumine renderer with a real editor window | `lumine --test test/integration`       |
+| `test/main-process/` | Electron main process in core             | `npm run test:main`                    |
+| `test/system/`       | Process restart checks in core            | `npm run test:main`                    |
+
+Name files `*.test.js`. Include the integration directory and all its fixtures in your package's `files` list. Declare peer packages used by the suite in `specPackages`. The test environment resolves the checkout being tested and provides the editor API.
 
 ```js
-describe("my-package", () => {
-  it("greets", async () => {
-    await lumine.packages.activatePackage("my-package");
-    lumine.commands.dispatch(lumine.views.getView(lumine.workspace), "my-package:hello");
-    expect(lumine.notifications.getNotifications().length).toBe(1);
-  });
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+test("the greeting command posts a notification", async () => {
+  await lumine.packages.activatePackage("my-package");
+  const target = lumine.views.getView(lumine.workspace);
+  const notifications = lumine.notifications;
+  const before = notifications.getNotifications().length;
+  lumine.commands.dispatch(target, "my-package:hello");
+  assert.equal(notifications.getNotifications().length, before + 1);
 });
 ```
 
 ## Waiting
 
-A spec body that takes no argument is awaited, so `async () => {}` is all most specs need. When you have to wait for something that is not a promise you hold, the runner puts five waiters on the global — no import:
+Await the operation under test. For a renderer update that has no completion promise, choose the helper that observes its result.
 
 | Waiter                                              | Use it for                                                              |
 | --------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -28,23 +39,15 @@ A spec body that takes no argument is awaited, so `async () => {}` is all most s
 | `emitterEventPromise(emitter, event, timeout)`      | the next event from a Node-style emitter, with a real-clock timeout.    |
 | `timeoutPromise(ms)`                                | a fixed pause on the real clock.                                        |
 
-The catch is that **the runner freezes time**: `setTimeout`, `setInterval` and `Date.now` are all faked, so `await new Promise((resolve) => setTimeout(resolve, 10))` never resolves. Advance the fake clock with `advanceClock(ms)` when the code under test schedules its own timer, or call `jasmine.useRealClock()` as the first line of a `beforeEach` when it genuinely needs wall time. The waiters above already reach past the fake clock.
+Node suites use real time by default. Use `t.mock.timers` for controlled clock tests and `t.mock.method` for test-local replacements. Attach views with `attachToDOM(element)`. Use `t.after` to release resources, including listeners and child processes. Reacquire modules after a package unload.
 
-Never combine `async` with Jasmine's `done` argument. A spec body that declares any parameter is handed `done` and is _not_ awaited, so a rejection inside it hangs the spec instead of failing it.
+## Running tests
 
-## Running specs
+Run `npm test` in the repository. Packages with both kinds of tests offer `npm run test:unit` and `npm run test:integration`. From the editor, run `window:run-package-specs` to open the integration suite. For a single renderer file, use `lumine --test test/integration/example.test.js`. The launcher uses the source checkout named by `LUMINE_RESOURCE_PATH` or the installed build when unset. See [Install and launch](https://lumine-code.github.io/docs.html#getting-started/install-and-launch).
 
-- **From the editor** — open your package and run `window:run-package-specs` to run its `spec/` suite in a dedicated window.
-- **From the command line** — run a suite headlessly by pointing the `lumine` command at it:
+Leave `CI` unset for local runs. On Windows this keeps the spec window offscreen without throttling animation frames. Use `describeWithDocumentFocus` or `itWithDocumentFocus` for scenarios that require focus. A local window without focus skips these cases. Remote CI must run them.
 
-  ```sh
-  lumine --test spec/my-feature-spec.js
-  lumine --test spec           # run the whole directory
-  ```
-
-Every `lumine-code` package repository exposes the second form as `npm test`, so a fresh clone needs no further setup. The run exits with the suite's status code, and it loads the editor from the source checkout named by `LUMINE_RESOURCE_PATH` — see [Install and launch](https://lumine-code.github.io/docs.html#getting-started/install-and-launch) — or from the installed build when that variable is unset.
-
-Leave `CI` unset for local runs. On Windows this keeps the spec window offscreen without throttling animation frames. Specs that require unavailable native focus are reported as pending; their coverage belongs to remote CI. Local launchers must remove inherited `CI` rather than enable CI mode to force focus.
+During migration, legacy `spec/**/*-spec.js` files run through Jasmine in a separate window with its original fake clock. Run these with `lumine --test spec`. Keep both suites in the package scripts and CI until every case has moved.
 
 ## Tips
 
