@@ -3,7 +3,7 @@
 const { ipcRenderer } = require("electron");
 const path = require("path");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
-const _ = require("@lumine-code/underscore-plus");
+const AnimationFrame = require("../ui/animation-frame");
 
 class WorkspaceElement extends HTMLElement {
   connectedCallback() {
@@ -174,7 +174,7 @@ class WorkspaceElement extends HTMLElement {
     this.handleCenterEnter = this.handleCenterEnter.bind(this);
     this.handleCenterLeave = this.handleCenterLeave.bind(this);
     this.handleWindowLeave = this.handleWindowLeave.bind(this);
-    this.handleEdgesMouseMove = _.throttle(this.handleEdgesMouseMove.bind(this), 100);
+    this.handleEdgesMouseMove = this.handleEdgesMouseMove.bind(this);
     this.handleDockDragEnd = this.handleDockDragEnd.bind(this);
     this.handleDragStart = this.handleDragStart.bind(this);
     this.handleDragEnd = this.handleDragEnd.bind(this);
@@ -200,12 +200,13 @@ class WorkspaceElement extends HTMLElement {
       throw new Error("Must pass a styleManager parameter when initializing WorkspaceElements");
     }
 
+    this.hoverFrame = new AnimationFrame();
     this.subscriptions = new CompositeDisposable(
+      this.hoverFrame,
       new Disposable(() => {
         this.paneContainer.removeEventListener("mouseenter", this.handleCenterEnter);
         this.paneContainer.removeEventListener("mouseleave", this.handleCenterLeave);
         window.removeEventListener("mousemove", this.handleEdgesMouseMove);
-        this.handleEdgesMouseMove.cancel();
         window.removeEventListener("dragend", this.handleDockDragEnd);
         window.removeEventListener("dragstart", this.handleDragStart);
         window.removeEventListener("dragend", this.handleDragEnd, true);
@@ -358,14 +359,14 @@ class WorkspaceElement extends HTMLElement {
     // If the cursor leaves the center, we start listening to determine whether one of the docks is
     // being hovered.
     this.cursorInCenter = false;
-    this.updateHoveredDock({ x: event.pageX, y: event.pageY });
+    this.handleEdgesMouseMove(event);
     window.addEventListener("dragend", this.handleDockDragEnd);
   }
 
   handleWindowLeave() {
     // Dock hit areas extend past the window edges, so leaving the document must
     // clear hover explicitly. A queued mouse move must not restore it afterward.
-    this.handleEdgesMouseMove.cancel();
+    this.hoverFrame.cancel();
     this.cursorInCenter = false;
     for (const dock of [
       this.model.getLeftDock(),
@@ -377,15 +378,33 @@ class WorkspaceElement extends HTMLElement {
     window.removeEventListener("dragend", this.handleDockDragEnd);
   }
 
-  handleEdgesMouseMove(event) {
-    this.updateHoveredDock({ x: event.pageX, y: event.pageY });
+  handleEdgesMouseMove({ clientX: x, clientY: y }) {
+    // Sample the final pointer position before paint. Crossing an edge and
+    // returning in the same frame should never start a reveal animation.
+    this.hoverFrame.schedule(this.ownerDocument.defaultView, () =>
+      this.updateHoveredDock({ x, y }),
+    );
   }
 
   handleDockDragEnd(event) {
-    this.updateHoveredDock({ x: event.pageX, y: event.pageY });
+    this.handleEdgesMouseMove(event);
   }
 
   updateHoveredDock(mousePosition) {
+    if (this.cursorInCenter && !this.hoveredDock) {
+      // A single center measurement rules out all three edges. Leave a
+      // full toggle diameter for buttons that may still be animating.
+      const clearance = 50;
+      const center = this.paneContainer.getBoundingClientRect();
+      if (
+        mousePosition.x > center.left + clearance &&
+        mousePosition.x < center.right - clearance &&
+        mousePosition.y >= center.top &&
+        mousePosition.y < center.bottom - clearance
+      )
+        return;
+    }
+
     // If we haven't left the currently hovered dock, don't change anything.
     if (this.hoveredDock && this.hoveredDock.pointWithinHoverArea(mousePosition, true)) return;
 

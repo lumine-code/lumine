@@ -1778,6 +1778,29 @@ describe("Dock", () => {
       );
     });
 
+    it("prevents a queued drag from dismissing the next drop target", async (t) => {
+      const dock = lumine.workspace.getLeftDock();
+      dock.getElement();
+      const check = t.mock.method(dock, "pointWithinHoverArea", () => false);
+      dock.handleToggleButtonDragEnter();
+      dock.handleDrag(new DragEvent("drag", { clientX: 400, clientY: 80 }));
+      dock.handleDragEnd();
+      dock.handleToggleButtonDragEnter();
+      try {
+        await new Promise((resolve) => window.requestAnimationFrame(resolve));
+        assert.equal(check.mock.callCount(), 0);
+        assert.equal(dock.state.showDropTarget, true);
+        dock.handleDrag(new DragEvent("drag", { clientX: 10, clientY: 30 }));
+        dock.handleDrag(new DragEvent("drag", { clientX: 100, clientY: 40 }));
+        await new Promise((resolve) => window.requestAnimationFrame(resolve));
+        assert.equal(check.mock.callCount(), 1);
+        assert.deepEqual(check.mock.calls[0].arguments, [{ x: 100, y: 40 }, true]);
+        assert.equal(dock.state.showDropTarget, false);
+      } finally {
+        dock.handleDragEnd();
+      }
+    });
+
     it("clears an empty dock's drop target when the drop finishes without dragend", async () => {
       const workspaceElement = lumine.workspace.getElement();
       attachToDOM(workspaceElement);

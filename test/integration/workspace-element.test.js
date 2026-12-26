@@ -633,17 +633,45 @@ describe("WorkspaceElement", () => {
       });
     }
 
+    it("shows only the last dock reached before paint without rendering the entire dock", async (t) => {
+      const left = lumine.workspace.getLeftDock();
+      const right = lumine.workspace.getRightDock();
+      workspaceElement.handleWindowLeave();
+      const leftChanges = t.mock.fn();
+      const subscription = left.onDidChangeHovered(leftChanges);
+      t.after(() => subscription.dispose());
+      const render = t.mock.method(right, "render");
+      const hover = t.mock.method(workspaceElement, "updateHoveredDock");
+      const move = (clientX) =>
+        workspaceElement.handleEdgesMouseMove(
+          new MouseEvent("mousemove", { clientX, clientY: 150 }),
+        );
+      move(1);
+      move(300);
+      move(599);
+      assert.equal(hover.mock.callCount(), 0);
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      assert.equal(hover.mock.callCount(), 1);
+      assert.deepEqual(hover.mock.calls[0].arguments[0], { x: 599, y: 150 });
+      assert.equal(leftChanges.mock.callCount(), 0);
+      assert.equal(render.mock.callCount(), 0);
+      expectToggleButtonHidden(left);
+      expectToggleButtonVisible(right, "icon-chevron-left");
+      move(300);
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+      expectToggleButtonHidden(right);
+    });
+
     it("cancels a pending mouse move when the pointer leaves the window", async (t) => {
       const dock = lumine.workspace.getLeftDock();
       dock.refs.toggleButton.refs.innerElement.style.transition = "none";
-      workspaceElement.handleEdgesMouseMove.cancel();
+      workspaceElement.hoverFrame.cancel();
       workspaceElement.htmlElement.addEventListener(
         "mouseleave",
         workspaceElement.handleWindowLeave,
       );
 
       try {
-        specClock.tick(100);
         const updateHoveredDock = t.mock.method(workspaceElement, "updateHoveredDock");
         workspaceElement.handleEdgesMouseMove(
           new MouseEvent("mousemove", {
@@ -651,7 +679,7 @@ describe("WorkspaceElement", () => {
             clientY: 150,
           }),
         );
-        assert.equal(updateHoveredDock.mock.callCount(), 1);
+        assert.equal(updateHoveredDock.mock.callCount(), 0);
 
         workspaceElement.handleEdgesMouseMove(
           new MouseEvent("mousemove", {
@@ -659,7 +687,7 @@ describe("WorkspaceElement", () => {
             clientY: 150,
           }),
         );
-        assert.equal(updateHoveredDock.mock.callCount(), 1);
+        assert.equal(updateHoveredDock.mock.callCount(), 0);
 
         workspaceElement.htmlElement.dispatchEvent(
           new MouseEvent("mouseleave", {
@@ -667,10 +695,9 @@ describe("WorkspaceElement", () => {
             clientY: 150,
           }),
         );
-        specClock.tick(100);
         await waitForFrames(() => true, { frames: 2, description: "pending hover cancellation" });
 
-        assert.equal(updateHoveredDock.mock.callCount(), 1);
+        assert.equal(updateHoveredDock.mock.callCount(), 0);
         assert.ok(!workspaceElement.hoveredDock);
         expectToggleButtonHidden(dock);
 
@@ -681,14 +708,14 @@ describe("WorkspaceElement", () => {
           }),
         );
         await waitForFrames(() => true, { frames: 2, description: "window re-entry render" });
-        assert.equal(updateHoveredDock.mock.callCount(), 2);
+        assert.equal(updateHoveredDock.mock.callCount(), 1);
         expectToggleButtonVisible(dock, "icon-chevron-right");
       } finally {
         workspaceElement.htmlElement.removeEventListener(
           "mouseleave",
           workspaceElement.handleWindowLeave,
         );
-        workspaceElement.handleEdgesMouseMove.cancel();
+        workspaceElement.hoverFrame.cancel();
       }
     });
 

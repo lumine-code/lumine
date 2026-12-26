@@ -1,5 +1,4 @@
 const etch = require("@lumine-code/etch");
-const _ = require("@lumine-code/underscore-plus");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const AnimationFrame = require("../../ui/animation-frame");
 const PaneContainer = require("../panes/pane-container");
@@ -35,7 +34,7 @@ module.exports = class Dock {
     this.handleMouseMove = this.handleMouseMove.bind(this);
     this.handleMouseUp = this.handleMouseUp.bind(this);
     this.flushPendingResize = this.flushPendingResize.bind(this);
-    this.handleDrag = _.throttle(this.handleDrag.bind(this), 30);
+    this.handleDrag = this.handleDrag.bind(this);
     this.handleDragEnd = this.handleDragEnd.bind(this);
     this.handleToggleButtonDragEnter = this.handleToggleButtonDragEnter.bind(this);
     this.toggle = this.toggle.bind(this);
@@ -50,6 +49,7 @@ module.exports = class Dock {
     this.didActivate = params.didActivate;
     this.layoutDrag = null;
     this.resizeFrame = new AnimationFrame();
+    this.dragFrame = new AnimationFrame();
     this.pendingResizePosition = null;
 
     this.emitter = new Emitter();
@@ -73,6 +73,7 @@ module.exports = class Dock {
     this.subscriptions = new CompositeDisposable(
       this.emitter,
       this.resizeFrame,
+      this.dragFrame,
       this.paneContainer.onWillActivatePane(() => this.show()),
       this.paneContainer.onDidActivatePane(() => this.didActivate(this)),
       this.paneContainer.observePanes((pane) => {
@@ -125,6 +126,15 @@ module.exports = class Dock {
   setHovered(hovered) {
     if (hovered === this.state.hovered) return;
     this.setState({ hovered });
+  }
+
+  isToggleVisible() {
+    // An empty dock can still open or accept a drop.
+    const { hovered, visible, showDropTarget, draggingItem } = this.state;
+    return Boolean(
+      hovered ||
+      (!visible && !showDropTarget && draggingItem && isItemAllowed(draggingItem, this.location)),
+    );
   }
 
   setDraggingItem(draggingItem) {
@@ -249,6 +259,10 @@ module.exports = class Dock {
       // pane container, resize handle and toggle button untouched.
       if ("size" in newState && Object.keys(newState).length === 1) {
         if (nextState.size !== prevState.size) this.writeAfterUpdate();
+      } else if ("hovered" in newState && Object.keys(newState).length === 1) {
+        // The pointer is already sampled in a frame. Update just the button
+        // in that frame without rendering the content or scheduling another.
+        this.refs.toggleButton.setVisible(this.isToggleVisible());
       } else if (
         shouldBeVisible !== wasVisible ||
         this.state.size !== prevState.size ||
@@ -339,15 +353,7 @@ module.exports = class Dock {
           location: this.location,
           toggle: this.toggle,
           dockIsVisible: shouldBeVisible,
-          visible:
-            // Show the toggle button whenever the dock edge is hovered. An empty dock
-            // still opens and is a valid drop destination, so it needs the affordance
-            // just as much as one with items...
-            this.state.hovered ||
-            // ...but not if the item being dragged can't be dropped in that dock.
-            (!shouldBeVisible &&
-              this.state.draggingItem &&
-              isItemAllowed(this.state.draggingItem, this.location)),
+          visible: this.isToggleVisible(),
         }),
       ),
     );
@@ -556,10 +562,10 @@ module.exports = class Dock {
     window.addEventListener("dragend", this.handleDragEnd);
   }
 
-  handleDrag(event) {
-    if (!this.pointWithinHoverArea({ x: event.pageX, y: event.pageY }, true)) {
-      this.draggedOut();
-    }
+  handleDrag({ clientX: x, clientY: y }) {
+    this.dragFrame.schedule(this.element.ownerDocument.defaultView, () => {
+      if (!this.pointWithinHoverArea({ x, y }, true)) this.draggedOut();
+    });
   }
 
   handleDragEnd() {
@@ -567,6 +573,7 @@ module.exports = class Dock {
   }
 
   draggedOut(state = {}) {
+    this.dragFrame.cancel();
     this.setState({ ...state, showDropTarget: false });
     window.removeEventListener("drag", this.handleDrag);
     window.removeEventListener("dragend", this.handleDragEnd);
@@ -1198,6 +1205,12 @@ class DockToggleButton {
 
   getBounds() {
     return this.refs.innerElement.getBoundingClientRect();
+  }
+
+  setVisible(visible) {
+    if (this.props.visible === visible) return;
+    this.props = { ...this.props, visible };
+    etch.updateSync(this);
   }
 
   update(newProps) {
