@@ -1,6 +1,5 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -9,7 +8,7 @@ describe("pending state", () => {
   let editor1, pane, eventCount;
 
   beforeEach(async () => {
-    const filePath = path.join(temp.mkdirSync({ prefix: "lumine-pending-" }), "sample.txt");
+    const filePath = path.join(globalThis.createTempDirectory("lumine-pending-"), "sample.txt");
     fs.copyFileSync(path.resolve(__dirname, "../../../spec/fixtures/sample.txt"), filePath);
     editor1 = await lumine.workspace.open(filePath, { pending: true });
     pane = lumine.workspace.getActivePane();

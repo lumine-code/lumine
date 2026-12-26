@@ -4,7 +4,6 @@ const mockResults = require("../../spec/helpers/mock-results");
 const dedent = require("dedent");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const CSON = require("@lumine-code/season");
 const TextBuffer = require("../../src/text-buffer");
 const GrammarRegistry = require("../../src/grammar-registry");
@@ -573,7 +572,7 @@ describe("GrammarRegistry", () => {
 
       assert.equal(lumine.grammars.selectGrammar("file.js").name, "JavaScript"); // based on extension (.js)
       assert.equal(
-        lumine.grammars.selectGrammar(path.join(temp.dir, ".git", "config")).name,
+        lumine.grammars.selectGrammar(path.resolve("example", ".git", "config")).name,
         "Git Config",
       ); // based on end of the path (.git/config)
       assert.equal(lumine.grammars.selectGrammar("Snakefile").name, "None");
@@ -1013,7 +1012,9 @@ describe("GrammarRegistry", () => {
         "source.python",
       );
       assert.equal(
-        await grammarRegistry.selectGrammarAsync(temp.mkdirSync("grammar-selection")),
+        await grammarRegistry.selectGrammarAsync(
+          globalThis.createTempDirectory("grammar-selection"),
+        ),
         plainText,
       );
       assert.equal(await grammarRegistry.selectGrammarAsync(), plainText);
@@ -1037,7 +1038,7 @@ describe("GrammarRegistry", () => {
         },
       );
       const filePath = path.join(
-        temp.mkdirSync("empty-grammar-file"),
+        globalThis.createTempDirectory("empty-grammar-file"),
         "empty.content-regex-sentinel",
       );
       fs.writeFileSync(filePath, "");

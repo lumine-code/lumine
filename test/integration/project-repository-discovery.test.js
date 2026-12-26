@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const Project = require("../../src/project");
 const GitRepository = require("../../src/git-repository");
 const RepositoryRegistry = require("../../src/repository-registry");
@@ -35,7 +34,7 @@ describe("Project repository discovery", () => {
 
   beforeEach(() => {
     workingDirectory = fs.realpathSync.native(
-      copyRepository(temp.mkdirSync("project-discovery-repository")),
+      copyRepository(globalThis.createTempDirectory("project-discovery-repository")),
     );
     registry = new RepositoryRegistry({ config: lumine.config });
     // A copied .git directory can still produce native creation notifications.
@@ -177,7 +176,7 @@ describe("Project repository discovery", () => {
       });
       let lookupPath = workingDirectory;
       if (change === "a retargeted directory alias") {
-        lookupPath = path.join(temp.mkdirSync("project-discovery-alias"), "alias");
+        lookupPath = path.join(globalThis.createTempDirectory("project-discovery-alias"), "alias");
         fs.symlinkSync(
           workingDirectory,
           lookupPath,
@@ -189,7 +188,9 @@ describe("Project repository discovery", () => {
       let expectedWorkingDirectory = workingDirectory;
       try {
         if (change === "a retargeted directory alias") {
-          expectedWorkingDirectory = copyRepository(temp.mkdirSync("project-discovery-new-target"));
+          expectedWorkingDirectory = copyRepository(
+            globalThis.createTempDirectory("project-discovery-new-target"),
+          );
           fs.unlinkSync(lookupPath);
           fs.symlinkSync(
             expectedWorkingDirectory,

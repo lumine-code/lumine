@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("fs");
-const temp = require("@lumine-code/fs-temp").track();
 const Package = require("../../src/package");
 const GrammarRegistry = require("../../src/grammar-registry");
 
@@ -167,7 +166,10 @@ describe("Python TODO injections after workspace restoration", () => {
       lumine.packages.activatePackage(packageSource("language-python")),
       lumine.packages.activatePackage(packageSource("language-todo")),
     ]);
-    filePath = path.join(temp.mkdirSync("lumine-restored-injections-"), "restore.py");
+    filePath = path.join(
+      globalThis.createTempDirectory("lumine-restored-injections-"),
+      "restore.py",
+    );
     fs.writeFileSync(filePath, "# TODO restore\n# FIXME reopen\n");
     const editor = await lumine.workspace.open(filePath);
     await editor.getBuffer().getLanguageMode().atTransactionEnd();

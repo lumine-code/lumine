@@ -9,7 +9,6 @@ const fs = require("fs");
 const path = require("path");
 const nodeModule = require("node:module");
 const vm = require("node:vm");
-const temp = require("@lumine-code/fs-temp").track();
 const Babel = require("../../src/babel");
 const CompileCache = require("../../src/compile-cache");
 
@@ -18,7 +17,7 @@ describe("Babel transpiler support", function () {
 
   beforeEach(function () {
     originalCacheDir = CompileCache.getCacheDirectory();
-    CompileCache.setCacheDirectory(temp.mkdirSync("compile-cache"));
+    CompileCache.setCacheDirectory(globalThis.createTempDirectory("compile-cache"));
     // TODO: rework to avoid using IIFE https://developer.mozilla.org/en-US/docs/Glossary/IIFE
     return (() => {
       const result = [];
@@ -35,11 +34,6 @@ describe("Babel transpiler support", function () {
 
   afterEach(function () {
     CompileCache.setCacheDirectory(originalCacheDir);
-    try {
-      return temp.cleanupSync();
-    } catch {
-      /* ignore cleanup failure */
-    }
   });
 
   it("invalidates cached output when the TypeScript transformer updates without Babel core", function (t) {
@@ -85,7 +79,7 @@ describe("Babel transpiler support", function () {
   });
 
   it("fingerprints private manifests and the nested scoped transformer selected by each owner", (t) => {
-    const directory = temp.mkdirSync("babel-fingerprint-graph");
+    const directory = globalThis.createTempDirectory("babel-fingerprint-graph");
     const babelPath = require.resolve("../../src/babel");
     const configPath = path.join(directory, "babel.config.js");
     fs.writeFileSync(
@@ -184,7 +178,7 @@ describe("Babel transpiler support", function () {
 
   it("uses native JavaScript syntax through compiled package reloads", async () => {
     const name = "native-syntax-jsx-package";
-    const directory = temp.mkdirSync(name);
+    const directory = globalThis.createTempDirectory(name);
     const mainPath = path.join(directory, "index.jsx");
     const source = `export * as paths from "node:path";
 const etch = { dom: (...args) => args };
@@ -308,7 +302,10 @@ export function fail() {
 const createElement = (...args) => args;
 module.exports = <p>Menu > Settings } Advanced</p>;`;
       const compiled = Babel.compile(source, "legacy-jsx-text.js");
-      const compiledPath = path.join(temp.mkdirSync("legacy-jsx-text"), "compiled.js");
+      const compiledPath = path.join(
+        globalThis.createTempDirectory("legacy-jsx-text"),
+        "compiled.js",
+      );
 
       fs.writeFileSync(compiledPath, compiled);
       const element = require(compiledPath);

@@ -1,6 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
 
@@ -14,7 +14,7 @@ describe("RepositoryRegistry operation refresh", () => {
   });
 
   it("removes a stale entry when a manual mutation reports its descriptor unavailable", async (t) => {
-    const workdir = temp.mkdirSync("unavailable-operation-repository");
+    const workdir = temporaryDirectory(t, "unavailable-operation-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -61,8 +61,8 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.deepEqual(registry.getRepositories(), []);
   });
 
-  it("right-sizes the post-operation refresh from the implementation's hint", async () => {
-    const workdir = temp.mkdirSync("operation-refresh-hints");
+  it("right-sizes the post-operation refresh from the implementation's hint", async (t) => {
+    const workdir = temporaryDirectory(t, "operation-refresh-hints");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -110,8 +110,8 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.equal(hintCalls[0][1][0], "Subject");
   });
 
-  it("refreshes both snapshots when the refresh hint getter throws", async () => {
-    const workdir = temp.mkdirSync("throwing-refresh-hint");
+  it("refreshes both snapshots when the refresh hint getter throws", async (t) => {
+    const workdir = temporaryDirectory(t, "throwing-refresh-hint");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -131,8 +131,8 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.equal(repository.refreshRefsSnapshotCount, 1);
   });
 
-  it("waits for refs freshness before resolving a completed write", async () => {
-    const workdir = temp.mkdirSync("awaited-refs-refresh");
+  it("waits for refs freshness before resolving a completed write", async (t) => {
+    const workdir = temporaryDirectory(t, "awaited-refs-refresh");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -161,7 +161,7 @@ describe("RepositoryRegistry operation refresh", () => {
   });
 
   it("does not merge refs into a pending post-operation status refresh", async (t) => {
-    const workdir = temp.mkdirSync("pending-status-refresh");
+    const workdir = temporaryDirectory(t, "pending-status-refresh");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -187,9 +187,9 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.notEqual(repository.refreshRefsSnapshot.mock.callCount(), 0);
   });
 
-  it("reports a failed awaited refs refresh without changing write success", async () => {
+  it("reports a failed awaited refs refresh without changing write success", async (t) => {
     const warnings = [];
-    const workdir = temp.mkdirSync("failed-refs-refresh");
+    const workdir = temporaryDirectory(t, "failed-refs-refresh");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -211,10 +211,10 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.equal(warnings[0][1].detail, "refs refresh failed");
   });
 
-  it("routes post-operation refresh failures through the repository dedupe gate", async () => {
+  it("routes post-operation refresh failures through the repository dedupe gate", async (t) => {
     const warnings = [];
     const reports = [];
-    const workdir = temp.mkdirSync("failed-operation-refresh");
+    const workdir = temporaryDirectory(t, "failed-operation-refresh");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -242,8 +242,8 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.deepEqual(warnings, []);
   });
 
-  it("uses service providers before the built-in fallback provider", async () => {
-    const workdir = temp.mkdirSync("fallback-operation-provider");
+  it("uses service providers before the built-in fallback provider", async (t) => {
+    const workdir = temporaryDirectory(t, "fallback-operation-provider");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -266,8 +266,8 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.equal(await repository.getOperations().commit("Subject"), "fallback");
   });
 
-  it("does not report a successful write as failed when cache refresh fails", async () => {
-    const workdir = temp.mkdirSync("failed-operation-refresh");
+  it("does not report a successful write as failed when cache refresh fails", async (t) => {
+    const workdir = temporaryDirectory(t, "failed-operation-refresh");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -285,7 +285,7 @@ describe("RepositoryRegistry operation refresh", () => {
 
   for (const reporter of ["repository", "notification"]) {
     it(`preserves a successful write when both the read cache and its ${reporter} reporter fail`, async (t) => {
-      const workdir = temp.mkdirSync("throwing-cache-refresh-reporter");
+      const workdir = temporaryDirectory(t, "throwing-cache-refresh-reporter");
       const repository = new FakeRepository(workdir);
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(workdir)]);
@@ -328,8 +328,8 @@ describe("RepositoryRegistry operation refresh", () => {
     });
   }
 
-  it("reports an unavailable operation with a stable error code", async () => {
-    const workdir = temp.mkdirSync("unavailable-operation");
+  it("reports an unavailable operation with a stable error code", async (t) => {
+    const workdir = temporaryDirectory(t, "unavailable-operation");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -345,8 +345,8 @@ describe("RepositoryRegistry operation refresh", () => {
     assert.equal(error.operation, "push");
   });
 
-  it("only exposes explicitly declared provider extensions", async () => {
-    const workdir = temp.mkdirSync("custom-operation-capability");
+  it("only exposes explicitly declared provider extensions", async (t) => {
+    const workdir = temporaryDirectory(t, "custom-operation-capability");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);

@@ -4,8 +4,6 @@ const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 
-const temp = require("@lumine-code/fs-temp").track();
-
 const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
 const GitRepository = require("../../src/git-repository");
 const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
@@ -73,7 +71,7 @@ describe("GitRepositoryOperationProvider", () => {
       },
     });
     const operations = provider.createRepositoryOperations(
-      await repositoryContext(temp.mkdirSync("merge-pull-policy")),
+      await repositoryContext(globalThis.createTempDirectory("merge-pull-policy")),
     );
     await operations.pull("origin", "main", { rebase: false });
     assert.deepEqual(calls[0], ["pull", "--no-rebase", "origin", "main"]);
@@ -101,7 +99,7 @@ describe("GitRepositoryOperationProvider", () => {
       performOperation: t.mock.fn(() => Promise.resolve("ok")),
     };
     const provider = new GitRepositoryOperationProvider({ gitHostClient });
-    const workingDirectory = temp.mkdirSync("git-client-transport");
+    const workingDirectory = globalThis.createTempDirectory("git-client-transport");
     const context = await repositoryContext(workingDirectory, {
       gitDirectory: path.join(workingDirectory, "storage.git"),
       worktreeGitMarker: { path: path.join(workingDirectory, ".git"), kind: "gitfile" },
@@ -143,7 +141,7 @@ describe("GitRepositoryOperationProvider", () => {
         };
       },
     });
-    const workingDirectory = temp.mkdirSync("git-composite-read");
+    const workingDirectory = globalThis.createTempDirectory("git-composite-read");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -162,7 +160,7 @@ describe("GitRepositoryOperationProvider", () => {
         return { exitCode: 0, stdout: "git version test", stderr: "" };
       },
     });
-    const workingDirectory = temp.mkdirSync("git-transport");
+    const workingDirectory = globalThis.createTempDirectory("git-transport");
     const initializedDirectory = path.join(workingDirectory, "initialized");
     const clonedDirectory = path.join(workingDirectory, "cloned");
 
@@ -214,7 +212,7 @@ describe("GitRepositoryOperationProvider", () => {
       },
       authBroker: withSessions(authBroker),
     });
-    const workingDirectory = temp.mkdirSync("git-auth-env");
+    const workingDirectory = globalThis.createTempDirectory("git-auth-env");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -260,7 +258,7 @@ describe("GitRepositoryOperationProvider", () => {
       },
       authBroker: withSessions(authBroker),
     });
-    const workingDirectory = temp.mkdirSync("git-signing-env");
+    const workingDirectory = globalThis.createTempDirectory("git-signing-env");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -307,7 +305,7 @@ describe("GitRepositoryOperationProvider", () => {
       },
       authBroker: withSessions(authBroker),
     });
-    const workingDirectory = temp.mkdirSync("git-signing-off");
+    const workingDirectory = globalThis.createTempDirectory("git-signing-off");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -347,7 +345,7 @@ describe("GitRepositoryOperationProvider", () => {
       },
       authBroker: withSessions(authBroker),
     });
-    const workingDirectory = temp.mkdirSync("git-pull-signing");
+    const workingDirectory = globalThis.createTempDirectory("git-pull-signing");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -382,7 +380,10 @@ describe("GitRepositoryOperationProvider", () => {
         return { exitCode: 0, stdout: "", stderr: "" };
       },
     });
-    const workingDirectory = path.join(temp.mkdirSync("git-command-mapping"), "repo");
+    const workingDirectory = path.join(
+      globalThis.createTempDirectory("git-command-mapping"),
+      "repo",
+    );
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -438,7 +439,10 @@ describe("GitRepositoryOperationProvider", () => {
         return { exitCode: 0, stdout: "", stderr: "" };
       },
     });
-    const workingDirectory = path.join(temp.mkdirSync("git-worktree-mapping"), "repo");
+    const workingDirectory = path.join(
+      globalThis.createTempDirectory("git-worktree-mapping"),
+      "repo",
+    );
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -510,7 +514,10 @@ describe("GitRepositoryOperationProvider", () => {
         return { exitCode: 0, stdout: "", stderr: "" };
       },
     });
-    const workingDirectory = path.join(temp.mkdirSync("git-checkout-track"), "repo");
+    const workingDirectory = path.join(
+      globalThis.createTempDirectory("git-checkout-track"),
+      "repo",
+    );
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -541,7 +548,7 @@ describe("GitRepositoryOperationProvider", () => {
         return { exitCode: 0, stdout: "", stderr: "" };
       },
     });
-    const workingDirectory = path.join(temp.mkdirSync("git-unstage-shape"), "repo");
+    const workingDirectory = path.join(globalThis.createTempDirectory("git-unstage-shape"), "repo");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -560,7 +567,7 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("unstages a file rewritten after staging in a repository with no commits", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const workingDirectory = temp.mkdirSync("git-unstage-unborn");
+    const workingDirectory = globalThis.createTempDirectory("git-unstage-unborn");
     await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
@@ -587,7 +594,7 @@ describe("GitRepositoryOperationProvider", () => {
     const provider = new GitRepositoryOperationProvider({
       exec: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
     });
-    const workingDirectory = temp.mkdirSync("git-refresh-hints");
+    const workingDirectory = globalThis.createTempDirectory("git-refresh-hints");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -635,7 +642,10 @@ describe("GitRepositoryOperationProvider", () => {
     // Object-database reads written to disk refresh status only when the file
     // lands inside the working tree.
     const inside = path.join(workingDirectory, "restored.txt");
-    const outside = path.join(temp.mkdirSync("git-refresh-hints-out"), "restored.txt");
+    const outside = path.join(
+      globalThis.createTempDirectory("git-refresh-hints-out"),
+      "restored.txt",
+    );
     assert.equal(hint("expandBlobToFile", inside, "abcdef"), "status");
     assert.equal(hint("expandBlobToFile", outside, "abcdef"), "none");
     assert.equal(hint("mergeFile", "ours", "base", "theirs", "merged/result.txt"), "status");
@@ -653,7 +663,7 @@ describe("GitRepositoryOperationProvider", () => {
         return { exitCode: 0, stdout: "", stderr: "" };
       },
     });
-    const workingDirectory = temp.mkdirSync("git-option-mapping");
+    const workingDirectory = globalThis.createTempDirectory("git-option-mapping");
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
     );
@@ -701,7 +711,7 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("snapshots exact worktree bytes and reports a deleted file through GitHost", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const workingDirectory = temp.mkdirSync("git-blob-source");
+    const workingDirectory = globalThis.createTempDirectory("git-blob-source");
     await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
@@ -726,7 +736,7 @@ describe("GitRepositoryOperationProvider", () => {
   });
 
   it("preserves English and localized Git read failures for an existing source", async (t) => {
-    const workingDirectory = temp.mkdirSync("git-blob-error");
+    const workingDirectory = globalThis.createTempDirectory("git-blob-error");
     fs.writeFileSync(path.join(workingDirectory, "protected.txt"), "worktree data");
     const exec = t.mock.fn();
     const provider = new GitRepositoryOperationProvider({ exec });
@@ -756,7 +766,7 @@ describe("GitRepositoryOperationProvider", () => {
   });
 
   it("does not classify a filesystem access error as a missing source", async (t) => {
-    const workingDirectory = temp.mkdirSync("git-blob-access");
+    const workingDirectory = globalThis.createTempDirectory("git-blob-access");
     const filePath = path.join(workingDirectory, "protected.txt");
     fs.writeFileSync(filePath, "worktree data");
     const exec = t.mock.fn();
@@ -779,7 +789,7 @@ describe("GitRepositoryOperationProvider", () => {
   });
 
   it("does not accept a missing source beneath a dangling directory link", async (t) => {
-    const workingDirectory = temp.mkdirSync("git-blob-dangling-parent");
+    const workingDirectory = globalThis.createTempDirectory("git-blob-dangling-parent");
     fs.symlinkSync(
       path.join(workingDirectory, "missing-parent"),
       path.join(workingDirectory, "parent-link"),
@@ -798,7 +808,7 @@ describe("GitRepositoryOperationProvider", () => {
   });
 
   it("rejects a snapshot if its source disappears while Git hashes it", async () => {
-    const workingDirectory = temp.mkdirSync("git-blob-race");
+    const workingDirectory = globalThis.createTempDirectory("git-blob-race");
     const filePath = path.join(workingDirectory, "vanishing.txt");
     fs.writeFileSync(filePath, "worktree data");
     const provider = new GitRepositoryOperationProvider({
@@ -818,7 +828,7 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("checks out only the literal file names requested", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const workingDirectory = temp.mkdirSync("git-literal-checkout");
+    const workingDirectory = globalThis.createTempDirectory("git-literal-checkout");
     await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
@@ -842,7 +852,7 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("writes merge conflict stages to the index for a tracked file", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const workingDirectory = temp.mkdirSync("git-conflict-index");
+    const workingDirectory = globalThis.createTempDirectory("git-conflict-index");
     await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
     const operations = provider.createRepositoryOperations(
       await repositoryContext(workingDirectory),
@@ -872,7 +882,7 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("initializes, writes, and commits through the embedded Git distribution", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const workingDirectory = temp.mkdirSync("git-real-repository");
+    const workingDirectory = globalThis.createTempDirectory("git-real-repository");
 
     await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
     const operations = provider.createRepositoryOperations(
@@ -902,8 +912,11 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("adds, lists, removes, and prunes worktrees through the embedded Git distribution", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const workingDirectory = temp.mkdirSync("git-real-worktrees");
-    const worktreePath = path.join(temp.mkdirSync("git-real-worktrees-linked"), "feature");
+    const workingDirectory = globalThis.createTempDirectory("git-real-worktrees");
+    const worktreePath = path.join(
+      globalThis.createTempDirectory("git-real-worktrees-linked"),
+      "feature",
+    );
 
     await provider.initializeRepository(workingDirectory, { initialBranch: "main" });
     const operations = provider.createRepositoryOperations(
@@ -964,7 +977,7 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("uses a moved --separate-git-dir worktree through its exact descriptor", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const rootDirectory = temp.mkdirSync("git-real-separate-dir");
+    const rootDirectory = globalThis.createTempDirectory("git-real-separate-dir");
     const originalWorkingDirectory = path.join(rootDirectory, "original worktree");
     const movedWorkingDirectory = path.join(rootDirectory, "moved worktree");
     const gitDirectory = path.join(rootDirectory, "metadata.git");
@@ -1001,8 +1014,11 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("clones a local repository through the embedded Git distribution", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const sourcePath = temp.mkdirSync("git-clone-source");
-    const destinationPath = path.join(temp.mkdirSync("git-clone-parent"), "destination");
+    const sourcePath = globalThis.createTempDirectory("git-clone-source");
+    const destinationPath = path.join(
+      globalThis.createTempDirectory("git-clone-parent"),
+      "destination",
+    );
 
     await provider.initializeRepository(sourcePath, { initialBranch: "main" });
     const sourceOperations = provider.createRepositoryOperations(
@@ -1025,7 +1041,7 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("returns structured errors for failed Git commands", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const workingDirectory = temp.mkdirSync("git-error-repository");
+    const workingDirectory = globalThis.createTempDirectory("git-error-repository");
     await provider.initializeRepository(workingDirectory);
 
     let error;
@@ -1043,7 +1059,7 @@ describe("GitRepositoryOperationProvider", () => {
   });
 
   it("drives the public repository API through git-host", async () => {
-    const workingDirectory = temp.mkdirSync("git-public-repository-api");
+    const workingDirectory = globalThis.createTempDirectory("git-public-repository-api");
     const repository = await lumine.repositories.initialize(workingDirectory, {
       initialBranch: "main",
     });

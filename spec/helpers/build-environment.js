@@ -5,8 +5,7 @@ const resolveSpecPackagePaths = require("./spec-package-paths");
 const getWindowLoadSettings = require("../../src/get-window-load-settings");
 
 const userHome = process.env.LUMINE_HOME || path.join(fs.getHomeDirectory(), ".lumine");
-// This home belongs to the entire spec window. Per-spec temp.cleanupSync()
-// must not remove the provisioned package links from underneath later specs.
+// Shared package links outlive the individual test directories in this profile.
 const lumineHome = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-test-home-"));
 const { testPaths, resourcePath } = getWindowLoadSettings();
 const specPackages = resolveSpecPackagePaths({

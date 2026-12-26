@@ -1,24 +1,18 @@
-const { describe, beforeEach, afterEach, it } = require("node:test");
+const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("@lumine-code/fs-plus");
-const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
+const fs = require("node:fs");
+const path = require("node:path");
+const temporaryDirectory = require("../helpers/temp-directory");
 const { getConfigFilePath } = require("../../src/get-app-details");
 
 describe("get-app-details", () => {
-  let originalLumineHome;
-
-  beforeEach(() => {
-    originalLumineHome = process.env.LUMINE_HOME;
-    process.env.LUMINE_HOME = temp.mkdirSync("lumine-config-");
-  });
-
-  afterEach(() => {
-    if (originalLumineHome == null) {
-      delete process.env.LUMINE_HOME;
-    } else {
-      process.env.LUMINE_HOME = originalLumineHome;
-    }
+  beforeEach((t) => {
+    const previous = process.env.LUMINE_HOME;
+    t.after(() => {
+      if (previous === undefined) delete process.env.LUMINE_HOME;
+      else process.env.LUMINE_HOME = previous;
+    });
+    process.env.LUMINE_HOME = temporaryDirectory(t, "lumine-config-");
   });
 
   it("uses config.json as the default path", () => {

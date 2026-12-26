@@ -1,12 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp");
 const fs = require("fs");
 const path = require("path");
 const { watchFile, watchDirectory } = require("../../src/file-watch");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
-
-temp.track();
 
 // Exercise public handles through renderer IPC and the application-owned native worker.
 describe("watchFile", function () {
@@ -16,7 +13,7 @@ describe("watchFile", function () {
 
   beforeEach(function () {
     handles = [];
-    unresolvedRoot = temp.mkdirSync("watch-file-spec-");
+    unresolvedRoot = globalThis.createTempDirectory("watch-file-spec-");
     root = fs.realpathSync.native(unresolvedRoot);
     if (process.env.LUMINE_FILE_WATCH_TRACE) console.error("FILE_WATCH_SPEC_ROOT", root);
   });
@@ -135,7 +132,9 @@ describe("watchFile", function () {
   // has a project open — so `@lumine-code/watcher` is subscribed alongside the
   // Node watches, and on macOS both backends drive FSEvents from one process.
   it("reports a write while a recursive watch is active in the same worker", async function () {
-    const projectDir = fs.realpathSync.native(temp.mkdirSync("watch-file-spec-project-"));
+    const projectDir = fs.realpathSync.native(
+      globalThis.createTempDirectory("watch-file-spec-project-"),
+    );
     const recursive = watchDirectory(projectDir, { recursive: true });
     await recursive.ready;
 
@@ -157,7 +156,9 @@ describe("watchFile", function () {
 
     const churn = [];
     for (let i = 0; i < 4; i++) {
-      const other = fs.realpathSync.native(temp.mkdirSync(`watch-file-spec-churn-${i}-`));
+      const other = fs.realpathSync.native(
+        globalThis.createTempDirectory(`watch-file-spec-churn-${i}-`),
+      );
       churn.push(watchFile(seed(path.join(other, "other.json"))));
     }
 

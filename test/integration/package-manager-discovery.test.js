@@ -1,7 +1,6 @@
 const { describe, beforeEach, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 
 describe("PackageManager", () => {
@@ -123,7 +122,7 @@ describe("PackageManager", () => {
     let packagesDirPath;
 
     beforeEach(() => {
-      packagesDirPath = fs.realpathSync(temp.mkdirSync("lumine-package-identity-"));
+      packagesDirPath = fs.realpathSync(globalThis.createTempDirectory("lumine-package-identity-"));
       // Ahead of every other directory, so these fixtures decide the outcome.
       lumine.packages.packageDirPaths.unshift(packagesDirPath);
       lumine.packages.refreshPackageIndex();
@@ -313,7 +312,9 @@ describe("PackageManager", () => {
     });
 
     it("prefers a package directory that comes earlier in the search path", () => {
-      const otherDirPath = fs.realpathSync(temp.mkdirSync("lumine-package-identity-lower-"));
+      const otherDirPath = fs.realpathSync(
+        globalThis.createTempDirectory("lumine-package-identity-lower-"),
+      );
       lumine.packages.packageDirPaths.push(otherDirPath);
       try {
         writePackage("zzz-higher-priority", { name: "tiered-package" });

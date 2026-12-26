@@ -1,32 +1,27 @@
-const { describe, it, beforeEach, afterEach } = require("node:test");
+const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { dialog } = require("electron");
 const FileRecoveryService = require("../../src/file-recovery-service");
 const fs = require("@lumine-code/fs-plus");
 const { EventEmitter } = require("node:events");
 const { Readable } = require("node:stream");
-const temp = require("@lumine-code/fs-temp").track();
+const path = require("node:path");
+const temporaryDirectory = require("../helpers/temp-directory");
 
 describe("FileRecoveryService", function () {
-  let recoveryService, recoveryDirectory;
+  let recoveryService, recoveryDirectory, filePath;
 
-  beforeEach(() => {
-    recoveryDirectory = temp.mkdirSync("lumine-spec-file-recovery");
+  beforeEach((t) => {
+    const root = temporaryDirectory(t, "lumine-file-recovery-");
+    recoveryDirectory = path.join(root, "recovery");
+    fs.mkdirSync(recoveryDirectory);
+    filePath = path.join(root, "document.txt");
     recoveryService = new FileRecoveryService(recoveryDirectory);
-  });
-
-  afterEach(() => {
-    try {
-      temp.cleanupSync();
-    } catch {
-      // Ignore
-    }
   });
 
   describe("when no crash happens during a save", () => {
     it("creates a recovery file and deletes it after saving", async () => {
       const mockWindow = {};
-      const filePath = temp.path();
 
       fs.writeFileSync(filePath, "some content");
       const lease = await recoveryService.willSavePath(mockWindow, filePath);
@@ -36,14 +31,11 @@ describe("FileRecoveryService", function () {
       await recoveryService.didSavePath(mockWindow, filePath, lease);
       assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
       assert.equal(fs.readFileSync(filePath, "utf8"), "changed");
-
-      fs.removeSync(filePath);
     });
 
     it("creates only one recovery file when many windows attempt to save the same file, deleting it when the last one finishes saving it", async () => {
       const mockWindow = {};
       const anotherMockWindow = {};
-      const filePath = temp.path();
 
       fs.writeFileSync(filePath, "some content");
       const lease = await recoveryService.willSavePath(mockWindow, filePath);
@@ -59,8 +51,6 @@ describe("FileRecoveryService", function () {
       await recoveryService.didSavePath(anotherMockWindow, filePath, anotherLease);
       assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
       assert.equal(fs.readFileSync(filePath, "utf8"), "changed");
-
-      fs.removeSync(filePath);
     });
   });
 
@@ -68,7 +58,6 @@ describe("FileRecoveryService", function () {
     it("keeps the abandoned backup for manual recovery and snapshots a later save separately", async () => {
       const closingWindow = {};
       const nextWindow = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "before the failed save");
       await recoveryService.willSavePath(closingWindow, filePath);
       fs.writeFileSync(filePath, "partial first write");
@@ -90,7 +79,6 @@ describe("FileRecoveryService", function () {
     it("leaves the shared backup active only for windows that still hold leases", async () => {
       const closingWindow = {};
       const activeWindow = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "original");
       const [first, second, third, fourth] = await Promise.all([
         recoveryService.willSavePath(closingWindow, filePath),
@@ -111,7 +99,6 @@ describe("FileRecoveryService", function () {
 
     it("does not start a copy when the window closes before stat returns", async (t) => {
       const window = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "original");
       const started = Promise.withResolvers();
       interceptNext(t, "stat", filePath, (stat, callback) =>
@@ -130,7 +117,6 @@ describe("FileRecoveryService", function () {
     it("retires an unshared copy immediately when its window closes during copying", async (t) => {
       const closingWindow = {};
       const nextWindow = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "old content");
       const copyStarted = pauseNextBackup(t, filePath);
       const closingLease = recoveryService.willSavePath(closingWindow, filePath);
@@ -154,7 +140,6 @@ describe("FileRecoveryService", function () {
     it("finishes a pending shared copy for a window that remains open", async (t) => {
       const closingWindow = {};
       const activeWindow = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "original");
       const copyStarted = pauseNextBackup(t, filePath);
       const closingLease = recoveryService.willSavePath(closingWindow, filePath);
@@ -176,7 +161,6 @@ describe("FileRecoveryService", function () {
     it("waits for an in-progress restore before taking a new copy after close", async (t) => {
       const closingWindow = {};
       const nextWindow = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "original");
       await recoveryService.willSavePath(closingWindow, filePath);
       fs.writeFileSync(filePath, "partial write");
@@ -208,7 +192,6 @@ describe("FileRecoveryService", function () {
   describe("when a crash happens during a save", () => {
     it("does not restore a pending copy and accepts saves from the reloaded window", async (t) => {
       const window = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "old content");
       const copyStarted = pauseNextBackup(t, filePath);
       const pendingLease = recoveryService.willSavePath(window, filePath);
@@ -228,7 +211,6 @@ describe("FileRecoveryService", function () {
 
     it("keeps recovery for an overlapping save in the same window after the first lease is released", async () => {
       const window = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "original");
 
       const [firstLease, secondLease] = await Promise.all([
@@ -248,13 +230,10 @@ describe("FileRecoveryService", function () {
       await recoveryService.didCrashWindow(window);
       assert.equal(fs.readFileSync(filePath, "utf8"), "original");
       assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
-
-      fs.removeSync(filePath);
     });
 
     it("restores the created recovery file and deletes it", async () => {
       const mockWindow = {};
-      const filePath = temp.path();
 
       fs.writeFileSync(filePath, "some content");
       await recoveryService.willSavePath(mockWindow, filePath);
@@ -264,14 +243,11 @@ describe("FileRecoveryService", function () {
       await recoveryService.didCrashWindow(mockWindow);
       assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
       assert.equal(fs.readFileSync(filePath, "utf8"), "some content");
-
-      fs.removeSync(filePath);
     });
 
     it("restores the created recovery file when many windows attempt to save the same file and one of them crashes", async () => {
       const mockWindow = {};
       const anotherMockWindow = {};
-      const filePath = temp.path();
 
       fs.writeFileSync(filePath, "A");
       await recoveryService.willSavePath(mockWindow, filePath);
@@ -296,13 +272,10 @@ describe("FileRecoveryService", function () {
       await recoveryService.didCrashWindow(anotherMockWindow);
       assert.equal(fs.readFileSync(filePath, "utf8"), "D");
       assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
-
-      fs.removeSync(filePath);
     });
 
     it("emits a warning when a file can't be recovered", async (t) => {
       const mockWindow = {};
-      const filePath = temp.path();
       fs.writeFileSync(filePath, "content");
 
       const log = t.mock.method(console, "log", () => {});
@@ -324,18 +297,17 @@ describe("FileRecoveryService", function () {
       assert.ok(detail.includes(recoveryFiles[0]));
       assert.equal(show.mock.callCount(), 1);
       assert.equal(show.mock.calls[0].arguments[1].detail, detail);
-      fs.removeSync(filePath);
     });
   });
 
   it("doesn't create a recovery file when the file that's being saved doesn't exist yet", async () => {
     const mockWindow = {};
 
-    const lease = await recoveryService.willSavePath(mockWindow, "a-file-that-doesnt-exist");
+    const lease = await recoveryService.willSavePath(mockWindow, filePath);
     assert.equal(lease, undefined);
     assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
 
-    await recoveryService.didSavePath(mockWindow, "a-file-that-doesnt-exist", lease);
+    await recoveryService.didSavePath(mockWindow, filePath, lease);
     assert.equal(fs.listTreeSync(recoveryDirectory).length, 0);
   });
 });

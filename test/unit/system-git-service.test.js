@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs");
-const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
+const fs = require("node:fs");
+const path = require("node:path");
+const temporaryDirectory = require("../helpers/temp-directory");
 const SystemGitService = require("../../src/system-git-service");
 const {
   assertRepositoryDescriptorAvailableAsync,
@@ -28,7 +28,10 @@ function completeDescriptor(gitDirectory, workingDirectory, worktreeGitMarker) {
   };
 }
 
-function createDirectoryMarkerDescriptor(workingDirectory = temp.mkdirSync("git-service-repo-")) {
+function createDirectoryMarkerDescriptor(
+  t,
+  workingDirectory = temporaryDirectory(t, "git-service-repo-"),
+) {
   const gitDirectory = path.join(workingDirectory, ".git");
   fs.mkdirSync(gitDirectory, { recursive: true });
   workingDirectory = fs.realpathSync.native(workingDirectory);
@@ -39,8 +42,8 @@ function createDirectoryMarkerDescriptor(workingDirectory = temp.mkdirSync("git-
   });
 }
 
-function createGitfileDescriptor() {
-  const rootDirectory = temp.mkdirSync("git-service-gitfile-");
+function createGitfileDescriptor(t) {
+  const rootDirectory = temporaryDirectory(t, "git-service-gitfile-");
   const workingDirectory = path.join(rootDirectory, "worktree");
   const gitDirectory = path.join(rootDirectory, "repository.git");
   const markerPath = path.join(workingDirectory, ".git");
@@ -60,8 +63,8 @@ function createGitfileDescriptor() {
   };
 }
 
-function createBareDescriptor() {
-  const gitDirectory = temp.mkdirSync("git-service-bare-");
+function createBareDescriptor(t) {
+  const gitDirectory = temporaryDirectory(t, "git-service-bare-");
   return completeDescriptor(fs.realpathSync.native(gitDirectory), null, null);
 }
 
@@ -81,7 +84,7 @@ describe("SystemGitService", () => {
     assert.equal(objects[1], null);
   });
 
-  it("normalizes section and variable case without folding subsection names", async () => {
+  it("normalizes section and variable case without folding subsection names", async (t) => {
     assert.equal(canonicalConfigKey("Remote.Origin.URL"), "remote.Origin.url");
     assert.equal(canonicalConfigKey("remote.origin.url"), "remote.origin.url");
 
@@ -90,7 +93,7 @@ describe("SystemGitService", () => {
         run: async () => "remote.Origin.url\nupper\0remote.origin.url\nlower\0",
       },
     });
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
     assert.deepEqual(
       await service.readConfig(descriptor, [
         "REMOTE.Origin.URL",
@@ -105,7 +108,7 @@ describe("SystemGitService", () => {
     );
   });
 
-  it("distinguishes valueless configuration entries from missing keys", async () => {
+  it("distinguishes valueless configuration entries from missing keys", async (t) => {
     const service = new SystemGitService({
       runner: {
         run: async () => "feature.enabled\0feature.disabled\nfalse\0feature.empty\n\0",
@@ -113,7 +116,7 @@ describe("SystemGitService", () => {
     });
 
     assert.deepEqual(
-      await service.readConfig(createDirectoryMarkerDescriptor(), [
+      await service.readConfig(createDirectoryMarkerDescriptor(t), [
         "FEATURE.ENABLED",
         "feature.disabled",
         "feature.empty",
@@ -150,7 +153,7 @@ describe("SystemGitService", () => {
       ),
       getNameStatus: t.mock.fn(async () => ""),
     };
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
 
     await service.commit(descriptor, { revision: "HEAD" }, {});
 
@@ -170,7 +173,7 @@ describe("SystemGitService", () => {
     };
     const service = new SystemGitService({ runner });
 
-    const [object] = await service.readObjects(createBareDescriptor(), [{ oid: "abc" }], {});
+    const [object] = await service.readObjects(createBareDescriptor(t), [{ oid: "abc" }], {});
 
     assert.equal(object.content.toString(), "raw");
     assert.deepEqual(runner.runResult.mock.calls.at(-1).arguments[0], ["cat-file", "--batch"]);
@@ -187,7 +190,7 @@ describe("SystemGitService", () => {
     const service = new SystemGitService({ runner });
 
     await service.readObjects(
-      createDirectoryMarkerDescriptor(),
+      createDirectoryMarkerDescriptor(t),
       [{ source: "index", path: "1:file.txt" }],
       {},
     );
@@ -196,7 +199,7 @@ describe("SystemGitService", () => {
   });
 
   it("adds cached submodule paths to status snapshots in the worker", async (t) => {
-    const workingDirectory = temp.mkdirSync("git-status-submodules-");
+    const workingDirectory = temporaryDirectory(t, "git-status-submodules-");
     fs.writeFileSync(
       path.join(workingDirectory, ".gitmodules"),
       '[submodule "module"]\n\tpath = vendor/module\n\turl = ../module.git\n',
@@ -209,7 +212,7 @@ describe("SystemGitService", () => {
       })),
     };
     const service = new SystemGitService({ runner });
-    const descriptor = createDirectoryMarkerDescriptor(workingDirectory);
+    const descriptor = createDirectoryMarkerDescriptor(t, workingDirectory);
 
     const first = await service.snapshot(descriptor, {
       status: true,
@@ -228,7 +231,7 @@ describe("SystemGitService", () => {
   });
 
   it("passes one exact validated descriptor to every command in a logical snapshot", async (t) => {
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
     fs.writeFileSync(
       path.join(descriptor.workingDirectory, ".gitmodules"),
       '[submodule "module"]\n\tpath = vendor/module\n',
@@ -280,8 +283,8 @@ describe("SystemGitService", () => {
     }
   });
 
-  it("changes the status fingerprint when index content changes with the same status", async () => {
-    const descriptor = createDirectoryMarkerDescriptor();
+  it("changes the status fingerprint when index content changes with the same status", async (t) => {
+    const descriptor = createDirectoryMarkerDescriptor(t);
     const head = "a".repeat(40);
     let index = "b".repeat(40);
     const runner = {
@@ -310,7 +313,7 @@ describe("SystemGitService", () => {
   });
 
   it("lets git-host defer a read postflight without changing direct read validation", async (t) => {
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
     const assertRepositoryDescriptorAvailable = t.mock.fn(async () => descriptor);
     const runner = {
       run: t.mock.fn(async () => "core.filemode\ntrue\0"),
@@ -335,7 +338,7 @@ describe("SystemGitService", () => {
   });
 
   it("rejects a read when its gitfile is retargeted before publication", async (t) => {
-    const { descriptor, markerPath, rootDirectory } = createGitfileDescriptor();
+    const { descriptor, markerPath, rootDirectory } = createGitfileDescriptor(t);
     const otherGitDirectory = path.join(rootDirectory, "other.git");
     fs.mkdirSync(otherGitDirectory);
     const assertRepositoryDescriptorAvailable = t.mock.fn(assertRepositoryDescriptorAvailableAsync);
@@ -370,7 +373,7 @@ describe("SystemGitService", () => {
   });
 
   it("classifies a command failure as unavailable when the repository moved", async (t) => {
-    const { descriptor, markerPath } = createGitfileDescriptor();
+    const { descriptor, markerPath } = createGitfileDescriptor(t);
     const originalError = new Error("Git command failed");
     const assertRepositoryDescriptorAvailable = t.mock.fn(assertRepositoryDescriptorAvailableAsync);
     const runner = {
@@ -399,7 +402,7 @@ describe("SystemGitService", () => {
   });
 
   it("preserves a cancelled read instead of reclassifying a subsequent repository move", async (t) => {
-    const { descriptor, markerPath } = createGitfileDescriptor();
+    const { descriptor, markerPath } = createGitfileDescriptor(t);
     const controller = new AbortController();
     const cancellation = Object.assign(new Error("read cancelled"), {
       name: "AbortError",
@@ -423,7 +426,7 @@ describe("SystemGitService", () => {
   });
 
   it("classifies partial Git metadata removal as unavailable before the directory disappears", async (t) => {
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
     fs.writeFileSync(path.join(descriptor.gitDirectory, "HEAD"), "ref: refs/heads/main\n");
     fs.mkdirSync(path.join(descriptor.gitDirectory, "objects"));
     fs.mkdirSync(path.join(descriptor.gitDirectory, "refs"));
@@ -445,7 +448,7 @@ describe("SystemGitService", () => {
   });
 
   it("preserves a Git failure when its required repository metadata is intact", async (t) => {
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
     fs.writeFileSync(path.join(descriptor.gitDirectory, "HEAD"), "ref: refs/heads/main\n");
     fs.mkdirSync(path.join(descriptor.gitDirectory, "objects"));
     fs.mkdirSync(path.join(descriptor.gitDirectory, "refs"));
@@ -464,7 +467,7 @@ describe("SystemGitService", () => {
   });
 
   it("does not turn a successful repository mutation into a later move failure", async (t) => {
-    const { descriptor, markerPath } = createGitfileDescriptor();
+    const { descriptor, markerPath } = createGitfileDescriptor(t);
     const assertRepositoryDescriptorAvailable = t.mock.fn(assertRepositoryDescriptorAvailableAsync);
     const result = { exitCode: 0, stdout: "", stderr: "" };
     const runner = {
@@ -488,12 +491,12 @@ describe("SystemGitService", () => {
   });
 
   it("rejects only waiting writes to the same metadata after an unverified stop", async (t) => {
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
     const linked = {
-      ...createDirectoryMarkerDescriptor(),
+      ...createDirectoryMarkerDescriptor(t),
       commonDirectory: descriptor.commonDirectory,
     };
-    const other = createDirectoryMarkerDescriptor();
+    const other = createDirectoryMarkerDescriptor(t);
     const active = Promise.withResolvers();
     const success = { exitCode: 0, stdout: "", stderr: "" };
     const runResult = t.mock.fn(async ([command]) =>
@@ -536,8 +539,8 @@ describe("SystemGitService", () => {
     assert.equal(runResult.mock.callCount(), 4);
   });
 
-  it("lets a queued write proceed after ordinary cancellation", async () => {
-    const descriptor = createDirectoryMarkerDescriptor();
+  it("lets a queued write proceed after ordinary cancellation", async (t) => {
+    const descriptor = createDirectoryMarkerDescriptor(t);
     const failure = Object.assign(new Error("Cancelled"), { code: "ABORT_ERR" });
     const success = { exitCode: 0, stdout: "", stderr: "" };
     const runner = {
@@ -554,7 +557,7 @@ describe("SystemGitService", () => {
   });
 
   it("postvalidates a repository read used inside a composite mutation", async (t) => {
-    const { descriptor, markerPath } = createGitfileDescriptor();
+    const { descriptor, markerPath } = createGitfileDescriptor(t);
     const result = { exitCode: 0, stdout: "100644 abc 0\tfile.txt\n", stderr: "" };
     const runner = {
       runResult: t.mock.fn(async () => {
@@ -578,7 +581,7 @@ describe("SystemGitService", () => {
   });
 
   it("reinspects a failed repository mutation and reports a concurrent move", async (t) => {
-    const { descriptor, markerPath } = createGitfileDescriptor();
+    const { descriptor, markerPath } = createGitfileDescriptor(t);
     const assertRepositoryDescriptorAvailable = t.mock.fn(assertRepositoryDescriptorAvailableAsync);
     const commandError = new Error("Git command failed");
     const runner = {
@@ -602,7 +605,7 @@ describe("SystemGitService", () => {
   });
 
   it("does not invoke a mutation command when descriptor preflight fails", async (t) => {
-    const { descriptor, markerPath } = createGitfileDescriptor();
+    const { descriptor, markerPath } = createGitfileDescriptor(t);
     fs.unlinkSync(markerPath);
     const runner = {
       runResult: t.mock.fn(),
@@ -621,7 +624,7 @@ describe("SystemGitService", () => {
   });
 
   it("binds repository commands while keeping raw execution unbound", async (t) => {
-    const descriptor = createDirectoryMarkerDescriptor();
+    const descriptor = createDirectoryMarkerDescriptor(t);
     const validatedDescriptor = Object.freeze({ ...descriptor });
     const runner = {
       runResult: t.mock.fn(async () => ({ exitCode: 0 })),
@@ -650,8 +653,8 @@ describe("SystemGitService", () => {
   });
 
   it("does not replace command output when repository postflight fails", async (t) => {
-    const { descriptor, markerPath } = createGitfileDescriptor();
-    const destinationDirectory = temp.mkdirSync("git-repository-output-");
+    const { descriptor, markerPath } = createGitfileDescriptor(t);
+    const destinationDirectory = temporaryDirectory(t, "git-repository-output-");
     const destinationPath = path.join(destinationDirectory, "file.txt");
     fs.writeFileSync(destinationPath, "original");
     const runner = {
@@ -683,7 +686,8 @@ describe("SystemGitService", () => {
   });
 
   it("classifies an output write failure after a worktree move as unavailable", async (t) => {
-    const descriptor = createDirectoryMarkerDescriptor();
+    const parent = temporaryDirectory(t, "git-service-move-");
+    const descriptor = createDirectoryMarkerDescriptor(t, path.join(parent, "checkout"));
     const movedDirectory = `${descriptor.workingDirectory}-moved`;
     const destinationPath = path.join(descriptor.workingDirectory, "file.txt");
     const runner = {
@@ -726,8 +730,8 @@ describe("SystemGitService", () => {
       })),
     };
     const service = new SystemGitService({ runner });
-    const descriptor = createDirectoryMarkerDescriptor();
-    const destinationPath = path.join(temp.mkdirSync("git-output-"), "file.txt");
+    const descriptor = createDirectoryMarkerDescriptor(t);
+    const destinationPath = path.join(temporaryDirectory(t, "git-output-"), "file.txt");
 
     const result = await service.writeRepositoryCommandOutput(
       {
@@ -751,8 +755,8 @@ describe("SystemGitService", () => {
       })),
     };
     const service = new SystemGitService({ runner });
-    const descriptor = createDirectoryMarkerDescriptor();
-    const directoryPath = temp.mkdirSync("git-cancelled-output-");
+    const descriptor = createDirectoryMarkerDescriptor(t);
+    const directoryPath = temporaryDirectory(t, "git-cancelled-output-");
     const destinationPath = path.join(directoryPath, "file.txt");
     fs.writeFileSync(destinationPath, "original");
     const controller = new AbortController();
@@ -786,8 +790,8 @@ describe("SystemGitService", () => {
       })),
     };
     const service = new SystemGitService({ runner });
-    const descriptor = createDirectoryMarkerDescriptor();
-    const directoryPath = temp.mkdirSync("git-long-output-name-");
+    const descriptor = createDirectoryMarkerDescriptor(t);
+    const directoryPath = temporaryDirectory(t, "git-long-output-name-");
     const destinationPath = path.join(directoryPath, `${"x".repeat(220)}.txt`);
 
     await service.writeRepositoryCommandOutput(

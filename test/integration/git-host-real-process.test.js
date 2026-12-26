@@ -5,7 +5,6 @@ const v8 = require("v8");
 const ChildProcess = require("child_process");
 const crypto = require("crypto");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const GitHost = require("../../src/git-host");
 const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
 const {
@@ -49,7 +48,7 @@ async function hostDescriptorForPath(filePath) {
 }
 
 async function copyRepository() {
-  const workingDirectory = temp.mkdirSync("git-host-real-process-");
+  const workingDirectory = globalThis.createTempDirectory("git-host-real-process-");
   fs.copySync(
     path.join(__dirname, "../../spec", "fixtures", "git", "working-dir"),
     workingDirectory,
@@ -59,7 +58,7 @@ async function copyRepository() {
 }
 
 async function copyGitfileRepository() {
-  const rootDirectory = temp.mkdirSync("git-host-real-gitfile-");
+  const rootDirectory = globalThis.createTempDirectory("git-host-real-gitfile-");
   const workingDirectory = path.join(rootDirectory, "worktree");
   const gitDirectory = path.join(rootDirectory, "metadata.git");
   const otherGitDirectory = path.join(rootDirectory, "other.git");
@@ -91,7 +90,7 @@ function pidIsRunning(pid) {
 }
 
 function installHeldCommitHook(descriptor) {
-  const directory = temp.mkdirSync("held-git-hook");
+  const directory = globalThis.createTempDirectory("held-git-hook");
   const marker = path.join(directory, "started.json");
   const release = path.join(directory, "release");
   const hookScript = path.join(directory, "hook.js");

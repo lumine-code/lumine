@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const CoreGitRepository = require("../../src/git-repository");
 const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
 
@@ -14,7 +13,7 @@ async function createGitRepository(filePath, options) {
 }
 
 function copyRepository() {
-  const workingDirectory = temp.mkdirSync("lumine-host-facade-spec");
+  const workingDirectory = globalThis.createTempDirectory("lumine-host-facade-spec");
   fs.copySync(
     path.join(__dirname, "../../spec", "fixtures", "git", "working-dir"),
     workingDirectory,

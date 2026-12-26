@@ -4,7 +4,6 @@ const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("Auxiliary editor windows", () => {
@@ -35,7 +34,7 @@ describe("Auxiliary editor windows", () => {
     const workspace = lumine.workspace;
     const extra = await workspace.openEditorWindow({ show: false });
     const pane = extra.getEditorContainer().getActivePane();
-    const directory = temp.mkdirSync("lumine-auxiliary-save-");
+    const directory = globalThis.createTempDirectory("lumine-auxiliary-save-");
     const firstPath = path.join(directory, "first.txt");
     const secondPath = path.join(directory, "second.txt");
     fs.writeFileSync(firstPath, "first original");

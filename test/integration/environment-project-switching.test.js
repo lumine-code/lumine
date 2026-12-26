@@ -1,7 +1,6 @@
 const { describe, it, beforeEach, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("node:fs");
 const Environment = require("../../src/environment");
 const Clipboard = require("../../src/clipboard");
@@ -98,8 +97,8 @@ describe("Environment project switching", () => {
       // `temp` hands back a path that may be shortened or symlinked; the
       // project resolves what it is given, so settle both sides on the real one
       // up front.
-      dirA = fs.realpathSync.native(temp.mkdirSync("state-a-"));
-      dirB = fs.realpathSync.native(temp.mkdirSync("state-b-"));
+      dirA = fs.realpathSync.native(globalThis.createTempDirectory("state-a-"));
+      dirB = fs.realpathSync.native(globalThis.createTempDirectory("state-b-"));
       fileA = path.join(dirA, "a.txt");
       fileB = path.join(dirB, "b.txt");
       fs.writeFileSync(fileA, "aaa");

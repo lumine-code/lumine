@@ -1,22 +1,13 @@
-const { describe, beforeEach, afterEach, it } = require("node:test");
+const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const Module = require("module");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const ModuleCache = require("../../src/module-cache");
 
 describe("ModuleCache", function () {
   beforeEach((t) => {
     return t.mock.method(Module, "_findPath");
-  });
-
-  afterEach(function () {
-    try {
-      temp.cleanupSync();
-    } catch {
-      /* ignore cleanup failure */
-    }
   });
 
   it("resolves Electron module paths without hitting the filesystem", function () {
@@ -53,7 +44,7 @@ describe("ModuleCache", function () {
   });
 
   it("resolves module paths when a compatible version is provided by core", function () {
-    const packagePath = fs.realpathSync(temp.mkdirSync("lumine-package"));
+    const packagePath = fs.realpathSync(globalThis.createTempDirectory("lumine-package"));
     ModuleCache.add(packagePath, {
       _lumineModuleCache: {
         folders: [
@@ -99,7 +90,7 @@ exports.load = function() { require('@lumine-code/underscore-plus'); };\
   });
 
   it("does not resolve module paths when no compatible version is provided by core", function (t) {
-    const packagePath = fs.realpathSync(temp.mkdirSync("lumine-package"));
+    const packagePath = fs.realpathSync(globalThis.createTempDirectory("lumine-package"));
     ModuleCache.add(packagePath, {
       _lumineModuleCache: {
         folders: [
@@ -146,7 +137,7 @@ exports.load = function() { require('@lumine-code/underscore-plus'); };\
   });
 
   it("removes a package's resolution metadata on unload", () => {
-    const packagePath = fs.realpathSync(temp.mkdirSync("removable-package"));
+    const packagePath = fs.realpathSync(globalThis.createTempDirectory("removable-package"));
     ModuleCache.add(packagePath, {
       _lumineModuleCache: {
         folders: [{ paths: [""], dependencies: { example: "^1.0.0" } }],

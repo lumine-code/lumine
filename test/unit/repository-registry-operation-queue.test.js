@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { constant } = require("@lumine-code/underscore-plus");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
 
@@ -15,8 +15,8 @@ describe("RepositoryRegistry operation queue", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
-  it("keeps an active provider implementation alive until its write completes", async () => {
-    const workdir = temp.mkdirSync("active-operation-provider");
+  it("keeps an active provider implementation alive until its write completes", async (t) => {
+    const workdir = temporaryDirectory(t, "active-operation-provider");
     const repository = new FakeRepository(workdir);
     const entered = Promise.withResolvers();
     const commitResult = Promise.withResolvers();
@@ -50,8 +50,8 @@ describe("RepositoryRegistry operation queue", () => {
     assert.equal(repository.isDestroyed(), true);
   });
 
-  it("serializes writes to one repository and emits operation lifecycle events", async () => {
-    const workdir = temp.mkdirSync("serialized-repository-operations");
+  it("serializes writes to one repository and emits operation lifecycle events", async (t) => {
+    const workdir = temporaryDirectory(t, "serialized-repository-operations");
     const repository = new FakeRepository(workdir);
     const calls = [];
     const events = [];
@@ -103,8 +103,8 @@ describe("RepositoryRegistry operation queue", () => {
     assert.deepEqual(operations.getPendingOperations(), []);
   });
 
-  it("continues a repository queue after a failed write", async () => {
-    const workdir = temp.mkdirSync("failed-queued-operation");
+  it("continues a repository queue after a failed write", async (t) => {
+    const workdir = temporaryDirectory(t, "failed-queued-operation");
     const repository = new FakeRepository(workdir);
     let callCount = 0;
     repositories.push(repository);
@@ -134,7 +134,7 @@ describe("RepositoryRegistry operation queue", () => {
   for (const stage of ["Queue", "Start", "Finish"]) {
     it(`cleans up a throwing ${stage.toLowerCase()} observer and permits the next repository write`, async (t) => {
       const report = t.mock.method(console, "error", () => {});
-      const workdir = temp.mkdirSync("throwing-operation-observer");
+      const workdir = temporaryDirectory(t, "throwing-operation-observer");
       const repository = new FakeRepository(workdir);
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(workdir)]);
@@ -185,7 +185,7 @@ describe("RepositoryRegistry operation queue", () => {
   }
 
   it("selects the current provider when a queued write starts after its predecessor's provider was removed", async (t) => {
-    const workdir = temp.mkdirSync("provider-changed-before-queued-write");
+    const workdir = temporaryDirectory(t, "provider-changed-before-queued-write");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -226,7 +226,7 @@ describe("RepositoryRegistry operation queue", () => {
   });
 
   it("preserves a write failure alongside a failing deferred provider destructor", async (t) => {
-    const workdir = temp.mkdirSync("failed-deferred-provider-cleanup");
+    const workdir = temporaryDirectory(t, "failed-deferred-provider-cleanup");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -267,7 +267,7 @@ describe("RepositoryRegistry operation queue", () => {
   });
 
   it("defers active provider disposal when the entire registry is destroyed", async (t) => {
-    const workdir = temp.mkdirSync("destroyed-registry-active-provider");
+    const workdir = temporaryDirectory(t, "destroyed-registry-active-provider");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -296,7 +296,7 @@ describe("RepositoryRegistry operation queue", () => {
   });
 
   it("disposes and never executes an implementation whose factory unregisters its own provider", async (t) => {
-    const workdir = temp.mkdirSync("self-unregistered-operation-provider");
+    const workdir = temporaryDirectory(t, "self-unregistered-operation-provider");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -323,8 +323,8 @@ describe("RepositoryRegistry operation queue", () => {
 
   for (const multipleFailures of [false, true]) {
     it(`destroys every repository and facade after ${multipleFailures ? "multiple provider destructors throw" : "the first provider destructor throws"}`, (t) => {
-      const first = new FakeRepository(temp.mkdirSync("destroy-all-first"));
-      const second = new FakeRepository(temp.mkdirSync("destroy-all-second"));
+      const first = new FakeRepository(temporaryDirectory(t, "destroy-all-first"));
+      const second = new FakeRepository(temporaryDirectory(t, "destroy-all-second"));
       repositories.push(first, second);
       registry.setProjectRoots([
         directoryFor(first.getWorkingDirectory()),
@@ -383,7 +383,7 @@ describe("RepositoryRegistry operation queue", () => {
   }
 
   it("removes every implementation and facade and publishes change even when cleanup and removal observers throw", (t) => {
-    const workdir = temp.mkdirSync("failed-entry-cleanup-notifications");
+    const workdir = temporaryDirectory(t, "failed-entry-cleanup-notifications");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -441,8 +441,8 @@ describe("RepositoryRegistry operation queue", () => {
   });
 
   it("removes a provider from every entry and publishes its removal after the first destructor throws", (t) => {
-    const first = new FakeRepository(temp.mkdirSync("remove-provider-first"));
-    const second = new FakeRepository(temp.mkdirSync("remove-provider-second"));
+    const first = new FakeRepository(temporaryDirectory(t, "remove-provider-first"));
+    const second = new FakeRepository(temporaryDirectory(t, "remove-provider-second"));
     repositories.push(first, second);
     registry.setProjectRoots([
       directoryFor(first.getWorkingDirectory()),
@@ -489,9 +489,9 @@ describe("RepositoryRegistry operation queue", () => {
     assert.equal(firstCleanup.mock.callCount(), 1);
   });
 
-  it("runs writes to different repositories in parallel", async () => {
-    const firstPath = temp.mkdirSync("parallel-repository-one");
-    const secondPath = temp.mkdirSync("parallel-repository-two");
+  it("runs writes to different repositories in parallel", async (t) => {
+    const firstPath = temporaryDirectory(t, "parallel-repository-one");
+    const secondPath = temporaryDirectory(t, "parallel-repository-two");
     const firstRepository = new FakeRepository(firstPath);
     const secondRepository = new FakeRepository(secondPath);
     const started = [];

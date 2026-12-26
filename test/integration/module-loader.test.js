@@ -4,7 +4,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { spawnSync } = require("node:child_process");
-const temp = require("@lumine-code/fs-temp").track();
 const ModuleLoader = require("../../src/module-loader");
 const Package = require("../../src/package");
 const { requireModule } = require("../../src/module-utils");
@@ -48,7 +47,7 @@ describe("native package module loading", () => {
 
   beforeEach(() => {
     discoveredDirectories = [];
-    directory = fs.realpathSync(temp.mkdirSync("native-package-modules"));
+    directory = fs.realpathSync(globalThis.createTempDirectory("native-package-modules"));
     write(
       "package.json",
       JSON.stringify({
@@ -66,7 +65,6 @@ describe("native package module loading", () => {
     for (const root of [directory, ...discoveredDirectories]) {
       Package.prototype.clearRequireCache.call({ path: root });
     }
-    temp.cleanupSync();
   });
 
   it("allows CommonJS to load a native ESM default that imports CommonJS", () => {
@@ -91,7 +89,7 @@ describe("native package module loading", () => {
   });
 
   it("adopts CommonJS loaded before discovery without duplicating its exports", async () => {
-    const discovered = fs.realpathSync(temp.mkdirSync("early-commonjs-package"));
+    const discovered = fs.realpathSync(globalThis.createTempDirectory("early-commonjs-package"));
     discoveredDirectories.push(discovered);
     const main = path.join(discovered, "main.cjs");
     fs.writeFileSync(main, "module.exports = { value: 42 };");
@@ -103,7 +101,7 @@ describe("native package module loading", () => {
   });
 
   it("adopts installed CommonJS constructors alongside a package loaded before discovery", () => {
-    const discovered = fs.realpathSync(temp.mkdirSync("early-commonjs-dependency"));
+    const discovered = fs.realpathSync(globalThis.createTempDirectory("early-commonjs-dependency"));
     discoveredDirectories.push(discovered);
     const dependency = path.join(discovered, "node_modules", "legacy");
     fs.mkdirSync(dependency, { recursive: true });
@@ -124,7 +122,7 @@ describe("native package module loading", () => {
   });
 
   it("unifies managed require and import after a native ESM preload", async () => {
-    const discovered = fs.realpathSync(temp.mkdirSync("early-esm-package"));
+    const discovered = fs.realpathSync(globalThis.createTempDirectory("early-esm-package"));
     discoveredDirectories.push(discovered);
     const main = path.join(discovered, "main.mjs");
     fs.writeFileSync(main, "export default { value: 42 };");
@@ -138,7 +136,9 @@ describe("native package module loading", () => {
   });
 
   it("unifies managed native ESM even when its explicit CommonJS interop returns a plain object", async () => {
-    const discovered = fs.realpathSync(temp.mkdirSync("early-esm-commonjs-interop"));
+    const discovered = fs.realpathSync(
+      globalThis.createTempDirectory("early-esm-commonjs-interop"),
+    );
     discoveredDirectories.push(discovered);
     const main = path.join(discovered, "main.mjs");
     fs.writeFileSync(
@@ -156,7 +156,7 @@ describe("native package module loading", () => {
   });
 
   it("preserves named exports when native ESM later imports an adopted CommonJS generation", async () => {
-    const discovered = fs.realpathSync(temp.mkdirSync("early-commonjs-namespace"));
+    const discovered = fs.realpathSync(globalThis.createTempDirectory("early-commonjs-namespace"));
     discoveredDirectories.push(discovered);
     const helper = path.join(discovered, "helper.cjs");
     const main = path.join(discovered, "main.mjs");
@@ -623,7 +623,9 @@ describe("native package module loading", () => {
   });
 
   it("discovers preloaded native ESM through an alias of a package inside node_modules", async () => {
-    const installation = fs.realpathSync(temp.mkdirSync("native-installed-package"));
+    const installation = fs.realpathSync(
+      globalThis.createTempDirectory("native-installed-package"),
+    );
     const physical = path.join(installation, "node_modules", "linked-package");
     fs.mkdirSync(physical, { recursive: true });
     fs.writeFileSync(path.join(physical, "package.json"), '{"type":"module"}');
@@ -634,7 +636,7 @@ describe("native package module loading", () => {
     );
     const first = (await import(pathToFileURL(main).href)).default;
     assert.equal(first.hasBoundRequire, false);
-    const alias = path.join(temp.mkdirSync("native-installed-alias"), "package");
+    const alias = path.join(globalThis.createTempDirectory("native-installed-alias"), "package");
     fs.symlinkSync(physical, alias, process.platform === "win32" ? "junction" : "dir");
     discoveredDirectories.push(alias);
     ModuleLoader.registerPackage(alias);
@@ -875,7 +877,7 @@ describe("native package module loading", () => {
       "main.jsx",
       'const etch = { dom: (...args) => args }; module.exports = <button title="cold" />;',
     );
-    const cacheDirectory = temp.mkdirSync("cold-native-module-compile-cache");
+    const cacheDirectory = globalThis.createTempDirectory("cold-native-module-compile-cache");
     const script = `
 const CompileCache = require(${JSON.stringify(require.resolve("../../src/compile-cache"))});
 CompileCache.setCacheDirectory(${JSON.stringify(cacheDirectory)});
@@ -940,7 +942,7 @@ process.stdout.write(JSON.stringify(require(${JSON.stringify(main)})));
       "cached-analysis.jsx",
       '"use strict"; module.exports = { value: 42, strict: (function () { return this; })() === undefined };',
     );
-    const cacheDirectory = temp.mkdirSync("native-module-analysis-cache");
+    const cacheDirectory = globalThis.createTempDirectory("native-module-analysis-cache");
     const script = `
 const Module = require("node:module");
 const loader = require(${JSON.stringify(require.resolve("../../src/module-loader"))});
@@ -981,7 +983,7 @@ process.stdout.write(JSON.stringify({ parses, value }));
   });
 
   it("uses one generation through both a symlinked package path and its real path", () => {
-    const linked = path.join(temp.mkdirSync("native-package-link"), "package");
+    const linked = path.join(globalThis.createTempDirectory("native-package-link"), "package");
     fs.symlinkSync(directory, linked, process.platform === "win32" ? "junction" : "dir");
     ModuleLoader.registerPackage(linked);
     const main = write("main.js", "export default { version: 1 };");

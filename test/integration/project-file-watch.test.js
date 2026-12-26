@@ -1,7 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 
 const GitRepository = require("../../src/git-repository");
@@ -67,10 +66,10 @@ describe("Project file watch", () => {
       "reports filesystem changes within project paths",
       { timeout: CHANGE_NOTIFICATION_DEADLINE },
       async (t) => {
-        const dirOne = temp.mkdirSync("lumine-spec-project-one");
+        const dirOne = globalThis.createTempDirectory("lumine-spec-project-one");
         const fileOne = path.join(dirOne, "file-one.txt");
         const fileTwo = path.join(dirOne, "file-two.txt");
-        const dirTwo = temp.mkdirSync("lumine-spec-project-two");
+        const dirTwo = globalThis.createTempDirectory("lumine-spec-project-two");
         const fileThree = path.join(dirTwo, "file-three.txt");
 
         const events = await watchDirectory(t, dirOne);
@@ -88,7 +87,7 @@ describe("Project file watch", () => {
       "removes and rediscovers a real repository moved by the recursive watcher",
       { timeout: CHANGE_NOTIFICATION_DEADLINE },
       async (t) => {
-        const rootPath = temp.mkdirSync("lumine-real-repository-move");
+        const rootPath = globalThis.createTempDirectory("lumine-real-repository-move");
         const originalPath = path.join(rootPath, "packages", "original");
         const movedPath = path.join(rootPath, "packages", "renamed");
         fs.copySync(path.join(specRoot, "fixtures", "git", "working-dir"), originalPath);
@@ -159,8 +158,13 @@ describe("Project file watch", () => {
         "reports paths spelled the way the root was registered, not resolved",
         { timeout: CHANGE_NOTIFICATION_DEADLINE },
         async (t) => {
-          const realDir = fs.realpathSync(temp.mkdirSync("lumine-spec-project-real"));
-          const linkDir = path.join(temp.mkdirSync("lumine-spec-project-link"), "link");
+          const realDir = fs.realpathSync(
+            globalThis.createTempDirectory("lumine-spec-project-real"),
+          );
+          const linkDir = path.join(
+            globalThis.createTempDirectory("lumine-spec-project-link"),
+            "link",
+          );
           fs.symlinkSync(realDir, linkDir);
 
           const events = await watchDirectory(t, linkDir);

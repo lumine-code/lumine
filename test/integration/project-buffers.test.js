@@ -1,10 +1,10 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
+const fs = require("node:fs");
 const path = require("node:path");
 const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
-const temp = require("@lumine-code/fs-temp").track();
 
 const TextBuffer = require("../../src/text-buffer");
 const { useProjectFactory, useFixtureDirectory } = require("../helpers/project");
@@ -17,7 +17,8 @@ describe("Project buffers", () => {
 
   describe("when an editor is saved and the project has no path", () => {
     it("sets the project's path to the saved file's parent directory", async () => {
-      const tempFile = temp.openSync().path;
+      const tempFile = path.join(globalThis.createTempDirectory("project-buffer-"), "file");
+      fs.writeFileSync(tempFile, "", { flag: "wx", mode: 0o600 });
       lumine.project.setPaths([]);
       assert.equal(lumine.project.getPaths()[0], undefined);
       let editor = await lumine.workspace.open();

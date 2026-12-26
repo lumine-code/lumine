@@ -9,7 +9,6 @@ beforeEach((t) => {
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const { ipcRenderer } = require("electron");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 
 const { conditionPromise, waitForFrames } = require("../../spec/helpers/async-spec-helpers");
 
@@ -27,14 +26,6 @@ describe("WorkspaceElement", () => {
     ]) {
       assert.notEqual(window.customElements.get(`lumine-${name}`), undefined);
       assert.equal(window.customElements.get(`atom-${name}`), undefined);
-    }
-  });
-
-  afterEach(() => {
-    try {
-      temp.cleanupSync();
-    } catch {
-      // Do nothing
     }
   });
 
@@ -1112,7 +1103,10 @@ describe("WorkspaceElement", () => {
         ),
       );
 
-      const projectPaths = [temp.mkdirSync("dir1-"), temp.mkdirSync("dir2-")];
+      const projectPaths = [
+        globalThis.createTempDirectory("dir1-"),
+        globalThis.createTempDirectory("dir2-"),
+      ];
       lumine.project.setPaths(projectPaths);
 
       // No active item. Use first project directory.
@@ -1176,7 +1170,7 @@ describe("WorkspaceElement", () => {
       const workspaceElement = lumine.workspace.getElement();
       t.mock.method(ipcRenderer, "send", () => {});
 
-      const projectPath = temp.mkdirSync("dir1-");
+      const projectPath = globalThis.createTempDirectory("dir1-");
       lumine.project.setPaths([projectPath]);
       workspaceElement.runPackageSpecs({
         env: { LUMINE_GITHUB_BABEL_ENV: "coverage" },

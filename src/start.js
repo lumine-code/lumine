@@ -1,7 +1,6 @@
 require("./electron-rm-sync-compatibility");
 const { app, crashReporter } = require("electron");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp");
 const parseCommandLine = require("./parse-command-line");
 const { getAppArguments } = require("./parse-command-line-options");
 const { getReleaseChannel, getConfigFilePath } = require("./get-app-details.js");
@@ -96,7 +95,13 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     portable = luminePaths.configureProfile(app, {
       resourcePath: args.resourcePath,
       packageCommand: args.packageCommand,
-      userDataDir: args.userDataDir ?? (args.test ? temp.mkdirSync("lumine-test-data") : undefined),
+      userDataDir:
+        args.userDataDir ??
+        (args.test
+          ? require("node:fs").mkdtempSync(
+              path.join(require("node:os").tmpdir(), "lumine-test-data-"),
+            )
+          : undefined),
     });
   } catch (error) {
     console.error(`Cannot initialize the Lumine profile: ${error.message}`);

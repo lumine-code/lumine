@@ -2,7 +2,6 @@ const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { Item, usePanes } = require("../../helpers/pane-fixture");
 const Pane = require("../../../src/pane");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -227,7 +226,7 @@ describe("::saveItem", () => {
 });
 
 it("waits for all items to save before resolving", async () => {
-  const directory = temp.mkdirSync({ prefix: "lumine-test-pane-" });
+  const directory = globalThis.createTempDirectory("lumine-test-pane-");
   const fixture = path.resolve(__dirname, "../../../spec/fixtures/sample.js");
   const editors = [];
   const started = Promise.withResolvers();

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 const fs = require("node:fs");
 const RepositoryRegistry = require("../../src/repository-registry");
 const RepositoryDiscovery = require("../../src/repository-discovery");
@@ -25,7 +25,7 @@ describe("RepositoryRegistry routing", () => {
   });
 
   it("forwards passive repository state and detaches it when an entry is removed", async (t) => {
-    const repository = new FakeRepository(temp.mkdirSync("passive-repository-state"));
+    const repository = new FakeRepository(temporaryDirectory(t, "passive-repository-state"));
     const status = t.mock.method(repository, "scheduleStatusSnapshotRefresh");
     const refs = t.mock.method(repository, "scheduleRefsSnapshotRefresh");
     const changed = t.mock.fn();
@@ -48,7 +48,7 @@ describe("RepositoryRegistry routing", () => {
   });
 
   it("withdraws passive repository listeners when the registry is destroyed", (t) => {
-    const repository = new FakeRepository(temp.mkdirSync("passive-registry-destroy"));
+    const repository = new FakeRepository(temporaryDirectory(t, "passive-registry-destroy"));
     const entry = registry.register(repository);
     const dispose = t.mock.method(entry.cachedStateSubscription, "dispose");
     registry.destroy();
@@ -56,7 +56,7 @@ describe("RepositoryRegistry routing", () => {
   });
 
   it("notifies operation provider availability without creating implementations or reading snapshots", (t) => {
-    const repository = new FakeRepository(temp.mkdirSync("passive-provider-state"));
+    const repository = new FakeRepository(temporaryDirectory(t, "passive-provider-state"));
     registry.register(repository);
     const create = t.mock.fn(constant({ commit() {} }));
     const changed = t.mock.fn();
@@ -114,8 +114,8 @@ describe("RepositoryRegistry routing", () => {
     );
   });
 
-  it("finds a repository containing a project root", () => {
-    const workdir = temp.mkdirSync("containing-repository");
+  it("finds a repository containing a project root", (t) => {
+    const workdir = temporaryDirectory(t, "containing-repository");
     const rootPath = path.join(workdir, "packages", "editor");
     repositories.push(new FakeRepository(workdir));
 
@@ -125,8 +125,8 @@ describe("RepositoryRegistry routing", () => {
     assert.equal(registry.getForPath(path.join(rootPath, "src", "main.js")), repositories[0]);
   });
 
-  it("registers and routes a bare repository by its Git directory", () => {
-    const gitDirectory = temp.mkdirSync("bare-repository");
+  it("registers and routes a bare repository by its Git directory", (t) => {
+    const gitDirectory = temporaryDirectory(t, "bare-repository");
     const repository = new FakeRepository(null, gitDirectory);
 
     const entry = registry.register(repository);
@@ -139,8 +139,8 @@ describe("RepositoryRegistry routing", () => {
     );
   });
 
-  it("routes a path to the nearest nested repository", () => {
-    const outerPath = temp.mkdirSync("outer-repository");
+  it("routes a path to the nearest nested repository", (t) => {
+    const outerPath = temporaryDirectory(t, "outer-repository");
     const nestedPath = path.join(outerPath, "packages", "nested");
     const outer = new FakeRepository(outerPath);
     const nested = new FakeRepository(nestedPath);
@@ -153,8 +153,8 @@ describe("RepositoryRegistry routing", () => {
     assert.equal(registry.getForPath(path.join(nestedPath, "src", "main.js")), nested);
   });
 
-  it("prefers a deeper registered repository over a stale provider cache result", async () => {
-    const outerPath = temp.mkdirSync("cached-outer-repository");
+  it("prefers a deeper registered repository over a stale provider cache result", async (t) => {
+    const outerPath = temporaryDirectory(t, "cached-outer-repository");
     const nestedPath = path.join(outerPath, "nested");
     const outer = new FakeRepository(outerPath);
     const nested = new FakeRepository(nestedPath);
@@ -171,7 +171,7 @@ describe("RepositoryRegistry routing", () => {
   });
 
   it("routes cached paths without filesystem calls", (t) => {
-    const workdir = temp.mkdirSync("cached-routing-repository");
+    const workdir = temporaryDirectory(t, "cached-routing-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -184,8 +184,8 @@ describe("RepositoryRegistry routing", () => {
     assert.equal(fs.realpathSync.native.mock.callCount(), 0);
   });
 
-  it("reports every routing alias when a repository is added or removed", () => {
-    const workdir = temp.mkdirSync("aliased-routing-repository");
+  it("reports every routing alias when a repository is added or removed", (t) => {
+    const workdir = temporaryDirectory(t, "aliased-routing-repository");
     const repository = new FakeRepository(workdir);
     repository.openedWorkingDirectoryPath = path.join(
       path.dirname(workdir),
@@ -214,8 +214,8 @@ describe("RepositoryRegistry routing", () => {
     ]);
   });
 
-  it("does not remove and re-add a repository when roots are replaced inside it", () => {
-    const workdir = temp.mkdirSync("reconciled-repository");
+  it("does not remove and re-add a repository when roots are replaced inside it", (t) => {
+    const workdir = temporaryDirectory(t, "reconciled-repository");
     const repository = new FakeRepository(workdir);
     const changes = [];
     repositories.push(repository);
@@ -232,8 +232,8 @@ describe("RepositoryRegistry routing", () => {
     assert.deepEqual(changes[0].removed, []);
   });
 
-  it("adds a newly discovered alias to an existing routing entry", () => {
-    const workdir = temp.mkdirSync("late-routing-alias-repository");
+  it("adds a newly discovered alias to an existing routing entry", (t) => {
+    const workdir = temporaryDirectory(t, "late-routing-alias-repository");
     const aliasPath = path.join(path.dirname(workdir), "late-routing-alias");
     const repository = new FakeRepository(workdir);
     registry.register(repository);
@@ -245,9 +245,9 @@ describe("RepositoryRegistry routing", () => {
     assert.equal(registry.getForPath(path.join(aliasPath, "file.txt")), repository);
   });
 
-  it("classifies ref changes through a newly discovered Git-directory alias", () => {
-    const workdir = temp.mkdirSync("late-git-directory-alias");
-    const aliasPath = path.join(temp.mkdirSync("late-git-alias-parent"), "repository-link");
+  it("classifies ref changes through a newly discovered Git-directory alias", (t) => {
+    const workdir = temporaryDirectory(t, "late-git-directory-alias");
+    const aliasPath = path.join(temporaryDirectory(t, "late-git-alias-parent"), "repository-link");
     const repository = new FakeRepository(workdir);
     registry.register(repository);
     repository.addWorkingDirectoryAlias(aliasPath);
@@ -260,10 +260,13 @@ describe("RepositoryRegistry routing", () => {
     ]);
   });
 
-  it("transfers a retargeted alias to its newly discovered repository", () => {
-    const first = new FakeRepository(temp.mkdirSync("retargeted-alias-first"));
-    const second = new FakeRepository(temp.mkdirSync("retargeted-alias-second"));
-    const aliasPath = path.join(temp.mkdirSync("retargeted-alias-parent"), "repository-link");
+  it("transfers a retargeted alias to its newly discovered repository", (t) => {
+    const first = new FakeRepository(temporaryDirectory(t, "retargeted-alias-first"));
+    const second = new FakeRepository(temporaryDirectory(t, "retargeted-alias-second"));
+    const aliasPath = path.join(
+      temporaryDirectory(t, "retargeted-alias-parent"),
+      "repository-link",
+    );
     registry.register(first);
     registry.register(second);
     const firstHold = registry.retain(first);
@@ -281,9 +284,9 @@ describe("RepositoryRegistry routing", () => {
     secondHold.dispose();
   });
 
-  it("keeps root ownership while an asynchronous scan resolves a replacement alias", async () => {
-    const workdir = temp.mkdirSync("aliased-root-repository");
-    const aliasParent = temp.mkdirSync("aliased-root-parent");
+  it("keeps root ownership while an asynchronous scan resolves a replacement alias", async (t) => {
+    const workdir = temporaryDirectory(t, "aliased-root-repository");
+    const aliasParent = temporaryDirectory(t, "aliased-root-parent");
     const aliasPath = path.join(aliasParent, "repository-link");
     fs.symlinkSync(workdir, aliasPath, process.platform === "win32" ? "junction" : "dir");
     const repository = new FakeRepository(workdir);
@@ -306,13 +309,13 @@ describe("RepositoryRegistry routing", () => {
     assert.ok(!changes.flatMap(({ removed }) => removed).includes(repository));
   });
 
-  it("releases a pending root reconciliation lease when the project detaches", () => {
-    const workdir = temp.mkdirSync("detached-root-reconciliation");
+  it("releases a pending root reconciliation lease when the project detaches", (t) => {
+    const workdir = temporaryDirectory(t, "detached-root-reconciliation");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
 
-    registry.setProjectRoots([directoryFor(temp.mkdirSync("replacement-root"))]);
+    registry.setProjectRoots([directoryFor(temporaryDirectory(t, "replacement-root"))]);
     assert.equal(registry.entryByRepository.get(repository).pendingRootReconciliation, true);
     registry.detachProject(project);
 
@@ -320,8 +323,8 @@ describe("RepositoryRegistry routing", () => {
     assert.deepEqual(registry.getRepositories(), []);
   });
 
-  it("keeps a repository until its last root owner is removed", () => {
-    const workdir = temp.mkdirSync("multi-root-repository");
+  it("keeps a repository until its last root owner is removed", (t) => {
+    const workdir = temporaryDirectory(t, "multi-root-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
 
@@ -339,8 +342,8 @@ describe("RepositoryRegistry routing", () => {
     assert.equal(repository.isDestroyed(), true);
   });
 
-  it("reports repository aliases when a root change removes its last owner", () => {
-    const workdir = temp.mkdirSync("removed-root-alias-repository");
+  it("reports repository aliases when a root change removes its last owner", (t) => {
+    const workdir = temporaryDirectory(t, "removed-root-alias-repository");
     const repository = new FakeRepository(workdir);
     repository.openedWorkingDirectoryPath = path.join(path.dirname(workdir), "removed-root-alias");
     repositories.push(repository);
@@ -358,8 +361,8 @@ describe("RepositoryRegistry routing", () => {
     }
   });
 
-  it("keeps a pinned repository after its root is removed", () => {
-    const workdir = temp.mkdirSync("pinned-repository");
+  it("keeps a pinned repository after its root is removed", (t) => {
+    const workdir = temporaryDirectory(t, "pinned-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
 
@@ -375,8 +378,8 @@ describe("RepositoryRegistry routing", () => {
     assert.equal(repository.isDestroyed(), true);
   });
 
-  it("keeps a repository alive until an operation completes", async () => {
-    const workdir = temp.mkdirSync("operation-owned-repository");
+  it("keeps a repository alive until an operation completes", async (t) => {
+    const workdir = temporaryDirectory(t, "operation-owned-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -395,7 +398,7 @@ describe("RepositoryRegistry routing", () => {
   });
 
   it("preserves a generic operation failure alongside an error pruning its last repository lease", async (t) => {
-    const workdir = temp.mkdirSync("failed-generic-operation-prune");
+    const workdir = temporaryDirectory(t, "failed-generic-operation-prune");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);

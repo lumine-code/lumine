@@ -1,7 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("node:fs");
 
 const { calledWith } = require("../helpers/environment");
@@ -305,7 +304,7 @@ describe("Environment API", () => {
     let fileToBeTrashed, tempDir;
 
     beforeEach((testContext) => {
-      tempDir = temp.mkdirSync("trash-item-");
+      tempDir = globalThis.createTempDirectory("trash-item-");
       fileToBeTrashed = path.join(tempDir, "file-1.txt");
       fs.writeFileSync(fileToBeTrashed, "test file");
 

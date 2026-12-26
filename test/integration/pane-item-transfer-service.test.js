@@ -4,7 +4,6 @@ const path = require("path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { Disposable } = require("@lumine-code/event-kit");
-const temp = require("@lumine-code/fs-temp").track();
 const PaneItemTransferService = require("../../src/pane-item-transfer-service");
 const WorkspaceDropManager = require("../../src/workspace-drop-manager");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
@@ -468,7 +467,7 @@ describe("PaneItemTransferService", () => {
   ]) {
     it(`restores the viewport after a rejected transfer ${action}`, async (t) => {
       globalThis.attachToDOM(lumine.workspace.getElement());
-      const file = path.join(temp.mkdirSync(), "long-file.txt");
+      const file = path.join(globalThis.createTempDirectory(), "long-file.txt");
       const text = Array.from({ length: 240 }, (_, row) => `source row-${row}`).join("\n");
       fs.writeFileSync(file, text);
       const target = await lumine.workspace.open(file, { pane: targetPane });

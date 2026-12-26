@@ -4,8 +4,6 @@ const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
 
-const temp = require("@lumine-code/fs-temp").track();
-
 const SecretStore = require("../../src/secret-store");
 
 // A stand-in for Electron's safeStorage that "encrypts" by prefixing, so the
@@ -30,7 +28,7 @@ describe("SecretStore", () => {
   let storagePath;
 
   beforeEach(() => {
-    storagePath = path.join(temp.mkdirSync("secret-store"), "secret-store.json");
+    storagePath = path.join(globalThis.createTempDirectory("secret-store"), "secret-store.json");
   });
 
   it("encrypts, persists, and reads back a secret", async () => {

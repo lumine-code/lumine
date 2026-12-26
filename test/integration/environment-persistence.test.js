@@ -1,7 +1,6 @@
 const { describe, it, beforeEach, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const crypto = require("node:crypto");
 const Environment = require("../../src/environment");
 const { getProjectStateKey, getWindowProjectStateKey } = require("../../src/project-state-keys");
@@ -56,7 +55,10 @@ describe("Environment persistence", () => {
   });
 
   it("selects the state based on the current project paths", async (testContext) => {
-    const [dir1, dir2] = [temp.mkdirSync("dir1-"), temp.mkdirSync("dir2-")];
+    const [dir1, dir2] = [
+      globalThis.createTempDirectory("dir1-"),
+      globalThis.createTempDirectory("dir2-"),
+    ];
 
     const loadSettings = Object.assign(lumine.applicationDelegate.getWindowLoadSettings(), {
       initialProjectRoots: [dir1],
@@ -83,7 +85,7 @@ describe("Environment persistence", () => {
   });
 
   it("keeps independent states for two windows with the same project", async (testContext) => {
-    const projectPath = temp.mkdirSync("shared-project-");
+    const projectPath = globalThis.createTempDirectory("shared-project-");
     const first = buildPersistentEnvironment("11111111-1111-4111-8111-111111111111");
     const second = buildPersistentEnvironment("22222222-2222-4222-8222-222222222222", {
       adoptionAllowed: false,
@@ -137,8 +139,8 @@ describe("Environment persistence", () => {
   });
 
   it("uses the captured snapshot's roots if direct path changes occur during preparation", async (testContext) => {
-    const first = temp.mkdirSync("capture-first-");
-    const second = temp.mkdirSync("capture-second-");
+    const first = globalThis.createTempDirectory("capture-first-");
+    const second = globalThis.createTempDirectory("capture-second-");
     const environment = buildPersistentEnvironment(crypto.randomUUID());
     environment.project.setPaths([first]);
     const snapshot = {
@@ -155,7 +157,7 @@ describe("Environment persistence", () => {
   });
 
   it("adopts the latest project state into a window with no private history", async (testContext) => {
-    const projectPath = temp.mkdirSync("adopted-project-");
+    const projectPath = globalThis.createTempDirectory("adopted-project-");
     const source = buildPersistentEnvironment("33333333-3333-4333-8333-333333333333");
     const target = buildPersistentEnvironment("44444444-4444-4444-8444-444444444444");
     source.project.setPaths([projectPath]);
@@ -172,7 +174,7 @@ describe("Environment persistence", () => {
   });
 
   it("does not adopt another window's state when coordination refuses it", async (testContext) => {
-    const projectPath = temp.mkdirSync("active-project-");
+    const projectPath = globalThis.createTempDirectory("active-project-");
     const source = buildPersistentEnvironment("55555555-5555-4555-8555-555555555555");
     const target = buildPersistentEnvironment("66666666-6666-4666-8666-666666666666", {
       adoptionAllowed: false,
@@ -185,7 +187,7 @@ describe("Environment persistence", () => {
   });
 
   it("removes an index entry that points at missing state", async () => {
-    const projectPath = temp.mkdirSync("missing-project-state-");
+    const projectPath = globalThis.createTempDirectory("missing-project-state-");
     const environment = buildPersistentEnvironment("77777777-7777-4777-8777-777777777777");
     const projectKey = getProjectStateKey([projectPath]);
     await environment.projectStateIndex.save(projectKey, "missing-private-state");
@@ -195,7 +197,7 @@ describe("Environment persistence", () => {
   });
 
   it("preserves a delegated project-state read failure when releasing its reservation also fails", async (testContext) => {
-    const projectPath = temp.mkdirSync("failed-project-adoption-");
+    const projectPath = globalThis.createTempDirectory("failed-project-adoption-");
     const environment = buildPersistentEnvironment(crypto.randomUUID());
     const readError = new Error("Could not read adopted project state");
     const releaseError = new Error("Could not release project-state reservation");

@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const crypto = require("crypto");
 const { EventEmitter } = require("events");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("./temp-directory");
 const electron = require("electron");
 const LumineApplication = require("../../src/lumine-application");
 const { mkdir, writeFile } = require("node:fs/promises");
@@ -195,12 +195,12 @@ class StubWindow extends EventEmitter {
 }
 
 class LaunchScenario {
-  constructor(mock) {
-    this.mock = mock;
+  constructor(t) {
+    this.mock = t.mock;
 
     this.applications = new Set();
     this.windows = new Set();
-    this.root = null;
+    this.root = temporaryDirectory(t, "lumine-launch-");
     this.lumineHome = null;
     this.projectRootPool = new Map();
     this.filePathPool = new Map();
@@ -212,7 +212,6 @@ class LaunchScenario {
 
   async init() {
     delete process.env.LUMINE_DEV_MODE;
-    this.root = temp.mkdirSync("launch-");
     this.lumineHome = path.join(this.root, ".lumine");
     process.env.LUMINE_HOME = this.lumineHome;
     await Promise.all(

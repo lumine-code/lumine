@@ -1,19 +1,17 @@
-const { describe, beforeEach, afterEach, it } = require("node:test");
+const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
-const path = require("path");
-const fs = require("@lumine-code/fs-plus");
+const temporaryDirectory = require("../helpers/temp-directory");
+const path = require("node:path");
+const fs = require("node:fs");
 const FileSystemBlobStore = require("../../src/file-system-blob-store");
 
 describe("FileSystemBlobStore", () => {
   let storageDirectory, blobStore;
 
-  beforeEach(() => {
-    storageDirectory = temp.path("lumine-spec-filesystemblobstore");
+  beforeEach((t) => {
+    storageDirectory = path.join(temporaryDirectory(t, "lumine-blob-store-"), "store");
     blobStore = FileSystemBlobStore.load(storageDirectory);
   });
-
-  afterEach(() => fs.removeSync(storageDirectory));
 
   it("is empty when the file doesn't exist", () => {
     assert.equal(blobStore.get("foo"), undefined);

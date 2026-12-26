@@ -1,6 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
 
@@ -20,8 +20,8 @@ describe("RepositoryRegistry workflows", () => {
   describe("repository workflows", () => {
     let repository, operations, calls;
 
-    beforeEach(() => {
-      const workdir = temp.mkdirSync("repository-workflow");
+    beforeEach((t) => {
+      const workdir = temporaryDirectory(t, "repository-workflow");
       repository = new FakeRepository(workdir);
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(workdir)]);

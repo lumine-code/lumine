@@ -4,7 +4,6 @@ const GitRunner = require("../../src/git-runner");
 const { Semaphore } = GitRunner;
 const path = require("path");
 const fs = require("fs");
-const temp = require("@lumine-code/fs-temp").track();
 const GitWorkspaceOperations = require("../../src/git-workspace-operations");
 const createGitHostOps = require("../../src/git-host-ops");
 
@@ -402,7 +401,7 @@ describe("GitRunner path binding with system Git", () => {
   let runner, workingDirectory, remote, descriptor, publicHead, namespaceHead;
 
   beforeEach(async () => {
-    const root = temp.mkdirSync("git-runner-namespace-");
+    const root = globalThis.createTempDirectory("git-runner-namespace-");
     workingDirectory = path.join(root, "client");
     remote = path.join(root, "remote.git");
     fs.mkdirSync(workingDirectory);

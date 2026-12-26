@@ -2,7 +2,6 @@ const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 const Project = require("../../src/project");
 const RepositoryDiscovery = require("../../src/repository-discovery");
@@ -48,7 +47,7 @@ describe("Project repositories", () => {
     });
 
     it("uses it to create repositories for any paths that need one", async () => {
-      const projectPath = temp.mkdirSync("lumine-project");
+      const projectPath = globalThis.createTempDirectory("lumine-project");
       lumine.project.setPaths([projectPath]);
       assert.equal(lumine.repositories.getForPath(projectPath), null);
 
@@ -84,14 +83,14 @@ describe("Project repositories", () => {
       );
 
       disposable.dispose();
-      const projectPath = temp.mkdirSync("lumine-project");
+      const projectPath = globalThis.createTempDirectory("lumine-project");
       lumine.project.addPath(projectPath);
       assert.equal(lumine.repositories.getForPath(projectPath), null);
     });
 
     it("discards an in-flight result from a provider that was removed", async () => {
       lumine.project.setPaths([]);
-      const projectPath = temp.mkdirSync("removed-repository-provider");
+      const projectPath = globalThis.createTempDirectory("removed-repository-provider");
       let resolveRepository;
       const disposable = lumine.packages.serviceHub.provide(
         "project.repository-provider",
@@ -173,7 +172,7 @@ describe("Project repositories", () => {
     });
 
     it("uses the provider's custom directories for any paths that it handles", () => {
-      const localPath = temp.mkdirSync("local-path");
+      const localPath = globalThis.createTempDirectory("local-path");
       const remotePath = "ssh://foreign-directory:8080/does-exist";
 
       lumine.project.setPaths([localPath, remotePath]);
@@ -286,7 +285,7 @@ describe("Project repositories", () => {
     });
 
     it("resolves to null when the path is not inside a repository", async () => {
-      const dir = temp.mkdirSync("linter-no-repo");
+      const dir = globalThis.createTempDirectory("linter-no-repo");
       assert.equal(await lumine.project.repositoryForPath(path.join(dir, "file.txt")), null);
     });
 
@@ -327,7 +326,7 @@ describe("Project repositories", () => {
       };
       const project = projectWithRepositoryProviders([slowProvider, fastProvider]);
       const pending = project.repositoryForPathFromProviders(
-        path.join(temp.mkdirSync("provider-aggregate"), "file.txt"),
+        path.join(globalThis.createTempDirectory("provider-aggregate"), "file.txt"),
         { refresh: true },
       );
       await nextTurn();
@@ -356,7 +355,7 @@ describe("Project repositories", () => {
       };
       const project = projectWithRepositoryProviders([rejectingProvider, sweepingProvider]);
       const pending = project.repositoryForPathFromProviders(
-        path.join(temp.mkdirSync("rejecting-provider-aggregate"), "file.txt"),
+        path.join(globalThis.createTempDirectory("rejecting-provider-aggregate"), "file.txt"),
         { refresh: true },
       );
       await assert.rejects(pending, { message: /provider failed/ });
@@ -374,11 +373,11 @@ describe("Project repositories", () => {
     it("invokes the observer with current and future repositories", async () => {
       const observed = [];
 
-      const directory1 = temp.mkdirSync("git-repo1");
+      const directory1 = globalThis.createTempDirectory("git-repo1");
       const gitDirPath1 = fs.absolute(path.join(specRoot, "fixtures", "git", "master.git"));
       fs.copySync(gitDirPath1, path.join(directory1, ".git"));
 
-      const directory2 = temp.mkdirSync("git-repo2");
+      const directory2 = globalThis.createTempDirectory("git-repo2");
       const gitDirPath2 = fs.absolute(
         path.join(specRoot, "fixtures", "git", "repo-with-submodules", "git.git"),
       );
@@ -414,7 +413,7 @@ describe("Project repositories", () => {
       const observed = [];
       const disposable = lumine.repositories.onDidAddRepository((repo) => observed.push(repo));
 
-      const projectRootPath = temp.mkdirSync();
+      const projectRootPath = globalThis.createTempDirectory();
       const fixtureRepoPath = fs.absolute(path.join(specRoot, "fixtures", "git", "master.git"));
       fs.copySync(fixtureRepoPath, path.join(projectRootPath, ".git"));
 
@@ -434,7 +433,7 @@ describe("Project repositories", () => {
       const observed = [];
       const disposable = lumine.repositories.onDidAddRepository((repo) => observed.push(repo));
 
-      const projectRootPath = temp.mkdirSync();
+      const projectRootPath = globalThis.createTempDirectory();
       const fixtureRepoPath = fs.absolute(path.join(specRoot, "fixtures", "git", "master.git"));
       fs.copySync(fixtureRepoPath, path.join(projectRootPath, ".git"));
 
@@ -457,7 +456,7 @@ describe("Project repositories", () => {
       const observed = [];
       const disposable = lumine.repositories.onDidAddRepository((repo) => observed.push(repo));
 
-      const projectPath = temp.mkdirSync("not-a-repository");
+      const projectPath = globalThis.createTempDirectory("not-a-repository");
       lumine.project.addPath(projectPath);
       assert.equal(await lumine.repositories.resolveForPath(projectPath), null);
       assert.equal(

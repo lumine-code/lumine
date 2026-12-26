@@ -2,7 +2,6 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 
 const GitRunner = require("../../src/git-runner");
 const GitRepositoryStatusProvider = require("../../src/git-repository-status-provider");
@@ -10,7 +9,7 @@ const { parseStatusSnapshot } = require("../../src/repository-status-snapshot");
 
 describe("Git status content verification", () => {
   async function fixture(names = ["LICENSE"], { attributes, autocrlf = "true" } = {}) {
-    const workingDirectory = temp.mkdirSync("git-status-content-");
+    const workingDirectory = globalThis.createTempDirectory("git-status-content-");
     const gitDirectory = path.join(workingDirectory, ".git");
     const runner = new GitRunner();
     const options = { repositoryDescriptor: { workingDirectory, gitDirectory } };

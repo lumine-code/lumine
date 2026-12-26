@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 const fs = require("node:fs");
 
 const {
@@ -23,7 +23,7 @@ describe("RepositoryRegistry move discovery", () => {
   });
 
   it("replaces a repository moved within one watched project root", async (t) => {
-    const rootPath = temp.mkdirSync("moved-within-root");
+    const rootPath = temporaryDirectory(t, "moved-within-root");
     const originalPath = path.join(rootPath, "original");
     const movedPath = path.join(rootPath, "renamed");
     fs.mkdirSync(originalPath);
@@ -53,8 +53,8 @@ describe("RepositoryRegistry move discovery", () => {
     assert.equal(registry.notificationManager.addWarning.mock.callCount(), 0);
   });
 
-  it("reconciles a created path after background refresh removes the old repository", async () => {
-    const rootPath = temp.mkdirSync("background-moved-repository-root");
+  it("reconciles a created path after background refresh removes the old repository", async (t) => {
+    const rootPath = temporaryDirectory(t, "background-moved-repository-root");
     const originalPath = path.join(rootPath, "original");
     const movedPath = path.join(rootPath, "renamed");
     fs.mkdirSync(originalPath);
@@ -77,8 +77,8 @@ describe("RepositoryRegistry move discovery", () => {
     assert.deepEqual(registry.getRepositories(), [moved]);
   });
 
-  it("rediscovers a nested repository from condensed parent move events", async () => {
-    const rootPath = temp.mkdirSync("condensed-parent-move-root");
+  it("rediscovers a nested repository from condensed parent move events", async (t) => {
+    const rootPath = temporaryDirectory(t, "condensed-parent-move-root");
     const originalParentPath = path.join(rootPath, "packages");
     const movedParentPath = path.join(rootPath, "packages-renamed");
     const nestedPath = path.join(originalParentPath, "nested-repository");
@@ -104,8 +104,8 @@ describe("RepositoryRegistry move discovery", () => {
     assert.equal(registry.getForPath(movedNestedPath), moved);
   });
 
-  it("enriches an unavailable tombstone with a later condensed parent deletion", async () => {
-    const rootPath = temp.mkdirSync("late-condensed-parent-move-root");
+  it("enriches an unavailable tombstone with a later condensed parent deletion", async (t) => {
+    const rootPath = temporaryDirectory(t, "late-condensed-parent-move-root");
     const originalParentPath = path.join(rootPath, "packages");
     const movedParentPath = path.join(rootPath, "packages-renamed");
     const nestedPath = path.join(originalParentPath, "nested-repository");
@@ -129,9 +129,9 @@ describe("RepositoryRegistry move discovery", () => {
     assert.equal(registry.getForPath(movedNestedPath), moved);
   });
 
-  it("does not commit a moved repository outside every project root", async () => {
-    const rootPath = temp.mkdirSync("out-of-root-move-root");
-    const outsideRoot = temp.mkdirSync("out-of-root-move-destination");
+  it("does not commit a moved repository outside every project root", async (t) => {
+    const rootPath = temporaryDirectory(t, "out-of-root-move-root");
+    const outsideRoot = temporaryDirectory(t, "out-of-root-move-destination");
     const originalPath = path.join(rootPath, "repository");
     const movedPath = path.join(outsideRoot, "repository");
     const original = new FakeRepository(originalPath);
@@ -153,10 +153,10 @@ describe("RepositoryRegistry move discovery", () => {
   });
 
   it("rediscovers a moved markerless core.worktree from its known Git directory", async (t) => {
-    const rootPath = temp.mkdirSync("moved-configured-worktree-root");
+    const rootPath = temporaryDirectory(t, "moved-configured-worktree-root");
     const originalPath = path.join(rootPath, "original");
     const movedPath = path.join(rootPath, "renamed");
-    const gitDirectory = temp.mkdirSync("moved-configured-worktree-gitdir");
+    const gitDirectory = temporaryDirectory(t, "moved-configured-worktree-gitdir");
     fs.mkdirSync(originalPath);
     const original = new FakeRepository(originalPath, gitDirectory);
     repositories.push(original);
@@ -192,8 +192,8 @@ describe("RepositoryRegistry move discovery", () => {
     assert.deepEqual(registry.getRepositories(), [moved]);
   });
 
-  it("keeps discovery opt-in for an unknown moved repository", async () => {
-    const rootPath = temp.mkdirSync("unknown-renamed-repository-root");
+  it("keeps discovery opt-in for an unknown moved repository", async (t) => {
+    const rootPath = temporaryDirectory(t, "unknown-renamed-repository-root");
     const originalPath = path.join(rootPath, "original");
     const movedPath = path.join(rootPath, "renamed");
     fs.mkdirSync(originalPath);
@@ -242,7 +242,7 @@ describe("RepositoryRegistry move discovery", () => {
   });
 
   it("does not pair a removed repository with an unrelated created repository", async (t) => {
-    const rootPath = temp.mkdirSync("unrelated-repository-correlation-root");
+    const rootPath = temporaryDirectory(t, "unrelated-repository-correlation-root");
     const removedPath = path.join(rootPath, "removed");
     const createdPath = path.join(rootPath, "created");
     fs.mkdirSync(removedPath);
@@ -267,7 +267,7 @@ describe("RepositoryRegistry move discovery", () => {
   });
 
   it("does not rediscover a Git directory renamed away from its .git marker", async (t) => {
-    const workingDirectory = temp.mkdirSync("renamed-marker-worktree");
+    const workingDirectory = temporaryDirectory(t, "renamed-marker-worktree");
     const markerPath = path.join(workingDirectory, ".git");
     const renamedMarkerPath = path.join(workingDirectory, ".git-old");
     const original = new FakeRepository(workingDirectory);
@@ -295,7 +295,7 @@ describe("RepositoryRegistry move discovery", () => {
   });
 
   it("does not run repository discovery for an ordinary created directory", async (t) => {
-    const rootPath = temp.mkdirSync("ordinary-created-directory-root");
+    const rootPath = temporaryDirectory(t, "ordinary-created-directory-root");
     const repository = new FakeRepository(rootPath);
     repositories.push(repository);
     const discover = t.mock.method(project, "repositoryForPathFromProviders");
@@ -311,8 +311,8 @@ describe("RepositoryRegistry move discovery", () => {
     assert.equal(discover.mock.callCount(), 0);
   });
 
-  it("removes a nested repository from one condensed parent-directory event", async () => {
-    const rootPath = temp.mkdirSync("nested-parent-removal-root");
+  it("removes a nested repository from one condensed parent-directory event", async (t) => {
+    const rootPath = temporaryDirectory(t, "nested-parent-removal-root");
     const parentPath = path.join(rootPath, "packages");
     const movedParentPath = path.join(rootPath, "packages-moved");
     const workingDirectory = path.join(parentPath, "nested-repository");
@@ -336,8 +336,8 @@ describe("RepositoryRegistry move discovery", () => {
     }
   });
 
-  it("removes a stale repository when its background refresh reports it unavailable", () => {
-    const workingDirectory = temp.mkdirSync("unavailable-repository");
+  it("removes a stale repository when its background refresh reports it unavailable", (t) => {
+    const workingDirectory = temporaryDirectory(t, "unavailable-repository");
     const repository = new FakeRepository(workingDirectory);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workingDirectory)], { scan: false });
@@ -348,9 +348,9 @@ describe("RepositoryRegistry move discovery", () => {
     assert.deepEqual(registry.getRepositories(), []);
   });
 
-  it("removes a repository when its gitfile marker is retargeted in place", async () => {
-    const workingDirectory = temp.mkdirSync("retargeted-marker-worktree");
-    const metadataRoot = temp.mkdirSync("retargeted-marker-metadata");
+  it("removes a repository when its gitfile marker is retargeted in place", async (t) => {
+    const workingDirectory = temporaryDirectory(t, "retargeted-marker-worktree");
+    const metadataRoot = temporaryDirectory(t, "retargeted-marker-metadata");
     const gitDirectory = path.join(metadataRoot, "original.git");
     const replacementGitDirectory = path.join(metadataRoot, "replacement.git");
     const repository = new FakeRepository(workingDirectory, gitDirectory);
@@ -375,9 +375,9 @@ describe("RepositoryRegistry move discovery", () => {
     pin.dispose();
   });
 
-  it("keeps a valid markerless core.worktree repository", async () => {
-    const workingDirectory = temp.mkdirSync("configured-worktree");
-    const metadataRoot = temp.mkdirSync("configured-worktree-metadata");
+  it("keeps a valid markerless core.worktree repository", async (t) => {
+    const workingDirectory = temporaryDirectory(t, "configured-worktree");
+    const metadataRoot = temporaryDirectory(t, "configured-worktree-metadata");
     const gitDirectory = path.join(metadataRoot, "repository.git");
     const repository = new FakeRepository(workingDirectory, gitDirectory);
     fs.writeFileSync(
@@ -404,7 +404,7 @@ describe("RepositoryRegistry move discovery", () => {
   });
 
   it("validates a repository once for a large batch of deleted paths", async (t) => {
-    const workingDirectory = temp.mkdirSync("deleted-path-batch-repository");
+    const workingDirectory = temporaryDirectory(t, "deleted-path-batch-repository");
     const repository = new FakeRepository(workingDirectory);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workingDirectory)], { scan: false });

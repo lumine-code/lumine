@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp");
 const { configureProfile } = require("../../src/lumine-paths");
 
 describe("Lumine profile paths", () => {
@@ -13,7 +12,7 @@ describe("Lumine profile paths", () => {
     originalLumineHome = process.env.LUMINE_HOME;
     delete process.env.LUMINE_HOME;
 
-    root = temp.mkdirSync("lumine-profile-spec");
+    root = globalThis.createTempDirectory("lumine-profile-spec");
     appDirectory = path.join(root, "app");
     fs.mkdirSync(appDirectory);
     legacyHome = path.join(root, ".lumine");

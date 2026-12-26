@@ -2,7 +2,6 @@ const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp");
 const resolveSpecPackagePaths = require("../../spec/helpers/spec-package-paths");
 
 describe("spec package dependencies", () => {
@@ -31,7 +30,7 @@ describe("spec package dependencies", () => {
   }
 
   beforeEach(() => {
-    root = temp.mkdirSync("spec-package-paths-");
+    root = globalThis.createTempDirectory("spec-package-paths-");
     subject = makePackage(path.join(root, "subject"), "subject", { specPackages: ["peer"] });
     userHome = path.join(root, "private-home");
     resourcePath = path.join(root, "editor");
@@ -51,12 +50,16 @@ describe("spec package dependencies", () => {
     assert.equal(resolve().packages.get("peer"), installed);
   });
 
-  it("keeps the spec window's provisioned packages through per-spec temporary cleanup", () => {
+  it("keeps the spec window's provisioned packages through per-spec temporary cleanup", async () => {
     const { lumineHome, specPackages } = require("../../spec/helpers/build-environment");
     const packageNames = [...specPackages.packages.keys()];
     assert.ok(packageNames.length > 0);
 
-    temp.cleanupSync();
+    const fixtures = require("../../spec/helpers/temporary-directories")(lumineHome);
+    const scratch = fixtures.createTempDirectory("disposable-");
+    fs.writeFileSync(path.join(scratch, "file"), "scratch");
+    await fixtures.cleanup();
+    assert.equal(fs.existsSync(scratch), false);
 
     assert.equal(fs.existsSync(lumineHome), true);
     for (const name of packageNames) {

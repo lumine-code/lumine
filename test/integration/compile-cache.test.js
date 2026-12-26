@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const babelCompiler = require("../../src/babel");
 const CompileCache = require("../../src/compile-cache");
 const { compile } = babelCompiler;
@@ -12,7 +11,7 @@ describe("CompileCache", () => {
 
   beforeEach((t) => {
     fixtures = lumine.project.getPaths()[0];
-    lumineHome = temp.mkdirSync("fake-lumine-home");
+    lumineHome = globalThis.createTempDirectory("fake-lumine-home");
     originalCacheDir = CompileCache.getCacheDirectory();
 
     CompileCache.resetCacheStats();
@@ -22,11 +21,6 @@ describe("CompileCache", () => {
 
   afterEach(() => {
     CompileCache.setCacheDirectory(originalCacheDir);
-    try {
-      temp.cleanupSync();
-    } catch {
-      /* ignore cleanup failure */
-    }
   });
 
   describe("addPathToCache(filePath, lumineHome)", () => {
@@ -92,7 +86,7 @@ describe("CompileCache", () => {
     });
 
     it("does not reuse compiled TypeScript for identical source in a TSX file", function () {
-      const directory = temp.mkdirSync("typescript-cache-extensions");
+      const directory = globalThis.createTempDirectory("typescript-cache-extensions");
       const tsPath = path.join(directory, "same.ts");
       const tsxPath = path.join(directory, "same.tsx");
       const source = "export const value: number = 42;";
@@ -108,7 +102,7 @@ describe("CompileCache", () => {
     });
 
     it("keeps each file's source map when TypeScript source is identical", function () {
-      const directory = temp.mkdirSync("typescript-cache-paths");
+      const directory = globalThis.createTempDirectory("typescript-cache-paths");
       const firstPath = path.join(directory, "first.ts");
       const secondPath = path.join(directory, "second.ts");
       const source = "export const value: number = 42;";

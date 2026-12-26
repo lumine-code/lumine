@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
 
@@ -15,8 +15,8 @@ describe("RepositoryRegistry workspace operations", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
-  it("initializes and registers a repository through a workspace provider", async () => {
-    const workdir = temp.mkdirSync("initialized-repository");
+  it("initializes and registers a repository through a workspace provider", async (t) => {
+    const workdir = temporaryDirectory(t, "initialized-repository");
     let initializeOptions;
     registry.addOperationProvider({
       async initializeRepository(directoryPath, options) {
@@ -38,8 +38,8 @@ describe("RepositoryRegistry workspace operations", () => {
     assert.equal(repository.isDestroyed(), true);
   });
 
-  it("clones and registers a repository through a workspace provider", async () => {
-    const destinationPath = path.join(temp.mkdirSync("clone-parent"), "cloned");
+  it("clones and registers a repository through a workspace provider", async (t) => {
+    const destinationPath = path.join(temporaryDirectory(t, "clone-parent"), "cloned");
     let cloneArguments;
     registry.addOperationProvider({
       async cloneRepository(remoteUrl, workdir, options) {
@@ -65,7 +65,7 @@ describe("RepositoryRegistry workspace operations", () => {
     let destination, created, initialize, clone, provider;
 
     beforeEach((t) => {
-      destination = path.join(temp.mkdirSync("queued-workspace-operations"), "repository");
+      destination = path.join(temporaryDirectory(t, "queued-workspace-operations"), "repository");
       created = { created: true };
       t.mock.method(registry.operationManager, "registerCreatedRepository", async () => created);
       initialize = t.mock.fn(async () => undefined);
@@ -174,11 +174,11 @@ describe("RepositoryRegistry workspace operations", () => {
       assert.equal(clone.mock.calls.at(-1).arguments[0], "successor");
     });
 
-    it("runs repository creation at different destinations in parallel", async () => {
+    it("runs repository creation at different destinations in parallel", async (t) => {
       const writes = Promise.withResolvers();
       initialize.mock.mockImplementation(() => writes.promise);
       clone.mock.mockImplementation(() => writes.promise);
-      const other = path.join(temp.mkdirSync("parallel-workspace-operation"), "repository");
+      const other = path.join(temporaryDirectory(t, "parallel-workspace-operation"), "repository");
       const first = registry.initialize(destination);
       const second = registry.clone("remote", other);
       await nextTurn();
@@ -249,11 +249,11 @@ describe("RepositoryRegistry workspace operations", () => {
       assert.deepEqual(registry.getPendingOperations(), []);
     });
 
-    it("preserves shared ids and insertion order across workspace keys and each original aliased path", async () => {
+    it("preserves shared ids and insertion order across workspace keys and each original aliased path", async (t) => {
       const writes = Promise.withResolvers();
       initialize.mock.mockImplementation(() => writes.promise);
       clone.mock.mockImplementation(() => writes.promise);
-      const repository = new FakeRepository(temp.mkdirSync("shared-operation-ids"));
+      const repository = new FakeRepository(temporaryDirectory(t, "shared-operation-ids"));
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(repository.getWorkingDirectory())]);
       registry.addOperationProvider({
@@ -268,7 +268,7 @@ describe("RepositoryRegistry workspace operations", () => {
       registry.onDidQueueOperation((operation) => events.push(operation));
       registry.onDidStartOperation((operation) => events.push(operation));
       registry.onDidFinishOperation((operation) => events.push(operation));
-      const other = path.join(temp.mkdirSync("workspace-metadata-key"), "repository");
+      const other = path.join(temporaryDirectory(t, "workspace-metadata-key"), "repository");
       const alias = `${destination}${path.sep}child${path.sep}..`;
       const repositoryWrite = repository.getOperations().commit("held");
       const first = registry.initialize(destination);
@@ -347,8 +347,8 @@ describe("RepositoryRegistry workspace operations", () => {
     }
   });
 
-  it("returns null from add when a newly discovered repository is destroyed before its continuation", async () => {
-    const workdir = temp.mkdirSync("destroyed-before-add-continuation");
+  it("returns null from add when a newly discovered repository is destroyed before its continuation", async (t) => {
+    const workdir = temporaryDirectory(t, "destroyed-before-add-continuation");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.onDidAddRepository(() => queueMicrotask(() => registry.destroy()));
@@ -359,8 +359,8 @@ describe("RepositoryRegistry workspace operations", () => {
     assert.deepEqual(registry.getRepositories(), []);
   });
 
-  it("reports shutdown during real creation discovery without a missing-entry TypeError or discovery error", async () => {
-    const workdir = temp.mkdirSync("destroyed-during-created-repository-discovery");
+  it("reports shutdown during real creation discovery without a missing-entry TypeError or discovery error", async (t) => {
+    const workdir = temporaryDirectory(t, "destroyed-during-created-repository-discovery");
     registry.addOperationProvider({
       initializeRepository(directory) {
         repositories.push(new FakeRepository(directory));
@@ -377,8 +377,11 @@ describe("RepositoryRegistry workspace operations", () => {
     assert.deepEqual(registry.getPendingOperations(), []);
   });
 
-  it("serializes initialize and clone operations targeting the same destination", async () => {
-    const destinationPath = path.join(temp.mkdirSync("workspace-operation-parent"), "repository");
+  it("serializes initialize and clone operations targeting the same destination", async (t) => {
+    const destinationPath = path.join(
+      temporaryDirectory(t, "workspace-operation-parent"),
+      "repository",
+    );
     const calls = [];
     let finishInitialize;
     registry.addOperationProvider({
@@ -403,13 +406,13 @@ describe("RepositoryRegistry workspace operations", () => {
     assert.deepEqual(calls, ["initialize", "clone"]);
   });
 
-  it("rejects workspace operations after the registry is destroyed", async () => {
+  it("rejects workspace operations after the registry is destroyed", async (t) => {
     registry.addOperationProvider({ initializeRepository() {} });
     registry.destroy();
 
     let error;
     try {
-      await registry.initialize(temp.mkdirSync("destroyed-registry-operation"));
+      await registry.initialize(temporaryDirectory(t, "destroyed-registry-operation"));
     } catch (caughtError) {
       error = caughtError;
     }

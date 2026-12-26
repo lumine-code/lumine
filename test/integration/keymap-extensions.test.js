@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const KeymapManager = require("../../src/keymap-extensions");
@@ -8,7 +7,7 @@ const KeymapManager = require("../../src/keymap-extensions");
 describe("keymap-extensions", function () {
   let userKeymapLoaded;
   beforeEach(function (t) {
-    lumine.keymaps.configDirPath = temp.path("lumine-spec-keymap-ext");
+    lumine.keymaps.configDirPath = path.join(globalThis.createTempDirectory("keymaps-"), "config");
     fs.writeFileSync(lumine.keymaps.getUserKeymapPath(), "// User keymap\n{}");
     userKeymapLoaded = t.mock.fn();
     lumine.keymaps.onDidLoadUserKeymap(() => userKeymapLoaded());

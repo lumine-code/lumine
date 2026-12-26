@@ -1,7 +1,6 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { Item, usePanes } = require("../../helpers/pane-fixture");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -279,7 +278,7 @@ describe("::destroyItem(item)", () => {
   });
 
   it("keeps a text editor open if it changes while saving before close", async (t) => {
-    const file = path.join(temp.mkdirSync("lumine-close-during-save-"), "file.txt");
+    const file = path.join(globalThis.createTempDirectory("lumine-close-during-save-"), "file.txt");
     fs.writeFileSync(file, "original");
     const editor = await lumine.workspace.open(file);
     editor.shouldPromptToSave.mock.restore();

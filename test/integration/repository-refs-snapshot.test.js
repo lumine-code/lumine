@@ -3,8 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const temp = require("@lumine-code/fs-temp").track();
-
 const { EMPTY_REFS_SNAPSHOT, parseRefsSnapshot } = require("../../src/repository-refs-snapshot");
 const GitRepositoryRefsProvider = require("../../src/git-repository-refs-provider");
 const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
@@ -540,8 +538,11 @@ describe("repository refs snapshot", () => {
 
     it("reads refs, remotes, worktrees, and head state from a real repository", async () => {
       const operationProvider = new GitRepositoryOperationProvider();
-      const workingDirectory = temp.mkdirSync("refs-provider-repo");
-      const worktreePath = path.join(temp.mkdirSync("refs-provider-worktrees"), "feature");
+      const workingDirectory = globalThis.createTempDirectory("refs-provider-repo");
+      const worktreePath = path.join(
+        globalThis.createTempDirectory("refs-provider-worktrees"),
+        "feature",
+      );
 
       await operationProvider.initializeRepository(workingDirectory, { initialBranch: "main" });
       const repository = new GitRepository(
@@ -690,7 +691,7 @@ describe("repository refs snapshot", () => {
 
     it("reports an unborn branch in a freshly initialized repository", async () => {
       const operationProvider = new GitRepositoryOperationProvider();
-      const workingDirectory = temp.mkdirSync("refs-provider-unborn");
+      const workingDirectory = globalThis.createTempDirectory("refs-provider-unborn");
       await operationProvider.initializeRepository(workingDirectory, { initialBranch: "main" });
 
       const refsProvider = new GitRepositoryRefsProvider();

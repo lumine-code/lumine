@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const GitHost = require("../../src/git-host");
 const GitRepository = require("../../src/git-repository");
 
@@ -44,7 +43,7 @@ describe("Git repository lifecycle through the real worker", () => {
   }
 
   it("retires the old descriptor after a move and reads the new location independently", async (t) => {
-    const root = temp.mkdirSync("git-lifecycle-move-");
+    const root = globalThis.createTempDirectory("git-lifecycle-move-");
     const original = path.join(root, "original");
     const moved = path.join(root, "moved");
     copyRepository(original);
@@ -70,7 +69,7 @@ describe("Git repository lifecycle through the real worker", () => {
   });
 
   it("rejects stale writes after metadata is replaced at the same working directory", async () => {
-    const root = temp.mkdirSync("git-lifecycle-replace-");
+    const root = globalThis.createTempDirectory("git-lifecycle-replace-");
     const workingDirectory = path.join(root, "repository");
     copyRepository(workingDirectory);
     const original = await open(workingDirectory);
@@ -102,7 +101,7 @@ describe("Git repository lifecycle through the real worker", () => {
   });
 
   it("reports missing Git structure without publishing another status snapshot", async () => {
-    const root = temp.mkdirSync("git-lifecycle-delete-");
+    const root = globalThis.createTempDirectory("git-lifecycle-delete-");
     copyRepository(root);
     const repository = await open(root);
     const baseline = await repository.refreshStatusSnapshot();
@@ -114,7 +113,7 @@ describe("Git repository lifecycle through the real worker", () => {
   });
 
   it("handles a case-only rename according to the filesystem's path semantics", async () => {
-    const root = temp.mkdirSync("git-lifecycle-case-");
+    const root = globalThis.createTempDirectory("git-lifecycle-case-");
     const original = path.join(root, "repository");
     const renamed = path.join(root, "REPOSITORY");
     copyRepository(original);

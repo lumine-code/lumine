@@ -11,7 +11,7 @@ const LaunchScenario = require("../helpers/launch-scenario");
 describe("LumineApplication", function () {
   let scenario;
   beforeEach(async (t) => {
-    scenario = new LaunchScenario(t.mock);
+    scenario = new LaunchScenario(t);
     await scenario.init();
   });
   afterEach(() => scenario.destroy());

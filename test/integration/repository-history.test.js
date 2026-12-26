@@ -4,8 +4,6 @@ const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 
-const temp = require("@lumine-code/fs-temp").track();
-
 const {
   parseCommitRecords,
   parseNameStatusTokens,
@@ -176,7 +174,7 @@ describe("repository history", () => {
 
     beforeEach(async () => {
       operationProvider = new GitRepositoryOperationProvider();
-      workingDirectory = temp.mkdirSync("repository-history-repo");
+      workingDirectory = globalThis.createTempDirectory("repository-history-repo");
       await operationProvider.initializeRepository(workingDirectory, { initialBranch: "main" });
       repo = await createGitRepository(workingDirectory);
       operations = operationProvider.createRepositoryOperations({
@@ -275,7 +273,7 @@ describe("repository history", () => {
       const output = await provider.getLog(
         workingDirectory,
         { revision: sha, limit: 1 },
-        { env: { GNUPGHOME: temp.mkdirSync("repository-history-gpg") } },
+        { env: { GNUPGHOME: globalThis.createTempDirectory("repository-history-gpg") } },
       );
       const [commit] = parseCommitRecords(output);
 
@@ -502,7 +500,7 @@ describe("repository history", () => {
     });
 
     it("resolves an empty page for an unborn repository", async () => {
-      const unbornDirectory = temp.mkdirSync("repository-history-unborn");
+      const unbornDirectory = globalThis.createTempDirectory("repository-history-unborn");
       await operationProvider.initializeRepository(unbornDirectory, { initialBranch: "main" });
       const unbornRepo = await createGitRepository(unbornDirectory);
 

@@ -1,7 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const CompileCache = require("../../src/compile-cache");
 const { requireModule } = require("../../src/module-utils");
 
@@ -21,18 +20,13 @@ describe("TypeScript transpiler support", function () {
 
   beforeEach(function () {
     originalCacheDir = CompileCache.getCacheDirectory();
-    CompileCache.setCacheDirectory(temp.mkdirSync("typescript-compile-cache"));
+    CompileCache.setCacheDirectory(globalThis.createTempDirectory("typescript-compile-cache"));
     clearFixtureModules();
   });
 
   afterEach(function () {
     clearFixtureModules();
     CompileCache.setCacheDirectory(originalCacheDir);
-    try {
-      temp.cleanupSync();
-    } catch {
-      /* ignore cleanup failure */
-    }
   });
 
   describe("when there is a .ts file", () => {

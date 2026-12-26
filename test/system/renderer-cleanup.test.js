@@ -20,10 +20,10 @@ for (const status of [0, 1]) {
     fs.writeFileSync(
       path.join(suite, "cleanup.test.js"),
       `const fs = require("node:fs");
-       const temp = require(${JSON.stringify(require.resolve("@lumine-code/fs-temp"))});
        require("node:test").test("fixture lifecycle", () => {
-         const dir = temp.mkdirSync({dir: ${JSON.stringify(fixtures)}, prefix: "tracked-"});
+         const dir = globalThis.createTempDirectory("tracked-");
          fs.writeFileSync(require("node:path").join(dir, "owned"), "tracked");
+         fs.writeFileSync(${JSON.stringify(path.join(root, "fixture-path"))}, dir);
          console.log("Created tracked fixture");
          if (${status}) throw new Error("expected fixture failure");
        });`,
@@ -67,6 +67,9 @@ for (const status of [0, 1]) {
     );
     assert.deepEqual(fs.readdirSync(fixtures), ["keep"]);
     assert.equal(fs.readFileSync(path.join(fixtures, "keep"), "utf8"), "untracked");
+    const tracked = fs.readFileSync(path.join(root, "fixture-path"), "utf8");
+    assert.ok(path.basename(tracked).startsWith("tracked-"));
+    assert.equal(fs.existsSync(tracked), false);
     assert.deepEqual(
       fs.readdirSync(root).filter((name) => name.startsWith("lumine-test-data")),
       [],

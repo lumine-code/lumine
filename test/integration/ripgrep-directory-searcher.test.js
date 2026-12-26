@@ -2,11 +2,12 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 
 describe("RipgrepDirectorySearcher", () => {
   it("converts every UTF-8 submatch range from bytes to buffer columns", async () => {
-    const projectDirectory = fs.realpathSync.native(temp.mkdirSync("ripgrep-unicode-ranges-"));
+    const projectDirectory = fs.realpathSync.native(
+      globalThis.createTempDirectory("ripgrep-unicode-ranges-"),
+    );
     const filePath = path.join(projectDirectory, "unicode.txt");
     fs.writeFileSync(filePath, "CAFÉ café\n");
     lumine.project.setPaths([projectDirectory]);
@@ -30,7 +31,9 @@ describe("RipgrepDirectorySearcher", () => {
     );
   });
   it("rejects an oversized JSON line explicitly before publishing partial file results", async (t) => {
-    const projectDirectory = fs.realpathSync.native(temp.mkdirSync("ripgrep-large-line-"));
+    const projectDirectory = fs.realpathSync.native(
+      globalThis.createTempDirectory("ripgrep-large-line-"),
+    );
     fs.writeFileSync(path.join(projectDirectory, "large.txt"), "x".repeat(8 * 1024 * 1024 + 1));
     const Searcher = require("../../src/ripgrep-directory-searcher");
     const didMatch = t.mock.fn();
@@ -52,7 +55,9 @@ describe("RipgrepDirectorySearcher", () => {
   });
 
   it("rejects a dense per-file match list explicitly instead of silently truncating it", async (t) => {
-    const projectDirectory = fs.realpathSync.native(temp.mkdirSync("ripgrep-dense-line-"));
+    const projectDirectory = fs.realpathSync.native(
+      globalThis.createTempDirectory("ripgrep-dense-line-"),
+    );
     fs.writeFileSync(path.join(projectDirectory, "dense.txt"), "x ".repeat(100001));
     const Searcher = require("../../src/ripgrep-directory-searcher");
     const didMatch = t.mock.fn();

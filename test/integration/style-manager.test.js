@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const StyleManager = require("../../src/style-manager");
@@ -10,7 +9,7 @@ describe("StyleManager", () => {
 
   beforeEach(() => {
     styleManager = new StyleManager({
-      configDirPath: temp.mkdirSync("lumine-config"),
+      configDirPath: globalThis.createTempDirectory("lumine-config"),
     });
     addEvents = [];
     removeEvents = [];
@@ -26,19 +25,11 @@ describe("StyleManager", () => {
     });
   });
 
-  afterEach(() => {
-    try {
-      temp.cleanupSync();
-    } catch {
-      // Do nothing
-    }
-  });
-
   describe("::getUserStyleSheetPath()", () => {
     let configDirPath;
 
     beforeEach(() => {
-      configDirPath = temp.mkdirSync("lumine-config-styles");
+      configDirPath = globalThis.createTempDirectory("lumine-config-styles");
       styleManager.initialize({ configDirPath });
     });
 

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 const fs = require("node:fs");
 
 const {
@@ -23,8 +23,8 @@ describe("RepositoryRegistry discovery", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
-  it("discovers repositories below a project root to the requested depth", async () => {
-    const rootPath = temp.mkdirSync("scanned-root");
+  it("discovers repositories below a project root to the requested depth", async (t) => {
+    const rootPath = temporaryDirectory(t, "scanned-root");
     const nestedPath = path.join(rootPath, "packages", "nested");
     fs.mkdirSync(path.join(nestedPath, ".git"), { recursive: true });
     const nested = new FakeRepository(nestedPath);
@@ -36,9 +36,9 @@ describe("RepositoryRegistry discovery", () => {
     assert.ok(registry.getRepositories().includes(nested));
   });
 
-  it("treats a maximum repository count of zero as unlimited", async () => {
+  it("treats a maximum repository count of zero as unlimited", async (t) => {
     registry.config = config({ "git.maxCount": 0 });
-    const rootPath = temp.mkdirSync("unlimited-scanned-root");
+    const rootPath = temporaryDirectory(t, "unlimited-scanned-root");
     const repositoryPaths = [path.join(rootPath, "first"), path.join(rootPath, "second")];
     for (const repositoryPath of repositoryPaths) {
       repositories.push(new FakeRepository(repositoryPath));
@@ -50,8 +50,8 @@ describe("RepositoryRegistry discovery", () => {
     assert.deepEqual(registry.getRepositories(), repositories);
   });
 
-  it("overlaps sibling discovery with a bounded batch and accepts repositories in scan order", async () => {
-    const rootPath = temp.mkdirSync("parallel-scanned-root");
+  it("overlaps sibling discovery with a bounded batch and accepts repositories in scan order", async (t) => {
+    const rootPath = temporaryDirectory(t, "parallel-scanned-root");
     for (let index = 0; index < 12; index++) {
       repositories.push(
         new FakeRepository(path.join(rootPath, `repo-${String(index).padStart(2, "0")}`)),
@@ -85,7 +85,7 @@ describe("RepositoryRegistry discovery", () => {
   });
 
   it("releases every pending scan discovery when its generation becomes stale", async (t) => {
-    const rootPath = temp.mkdirSync("parallel-stale-scanned-root");
+    const rootPath = temporaryDirectory(t, "parallel-stale-scanned-root");
     for (let index = 0; index < 4; index++) {
       repositories.push(new FakeRepository(path.join(rootPath, `repo-${index}`)));
     }
@@ -124,7 +124,7 @@ describe("RepositoryRegistry discovery", () => {
   });
 
   it("releases sibling discoveries when a provider fails in the same scan batch", async (t) => {
-    const rootPath = temp.mkdirSync("parallel-failed-scanned-root");
+    const rootPath = temporaryDirectory(t, "parallel-failed-scanned-root");
     for (let index = 0; index < 4; index++) {
       repositories.push(new FakeRepository(path.join(rootPath, `repo-${index}`)));
     }
@@ -151,7 +151,7 @@ describe("RepositoryRegistry discovery", () => {
 
   it("keeps the repository count cap while releasing surplus speculative discoveries", async (t) => {
     registry.config = config({ "git.maxCount": 2 });
-    const rootPath = temp.mkdirSync("parallel-limited-scanned-root");
+    const rootPath = temporaryDirectory(t, "parallel-limited-scanned-root");
     for (let index = 0; index < 4; index++) {
       repositories.push(new FakeRepository(path.join(rootPath, `repo-${index}`)));
     }
@@ -171,9 +171,9 @@ describe("RepositoryRegistry discovery", () => {
     );
   });
 
-  it("rescans known repositories and removes vanished ones after reaching the count cap", async () => {
+  it("rescans known repositories and removes vanished ones after reaching the count cap", async (t) => {
     registry.config = config({ "git.maxCount": 2 });
-    const rootPath = temp.mkdirSync("limited-rescanned-root");
+    const rootPath = temporaryDirectory(t, "limited-rescanned-root");
     for (const name of ["b-existing", "c-removed"]) {
       repositories.push(new FakeRepository(path.join(rootPath, name)));
     }
@@ -195,7 +195,7 @@ describe("RepositoryRegistry discovery", () => {
 
   it("cancels count-cap slot refilling when the scan generation changes", async (t) => {
     registry.config = config({ "git.maxCount": 1 });
-    const rootPath = temp.mkdirSync("limited-stale-refill-root");
+    const rootPath = temporaryDirectory(t, "limited-stale-refill-root");
     const original = new FakeRepository(path.join(rootPath, "b-original"));
     repositories.push(original);
     project.directories = [directoryFor(rootPath)];
@@ -233,10 +233,10 @@ describe("RepositoryRegistry discovery", () => {
     );
   });
 
-  it("fills freed count-cap slots without pruning known repositories under another root", async () => {
+  it("fills freed count-cap slots without pruning known repositories under another root", async (t) => {
     registry.config = config({ "git.maxCount": 2 });
-    const firstRoot = temp.mkdirSync("limited-refill-first-root");
-    const secondRoot = temp.mkdirSync("limited-refill-second-root");
+    const firstRoot = temporaryDirectory(t, "limited-refill-first-root");
+    const secondRoot = temporaryDirectory(t, "limited-refill-second-root");
     const removed = new FakeRepository(path.join(firstRoot, "b-removed"));
     const surviving = new FakeRepository(path.join(secondRoot, "existing"));
     repositories.push(removed, surviving);
@@ -254,8 +254,8 @@ describe("RepositoryRegistry discovery", () => {
     assert.equal(surviving.isDestroyed(), false);
   });
 
-  it("removes repositories that disappeared during a manual rescan", async () => {
-    const workdir = temp.mkdirSync("removed-repository");
+  it("removes repositories that disappeared during a manual rescan", async (t) => {
+    const workdir = temporaryDirectory(t, "removed-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     project.directories = [directoryFor(workdir)];
@@ -284,8 +284,8 @@ describe("RepositoryRegistry discovery", () => {
     assert.equal(events[1].event.error, null);
   });
 
-  it("rescans and refreshes every initialized repository cache on update", async () => {
-    const workdir = temp.mkdirSync("updated-repository");
+  it("rescans and refreshes every initialized repository cache on update", async (t) => {
+    const workdir = temporaryDirectory(t, "updated-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     project.directories = [directoryFor(workdir)];
@@ -299,8 +299,8 @@ describe("RepositoryRegistry discovery", () => {
     assert.equal(repository.refreshRefsSnapshotCount, 1);
   });
 
-  it("keeps uninitialized repository snapshots lazy on update", async () => {
-    const workdir = temp.mkdirSync("lazily-updated-repository");
+  it("keeps uninitialized repository snapshots lazy on update", async (t) => {
+    const workdir = temporaryDirectory(t, "lazily-updated-repository");
     const repository = new FakeRepository(workdir);
     repository.statusSnapshot = { initialized: false };
     repository.refsSnapshot = { initialized: false };
@@ -315,12 +315,12 @@ describe("RepositoryRegistry discovery", () => {
     assert.equal(repository.refreshRefsSnapshotCount, 0);
   });
 
-  it("optionally detects repositories added and removed below a root", async () => {
+  it("optionally detects repositories added and removed below a root", async (t) => {
     registry.config = config({
       "git.watchDiscovery": true,
       "git.watchDepth": 1,
     });
-    const rootPath = temp.mkdirSync("watched-root");
+    const rootPath = temporaryDirectory(t, "watched-root");
     const nestedPath = path.join(rootPath, "nested");
     fs.mkdirSync(nestedPath);
     registry.setProjectRoots([directoryFor(rootPath)]);
@@ -341,10 +341,10 @@ describe("RepositoryRegistry discovery", () => {
   // macOS /var against /private/var. The removal branch compared the two
   // lexically and matched nothing, so a deleted `.git` left its repository
   // registered and neither the tree view nor the Git panel was ever told.
-  it("removes a repository whose .git disappears under an aliased spelling", async () => {
+  it("removes a repository whose .git disappears under an aliased spelling", async (t) => {
     registry.config = config({ "git.watchDiscovery": true, "git.watchDepth": 1 });
 
-    const rawPath = temp.mkdirSync("aliased-repository");
+    const rawPath = temporaryDirectory(t, "aliased-repository");
     const canonicalPath = fs.realpathSync.native(rawPath);
     const repository = new FakeRepository(canonicalPath);
     repositories.push(repository);
@@ -360,8 +360,9 @@ describe("RepositoryRegistry discovery", () => {
     assert.equal(repository.isDestroyed(), true);
   });
 
-  it("removes a moved repository even while roots, buffers, and a pin own it", async () => {
-    const workingDirectory = temp.mkdirSync("moved-watched-repository");
+  it("removes a moved repository even while roots, buffers, and a pin own it", async (t) => {
+    const parent = temporaryDirectory(t, "moved-watched-repository-");
+    const workingDirectory = path.join(parent, "checkout");
     const movedDirectory = `${workingDirectory}-new-name`;
     const repository = new FakeRepository(workingDirectory);
     repositories.push(repository);
@@ -379,7 +380,7 @@ describe("RepositoryRegistry discovery", () => {
         { action: "deleted", path: path.join(workingDirectory, "condensed-child.txt") },
       ]);
       const laterUnrelatedBatch = registry.handleProjectFileChanges([
-        { action: "modified", path: path.join(temp.dir, "unrelated.txt") },
+        { action: "modified", path: path.join(parent, "unrelated.txt") },
       ]);
       const sameRootRescan = registry.rescan();
       await Promise.all([removal, laterUnrelatedBatch, sameRootRescan]);

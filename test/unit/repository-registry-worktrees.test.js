@@ -1,6 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
 
@@ -13,10 +13,10 @@ describe("RepositoryRegistry worktrees", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
-  it("serializes linked worktrees sharing metadata while an unrelated repository remains parallel", async () => {
-    const firstPath = temp.mkdirSync("shared-metadata-first");
-    const secondPath = temp.mkdirSync("shared-metadata-second");
-    const thirdPath = temp.mkdirSync("unrelated-metadata-third");
+  it("serializes linked worktrees sharing metadata while an unrelated repository remains parallel", async (t) => {
+    const firstPath = temporaryDirectory(t, "shared-metadata-first");
+    const secondPath = temporaryDirectory(t, "shared-metadata-second");
+    const thirdPath = temporaryDirectory(t, "unrelated-metadata-third");
     const first = new FakeRepository(firstPath);
     const second = new FakeRepository(secondPath);
     const third = new FakeRepository(thirdPath);
@@ -57,10 +57,10 @@ describe("RepositoryRegistry worktrees", () => {
     assert.equal(await three, "third");
   });
 
-  it("refreshes initialized peer worktrees after a shared ref mutation", async () => {
-    const first = new FakeRepository(temp.mkdirSync("peer-refresh-first"));
-    const second = new FakeRepository(temp.mkdirSync("peer-refresh-second"));
-    const unrelated = new FakeRepository(temp.mkdirSync("peer-refresh-unrelated"));
+  it("refreshes initialized peer worktrees after a shared ref mutation", async (t) => {
+    const first = new FakeRepository(temporaryDirectory(t, "peer-refresh-first"));
+    const second = new FakeRepository(temporaryDirectory(t, "peer-refresh-second"));
+    const unrelated = new FakeRepository(temporaryDirectory(t, "peer-refresh-unrelated"));
     first.getCommonDirectory = () => first.getPath();
     second.getCommonDirectory = () => first.getPath();
     repositories.push(first, second, unrelated);
@@ -98,8 +98,8 @@ describe("RepositoryRegistry worktrees", () => {
   });
 
   it("keeps primary snapshot readiness without waiting on peer worktree refreshes", async (t) => {
-    const primary = new FakeRepository(temp.mkdirSync("primary-operation-refresh"));
-    const peer = new FakeRepository(temp.mkdirSync("background-peer-operation-refresh"));
+    const primary = new FakeRepository(temporaryDirectory(t, "primary-operation-refresh"));
+    const peer = new FakeRepository(temporaryDirectory(t, "background-peer-operation-refresh"));
     peer.getCommonDirectory = () => primary.getPath();
     repositories.push(primary, peer);
     registry.setProjectRoots(

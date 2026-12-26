@@ -4,7 +4,7 @@ const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
 const { Emitter } = require("@lumine-code/event-kit");
 const GitHost = require("../../src/git-host");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
 
@@ -61,17 +61,17 @@ describe("RepositoryRegistry selection", () => {
     let repoA;
     let repoB;
 
-    beforeEach(() => {
+    beforeEach((t) => {
       workspace = new FakeWorkspace();
-      workdirA = temp.mkdirSync("active-repository-a");
-      workdirB = temp.mkdirSync("active-repository-b");
+      workdirA = temporaryDirectory(t, "active-repository-a");
+      workdirB = temporaryDirectory(t, "active-repository-b");
       repoA = new FakeRepository(workdirA);
       repoB = new FakeRepository(workdirB);
       repositories.push(repoA, repoB);
       registry.setProjectRoots([directoryFor(workdirA), directoryFor(workdirB)]);
     });
 
-    it("follows the active pane item, including paths outside every repository", () => {
+    it("follows the active pane item, including paths outside every repository", (t) => {
       const events = [];
       registry.onDidChangeActiveRepository((event) => events.push(event));
       registry.attachWorkspace(workspace);
@@ -90,7 +90,7 @@ describe("RepositoryRegistry selection", () => {
 
       // A path outside every repository clears the repository but keeps a
       // working directory, so consumers can offer initialize and clone.
-      const outsideDir = temp.mkdirSync("active-outside");
+      const outsideDir = temporaryDirectory(t, "active-outside");
       workspace.setActiveItem(itemFor(path.join(outsideDir, "loose.txt")));
       assert.equal(registry.getActiveRepository(), null);
       assert.equal(registry.getActiveRepositoryContext().workingDirectory, outsideDir);
@@ -101,7 +101,7 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(registry.getActiveRepositoryContext().workingDirectory, outsideDir);
 
       // Directory-backed items use their working directory as-is.
-      const terminalDir = temp.mkdirSync("active-terminal");
+      const terminalDir = temporaryDirectory(t, "active-terminal");
       workspace.setActiveItem({ getWorkingDirectory: () => terminalDir });
       assert.equal(registry.getActiveRepositoryContext().workingDirectory, terminalDir);
 
@@ -138,9 +138,9 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(registry.getActiveRepository(), repoB);
     });
 
-    it("anchors an out-of-repository path inside a project root to that root", () => {
+    it("anchors an out-of-repository path inside a project root to that root", (t) => {
       registry.attachWorkspace(workspace);
-      const bareRoot = temp.mkdirSync("active-bare-root");
+      const bareRoot = temporaryDirectory(t, "active-bare-root");
       registry.setProjectRoots([directoryFor(workdirA), directoryFor(bareRoot)]);
 
       workspace.setActiveItem(itemFor(path.join(bareRoot, "nested", "file.txt")));
@@ -180,10 +180,10 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(repoA.isDestroyed(), true);
     });
 
-    it("does not reselect a repository pruned when its active pin is released", async () => {
+    it("does not reselect a repository pruned when its active pin is released", async (t) => {
       registry.attachWorkspace(workspace);
       workspace.setActiveItem({});
-      const repository = new FakeRepository(temp.mkdirSync("active-repository-pin-only"));
+      const repository = new FakeRepository(temporaryDirectory(t, "active-repository-pin-only"));
       registry.setActiveRepository(repository, { pin: true });
       const events = [];
       registry.onDidChangeActiveRepository((event) => events.push(event));
@@ -221,9 +221,9 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(registry.getActiveRepository(), nested);
     });
 
-    it("ignores an asynchronous repository result for a stale active item", async () => {
-      const firstPath = path.join(temp.mkdirSync("stale-active-first"), "file.txt");
-      const secondPath = path.join(temp.mkdirSync("stale-active-second"), "file.txt");
+    it("ignores an asynchronous repository result for a stale active item", async (t) => {
+      const firstPath = path.join(temporaryDirectory(t, "stale-active-first"), "file.txt");
+      const secondPath = path.join(temporaryDirectory(t, "stale-active-second"), "file.txt");
       const firstRepository = new FakeRepository(path.dirname(firstPath));
       const secondRepository = new FakeRepository(path.dirname(secondPath));
       const resolvers = new Map();
@@ -244,9 +244,9 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(registry.getActiveRepository(), secondRepository);
     });
 
-    it("does not destroy a shared repository returned by stale and current discovery", async () => {
-      const firstPath = path.join(temp.mkdirSync("shared-active-first"), "file.txt");
-      const secondPath = path.join(temp.mkdirSync("shared-active-second"), "file.txt");
+    it("does not destroy a shared repository returned by stale and current discovery", async (t) => {
+      const firstPath = path.join(temporaryDirectory(t, "shared-active-first"), "file.txt");
+      const secondPath = path.join(temporaryDirectory(t, "shared-active-second"), "file.txt");
       const sharedRepository = new FakeRepository(path.dirname(secondPath));
       const resolvers = new Map();
       project.repositoryForPathFromProviders = (filePath) =>
@@ -265,8 +265,8 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(sharedRepository.isDestroyed(), false);
     });
 
-    it("ignores an asynchronous repository result after the project is detached", async () => {
-      const filePath = path.join(temp.mkdirSync("detached-active-project"), "file.txt");
+    it("ignores an asynchronous repository result after the project is detached", async (t) => {
+      const filePath = path.join(temporaryDirectory(t, "detached-active-project"), "file.txt");
       const repository = new FakeRepository(path.dirname(filePath));
       let resolveRepository;
       project.repositoryForPathFromProviders = () =>
@@ -331,9 +331,9 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(registry.getActiveRepository(), repoA);
     });
 
-    it("gives a window whose roots hold no repositories an initialize context", async () => {
+    it("gives a window whose roots hold no repositories an initialize context", async (t) => {
       registry.attachWorkspace(workspace);
-      const bareRoot = temp.mkdirSync("active-initialize-root");
+      const bareRoot = temporaryDirectory(t, "active-initialize-root");
       registry.setProjectRoots([directoryFor(bareRoot)]);
       await registry.scanProjectRoots({ depth: 0, generation: registry.scanGeneration });
       await nextTurn();
@@ -353,9 +353,9 @@ describe("RepositoryRegistry selection", () => {
       assert.equal(registry.getActiveRepositoryContext().workingDirectory, bareRoot);
     });
 
-    it("keeps a pinned out-of-project repository alive until it is deactivated", () => {
+    it("keeps a pinned out-of-project repository alive until it is deactivated", (t) => {
       registry.attachWorkspace(workspace);
-      const workdirC = temp.mkdirSync("active-repository-c");
+      const workdirC = temporaryDirectory(t, "active-repository-c");
       const repoC = new FakeRepository(workdirC);
       repositories.push(repoC);
       registry.register(repoC);

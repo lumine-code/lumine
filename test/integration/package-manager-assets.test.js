@@ -2,7 +2,6 @@ const { describe, beforeEach, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 const { buildKeydownEvent } = require("../../src/keymap-extensions");
 
@@ -111,7 +110,10 @@ describe("PackageManager", () => {
         let element, events, userKeymapPath;
 
         beforeEach((t) => {
-          userKeymapPath = path.join(lumine.getConfigDirPath(), "user-keymaps.json");
+          userKeymapPath = path.join(
+            globalThis.createTempDirectory("keymaps-"),
+            "user-keymaps.json",
+          );
           t.mock.method(lumine.keymaps, "getUserKeymapPath", () => userKeymapPath);
 
           element = createTestElement("test-1");
@@ -128,8 +130,6 @@ describe("PackageManager", () => {
           // Avoid leaking user keymap subscription
           lumine.keymaps.watchSubscriptions[userKeymapPath].dispose();
           delete lumine.keymaps.watchSubscriptions[userKeymapPath];
-
-          temp.cleanupSync();
         });
 
         it("doesn't override user-defined keymaps", async () => {

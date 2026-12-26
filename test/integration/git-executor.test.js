@@ -8,7 +8,6 @@ const { PassThrough } = require("node:stream");
 const path = require("path");
 const fs = require("node:fs");
 const { setTimeout: delay } = require("node:timers/promises");
-const temp = require("@lumine-code/fs-temp").track();
 
 describe("git binary resolution", () => {
   it("finds git on PATH", () => {
@@ -102,7 +101,10 @@ describe("git executor", () => {
   });
 
   it("distinguishes a missing working directory from a missing Git executable", async () => {
-    const missingDirectory = path.join(temp.dir, "moved-repository");
+    const missingDirectory = path.join(
+      globalThis.createTempDirectory("git-executor-"),
+      "moved-repository",
+    );
     let error;
     try {
       await exec(["--version"], missingDirectory);
@@ -116,7 +118,10 @@ describe("git executor", () => {
   });
 
   it("reports a missing Git executable when the working directory exists", async () => {
-    const missingGit = path.join(temp.dir, "missing-git-executable");
+    const missingGit = path.join(
+      globalThis.createTempDirectory("git-executor-"),
+      "missing-git-executable",
+    );
     const missingGitExec = createGitExec(missingGit);
     let error;
     try {
@@ -133,7 +138,9 @@ describe("git executor", () => {
   it("rejects an already-aborted request before attempting to spawn", async () => {
     const controller = new AbortController();
     controller.abort();
-    const missingGitExec = createGitExec(path.join(temp.dir, "missing-aborted-git"));
+    const missingGitExec = createGitExec(
+      path.join(globalThis.createTempDirectory("git-executor-"), "missing-aborted-git"),
+    );
     await assert.rejects(
       missingGitExec(["--version"], process.cwd(), { signal: controller.signal }),
       { name: "AbortError", code: "ABORT_ERR" },
@@ -259,7 +266,7 @@ describe("git executor", () => {
     }
   } else {
     it("sends the requested signal to a running command when output exceeds maxBuffer", async () => {
-      const directory = temp.mkdirSync("git-overflow-");
+      const directory = globalThis.createTempDirectory("git-overflow-");
       const received = path.join(directory, "signal");
       const code = `
         process.on("SIGINT", () => {
@@ -279,7 +286,7 @@ describe("git executor", () => {
     });
 
     it("stops a cancelled group even when a descendant does not hold Git's pipes open", async () => {
-      const directory = temp.mkdirSync("git-detached-descendant-");
+      const directory = globalThis.createTempDirectory("git-detached-descendant-");
       const ready = path.join(directory, "ready");
       const trigger = path.join(directory, "trigger");
       const leaked = path.join(directory, "leaked");

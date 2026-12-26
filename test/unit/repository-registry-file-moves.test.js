@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 const fs = require("node:fs");
 const RepositoryRegistry = require("../../src/repository-registry");
 const {
@@ -22,8 +22,8 @@ describe("RepositoryRegistry file moves", () => {
 
   describe("explicit file moves", () => {
     let rootPath, originalPath, destinationPath, original;
-    beforeEach(() => {
-      rootPath = temp.mkdirSync("explicit-repository-move");
+    beforeEach((t) => {
+      rootPath = temporaryDirectory(t, "explicit-repository-move");
       originalPath = path.join(rootPath, "source", "repository");
       destinationPath = path.join(rootPath, "destination", "deep", "repository");
       original = new FakeRepository(originalPath);

@@ -1,6 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
+const os = require("node:os");
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry } = require("../helpers/repository-registry");
 
@@ -13,7 +14,7 @@ describe("RepositoryRegistry transport", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
-  it("executes raw Git commands through the preferred transport provider", async () => {
+  it("executes raw Git commands through the preferred transport provider", async (t) => {
     const calls = [];
     registry.addOperationProvider(
       {
@@ -29,7 +30,7 @@ describe("RepositoryRegistry transport", () => {
         return Promise.resolve({ exitCode: 0, stdout: "ok", stderr: "" });
       },
     });
-    const workingDirectory = temp.mkdirSync("raw-git-transport");
+    const workingDirectory = temporaryDirectory(t, "raw-git-transport");
 
     assert.equal(registry.canExecuteGitCommands(), true);
     assert.deepEqual(await registry.executeGit(["status"], workingDirectory, { stdin: "input" }), {
@@ -57,7 +58,7 @@ describe("RepositoryRegistry transport", () => {
       let execution;
 
       assert.doesNotThrow(() => {
-        execution = registry.executeGit(["status"], temp.dir);
+        execution = registry.executeGit(["status"], os.tmpdir());
       });
       assert.equal(typeof execution?.then, "function");
       assert.equal(await Promise.resolve(execution).catch((error) => error), original);
@@ -68,7 +69,7 @@ describe("RepositoryRegistry transport", () => {
 
   it("queues a synchronous raw Git provider and preserves its context and result", async (t) => {
     const args = ["status", "--short"];
-    const workingDirectory = temp.mkdirSync("synchronous-raw-git-result");
+    const workingDirectory = temporaryDirectory(t, "synchronous-raw-git-result");
     const options = { stdin: "input", customOption: true };
     const result = { exitCode: 0, stdout: "ok", stderr: "" };
     let receiver, forwarded;
@@ -92,20 +93,20 @@ describe("RepositoryRegistry transport", () => {
   });
 
   it("keeps raw Git unavailable, argument validation, and destroyed-registry failures as Promise rejections", async (t) => {
-    const unavailable = await registry.executeGit(["status"], temp.dir).catch((error) => error);
+    const unavailable = await registry.executeGit(["status"], os.tmpdir()).catch((error) => error);
     assert.equal(unavailable.code, "ERR_GIT_EXECUTION_UNAVAILABLE");
     const execute = t.mock.fn(async () => "must not run");
     registry.addOperationProvider({ executeGit: execute });
     let invalid;
     assert.doesNotThrow(() => {
-      invalid = registry.executeGit("status", temp.dir);
+      invalid = registry.executeGit("status", os.tmpdir());
     });
     assert.equal(typeof invalid?.then, "function");
     const invalidFailure = await invalid.catch((error) => error);
     assert.equal(invalidFailure.message, "Git arguments must be an array");
     assert.equal(execute.mock.callCount(), 0);
     registry.destroy();
-    const destroyed = await registry.executeGit(["status"], temp.dir).catch((error) => error);
+    const destroyed = await registry.executeGit(["status"], os.tmpdir()).catch((error) => error);
     assert.ok(destroyed.message.includes("destroyed RepositoryRegistry"));
     assert.equal(execute.mock.callCount(), 0);
     assert.deepEqual(registry.getPendingOperations(), []);

@@ -2,7 +2,6 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const {
   discoverRepositoryDescriptorAsync,
   inspectRepositoryDescriptorAsync,
@@ -18,7 +17,7 @@ describe("git repository descriptor", () => {
   const canonical = (p) => real(p).replace(/\\/g, "/");
 
   function copyFixture(name) {
-    const dir = temp.mkdirSync(`descriptor-${name}-`);
+    const dir = globalThis.createTempDirectory(`descriptor-${name}-`);
     fs.copySync(fixturePath(name), dir);
     fs.renameSync(path.join(dir, "git.git"), path.join(dir, ".git"));
     return dir;
@@ -29,7 +28,7 @@ describe("git repository descriptor", () => {
   }
 
   function createGitfileRepository() {
-    const root = temp.mkdirSync("descriptor-gitfile-");
+    const root = globalThis.createTempDirectory("descriptor-gitfile-");
     const workingDirectory = path.join(root, "worktree");
     const gitDirectory = path.join(root, "metadata.git");
     fs.mkdirSync(workingDirectory);
@@ -83,7 +82,7 @@ describe("git repository descriptor", () => {
 
   it("retains a symlink alias for a missing descendant", async () => {
     const workingDir = copyFixture("working-dir");
-    const aliasRoot = temp.mkdirSync("descriptor-alias-");
+    const aliasRoot = globalThis.createTempDirectory("descriptor-alias-");
     const alias = path.join(aliasRoot, "repo-link");
     fs.symlinkSync(workingDir, alias, process.platform === "win32" ? "junction" : "dir");
     const missingPath = path.join(alias, "missing", "file.txt");
@@ -111,7 +110,10 @@ describe("git repository descriptor", () => {
   });
 
   it("rejects a direct non-bare Git directory with no worktree relationship", async () => {
-    const gitDirectory = path.join(temp.mkdirSync("descriptor-unbound-gitdir-"), "metadata.git");
+    const gitDirectory = path.join(
+      globalThis.createTempDirectory("descriptor-unbound-gitdir-"),
+      "metadata.git",
+    );
     copyGitDirectory(gitDirectory);
     fs.writeFileSync(
       path.join(gitDirectory, "config"),
@@ -141,7 +143,7 @@ describe("git repository descriptor", () => {
   });
 
   it("validates linked worktrees without requiring a gitdir backlink", async () => {
-    const root = temp.mkdirSync("descriptor-linked-worktree-");
+    const root = globalThis.createTempDirectory("descriptor-linked-worktree-");
     const commonDirectory = path.join(root, "common.git");
     const workingDirectory = path.join(root, "linked");
     copyGitDirectory(commonDirectory);
@@ -165,7 +167,7 @@ describe("git repository descriptor", () => {
   });
 
   it("retains a linked worktree marker when discovery starts in its Git directory", async () => {
-    const root = temp.mkdirSync("descriptor-linked-backlink-");
+    const root = globalThis.createTempDirectory("descriptor-linked-backlink-");
     const commonDirectory = path.join(root, "common.git");
     const workingDirectory = path.join(root, "linked");
     copyGitDirectory(commonDirectory);
@@ -192,7 +194,7 @@ describe("git repository descriptor", () => {
   });
 
   it("retains the gitfile marker for a submodule", async () => {
-    const root = temp.mkdirSync("descriptor-submodule-");
+    const root = globalThis.createTempDirectory("descriptor-submodule-");
     fs.copySync(fixturePath("repo-with-submodules"), root);
     fs.renameSync(path.join(root, "git.git"), path.join(root, ".git"));
     fs.renameSync(path.join(root, "jstips", "git.git"), path.join(root, "jstips", ".git"));
@@ -356,7 +358,7 @@ describe("git repository descriptor", () => {
   });
 
   it("compares a directory marker target by filesystem identity", async () => {
-    const root = temp.mkdirSync("descriptor-directory-marker-");
+    const root = globalThis.createTempDirectory("descriptor-directory-marker-");
     const workingDirectory = path.join(root, "worktree");
     const originalGitDirectory = path.join(root, "original.git");
     const replacementGitDirectory = path.join(root, "replacement.git");
@@ -386,7 +388,7 @@ describe("git repository descriptor", () => {
   });
 
   it("does not retarget a descriptor through a replacement worktree junction", async () => {
-    const root = temp.mkdirSync("descriptor-retargeted-worktree-");
+    const root = globalThis.createTempDirectory("descriptor-retargeted-worktree-");
     const workingDirectory = path.join(root, "original");
     const movedDirectory = path.join(root, "moved");
     fs.copySync(fixturePath("working-dir"), workingDirectory);
@@ -445,7 +447,7 @@ describe("git repository descriptor", () => {
   });
 
   it("validates bare and markerless core.worktree repositories", async () => {
-    const root = temp.mkdirSync("descriptor-markerless-");
+    const root = globalThis.createTempDirectory("descriptor-markerless-");
     const bareGitDirectory = path.join(root, "bare.git");
     copyGitDirectory(bareGitDirectory);
     fs.writeFileSync(
@@ -483,7 +485,7 @@ describe("git repository descriptor", () => {
   });
 
   it("reads bare booleans and core.worktree from per-worktree config", async () => {
-    const root = temp.mkdirSync("descriptor-worktree-config-");
+    const root = globalThis.createTempDirectory("descriptor-worktree-config-");
     const bareGitDirectory = path.join(root, "bare.git");
     copyGitDirectory(bareGitDirectory);
     fs.writeFileSync(path.join(bareGitDirectory, "config"), "[core]\n\tbare\n");
@@ -509,7 +511,7 @@ describe("git repository descriptor", () => {
   });
 
   it("parses exact config sections, quoted comments, and empty booleans", async () => {
-    const root = temp.mkdirSync("descriptor-config-syntax-");
+    const root = globalThis.createTempDirectory("descriptor-config-syntax-");
     const gitDirectory = path.join(root, "configured.git");
     const workingDirectory = path.join(root, "configured # worktree");
     copyGitDirectory(gitDirectory);
@@ -528,7 +530,7 @@ describe("git repository descriptor", () => {
   });
 
   it("treats malformed repository config as an operational error", async () => {
-    const root = temp.mkdirSync("descriptor-invalid-config-");
+    const root = globalThis.createTempDirectory("descriptor-invalid-config-");
     const gitDirectory = path.join(root, "configured.git");
     const workingDirectory = path.join(root, "worktree");
     copyGitDirectory(gitDirectory);
@@ -558,7 +560,7 @@ describe("git repository descriptor", () => {
   });
 
   it("returns null when a markerless core.worktree directory is missing", async () => {
-    const root = temp.mkdirSync("descriptor-missing-core-worktree-");
+    const root = globalThis.createTempDirectory("descriptor-missing-core-worktree-");
     const gitDirectory = path.join(root, "configured.git");
     const missingWorkingDirectory = path.join(root, "missing-worktree");
     copyGitDirectory(gitDirectory);
@@ -571,7 +573,7 @@ describe("git repository descriptor", () => {
   });
 
   it("resolves markerless core.worktree through an included repository config", async () => {
-    const root = temp.mkdirSync("descriptor-included-core-worktree-");
+    const root = globalThis.createTempDirectory("descriptor-included-core-worktree-");
     const gitDirectory = path.join(root, "configured.git");
     const workingDirectory = path.join(root, "included-worktree");
     const includedConfig = path.join(root, "worktree.config");
@@ -593,7 +595,7 @@ describe("git repository descriptor", () => {
   });
 
   it("resolves core.worktree through a gitdir includeIf with literal parentheses", async () => {
-    const root = temp.mkdirSync("descriptor-conditional-core-worktree-");
+    const root = globalThis.createTempDirectory("descriptor-conditional-core-worktree-");
     const gitDirectory = path.join(root, "configured(repo).git");
     const workingDirectory = path.join(root, "conditional-worktree");
     const includedConfig = path.join(root, "worktree.config");
@@ -615,7 +617,7 @@ describe("git repository descriptor", () => {
   });
 
   it("parses a continued core.worktree value", async () => {
-    const root = temp.mkdirSync("descriptor-continued-core-worktree-");
+    const root = globalThis.createTempDirectory("descriptor-continued-core-worktree-");
     const gitDirectory = path.join(root, "configured.git");
     const workingDirectory = path.join(root, "continued-worktree");
     copyGitDirectory(gitDirectory);
@@ -636,7 +638,7 @@ describe("git repository descriptor", () => {
 
   if (process.platform === "win32") {
     it("parses Git-for-Windows escaped unquoted paths", async () => {
-      const root = temp.mkdirSync("descriptor-windows-escaped-worktree-");
+      const root = globalThis.createTempDirectory("descriptor-windows-escaped-worktree-");
       const gitDirectory = path.join(root, "configured.git");
       const workingDirectory = path.join(root, "escaped-worktree");
       copyGitDirectory(gitDirectory);
@@ -654,7 +656,7 @@ describe("git repository descriptor", () => {
   }
 
   it("accepts a linked worktree with a nonstandard commondir layout", async () => {
-    const root = temp.mkdirSync("descriptor-arbitrary-common-");
+    const root = globalThis.createTempDirectory("descriptor-arbitrary-common-");
     const commonDirectory = path.join(root, "object-store.git");
     const workingDirectory = path.join(root, "linked");
     const gitDirectory = path.join(root, "metadata", "linked.git");
@@ -677,7 +679,7 @@ describe("git repository descriptor", () => {
   });
 
   it("discovers markerless core.worktree from per-worktree config with commondir", async () => {
-    const root = temp.mkdirSync("descriptor-markerless-common-");
+    const root = globalThis.createTempDirectory("descriptor-markerless-common-");
     const commonDirectory = path.join(root, "common.git");
     const gitDirectory = path.join(root, "metadata", "linked.git");
     const workingDirectory = path.join(root, "linked-worktree");
@@ -706,7 +708,7 @@ describe("git repository descriptor", () => {
   });
 
   it("checks the linked worktree common directory", async () => {
-    const root = temp.mkdirSync("descriptor-missing-common-");
+    const root = globalThis.createTempDirectory("descriptor-missing-common-");
     const commonDirectory = path.join(root, "common.git");
     const workingDirectory = path.join(root, "linked");
     copyGitDirectory(commonDirectory);
@@ -727,7 +729,7 @@ describe("git repository descriptor", () => {
   });
 
   it("rejects a linked worktree whose commondir is retargeted", async () => {
-    const root = temp.mkdirSync("descriptor-retargeted-common-");
+    const root = globalThis.createTempDirectory("descriptor-retargeted-common-");
     const commonDirectory = path.join(root, "common.git");
     const otherCommonDirectory = path.join(root, "other.git");
     const workingDirectory = path.join(root, "linked");
@@ -750,7 +752,7 @@ describe("git repository descriptor", () => {
   });
 
   it("detects commondir retargeting during descriptor inspection", async (t) => {
-    const root = temp.mkdirSync("descriptor-racing-common-");
+    const root = globalThis.createTempDirectory("descriptor-racing-common-");
     const commonDirectory = path.join(root, "common.git");
     const otherCommonDirectory = path.join(root, "other.git");
     const workingDirectory = path.join(root, "linked");
@@ -855,7 +857,7 @@ describe("git repository descriptor", () => {
   });
 
   it("returns null outside a repository", async () => {
-    const dir = temp.mkdirSync("descriptor-no-repo-");
+    const dir = globalThis.createTempDirectory("descriptor-no-repo-");
     assert.equal(await discoverRepositoryDescriptorAsync(dir), null);
   });
 

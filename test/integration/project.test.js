@@ -1,7 +1,6 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 
 const { useFixtureDirectory } = require("../helpers/project");
@@ -15,8 +14,8 @@ describe("Project paths", () => {
     let projectSpecification, projectPath1, projectPath2;
     beforeEach(() => {
       lumine.project.replace(null);
-      projectPath1 = temp.mkdirSync("project-path1");
-      projectPath2 = temp.mkdirSync("project-path2");
+      projectPath1 = globalThis.createTempDirectory("project-path1");
+      projectPath2 = globalThis.createTempDirectory("project-path2");
       projectSpecification = {
         paths: [projectPath1, projectPath2],
         originPath: "originPath",
@@ -72,7 +71,7 @@ describe("Project paths", () => {
     });
 
     it("reports accepted roots before rejecting missing paths", (t) => {
-      const root = temp.mkdirSync("exists");
+      const root = globalThis.createTempDirectory("exists");
       const missing = path.join(root, "missing", "child");
       const didChangePaths = t.mock.fn();
       const subscription = lumine.project.onDidChangePaths(didChangePaths);
@@ -100,9 +99,9 @@ describe("Project paths", () => {
 
     describe("when path is a directory", () => {
       it("assigns the directories and repositories", async () => {
-        const directory1 = temp.mkdirSync("non-git-repo");
-        const directory2 = temp.mkdirSync("git-repo1");
-        const directory3 = temp.mkdirSync("git-repo2");
+        const directory1 = globalThis.createTempDirectory("non-git-repo");
+        const directory2 = globalThis.createTempDirectory("git-repo1");
+        const directory3 = globalThis.createTempDirectory("git-repo2");
 
         const gitDirPath = fs.absolute(path.join(specRoot, "fixtures", "git", "master.git"));
         fs.copySync(gitDirPath, path.join(directory2, ".git"));
@@ -132,7 +131,10 @@ describe("Project paths", () => {
         const onDidChangePathsSpy = t.mock.fn();
         lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
-        const paths = [temp.mkdirSync("dir1"), temp.mkdirSync("dir2")];
+        const paths = [
+          globalThis.createTempDirectory("dir1"),
+          globalThis.createTempDirectory("dir2"),
+        ];
         lumine.project.setPaths(paths);
 
         assert.equal(onDidChangePathsSpy.mock.callCount(), 1);
@@ -140,8 +142,8 @@ describe("Project paths", () => {
       });
 
       it("optionally throws an error with any paths that did not exist", () => {
-        const first = temp.mkdirSync("exists0");
-        const second = temp.mkdirSync("exists1");
+        const first = globalThis.createTempDirectory("exists0");
+        const second = globalThis.createTempDirectory("exists1");
         // A missing child alone falls back to its parent directory.
         const paths = [
           first,
@@ -188,7 +190,7 @@ describe("Project paths", () => {
 
       const [oldPath] = lumine.project.getPaths();
 
-      const newPath = temp.mkdirSync("dir");
+      const newPath = globalThis.createTempDirectory("dir");
       lumine.project.addPath(newPath);
 
       assert.equal(onDidChangePathsSpy.mock.callCount(), 1);
@@ -238,8 +240,8 @@ describe("Project paths", () => {
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
       const [oldPath] = lumine.project.getPaths();
-      const newPath1 = temp.mkdirSync("dir1");
-      const newPath2 = temp.mkdirSync("dir2");
+      const newPath1 = globalThis.createTempDirectory("dir1");
+      const newPath2 = globalThis.createTempDirectory("dir2");
       lumine.project.addPaths([newPath1, newPath2]);
 
       assert.deepEqual(lumine.project.getPaths(), [oldPath, newPath1, newPath2]);
@@ -266,7 +268,7 @@ describe("Project paths", () => {
       lumine.project.onDidChangePaths(onDidChangePathsSpy);
 
       const [oldPath] = lumine.project.getPaths();
-      const newPath = temp.mkdirSync("dir");
+      const newPath = globalThis.createTempDirectory("dir");
       lumine.project.addPaths([oldPath, newPath]);
 
       assert.deepEqual(lumine.project.getPaths(), [oldPath, newPath]);
@@ -353,7 +355,7 @@ describe("Project paths", () => {
 
   describe(".relativize(path)", () => {
     it("returns the path, relative to whichever root directory it is inside of", () => {
-      lumine.project.addPath(temp.mkdirSync("another-path"));
+      lumine.project.addPath(globalThis.createTempDirectory("another-path"));
 
       let rootPath = lumine.project.getPaths()[0];
       let childPath = path.join(rootPath, "some", "child", "directory");
@@ -372,7 +374,7 @@ describe("Project paths", () => {
 
   describe(".relativizePath(path)", () => {
     it("returns the root path that contains the given path, and the path relativized to that root path", () => {
-      lumine.project.addPath(temp.mkdirSync("another-path"));
+      lumine.project.addPath(globalThis.createTempDirectory("another-path"));
 
       let rootPath = lumine.project.getPaths()[0];
       let childPath = path.join(rootPath, "some", "child", "directory");

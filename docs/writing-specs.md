@@ -47,6 +47,8 @@ In the renderer, `globalThis.grammarFixtures.open(t, packageName, scopeName)` op
 
 ## Waiting
 
+Use `globalThis.createTempDirectory("example-")` for a renderer test's writable files. It returns a unique directory in the isolated test profile. The runner removes it after the editor resets. Release file handles and watchers in the suite's teardown before the reset. Pass a name prefix without path separators.
+
 Await the operation under test. For a renderer update that has no completion promise, choose the helper that observes its result.
 
 | Waiter                                                        | Use it for                                                              |

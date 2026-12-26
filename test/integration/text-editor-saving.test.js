@@ -2,9 +2,8 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const { CompositeDisposable } = require("lumine");
-const fs = require("fs");
+const fs = require("node:fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const Pane = require("../../src/pane");
 
 describe("TextEditor advanced behavior", () => {
@@ -16,7 +15,7 @@ describe("TextEditor advanced behavior", () => {
     let promptOnSaveConflictedFileOutcome;
     beforeEach(async (t) => {
       lumine.config.set("core.promptOnSaveConflictedFile", true);
-      let projectPath = temp.mkdirSync("project-with-file-modification");
+      let projectPath = globalThis.createTempDirectory("project-with-file-modification");
       destination = path.resolve(projectPath, "sample.js");
       fs.copyFileSync(
         path.resolve(
@@ -214,7 +213,8 @@ describe("TextEditor advanced behavior", () => {
 
     it("returns true when the window is closing if the file has changed on disk", async () => {
       editor.setText("initial stuff");
-      let destination = temp.openSync("test-file").path;
+      const destination = path.join(globalThis.createTempDirectory("editor-save-"), "test-file");
+      fs.writeFileSync(destination, "", { flag: "wx", mode: 0o600 });
       await editor.saveAs(destination);
       assert.equal(fs.readFileSync(destination, "utf8").toString(), "initial stuff");
 

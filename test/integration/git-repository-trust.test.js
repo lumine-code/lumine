@@ -4,7 +4,6 @@ const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const path = require("node:path");
 const ChildProcess = require("node:child_process");
-const temp = require("@lumine-code/fs-temp").track();
 const GitHost = require("../../src/git-host");
 const GitRepositoryTrust = require("../../src/git-repository-trust");
 const { deferred } = require("../../src/file-watch-protocol");
@@ -60,7 +59,7 @@ describe("Git repository ownership through the Git Host worker", () => {
   }
 
   beforeEach(() => {
-    directory = fs.realpathSync.native(temp.mkdirSync("git-repository-trust-"));
+    directory = fs.realpathSync.native(globalThis.createTempDirectory("git-repository-trust-"));
     globalConfigPath = path.join(directory, "global.gitconfig");
     fs.writeFileSync(globalConfigPath, globalConfigContents);
     gitEnvironment = withoutGitEnvironment(process.env);

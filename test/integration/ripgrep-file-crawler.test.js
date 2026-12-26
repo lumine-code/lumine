@@ -2,7 +2,6 @@ const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 
 const RipgrepFileCrawler = require("../../src/ripgrep-file-crawler");
 
@@ -11,7 +10,7 @@ const UNICODE_NAME = "café-δ.txt";
 // Built at runtime rather than committed, so a literal `.git`/`.gitignore`
 // never lands in the repository.
 function buildFixture() {
-  const dir = fs.realpathSync.native(temp.mkdirSync("file-crawler-"));
+  const dir = fs.realpathSync.native(globalThis.createTempDirectory("file-crawler-"));
   fs.writeFileSync(path.join(dir, "visible.txt"), "hello\n");
   fs.writeFileSync(path.join(dir, "visible.md"), "hello\n");
   fs.mkdirSync(path.join(dir, "sub"));

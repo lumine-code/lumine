@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const ProjectDirectory = require("../../src/project-directory");
 const GitRepository = require("../../src/git-repository");
 const GitRepositoryProvider = require("../../src/git-repository-provider");
@@ -23,7 +22,7 @@ describe("GitRepositoryProvider", () => {
   });
 
   function copyWorkingRepository() {
-    const workingDirectory = temp.mkdirSync("provider-working-repository-");
+    const workingDirectory = globalThis.createTempDirectory("provider-working-repository-");
     fs.copySync(
       path.join(__dirname, "../../spec", "fixtures", "git", "working-dir"),
       workingDirectory,
@@ -33,7 +32,7 @@ describe("GitRepositoryProvider", () => {
   }
 
   function createExternalCommonDirectoryRepository() {
-    const root = temp.mkdirSync("provider-common-directory-");
+    const root = globalThis.createTempDirectory("provider-common-directory-");
     const workingDirectory = path.join(root, "worktree");
     const gitDirectory = path.join(root, "private.git");
     const commonDirectory = path.join(root, "common.git");
@@ -92,7 +91,7 @@ describe("GitRepositoryProvider", () => {
 
     describe("when specified a Directory without a Git repository", () => {
       it("resolves with null", async () => {
-        const directory = new ProjectDirectory(temp.mkdirSync("dir"));
+        const directory = new ProjectDirectory(globalThis.createTempDirectory("dir"));
         const repo = await provider.repositoryForPath(directory.getPath());
         assert.equal(repo, null);
       });
@@ -100,7 +99,7 @@ describe("GitRepositoryProvider", () => {
 
     describe("when specified a Directory with an invalid Git repository", () => {
       it("resolves with null", async () => {
-        const dirPath = temp.mkdirSync("dir");
+        const dirPath = globalThis.createTempDirectory("dir");
         fs.writeFileSync(path.join(dirPath, ".git", "objects"), "");
         fs.writeFileSync(path.join(dirPath, ".git", "HEAD"), "");
         fs.writeFileSync(path.join(dirPath, ".git", "refs"), "");
@@ -114,7 +113,7 @@ describe("GitRepositoryProvider", () => {
     describe("when specified a Directory with a valid gitfile-linked repository", () => {
       it("returns a Promise that resolves to a GitRepository", async () => {
         const gitDirPath = path.join(__dirname, "../../spec", "fixtures", "git", "master.git");
-        const workDirPath = temp.mkdirSync("git-workdir");
+        const workDirPath = globalThis.createTempDirectory("git-workdir");
         fs.writeFileSync(path.join(workDirPath, ".git"), `gitdir: ${gitDirPath}\n`);
 
         const directory = new ProjectDirectory(workDirPath);
@@ -127,7 +126,7 @@ describe("GitRepositoryProvider", () => {
 
     describe("when specified a Directory with a commondir file for a worktree", () => {
       it("returns a Promise that resolves to a GitRepository", async () => {
-        const root = temp.mkdirSync("provider-linked-worktree-");
+        const root = globalThis.createTempDirectory("provider-linked-worktree-");
         const commonDirectory = path.join(root, "master.git");
         const workingDirectory = path.join(root, "worktree");
         fs.copySync(
@@ -153,7 +152,7 @@ describe("GitRepositoryProvider", () => {
 
     describe("when specified a plain directory path string with no repository", () => {
       it("returns a Promise that resolves to null", async () => {
-        const repo = await provider.repositoryForPath(temp.mkdirSync("dir"));
+        const repo = await provider.repositoryForPath(globalThis.createTempDirectory("dir"));
         assert.equal(repo, null);
       });
     });
@@ -161,7 +160,7 @@ describe("GitRepositoryProvider", () => {
     it("answers cache-only containment lookups without filesystem access", async (t) => {
       const rootPath = path.join(__dirname, "../../spec", "fixtures", "git", "master.git");
       const repository = await provider.repositoryForPath(rootPath);
-      const outsidePath = temp.mkdirSync("outside-repository");
+      const outsidePath = globalThis.createTempDirectory("outside-repository");
       const realpathSync = t.mock.method(fs.realpathSync, "native");
 
       assert.equal(provider.getRepositoryForPath(path.join(rootPath, "objects", "nested")), null);
@@ -290,8 +289,8 @@ describe("GitRepositoryProvider", () => {
 
     it("keys repositories by both Git directory and working directory", async (t) => {
       const gitDirectory = path.join(__dirname, "../../spec", "fixtures", "git", "master.git");
-      const firstWorktree = temp.mkdirSync("provider-first-worktree-");
-      const secondWorktree = temp.mkdirSync("provider-second-worktree-");
+      const firstWorktree = globalThis.createTempDirectory("provider-first-worktree-");
+      const secondWorktree = globalThis.createTempDirectory("provider-second-worktree-");
       fs.writeFileSync(path.join(firstWorktree, ".git"), `gitdir: ${gitDirectory}\n`);
       fs.writeFileSync(path.join(secondWorktree, ".git"), `gitdir: ${gitDirectory}\n`);
 
@@ -321,8 +320,8 @@ describe("GitRepositoryProvider", () => {
         isRegistered: (repository) => repository === registeredRepository,
       });
       const gitDirectory = path.join(__dirname, "../../spec", "fixtures", "git", "master.git");
-      const firstWorktree = temp.mkdirSync("provider-current-worktree-");
-      const staleWorktree = temp.mkdirSync("provider-stale-worktree-");
+      const firstWorktree = globalThis.createTempDirectory("provider-current-worktree-");
+      const staleWorktree = globalThis.createTempDirectory("provider-stale-worktree-");
       fs.writeFileSync(path.join(firstWorktree, ".git"), `gitdir: ${gitDirectory}\n`);
       fs.writeFileSync(path.join(staleWorktree, ".git"), `gitdir: ${gitDirectory}\n`);
 
@@ -344,8 +343,8 @@ describe("GitRepositoryProvider", () => {
 
     it("does not destroy a pending replacement when the current identity is recommitted", async (t) => {
       const gitDirectory = path.join(__dirname, "../../spec", "fixtures", "git", "master.git");
-      const currentWorktree = temp.mkdirSync("provider-recommitted-worktree-");
-      const replacementWorktree = temp.mkdirSync("provider-pending-worktree-");
+      const currentWorktree = globalThis.createTempDirectory("provider-recommitted-worktree-");
+      const replacementWorktree = globalThis.createTempDirectory("provider-pending-worktree-");
       fs.writeFileSync(path.join(currentWorktree, ".git"), `gitdir: ${gitDirectory}\n`);
       fs.writeFileSync(path.join(replacementWorktree, ".git"), `gitdir: ${gitDirectory}\n`);
 
@@ -401,7 +400,7 @@ describe("GitRepositoryProvider", () => {
     it("accumulates aliases discovered after the repository was cached", async () => {
       const workingDirectory = copyWorkingRepository();
       const repository = await provider.repositoryForPath(workingDirectory);
-      const aliasParent = temp.mkdirSync("provider-alias-parent-");
+      const aliasParent = globalThis.createTempDirectory("provider-alias-parent-");
       const aliasPath = path.join(aliasParent, "repository-link");
       fs.symlinkSync(
         workingDirectory,

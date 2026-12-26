@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const TextBuffer = require("../../src/text-buffer");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const { SaveCancelledError } = require("../../src/save-errors");
@@ -22,7 +21,7 @@ describe("file document moves", () => {
         return work;
       });
     }
-    root = fs.realpathSync.native(temp.mkdirSync("document-moves-"));
+    root = fs.realpathSync.native(globalThis.createTempDirectory("document-moves-"));
     // Prepare this stable fixture before watcher discovery starts. Concurrent
     // native realpath reads on Windows can temporarily block a directory rename.
     for (const name of ["dir/a.txt", "dir-other/a.txt"]) {

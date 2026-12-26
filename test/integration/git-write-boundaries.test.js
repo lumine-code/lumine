@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const fs = require("fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 const { GitError } = require("lumine");
 const GitRunner = require("../../src/git-runner");
@@ -52,10 +51,9 @@ function fakeRepository(directory) {
 
 describe("Git write boundaries", () => {
   const registries = new Set();
-  afterEach(async () => {
+  afterEach(() => {
     for (const registry of registries) registry.destroy();
     registries.clear();
-    await temp.cleanup();
   });
 
   function registryFor(values = {}) {
@@ -69,7 +67,7 @@ describe("Git write boundaries", () => {
 
   it("checks raw results from a provider that does not enforce exit codes", async () => {
     const registry = registryFor();
-    const repository = fakeRepository(temp.mkdirSync("unchecked-provider-result"));
+    const repository = fakeRepository(globalThis.createTempDirectory("unchecked-provider-result"));
     registry.register(repository);
     const lease = registry.retain(repository, "test-owner");
     const result = { exitCode: 128, stdout: "probe output", stderr: "probe failed" };
@@ -173,7 +171,7 @@ describe("Git write boundaries", () => {
   });
 
   it("discovers an uncached cwd and queues its raw command behind a named write", async (t) => {
-    const directory = temp.mkdirSync("git-boundary-queue-");
+    const directory = globalThis.createTempDirectory("git-boundary-queue-");
     const repository = fakeRepository(directory);
     const registry = registryFor();
     const started = deferred(),
@@ -220,7 +218,7 @@ describe("Git write boundaries", () => {
   });
 
   it("applies branch policy to a raw write after discovering its uncached cwd", async (t) => {
-    const directory = temp.mkdirSync("git-boundary-policy-");
+    const directory = globalThis.createTempDirectory("git-boundary-policy-");
     const repository = fakeRepository(directory);
     const registry = registryFor({ "git.protectCommits": true, "git.protectedBranches": ["main"] });
     const transport = t.mock.fn();
@@ -327,7 +325,7 @@ describe("Git write boundaries", () => {
         t.skip("POSIX process-group escalation; Windows uses taskkill /T /F.");
         return;
       }
-      const directory = temp.mkdirSync("git-boundary-cancel-");
+      const directory = globalThis.createTempDirectory("git-boundary-cancel-");
       const marker = path.join(directory, "pid");
       const controller = new AbortController();
       const code =

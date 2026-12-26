@@ -2,7 +2,6 @@ const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const GitRepository = require("../../src/git-repository");
 
 describe("repository remote reads", () => {
@@ -13,7 +12,7 @@ describe("repository remote reads", () => {
   });
 
   it("reads effective fetch and push URLs without loading either snapshot", async (t) => {
-    const directory = temp.mkdirSync("git-remotes-");
+    const directory = globalThis.createTempDirectory("git-remotes-");
     fs.copySync(
       path.join(
         require("node:path").resolve(__dirname, "../../spec"),

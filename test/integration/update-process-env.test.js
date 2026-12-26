@@ -6,7 +6,6 @@ const childProcess = require("child_process");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
 const { updateProcessEnv, shouldGetEnvFromShell } = require("../../src/update-process-env");
-const temp = require("@lumine-code/fs-temp").track();
 
 function spawnLoginShell() {
   const child = new EventEmitter();
@@ -45,11 +44,6 @@ describe("updateProcessEnv(launchEnv)", function () {
   afterEach(function () {
     process.env = originalProcessEnv;
     process.platform = originalProcessPlatform;
-    try {
-      temp.cleanupSync();
-    } catch {
-      // Do nothing
-    }
   });
 
   describe("when the launch environment appears to come from a shell", function () {
@@ -154,7 +148,7 @@ describe("updateProcessEnv(launchEnv)", function () {
     });
 
     it("preserves the selected profile when the incoming LUMINE_HOME exists", async function () {
-      let newLumineHomePath = temp.mkdirSync("lumine-home");
+      let newLumineHomePath = globalThis.createTempDirectory("lumine-home");
 
       process.env = {
         WILL_BE_DELETED: "hi",

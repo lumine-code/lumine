@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const CoreGitRepository = require("../../src/git-repository");
 const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
 const Project = require("../../src/project");
@@ -78,18 +77,18 @@ function snapshotRefRecord(fields) {
 describe("GitRepository", () => {
   let repo;
 
-  beforeEach(() => {
-    const gitPath = path.join(temp.dir, ".git");
-    if (fs.isDirectorySync(gitPath)) fs.removeSync(gitPath);
-  });
-
   afterEach(() => {
     if (repo && !repo.isDestroyed()) repo.destroy();
   });
 
   describe("@open(path)", () => {
     it("returns null when no repository is found", async () => {
-      assert.equal(await CoreGitRepository.open(path.join(temp.dir, "nogit.txt")), null);
+      assert.equal(
+        await CoreGitRepository.open(
+          path.join(globalThis.createTempDirectory("unversioned-"), "nogit.txt"),
+        ),
+        null,
+      );
     });
 
     it("discovers repositories without synchronous filesystem calls", async (t) => {
@@ -163,13 +162,16 @@ describe("GitRepository", () => {
     });
 
     it("routes paths inside a bare repository through its Git directory", async () => {
-      const bareDirectory = temp.mkdirSync("bare-routing-repository-");
+      const bareDirectory = globalThis.createTempDirectory("bare-routing-repository-");
       fs.copySync(
         path.join(__dirname, "../../spec", "fixtures", "git", "master.git"),
         bareDirectory,
       );
       fs.writeFileSync(path.join(bareDirectory, "config"), "[core]\n\tbare = true\n");
-      const aliasPath = path.join(temp.mkdirSync("bare-routing-alias-parent-"), "bare-link");
+      const aliasPath = path.join(
+        globalThis.createTempDirectory("bare-routing-alias-parent-"),
+        "bare-link",
+      );
       fs.symlinkSync(bareDirectory, aliasPath, process.platform === "win32" ? "junction" : "dir");
       repo = await createGitRepository(path.join(aliasPath, "objects"));
 
@@ -1234,7 +1236,10 @@ describe("GitRepository", () => {
     // The registry routes a buffer event only to its current owner; one save
     // must not fan out to every registered repository.
     it("does not schedule a refresh when a saved buffer is outside the repository", async (t) => {
-      const outsidePath = path.join(temp.mkdirSync("outside-any-repo"), "stray.txt");
+      const outsidePath = path.join(
+        globalThis.createTempDirectory("outside-any-repo"),
+        "stray.txt",
+      );
       fs.writeFileSync(outsidePath, "elsewhere");
       const outsideEditor = await lumine.workspace.open(outsidePath);
       await waitForBufferOwner(lumine.repositories, outsideEditor.getBuffer(), null);
@@ -1292,7 +1297,7 @@ describe("GitRepository", () => {
 });
 
 function copyRepository() {
-  const workingDirPath = temp.mkdirSync("lumine-spec-git");
+  const workingDirPath = globalThis.createTempDirectory("lumine-spec-git");
   fs.copySync(path.join(__dirname, "../../spec", "fixtures", "git", "working-dir"), workingDirPath);
   fs.renameSync(path.join(workingDirPath, "git.git"), path.join(workingDirPath, ".git"));
   return workingDirPath;

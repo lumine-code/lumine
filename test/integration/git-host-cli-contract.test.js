@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const createGitHostOps = require("../../src/git-host-ops");
 const GitRunner = require("../../src/git-runner");
 const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
@@ -21,7 +20,7 @@ async function hostDescriptorForPath(filePath) {
 }
 
 async function copyRepository() {
-  const workingDirectory = temp.mkdirSync("git-host-cli-contract-");
+  const workingDirectory = globalThis.createTempDirectory("git-host-cli-contract-");
   fs.copySync(
     path.join(__dirname, "../../spec", "fixtures", "git", "working-dir"),
     workingDirectory,
@@ -174,7 +173,7 @@ describe("git-host system Git contract", () => {
   });
 
   it("reads refs and an empty status from a bare repository", async () => {
-    const gitDirectory = temp.mkdirSync("git-host-bare-");
+    const gitDirectory = globalThis.createTempDirectory("git-host-bare-");
     const runner = new GitRunner();
     await runner.run(["init", "--bare", "--initial-branch=main"], gitDirectory);
     const bareOps = createGitHostOps(runner);

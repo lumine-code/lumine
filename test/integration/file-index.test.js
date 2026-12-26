@@ -6,7 +6,6 @@ const fs = require("fs");
 const path = require("path");
 
 const { Emitter } = require("@lumine-code/event-kit");
-const temp = require("@lumine-code/fs-temp").track();
 
 const fsPlus = require("@lumine-code/fs-plus");
 const FileIndex = require("../../src/file-index");
@@ -137,7 +136,7 @@ describe("FileIndex", () => {
   };
 
   beforeEach(() => {
-    ROOT = fs.realpathSync.native(temp.mkdirSync("file-index-unit-"));
+    ROOT = fs.realpathSync.native(globalThis.createTempDirectory("file-index-unit-"));
     config = new FakeConfig();
     project = new FakeProject(config);
     project.setRoots([ROOT]);
@@ -1109,7 +1108,7 @@ describe("FileIndex with a real crawl and watcher", () => {
   // Built at runtime rather than committed, so a literal `.git`/`.gitignore`
   // never lands in the repository.
   const buildFixture = () => {
-    const root = fs.realpathSync.native(temp.mkdirSync("file-index-"));
+    const root = fs.realpathSync.native(globalThis.createTempDirectory("file-index-"));
     fs.writeFileSync(path.join(root, "visible.txt"), "");
     fs.mkdirSync(path.join(root, "sub"));
     fs.writeFileSync(path.join(root, "sub", "nested.txt"), "");
@@ -1288,7 +1287,7 @@ describe("FileIndex with a real crawl and watcher", () => {
   if (process.platform !== "win32") {
     it("lists files under a symlinked root using the registered spelling", async () => {
       clock.useRealClock();
-      const linkDir = path.join(temp.mkdirSync("file-index-link-"), "link");
+      const linkDir = path.join(globalThis.createTempDirectory("file-index-link-"), "link");
       fs.symlinkSync(dir, linkDir);
 
       lumine.project.setPaths([linkDir]);

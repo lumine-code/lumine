@@ -1,7 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("node:fs");
 const Environment = require("../../src/environment");
 const { calledWith, returns } = require("../helpers/environment");
@@ -89,7 +88,7 @@ describe("Environment open project", () => {
 
       it("adds the selected folder to the project", async (testContext) => {
         lumine.project.setPaths([]);
-        const tempDirectory = temp.mkdirSync("a-new-directory");
+        const tempDirectory = globalThis.createTempDirectory("a-new-directory");
         testContext.mock.method(
           lumine.window,
           "pickFolder",
@@ -167,7 +166,7 @@ describe("Environment open project", () => {
       });
 
       it("automatically restores the saved state into the current environment", async () => {
-        const projectPath = temp.mkdirSync();
+        const projectPath = globalThis.createTempDirectory();
         const files = ["abc", "def", "ghi"].map((contents, index) => {
           const file = path.join(projectPath, "file-" + (index + 1));
           fs.writeFileSync(file, contents);
@@ -182,7 +181,7 @@ describe("Environment open project", () => {
       });
 
       it("keeps persistent items open when restoring the saved state into the current environment", async () => {
-        const projectPath = temp.mkdirSync();
+        const projectPath = globalThis.createTempDirectory();
 
         const state = await saveAndReopen(projectPath);
         const persistentItem = {

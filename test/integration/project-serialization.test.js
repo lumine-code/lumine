@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const { constant } = require("@lumine-code/underscore-plus");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 
 const TextBuffer = require("../../src/text-buffer");
@@ -41,7 +40,7 @@ describe("Project serialization", () => {
     });
 
     it("does not deserialize paths that are now files", async () => {
-      const childPath = path.join(temp.mkdirSync("lumine-spec-project"), "child");
+      const childPath = path.join(globalThis.createTempDirectory("lumine-spec-project"), "child");
       fs.mkdirSync(childPath);
 
       const deserializedProject = buildProject({ confirm: lumine.window.confirm });
@@ -114,7 +113,10 @@ describe("Project serialization", () => {
     });
 
     it("does not deserialize buffers when their path is now a directory", async () => {
-      const pathToOpen = path.join(temp.mkdirSync("lumine-spec-project"), "file.txt");
+      const pathToOpen = path.join(
+        globalThis.createTempDirectory("lumine-spec-project"),
+        "file.txt",
+      );
 
       await lumine.workspace.open(pathToOpen);
 
@@ -129,7 +131,10 @@ describe("Project serialization", () => {
 
     if (process.platform !== "win32") {
       it("does not deserialize buffers when their path is inaccessible", async () => {
-        const pathToOpen = path.join(temp.mkdirSync("lumine-spec-project"), "file.txt");
+        const pathToOpen = path.join(
+          globalThis.createTempDirectory("lumine-spec-project"),
+          "file.txt",
+        );
         fs.writeFileSync(pathToOpen, "");
 
         await lumine.workspace.open(pathToOpen);
@@ -145,7 +150,10 @@ describe("Project serialization", () => {
     }
 
     it("does not deserialize buffers with their path is no longer present", async () => {
-      const pathToOpen = path.join(temp.mkdirSync("lumine-spec-project"), "file.txt");
+      const pathToOpen = path.join(
+        globalThis.createTempDirectory("lumine-spec-project"),
+        "file.txt",
+      );
       fs.writeFileSync(pathToOpen, "");
 
       await lumine.workspace.open(pathToOpen);
@@ -160,7 +168,10 @@ describe("Project serialization", () => {
     });
 
     it("deserializes buffers that have never been saved before", async () => {
-      const pathToOpen = path.join(temp.mkdirSync("lumine-spec-project"), "file.txt");
+      const pathToOpen = path.join(
+        globalThis.createTempDirectory("lumine-spec-project"),
+        "file.txt",
+      );
 
       await lumine.workspace.open(pathToOpen);
 

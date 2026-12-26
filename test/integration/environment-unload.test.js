@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const temp = require("@lumine-code/fs-temp").track();
 const Environment = require("../../src/environment");
 const {
   calledWith,
@@ -430,7 +429,7 @@ describe("Environment unload", () => {
 
   describe("::unloadEditorWindow()", () => {
     it("saves the BlobStore so it can be loaded after reload", (testContext) => {
-      const configDirPath = temp.mkdirSync("lumine-spec-environment");
+      const configDirPath = globalThis.createTempDirectory("lumine-spec-environment");
       const fakeBlobStore = { save: testContext.mock.fn() };
       const lumineEnvironment = new Environment({
         applicationDelegate: lumine.applicationDelegate,

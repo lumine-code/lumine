@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 const RepositoryRegistry = require("../../src/repository-registry");
 const ServiceHub = require("../../src/service-hub");
 const {
@@ -21,8 +21,8 @@ describe("RepositoryRegistry providers", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
-  it("assigns a stable write facade when a repository is registered", () => {
-    const workdir = temp.mkdirSync("repository-operations-facade");
+  it("assigns a stable write facade when a repository is registered", (t) => {
+    const workdir = temporaryDirectory(t, "repository-operations-facade");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
 
@@ -32,7 +32,7 @@ describe("RepositoryRegistry providers", () => {
     assert.equal(repository.getOperations().isAvailable(), false);
   });
 
-  it("consumes operation providers directly from the package service hub", async () => {
+  it("consumes operation providers directly from the package service hub", async (t) => {
     registry.destroy();
     let consumeService;
     let consumeVersion;
@@ -48,7 +48,7 @@ describe("RepositoryRegistry providers", () => {
       },
     };
     registry = new RepositoryRegistry({ project, config: config(), packageManager });
-    const workdir = temp.mkdirSync("operation-provider-service");
+    const workdir = temporaryDirectory(t, "operation-provider-service");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
@@ -64,8 +64,8 @@ describe("RepositoryRegistry providers", () => {
     assert.equal(await repository.getOperations().commit("Subject"), "service-commit");
   });
 
-  it("fully releases a workspace-only provider when it is disposed", () => {
-    const workdir = temp.mkdirSync("workspace-only-provider");
+  it("fully releases a workspace-only provider when it is disposed", (t) => {
+    const workdir = temporaryDirectory(t, "workspace-only-provider");
     const repository = new FakeRepository(workdir);
     const provider = { initializeRepository() {} };
     repositories.push(repository);
@@ -84,7 +84,7 @@ describe("RepositoryRegistry providers", () => {
     let repository, operations, fallbackCommit, fallbackDestroy;
 
     beforeEach((t) => {
-      repository = new FakeRepository(temp.mkdirSync("failed-provider-registration"));
+      repository = new FakeRepository(temporaryDirectory(t, "failed-provider-registration"));
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(repository.getWorkingDirectory())]);
       operations = repository.getOperations();
@@ -131,7 +131,9 @@ describe("RepositoryRegistry providers", () => {
     });
 
     it("attempts every failed registration cleanup and preserves the observer before both destructor errors", async (t) => {
-      const second = new FakeRepository(temp.mkdirSync("failed-provider-registration-second"));
+      const second = new FakeRepository(
+        temporaryDirectory(t, "failed-provider-registration-second"),
+      );
       repositories.push(second);
       registry.setProjectRoots([
         directoryFor(repository.getWorkingDirectory()),
@@ -344,8 +346,8 @@ describe("RepositoryRegistry providers", () => {
     });
   });
 
-  it("dispatches writes through a provider that arrives after discovery", async () => {
-    const workdir = temp.mkdirSync("late-operation-provider");
+  it("dispatches writes through a provider that arrives after discovery", async (t) => {
+    const workdir = temporaryDirectory(t, "late-operation-provider");
     const repository = new FakeRepository(workdir);
     const commits = [];
     let providerContext;
@@ -380,7 +382,7 @@ describe("RepositoryRegistry providers", () => {
   });
 
   it("queries declared operation capabilities without creating or caching an implementation", async (t) => {
-    const workdir = temp.mkdirSync("passive-operation-capabilities");
+    const workdir = temporaryDirectory(t, "passive-operation-capabilities");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);

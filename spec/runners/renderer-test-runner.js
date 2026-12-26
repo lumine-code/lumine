@@ -1,7 +1,6 @@
 "use strict";
 
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp");
 const { inspect } = require("node:util");
 const { beforeEach, afterEach, describe, it, mock } = require("node:test");
 const runInElectron = require("./node-test-runner");
@@ -22,9 +21,12 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
     if (!matches.length) throw new Error(`No renderer test files found in ${entry}`);
     for (const file of matches) files.add(file);
   }
-  if (headless) temp.track();
   for (const file of files) registerTestModule(file);
   const cleanup = require("../helpers/open-test-environment")(buildEnvironment);
+  const fixtures = require("../helpers/temporary-directories")(
+    require("../helpers/build-environment").lumineHome,
+  );
+  window.createTempDirectory = global.createTempDirectory = fixtures.createTempDirectory;
   const errorReporting = require("../helpers/spec-error-reporting")(lumine, { headless });
   const prepareEditor = require("../helpers/prepare-editor");
   const content = document.createElement("div");
@@ -105,6 +107,7 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
             } finally {
               content.replaceChildren();
               mock.reset();
+              await fixtures.cleanup();
             }
           }
         });

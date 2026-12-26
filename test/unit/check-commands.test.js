@@ -1,15 +1,13 @@
-const { describe, afterEach, it } = require("node:test");
+const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs");
-const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
+const fs = require("node:fs");
+const path = require("node:path");
+const temporaryDirectory = require("../helpers/temp-directory");
 const { inventory } = require("../../script/check-commands");
 
 describe("check-commands", () => {
-  afterEach(() => temp.cleanupSync());
-
-  it("reads command metadata from an imported literal used by a registration loop", () => {
-    const root = temp.mkdirSync("lumine-check-commands-");
+  it("reads command metadata from an imported literal used by a registration loop", (t) => {
+    const root = temporaryDirectory(t, "lumine-check-commands-");
     fs.mkdirSync(path.join(root, "lib"));
     fs.writeFileSync(
       path.join(root, "package.json"),
@@ -49,8 +47,8 @@ module.exports = {
     assert.equal(commands.get("fixture:second").description, "Run the second fixture action.");
   });
 
-  it("keeps handler and language-adapter labels outside command descriptors", () => {
-    const root = temp.mkdirSync("lumine-check-commands-");
+  it("keeps handler and language-adapter labels outside command descriptors", (t) => {
+    const root = temporaryDirectory(t, "lumine-check-commands-");
     fs.mkdirSync(path.join(root, "lib"));
     fs.writeFileSync(
       path.join(root, "lib", "main.js"),
@@ -71,8 +69,8 @@ const adapter = { displayName: "Fixture Language Server" };
     assert.equal(commands.get("fixture:first").description, "Run the first fixture action.");
   });
 
-  it("preserves explicit labels on map, three-argument and JSX descriptors", () => {
-    const root = temp.mkdirSync("lumine-check-commands-");
+  it("preserves explicit labels on map, three-argument and JSX descriptors", (t) => {
+    const root = temporaryDirectory(t, "lumine-check-commands-");
     fs.mkdirSync(path.join(root, "lib"));
     fs.writeFileSync(
       path.join(root, "lib", "main.jsx"),

@@ -2,7 +2,6 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const GitRepository = require("../../src/git-repository");
 const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
 const GitRepositoryRefsProvider = require("../../src/git-repository-refs-provider");
@@ -26,7 +25,7 @@ describe("fresh Git HEAD reads", () => {
 
   it("reads unborn and detached HEAD and resolves linked worktree HEAD independently", async () => {
     const provider = new GitRepositoryOperationProvider();
-    const directory = temp.mkdirSync("fresh-git-head");
+    const directory = globalThis.createTempDirectory("fresh-git-head");
     await provider.initializeRepository(directory, { initialBranch: "main" });
     const repository = new GitRepository(await discoverRepositoryDescriptorAsync(directory));
     let linked;
@@ -49,7 +48,7 @@ describe("fresh Git HEAD reads", () => {
       assert.match(original.oid, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
       assert.deepEqual(original, { ...unborn, oid: original.oid, unborn: false });
 
-      const worktree = path.join(temp.mkdirSync("fresh-git-head-peer"), "linked");
+      const worktree = path.join(globalThis.createTempDirectory("fresh-git-head-peer"), "linked");
       await operations.worktreeAdd(worktree, { branch: "feature" });
       linked = new GitRepository(await discoverRepositoryDescriptorAsync(worktree));
       await operations.checkout(original.oid, { detach: true });

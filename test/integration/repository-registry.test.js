@@ -1,7 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("node:fs");
 
 const GitRepository = require("../../src/git-repository");
@@ -36,7 +35,7 @@ describe("RepositoryRegistry editor", () => {
   }
   describe("command context", () => {
     it("does not borrow a global editor when the captured window has no document", () => {
-      const globalEditor = { getPath: () => path.join(temp.dir, "global.txt") };
+      const globalEditor = { getPath: () => path.resolve("global.txt") };
       registry.workspace = { getActiveTextEditor: () => globalEditor };
       const context = registry.getCommandContext({ context: {} }, { scope: "file" });
       assert.deepEqual(context, { repository: null, editor: null, path: null });
@@ -44,8 +43,8 @@ describe("RepositoryRegistry editor", () => {
     });
 
     it("uses the captured window editor when dispatch comes from a local non-editor surface", () => {
-      const first = new FakeRepository(temp.mkdirSync("context-local-window"));
-      const other = new FakeRepository(temp.mkdirSync("context-other-window"));
+      const first = new FakeRepository(globalThis.createTempDirectory("context-local-window"));
+      const other = new FakeRepository(globalThis.createTempDirectory("context-other-window"));
       const local = { getPath: () => path.join(first.getWorkingDirectory(), "local.js") };
       repositories.push(first, other);
       registry.register(first);
@@ -66,9 +65,9 @@ describe("RepositoryRegistry editor", () => {
     });
 
     it("keeps repository commands on pinned B while file commands follow focused A or originating C", () => {
-      const first = new FakeRepository(temp.mkdirSync("context-focused-a"));
-      const pinned = new FakeRepository(temp.mkdirSync("context-pinned-b"));
-      const origin = new FakeRepository(temp.mkdirSync("context-origin-c"));
+      const first = new FakeRepository(globalThis.createTempDirectory("context-focused-a"));
+      const pinned = new FakeRepository(globalThis.createTempDirectory("context-pinned-b"));
+      const origin = new FakeRepository(globalThis.createTempDirectory("context-origin-c"));
       repositories.push(first, pinned, origin);
       registry.setProjectRoots(
         repositories.map((repository) => directoryFor(repository.getWorkingDirectory())),
@@ -96,7 +95,7 @@ describe("RepositoryRegistry editor", () => {
   });
 
   it("moves a real GitRepository through provider, registry, and cache lifecycle", async (t) => {
-    const rootPath = temp.mkdirSync("real-moved-repository-root");
+    const rootPath = globalThis.createTempDirectory("real-moved-repository-root");
     const originalPath = path.join(rootPath, "packages", "original");
     const movedPath = path.join(rootPath, "packages", "renamed");
     fs.cpSync(
@@ -153,10 +152,13 @@ describe("RepositoryRegistry editor", () => {
     ["retries a markerless move when core.worktree changes after the move events", true],
   ]) {
     it(title, async () => {
-      const rootPath = temp.mkdirSync("real-moved-markerless-root");
+      const rootPath = globalThis.createTempDirectory("real-moved-markerless-root");
       const originalPath = path.join(rootPath, "original");
       const movedPath = path.join(rootPath, "renamed");
-      const gitDirectory = path.join(temp.mkdirSync("real-moved-markerless-gitdir"), "repo.git");
+      const gitDirectory = path.join(
+        globalThis.createTempDirectory("real-moved-markerless-gitdir"),
+        "repo.git",
+      );
       fs.mkdirSync(originalPath);
       fs.cpSync(
         path.join(
@@ -217,7 +219,7 @@ describe("RepositoryRegistry editor", () => {
     let repository, workingDirectory;
 
     beforeEach(() => {
-      workingDirectory = temp.mkdirSync("watched-repository");
+      workingDirectory = globalThis.createTempDirectory("watched-repository");
       repository = new FakeRepository(workingDirectory);
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(workingDirectory)]);
@@ -347,7 +349,7 @@ describe("RepositoryRegistry editor", () => {
     });
 
     it("ignores changes outside every repository", async () => {
-      const outsidePath = temp.mkdirSync("outside-every-repository");
+      const outsidePath = globalThis.createTempDirectory("outside-every-repository");
       project.emitFileChanges([{ action: "modified", path: path.join(outsidePath, "one.txt") }]);
       await registry.fileChangeValidationTail;
 
@@ -362,7 +364,7 @@ describe("RepositoryRegistry editor", () => {
       let worktree, worktreePath, worktreeGitDirectory;
 
       beforeEach(() => {
-        worktreePath = temp.mkdirSync("watched-worktree");
+        worktreePath = globalThis.createTempDirectory("watched-worktree");
         worktreeGitDirectory = path.join(repository.getPath(), "worktrees", "feature");
         worktree = new FakeRepository(worktreePath, worktreeGitDirectory);
         repositories.push(worktree);
@@ -609,7 +611,7 @@ describe("RepositoryRegistry editor", () => {
     };
 
     it("refreshes the active repository and leaves watcher-covered ones alone", () => {
-      const rootPath = temp.mkdirSync("focus-root");
+      const rootPath = globalThis.createTempDirectory("focus-root");
       const active = new FakeRepository(path.join(rootPath, "active"));
       const idle = new FakeRepository(path.join(rootPath, "idle"));
       repositories.push(active, idle);
@@ -628,9 +630,9 @@ describe("RepositoryRegistry editor", () => {
     });
 
     it("refreshes a repository outside every project root even when not active", () => {
-      const rootPath = temp.mkdirSync("focus-root");
+      const rootPath = globalThis.createTempDirectory("focus-root");
       const covered = new FakeRepository(path.join(rootPath, "covered"));
-      const outside = new FakeRepository(temp.mkdirSync("focus-outside"));
+      const outside = new FakeRepository(globalThis.createTempDirectory("focus-outside"));
       repositories.push(covered, outside);
       registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
       registry.register(covered);
@@ -647,9 +649,9 @@ describe("RepositoryRegistry editor", () => {
     // A linked worktree inside the roots can still commit through a Git
     // directory outside them, which the watcher never sees.
     it("refreshes a worktree whose Git directory lies outside every root", () => {
-      const rootPath = temp.mkdirSync("focus-root");
+      const rootPath = globalThis.createTempDirectory("focus-root");
       const covered = new FakeRepository(path.join(rootPath, "covered"));
-      const mainPath = temp.mkdirSync("focus-worktree-main");
+      const mainPath = globalThis.createTempDirectory("focus-worktree-main");
       const worktree = new FakeRepository(
         path.join(rootPath, "feature"),
         path.join(mainPath, ".git", "worktrees", "feature"),
@@ -668,10 +670,11 @@ describe("RepositoryRegistry editor", () => {
     });
 
     it("uses focus fallback if common metadata lies outside covered private and working roots", () => {
-      const rootPath = temp.mkdirSync("focus-common-outside");
+      const rootPath = globalThis.createTempDirectory("focus-common-outside");
       const active = new FakeRepository(path.join(rootPath, "active"));
       const worktree = new FakeRepository(path.join(rootPath, "linked"));
-      worktree.getCommonDirectory = () => path.join(temp.dir, "outside-common-metadata");
+      worktree.getCommonDirectory = () =>
+        path.join(path.dirname(rootPath), "outside-common-metadata");
       repositories.push(active, worktree);
       registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
       registry.register(active);

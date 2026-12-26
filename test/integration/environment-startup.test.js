@@ -1,7 +1,6 @@
 const { describe, it, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const temp = require("@lumine-code/fs-temp").track();
 const Environment = require("../../src/environment");
 const { showWindowSplash } = require("../../src/window-splash");
 const { timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
@@ -146,7 +145,7 @@ describe("Environment startup", () => {
     }
 
     it("adds launch roots before packages activate and does not announce them twice", async (testContext) => {
-      const projectRoot = temp.mkdirSync("startup-project-");
+      const projectRoot = globalThis.createTempDirectory("startup-project-");
       const env = buildEnvironment({ initialProjectRoots: [projectRoot] });
       testContext.mock.method(env.packages, "activate", async () => {
         assert.deepEqual(env.project.getPaths(), [projectRoot]);
@@ -165,9 +164,9 @@ describe("Environment startup", () => {
     });
 
     it("keeps restored project order and appends launch roots before opening docks", async (testContext) => {
-      const firstRestoredRoot = temp.mkdirSync("startup-restored-first-");
-      const secondRestoredRoot = temp.mkdirSync("startup-restored-second-");
-      const addedRoot = temp.mkdirSync("startup-added-");
+      const firstRestoredRoot = globalThis.createTempDirectory("startup-restored-first-");
+      const secondRestoredRoot = globalThis.createTempDirectory("startup-restored-second-");
+      const addedRoot = globalThis.createTempDirectory("startup-added-");
       const env = buildEnvironment({
         initialProjectRoots: [secondRestoredRoot, addedRoot, firstRestoredRoot],
         state: {
@@ -201,7 +200,7 @@ describe("Environment startup", () => {
     });
 
     it("restores launch roots before opening docks when saved project paths are empty", async (testContext) => {
-      const projectRoot = temp.mkdirSync("startup-empty-saved-project-");
+      const projectRoot = globalThis.createTempDirectory("startup-empty-saved-project-");
       const env = buildEnvironment({
         initialProjectRoots: [projectRoot],
         state: { project: { buffers: [], paths: [] } },
@@ -232,7 +231,7 @@ describe("Environment startup", () => {
     });
 
     it("ignores a missing launch root without opening its parent or aborting startup", async (testContext) => {
-      const parent = temp.mkdirSync("startup-missing-parent-");
+      const parent = globalThis.createTempDirectory("startup-missing-parent-");
       const missingRoot = path.join(parent, "missing");
       const env = buildEnvironment({ initialProjectRoots: [missingRoot] });
       testContext.mock.method(env.packages, "activate", async () => {
@@ -335,7 +334,7 @@ describe("Environment startup", () => {
 
     it("reserves default dock geometry before awaiting package resources or painting center", async (testContext) => {
       const env = buildEnvironment({
-        initialProjectRoots: [temp.mkdirSync("reserved-dock-project-")],
+        initialProjectRoots: [globalThis.createTempDirectory("reserved-dock-project-")],
         hasOpenFiles: true,
       });
       env.document = document;
@@ -397,7 +396,9 @@ describe("Environment startup", () => {
     ]) {
       it(`resolves default dock visibility when starting ${launch}`, async (testContext) => {
         const env = buildEnvironment({
-          initialProjectRoots: hasProject ? [temp.mkdirSync("default-dock-project-")] : [],
+          initialProjectRoots: hasProject
+            ? [globalThis.createTempDirectory("default-dock-project-")]
+            : [],
           hasOpenFiles,
         });
         const item = {

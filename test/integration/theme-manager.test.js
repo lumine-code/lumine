@@ -7,7 +7,6 @@ const {
 } = require("../../spec/helpers/deprecation-snapshots");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const temp = require("@lumine-code/fs-temp").track();
 
 const { conditionPromise: waitForCondition } = require("../../spec/helpers/async-spec-helpers");
 
@@ -33,11 +32,6 @@ describe("lumine.themes", () => {
 
   afterEach(async () => {
     await lumine.themes.deactivateThemes();
-    try {
-      temp.cleanupSync();
-    } catch {
-      // Temp cleanup is best-effort.
-    }
   });
 
   describe("theme getters and setters", () => {
@@ -492,7 +486,7 @@ describe("lumine.themes", () => {
 
     let userStylesheetPath;
     beforeEach(async (t) => {
-      userStylesheetPath = path.join(temp.mkdirSync("lumine"), "styles.css");
+      userStylesheetPath = path.join(globalThis.createTempDirectory("lumine"), "styles.css");
       fs.writeFileSync(userStylesheetPath, "body {border-style: dotted !important;}");
       t.mock.method(lumine.styles, "getUserStyleSheetPath", () => userStylesheetPath);
     });

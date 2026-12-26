@@ -2,7 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 const PackageInventory = require("../../src/package-inventory");
 const {
   isLuminePackageDir,
@@ -78,7 +78,7 @@ describe("bundled-packages", function () {
   });
 
   it("reuses the source manifest from the bundled scan until its inventory entry is refreshed", (t) => {
-    const root = fs.realpathSync(temp.mkdirSync("lumine-bundled-manifest-"));
+    const root = fs.realpathSync(temporaryDirectory(t, "lumine-bundled-manifest-"));
     const sourcePath = path.join(root, "node_modules", "source-package");
     const manifestPath = path.join(sourcePath, "package.json");
     fs.mkdirSync(sourcePath, { recursive: true });

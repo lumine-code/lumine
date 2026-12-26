@@ -3,8 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const temp = require("@lumine-code/fs-temp").track();
-
 const { parseDiffFileStatuses, parseDiffPatch } = require("../../src/repository-diff");
 const GitRepositoryDiffProvider = require("../../src/git-repository-diff-provider");
 const SystemGitService = require("../../src/system-git-service");
@@ -526,7 +524,7 @@ describe("repository diff", () => {
 
     it("keeps empty-tree reads out of the repository object database", async () => {
       const operationProvider = new GitRepositoryOperationProvider();
-      const workingDirectory = temp.mkdirSync("empty-tree-read-only-diff");
+      const workingDirectory = globalThis.createTempDirectory("empty-tree-read-only-diff");
       await operationProvider.initializeRepository(workingDirectory, { initialBranch: "main" });
       fs.writeFileSync(path.join(workingDirectory, "staged.txt"), "staged\n");
       const repository = await createGitRepository(workingDirectory);
@@ -567,7 +565,7 @@ describe("repository diff", () => {
 
     it("does not refresh the index when reading a metadata-only worktree change", async () => {
       const operationProvider = new GitRepositoryOperationProvider();
-      const workingDirectory = temp.mkdirSync("metadata-only-read-only-diff");
+      const workingDirectory = globalThis.createTempDirectory("metadata-only-read-only-diff");
       await operationProvider.initializeRepository(workingDirectory, { initialBranch: "main" });
       await runFixtureGit(
         operationProvider,
@@ -632,7 +630,7 @@ describe("repository diff", () => {
 
     beforeEach(async () => {
       operationProvider = new GitRepositoryOperationProvider();
-      workingDirectory = temp.mkdirSync("repository-diff-repo");
+      workingDirectory = globalThis.createTempDirectory("repository-diff-repo");
       await operationProvider.initializeRepository(workingDirectory, { initialBranch: "main" });
       repo = await createGitRepository(workingDirectory);
       operations = operationProvider.createRepositoryOperations({
@@ -901,8 +899,16 @@ describe("repository diff", () => {
     });
 
     it("uses authoritative endpoints for binary file-to-file diffs", async () => {
-      const oldPath = path.join(temp.mkdirSync("old-binary-endpoint-"), "old b", "one.bin");
-      const newPath = path.join(temp.mkdirSync("new-binary-endpoint-"), "new b", "two.bin");
+      const oldPath = path.join(
+        globalThis.createTempDirectory("old-binary-endpoint-"),
+        "old b",
+        "one.bin",
+      );
+      const newPath = path.join(
+        globalThis.createTempDirectory("new-binary-endpoint-"),
+        "new b",
+        "two.bin",
+      );
       fs.mkdirSync(path.dirname(oldPath));
       fs.mkdirSync(path.dirname(newPath));
       fs.writeFileSync(oldPath, Buffer.from([0, 1, 2]));

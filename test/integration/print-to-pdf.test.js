@@ -1,8 +1,7 @@
-const { describe, beforeEach, afterEach, it } = require("node:test");
+const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 
 // End to end on purpose: this crosses IPC into the main process, opens a real
 // offscreen window and asks Chromium for a real PDF. A stub either side of that
@@ -11,15 +10,7 @@ describe("lumine.application.printToPDF", () => {
   let outputPath;
 
   beforeEach(() => {
-    outputPath = path.join(temp.mkdirSync("lumine-print-to-pdf"), "out.pdf");
-  });
-
-  afterEach(() => {
-    try {
-      temp.cleanupSync();
-    } catch {
-      // Temp cleanup is best-effort.
-    }
+    outputPath = path.join(globalThis.createTempDirectory("lumine-print-to-pdf"), "out.pdf");
   });
 
   it("writes a PDF for the document it was given", async () => {

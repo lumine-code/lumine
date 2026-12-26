@@ -1,8 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
-const fs = require("@lumine-code/fs-plus");
+const path = require("node:path");
+const fs = require("node:fs");
 const electron = require("electron");
 const LumineApplication = require("../../src/lumine-application");
 const LaunchScenario = require("../helpers/launch-scenario");
@@ -56,7 +55,7 @@ describe("LumineApplication", function () {
   describe("starting a test run", function () {
     let scenario;
     beforeEach(async (t) => {
-      scenario = new LaunchScenario(t.mock);
+      scenario = new LaunchScenario(t);
       await scenario.init();
     });
     afterEach(() => scenario.destroy());
@@ -77,7 +76,7 @@ describe("LumineApplication", function () {
     });
 
     it("reports a test path with no package.json above it", function () {
-      const orphanPath = path.join(temp.mkdirSync("lumine-orphan-specs-"), "spec");
+      const orphanPath = path.join(scenario.root, "spec");
 
       assert.equal(app.resolveTestRunnerPath(orphanPath), null);
       assert.ok(app.exit.mock.calls.some((call) => call.arguments[0] === 1));
@@ -142,7 +141,7 @@ describe("LumineApplication", function () {
     });
 
     it("resolves the default runner for a package that declares none", function () {
-      const root = temp.mkdirSync("lumine-default-runner-");
+      const root = scenario.root;
       const specPath = path.join(root, "spec");
       fs.mkdirSync(specPath);
       fs.writeFileSync(path.join(root, "package.json"), "{}");
@@ -154,7 +153,7 @@ describe("LumineApplication", function () {
     });
 
     it("resolves a declared local runner before looking in the editor", function () {
-      const root = temp.mkdirSync("lumine-local-runner-");
+      const root = scenario.root;
       const specPath = path.join(root, "spec");
       fs.mkdirSync(specPath);
       fs.writeFileSync(path.join(root, "package.json"), '{"lumineTestRunner":"./runner"}');
@@ -169,7 +168,8 @@ describe("LumineApplication", function () {
     });
 
     it("resolves legacy entry points and private files in a linked runner", function () {
-      const provider = temp.mkdirSync("lumine-linked-runner-provider-");
+      const provider = path.join(scenario.root, "provider");
+      fs.mkdirSync(provider);
       fs.writeFileSync(
         path.join(provider, "package.json"),
         '{"main":"legacy.js","exports":{".":"./modern.js"}}',
@@ -182,7 +182,7 @@ describe("LumineApplication", function () {
         ["linked-runner", "legacy.js"],
         ["linked-runner/private", "private.js"],
       ]) {
-        const root = temp.mkdirSync("lumine-linked-runner-consumer-");
+        const root = fs.mkdtempSync(path.join(scenario.root, "consumer-"));
         const specPath = path.join(root, "spec");
         const modulesPath = path.join(root, "node_modules");
         fs.mkdirSync(specPath);

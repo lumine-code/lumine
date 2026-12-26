@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/text-buffer");
 const TextEditor = require("../../src/text-editor");
 const TreeSitterDocument = require("../../src/tree-sitter-document");
-const fs = require("fs");
-const temp = require("@lumine-code/fs-temp");
+const fs = require("node:fs");
+const path = require("node:path");
 
 describe("Tree-sitter revisioned text snapshots", () => {
   let editor, fixturePath, readers;
@@ -122,9 +122,7 @@ describe("Tree-sitter revisioned text snapshots", () => {
   it("invalidates independent snapshots for sync and async reloads", async () => {
     const source = "const alpha = 1;";
     const { buffer } = await buildMode(source);
-    const fixture = temp.openSync("tree-sitter-input-cache");
-    fixturePath = fixture.path;
-    fs.closeSync(fixture.fd);
+    fixturePath = path.join(globalThis.createTempDirectory("syntax-"), "tree-sitter-input-cache");
     fs.writeFileSync(fixturePath, source);
     buffer.setPath(fixturePath);
     buffer.loadSync({ discardChanges: true });
@@ -151,9 +149,10 @@ describe("Tree-sitter revisioned text snapshots", () => {
     const source = "const alpha = 1;";
     const changed = "const bravo = 2;";
     const { buffer } = await buildMode(source);
-    const fixture = temp.openSync("tree-sitter-input-cache-throw");
-    fixturePath = fixture.path;
-    fs.closeSync(fixture.fd);
+    fixturePath = path.join(
+      globalThis.createTempDirectory("syntax-"),
+      "tree-sitter-input-cache-throw",
+    );
     fs.writeFileSync(fixturePath, changed);
     buffer.setPath(fixturePath);
     const externalReader = readerFor(buffer);
@@ -181,9 +180,7 @@ describe("Tree-sitter revisioned text snapshots", () => {
       const source = `const first = 1;${ending}const second = 2;`;
       const changed = "const first = 1;\r\nconst second = 2;";
       const { buffer, mode } = await buildMode(source);
-      const fixture = temp.openSync("tree-sitter-input-crlf");
-      fixturePath = fixture.path;
-      fs.closeSync(fixture.fd);
+      fixturePath = path.join(globalThis.createTempDirectory("syntax-"), "tree-sitter-input-crlf");
       fs.writeFileSync(fixturePath, source);
       buffer.setPath(fixturePath);
       buffer.loadSync({ discardChanges: true });

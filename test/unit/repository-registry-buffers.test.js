@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const temp = require("@lumine-code/fs-temp").track();
+const temporaryDirectory = require("../helpers/temp-directory");
 
 const {
   createRegistry,
@@ -20,8 +20,8 @@ describe("RepositoryRegistry buffers", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
-  it("keeps a repository until its last open buffer is destroyed", async () => {
-    const workdir = temp.mkdirSync("buffer-owned-repository");
+  it("keeps a repository until its last open buffer is destroyed", async (t) => {
+    const workdir = temporaryDirectory(t, "buffer-owned-repository");
     const repository = new FakeRepository(workdir);
     const buffer = bufferFor(path.join(workdir, "src", "main.js"));
     repositories.push(repository);
@@ -40,8 +40,8 @@ describe("RepositoryRegistry buffers", () => {
   });
 
   it("subscribes once per buffer and refreshes only its current owner", async (t) => {
-    const ownerPath = temp.mkdirSync("buffer-refresh-owner");
-    const nextOwnerPath = temp.mkdirSync("buffer-refresh-next-owner");
+    const ownerPath = temporaryDirectory(t, "buffer-refresh-owner");
+    const nextOwnerPath = temporaryDirectory(t, "buffer-refresh-next-owner");
     const ownerRepository = new FakeRepository(ownerPath);
     const nextOwnerRepository = new FakeRepository(nextOwnerPath);
     repositories.push(ownerRepository, nextOwnerRepository);
@@ -50,7 +50,7 @@ describe("RepositoryRegistry buffers", () => {
     // count stays constant as this collection grows; the registry alone owns
     // one subscription for each buffer event.
     for (let index = 0; index < 20; index++) {
-      const unrelatedPath = temp.mkdirSync(`buffer-refresh-unrelated-${index}`);
+      const unrelatedPath = temporaryDirectory(t, `buffer-refresh-unrelated-${index}`);
       repositories.push(new FakeRepository(unrelatedPath));
     }
     for (const repository of repositories) registry.register(repository);
@@ -84,8 +84,8 @@ describe("RepositoryRegistry buffers", () => {
     }
   });
 
-  it("moves an existing buffer owner when a deeper repository is registered", async () => {
-    const outerPath = temp.mkdirSync("buffer-routing-outer");
+  it("moves an existing buffer owner when a deeper repository is registered", async (t) => {
+    const outerPath = temporaryDirectory(t, "buffer-routing-outer");
     const nestedPath = path.join(outerPath, "nested");
     const outer = new FakeRepository(outerPath);
     const nested = new FakeRepository(nestedPath);
@@ -105,9 +105,9 @@ describe("RepositoryRegistry buffers", () => {
     assert.equal(outer.scheduledStatusSnapshotRefreshCount, 0);
   });
 
-  it("does not refresh a stale owner after rapid buffer path changes", async () => {
-    const firstPath = temp.mkdirSync("stale-buffer-refresh-first");
-    const secondPath = temp.mkdirSync("stale-buffer-refresh-second");
+  it("does not refresh a stale owner after rapid buffer path changes", async (t) => {
+    const firstPath = temporaryDirectory(t, "stale-buffer-refresh-first");
+    const secondPath = temporaryDirectory(t, "stale-buffer-refresh-second");
     const firstRepository = new FakeRepository(firstPath);
     const secondRepository = new FakeRepository(secondPath);
     registry.register(firstRepository);
@@ -134,7 +134,7 @@ describe("RepositoryRegistry buffers", () => {
   });
 
   it("reports only discovery failures for the current buffer path", async (t) => {
-    const root = temp.mkdirSync("buffer-discovery-errors");
+    const root = temporaryDirectory(t, "buffer-discovery-errors");
     const firstPath = path.join(root, "first.txt");
     const nextPath = path.join(root, "next.txt");
     const pending = new Map();
@@ -161,8 +161,8 @@ describe("RepositoryRegistry buffers", () => {
     );
   });
 
-  it("releases an old buffer repository after all path listeners run", async () => {
-    const workdir = temp.mkdirSync("moved-buffer-repository");
+  it("releases an old buffer repository after all path listeners run", async (t) => {
+    const workdir = temporaryDirectory(t, "moved-buffer-repository");
     const repository = new FakeRepository(workdir);
     const buffer = bufferFor(path.join(workdir, "main.js"));
     repositories.push(repository);
@@ -171,7 +171,7 @@ describe("RepositoryRegistry buffers", () => {
     project.addBuffer(buffer);
     registry.setProjectRoots([]);
     buffer.onDidChangePath(() => assert.equal(repository.isDestroyed(), false));
-    buffer.setPath(path.join(temp.mkdirSync("outside-repository"), "main.js"));
+    buffer.setPath(path.join(temporaryDirectory(t, "outside-repository"), "main.js"));
 
     await Promise.resolve();
     assert.equal(repository.isDestroyed(), true);

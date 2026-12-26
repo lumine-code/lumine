@@ -2,7 +2,6 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const temp = require("@lumine-code/fs-temp").track();
 const dedent = require("dedent");
 const ConfigFile = require("../../src/config-file");
 const CSON = require("@lumine-code/season");
@@ -11,7 +10,7 @@ describe("ConfigFile", () => {
   let filePath, configFile, subscription;
 
   beforeEach(async () => {
-    const tempDir = fs.realpathSync(temp.mkdirSync());
+    const tempDir = fs.realpathSync(globalThis.createTempDirectory());
     filePath = path.join(tempDir, "the-config.json");
   });
 
@@ -110,7 +109,7 @@ describe("ConfigFile", () => {
 
     beforeEach(() => {
       path0 = filePath;
-      path1 = path.join(fs.realpathSync(temp.mkdirSync()), "the-config.json");
+      path1 = path.join(fs.realpathSync(globalThis.createTempDirectory()), "the-config.json");
 
       configFile = ConfigFile.at(path0, lumine.fileWatchClient);
     });

@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const Package = require("../../src/package");
 const PackageManager = require("../../src/package-manager");
-const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 const { Disposable } = require("lumine");
 
@@ -36,7 +35,7 @@ describe("PackageManager", () => {
   describe("initial package failure isolation", () => {
     let directory, packs, originalFlags;
     beforeEach((t) => {
-      directory = temp.mkdirSync("native-bootstrap-isolation");
+      directory = globalThis.createTempDirectory("native-bootstrap-isolation");
       packs = [];
       originalFlags = {
         initialPackagesLoaded: lumine.packages.initialPackagesLoaded,

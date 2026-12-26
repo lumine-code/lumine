@@ -2,7 +2,7 @@
 const { beforeEach, afterEach } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
-const os = require("node:os");
+const temporaryDirectory = require("./temp-directory");
 
 function openFixtureDirectory() {
   lumine.project.setPaths([path.resolve(__dirname, "../../spec/fixtures/dir")]);
@@ -19,12 +19,6 @@ function useStoredLocations() {
     lumine.workspace.enablePersistence = previous;
     await lumine.workspace.itemLocationStore.clear();
   });
-}
-
-function temporaryDirectory(t, prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-  return dir;
 }
 
 function temporaryFile(t) {
