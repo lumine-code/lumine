@@ -6,6 +6,7 @@ const { setImmediate: nextTurn } = require("node:timers/promises");
 const temporaryDirectory = require("../helpers/temp-directory");
 const RipgrepFileCrawler = require("../../src/project/search/ripgrep-file-crawler");
 const RipgrepDirectorySearcher = require("../../src/project/search/ripgrep-directory-searcher");
+const RipgrepProcessQueue = require("../../src/project/search/ripgrep-process-queue");
 
 function trackStarts(t, owner, method) {
   const starts = [];
@@ -91,4 +92,40 @@ test("cancelling from the first file batch discards the rest of the same chunk",
   });
   await crawl;
   assert.deepEqual(batches, [100]);
+});
+
+test("cancelling while yielding releases the process without publishing the buffered tail", async (t) => {
+  const root = temporaryDirectory(t);
+  for (let i = 0; i < 215; i++) writeFileSync(path.join(root, String(i)), "");
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  t.mock.method(RipgrepProcessQueue.prototype, "checkpoint", () => {
+    entered.resolve();
+    return gate.promise;
+  });
+  const batches = [];
+  const scan = new RipgrepFileCrawler().crawl([root], {
+    didFindPaths: (paths) => batches.push(paths.length),
+  });
+  await entered.promise;
+  assert.deepEqual(batches, [100]);
+  scan.cancel();
+  gate.resolve();
+  await scan;
+  assert.deepEqual(batches, [100]);
+});
+
+test("a failing path consumer rejects its crawl and leaves the queue usable", async (t) => {
+  const root = temporaryDirectory(t);
+  for (let i = 0; i < 105; i++) writeFileSync(path.join(root, String(i)), "");
+  const crawler = new RipgrepFileCrawler();
+  const failed = new Error("Cannot accept another batch");
+  const consumer = t.mock.fn(() => {
+    throw failed;
+  });
+  await assert.rejects(crawler.crawl([root], { didFindPaths: consumer }), failed);
+  assert.equal(consumer.mock.callCount(), 1);
+  const next = [];
+  await crawler.crawl([root], { didFindPaths: (paths) => next.push(...paths) });
+  assert.equal(next.length, 105);
 });

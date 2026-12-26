@@ -20,9 +20,9 @@ function fixture(t, roots = [root], aliases = new Map()) {
     onDidChangePaths: () => new Disposable(),
     onDidChangeFiles: () => new Disposable(),
     crawl({ directoryPaths: [name], didFindPaths }) {
-      const { promise, resolve } = Promise.withResolvers();
+      const { promise, resolve, reject } = Promise.withResolvers();
       promise.cancel = resolve;
-      handles.set(name, { didFindPaths, resolve, promise });
+      handles.set(name, { didFindPaths, resolve, reject, promise });
       return promise;
     },
   };
@@ -209,4 +209,50 @@ test("an interrupted event batch does not dirty the replacement generation", asy
   await replacement;
   assert.deepEqual(index.getPaths(), [last]);
   assert.equal(index.entries.get(root).dirty, false);
+});
+
+test("a rejected obsolete crawl cannot settle the next generation", async (t) => {
+  const { index, handles, finish } = fixture(t);
+  const old = handles.get(root);
+  const warning = t.mock.fn();
+  index.project.notificationManager = { addWarning: warning };
+  old.promise.cancel = () => {};
+  const retry = index.refresh();
+  old.reject(new Error("Obsolete"));
+  await Promise.resolve();
+  assert.equal(warning.mock.callCount(), 0);
+  assert.equal(index.isIndexing(), true);
+  handles.get(root).didFindPaths([under("current")]);
+  await finish();
+  await retry;
+  assert.deepEqual(index.getPaths(), [under("current")]);
+});
+
+test("a failed refresh leaves the previous complete listing and allows a retry", async (t) => {
+  const { index, handles, finish } = fixture(t);
+  const original = under("accepted.txt");
+  const pending = under("pending.txt");
+  const warning = t.mock.fn();
+  index.project.notificationManager = { addWarning: warning };
+  handles.get(root).didFindPaths([original]);
+  await finish();
+  const observed = [];
+  const sub = index.observe((state) => observed.push(state));
+  t.after(() => sub.dispose());
+  const first = index.refresh();
+  const failure = handles.get(root);
+  failure.didFindPaths([pending]);
+  failure.reject(new Error("Cannot read directory"));
+  await first;
+  assert.equal(index.isIndexing(), false);
+  assert.equal(observed.at(-1).indexing, false);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.match(warning.mock.calls[0].arguments[1].detail, /Cannot read directory/);
+  failure.didFindPaths([under("obsolete.txt")]);
+  assert.deepEqual(index.getPaths(), [original]);
+  const retry = index.refresh();
+  handles.get(root).didFindPaths([pending]);
+  await finish();
+  await retry;
+  assert.deepEqual(index.getPaths(), [pending]);
 });

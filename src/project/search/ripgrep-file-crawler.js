@@ -52,7 +52,9 @@ module.exports = class RipgrepFileCrawler {
    * @returns {Promise} with a `cancel()` method that resolves the crawl early.
    */
   crawl(directoryPaths, options = {}) {
-    const emittedPaths = new Set();
+    // A single ripgrep walk receives one starting directory. Only separate
+    // walks can reach the same absolute path through overlapping roots.
+    const emittedPaths = directoryPaths.length > 1 ? new Set() : null;
     return this.#queue.run(directoryPaths, (directoryPath) =>
       this.crawlDirectory(directoryPath, options, emittedPaths),
     );
@@ -97,66 +99,71 @@ module.exports = class RipgrepFileCrawler {
     // VCS metadata stays excluded through `AlwaysIgnoredNames`, regardless of
     // the VCS-ignore setting: `--hidden` would list its internals otherwise.
 
+    // Normalize the common root once. A large walk can produce hundreds of
+    // thousands of short names below a long root.
+    const prefix = path.join(directoryPath, path.sep);
     let cancelled = false;
-    let child = null;
+    const child = spawn(this.rgPath, args, { cwd: directoryPath });
+    // Failure to start a walk (for example a missing root) should not
+    // suppress other roots. Drain diagnostics without buffering them.
+    const exited = new Promise((resolve) => {
+      child.once("close", resolve);
+      child.on("error", resolve);
+    });
+    child.stderr.resume();
+    child.stdout.setEncoding("utf8");
 
-    const promise = new Promise((resolve) => {
-      child = spawn(this.rgPath, args, { cwd: directoryPath });
-      // Decode as UTF-8 so multibyte characters in paths survive chunk
-      // boundaries (Node's StringDecoder reassembles them).
-      child.stdout.setEncoding("utf8");
-
+    const promise = (async () => {
       let remainder = "";
       let batch = [];
-
-      const flush = () => {
-        if (!cancelled && batch.length > 0) {
+      let count = 0;
+      const found = (relativePath) => {
+        if (!relativePath) return;
+        const name = path.normalize(relativePath);
+        const absolutePath =
+          name === "." || name.startsWith("..") || path.isAbsolute(name)
+            ? path.join(directoryPath, relativePath)
+            : prefix + name;
+        if (emittedPaths?.has(absolutePath)) return;
+        emittedPaths?.add(absolutePath);
+        batch.push(absolutePath);
+        if (batch.length === PathsChunkSize) {
           didFindPaths(batch);
           batch = [];
         }
       };
-
-      const found = (relativePath) => {
-        if (!relativePath) return;
-        const absolutePath = path.join(directoryPath, relativePath);
-        // Roots can nest or overlap; a file reached through two of them is
-        // still one file.
-        if (emittedPaths.has(absolutePath)) return;
-        emittedPaths.add(absolutePath);
-        batch.push(absolutePath);
-        if (batch.length === PathsChunkSize) flush();
-      };
-
-      child.stdout.on("data", (chunk) => {
-        if (cancelled) return;
-        const paths = (remainder + chunk).split("\0");
-        remainder = paths.pop();
-        for (const foundPath of paths) {
-          found(foundPath);
+      try {
+        // Pulling chunks gives the process pipe backpressure while the UI
+        // handles input, rather than buffering the whole tree in JS.
+        for await (const chunk of child.stdout) {
           if (cancelled) break;
+          const paths = (remainder + chunk).split("\0");
+          remainder = paths.pop();
+          for (const relativePath of paths) {
+            found(relativePath);
+            if (cancelled) break;
+            if (++count === PathsChunkSize) {
+              count = 0;
+              const pause = this.#queue.checkpoint();
+              if (pause) await pause;
+              if (cancelled) break;
+            }
+          }
         }
-      });
-
-      child.stderr.on("data", () => {
-        // ripgrep reports unreadable paths and invalid excludes here. Neither
-        // is worth failing a crawl over.
-      });
-
-      child.on("error", () => {
-        flush();
-        resolve();
-      });
-
-      child.on("close", () => {
         if (!cancelled) found(remainder);
-        flush();
-        resolve();
-      });
-    });
+        if (!cancelled && batch.length) didFindPaths(batch);
+      } catch (error) {
+        child.kill();
+        if (!cancelled) throw error;
+      } finally {
+        await exited;
+      }
+    })();
 
     promise.cancel = () => {
+      if (cancelled) return;
       cancelled = true;
-      if (child) child.kill();
+      child.kill();
     };
     return promise;
   }

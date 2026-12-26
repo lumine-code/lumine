@@ -132,6 +132,19 @@ describe("RipgrepFileCrawler", () => {
     assert.equal(nested.length, 1);
   });
 
+  it("keeps the canonical spelling and order for equivalent roots and unusual filenames", async () => {
+    const alias = dir + path.sep + "sub" + path.sep + ".." + path.sep;
+    for (const name of ["..letters.txt", ".dotfile", "abc δ 😀.txt"]) {
+      fs.writeFileSync(path.join(dir, "sub", name), "test");
+    }
+    const expected = await crawl([dir], { sort: true });
+    assert.ok(expected.includes(path.join(dir, "sub", "..letters.txt")));
+    assert.ok(expected.includes(path.join(dir, "sub", "abc δ 😀.txt")));
+    assert.deepEqual(await crawl([alias], { sort: true }), expected);
+    const overlap = await crawl([alias, path.join(dir, "sub")]);
+    assert.deepEqual(overlap.toSorted(), expected.toSorted());
+  });
+
   it("resolves when cancelled before the crawl finishes", async () => {
     const crawler = new RipgrepFileCrawler();
     const pending = crawler.crawl([dir], { didFindPaths: () => {} });

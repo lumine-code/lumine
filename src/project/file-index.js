@@ -369,10 +369,27 @@ module.exports = class FileIndex {
     });
 
     entry.crawl = crawl;
-    crawl.then(() => {
-      if (entry.generation !== generation) return;
-      entry.finishWork = this.runWork(this.finishCrawl(entry, generation));
-    });
+    return crawl.then(
+      () => {
+        if (entry.generation !== generation) return;
+        entry.finishWork = this.runWork(this.finishCrawl(entry, generation));
+        return entry.finishWork;
+      },
+      (error) => {
+        if (entry.generation !== generation) return;
+        // A partial refresh cannot prove that any unseen path disappeared.
+        // Drop its staging area and retire the loading state for this root.
+        entry.crawl = null;
+        entry.staging = null;
+        entry.stagingTree = null;
+        this.clearSuppressionIfIdle(entry);
+        this.flushEmit();
+        this.project?.notificationManager?.addWarning("Unable to finish indexing project folder", {
+          detail: `${entry.rootPath}\n${error?.message ?? error}`,
+          dismissable: true,
+        });
+      },
+    );
   }
 
   *finishCrawl(entry, generation) {
@@ -432,10 +449,7 @@ module.exports = class FileIndex {
     const entries = options.rootPaths
       ? options.rootPaths.map((rootPath) => this.entries.get(rootPath)).filter(Boolean)
       : Array.from(this.entries.values());
-    for (const entry of entries) this.startCrawl(entry);
-    return Promise.all(entries.map((entry) => entry.crawl?.then(() => entry.finishWork))).then(
-      () => undefined,
-    );
+    return Promise.all(entries.map((entry) => this.startCrawl(entry))).then(() => undefined);
   }
 
   refreshForPolicyChange() {
