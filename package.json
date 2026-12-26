@@ -145,6 +145,7 @@
     "benchmark:multicursor-input": "node script/benchmark-multicursor-input.js",
     "benchmark:injection-routing": "node script/benchmark-injection-routing.js",
     "benchmark:presentation": "node script/benchmark-presentation.js",
+    "benchmark:navigation": "node script/test-renderer.js benchmark/workspace-navigation.test.js",
     "benchmark:git": "node script/test-renderer.js benchmark/git-renderer-boundary.test.js",
     "benchmark:git-refs": "node benchmark/git-refs-provider-benchmark.js",
     "benchmark:icons": "node script/benchmark-icons.js",

@@ -6,6 +6,12 @@ The current model and validation entry points are described in [JavaScript docum
 
 Historical native-era records include [text change boundary measurements](text-change-performance.md), the [shared edit ownership experiment](shared-edit-performance.md), [document edit measurements](document-edit-performance.md) and [Superstring integration measurements](superstring-performance.md). Their commands and implementation descriptions apply to the recorded revisions.
 
+## Workspace navigation
+
+Run `npm run benchmark:navigation` from the editor repository with installed dependencies. The benchmark loads the bundled One Night appearance and tab bar in Electron. It opens six independent 60,000-line text editors at different scroll positions and adds same-named pane items to reach 180 and 600 tabs. Each size exercises 60 switches with production frame scheduling, alternating dock changes and scrolling. It checks the current model, tab, visible text, row and retained scroll position on the first frame and again after each six switches.
+
+Each `WORKSPACE_NAVIGATION` record contains the time to add the next group of tabs, synchronous activation times and intervals between animation callbacks. The last measure also includes dock and scrolling work. It describes renderer scheduling and cannot establish when a display presented a pixel. Compare fresh processes on the same display and machine, keep the same dimensions and theme, and retain the editor and bundled dependency revisions alongside the output. The benchmark fails for incorrect views or lost positions. Timing values remain diagnostic.
+
 ## Display performance benchmarks
 
 The editor repository provides `npm run benchmark:display` for display mapping, decoration queries, long-line edits and scrolling. Freeze the baseline before changing production code; the runner copies existing tracked and untracked editor source into the output directory without a native text addon. Use the same directory for the subsequent comparison:
