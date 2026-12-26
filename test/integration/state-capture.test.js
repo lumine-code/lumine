@@ -1,0 +1,274 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { constant } = require("@lumine-code/underscore-plus");
+const Package = require("../../src/package");
+
+describe("workspace state capture", () => {
+  it("keeps public JSON exports portable while internal captures retain text roots", async (t) => {
+    const editor = await lumine.workspace.open();
+    editor.setText("first\nsecond\n");
+    editor.insertText("edited ");
+    const buffer = editor.getBuffer();
+    const publicState = JSON.parse(JSON.stringify(await lumine.captureState()));
+    const state = publicState.project.buffers.find((item) => item.id === buffer.id);
+    const TextBuffer = require("../../src/text-buffer");
+    const restored = await TextBuffer.deserialize(state);
+    try {
+      assert.equal(restored.getText(), buffer.getText());
+      restored.undo();
+      assert.equal(restored.getText(), "first\nsecond\n");
+      const chunks = t.mock.method(
+        Object.getPrototypeOf(buffer.getTextSnapshot()),
+        "chunks",
+        () => {
+          throw new Error("internal snapshot traversal");
+        },
+      );
+      try {
+        const internal = await lumine.captureState({ retainTextSnapshots: true });
+        const retained = internal.project.buffers.find((item) => item.id === buffer.id);
+        assert.equal(retained.textSnapshot, buffer.getTextSnapshot());
+        assert.equal(chunks.mock.callCount(), 0);
+      } finally {
+        chunks.mock.restore();
+      }
+    } finally {
+      restored.destroy();
+    }
+  });
+
+  it("omits resource-only packages without document recovery modules", () => {
+    assert.equal(
+      Package.prototype.serializeSessionState.call({ mainInitialized: true, mainModule: null }),
+      undefined,
+    );
+  });
+
+  it("accepts document JSON with a plain then property", () => {
+    const state = { then: "document metadata" };
+    const pack = {
+      mainInitialized: true,
+      mainModule: {
+        serializeSessionState: () => state,
+        restoreSessionState: () => state,
+      },
+    };
+    assert.deepEqual(Package.prototype.serializeSessionState.call(pack), state);
+    assert.doesNotThrow(() => Package.prototype.restoreSessionState.call(pack, state));
+  });
+  it("awaits package payload preparation before serializing the layout", async (t) => {
+    let finish;
+    const ready = new Promise((resolve) => {
+      finish = resolve;
+    });
+    let preparing;
+    const started = new Promise((resolve) => (preparing = resolve));
+    const pack = {
+      name: "initialized-document-owner",
+      mainInitialized: true,
+      mainModule: {
+        prepareToSerialize: () => {
+          preparing();
+          return ready;
+        },
+      },
+    };
+    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
+    const serialize = t.mock.method(lumine, "serialize", constant({ prepared: true }));
+    const capture = lumine.captureState({ isUnloading: true });
+    await started;
+    assert.equal(serialize.mock.callCount(), 0);
+    finish();
+    assert.deepEqual(await capture, { prepared: true });
+    assert.deepEqual(
+      serialize.mock.calls.map((call) => call.arguments),
+      [[{ isUnloading: true, retainTextSnapshots: true }]],
+    );
+  });
+
+  it("prepares a replacement module even when its package object survives a reload", async (t) => {
+    const prepare = t.mock.fn();
+    const pack = {
+      name: "test-owner",
+      mainInitialized: true,
+      mainModule: {
+        prepareToSerialize() {
+          pack.mainModule = { prepareToSerialize: prepare };
+        },
+      },
+    };
+    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
+    t.mock.method(lumine, "serialize", () => ({ ready: prepare.mock.callCount() }));
+    assert.deepEqual(await lumine.captureState(), { ready: 1 });
+    assert.equal(lumine.serialize.mock.callCount(), 1);
+  });
+
+  it("waits for other document owners after a synchronous preparation failure", async (t) => {
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const error = new Error("failed preparation");
+    t.mock.method(
+      lumine.packages,
+      "getLoadedPackages",
+      constant([
+        {
+          name: "slow",
+          mainInitialized: true,
+          mainModule: { prepareToSerialize: () => release.promise },
+        },
+        {
+          name: "failed",
+          mainInitialized: true,
+          mainModule: {
+            prepareToSerialize() {
+              started.resolve();
+              throw error;
+            },
+          },
+        },
+      ]),
+    );
+    let finished = false;
+    const result = lumine.captureState().catch((failure) => {
+      finished = true;
+      return failure;
+    });
+    await started.promise;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(finished, false);
+    release.resolve();
+    assert.equal(await result, error);
+  });
+
+  it("retries a cancelled preparation only when its module has been replaced", async (t) => {
+    const failure = Object.assign(new Error("retired"), { code: "ABORT_ERR" });
+    const next = { prepareToSerialize: t.mock.fn() };
+    const pack = {
+      name: "test-owner",
+      mainInitialized: true,
+      mainModule: {
+        prepareToSerialize() {
+          pack.mainModule = next;
+          throw failure;
+        },
+      },
+    };
+    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
+    t.mock.method(lumine, "serialize", constant({ ready: true }));
+    assert.deepEqual(await lumine.captureState(), { ready: true });
+    assert.equal(next.prepareToSerialize.mock.callCount(), 1);
+    next.prepareToSerialize.mock.mockImplementation(() => {
+      throw failure;
+    });
+    await assert.rejects(lumine.captureState(), (thrown) => thrown === failure);
+  });
+
+  it("rechecks the package generation after the final JSON conversion", async (t) => {
+    const pack = { name: "test-owner", mainInitialized: true, mainModule: {} };
+    const current = {};
+    t.mock.method(lumine.packages, "getLoadedPackages", constant([pack]));
+    t.mock.method(lumine, "serialize", () => ({
+      toJSON() {
+        const ready = pack.mainModule === current;
+        pack.mainModule = current;
+        return { ready };
+      },
+    }));
+    assert.deepEqual(await lumine.captureState(), { ready: true });
+    assert.equal(lumine.serialize.mock.callCount(), 2);
+  });
+
+  it("retries a payload invalidated by another prepared package", async (t) => {
+    const prepare = t.mock.fn();
+    t.mock.method(
+      lumine.packages,
+      "getLoadedPackages",
+      constant([
+        {
+          name: "initialized-document-owner",
+          mainInitialized: true,
+          mainModule: { prepareToSerialize: prepare },
+        },
+      ]),
+    );
+    const changed = Object.assign(new Error("changed"), { code: "STATE_SNAPSHOT_CHANGED" });
+    t.mock.method(
+      lumine,
+      "serialize",
+      (
+        (values) => () =>
+          values.shift()
+      )([undefined]),
+    );
+    lumine.serialize.mock.mockImplementation(() => {
+      if (prepare.mock.callCount() === 1) throw changed;
+      return { current: true };
+    });
+    assert.deepEqual(await lumine.captureState(), { current: true });
+    assert.equal(prepare.mock.callCount(), 2);
+  });
+
+  it("detaches the completed snapshot from live arrays and future serialization", async (t) => {
+    const state = { documentStates: { example: { documents: ["A"] } } };
+    t.mock.method(lumine, "serialize", () => state);
+    const snapshot = await lumine.captureState();
+    state.documentStates.example.documents.push("B");
+    assert.deepEqual(snapshot.documentStates.example.documents, ["A"]);
+    assert.notEqual(snapshot, state);
+    const later = await lumine.captureState();
+    assert.deepEqual(later.documentStates.example.documents, ["A", "B"]);
+    assert.deepEqual(snapshot.documentStates.example.documents, ["A"]);
+  });
+
+  it("keeps the native window open when its durable state cannot be written", async (t) => {
+    t.mock.method(lumine, "saveState", async () => {
+      throw new Error("disk full");
+    });
+    const confirm = t.mock.method(lumine.workspace, "confirmClose", () => {});
+    const report = t.mock.method(lumine.notifications, "addError", () => {});
+    t.mock.method(console, "error", () => {});
+    assert.equal(await lumine.prepareToUnloadEditorWindow({ id: "close", reason: "close" }), false);
+    assert.equal(confirm.mock.callCount(), 0);
+    assert.notEqual(report.mock.callCount(), 0);
+  });
+
+  it("prepares an active package before capturing its unload state", async (t) => {
+    const pack = await lumine.packages.activatePackage("package-with-serialization");
+    let prepared = false;
+    pack.mainModule.prepareToSerialize = async () => {
+      await Promise.resolve();
+      prepared = true;
+    };
+    t.mock.method(pack.mainModule, "serializeSessionState", () => ({ prepared }));
+    await lumine.packages.deactivatePackage(pack.name);
+    assert.deepEqual(lumine.packages.documentStates[pack.name], { prepared: true });
+  });
+
+  it("leaves transfer operations available after an ordinary snapshot", async () => {
+    await lumine.captureState();
+    assert.ok(!lumine.workspace.windowLifecycleChanging);
+  });
+
+  it("reinstalls project-history commands after the session command registry resets", async () => {
+    await lumine.reset();
+    const command = lumine.commands
+      .findCommands({ target: lumine.workspace.getElement() })
+      .find((entry) => entry.name === "application:clear-project-history");
+    assert.equal(command.description, "Forget the projects offered by the Recent Projects menu.");
+  });
+
+  it("rejects asynchronous or failed package serialization instead of persisting an empty payload", () => {
+    const pack = {
+      name: "snapshot-test",
+      mainInitialized: true,
+      mainModule: { serializeSessionState: () => Promise.resolve({ unsafe: true }) },
+    };
+    assert.throws(() => Package.prototype.serializeSessionState.call(pack), TypeError);
+    pack.mainModule.serializeSessionState = () => {
+      throw new Error("unavailable pixels");
+    };
+    assert.throws(() => Package.prototype.serializeSessionState.call(pack), {
+      message: "unavailable pixels",
+    });
+  });
+});

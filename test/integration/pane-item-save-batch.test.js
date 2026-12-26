@@ -83,11 +83,13 @@ describe("Saving shared documents", () => {
     editor.setText("pending");
     const saves = new PaneItemSaveBatch(pane);
     let nested;
-    const save = t.mock.method(editor, "save", () => {
-      if (save.mock.callCount() === 1) nested = pane.saveItems(saves);
+    const save = t.mock.method(editor, "save", async () => {});
+    save.mock.mockImplementationOnce(() => {
+      nested = pane.saveItems(saves);
       return Promise.resolve();
     });
     await pane.saveItems(saves);
+    assert.ok(nested instanceof Promise);
     await nested;
     assert.equal(save.mock.callCount(), 1);
   });

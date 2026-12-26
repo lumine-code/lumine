@@ -1,0 +1,536 @@
+const { describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { beforeEach } = require("node:test");
+const runtime = require("../../src/overlay-scrollbar");
+const fs = require("node:fs");
+const path = require("node:path");
+const stylesheet = fs.readFileSync(
+  path.join(
+    require("node:path").resolve(__dirname, "../../spec"),
+    "../static/core-ui/scrollbars.css",
+  ),
+  "utf8",
+);
+
+async function createRoutingFixture(Runtime = runtime, { deferWrites = false } = {}) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width:1000px;height:800px;border:0";
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  const style = doc.createElement("style");
+  style.textContent = stylesheet;
+  doc.head.appendChild(style);
+  const pending = [];
+  const pendingWrites = [];
+  const manager = new Runtime.DOMScrollbarManager({
+    document: doc,
+    scheduleRead(callback) {
+      const request = { callback, disposed: false };
+      pending.push(request);
+      return { dispose: () => (request.disposed = true) };
+    },
+    scheduleWrite(callback) {
+      const request = { callback, disposed: false };
+      if (deferWrites) pendingWrites.push(request);
+      else callback();
+      return { dispose: () => (request.disposed = true) };
+    },
+  });
+  const controllers = [];
+  const hovered = new Set();
+  const watched = new WeakSet();
+  function watchHover(element) {
+    if (watched.has(element)) return;
+    watched.add(element);
+    const matches = element.matches.bind(element);
+    element.matches = (selector) =>
+      selector === ":hover" ? hovered.has(element) : matches(selector);
+  }
+  function node(parent = doc.body, style = "") {
+    const element = doc.createElement("div");
+    element.style.cssText = style;
+    parent.appendChild(element);
+    return element;
+  }
+  function port({ owner, parent, autoOwner = false } = {}) {
+    if (!autoOwner) owner ||= node(doc.body, "position:relative;width:260px");
+    const element = node(
+      parent || owner,
+      "position:relative;width:100px;height:60px;overflow:auto",
+    );
+    const content = node(element, "width:200px;height:300px");
+    const controller = manager.attach(element, {
+      kind: "panel",
+      policy: "hover",
+      ...(autoOwner ? {} : { focusOwner: owner }),
+    });
+    controllers.push(controller);
+    if (owner) watchHover(owner);
+    watchHover(controller.layer);
+    return { owner, element, content, controller };
+  }
+  function drainWrites() {
+    for (const request of pendingWrites.splice(0)) if (!request.disposed) request.callback();
+  }
+  async function flush({ writes = true } = {}) {
+    for (let pass = 0; pass < 8; pass++) {
+      await Promise.resolve();
+      const batch = pending.splice(0);
+      for (const request of batch) if (!request.disposed) request.callback();
+      if (writes) drainWrites();
+    }
+  }
+  function pointer(target, type, relatedTarget = doc.body) {
+    target.dispatchEvent(new win.PointerEvent(type, { bubbles: true, relatedTarget }));
+  }
+  function scroll(target) {
+    target.dispatchEvent(new win.Event("scroll"));
+  }
+  function destroy() {
+    manager.dispose();
+    frame.remove();
+  }
+  await flush();
+  return {
+    frame,
+    document: doc,
+    window: win,
+    manager,
+    controllers,
+    hovered,
+    node,
+    port,
+    flush,
+    drainWrites,
+    pointer,
+    scroll,
+    destroy,
+  };
+}
+
+module.exports = { createRoutingFixture };
+
+describe("Scrollbar event routing", () => {
+  let testMocks;
+  beforeEach((t) => {
+    testMocks = t.mock;
+  });
+  const fixtures = [];
+  async function fixture(options) {
+    const result = await createRoutingFixture(runtime, options);
+    fixtures.push(result);
+    return result;
+  }
+  afterEach(() => {
+    for (const current of fixtures.splice(0)) current.destroy();
+  });
+  function visibilitySpies(fixture) {
+    return fixture.controllers.map((controller) => testMocks.method(controller, "syncVisibility"));
+  }
+
+  it("discovers editor popups without visiting rendered lines or embedded editor content", async (t) => {
+    const { document, manager, node, flush } = await fixture();
+    const items = node();
+    items.className = "item-views";
+    const editor = document.createElement("lumine-text-editor");
+    editor.dataset.scrollbar = "auto";
+    editor.style.cssText = "display:block;overflow:auto";
+    const viewport = node(editor, "overflow:auto");
+    const popup = document.createElement("lumine-overlay");
+    popup.style.cssText = "position:fixed;top:10px;left:10px";
+    const port = node(popup, "width:140px;height:60px;overflow:auto");
+    node(port, "height:200px");
+    const embedded = editor.cloneNode(true);
+    port.append(embedded);
+    const excluded = node(port, "overflow:auto");
+    excluded.dataset.scrollbar = "none";
+    node(excluded, "overflow:auto");
+    editor.append(popup);
+    items.append(editor);
+    await flush();
+    assert.deepEqual([...manager.controllers.keys()], [port]);
+    const controller = manager.controllers.get(port);
+    assert.equal(controller.geometry.layout, "gutter");
+    assert.equal(controller.geometry.canScrollVertically, true);
+
+    const scan = t.mock.method(manager, "scan");
+    node(viewport, "overflow:auto");
+    node(embedded.firstElementChild, "overflow:auto");
+    popup.style.left = "80px";
+    await flush();
+    assert.equal(scan.mock.callCount(), 0);
+
+    const late = node(port, "height:35px;overflow:auto");
+    await flush();
+    assert.equal(manager.controllers.has(late), true);
+    popup.remove();
+    await flush();
+    assert.equal(manager.controllers.size, 0);
+    assert.equal(controller.layer.isConnected, false);
+    editor.append(popup);
+    await flush();
+    assert.deepEqual([...manager.controllers.keys()], [port, late]);
+  });
+
+  it("reveals inline tracks with a popup hidden during layout without needing a resize", async () => {
+    const { document, window, manager, node, flush } = await fixture();
+    const style = document.createElement("style");
+    style.textContent = "lumine-overlay[data-pending] { visibility: hidden }";
+    document.head.append(style);
+    const editor = document.createElement("lumine-text-editor");
+    document.body.append(editor);
+    const popup = document.createElement("lumine-overlay");
+    popup.style.position = "fixed";
+    popup.dataset.pending = "";
+    const port = node(popup, "height:60px;width:180px;overflow:auto");
+    node(port, "height:300px");
+    editor.append(popup);
+    await flush();
+    const { thumb } = manager.controllers.get(port).vertical;
+    assert.equal(window.getComputedStyle(thumb).visibility, "hidden");
+    delete popup.dataset.pending;
+    assert.equal(window.getComputedStyle(thumb).visibility, "visible");
+    assert.ok(thumb.getBoundingClientRect().height > 0);
+  });
+
+  it("visits only the hovered owner among many unrelated scrollports", async () => {
+    const current = await fixture();
+    const ports = Array.from({ length: 40 }, () => current.port());
+    await current.flush();
+    const calls = visibilitySpies(current);
+    current.pointer(ports[17].content, "pointerover");
+    assert.equal(calls[17].mock.callCount(), 1);
+    for (const [index, call] of calls.entries())
+      if (index !== 17) assert.equal(call.mock.callCount(), 0);
+  });
+
+  it("shares hover across an owner's ports and ignores transitions inside that owner", async () => {
+    const current = await fixture();
+    const first = current.port();
+    const second = current.port({ owner: first.owner });
+    const unrelated = current.port();
+    await current.flush();
+    current.hovered.add(first.owner);
+    const calls = visibilitySpies(current);
+    current.pointer(first.content, "pointerover");
+    assert.equal(calls[0].mock.callCount(), 1);
+    assert.equal(calls[1].mock.callCount(), 1);
+    assert.equal(calls[2].mock.callCount(), 0);
+    for (const call of calls) call.mock.resetCalls();
+    current.pointer(first.content, "pointerout", second.content);
+    current.pointer(second.content, "pointerover", first.content);
+    assert.equal(first.controller.layer.classList.contains("is-revealed"), true);
+    assert.equal(second.controller.layer.classList.contains("is-revealed"), true);
+    for (const call of calls) assert.equal(call.mock.callCount(), 0);
+    assert.equal(unrelated.controller.activity.active, false);
+  });
+
+  it("routes a portal rail even when its hover owner is outside the portal subtree", async () => {
+    const current = await fixture();
+    const owner = current.node();
+    const port = current.port({ owner, parent: current.document.body });
+    current.port();
+    await current.flush();
+    assert.equal(owner.contains(port.controller.layer), false);
+    const calls = visibilitySpies(current);
+    current.hovered.add(port.controller.layer);
+    current.pointer(port.controller.vertical.thumb, "pointerover");
+    assert.equal(calls[0].mock.callCount(), 1);
+    assert.equal(calls[1].mock.callCount(), 0);
+    assert.equal(port.controller.layer.classList.contains("is-revealed"), true);
+  });
+
+  it("shows wheel-scrolled content through hover without leaving an activity tail", async (t) => {
+    const current = await fixture();
+    const port = current.port();
+    await current.flush();
+    const reveal = t.mock.method(port.controller.activity, "reveal");
+    current.hovered.add(port.owner);
+    current.pointer(port.content, "pointerover");
+    port.element.scrollTop = 100;
+    current.scroll(port.element);
+    assert.equal(port.controller.vertical.metrics.position, 100);
+    assert.equal(port.controller.layer.classList.contains("is-revealed"), true);
+    assert.equal(reveal.mock.callCount(), 0);
+    current.hovered.delete(port.owner);
+    current.pointer(port.content, "pointerout");
+    assert.equal(port.controller.layer.classList.contains("is-revealed"), false);
+  });
+
+  it("leaves row hover to a local scope while still updating its scrollbar", async () => {
+    const current = await fixture();
+    const { owner, element, content, controller } = current.port();
+    owner.dataset.scrollHoverScope = "local";
+    await current.flush();
+    current.hovered.add(owner);
+    current.pointer(content, "pointerover");
+    element.scrollTop = 100;
+    current.scroll(element);
+    assert.equal(controller.vertical.metrics.position, 100);
+    assert.equal(controller.layer.classList.contains("is-revealed"), true);
+    assert.equal(owner.hasAttribute("data-scroll-hover-muted"), false);
+    assert.equal(owner.querySelector("[data-scroll-hover]"), null);
+  });
+
+  it("updates an own position once and invalidates only descendant portal geometry", async (t) => {
+    const current = await fixture();
+    const outer = current.port();
+    const inner = current.port({ parent: outer.content });
+    const unrelated = current.port();
+    await current.flush();
+    const position = current.controllers.map((controller) =>
+      t.mock.method(controller, "syncPosition"),
+    );
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    current.scroll(outer.element);
+    assert.equal(position[0].mock.callCount(), 1);
+    assert.equal(position[1].mock.callCount(), 0);
+    assert.equal(position[2].mock.callCount(), 0);
+    assert.deepEqual(
+      invalidate.mock.calls.map((call) => call.arguments).map(([controller]) => controller),
+      [inner.controller],
+    );
+    assert.ok(
+      !invalidate.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [unrelated.controller]),
+      ),
+    );
+  });
+
+  it("routes unmanaged ancestor and document scrolls to their actual dependents", async (t) => {
+    const current = await fixture();
+    const ancestor = current.node(current.document.body, "position:relative");
+    const inside = current.port({ parent: ancestor });
+    const outside = current.port();
+    await current.flush();
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    current.scroll(ancestor);
+    assert.deepEqual(
+      invalidate.mock.calls.map((call) => call.arguments).map(([controller]) => controller),
+      [inside.controller],
+    );
+    invalidate.mock.resetCalls();
+    current.scroll(current.document);
+    assert.deepEqual(
+      new Set(
+        invalidate.mock.calls.map((call) => call.arguments).map(([controller]) => controller),
+      ),
+      new Set([inside.controller, outside.controller]),
+    );
+  });
+
+  it("reindexes the semantic owner and ancestors after a same-document reparent", async (t) => {
+    const current = await fixture();
+    function pane() {
+      const ancestor = current.node();
+      const owner = current.document.createElement("lumine-pane");
+      ancestor.appendChild(owner);
+      const items = current.node(owner);
+      items.className = "item-views";
+      return { ancestor, owner, item: current.node(items) };
+    }
+    const old = pane();
+    const next = pane();
+    const port = current.port({ parent: old.item, autoOwner: true });
+    await current.flush();
+    assert.equal(port.controller.owner, old.owner);
+    next.item.appendChild(port.element);
+    await current.flush();
+    assert.equal(port.controller.owner, next.owner);
+    const visibility = t.mock.method(port.controller, "syncVisibility");
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    current.pointer(old.item, "pointerover");
+    assert.equal(visibility.mock.callCount(), 0);
+    current.pointer(next.item, "pointerover");
+    assert.equal(visibility.mock.callCount(), 1);
+    current.scroll(old.ancestor);
+    assert.equal(invalidate.mock.callCount(), 0);
+    current.scroll(next.ancestor);
+    assert.deepEqual(
+      invalidate.mock.calls.map((call) => call.arguments),
+      [[port.controller]],
+    );
+  });
+
+  it("retires old-document routes when a scrollport is adopted", async (t) => {
+    const first = await fixture();
+    const second = await fixture();
+    const old = first.port();
+    const oldTarget = first.node(old.owner);
+    await first.flush();
+    const oldVisibility = t.mock.method(old.controller, "syncVisibility");
+    const newOwner = second.node();
+    newOwner.appendChild(second.document.adoptNode(old.element));
+    const replacement = second.manager.attach(old.element, { kind: "panel", focusOwner: newOwner });
+    await first.flush();
+    await second.flush();
+    assert.equal(first.manager.controllers.has(old.element), false);
+    assert.equal(old.controller.destroyed, true);
+    oldVisibility.mock.resetCalls();
+    const visibility = t.mock.method(replacement, "syncVisibility");
+    first.pointer(oldTarget, "pointerover");
+    assert.equal(oldVisibility.mock.callCount(), 0);
+    second.pointer(old.content, "pointerover");
+    assert.equal(visibility.mock.callCount(), 1);
+  });
+
+  it("retires a queued write when the scrollport changed documents after measurement", async () => {
+    const first = await fixture({ deferWrites: true });
+    const second = await fixture();
+    const { element, controller } = first.port();
+    await first.flush();
+    controller.refresh();
+    await first.flush({ writes: false });
+    second.document.body.appendChild(second.document.adoptNode(element));
+    first.drainWrites();
+    assert.equal(controller.destroyed, true);
+    assert.equal(first.manager.controllers.has(element), false);
+    assert.equal(controller.layer.isConnected, false);
+  });
+
+  it("remeasures a moved port before publishing its new overlay geometry", async () => {
+    const current = await fixture({ deferWrites: true });
+    const { element, controller } = current.port();
+    const next = current.node();
+    await current.flush();
+    const previous = controller.geometry;
+    controller.refresh();
+    await current.flush({ writes: false });
+    next.appendChild(element);
+    current.drainWrites();
+    assert.equal(controller.geometry, previous);
+    await current.flush();
+    assert.equal(controller.geometry.scrollAncestors[0], next);
+  });
+
+  it("retires routes on removal and unregisters the manager's document listeners", async (t) => {
+    const current = await fixture();
+    const port = current.port();
+    const target = current.node(port.owner);
+    await current.flush();
+    const visibility = t.mock.method(port.controller, "syncVisibility");
+    port.element.remove();
+    await current.flush();
+    assert.equal(current.manager.controllers.has(port.element), false);
+    visibility.mock.resetCalls();
+    current.pointer(target, "pointerover");
+    assert.equal(visibility.mock.callCount(), 0);
+    const route = t.mock.method(current.manager, "syncVisibility");
+    current.manager.dispose();
+    current.pointer(target, "pointerover");
+    assert.equal(route.mock.callCount(), 0);
+  });
+
+  it("does not measure or scan unrelated elements during event dispatch", async (t) => {
+    const current = await fixture();
+    const port = current.port();
+    for (let index = 0; index < 20; index++) current.port();
+    await current.flush();
+    const style = t.mock.method(current.window, "getComputedStyle");
+    const read = t.mock.method(port.controller, "read");
+    const scan = t.mock.method(current.manager, "scan");
+    const contains = t.mock.method(port.element, "contains");
+    current.pointer(port.content, "pointerover");
+    current.scroll(port.element);
+    assert.equal(style.mock.callCount(), 0);
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(scan.mock.callCount(), 0);
+    assert.ok(contains.mock.callCount() <= 2);
+  });
+
+  it("updates hover routing when a surface is hidden or becomes persistent", async (t) => {
+    const current = await fixture();
+    const port = current.port();
+    await current.flush();
+    const visibility = t.mock.method(port.controller, "syncVisibility");
+    port.element.hidden = true;
+    await current.flush();
+    visibility.mock.resetCalls();
+    current.pointer(port.content, "pointerover");
+    assert.equal(visibility.mock.callCount(), 0);
+    port.element.hidden = false;
+    current.manager.attach(port.element, { policy: "always" });
+    await current.flush();
+    visibility.mock.resetCalls();
+    current.pointer(port.content, "pointerover");
+    assert.equal(visibility.mock.callCount(), 0);
+    current.manager.attach(port.element, { policy: "hover" });
+    await current.flush();
+    visibility.mock.resetCalls();
+    current.pointer(port.content, "pointerover");
+    assert.equal(visibility.mock.callCount(), 1);
+  });
+
+  it("clears dependencies when destroyed between the first read and write", async (t) => {
+    const current = await fixture({ deferWrites: true });
+    const ancestor = current.node();
+    const port = current.port({ parent: ancestor });
+    await current.flush({ writes: false });
+    assert.equal(port.controller.geometry, undefined);
+    assert.equal(current.manager.scrollDependents.get(ancestor).has(port.controller), true);
+    port.controller.destroy();
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    current.scroll(ancestor);
+    assert.equal(invalidate.mock.callCount(), 0);
+    current.drainWrites();
+    assert.equal(port.controller.geometry, undefined);
+    assert.equal(port.controller.layer.isConnected, false);
+    for (const index of [current.manager.scrollDependents, current.manager.visibilityTargets])
+      for (const group of index.values()) assert.equal(group.has(port.controller), false);
+  });
+
+  it("indexes an unmanaged ancestor before the first scheduled geometry write", async (t) => {
+    const current = await fixture({ deferWrites: true });
+    const ancestor = current.node(
+      current.document.body,
+      "position:relative;height:100px;overflow:hidden",
+    );
+    const port = current.port({ parent: ancestor });
+    current.node(ancestor, "height:500px");
+    const read = t.mock.method(port.controller, "read");
+    await current.flush({ writes: false });
+    const firstSnapshot = read.mock.calls.at(-1).result;
+    assert.equal(port.controller.geometry, undefined);
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    ancestor.scrollTop = 30;
+    current.scroll(ancestor);
+    assert.ok(
+      invalidate.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [port.controller])),
+    );
+    current.drainWrites();
+    assert.equal(port.controller.geometry, undefined);
+    await current.flush();
+    assert.notEqual(port.controller.geometry, undefined);
+    assert.notEqual(port.controller.geometry, firstSnapshot);
+  });
+
+  it("updates scroll dependencies during a reparent read before publishing its new portal geometry", async (t) => {
+    const current = await fixture({ deferWrites: true });
+    const oldAncestor = current.node();
+    const nextAncestor = current.node(
+      current.document.body,
+      "position:relative;height:100px;overflow:hidden",
+    );
+    const port = current.port({ parent: oldAncestor });
+    await current.flush();
+    const previous = port.controller.geometry;
+    nextAncestor.appendChild(port.element);
+    current.node(nextAncestor, "height:500px");
+    const read = t.mock.method(port.controller, "read");
+    await current.flush({ writes: false });
+    const stale = read.mock.calls.at(-1).result;
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    nextAncestor.scrollTop = 30;
+    current.scroll(nextAncestor);
+    assert.ok(
+      invalidate.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [port.controller])),
+    );
+    current.drainWrites();
+    assert.equal(port.controller.geometry, previous);
+    await current.flush();
+    assert.notEqual(port.controller.geometry, previous);
+    assert.notEqual(port.controller.geometry, stale);
+  });
+});
