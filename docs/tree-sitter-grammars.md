@@ -43,7 +43,7 @@ Link a grammar working copy into `~/.lumine/packages-dev` and run a development 
 
 Every query of every bundled grammar is compiled in CI by `test/integration/grammar-query-validation.test.js`, so a broken query cannot ship silently — even for a language package with no spec suite of its own. It enumerates the dependencies whose manifests declare `engines.lumine` rather than reading `packages/`, so it covers grammars delivered through `node_modules/` too, and `LUMINE_GRAMMAR_PACKAGE_ROOTS` adds checkouts that are not pinned yet.
 
-A grammar package in its own repository carries the same gate as a spec of its own, `spec/grammar-queries-spec.js`, which compiles every query its configs declare against its committed wasm. It needs no CI change: the package's existing integration job already runs its specs inside a real Lumine build. Without it such a package has **no** query gate at all, and a broken highlights query does not fail its other specs — the language layer degrades to a placeholder, so everything stays green while highlighting is silently dead.
+A grammar package in its own repository carries the same gate as a spec of its own, `test/integration/grammar-queries.test.js`, which compiles every query its configs declare against its committed wasm. It needs no CI change: the package's existing integration job already runs its specs inside a real Lumine build. Without it such a package has **no** query gate at all, and a broken highlights query does not fail its other specs — the language layer degrades to a placeholder, so everything stays green while highlighting is silently dead.
 
 The scaffolder described in [Creating a grammar](creating-a-grammar.md) emits that spec with the rest of a new package repository.
 

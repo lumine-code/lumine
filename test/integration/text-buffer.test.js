@@ -1,22 +1,22 @@
-/*
- * decaffeinate suggestions:
- * DS205: Consider reworking code to avoid use of IIFEs
- * DS207: Consider shorter variations of null checks
- * Full docs: https://github.com/decaffeinate/decaffeinate/blob/main/docs/suggestions.md
- */
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isEqual } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const { join } = path;
-const temp = require("./text-buffer-helpers/temp");
-const createRandom = require("./helpers/seeded-random");
-const Point = require("../src/point");
-const Range = require("../src/range");
-const DisplayLayer = require("../src/display-layer");
-const DefaultHistoryProvider = require("../src/default-history-provider");
-const TextBuffer = require("../src/text-buffer");
-fs.readFileSync(join(__dirname, "fixtures", "sample.js"), "utf8");
-const { buildRandomLines, getRandomBufferRange } = require("./text-buffer-helpers/random");
-const NullLanguageMode = require("../src/null-language-mode");
+const temp = require("../../spec/text-buffer-helpers/temp");
+const createRandom = require("../../spec/helpers/seeded-random");
+const Point = require("../../src/point");
+const Range = require("../../src/range");
+const DisplayLayer = require("../../src/display-layer");
+const DefaultHistoryProvider = require("../../src/default-history-provider");
+const TextBuffer = require("../../src/text-buffer");
+fs.readFileSync(
+  join(require("node:path").resolve(__dirname, "../../spec"), "fixtures", "sample.js"),
+  "utf8",
+);
+const { buildRandomLines, getRandomBufferRange } = require("../../spec/text-buffer-helpers/random");
+const NullLanguageMode = require("../../src/null-language-mode");
 
 describe("TextBuffer", function () {
   let buffer = null;
@@ -37,9 +37,6 @@ describe("TextBuffer", function () {
 
   beforeEach(function () {
     temp.track();
-    jasmine.addCustomEqualityTester(require("@lumine-code/underscore-plus").isEqual);
-    // When running specs in Lumine, setTimeout is spied on by default.
-    jasmine.useRealClock?.();
   });
 
   afterEach(function () {
@@ -51,36 +48,36 @@ describe("TextBuffer", function () {
   describe("construction", function () {
     it("can be constructed empty", function () {
       buffer = new TextBuffer();
-      expect(buffer.getLineCount()).toBe(1);
-      expect(buffer.getText()).toBe("");
-      expect(buffer.lineForRow(0)).toBe("");
-      expect(buffer.lineEndingForRow(0)).toBe("");
+      assert.equal(buffer.getLineCount(), 1);
+      assert.equal(buffer.getText(), "");
+      assert.equal(buffer.lineForRow(0), "");
+      assert.equal(buffer.lineEndingForRow(0), "");
     });
 
     it("can be constructed with initial text containing no trailing newline", function () {
       const text = "hello\nworld\r\nhow are you doing?\r\nlast";
       buffer = new TextBuffer(text);
-      expect(buffer.getLineCount()).toBe(4);
-      expect(buffer.getText()).toBe(text);
-      expect(buffer.lineForRow(0)).toBe("hello");
-      expect(buffer.lineEndingForRow(0)).toBe("\n");
-      expect(buffer.lineForRow(1)).toBe("world");
-      expect(buffer.lineEndingForRow(1)).toBe("\r\n");
-      expect(buffer.lineForRow(2)).toBe("how are you doing?");
-      expect(buffer.lineEndingForRow(2)).toBe("\r\n");
-      expect(buffer.lineForRow(3)).toBe("last");
-      expect(buffer.lineEndingForRow(3)).toBe("");
+      assert.equal(buffer.getLineCount(), 4);
+      assert.equal(buffer.getText(), text);
+      assert.equal(buffer.lineForRow(0), "hello");
+      assert.equal(buffer.lineEndingForRow(0), "\n");
+      assert.equal(buffer.lineForRow(1), "world");
+      assert.equal(buffer.lineEndingForRow(1), "\r\n");
+      assert.equal(buffer.lineForRow(2), "how are you doing?");
+      assert.equal(buffer.lineEndingForRow(2), "\r\n");
+      assert.equal(buffer.lineForRow(3), "last");
+      assert.equal(buffer.lineEndingForRow(3), "");
     });
 
     it("can be constructed with initial text containing a trailing newline", function () {
       const text = "first\n";
       buffer = new TextBuffer(text);
-      expect(buffer.getLineCount()).toBe(2);
-      expect(buffer.getText()).toBe(text);
-      expect(buffer.lineForRow(0)).toBe("first");
-      expect(buffer.lineEndingForRow(0)).toBe("\n");
-      expect(buffer.lineForRow(1)).toBe("");
-      expect(buffer.lineEndingForRow(1)).toBe("");
+      assert.equal(buffer.getLineCount(), 2);
+      assert.equal(buffer.getText(), text);
+      assert.equal(buffer.lineForRow(0), "first");
+      assert.equal(buffer.lineEndingForRow(0), "\n");
+      assert.equal(buffer.lineForRow(1), "");
+      assert.equal(buffer.lineEndingForRow(1), "");
     });
 
     it("automatically assigns a unique identifier to new buffers", function () {
@@ -89,12 +86,12 @@ describe("TextBuffer", function () {
       );
       const uniqueBufferIds = new Set(bufferIds);
 
-      expect(uniqueBufferIds.size).toBe(bufferIds.length);
+      assert.equal(uniqueBufferIds.size, bufferIds.length);
     });
   });
 
-  describe("::destroy()", () =>
-    it("clears the buffer's state", function (done) {
+  describe("::destroy()", () => {
+    it("clears the buffer's state", async () => {
       const filePath = temp.openSync("lumine").path;
       buffer = new TextBuffer();
       buffer.setPath(filePath);
@@ -102,17 +99,17 @@ describe("TextBuffer", function () {
       buffer.append("b");
       buffer.destroy();
 
-      expect(buffer.getText()).toBe("");
+      assert.equal(buffer.getText(), "");
       buffer.undo();
-      expect(buffer.getText()).toBe("");
-      buffer.save().catch(function (error) {
-        expect(error.message).toMatch(/Can't save destroyed buffer/);
-        done();
-      });
-    }));
+      assert.equal(buffer.getText(), "");
+      await assert.rejects(buffer.save(), /Can't save destroyed buffer/);
+    });
+  });
 
   describe("::setTextInRange(range, text)", function () {
-    beforeEach(() => (buffer = new TextBuffer("hello\nworld\r\nhow are you doing?")));
+    beforeEach(() => {
+      return (buffer = new TextBuffer("hello\nworld\r\nhow are you doing?"));
+    });
 
     it("can replace text on a single line with a standard newline", function () {
       buffer.setTextInRange(
@@ -122,7 +119,7 @@ describe("TextBuffer", function () {
         ],
         "y y",
       );
-      expect(buffer.getText()).toEqual("hey yo\nworld\r\nhow are you doing?");
+      assert.deepEqual(buffer.getText(), "hey yo\nworld\r\nhow are you doing?");
     });
 
     it("can replace text on a single line with a carriage-return/newline", function () {
@@ -133,7 +130,7 @@ describe("TextBuffer", function () {
         ],
         "ms",
       );
-      expect(buffer.getText()).toEqual("hello\nworms\r\nhow are you doing?");
+      assert.deepEqual(buffer.getText(), "hello\nworms\r\nhow are you doing?");
     });
 
     it("can replace text in a region spanning multiple lines, ending on the last line", function () {
@@ -145,7 +142,7 @@ describe("TextBuffer", function () {
         "y there\r\ncat\nwhat",
         { normalizeLineEndings: false },
       );
-      expect(buffer.getText()).toEqual("hey there\r\ncat\nwhat are you doing?");
+      assert.deepEqual(buffer.getText(), "hey there\r\ncat\nwhat are you doing?");
     });
 
     it("can replace text in a region spanning multiple lines, ending with a carriage-return/newline", function () {
@@ -157,11 +154,11 @@ describe("TextBuffer", function () {
         "y\nyou're o",
         { normalizeLineEndings: false },
       );
-      expect(buffer.getText()).toEqual("hey\nyou're old\r\nhow are you doing?");
+      assert.deepEqual(buffer.getText(), "hey\nyou're old\r\nhow are you doing?");
     });
 
-    describe("after a change", () =>
-      it("notifies, in order: the language mode, display layers, and display layer ::onDidChange observers with the relevant details", function () {
+    describe("after a change", () => {
+      it("notifies, in order: the language mode, display layers, and display layer ::onDidChange observers with the relevant details", function (t) {
         buffer = new TextBuffer("hello\nworld\r\nhow are you doing?");
 
         const events = [];
@@ -176,11 +173,11 @@ describe("TextBuffer", function () {
         };
         const displayLayer1 = buffer.addDisplayLayer();
         const displayLayer2 = buffer.addDisplayLayer();
-        spyOn(displayLayer1, "bufferDidChange").and.callFake(function (e) {
+        t.mock.method(displayLayer1, "bufferDidChange", function (e) {
           events.push({ source: "display-layer-1", event: e });
           return DisplayLayer.prototype.bufferDidChange.call(displayLayer1, e);
         });
-        spyOn(displayLayer2, "bufferDidChange").and.callFake(function (e) {
+        t.mock.method(displayLayer2, "bufferDidChange", function (e) {
           events.push({ source: "display-layer-2", event: e });
           return DisplayLayer.prototype.bufferDidChange.call(displayLayer2, e);
         });
@@ -241,58 +238,64 @@ describe("TextBuffer", function () {
           oldText: "a",
           newText: "abc",
         };
-        expect(events).toEqual([
-          { source: "language-mode", event: changeEvent1 },
-          { source: "display-layer-1", event: changeEvent1 },
-          { source: "display-layer-2", event: changeEvent1 },
+        assert.ok(
+          isEqual(events, [
+            { source: "language-mode", event: changeEvent1 },
+            { source: "display-layer-1", event: changeEvent1 },
+            { source: "display-layer-2", event: changeEvent1 },
 
-          { source: "language-mode", event: changeEvent2 },
-          { source: "display-layer-1", event: changeEvent2 },
-          { source: "display-layer-2", event: changeEvent2 },
+            { source: "language-mode", event: changeEvent2 },
+            { source: "display-layer-1", event: changeEvent2 },
+            { source: "display-layer-2", event: changeEvent2 },
 
-          {
-            source: "buffer",
-            event: {
-              origin: "edit",
-              oldRange: Range(Point(0, 2), Point(2, 3)),
-              newRange: Range(Point(0, 2), Point(2, 4)),
-              changes: [
+            {
+              source: "buffer",
+              event: {
+                origin: "edit",
+                oldRange: Range(Point(0, 2), Point(2, 3)),
+                newRange: Range(Point(0, 2), Point(2, 4)),
+                changes: [
+                  {
+                    oldRange: Range(Point(0, 2), Point(2, 3)),
+                    newRange: Range(Point(0, 2), Point(2, 4)),
+                    oldText: "llo\nworld\r\nhow",
+                    newText: "y there\r\ncabct\nwhat",
+                  },
+                ],
+              },
+            },
+            {
+              source: "display-layer-event",
+              event: [
                 {
-                  oldRange: Range(Point(0, 2), Point(2, 3)),
-                  newRange: Range(Point(0, 2), Point(2, 4)),
-                  oldText: "llo\nworld\r\nhow",
-                  newText: "y there\r\ncabct\nwhat",
+                  oldRange: Range(Point(0, 0), Point(3, 0)),
+                  newRange: Range(Point(0, 0), Point(3, 0)),
+                  origin: "edit",
                 },
               ],
             },
-          },
-          {
-            source: "display-layer-event",
-            event: [
-              {
-                oldRange: Range(Point(0, 0), Point(3, 0)),
-                newRange: Range(Point(0, 0), Point(3, 0)),
-                origin: "edit",
-              },
-            ],
-          },
-        ]);
-      }));
+          ]),
+        );
+      });
+    });
 
-    it("returns the newRange of the change", () =>
-      expect(
-        buffer.setTextInRange(
+    it("returns the newRange of the change", () => {
+      return assert.ok(
+        isEqual(
+          buffer.setTextInRange(
+            [
+              [0, 2],
+              [2, 3],
+            ],
+            "y there\r\ncat\nwhat",
+          ),
           [
             [0, 2],
-            [2, 3],
+            [2, 4],
           ],
-          "y there\r\ncat\nwhat",
         ),
-        { normalizeLineEndings: false },
-      ).toEqual([
-        [0, 2],
-        [2, 4],
-      ]));
+      );
+    });
 
     it("clips the given range", function () {
       buffer.setTextInRange(
@@ -309,7 +312,7 @@ describe("TextBuffer", function () {
         ],
         "w",
       );
-      expect(buffer.lineForRow(0)).toBe("yellow");
+      assert.equal(buffer.lineForRow(0), "yellow");
     });
 
     it("preserves the line endings of existing lines", function () {
@@ -320,7 +323,7 @@ describe("TextBuffer", function () {
         ],
         "o",
       );
-      expect(buffer.lineEndingForRow(0)).toBe("\n");
+      assert.equal(buffer.lineEndingForRow(0), "\n");
       buffer.setTextInRange(
         [
           [1, 1],
@@ -328,7 +331,7 @@ describe("TextBuffer", function () {
         ],
         "i",
       );
-      expect(buffer.lineEndingForRow(1)).toBe("\r\n");
+      assert.equal(buffer.lineEndingForRow(1), "\r\n");
     });
 
     it("freezes change event ranges", function () {
@@ -345,20 +348,26 @@ describe("TextBuffer", function () {
 
       buffer.setTextInRange(Range(Point(0, 2), Point(0, 4)), "y y");
 
-      expect(changedOldRange).toEqual([
-        [0, 2],
-        [0, 4],
-      ]);
-      expect(changedNewRange).toEqual([
-        [0, 2],
-        [0, 5],
-      ]);
+      assert.ok(
+        isEqual(changedOldRange, [
+          [0, 2],
+          [0, 4],
+        ]),
+      );
+      assert.ok(
+        isEqual(changedNewRange, [
+          [0, 2],
+          [0, 5],
+        ]),
+      );
     });
 
     describe("when the undo option is 'skip'", function () {
       // The `undo` option is deprecated; suppress the deprecation so lumine's
       // no-deprecated-calls spec guard doesn't fail these regression tests.
-      beforeEach(() => spyOn(require("@lumine-code/grim"), "deprecate"));
+      beforeEach((t) => {
+        return t.mock.method(require("@lumine-code/grim"), "deprecate", () => {});
+      });
 
       it("replaces the contents of the buffer with the given text", function () {
         buffer.setTextInRange(
@@ -376,10 +385,10 @@ describe("TextBuffer", function () {
           "w",
           { undo: "skip" },
         );
-        expect(buffer.lineForRow(0)).toBe("yellow");
+        assert.equal(buffer.lineForRow(0), "yellow");
 
-        expect(buffer.undo()).toBe(true);
-        expect(buffer.lineForRow(0)).toBe("hello");
+        assert.equal(buffer.undo(), true);
+        assert.equal(buffer.lineForRow(0), "hello");
       });
 
       it("still emits marker change events (regression)", function () {
@@ -402,23 +411,25 @@ describe("TextBuffer", function () {
           "",
           { undo: "skip" },
         );
-        expect(markerLayerUpdateEventsCount).toBe(1);
-        expect(markerChangeEvents).toEqual([
-          {
-            wasValid: true,
-            isValid: true,
-            hadTail: true,
-            hasTail: true,
-            oldProperties: {},
-            newProperties: {},
-            oldHeadPosition: Point(0, 3),
-            newHeadPosition: Point(0, 2),
-            oldTailPosition: Point(0, 0),
-            newTailPosition: Point(0, 0),
-            textChanged: true,
-            origin: "edit",
-          },
-        ]);
+        assert.equal(markerLayerUpdateEventsCount, 1);
+        assert.ok(
+          isEqual(markerChangeEvents, [
+            {
+              wasValid: true,
+              isValid: true,
+              hadTail: true,
+              hasTail: true,
+              oldProperties: {},
+              newProperties: {},
+              oldHeadPosition: Point(0, 3),
+              newHeadPosition: Point(0, 2),
+              oldTailPosition: Point(0, 0),
+              newTailPosition: Point(0, 0),
+              textChanged: true,
+              origin: "edit",
+            },
+          ]),
+        );
         markerChangeEvents.length = 0;
 
         buffer.transact(() =>
@@ -431,26 +442,30 @@ describe("TextBuffer", function () {
             { undo: "skip" },
           ),
         );
-        expect(markerLayerUpdateEventsCount).toBe(2);
-        expect(markerChangeEvents).toEqual([
-          {
-            wasValid: true,
-            isValid: true,
-            hadTail: true,
-            hasTail: true,
-            oldProperties: {},
-            newProperties: {},
-            oldHeadPosition: Point(0, 2),
-            newHeadPosition: Point(0, 1),
-            oldTailPosition: Point(0, 0),
-            newTailPosition: Point(0, 0),
-            textChanged: true,
-            origin: "edit",
-          },
-        ]);
+        assert.equal(markerLayerUpdateEventsCount, 2);
+        assert.ok(
+          isEqual(markerChangeEvents, [
+            {
+              wasValid: true,
+              isValid: true,
+              hadTail: true,
+              hasTail: true,
+              oldProperties: {},
+              newProperties: {},
+              oldHeadPosition: Point(0, 2),
+              newHeadPosition: Point(0, 1),
+              oldTailPosition: Point(0, 0),
+              newTailPosition: Point(0, 0),
+              textChanged: true,
+              origin: "edit",
+            },
+          ]),
+        );
       });
 
-      it("still emits text change events (regression)", function (done) {
+      it("still emits text change events (regression)", async () => {
+        const finished = Promise.withResolvers();
+
         const didChangeEvents = [];
         buffer.onDidChange((event) => didChangeEvents.push(event));
 
@@ -469,7 +484,7 @@ describe("TextBuffer", function () {
               newText: "z",
             },
           ]);
-          done();
+          finished.resolve();
         });
 
         buffer.setTextInRange(
@@ -480,7 +495,7 @@ describe("TextBuffer", function () {
           "y",
           { undo: "skip" },
         );
-        expect(didChangeEvents.length).toBe(1);
+        assert.equal(didChangeEvents.length, 1);
         assertChangesEqual(didChangeEvents[0].changes, [
           {
             oldRange: [
@@ -506,7 +521,7 @@ describe("TextBuffer", function () {
             { undo: "skip" },
           ),
         );
-        expect(didChangeEvents.length).toBe(2);
+        assert.equal(didChangeEvents.length, 2);
         assertChangesEqual(didChangeEvents[1].changes, [
           {
             oldRange: [
@@ -521,16 +536,18 @@ describe("TextBuffer", function () {
             newText: "z",
           },
         ]);
+
+        await finished.promise;
       });
     });
 
     describe("when the normalizeLineEndings argument is true (the default)", function () {
-      describe("when the range's start row has a line ending", () =>
+      describe("when the range's start row has a line ending", () => {
         it("normalizes inserted line endings to match the line ending of the range's start row", function () {
           const changeEvents = [];
           buffer.onDidChange((e) => changeEvents.push(e));
 
-          expect(buffer.lineEndingForRow(0)).toBe("\n");
+          assert.equal(buffer.lineEndingForRow(0), "\n");
           buffer.setTextInRange(
             [
               [0, 2],
@@ -538,12 +555,12 @@ describe("TextBuffer", function () {
             ],
             "y\r\nthere\r\ncrazy",
           );
-          expect(buffer.lineEndingForRow(0)).toBe("\n");
-          expect(buffer.lineEndingForRow(1)).toBe("\n");
-          expect(buffer.lineEndingForRow(2)).toBe("\n");
-          expect(changeEvents[0].newText).toBe("y\nthere\ncrazy");
+          assert.equal(buffer.lineEndingForRow(0), "\n");
+          assert.equal(buffer.lineEndingForRow(1), "\n");
+          assert.equal(buffer.lineEndingForRow(2), "\n");
+          assert.equal(changeEvents[0].newText, "y\nthere\ncrazy");
 
-          expect(buffer.lineEndingForRow(3)).toBe("\r\n");
+          assert.equal(buffer.lineEndingForRow(3), "\r\n");
           buffer.setTextInRange(
             [
               [3, 3],
@@ -551,11 +568,11 @@ describe("TextBuffer", function () {
             ],
             "ms\ndo you\r\nlike\ndirt",
           );
-          expect(buffer.lineEndingForRow(3)).toBe("\r\n");
-          expect(buffer.lineEndingForRow(4)).toBe("\r\n");
-          expect(buffer.lineEndingForRow(5)).toBe("\r\n");
-          expect(buffer.lineEndingForRow(6)).toBe("");
-          expect(changeEvents[1].newText).toBe("ms\r\ndo you\r\nlike\r\ndirt");
+          assert.equal(buffer.lineEndingForRow(3), "\r\n");
+          assert.equal(buffer.lineEndingForRow(4), "\r\n");
+          assert.equal(buffer.lineEndingForRow(5), "\r\n");
+          assert.equal(buffer.lineEndingForRow(6), "");
+          assert.equal(changeEvents[1].newText, "ms\r\ndo you\r\nlike\r\ndirt");
 
           buffer.setTextInRange(
             [
@@ -564,56 +581,63 @@ describe("TextBuffer", function () {
             ],
             "\r",
           );
-          expect(changeEvents[2].changes).toEqual([
-            {
-              oldRange: [
-                [5, 1],
-                [5, 3],
-              ],
-              newRange: [
-                [5, 1],
-                [6, 0],
-              ],
-              oldText: "ik",
-              newText: "\r\n",
-            },
-          ]);
+          assert.ok(
+            isEqual(changeEvents[2].changes, [
+              {
+                oldRange: [
+                  [5, 1],
+                  [5, 3],
+                ],
+                newRange: [
+                  [5, 1],
+                  [6, 0],
+                ],
+                oldText: "ik",
+                newText: "\r\n",
+              },
+            ]),
+          );
 
           buffer.undo();
-          expect(changeEvents[3].changes).toEqual([
-            {
-              oldRange: [
-                [5, 1],
-                [6, 0],
-              ],
-              newRange: [
-                [5, 1],
-                [5, 3],
-              ],
-              oldText: "\r\n",
-              newText: "ik",
-            },
-          ]);
+          assert.ok(
+            isEqual(changeEvents[3].changes, [
+              {
+                oldRange: [
+                  [5, 1],
+                  [6, 0],
+                ],
+                newRange: [
+                  [5, 1],
+                  [5, 3],
+                ],
+                oldText: "\r\n",
+                newText: "ik",
+              },
+            ]),
+          );
 
           buffer.redo();
-          expect(changeEvents[4].changes).toEqual([
-            {
-              oldRange: [
-                [5, 1],
-                [5, 3],
-              ],
-              newRange: [
-                [5, 1],
-                [6, 0],
-              ],
-              oldText: "ik",
-              newText: "\r\n",
-            },
-          ]);
-        }));
+          assert.ok(
+            isEqual(changeEvents[4].changes, [
+              {
+                oldRange: [
+                  [5, 1],
+                  [5, 3],
+                ],
+                newRange: [
+                  [5, 1],
+                  [6, 0],
+                ],
+                oldText: "ik",
+                newText: "\r\n",
+              },
+            ]),
+          );
+        });
+      });
 
       describe("when the range's start row has no line ending (because it's the last line of the buffer)", function () {
-        describe("when the buffer contains no newlines", () =>
+        describe("when the buffer contains no newlines", () => {
           it("honors the newlines in the inserted text", function () {
             buffer = new TextBuffer("hello");
             buffer.setTextInRange(
@@ -623,14 +647,15 @@ describe("TextBuffer", function () {
               ],
               "hey\r\nthere\nworld",
             );
-            expect(buffer.lineEndingForRow(0)).toBe("\r\n");
-            expect(buffer.lineEndingForRow(1)).toBe("\n");
-            expect(buffer.lineEndingForRow(2)).toBe("");
-          }));
+            assert.equal(buffer.lineEndingForRow(0), "\r\n");
+            assert.equal(buffer.lineEndingForRow(1), "\n");
+            assert.equal(buffer.lineEndingForRow(2), "");
+          });
+        });
 
-        describe("when the buffer contains newlines", () =>
+        describe("when the buffer contains newlines", () => {
           it("normalizes inserted line endings to match the line ending of the penultimate row", function () {
-            expect(buffer.lineEndingForRow(1)).toBe("\r\n");
+            assert.equal(buffer.lineEndingForRow(1), "\r\n");
             buffer.setTextInRange(
               [
                 [2, 0],
@@ -638,15 +663,16 @@ describe("TextBuffer", function () {
               ],
               "what\ndo\r\nyou\nwant?",
             );
-            expect(buffer.lineEndingForRow(2)).toBe("\r\n");
-            expect(buffer.lineEndingForRow(3)).toBe("\r\n");
-            expect(buffer.lineEndingForRow(4)).toBe("\r\n");
-            expect(buffer.lineEndingForRow(5)).toBe("");
-          }));
+            assert.equal(buffer.lineEndingForRow(2), "\r\n");
+            assert.equal(buffer.lineEndingForRow(3), "\r\n");
+            assert.equal(buffer.lineEndingForRow(4), "\r\n");
+            assert.equal(buffer.lineEndingForRow(5), "");
+          });
+        });
       });
     });
 
-    describe("when the normalizeLineEndings argument is false", () =>
+    describe("when the normalizeLineEndings argument is false", () => {
       it("honors the newlines in the inserted text", function () {
         buffer.setTextInRange(
           [
@@ -656,34 +682,36 @@ describe("TextBuffer", function () {
           "moon\norbiting\r\nhappily\nthere",
           { normalizeLineEndings: false },
         );
-        expect(buffer.lineEndingForRow(1)).toBe("\n");
-        expect(buffer.lineEndingForRow(2)).toBe("\r\n");
-        expect(buffer.lineEndingForRow(3)).toBe("\n");
-        expect(buffer.lineEndingForRow(4)).toBe("\r\n");
-        expect(buffer.lineEndingForRow(5)).toBe("");
-      }));
+        assert.equal(buffer.lineEndingForRow(1), "\n");
+        assert.equal(buffer.lineEndingForRow(2), "\r\n");
+        assert.equal(buffer.lineEndingForRow(3), "\n");
+        assert.equal(buffer.lineEndingForRow(4), "\r\n");
+        assert.equal(buffer.lineEndingForRow(5), "");
+      });
+    });
   });
 
-  describe("::setText(text)", () =>
+  describe("::setText(text)", () => {
     it("replaces the contents of the buffer with the given text", function () {
       buffer = new TextBuffer("hello\nworld\r\nyou are cool");
       buffer.setText("goodnight\r\nmoon\nit's been good");
-      expect(buffer.getText()).toBe("goodnight\r\nmoon\nit's been good");
+      assert.equal(buffer.getText(), "goodnight\r\nmoon\nit's been good");
       buffer.undo();
-      expect(buffer.getText()).toBe("hello\nworld\r\nyou are cool");
-    }));
+      assert.equal(buffer.getText(), "hello\nworld\r\nyou are cool");
+    });
+  });
 
   describe("::insert(position, text, normalizeNewlinesn)", function () {
     it("inserts text at the given position", function () {
       buffer = new TextBuffer("hello world");
       buffer.insert([0, 5], " there");
-      expect(buffer.getText()).toBe("hello there world");
+      assert.equal(buffer.getText(), "hello there world");
     });
 
     it("honors the normalizeNewlines option", function () {
       buffer = new TextBuffer("hello\nworld");
       buffer.insert([0, 5], "\r\nthere\r\nlittle", { normalizeLineEndings: false });
-      expect(buffer.getText()).toBe("hello\r\nthere\r\nlittle\nworld");
+      assert.equal(buffer.getText(), "hello\r\nthere\r\nlittle\nworld");
     });
   });
 
@@ -691,67 +719,72 @@ describe("TextBuffer", function () {
     it("appends text to the end of the buffer", function () {
       buffer = new TextBuffer("hello world");
       buffer.append(", how are you?");
-      expect(buffer.getText()).toBe("hello world, how are you?");
+      assert.equal(buffer.getText(), "hello world, how are you?");
     });
 
     it("honors the normalizeNewlines option", function () {
       buffer = new TextBuffer("hello\nworld");
       buffer.append("\r\nhow\r\nare\nyou?", { normalizeLineEndings: false });
-      expect(buffer.getText()).toBe("hello\nworld\r\nhow\r\nare\nyou?");
+      assert.equal(buffer.getText(), "hello\nworld\r\nhow\r\nare\nyou?");
     });
   });
 
-  describe("::delete(range)", () =>
+  describe("::delete(range)", () => {
     it("deletes text in the given range", function () {
       buffer = new TextBuffer("hello world");
       buffer.delete([
         [0, 5],
         [0, 11],
       ]);
-      expect(buffer.getText()).toBe("hello");
-    }));
+      assert.equal(buffer.getText(), "hello");
+    });
+  });
 
   describe("::deleteRows(startRow, endRow)", function () {
-    beforeEach(() => (buffer = new TextBuffer("first\nsecond\nthird\nlast")));
+    beforeEach(() => {
+      return (buffer = new TextBuffer("first\nsecond\nthird\nlast"));
+    });
 
-    describe("when the endRow is less than the last row of the buffer", () =>
+    describe("when the endRow is less than the last row of the buffer", () => {
       it("deletes the specified rows", function () {
         buffer.deleteRows(1, 2);
-        expect(buffer.getText()).toBe("first\nlast");
+        assert.equal(buffer.getText(), "first\nlast");
         buffer.deleteRows(0, 0);
-        expect(buffer.getText()).toBe("last");
-      }));
+        assert.equal(buffer.getText(), "last");
+      });
+    });
 
-    describe("when the endRow is the last row of the buffer", () =>
+    describe("when the endRow is the last row of the buffer", () => {
       it("deletes the specified rows", function () {
         buffer.deleteRows(2, 3);
-        expect(buffer.getText()).toBe("first\nsecond");
+        assert.equal(buffer.getText(), "first\nsecond");
         buffer.deleteRows(0, 1);
-        expect(buffer.getText()).toBe("");
-      }));
+        assert.equal(buffer.getText(), "");
+      });
+    });
 
     it("clips the given row range", function () {
       buffer.deleteRows(-1, 0);
-      expect(buffer.getText()).toBe("second\nthird\nlast");
+      assert.equal(buffer.getText(), "second\nthird\nlast");
       buffer.deleteRows(1, 5);
-      expect(buffer.getText()).toBe("second");
+      assert.equal(buffer.getText(), "second");
 
       buffer.deleteRows(-2, -1);
-      expect(buffer.getText()).toBe("second");
+      assert.equal(buffer.getText(), "second");
       buffer.deleteRows(1, 2);
-      expect(buffer.getText()).toBe("second");
+      assert.equal(buffer.getText(), "second");
     });
 
     it("handles out of order row ranges", function () {
       buffer.deleteRows(2, 1);
-      expect(buffer.getText()).toBe("first\nlast");
+      assert.equal(buffer.getText(), "first\nlast");
     });
   });
 
-  describe("::getText()", () =>
+  describe("::getText()", () => {
     it("returns the contents of the buffer as a single string", function () {
       buffer = new TextBuffer("hello\nworld\r\nhow are you?");
-      expect(buffer.getText()).toBe("hello\nworld\r\nhow are you?");
+      assert.equal(buffer.getText(), "hello\nworld\r\nhow are you?");
       buffer.setTextInRange(
         [
           [1, 0],
@@ -759,11 +792,14 @@ describe("TextBuffer", function () {
         ],
         "mom",
       );
-      expect(buffer.getText()).toBe("hello\nmom\r\nhow are you?");
-    }));
+      assert.equal(buffer.getText(), "hello\nmom\r\nhow are you?");
+    });
+  });
 
   describe("::undo() and ::redo()", function () {
-    beforeEach(() => (buffer = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" })));
+    beforeEach(() => {
+      return (buffer = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" }));
+    });
 
     it("undoes and redoes multiple changes", function () {
       buffer.setTextInRange(
@@ -780,29 +816,29 @@ describe("TextBuffer", function () {
         ],
         "friend",
       );
-      expect(buffer.getText()).toBe("hello there\nfriend\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nfriend\r\nhow are you doing?");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("hello there\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nworld\r\nhow are you doing?");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
       buffer.redo();
-      expect(buffer.getText()).toBe("hello there\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nworld\r\nhow are you doing?");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
       buffer.redo();
       buffer.redo();
-      expect(buffer.getText()).toBe("hello there\nfriend\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nfriend\r\nhow are you doing?");
 
       buffer.redo();
-      expect(buffer.getText()).toBe("hello there\nfriend\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nfriend\r\nhow are you doing?");
     });
 
     it("clears the redo stack upon a fresh change", function () {
@@ -820,10 +856,10 @@ describe("TextBuffer", function () {
         ],
         "friend",
       );
-      expect(buffer.getText()).toBe("hello there\nfriend\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nfriend\r\nhow are you doing?");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("hello there\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nworld\r\nhow are you doing?");
 
       buffer.setTextInRange(
         [
@@ -832,16 +868,16 @@ describe("TextBuffer", function () {
         ],
         "m",
       );
-      expect(buffer.getText()).toBe("hello there\nworm\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nworm\r\nhow are you doing?");
 
       buffer.redo();
-      expect(buffer.getText()).toBe("hello there\nworm\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nworm\r\nhow are you doing?");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("hello there\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello there\nworld\r\nhow are you doing?");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+      assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
     });
 
     it("does not allow the undo stack to grow without bound", function () {
@@ -857,14 +893,14 @@ describe("TextBuffer", function () {
           buffer.append("\n");
         });
       }
-      expect(buffer.getLineCount()).toBe(14);
+      assert.equal(buffer.getLineCount(), 14);
 
       let undoCount = 0;
       while (buffer.undo()) {
         undoCount++;
       }
-      expect(undoCount).toBe(12);
-      expect(buffer.getText()).toBe("0\n");
+      assert.equal(undoCount, 12);
+      assert.equal(buffer.getText(), "0\n");
     });
   });
 
@@ -882,43 +918,45 @@ describe("TextBuffer", function () {
       ];
     });
 
-    describe("when selectionsMarkerLayer is not passed", () =>
+    describe("when selectionsMarkerLayer is not passed", () => {
       it("takes a snapshot of all markerLayers", function () {
         const snapshot = buffer.createMarkerSnapshot();
         const markerLayerIdsInSnapshot = Object.keys(snapshot);
-        expect(markerLayerIdsInSnapshot.length).toBe(4);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[0].id)).toBe(true);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[1].id)).toBe(true);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[2].id)).toBe(true);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[3].id)).toBe(true);
-      }));
+        assert.equal(markerLayerIdsInSnapshot.length, 4);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[0].id), true);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[1].id), true);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[2].id), true);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[3].id), true);
+      });
+    });
 
-    describe("when selectionsMarkerLayer is passed", () =>
+    describe("when selectionsMarkerLayer is passed", () => {
       it("skips snapshotting of other 'selection' role marker layers", function () {
         let snapshot = buffer.createMarkerSnapshot(markerLayers[0]);
         let markerLayerIdsInSnapshot = Object.keys(snapshot);
-        expect(markerLayerIdsInSnapshot.length).toBe(3);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[0].id)).toBe(true);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[1].id)).toBe(true);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[2].id)).toBe(false);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[3].id)).toBe(true);
+        assert.equal(markerLayerIdsInSnapshot.length, 3);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[0].id), true);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[1].id), true);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[2].id), false);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[3].id), true);
 
         snapshot = buffer.createMarkerSnapshot(markerLayers[2]);
         markerLayerIdsInSnapshot = Object.keys(snapshot);
-        expect(markerLayerIdsInSnapshot.length).toBe(3);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[0].id)).toBe(false);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[1].id)).toBe(true);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[2].id)).toBe(true);
-        expect(markerLayerIdsInSnapshot.includes(markerLayers[3].id)).toBe(true);
-      }));
+        assert.equal(markerLayerIdsInSnapshot.length, 3);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[0].id), false);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[1].id), true);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[2].id), true);
+        assert.equal(markerLayerIdsInSnapshot.includes(markerLayers[3].id), true);
+      });
+    });
   });
 
   describe("selective snapshotting and restoration on transact/undo/redo for selections marker layer", function () {
     let markerLayers, marker0, marker1, marker2, textUndo, textRedo, rangesBefore, rangesAfter;
     const ensureMarkerLayer = function (markerLayer, range) {
       const markers = markerLayer.findMarkers({});
-      expect(markers.length).toBe(1);
-      expect(markers[0].getRange()).toEqual(range);
+      assert.equal(markers.length, 1);
+      assert.ok(isEqual(markers[0].getRange(), range));
     };
 
     const getFirstMarker = (markerLayer) => markerLayer.findMarkers({})[0];
@@ -979,59 +1017,59 @@ describe("TextBuffer", function () {
       });
 
       buffer.undo({ selectionsMarkerLayer: markerLayers[0] });
-      expect(buffer.getText()).toBe(textUndo);
+      assert.equal(buffer.getText(), textUndo);
 
       ensureMarkerLayer(markerLayers[0], rangesBefore[0]);
       ensureMarkerLayer(markerLayers[1], rangesAfter[1]);
       ensureMarkerLayer(markerLayers[2], rangesAfter[2]);
-      expect(getFirstMarker(markerLayers[0])).toBe(marker0);
-      expect(getFirstMarker(markerLayers[1])).toBe(marker1);
-      expect(getFirstMarker(markerLayers[2])).toBe(marker2);
+      assert.equal(getFirstMarker(markerLayers[0]), marker0);
+      assert.equal(getFirstMarker(markerLayers[1]), marker1);
+      assert.equal(getFirstMarker(markerLayers[2]), marker2);
 
       buffer.redo({ selectionsMarkerLayer: markerLayers[0] });
-      expect(buffer.getText()).toBe(textRedo);
+      assert.equal(buffer.getText(), textRedo);
 
       ensureMarkerLayer(markerLayers[0], rangesAfter[0]);
       ensureMarkerLayer(markerLayers[1], rangesAfter[1]);
       ensureMarkerLayer(markerLayers[2], rangesAfter[2]);
-      expect(getFirstMarker(markerLayers[0])).toBe(marker0);
-      expect(getFirstMarker(markerLayers[1])).toBe(marker1);
-      expect(getFirstMarker(markerLayers[2])).toBe(marker2);
+      assert.equal(getFirstMarker(markerLayers[0]), marker0);
+      assert.equal(getFirstMarker(markerLayers[1]), marker1);
+      assert.equal(getFirstMarker(markerLayers[2]), marker2);
 
       buffer.undo({ selectionsMarkerLayer: markerLayers[1] });
-      expect(buffer.getText()).toBe(textUndo);
+      assert.equal(buffer.getText(), textUndo);
 
       ensureMarkerLayer(markerLayers[0], rangesAfter[0]);
       ensureMarkerLayer(markerLayers[1], rangesBefore[0]);
       ensureMarkerLayer(markerLayers[2], rangesAfter[2]);
-      expect(getFirstMarker(markerLayers[0])).toBe(marker0);
-      expect(getFirstMarker(markerLayers[1])).not.toBe(marker1);
-      expect(getFirstMarker(markerLayers[2])).toBe(marker2);
-      expect(marker1.isDestroyed()).toBe(true);
+      assert.equal(getFirstMarker(markerLayers[0]), marker0);
+      assert.notEqual(getFirstMarker(markerLayers[1]), marker1);
+      assert.equal(getFirstMarker(markerLayers[2]), marker2);
+      assert.equal(marker1.isDestroyed(), true);
 
       buffer.redo({ selectionsMarkerLayer: markerLayers[2] });
-      expect(buffer.getText()).toBe(textRedo);
+      assert.equal(buffer.getText(), textRedo);
 
       ensureMarkerLayer(markerLayers[0], rangesAfter[0]);
       ensureMarkerLayer(markerLayers[1], rangesBefore[0]);
       ensureMarkerLayer(markerLayers[2], rangesAfter[0]);
-      expect(getFirstMarker(markerLayers[0])).toBe(marker0);
-      expect(getFirstMarker(markerLayers[1])).not.toBe(marker1);
-      expect(getFirstMarker(markerLayers[2])).not.toBe(marker2);
-      expect(marker1.isDestroyed()).toBe(true);
-      expect(marker2.isDestroyed()).toBe(true);
+      assert.equal(getFirstMarker(markerLayers[0]), marker0);
+      assert.notEqual(getFirstMarker(markerLayers[1]), marker1);
+      assert.notEqual(getFirstMarker(markerLayers[2]), marker2);
+      assert.equal(marker1.isDestroyed(), true);
+      assert.equal(marker2.isDestroyed(), true);
 
       buffer.undo({ selectionsMarkerLayer: markerLayers[2] });
-      expect(buffer.getText()).toBe(textUndo);
+      assert.equal(buffer.getText(), textUndo);
 
       ensureMarkerLayer(markerLayers[0], rangesAfter[0]);
       ensureMarkerLayer(markerLayers[1], rangesBefore[0]);
       ensureMarkerLayer(markerLayers[2], rangesBefore[0]);
-      expect(getFirstMarker(markerLayers[0])).toBe(marker0);
-      expect(getFirstMarker(markerLayers[1])).not.toBe(marker1);
-      expect(getFirstMarker(markerLayers[2])).not.toBe(marker2);
-      expect(marker1.isDestroyed()).toBe(true);
-      expect(marker2.isDestroyed()).toBe(true);
+      assert.equal(getFirstMarker(markerLayers[0]), marker0);
+      assert.notEqual(getFirstMarker(markerLayers[1]), marker1);
+      assert.notEqual(getFirstMarker(markerLayers[2]), marker2);
+      assert.equal(marker1.isDestroyed(), true);
+      assert.equal(marker2.isDestroyed(), true);
     });
 
     it("can restore a snapshot taken at a destroyed selections marker layer given selectionsMarkerLayer", function () {
@@ -1043,23 +1081,23 @@ describe("TextBuffer", function () {
       });
 
       markerLayers[1].destroy();
-      expect(buffer.getMarkerLayer(markerLayers[0].id)).toBeTruthy();
-      expect(buffer.getMarkerLayer(markerLayers[1].id)).toBeFalsy();
-      expect(buffer.getMarkerLayer(markerLayers[2].id)).toBeTruthy();
-      expect(marker0.isDestroyed()).toBe(false);
-      expect(marker1.isDestroyed()).toBe(true);
-      expect(marker2.isDestroyed()).toBe(false);
+      assert.ok(buffer.getMarkerLayer(markerLayers[0].id));
+      assert.ok(!buffer.getMarkerLayer(markerLayers[1].id));
+      assert.ok(buffer.getMarkerLayer(markerLayers[2].id));
+      assert.equal(marker0.isDestroyed(), false);
+      assert.equal(marker1.isDestroyed(), true);
+      assert.equal(marker2.isDestroyed(), false);
 
       buffer.undo({ selectionsMarkerLayer: markerLayers[0] });
-      expect(buffer.getText()).toBe(textUndo);
+      assert.equal(buffer.getText(), textUndo);
 
       ensureMarkerLayer(markerLayers[0], rangesBefore[1]);
       ensureMarkerLayer(markerLayers[2], rangesAfter[2]);
-      expect(marker0.isDestroyed()).toBe(true);
-      expect(marker2.isDestroyed()).toBe(false);
+      assert.equal(marker0.isDestroyed(), true);
+      assert.equal(marker2.isDestroyed(), false);
 
       buffer.redo({ selectionsMarkerLayer: markerLayers[0] });
-      expect(buffer.getText()).toBe(textRedo);
+      assert.equal(buffer.getText(), textRedo);
       ensureMarkerLayer(markerLayers[0], rangesAfter[1]);
       ensureMarkerLayer(markerLayers[2], rangesAfter[2]);
 
@@ -1067,16 +1105,16 @@ describe("TextBuffer", function () {
       ensureMarkerLayer(markerLayers[3], rangesAfter[2]);
       markerLayers[0].destroy();
       markerLayers[2].destroy();
-      expect(buffer.getMarkerLayer(markerLayers[0].id)).toBeFalsy();
-      expect(buffer.getMarkerLayer(markerLayers[1].id)).toBeFalsy();
-      expect(buffer.getMarkerLayer(markerLayers[2].id)).toBeFalsy();
-      expect(buffer.getMarkerLayer(markerLayers[3].id)).toBeTruthy();
+      assert.ok(!buffer.getMarkerLayer(markerLayers[0].id));
+      assert.ok(!buffer.getMarkerLayer(markerLayers[1].id));
+      assert.ok(!buffer.getMarkerLayer(markerLayers[2].id));
+      assert.ok(buffer.getMarkerLayer(markerLayers[3].id));
 
       buffer.undo({ selectionsMarkerLayer: markerLayers[3] });
-      expect(buffer.getText()).toBe(textUndo);
+      assert.equal(buffer.getText(), textUndo);
       ensureMarkerLayer(markerLayers[3], rangesBefore[1]);
       buffer.redo({ selectionsMarkerLayer: markerLayers[3] });
-      expect(buffer.getText()).toBe(textRedo);
+      assert.equal(buffer.getText(), textRedo);
       ensureMarkerLayer(markerLayers[3], rangesAfter[1]);
     });
 
@@ -1091,63 +1129,66 @@ describe("TextBuffer", function () {
       });
 
       buffer.undo({ selectionsMarkerLayer: markerLayers[0] });
-      expect(buffer.getText()).toBe(textUndo);
+      assert.equal(buffer.getText(), textUndo);
 
       ensureMarkerLayer(markerLayers[0], rangesBefore[0]);
       ensureMarkerLayer(markerLayers[1], rangesBefore[1]);
       ensureMarkerLayer(markerLayers[2], rangesBefore[2]);
-      expect(getFirstMarker(markerLayers[0])).toBe(marker0);
-      expect(getFirstMarker(markerLayers[1])).toBe(marker1);
-      expect(getFirstMarker(markerLayers[2])).toBe(marker2);
+      assert.equal(getFirstMarker(markerLayers[0]), marker0);
+      assert.equal(getFirstMarker(markerLayers[1]), marker1);
+      assert.equal(getFirstMarker(markerLayers[2]), marker2);
 
       buffer.redo({ selectionsMarkerLayer: markerLayers[0] });
-      expect(buffer.getText()).toBe(textRedo);
+      assert.equal(buffer.getText(), textRedo);
 
       ensureMarkerLayer(markerLayers[0], rangesAfter[0]);
       ensureMarkerLayer(markerLayers[1], rangesAfter[1]);
       ensureMarkerLayer(markerLayers[2], rangesAfter[2]);
-      expect(getFirstMarker(markerLayers[0])).toBe(marker0);
-      expect(getFirstMarker(markerLayers[1])).toBe(marker1);
-      expect(getFirstMarker(markerLayers[2])).toBe(marker2);
+      assert.equal(getFirstMarker(markerLayers[0]), marker0);
+      assert.equal(getFirstMarker(markerLayers[1]), marker1);
+      assert.equal(getFirstMarker(markerLayers[2]), marker2);
     });
 
-    describe("selections marker layer's selective snapshotting on createCheckpoint, groupChangesSinceCheckpoint", () =>
-      it("skips snapshotting of other marker layers with the same role as the selectionsMarkerLayer", function () {
-        jasmine.createSpy("eventHandler");
+    describe("selections marker layer's selective snapshotting on createCheckpoint, groupChangesSinceCheckpoint", () => {
+      it("skips snapshotting of other marker layers with the same role as the selectionsMarkerLayer", function (t) {
+        t.mock.fn();
 
         const args = [];
-        spyOn(buffer, "createMarkerSnapshot").and.callFake((arg) => args.push(arg));
+        t.mock.method(buffer, "createMarkerSnapshot", (arg) => args.push(arg));
 
         const checkpoint1 = buffer.createCheckpoint({ selectionsMarkerLayer: markerLayers[0] });
         const checkpoint2 = buffer.createCheckpoint();
         const checkpoint3 = buffer.createCheckpoint({ selectionsMarkerLayer: markerLayers[2] });
         const checkpoint4 = buffer.createCheckpoint({ selectionsMarkerLayer: markerLayers[1] });
-        expect(args).toEqual([markerLayers[0], undefined, markerLayers[2], markerLayers[1]]);
+        assert.ok(isEqual(args, [markerLayers[0], undefined, markerLayers[2], markerLayers[1]]));
 
         buffer.groupChangesSinceCheckpoint(checkpoint4, { selectionsMarkerLayer: markerLayers[0] });
         buffer.groupChangesSinceCheckpoint(checkpoint3, { selectionsMarkerLayer: markerLayers[2] });
         buffer.groupChangesSinceCheckpoint(checkpoint2);
         buffer.groupChangesSinceCheckpoint(checkpoint1, { selectionsMarkerLayer: markerLayers[1] });
-        expect(args).toEqual([
-          markerLayers[0],
-          undefined,
-          markerLayers[2],
-          markerLayers[1],
+        assert.ok(
+          isEqual(args, [
+            markerLayers[0],
+            undefined,
+            markerLayers[2],
+            markerLayers[1],
 
-          markerLayers[0],
-          markerLayers[2],
-          undefined,
-          markerLayers[1],
-        ]);
-      }));
+            markerLayers[0],
+            markerLayers[2],
+            undefined,
+            markerLayers[1],
+          ]),
+        );
+      });
+    });
   });
 
   describe("transactions", function () {
     let now = null;
 
-    beforeEach(function () {
+    beforeEach(function (t) {
       now = 0;
-      spyOn(Date, "now").and.callFake(() => now);
+      t.mock.method(Date, "now", () => now);
 
       buffer = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" });
       buffer.setTextInRange(
@@ -1167,7 +1208,7 @@ describe("TextBuffer", function () {
         buffer.transact(() => {});
         buffer.transact(100, () => buffer.append("b"));
         buffer.undo();
-        expect(buffer.getText()).toBe("");
+        assert.equal(buffer.getText(), "");
       });
 
       it("retains the triggering edit's grouping window after a follow-up adjustment", function () {
@@ -1179,7 +1220,7 @@ describe("TextBuffer", function () {
         now += 10;
         buffer.transact(100, () => buffer.append("b"));
         buffer.undo();
-        expect(buffer.getText()).toBe("");
+        assert.equal(buffer.getText(), "");
       });
 
       it("does not extend the triggering edit's undo window to a delayed adjustment", function () {
@@ -1190,9 +1231,9 @@ describe("TextBuffer", function () {
         buffer.groupLastChanges();
         buffer.transact(100, () => buffer.append("b"));
         buffer.undo();
-        expect(buffer.getText()).toBe("a ");
+        assert.equal(buffer.getText(), "a ");
         buffer.undo();
-        expect(buffer.getText()).toBe("");
+        assert.equal(buffer.getText(), "");
       });
 
       it("groups all operations in the given function in a single transaction", function () {
@@ -1215,11 +1256,11 @@ describe("TextBuffer", function () {
           );
         });
 
-        expect(buffer.getText()).toBe("hey\nworms\r\nhow are you digging?");
+        assert.equal(buffer.getText(), "hey\nworms\r\nhow are you digging?");
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
       });
 
       it("halts execution of the function if the transaction is aborted", function () {
@@ -1248,9 +1289,9 @@ describe("TextBuffer", function () {
           outerContinued = true;
         });
 
-        expect(innerContinued).toBe(false);
-        expect(outerContinued).toBe(true);
-        expect(buffer.getText()).toBe("hey\nworms\r\nhow are you doing?");
+        assert.equal(innerContinued, false);
+        assert.equal(outerContinued, true);
+        assert.equal(buffer.getText(), "hey\nworms\r\nhow are you doing?");
       });
 
       it("groups all operations performed within the given function into a single undo/redo operation", function () {
@@ -1271,7 +1312,7 @@ describe("TextBuffer", function () {
           );
         });
 
-        expect(buffer.getText()).toBe("hey\nworms\r\nhow are you digging?");
+        assert.equal(buffer.getText(), "hey\nworms\r\nhow are you digging?");
 
         // subsequent changes are not included in the transaction
         buffer.setTextInRange(
@@ -1282,37 +1323,37 @@ describe("TextBuffer", function () {
           "little ",
         );
         buffer.undo();
-        expect(buffer.getText()).toBe("hey\nworms\r\nhow are you digging?");
+        assert.equal(buffer.getText(), "hey\nworms\r\nhow are you digging?");
 
         // this should undo all changes in the transaction
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         // previous changes are not included in the transaction
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         // this should redo all changes in the transaction
         buffer.redo();
-        expect(buffer.getText()).toBe("hey\nworms\r\nhow are you digging?");
+        assert.equal(buffer.getText(), "hey\nworms\r\nhow are you digging?");
 
         // this should redo the change following the transaction
         buffer.redo();
-        expect(buffer.getText()).toBe("hey\nlittle worms\r\nhow are you digging?");
+        assert.equal(buffer.getText(), "hey\nlittle worms\r\nhow are you digging?");
       });
 
       it("does not push the transaction to the undo stack if it is empty", function () {
         buffer.transact(function () {});
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
         buffer.redo();
         buffer.transact(() => buffer.abortTransaction());
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
       });
 
       it("halts execution undoes all operations since the beginning of the transaction if ::abortTransaction() is called", function () {
@@ -1336,23 +1377,23 @@ describe("TextBuffer", function () {
           continuedPastAbort = true;
         });
 
-        expect(continuedPastAbort).toBe(false);
+        assert.equal(continuedPastAbort, false);
 
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
       });
 
       it("preserves the redo stack until a content change occurs", function () {
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
         // no changes occur in this transaction before aborting
         buffer.transact(function () {
@@ -1371,10 +1412,10 @@ describe("TextBuffer", function () {
         });
 
         buffer.redo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
         buffer.transact(function () {
           buffer.setTextInRange(
@@ -1386,14 +1427,14 @@ describe("TextBuffer", function () {
           );
           buffer.abortTransaction();
         });
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
       });
 
       it("allows nested transactions", function () {
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         buffer.transact(function () {
           buffer.setTextInRange(
@@ -1419,22 +1460,22 @@ describe("TextBuffer", function () {
               "'",
             );
           });
-          expect(buffer.getText()).toBe("hey\nworms\r\nhow are you diggin'?");
+          assert.equal(buffer.getText(), "hey\nworms\r\nhow are you diggin'?");
           buffer.undo();
-          expect(buffer.getText()).toBe("hey\nworms\r\nhow are you doing?");
+          assert.equal(buffer.getText(), "hey\nworms\r\nhow are you doing?");
           buffer.redo();
-          expect(buffer.getText()).toBe("hey\nworms\r\nhow are you diggin'?");
+          assert.equal(buffer.getText(), "hey\nworms\r\nhow are you diggin'?");
         });
 
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("hey\nworms\r\nhow are you diggin'?");
+        assert.equal(buffer.getText(), "hey\nworms\r\nhow are you diggin'?");
 
         buffer.undo();
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworld\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
       });
 
       it("groups adjacent transactions within each other's grouping intervals", function () {
@@ -1484,19 +1525,19 @@ describe("TextBuffer", function () {
           ),
         );
 
-        expect(buffer.getText()).toBe("heyyyyy!!\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "heyyyyy!!\nworms\r\nhow are you doing?");
 
         buffer.undo();
-        expect(buffer.getText()).toBe("heyyyyy\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "heyyyyy\nworms\r\nhow are you doing?");
 
         buffer.undo();
-        expect(buffer.getText()).toBe("hello\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "hello\nworms\r\nhow are you doing?");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("heyyyyy\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "heyyyyy\nworms\r\nhow are you doing?");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("heyyyyy!!\nworms\r\nhow are you doing?");
+        assert.equal(buffer.getText(), "heyyyyy!!\nworms\r\nhow are you doing?");
       });
 
       it("allows undo/redo within transactions, but not beyond the start of the containing transaction", function () {
@@ -1510,33 +1551,33 @@ describe("TextBuffer", function () {
           buffer.transact(() => buffer.append("c"));
           buffer.append("d");
 
-          expect(buffer.undo()).toBe(true);
-          expect(buffer.getText()).toBe("abc");
+          assert.equal(buffer.undo(), true);
+          assert.equal(buffer.getText(), "abc");
 
-          expect(buffer.undo()).toBe(true);
-          expect(buffer.getText()).toBe("ab");
+          assert.equal(buffer.undo(), true);
+          assert.equal(buffer.getText(), "ab");
 
-          expect(buffer.undo()).toBe(true);
-          expect(buffer.getText()).toBe("a");
+          assert.equal(buffer.undo(), true);
+          assert.equal(buffer.getText(), "a");
 
-          expect(buffer.undo()).toBe(false);
-          expect(buffer.getText()).toBe("a");
+          assert.equal(buffer.undo(), false);
+          assert.equal(buffer.getText(), "a");
 
-          expect(buffer.redo()).toBe(true);
-          expect(buffer.getText()).toBe("ab");
+          assert.equal(buffer.redo(), true);
+          assert.equal(buffer.getText(), "ab");
 
-          expect(buffer.redo()).toBe(true);
-          expect(buffer.getText()).toBe("abc");
+          assert.equal(buffer.redo(), true);
+          assert.equal(buffer.getText(), "abc");
 
-          expect(buffer.redo()).toBe(true);
-          expect(buffer.getText()).toBe("abcd");
+          assert.equal(buffer.redo(), true);
+          assert.equal(buffer.getText(), "abcd");
 
-          expect(buffer.redo()).toBe(false);
-          expect(buffer.getText()).toBe("abcd");
+          assert.equal(buffer.redo(), false);
+          assert.equal(buffer.getText(), "abcd");
         });
 
-        expect(buffer.undo()).toBe(true);
-        expect(buffer.getText()).toBe("a");
+        assert.equal(buffer.undo(), true);
+        assert.equal(buffer.getText(), "a");
       });
 
       it("does not error if the buffer is destroyed in a change callback within the transaction", function () {
@@ -1545,13 +1586,15 @@ describe("TextBuffer", function () {
           buffer.append("!");
           return "hi";
         });
-        expect(result).toBe("hi");
+        assert.equal(result, "hi");
       });
     });
   });
 
   describe("checkpoints", function () {
-    beforeEach(() => (buffer = new TextBuffer()));
+    beforeEach(() => {
+      return (buffer = new TextBuffer());
+    });
 
     describe("::getChangesSinceCheckpoint(checkpoint)", function () {
       it("returns a list of changes that have been made since the checkpoint", function () {
@@ -1571,7 +1614,7 @@ describe("TextBuffer", function () {
           "yz",
         );
 
-        expect(buffer.getText()).toBe("abc\nyzf\nghi\njkl\nmno\npqr\nstu\nvwx\n");
+        assert.equal(buffer.getText(), "abc\nyzf\nghi\njkl\nmno\npqr\nstu\nvwx\n");
         assertChangesEqual(buffer.getChangesSinceCheckpoint(checkpoint), [
           {
             oldRange: [
@@ -1602,7 +1645,7 @@ describe("TextBuffer", function () {
 
       it("returns an empty list of changes when no change has been made since the checkpoint", function () {
         const checkpoint = buffer.createCheckpoint();
-        expect(buffer.getChangesSinceCheckpoint(checkpoint)).toEqual([]);
+        assert.ok(isEqual(buffer.getChangesSinceCheckpoint(checkpoint), []));
       });
 
       it("returns an empty list of changes when the checkpoint doesn't exist", function () {
@@ -1611,11 +1654,11 @@ describe("TextBuffer", function () {
           buffer.append("def\n");
         });
         buffer.append("ghi\n");
-        expect(buffer.getChangesSinceCheckpoint(-1)).toEqual([]);
+        assert.ok(isEqual(buffer.getChangesSinceCheckpoint(-1), []));
       });
     });
 
-    describe("::revertToCheckpoint(checkpoint)", () =>
+    describe("::revertToCheckpoint(checkpoint)", () => {
       it("undoes all changes following the checkpoint", function () {
         buffer.append("hello");
         const checkpoint = buffer.createCheckpoint();
@@ -1629,12 +1672,13 @@ describe("TextBuffer", function () {
         buffer.append("how are you?");
 
         const result = buffer.revertToCheckpoint(checkpoint);
-        expect(result).toBe(true);
-        expect(buffer.getText()).toBe("hello");
+        assert.equal(result, true);
+        assert.equal(buffer.getText(), "hello");
 
         buffer.redo();
-        expect(buffer.getText()).toBe("hello");
-      }));
+        assert.equal(buffer.getText(), "hello");
+      });
+    });
 
     describe("::groupChangesSinceCheckpoint(checkpoint)", function () {
       it("combines all changes since the checkpoint into a single transaction", function () {
@@ -1661,39 +1705,51 @@ describe("TextBuffer", function () {
         marker.setProperties({ a: "c" });
         const result = buffer.groupChangesSinceCheckpoint(checkpoint);
 
-        expect(result).toBeTruthy();
-        expect(buffer.getText()).toBe(`\
+        assert.ok(result);
+        assert.equal(
+          buffer.getText(),
+          `\
 one
 two
 three
 four\
-`);
-        expect(marker.getRange()).toEqual([
-          [0, 1],
-          [2, 3],
-        ]);
-        expect(marker.getProperties()).toEqual({ a: "c" });
+`,
+        );
+        assert.ok(
+          isEqual(marker.getRange(), [
+            [0, 1],
+            [2, 3],
+          ]),
+        );
+        assert.ok(isEqual(marker.getProperties(), { a: "c" }));
 
         buffer.undo();
-        expect(buffer.getText()).toBe("one\n");
-        expect(marker.getRange()).toEqual([
-          [0, 1],
-          [0, 2],
-        ]);
-        expect(marker.getProperties()).toEqual({ a: "b" });
+        assert.equal(buffer.getText(), "one\n");
+        assert.ok(
+          isEqual(marker.getRange(), [
+            [0, 1],
+            [0, 2],
+          ]),
+        );
+        assert.ok(isEqual(marker.getProperties(), { a: "b" }));
 
         buffer.redo();
-        expect(buffer.getText()).toBe(`\
+        assert.equal(
+          buffer.getText(),
+          `\
 one
 two
 three
 four\
-`);
-        expect(marker.getRange()).toEqual([
-          [0, 1],
-          [2, 3],
-        ]);
-        expect(marker.getProperties()).toEqual({ a: "c" });
+`,
+        );
+        assert.ok(
+          isEqual(marker.getRange(), [
+            [0, 1],
+            [2, 3],
+          ]),
+        );
+        assert.ok(isEqual(marker.getProperties(), { a: "c" }));
       });
 
       it("skips any later checkpoints when grouping changes", function () {
@@ -1704,32 +1760,38 @@ four\
         buffer.append("three");
 
         buffer.groupChangesSinceCheckpoint(checkpoint);
-        expect(buffer.revertToCheckpoint(checkpoint2)).toBe(false);
+        assert.equal(buffer.revertToCheckpoint(checkpoint2), false);
 
-        expect(buffer.getText()).toBe(`\
+        assert.equal(
+          buffer.getText(),
+          `\
 one
 two
 three\
-`);
+`,
+        );
 
         buffer.undo();
-        expect(buffer.getText()).toBe("one\n");
+        assert.equal(buffer.getText(), "one\n");
 
         buffer.redo();
-        expect(buffer.getText()).toBe(`\
+        assert.equal(
+          buffer.getText(),
+          `\
 one
 two
 three\
-`);
+`,
+        );
       });
 
       it("does nothing when no changes have been made since the checkpoint", function () {
         buffer.append("one\n");
         const checkpoint = buffer.createCheckpoint();
         const result = buffer.groupChangesSinceCheckpoint(checkpoint);
-        expect(result).toBeTruthy();
+        assert.ok(result);
         buffer.undo();
-        expect(buffer.getText()).toBe("");
+        assert.equal(buffer.getText(), "");
       });
 
       it("returns false and does nothing when the checkpoint is not in the buffer's history", function () {
@@ -1738,9 +1800,9 @@ three\
         buffer.undo();
         buffer.append("world");
         const result = buffer.groupChangesSinceCheckpoint(checkpoint);
-        expect(result).toBeFalsy();
+        assert.ok(!result);
         buffer.undo();
-        expect(buffer.getText()).toBe("");
+        assert.equal(buffer.getText(), "");
       });
     });
 
@@ -1750,7 +1812,7 @@ three\
       buffer.createCheckpoint();
       buffer.createCheckpoint();
       buffer.undo();
-      expect(buffer.getText()).toBe("");
+      assert.equal(buffer.getText(), "");
     });
 
     it("preserves checkpoints across undo and redo", function () {
@@ -1761,17 +1823,17 @@ three\
       const checkpoint2 = buffer.createCheckpoint();
 
       buffer.undo();
-      expect(buffer.getText()).toBe("ab");
+      assert.equal(buffer.getText(), "ab");
 
       buffer.redo();
-      expect(buffer.getText()).toBe("abc");
+      assert.equal(buffer.getText(), "abc");
 
       buffer.append("d");
 
-      expect(buffer.revertToCheckpoint(checkpoint2)).toBe(true);
-      expect(buffer.getText()).toBe("abc");
-      expect(buffer.revertToCheckpoint(checkpoint1)).toBe(true);
-      expect(buffer.getText()).toBe("ab");
+      assert.equal(buffer.revertToCheckpoint(checkpoint2), true);
+      assert.equal(buffer.getText(), "abc");
+      assert.equal(buffer.revertToCheckpoint(checkpoint1), true);
+      assert.equal(buffer.getText(), "ab");
     });
 
     it("handles checkpoints created when there have been no changes", function () {
@@ -1779,7 +1841,7 @@ three\
       buffer.undo();
       buffer.append("hello");
       buffer.revertToCheckpoint(checkpoint);
-      expect(buffer.getText()).toBe("");
+      assert.equal(buffer.getText(), "");
     });
 
     it("returns false when the checkpoint is not in the buffer's history", function () {
@@ -1787,8 +1849,8 @@ three\
       const checkpoint = buffer.createCheckpoint();
       buffer.undo();
       buffer.append("world");
-      expect(buffer.revertToCheckpoint(checkpoint)).toBe(false);
-      expect(buffer.getText()).toBe("world");
+      assert.equal(buffer.revertToCheckpoint(checkpoint), false);
+      assert.equal(buffer.getText(), "world");
     });
 
     it("does not allow changes based on checkpoints outside of the current transaction", function () {
@@ -1797,20 +1859,20 @@ three\
       buffer.append("a");
 
       buffer.transact(function () {
-        expect(buffer.revertToCheckpoint(checkpoint)).toBe(false);
-        expect(buffer.getText()).toBe("a");
+        assert.equal(buffer.revertToCheckpoint(checkpoint), false);
+        assert.equal(buffer.getText(), "a");
 
         buffer.append("b");
 
-        expect(buffer.groupChangesSinceCheckpoint(checkpoint)).toBeFalsy();
+        assert.ok(!buffer.groupChangesSinceCheckpoint(checkpoint));
       });
 
       buffer.undo();
-      expect(buffer.getText()).toBe("a");
+      assert.equal(buffer.getText(), "a");
     });
   });
 
-  describe("::groupLastChanges()", () =>
+  describe("::groupLastChanges()", () => {
     it("groups the last two changes into a single transaction", function () {
       buffer = new TextBuffer();
       const layer = buffer.addMarkerLayer({ maintainHistory: true });
@@ -1826,12 +1888,12 @@ three\
         marker.setHeadPosition([0, 2]);
       });
 
-      expect(buffer.groupLastChanges()).toBe(true);
+      assert.equal(buffer.groupLastChanges(), true);
       buffer.undo();
-      expect(marker.getHeadPosition()).toEqual([0, 0]);
-      expect(buffer.getText()).toBe("a");
+      assert.ok(isEqual(marker.getHeadPosition(), [0, 0]));
+      assert.equal(buffer.getText(), "a");
       buffer.redo();
-      expect(marker.getHeadPosition()).toEqual([0, 2]);
+      assert.ok(isEqual(marker.getHeadPosition(), [0, 2]));
       buffer.undo();
 
       // Group two bare changes
@@ -1839,9 +1901,9 @@ three\
         buffer.append("b");
         buffer.createCheckpoint();
         buffer.append("c");
-        expect(buffer.groupLastChanges()).toBe(true);
+        assert.equal(buffer.groupLastChanges(), true);
         buffer.undo();
-        expect(buffer.getText()).toBe("a");
+        assert.equal(buffer.getText(), "a");
       });
 
       // Group a transaction with a bare change
@@ -1851,9 +1913,9 @@ three\
           buffer.append("c");
         });
         buffer.append("d");
-        expect(buffer.groupLastChanges()).toBe(true);
+        assert.equal(buffer.groupLastChanges(), true);
         buffer.undo();
-        expect(buffer.getText()).toBe("a");
+        assert.equal(buffer.getText(), "a");
       });
 
       // Group a bare change with a transaction
@@ -1863,43 +1925,45 @@ three\
           buffer.append("c");
           buffer.append("d");
         });
-        expect(buffer.groupLastChanges()).toBe(true);
+        assert.equal(buffer.groupLastChanges(), true);
         buffer.undo();
-        expect(buffer.getText()).toBe("a");
+        assert.equal(buffer.getText(), "a");
       });
 
       // Can't group past the beginning of an open transaction
       buffer.transact(function () {
-        expect(buffer.groupLastChanges()).toBe(false);
+        assert.equal(buffer.groupLastChanges(), false);
         buffer.append("b");
-        expect(buffer.groupLastChanges()).toBe(false);
+        assert.equal(buffer.groupLastChanges(), false);
         buffer.append("c");
-        expect(buffer.groupLastChanges()).toBe(true);
+        assert.equal(buffer.groupLastChanges(), true);
         buffer.undo();
-        expect(buffer.getText()).toBe("a");
+        assert.equal(buffer.getText(), "a");
       });
-    }));
+    });
+  });
 
-  describe("::setHistoryProvider(provider)", () =>
+  describe("::setHistoryProvider(provider)", () => {
     it("replaces the currently active history provider with the passed one", function () {
       buffer = new TextBuffer({ text: "" });
       buffer.insert([0, 0], "Lorem ");
       buffer.insert([0, 6], "ipsum ");
-      expect(buffer.getText()).toBe("Lorem ipsum ");
+      assert.equal(buffer.getText(), "Lorem ipsum ");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("Lorem ");
+      assert.equal(buffer.getText(), "Lorem ");
 
       buffer.setHistoryProvider(new DefaultHistoryProvider(buffer));
       buffer.undo();
-      expect(buffer.getText()).toBe("Lorem ");
+      assert.equal(buffer.getText(), "Lorem ");
 
       buffer.insert([0, 6], "dolor ");
-      expect(buffer.getText()).toBe("Lorem dolor ");
+      assert.equal(buffer.getText(), "Lorem dolor ");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("Lorem ");
-    }));
+      assert.equal(buffer.getText(), "Lorem ");
+    });
+  });
 
   describe("::getHistory(maxEntries) and restoreDefaultHistoryProvider(history)", function () {
     it("returns a base text and the state of the last `maxEntries` entries in the undo and redo stacks", function () {
@@ -1925,198 +1989,210 @@ three\
       buffer.undo();
 
       const history = buffer.getHistory(3);
-      expect(history.baseText).toBe("Lorem ipsum dolor ");
-      expect(history.nextCheckpointId).toBe(buffer.createCheckpoint());
-      expect(history.undoStack).toEqual([
-        {
-          type: "checkpoint",
-          id: checkpoint1,
-          markers: markersSnapshotAtCheckpoint1,
-        },
-        {
-          type: "transaction",
-          changes: [
-            {
-              oldStart: Point(0, 18),
-              oldEnd: Point(0, 18),
-              newStart: Point(0, 18),
-              newEnd: Point(0, 22),
-              oldText: "",
-              newText: "sit ",
-            },
-          ],
-          markersBefore: markersSnapshotAtCheckpoint1,
-          markersAfter: markersSnapshotAtCheckpoint1,
-        },
-        {
-          type: "transaction",
-          changes: [
-            {
-              oldStart: Point(0, 22),
-              oldEnd: Point(0, 22),
-              newStart: Point(0, 22),
-              newEnd: Point(0, 27),
-              oldText: "",
-              newText: "amet ",
-            },
-          ],
-          markersBefore: markersSnapshotAtCheckpoint1,
-          markersAfter: markersSnapshotAtCheckpoint1,
-        },
-      ]);
-      expect(history.redoStack).toEqual([
-        {
-          type: "transaction",
-          changes: [
-            {
-              oldStart: Point(0, 38),
-              oldEnd: Point(0, 38),
-              newStart: Point(0, 38),
-              newEnd: Point(0, 48),
-              oldText: "",
-              newText: "adipiscit ",
-            },
-          ],
-          markersBefore: markersSnapshotAtCheckpoint2,
-          markersAfter: markersSnapshotAtCheckpoint2,
-        },
-        {
-          type: "checkpoint",
-          id: checkpoint2,
-          markers: markersSnapshotAtCheckpoint2,
-        },
-        {
-          type: "transaction",
-          changes: [
-            {
-              oldStart: Point(0, 27),
-              oldEnd: Point(0, 27),
-              newStart: Point(0, 27),
-              newEnd: Point(0, 38),
-              oldText: "",
-              newText: "consecteur ",
-            },
-          ],
-          markersBefore: markersSnapshotAtCheckpoint1,
-          markersAfter: markersSnapshotAtCheckpoint1,
-        },
-      ]);
+      assert.equal(history.baseText, "Lorem ipsum dolor ");
+      assert.equal(history.nextCheckpointId, buffer.createCheckpoint());
+      assert.ok(
+        isEqual(history.undoStack, [
+          {
+            type: "checkpoint",
+            id: checkpoint1,
+            markers: markersSnapshotAtCheckpoint1,
+          },
+          {
+            type: "transaction",
+            changes: [
+              {
+                oldStart: Point(0, 18),
+                oldEnd: Point(0, 18),
+                newStart: Point(0, 18),
+                newEnd: Point(0, 22),
+                oldText: "",
+                newText: "sit ",
+              },
+            ],
+            markersBefore: markersSnapshotAtCheckpoint1,
+            markersAfter: markersSnapshotAtCheckpoint1,
+          },
+          {
+            type: "transaction",
+            changes: [
+              {
+                oldStart: Point(0, 22),
+                oldEnd: Point(0, 22),
+                newStart: Point(0, 22),
+                newEnd: Point(0, 27),
+                oldText: "",
+                newText: "amet ",
+              },
+            ],
+            markersBefore: markersSnapshotAtCheckpoint1,
+            markersAfter: markersSnapshotAtCheckpoint1,
+          },
+        ]),
+      );
+      assert.ok(
+        isEqual(history.redoStack, [
+          {
+            type: "transaction",
+            changes: [
+              {
+                oldStart: Point(0, 38),
+                oldEnd: Point(0, 38),
+                newStart: Point(0, 38),
+                newEnd: Point(0, 48),
+                oldText: "",
+                newText: "adipiscit ",
+              },
+            ],
+            markersBefore: markersSnapshotAtCheckpoint2,
+            markersAfter: markersSnapshotAtCheckpoint2,
+          },
+          {
+            type: "checkpoint",
+            id: checkpoint2,
+            markers: markersSnapshotAtCheckpoint2,
+          },
+          {
+            type: "transaction",
+            changes: [
+              {
+                oldStart: Point(0, 27),
+                oldEnd: Point(0, 27),
+                newStart: Point(0, 27),
+                newEnd: Point(0, 38),
+                oldText: "",
+                newText: "consecteur ",
+              },
+            ],
+            markersBefore: markersSnapshotAtCheckpoint1,
+            markersAfter: markersSnapshotAtCheckpoint1,
+          },
+        ]),
+      );
 
       buffer.createCheckpoint();
       buffer.append("x");
       buffer.undo();
       buffer.clearUndoStack();
 
-      expect(buffer.getHistory()).not.toEqual(history);
+      assert.notDeepEqual(buffer.getHistory(), history);
       buffer.restoreDefaultHistoryProvider(history);
-      expect(buffer.getHistory()).toEqual(history);
+      assert.deepEqual(buffer.getHistory(), history);
     });
 
     it("throws an error when called within a transaction", function () {
       buffer = new TextBuffer();
-      expect(() => buffer.transact(() => buffer.getHistory(3))).toThrowError();
+      assert.throws(() => buffer.transact(() => buffer.getHistory(3)));
     });
   });
 
   describe("::getTextInRange(range)", function () {
     it("returns the text in a given range", function () {
       buffer = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" });
-      expect(
+      assert.equal(
         buffer.getTextInRange([
           [1, 1],
           [1, 4],
         ]),
-      ).toBe("orl");
-      expect(
+        "orl",
+      );
+      assert.equal(
         buffer.getTextInRange([
           [0, 3],
           [2, 3],
         ]),
-      ).toBe("lo\nworld\r\nhow");
-      expect(
+        "lo\nworld\r\nhow",
+      );
+      assert.equal(
         buffer.getTextInRange([
           [0, 0],
           [2, 18],
         ]),
-      ).toBe(buffer.getText());
+        buffer.getText(),
+      );
     });
 
     it("clips the given range", function () {
       buffer = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" });
-      expect(
+      assert.equal(
         buffer.getTextInRange([
           [-100, -100],
           [100, 100],
         ]),
-      ).toBe(buffer.getText());
+        buffer.getText(),
+      );
     });
   });
 
   describe("::clipPosition(position)", function () {
     it("returns a valid position closest to the given position", function () {
       buffer = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" });
-      expect(buffer.clipPosition([-1, -1])).toEqual([0, 0]);
-      expect(buffer.clipPosition([-1, 2])).toEqual([0, 0]);
-      expect(buffer.clipPosition([0, -1])).toEqual([0, 0]);
-      expect(buffer.clipPosition([0, 20])).toEqual([0, 5]);
-      expect(buffer.clipPosition([1, -1])).toEqual([1, 0]);
-      expect(buffer.clipPosition([1, 20])).toEqual([1, 5]);
-      expect(buffer.clipPosition([10, 0])).toEqual([2, 18]);
-      expect(buffer.clipPosition([Infinity, 0])).toEqual([2, 18]);
+      assert.ok(isEqual(buffer.clipPosition([-1, -1]), [0, 0]));
+      assert.ok(isEqual(buffer.clipPosition([-1, 2]), [0, 0]));
+      assert.ok(isEqual(buffer.clipPosition([0, -1]), [0, 0]));
+      assert.ok(isEqual(buffer.clipPosition([0, 20]), [0, 5]));
+      assert.ok(isEqual(buffer.clipPosition([1, -1]), [1, 0]));
+      assert.ok(isEqual(buffer.clipPosition([1, 20]), [1, 5]));
+      assert.ok(isEqual(buffer.clipPosition([10, 0]), [2, 18]));
+      assert.ok(isEqual(buffer.clipPosition([Infinity, 0]), [2, 18]));
     });
 
     it("throws an error when given an invalid point", function () {
       buffer = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" });
-      expect(() => buffer.clipPosition([NaN, 1])).toThrowError("Invalid Point: (NaN, 1)");
-      expect(() => buffer.clipPosition([0, NaN])).toThrowError("Invalid Point: (0, NaN)");
-      expect(() => buffer.clipPosition([0, {}])).toThrowError(
-        "Invalid Point: (0, [object Object])",
-      );
+      assert.throws(() => buffer.clipPosition([NaN, 1]), { message: "Invalid Point: (NaN, 1)" });
+      assert.throws(() => buffer.clipPosition([0, NaN]), { message: "Invalid Point: (0, NaN)" });
+      assert.throws(() => buffer.clipPosition([0, {}]), {
+        message: "Invalid Point: (0, [object Object])",
+      });
     });
   });
 
   describe("::characterIndexForPosition(position)", function () {
-    beforeEach(() => (buffer = new TextBuffer({ text: "zero\none\r\ntwo\nthree" })));
+    beforeEach(() => {
+      return (buffer = new TextBuffer({ text: "zero\none\r\ntwo\nthree" }));
+    });
 
     it("returns the absolute character offset for the given position", function () {
-      expect(buffer.characterIndexForPosition([0, 0])).toBe(0);
-      expect(buffer.characterIndexForPosition([0, 1])).toBe(1);
-      expect(buffer.characterIndexForPosition([0, 4])).toBe(4);
-      expect(buffer.characterIndexForPosition([1, 0])).toBe(5);
-      expect(buffer.characterIndexForPosition([1, 1])).toBe(6);
-      expect(buffer.characterIndexForPosition([1, 3])).toBe(8);
-      expect(buffer.characterIndexForPosition([2, 0])).toBe(10);
-      expect(buffer.characterIndexForPosition([2, 1])).toBe(11);
-      expect(buffer.characterIndexForPosition([3, 0])).toBe(14);
-      expect(buffer.characterIndexForPosition([3, 5])).toBe(19);
+      assert.equal(buffer.characterIndexForPosition([0, 0]), 0);
+      assert.equal(buffer.characterIndexForPosition([0, 1]), 1);
+      assert.equal(buffer.characterIndexForPosition([0, 4]), 4);
+      assert.equal(buffer.characterIndexForPosition([1, 0]), 5);
+      assert.equal(buffer.characterIndexForPosition([1, 1]), 6);
+      assert.equal(buffer.characterIndexForPosition([1, 3]), 8);
+      assert.equal(buffer.characterIndexForPosition([2, 0]), 10);
+      assert.equal(buffer.characterIndexForPosition([2, 1]), 11);
+      assert.equal(buffer.characterIndexForPosition([3, 0]), 14);
+      assert.equal(buffer.characterIndexForPosition([3, 5]), 19);
     });
 
     it("clips the given position before translating", function () {
-      expect(buffer.characterIndexForPosition([-1, -1])).toBe(0);
-      expect(buffer.characterIndexForPosition([1, 100])).toBe(8);
-      expect(buffer.characterIndexForPosition([100, 100])).toBe(19);
+      assert.equal(buffer.characterIndexForPosition([-1, -1]), 0);
+      assert.equal(buffer.characterIndexForPosition([1, 100]), 8);
+      assert.equal(buffer.characterIndexForPosition([100, 100]), 19);
     });
   });
 
   describe("::positionForCharacterIndex(offset)", function () {
-    beforeEach(() => (buffer = new TextBuffer({ text: "zero\none\r\ntwo\nthree" })));
+    beforeEach(() => {
+      return (buffer = new TextBuffer({ text: "zero\none\r\ntwo\nthree" }));
+    });
 
     it("returns the position for the given absolute character offset", function () {
-      expect(buffer.positionForCharacterIndex(0)).toEqual([0, 0]);
-      expect(buffer.positionForCharacterIndex(1)).toEqual([0, 1]);
-      expect(buffer.positionForCharacterIndex(4)).toEqual([0, 4]);
-      expect(buffer.positionForCharacterIndex(5)).toEqual([1, 0]);
-      expect(buffer.positionForCharacterIndex(6)).toEqual([1, 1]);
-      expect(buffer.positionForCharacterIndex(8)).toEqual([1, 3]);
-      expect(buffer.positionForCharacterIndex(10)).toEqual([2, 0]);
-      expect(buffer.positionForCharacterIndex(11)).toEqual([2, 1]);
-      expect(buffer.positionForCharacterIndex(14)).toEqual([3, 0]);
-      expect(buffer.positionForCharacterIndex(19)).toEqual([3, 5]);
+      assert.ok(isEqual(buffer.positionForCharacterIndex(0), [0, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(1), [0, 1]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(4), [0, 4]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(5), [1, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(6), [1, 1]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(8), [1, 3]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(10), [2, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(11), [2, 1]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(14), [3, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(19), [3, 5]));
     });
 
     it("clips the given offset before translating", function () {
-      expect(buffer.positionForCharacterIndex(-1)).toEqual([0, 0]);
-      expect(buffer.positionForCharacterIndex(20)).toEqual([3, 5]);
+      assert.ok(isEqual(buffer.positionForCharacterIndex(-1), [0, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(20), [3, 5]));
     });
   });
 
@@ -2124,10 +2200,9 @@ three\
     const expectSameMarkers = function (left, right) {
       const markers1 = left.getMarkers().sort((a, b) => a.compare(b));
       const markers2 = right.getMarkers().sort((a, b) => a.compare(b));
-      expect(markers1.length).toBe(markers2.length);
+      assert.equal(markers1.length, markers2.length);
       for (let i = 0; i < markers1.length; i++) {
-        var marker1 = markers1[i];
-        expect(marker1).toEqual(markers2[i]);
+        assert.ok(markers1[i].isEqual(markers2[i]), "Restored marker " + i);
       }
     };
 
@@ -2141,18 +2216,18 @@ three\
       source.setTextInRange(source.getRange(), changed, { normalizeLineEndings: false });
 
       const serialized = source.serialize();
-      expect(typeof serialized.outstandingChanges).toBe("string");
+      assert.equal(typeof serialized.outstandingChanges, "string");
       const state = JSON.parse(JSON.stringify(serialized));
-      expect(state.outstandingChanges).toBe(serialized.outstandingChanges);
+      assert.equal(state.outstandingChanges, serialized.outstandingChanges);
       const restored = await deserializeBuffer(state);
 
-      expect(restored.getText()).toBe(changed);
-      expect(restored.getFileState()).toBe("modified");
-      expect(fs.readFileSync(filePath, "utf8")).toBe(original);
-      expect(restored.undo()).toBe(true);
-      expect(restored.getText()).toBe(original);
-      expect(restored.redo()).toBe(true);
-      expect(restored.getText()).toBe(changed);
+      assert.equal(restored.getText(), changed);
+      assert.equal(restored.getFileState(), "modified");
+      assert.equal(fs.readFileSync(filePath, "utf8"), original);
+      assert.equal(restored.undo(), true);
+      assert.equal(restored.getText(), original);
+      assert.equal(restored.redo(), true);
+      assert.equal(restored.getText(), changed);
     });
 
     it("restores outstanding changes saved as binary buffers by earlier sessions", async function () {
@@ -2169,10 +2244,10 @@ three\
 
       for (const previous of [state, stored]) {
         const restored = await deserializeBuffer(previous);
-        expect(restored.getText()).toBe("before 😀\r\n");
-        expect(restored.getFileState()).toBe("modified");
-        expect(restored.undo()).toBe(true);
-        expect(restored.getText()).toBe("before\r\n");
+        assert.equal(restored.getText(), "before 😀\r\n");
+        assert.equal(restored.getFileState(), "modified");
+        assert.equal(restored.undo(), true);
+        assert.equal(restored.getText(), "before\r\n");
       }
     });
 
@@ -2188,10 +2263,10 @@ three\
 
       const restored = await deserializeBuffer(state);
 
-      expect(restored.getText()).toBe("unsaved 終\r\n");
-      expect(restored.getFileState()).toBe("conflicted");
-      expect(restored.undo()).toBe(false);
-      expect(fs.readFileSync(filePath, "utf8")).toBe("external changes\r\n");
+      assert.equal(restored.getText(), "unsaved 終\r\n");
+      assert.equal(restored.getFileState(), "conflicted");
+      assert.equal(restored.undo(), false);
+      assert.equal(fs.readFileSync(filePath, "utf8"), "external changes\r\n");
     });
 
     it("discards stale folds and clips other markers when the file changed on disk", async function () {
@@ -2223,15 +2298,17 @@ three\
 
       const displayLayerB = buffer.getDisplayLayer(displayLayerId);
       const selectionsLayerB = buffer.getMarkerLayer(selectionsLayerId);
-      expect(buffer.getText()).toBe("short\n");
-      expect(() => displayLayerB.getText()).not.toThrow();
-      expect(displayLayerB.getText()).toBe("short\n");
-      expect(displayLayerB.foldsMarkerLayer.getMarkerCount()).toBe(0);
-      expect(displayLayerB.foldsMarkerLayer.destroyInvalidatedMarkers).toBe(true);
-      expect(selectionsLayerB.getMarkers()[0].getRange()).toEqual([
-        [1, 0],
-        [1, 0],
-      ]);
+      assert.equal(buffer.getText(), "short\n");
+      assert.doesNotThrow(() => displayLayerB.getText());
+      assert.equal(displayLayerB.getText(), "short\n");
+      assert.equal(displayLayerB.foldsMarkerLayer.getMarkerCount(), 0);
+      assert.equal(displayLayerB.foldsMarkerLayer.destroyInvalidatedMarkers, true);
+      assert.ok(
+        isEqual(selectionsLayerB.getMarkers()[0].getRange(), [
+          [1, 0],
+          [1, 0],
+        ]),
+      );
     });
 
     it("discards folds after an on-disk change even when their old ranges still fit", async function () {
@@ -2253,8 +2330,8 @@ three\
       buffer = await deserializeBuffer(state);
 
       const displayLayerB = buffer.getDisplayLayer(displayLayerId);
-      expect(displayLayerB.foldsMarkerLayer.getMarkerCount()).toBe(0);
-      expect(displayLayerB.getText()).toBe("alpha changed\nbeta\ngamma\ndelta\n");
+      assert.equal(displayLayerB.foldsMarkerLayer.getMarkerCount(), 0);
+      assert.equal(displayLayerB.getText(), "alpha changed\nbeta\ngamma\ndelta\n");
     });
 
     it("keeps folds when the file digest is unchanged", async function () {
@@ -2275,8 +2352,8 @@ three\
       buffer = await deserializeBuffer(state);
 
       const displayLayerB = buffer.getDisplayLayer(displayLayerId);
-      expect(displayLayerB.foldsMarkerLayer.getMarkerCount()).toBe(1);
-      expect(displayLayerB.getText()).not.toBe(buffer.getText());
+      assert.equal(displayLayerB.foldsMarkerLayer.getMarkerCount(), 1);
+      assert.notEqual(displayLayerB.getText(), buffer.getText());
     });
 
     it("round-trips marker invalidation behavior and restores legacy fold invariants", async function () {
@@ -2300,13 +2377,13 @@ three\
       buffer = await deserializeBuffer(state);
 
       const displayLayerB = buffer.getDisplayLayer(displayLayerId);
-      expect(buffer.getMarkerLayer(customLayerId).destroyInvalidatedMarkers).toBe(true);
-      expect(displayLayerB.foldsMarkerLayer.persistent).toBe(true);
-      expect(displayLayerB.foldsMarkerLayer.maintainHistory).toBe(true);
-      expect(displayLayerB.foldsMarkerLayer.destroyInvalidatedMarkers).toBe(true);
+      assert.equal(buffer.getMarkerLayer(customLayerId).destroyInvalidatedMarkers, true);
+      assert.equal(displayLayerB.foldsMarkerLayer.persistent, true);
+      assert.equal(displayLayerB.foldsMarkerLayer.maintainHistory, true);
+      assert.equal(displayLayerB.foldsMarkerLayer.destroyInvalidatedMarkers, true);
     });
 
-    it("can serialize / deserialize the buffer along with its history, marker layers, and display layers", function (done) {
+    it("can serialize / deserialize the buffer along with its history, marker layers, and display layers", async () => {
       const bufferA = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" });
       const displayLayer1A = bufferA.addDisplayLayer();
       const displayLayer2A = bufferA.addDisplayLayer();
@@ -2377,76 +2454,75 @@ three\
       bufferA.undo();
 
       const state = JSON.parse(JSON.stringify(bufferA.serialize()));
-      deserializeBuffer(state).then(function (bufferB) {
-        expect(bufferB.getText()).toBe("hello there\ngood friend\r\nhow are you doing??");
-        expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
-        expect(
-          bufferB.getDisplayLayer(displayLayer1A.id).foldsIntersectingBufferRange([
-            [0, 1],
-            [0, 3],
-          ]).length,
-        ).toBe(1);
-        expect(
-          bufferB.getDisplayLayer(displayLayer2A.id).foldsIntersectingBufferRange([
-            [0, 0],
-            [0, 2],
-          ]).length,
-        ).toBe(1);
-        const displayLayer3B = bufferB.addDisplayLayer();
-        expect(displayLayer3B.id).toBeGreaterThan(displayLayer1A.id);
-        expect(displayLayer3B.id).toBeGreaterThan(displayLayer2A.id);
-
-        expect(bufferB.getMarkerLayer(layerB.id).getRole()).toBe("selections");
-        expect(bufferB.selectionsMarkerLayerIds.has(layerB.id)).toBe(true);
-        expect(bufferB.selectionsMarkerLayerIds.size).toBe(1);
-
-        bufferA.redo();
-        bufferB.redo();
-        expect(bufferB.getText()).toBe("hellooo there\ngood friend\r\nhow are you doing??");
-        expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
-        expect(bufferB.getMarkerLayer(layerA.id).maintainHistory).toBe(true);
-        expect(bufferB.getMarkerLayer(layerA.id).persistent).toBe(true);
-
-        bufferA.undo();
-        bufferB.undo();
-        expect(bufferB.getText()).toBe("hello there\ngood friend\r\nhow are you doing??");
-        expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
-
-        bufferA.undo();
-        bufferB.undo();
-        expect(bufferB.getText()).toBe("hello there\nfriend\r\nhow are you doing?");
-        expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
-
-        bufferA.undo();
-        bufferB.undo();
-        expect(bufferB.getText()).toBe("hello there\nworld\r\nhow are you doing?");
-        expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
-
-        bufferA.undo();
-        bufferB.undo();
-        expect(bufferB.getText()).toBe("hello\nworld\r\nhow are you doing?");
-        expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
-
-        // Accounts for deserialized markers when selecting the next marker's id
-        const marker3A = layerA.markRange([
+      const bufferB = await deserializeBuffer(state);
+      assert.equal(bufferB.getText(), "hello there\ngood friend\r\nhow are you doing??");
+      expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
+      assert.equal(
+        bufferB.getDisplayLayer(displayLayer1A.id).foldsIntersectingBufferRange([
           [0, 1],
-          [2, 3],
-        ]);
-        const marker3B = bufferB.getMarkerLayer(layerA.id).markRange([
-          [0, 1],
-          [2, 3],
-        ]);
-        expect(marker3B.id).toBe(marker3A.id);
+          [0, 3],
+        ]).length,
+        1,
+      );
+      assert.equal(
+        bufferB.getDisplayLayer(displayLayer2A.id).foldsIntersectingBufferRange([
+          [0, 0],
+          [0, 2],
+        ]).length,
+        1,
+      );
+      const displayLayer3B = bufferB.addDisplayLayer();
+      assert.ok(displayLayer3B.id > displayLayer1A.id);
+      assert.ok(displayLayer3B.id > displayLayer2A.id);
 
-        // Doesn't try to reload the buffer since it has no file.
-        setTimeout(function () {
-          expect(bufferB.getText()).toBe("hello\nworld\r\nhow are you doing?");
-          done();
-        }, 50);
-      });
+      assert.equal(bufferB.getMarkerLayer(layerB.id).getRole(), "selections");
+      assert.equal(bufferB.selectionsMarkerLayerIds.has(layerB.id), true);
+      assert.equal(bufferB.selectionsMarkerLayerIds.size, 1);
+
+      bufferA.redo();
+      bufferB.redo();
+      assert.equal(bufferB.getText(), "hellooo there\ngood friend\r\nhow are you doing??");
+      expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
+      assert.equal(bufferB.getMarkerLayer(layerA.id).maintainHistory, true);
+      assert.equal(bufferB.getMarkerLayer(layerA.id).persistent, true);
+
+      bufferA.undo();
+      bufferB.undo();
+      assert.equal(bufferB.getText(), "hello there\ngood friend\r\nhow are you doing??");
+      expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
+
+      bufferA.undo();
+      bufferB.undo();
+      assert.equal(bufferB.getText(), "hello there\nfriend\r\nhow are you doing?");
+      expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
+
+      bufferA.undo();
+      bufferB.undo();
+      assert.equal(bufferB.getText(), "hello there\nworld\r\nhow are you doing?");
+      expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
+
+      bufferA.undo();
+      bufferB.undo();
+      assert.equal(bufferB.getText(), "hello\nworld\r\nhow are you doing?");
+      expectSameMarkers(bufferB.getMarkerLayer(layerA.id), layerA);
+
+      // Accounts for deserialized markers when selecting the next marker's id
+      const marker3A = layerA.markRange([
+        [0, 1],
+        [2, 3],
+      ]);
+      const marker3B = bufferB.getMarkerLayer(layerA.id).markRange([
+        [0, 1],
+        [2, 3],
+      ]);
+      assert.equal(marker3B.id, marker3A.id);
+
+      // Doesn't try to reload the buffer since it has no file.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(bufferB.getText(), "hello\nworld\r\nhow are you doing?");
     });
 
-    it("serializes / deserializes the buffer's persistent custom marker layers", function (done) {
+    it("serializes / deserializes the buffer's persistent custom marker layers", async () => {
       const bufferA = new TextBuffer("abcdefghijklmnopqrstuvwxyz");
 
       const layer1A = bufferA.addMarkerLayer();
@@ -2470,18 +2546,17 @@ three\
         [0, 8],
       ]);
 
-      deserializeBuffer(JSON.parse(JSON.stringify(bufferA.serialize()))).then(function (bufferB) {
-        const layer1B = bufferB.getMarkerLayer(layer1A.id);
-        const layer2B = bufferB.getMarkerLayer(layer2A.id);
-        expect(layer2B.persistent).toBe(true);
+      const bufferB = await deserializeBuffer(JSON.parse(JSON.stringify(bufferA.serialize())));
 
-        expect(layer1B).toBe(undefined);
-        expectSameMarkers(layer2A, layer2B);
-        done();
-      });
+      const layer1B = bufferB.getMarkerLayer(layer1A.id);
+      const layer2B = bufferB.getMarkerLayer(layer2A.id);
+      assert.equal(layer2B.persistent, true);
+
+      assert.equal(layer1B, undefined);
+      expectSameMarkers(layer2A, layer2B);
     });
 
-    it("doesn't serialize the default marker layer", function (done) {
+    it("doesn't serialize the default marker layer", async () => {
       const bufferA = new TextBuffer({ text: "hello\nworld\r\nhow are you doing?" });
       bufferA.getDefaultMarkerLayer();
       const marker1A = bufferA.markRange(
@@ -2492,11 +2567,10 @@ three\
         { foo: 1 },
       );
 
-      deserializeBuffer(bufferA.serialize()).then(function (bufferB) {
-        bufferB.getDefaultMarkerLayer();
-        expect(bufferB.getMarker(marker1A.id)).toBeUndefined();
-        done();
-      });
+      const bufferB = await deserializeBuffer(bufferA.serialize());
+
+      bufferB.getDefaultMarkerLayer();
+      assert.equal(bufferB.getMarker(marker1A.id), undefined);
     });
 
     it("doesn't attempt to serialize snapshots for destroyed marker layers", function () {
@@ -2506,10 +2580,10 @@ three\
       buffer.insert([0, 0], "x");
       markerLayer.destroy();
 
-      expect(() => buffer.serialize()).not.toThrowError();
+      assert.doesNotThrow(() => buffer.serialize());
     });
 
-    it("doesn't remember marker layers when calling serialize with {markerLayers: false}", function (done) {
+    it("doesn't remember marker layers when calling serialize with {markerLayers: false}", async () => {
       const bufferA = new TextBuffer({ text: "world" });
       const layerA = bufferA.addMarkerLayer({ maintainHistory: true });
       const markerA = layerA.markPosition([0, 3]);
@@ -2520,57 +2594,53 @@ three\
       });
       bufferA.undo();
 
-      deserializeBuffer(bufferA.serialize({ markerLayers: false })).then(function (bufferB) {
-        expect(bufferB.getText()).toBe("world");
-        expect(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerA.id)).toBeUndefined();
-        expect(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerB.id)).toBeUndefined();
+      const bufferB = await deserializeBuffer(bufferA.serialize({ markerLayers: false }));
 
-        bufferB.redo();
-        expect(bufferB.getText()).toBe("hello world");
-        expect(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerA.id)).toBeUndefined();
-        expect(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerB.id)).toBeUndefined();
+      assert.equal(bufferB.getText(), "world");
+      assert.equal(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerA.id), undefined);
+      assert.equal(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerB.id), undefined);
 
-        bufferB.undo();
-        expect(bufferB.getText()).toBe("world");
-        expect(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerA.id)).toBeUndefined();
-        expect(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerB.id)).toBeUndefined();
-        done();
-      });
+      bufferB.redo();
+      assert.equal(bufferB.getText(), "hello world");
+      assert.equal(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerA.id), undefined);
+      assert.equal(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerB.id), undefined);
+
+      bufferB.undo();
+      assert.equal(bufferB.getText(), "world");
+      assert.equal(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerA.id), undefined);
+      assert.equal(bufferB.getMarkerLayer(layerA.id)?.getMarker(markerB.id), undefined);
     });
 
-    it("doesn't remember history when calling serialize with {history: false}", function (done) {
+    it("doesn't remember history when calling serialize with {history: false}", async () => {
       const bufferA = new TextBuffer({ text: "abc" });
       bufferA.append("def");
       bufferA.append("ghi");
 
-      deserializeBuffer(bufferA.serialize({ history: false })).then(function (bufferB) {
-        expect(bufferB.getText()).toBe("abcdefghi");
-        expect(bufferB.undo()).toBe(false);
-        expect(bufferB.getText()).toBe("abcdefghi");
-        done();
-      });
+      const bufferB = await deserializeBuffer(bufferA.serialize({ history: false }));
+
+      assert.equal(bufferB.getText(), "abcdefghi");
+      assert.equal(bufferB.undo(), false);
+      assert.equal(bufferB.getText(), "abcdefghi");
     });
 
-    it("serializes / deserializes the buffer's unique identifier", function (done) {
+    it("serializes / deserializes the buffer's unique identifier", async () => {
       const bufferA = new TextBuffer();
-      deserializeBuffer(JSON.parse(JSON.stringify(bufferA.serialize()))).then(function (bufferB) {
-        expect(bufferB.getId()).toEqual(bufferA.getId());
-        done();
-      });
+      const bufferB = await deserializeBuffer(JSON.parse(JSON.stringify(bufferA.serialize())));
+
+      assert.deepEqual(bufferB.getId(), bufferA.getId());
     });
 
-    it("doesn't deserialize a state that was serialized with a different buffer version", function (done) {
+    it("doesn't deserialize a state that was serialized with a different buffer version", async () => {
       const bufferA = new TextBuffer();
       const serializedBuffer = JSON.parse(JSON.stringify(bufferA.serialize()));
       serializedBuffer.version = 123456789;
 
-      deserializeBuffer(serializedBuffer).then(function (bufferB) {
-        expect(bufferB).toBeUndefined();
-        done();
-      });
+      const bufferB = await deserializeBuffer(serializedBuffer);
+
+      assert.equal(bufferB, undefined);
     });
 
-    it("doesn't deserialize a state referencing a file that no longer exists", function (done) {
+    it("doesn't deserialize a state referencing a file that no longer exists", async () => {
       const tempDir = fs.realpathSync(temp.mkdirSync("text-buffer"));
       const filePath = join(tempDir, "file.txt");
       fs.writeFileSync(filePath, "something\n");
@@ -2581,88 +2651,108 @@ three\
       fs.unlinkSync(filePath);
 
       state.mustExist = true;
-      deserializeBuffer(state)
-        .then(
-          () => expect("serialization succeeded with mustExist: true").toBeUndefined(),
-          (err) => expect(err.code).toBe("ENOENT"),
-        )
-        .then(done, done);
+      await assert.rejects(deserializeBuffer(state), { code: "ENOENT" });
     });
 
-    describe("when the serialized buffer was unsaved and had no path", () =>
-      it("restores the previous unsaved state of the buffer", function (done) {
+    describe("when the serialized buffer was unsaved and had no path", () => {
+      it("restores the previous unsaved state of the buffer", async () => {
         buffer = new TextBuffer();
         buffer.setText("abc");
 
-        deserializeBuffer(buffer.serialize()).then(function (buffer2) {
-          expect(buffer2.getPath()).toBeUndefined();
-          expect(buffer2.getText()).toBe("abc");
-          done();
-        });
-      }));
+        const buffer2 = await deserializeBuffer(buffer.serialize());
+
+        assert.equal(buffer2.getPath(), undefined);
+        assert.equal(buffer2.getText(), "abc");
+      });
+    });
   });
 
-  describe("::getRange()", () =>
+  describe("::getRange()", () => {
     it("returns the range of the entire buffer text", function () {
       buffer = new TextBuffer("abc\ndef\nghi");
-      expect(buffer.getRange()).toEqual([
-        [0, 0],
-        [2, 3],
-      ]);
-    }));
+      assert.ok(
+        isEqual(buffer.getRange(), [
+          [0, 0],
+          [2, 3],
+        ]),
+      );
+    });
+  });
 
-  describe("::getLength()", () =>
+  describe("::getLength()", () => {
     it("returns the lenght of the entire buffer text", function () {
       buffer = new TextBuffer("abc\ndef\nghi");
-      expect(buffer.getLength()).toBe("abc\ndef\nghi".length);
-    }));
+      assert.equal(buffer.getLength(), "abc\ndef\nghi".length);
+    });
+  });
 
   describe("::rangeForRow(row, includeNewline)", function () {
-    beforeEach(() => (buffer = new TextBuffer("this\nis a test\r\ntesting")));
+    beforeEach(() => {
+      return (buffer = new TextBuffer("this\nis a test\r\ntesting"));
+    });
 
-    describe("if includeNewline is false (the default)", () =>
+    describe("if includeNewline is false (the default)", () => {
       it("returns a range from the beginning of the line to the end of the line", function () {
-        expect(buffer.rangeForRow(0)).toEqual([
-          [0, 0],
-          [0, 4],
-        ]);
-        expect(buffer.rangeForRow(1)).toEqual([
-          [1, 0],
-          [1, 9],
-        ]);
-        expect(buffer.rangeForRow(2)).toEqual([
-          [2, 0],
-          [2, 7],
-        ]);
-      }));
+        assert.ok(
+          isEqual(buffer.rangeForRow(0), [
+            [0, 0],
+            [0, 4],
+          ]),
+        );
+        assert.ok(
+          isEqual(buffer.rangeForRow(1), [
+            [1, 0],
+            [1, 9],
+          ]),
+        );
+        assert.ok(
+          isEqual(buffer.rangeForRow(2), [
+            [2, 0],
+            [2, 7],
+          ]),
+        );
+      });
+    });
 
-    describe("if includeNewline is true", () =>
+    describe("if includeNewline is true", () => {
       it("returns a range from the beginning of the line to the beginning of the next (if it exists)", function () {
-        expect(buffer.rangeForRow(0, true)).toEqual([
-          [0, 0],
-          [1, 0],
-        ]);
-        expect(buffer.rangeForRow(1, true)).toEqual([
-          [1, 0],
-          [2, 0],
-        ]);
-        expect(buffer.rangeForRow(2, true)).toEqual([
-          [2, 0],
-          [2, 7],
-        ]);
-      }));
+        assert.ok(
+          isEqual(buffer.rangeForRow(0, true), [
+            [0, 0],
+            [1, 0],
+          ]),
+        );
+        assert.ok(
+          isEqual(buffer.rangeForRow(1, true), [
+            [1, 0],
+            [2, 0],
+          ]),
+        );
+        assert.ok(
+          isEqual(buffer.rangeForRow(2, true), [
+            [2, 0],
+            [2, 7],
+          ]),
+        );
+      });
+    });
 
-    describe("if the given row is out of range", () =>
+    describe("if the given row is out of range", () => {
       it("returns the range of the nearest valid row", function () {
-        expect(buffer.rangeForRow(-1)).toEqual([
-          [0, 0],
-          [0, 4],
-        ]);
-        expect(buffer.rangeForRow(10)).toEqual([
-          [2, 0],
-          [2, 7],
-        ]);
-      }));
+        assert.ok(
+          isEqual(buffer.rangeForRow(-1), [
+            [0, 0],
+            [0, 4],
+          ]),
+        );
+        assert.ok(
+          isEqual(buffer.rangeForRow(10), [
+            [2, 0],
+            [2, 7],
+          ]),
+        );
+      });
+    });
   });
 
   describe("::onDidChangePath()", function () {
@@ -2682,17 +2772,21 @@ three\
       fs.removeSync(newPath);
     });
 
-    it("notifies observers when the buffer is saved to a new path", function (done) {
+    it("notifies observers when the buffer is saved to a new path", async () => {
+      const finished = Promise.withResolvers();
+
       bufferToChange.onDidChangePath(function (p) {
-        expect(p).toBe(newPath);
-        done();
+        assert.equal(p, newPath);
+        finished.resolve();
       });
       bufferToChange.saveAs(newPath);
+
+      await finished.promise;
     });
 
-    it("keeps the original path when the file is moved externally", async function () {
+    it("keeps the original path when the file is moved externally", async function (t) {
       await bufferToChange.getFileWatchStartPromise();
-      const pathChanged = jasmine.createSpy("pathChanged");
+      const pathChanged = t.mock.fn();
       bufferToChange.onDidChangePath(pathChanged);
       const deleted = new Promise((resolve) => {
         const subscription = bufferToChange.onDidChangeFileState((state) => {
@@ -2704,36 +2798,36 @@ three\
       });
       fs.moveSync(filePath, newPath);
       await deleted;
-      expect(bufferToChange.getPath()).toBe(filePath);
-      expect(pathChanged).not.toHaveBeenCalled();
+      assert.equal(bufferToChange.getPath(), filePath);
+      assert.equal(pathChanged.mock.callCount(), 0);
     });
   });
 
-  describe("::getLines()", () =>
+  describe("::getLines()", () => {
     it("returns an array of lines in the text contents", function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       const fileContents = fs.readFileSync(filePath, "utf8");
       buffer = loadBufferSync(filePath);
-      expect(buffer.getLines().length).toBe(fileContents.split("\n").length);
-      expect(buffer.getLines().join("\n")).toBe(fileContents);
-    }));
+      assert.equal(buffer.getLines().length, fileContents.split("\n").length);
+      assert.equal(buffer.getLines().join("\n"), fileContents);
+    });
+  });
 
   describe("::setTextInRange(range, string)", function () {
     let changeHandler = null;
 
-    beforeEach(function (done) {
-      const filePath = require.resolve("./fixtures/sample.js");
+    beforeEach(async (t) => {
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       fs.readFileSync(filePath, "utf8");
-      loadBuffer(filePath).then(function (result) {
-        buffer = result;
-        changeHandler = jasmine.createSpy("changeHandler");
-        buffer.onDidChange(changeHandler);
-        done();
-      });
+      const result = await loadBuffer(filePath);
+
+      buffer = result;
+      changeHandler = t.mock.fn();
+      buffer.onDidChange(changeHandler);
     });
 
     describe("when used to insert (called with an empty range and a non-empty string)", function () {
-      describe("when the given string has no newlines", () =>
+      describe("when the given string has no newlines", () => {
         it("inserts the string at the location of the given range", function () {
           const range = [
             [3, 4],
@@ -2741,24 +2835,28 @@ three\
           ];
           buffer.setTextInRange(range, "foo");
 
-          expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-          expect(buffer.lineForRow(3)).toBe(
+          assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+          assert.equal(
+            buffer.lineForRow(3),
             "    foovar pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(buffer.lineForRow(4)).toBe("    while(items.length > 0) {");
+          assert.equal(buffer.lineForRow(4), "    while(items.length > 0) {");
 
-          expect(changeHandler).toHaveBeenCalled();
-          const [event] = changeHandler.calls.allArgs()[0];
-          expect(event.oldRange).toEqual(range);
-          expect(event.newRange).toEqual([
-            [3, 4],
-            [3, 7],
-          ]);
-          expect(event.oldText).toBe("");
-          expect(event.newText).toBe("foo");
-        }));
+          assert.notEqual(changeHandler.mock.callCount(), 0);
+          const [event] = changeHandler.mock.calls.map((call) => call.arguments)[0];
+          assert.ok(isEqual(event.oldRange, range));
+          assert.ok(
+            isEqual(event.newRange, [
+              [3, 4],
+              [3, 7],
+            ]),
+          );
+          assert.equal(event.oldText, "");
+          assert.equal(event.newText, "foo");
+        });
+      });
 
-      describe("when the given string has newlines", () =>
+      describe("when the given string has newlines", () => {
         it("inserts the lines at the location of the given range", function () {
           const range = [
             [3, 4],
@@ -2767,29 +2865,33 @@ three\
 
           buffer.setTextInRange(range, "foo\n\nbar\nbaz");
 
-          expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-          expect(buffer.lineForRow(3)).toBe("    foo");
-          expect(buffer.lineForRow(4)).toBe("");
-          expect(buffer.lineForRow(5)).toBe("bar");
-          expect(buffer.lineForRow(6)).toBe(
+          assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+          assert.equal(buffer.lineForRow(3), "    foo");
+          assert.equal(buffer.lineForRow(4), "");
+          assert.equal(buffer.lineForRow(5), "bar");
+          assert.equal(
+            buffer.lineForRow(6),
             "bazvar pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(buffer.lineForRow(7)).toBe("    while(items.length > 0) {");
+          assert.equal(buffer.lineForRow(7), "    while(items.length > 0) {");
 
-          expect(changeHandler).toHaveBeenCalled();
-          const [event] = changeHandler.calls.allArgs()[0];
-          expect(event.oldRange).toEqual(range);
-          expect(event.newRange).toEqual([
-            [3, 4],
-            [6, 3],
-          ]);
-          expect(event.oldText).toBe("");
-          expect(event.newText).toBe("foo\n\nbar\nbaz");
-        }));
+          assert.notEqual(changeHandler.mock.callCount(), 0);
+          const [event] = changeHandler.mock.calls.map((call) => call.arguments)[0];
+          assert.ok(isEqual(event.oldRange, range));
+          assert.ok(
+            isEqual(event.newRange, [
+              [3, 4],
+              [6, 3],
+            ]),
+          );
+          assert.equal(event.oldText, "");
+          assert.equal(event.newText, "foo\n\nbar\nbaz");
+        });
+      });
     });
 
     describe("when used to remove (called with a non-empty range and an empty string)", function () {
-      describe("when the range is contained within a single line", () =>
+      describe("when the range is contained within a single line", () => {
         it("removes the characters within the range", function () {
           const range = [
             [3, 4],
@@ -2797,24 +2899,28 @@ three\
           ];
           buffer.setTextInRange(range, "");
 
-          expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-          expect(buffer.lineForRow(3)).toBe(
+          assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+          assert.equal(
+            buffer.lineForRow(3),
             "     pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(buffer.lineForRow(4)).toBe("    while(items.length > 0) {");
+          assert.equal(buffer.lineForRow(4), "    while(items.length > 0) {");
 
-          expect(changeHandler).toHaveBeenCalled();
-          const [event] = changeHandler.calls.allArgs()[0];
-          expect(event.oldRange).toEqual(range);
-          expect(event.newRange).toEqual([
-            [3, 4],
-            [3, 4],
-          ]);
-          expect(event.oldText).toBe("var");
-          expect(event.newText).toBe("");
-        }));
+          assert.notEqual(changeHandler.mock.callCount(), 0);
+          const [event] = changeHandler.mock.calls.map((call) => call.arguments)[0];
+          assert.ok(isEqual(event.oldRange, range));
+          assert.ok(
+            isEqual(event.newRange, [
+              [3, 4],
+              [3, 4],
+            ]),
+          );
+          assert.equal(event.oldText, "var");
+          assert.equal(event.newText, "");
+        });
+      });
 
-      describe("when the range spans 2 lines", () =>
+      describe("when the range spans 2 lines", () => {
         it("removes the characters within the range and joins the lines", function () {
           const range = [
             [3, 16],
@@ -2822,22 +2928,25 @@ three\
           ];
           buffer.setTextInRange(range, "");
 
-          expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-          expect(buffer.lineForRow(3)).toBe("    var pivot = while(items.length > 0) {");
-          expect(buffer.lineForRow(4)).toBe("      current = items.shift();");
+          assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+          assert.equal(buffer.lineForRow(3), "    var pivot = while(items.length > 0) {");
+          assert.equal(buffer.lineForRow(4), "      current = items.shift();");
 
-          expect(changeHandler).toHaveBeenCalled();
-          const [event] = changeHandler.calls.allArgs()[0];
-          expect(event.oldRange).toEqual(range);
-          expect(event.newRange).toEqual([
-            [3, 16],
-            [3, 16],
-          ]);
-          expect(event.oldText).toBe("items.shift(), current, left = [], right = [];\n    ");
-          expect(event.newText).toBe("");
-        }));
+          assert.notEqual(changeHandler.mock.callCount(), 0);
+          const [event] = changeHandler.mock.calls.map((call) => call.arguments)[0];
+          assert.ok(isEqual(event.oldRange, range));
+          assert.ok(
+            isEqual(event.newRange, [
+              [3, 16],
+              [3, 16],
+            ]),
+          );
+          assert.equal(event.oldText, "items.shift(), current, left = [], right = [];\n    ");
+          assert.equal(event.newText, "");
+        });
+      });
 
-      describe("when the range spans more than 2 lines", () =>
+      describe("when the range spans more than 2 lines", () => {
         it("removes the characters within the range, joining the first and last line and removing the lines in-between", function () {
           buffer.setTextInRange(
             [
@@ -2847,13 +2956,14 @@ three\
             "",
           );
 
-          expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-          expect(buffer.lineForRow(3)).toBe("    var pivot = sort(Array.apply(this, arguments));");
-          expect(buffer.lineForRow(4)).toBe("};");
-        }));
+          assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+          assert.equal(buffer.lineForRow(3), "    var pivot = sort(Array.apply(this, arguments));");
+          assert.equal(buffer.lineForRow(4), "};");
+        });
+      });
     });
 
-    describe("when used to replace text with other text (called with non-empty range and non-empty string)", () =>
+    describe("when used to replace text with other text (called with non-empty range and non-empty string)", () => {
       it("replaces the old text with the new text", function () {
         const range = [
           [3, 16],
@@ -2863,21 +2973,24 @@ three\
 
         buffer.setTextInRange(range, "foo\nbar");
 
-        expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-        expect(buffer.lineForRow(3)).toBe("    var pivot = foo");
-        expect(buffer.lineForRow(4)).toBe("barsort(Array.apply(this, arguments));");
-        expect(buffer.lineForRow(5)).toBe("};");
+        assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+        assert.equal(buffer.lineForRow(3), "    var pivot = foo");
+        assert.equal(buffer.lineForRow(4), "barsort(Array.apply(this, arguments));");
+        assert.equal(buffer.lineForRow(5), "};");
 
-        expect(changeHandler).toHaveBeenCalled();
-        const [event] = changeHandler.calls.allArgs()[0];
-        expect(event.oldRange).toEqual(range);
-        expect(event.newRange).toEqual([
-          [3, 16],
-          [4, 3],
-        ]);
-        expect(event.oldText).toBe(oldText);
-        expect(event.newText).toBe("foo\nbar");
-      }));
+        assert.notEqual(changeHandler.mock.callCount(), 0);
+        const [event] = changeHandler.mock.calls.map((call) => call.arguments)[0];
+        assert.ok(isEqual(event.oldRange, range));
+        assert.ok(
+          isEqual(event.newRange, [
+            [3, 16],
+            [4, 3],
+          ]),
+        );
+        assert.equal(event.oldText, oldText);
+        assert.equal(event.newText, "foo\nbar");
+      });
+    });
 
     it("allows a change to be undone safely from an ::onDidChange callback", function () {
       buffer.onDidChange(() => buffer.undo());
@@ -2888,82 +3001,87 @@ three\
         ],
         "hello",
       );
-      expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
+      assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
     });
   });
 
   describe("::setText(text) change events", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
-    describe("when the buffer contains newlines", () =>
-      it("changes the entire contents of the buffer and emits a change event", function () {
+    describe("when the buffer contains newlines", () => {
+      it("changes the entire contents of the buffer and emits a change event", function (t) {
         const lastRow = buffer.getLastRow();
         const expectedPreRange = [
           [0, 0],
           [lastRow, buffer.lineForRow(lastRow).length],
         ];
-        const changeHandler = jasmine.createSpy("changeHandler");
+        const changeHandler = t.mock.fn();
         buffer.onDidChange(changeHandler);
 
         const newText = "I know you are.\nBut what am I?";
         buffer.setText(newText);
 
-        expect(buffer.getText()).toBe(newText);
-        expect(changeHandler).toHaveBeenCalled();
+        assert.equal(buffer.getText(), newText);
+        assert.notEqual(changeHandler.mock.callCount(), 0);
 
-        const [event] = changeHandler.calls.allArgs()[0];
-        expect(event.newText).toBe(newText);
-        expect(event.oldRange).toEqual(expectedPreRange);
-        expect(event.newRange).toEqual([
-          [0, 0],
-          [1, 14],
-        ]);
-      }));
+        const [event] = changeHandler.mock.calls.map((call) => call.arguments)[0];
+        assert.equal(event.newText, newText);
+        assert.ok(isEqual(event.oldRange, expectedPreRange));
+        assert.ok(
+          isEqual(event.newRange, [
+            [0, 0],
+            [1, 14],
+          ]),
+        );
+      });
+    });
 
-    describe("with windows newlines", () =>
-      it("changes the entire contents of the buffer", function () {
+    describe("with windows newlines", () => {
+      it("changes the entire contents of the buffer", function (t) {
         buffer = new TextBuffer("first\r\nlast");
         const lastRow = buffer.getLastRow();
         const expectedPreRange = [
           [0, 0],
           [lastRow, buffer.lineForRow(lastRow).length],
         ];
-        const changeHandler = jasmine.createSpy("changeHandler");
+        const changeHandler = t.mock.fn();
         buffer.onDidChange(changeHandler);
 
         const newText = "new first\r\nnew last";
         buffer.setText(newText);
 
-        expect(buffer.getText()).toBe(newText);
-        expect(changeHandler).toHaveBeenCalled();
+        assert.equal(buffer.getText(), newText);
+        assert.notEqual(changeHandler.mock.callCount(), 0);
 
-        const [event] = changeHandler.calls.allArgs()[0];
-        expect(event.newText).toBe(newText);
-        expect(event.oldRange).toEqual(expectedPreRange);
-        expect(event.newRange).toEqual([
-          [0, 0],
-          [1, 8],
-        ]);
-      }));
+        const [event] = changeHandler.mock.calls.map((call) => call.arguments)[0];
+        assert.equal(event.newText, newText);
+        assert.ok(isEqual(event.oldRange, expectedPreRange));
+        assert.ok(
+          isEqual(event.newRange, [
+            [0, 0],
+            [1, 8],
+          ]),
+        );
+      });
+    });
   });
 
   describe("::setTextViaDiff(text)", function () {
-    beforeEach(function (done) {
-      const filePath = require.resolve("./fixtures/sample.js");
-      loadBuffer(filePath).then(function (result) {
-        buffer = result;
-        done();
-      });
+    beforeEach(async () => {
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
+      const result = await loadBuffer(filePath);
+
+      buffer = result;
     });
 
     it("can change the entire contents of the buffer when there are no newlines", function () {
       buffer.setText("BUFFER CHANGE");
       const newText = "DISK CHANGE";
       buffer.setTextViaDiff(newText);
-      expect(buffer.getText()).toBe(newText);
+      assert.equal(buffer.getText(), newText);
     });
 
     it("can change a buffer that contains lone carriage returns", function () {
@@ -2971,9 +3089,9 @@ three\
       const newText = "one\rtwo and\nthree\rfour\n";
       buffer.setText(oldText);
       buffer.setTextViaDiff(newText);
-      expect(buffer.getText()).toBe(newText);
+      assert.equal(buffer.getText(), newText);
       buffer.undo();
-      expect(buffer.getText()).toBe(oldText);
+      assert.equal(buffer.getText(), oldText);
     });
 
     it("preserves markers outside the changed regions", function () {
@@ -2984,16 +3102,17 @@ three\
         [3, 3],
       ]);
       buffer.setTextViaDiff("aaa\nBBB\nccc\nddd\neee");
-      expect(buffer.getText()).toBe("aaa\nBBB\nccc\nddd\neee");
-      expect(
+      assert.equal(buffer.getText(), "aaa\nBBB\nccc\nddd\neee");
+      assert.equal(
         marker.getRange().isEqual([
           [3, 0],
           [3, 3],
         ]),
-      ).toBe(true);
+        true,
+      );
     });
 
-    it("preserves markers on unchanged lines when both bounded diff deadlines expire", function () {
+    it("preserves markers on unchanged lines when both bounded diff deadlines expire", function (t) {
       const oldLines = [];
       const newLines = [];
       for (let i = 0; i < 30; i++) {
@@ -3007,148 +3126,159 @@ three\
         [15, 4],
       ]);
       let now = Date.now();
-      const clock = spyOn(Date, "now").and.callFake(() => (now += 2000));
+      const clock = t.mock.method(Date, "now", () => (now += 2000));
       buffer.setTextViaDiff(newLines.join("\n"));
-      clock.and.callThrough();
-      expect(buffer.getText()).toBe(newLines.join("\n"));
-      expect(
+      clock.mock.restore();
+      assert.equal(buffer.getText(), newLines.join("\n"));
+      assert.equal(
         marker.getRange().isEqual([
           [15, 0],
           [15, 4],
         ]),
-      ).toBe(true);
+        true,
+      );
     });
 
     describe("with standard newlines", function () {
       it("can change the entire contents of the buffer with no newline at the end", function () {
         const newText = "I know you are.\nBut what am I?";
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("can change the entire contents of the buffer with a newline at the end", function () {
         const newText = "I know you are.\nBut what am I?\n";
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("can change a few lines at the beginning in the buffer", function () {
         const newText = buffer.getText().replace(/function/g, "omgwow");
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("can change a few lines in the middle of the buffer", function () {
         const newText = buffer.getText().replace(/shift/g, "omgwow");
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("can adds a newline at the end", function () {
         const newText = buffer.getText() + "\n";
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
     });
 
     describe("with windows newlines", function () {
-      beforeEach(() => buffer.setText(buffer.getText().replace(/\n/g, "\r\n")));
+      beforeEach(() => {
+        return buffer.setText(buffer.getText().replace(/\n/g, "\r\n"));
+      });
 
       it("adds a newline at the end", function () {
         const newText = buffer.getText() + "\r\n";
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("changes the entire contents of the buffer with smaller content with no newline at the end", function () {
         const newText = "I know you are.\r\nBut what am I?";
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("changes the entire contents of the buffer with smaller content with newline at the end", function () {
         const newText = "I know you are.\r\nBut what am I?\r\n";
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("changes a few lines at the beginning in the buffer", function () {
         const newText = buffer.getText().replace(/function/g, "omgwow");
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
 
       it("changes a few lines in the middle of the buffer", function () {
         const newText = buffer.getText().replace(/shift/g, "omgwow");
         buffer.setTextViaDiff(newText);
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getText(), newText);
       });
     });
   });
 
   describe("::getTextInRange(range) on a loaded buffer", function () {
-    beforeEach(function (done) {
-      const filePath = require.resolve("./fixtures/sample.js");
-      loadBuffer(filePath).then(function (result) {
-        buffer = result;
-        done();
-      });
+    beforeEach(async () => {
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
+      const result = await loadBuffer(filePath);
+
+      buffer = result;
     });
 
-    describe("when range is empty", () =>
+    describe("when range is empty", () => {
       it("returns an empty string", function () {
         const range = [
           [1, 1],
           [1, 1],
         ];
-        expect(buffer.getTextInRange(range)).toBe("");
-      }));
+        assert.equal(buffer.getTextInRange(range), "");
+      });
+    });
 
-    describe("when range spans one line", () =>
+    describe("when range spans one line", () => {
       it("returns characters in range", function () {
         let range = [
           [2, 8],
           [2, 13],
         ];
-        expect(buffer.getTextInRange(range)).toBe("items");
+        assert.equal(buffer.getTextInRange(range), "items");
 
         const lineLength = buffer.lineForRow(2).length;
         range = [
           [2, 0],
           [2, lineLength],
         ];
-        expect(buffer.getTextInRange(range)).toBe("    if (items.length <= 1) return items;");
-      }));
+        assert.equal(buffer.getTextInRange(range), "    if (items.length <= 1) return items;");
+      });
+    });
 
-    describe("when range spans multiple lines", () =>
+    describe("when range spans multiple lines", () => {
       it("returns characters in range (including newlines)", function () {
         let range = [
           [2, 0],
           [3, 0],
         ];
-        expect(buffer.getTextInRange(range)).toBe("    if (items.length <= 1) return items;\n");
+        assert.equal(buffer.getTextInRange(range), "    if (items.length <= 1) return items;\n");
 
         range = [
           [2, 10],
           [4, 10],
         ];
-        expect(buffer.getTextInRange(range)).toBe(
+        assert.equal(
+          buffer.getTextInRange(range),
           "ems.length <= 1) return items;\n    var pivot = items.shift(), current, left = [], right = [];\n    while(",
         );
-      }));
+      });
+    });
 
-    describe("when the range starts before the start of the buffer", () =>
-      it("clips the range to the start of the buffer", () =>
-        expect(
+    describe("when the range starts before the start of the buffer", () => {
+      it("clips the range to the start of the buffer", () => {
+        return assert.equal(
           buffer.getTextInRange([
             [-Infinity, -Infinity],
             [0, Infinity],
           ]),
-        ).toBe(buffer.lineForRow(0))));
+          buffer.lineForRow(0),
+        );
+      });
+    });
 
-    describe("when the range ends after the end of the buffer", () =>
-      it("clips the range to the end of the buffer", () =>
-        expect(buffer.getTextInRange([[12], [13, Infinity]])).toBe(buffer.lineForRow(12))));
+    describe("when the range ends after the end of the buffer", () => {
+      it("clips the range to the end of the buffer", () => {
+        return assert.equal(buffer.getTextInRange([[12], [13, Infinity]]), buffer.lineForRow(12));
+      });
+    });
   });
 
   describe("::replace(regex, replacementText)", function () {
@@ -3200,12 +3330,12 @@ three\
 
         const replacementCount = buffer.replace(regex, replacementText);
 
-        expect(replacementCount).toBe(expectedCount);
-        expect(buffer.getText()).toBe(expectedText);
+        assert.equal(replacementCount, expectedCount);
+        assert.equal(buffer.getText(), expectedText);
       });
     }
 
-    it("groups granular edits into one undo operation, preserves markers, and performs no I/O", function () {
+    it("groups granular edits into one undo operation, preserves markers, and performs no I/O", function (t) {
       const filePath = temp.openSync("replace").path;
       const originalText = "foo foo tail";
       fs.writeFileSync(filePath, originalText);
@@ -3214,54 +3344,63 @@ three\
         [0, 8],
         [0, 12],
       ]);
-      spyOn(buffer, "save");
+      t.mock.method(buffer, "save", () => {});
 
-      expect(buffer.replace(/foo/, "longer")).toBe(2);
-      expect(buffer.getText()).toBe("longer longer tail");
-      expect(buffer.getTextInRange(marker.getRange())).toBe("tail");
-      expect(marker.getRange()).toEqual([
-        [0, 14],
-        [0, 18],
-      ]);
-      expect(buffer.save).not.toHaveBeenCalled();
-      expect(fs.readFileSync(filePath, "utf8")).toBe(originalText);
+      assert.equal(buffer.replace(/foo/, "longer"), 2);
+      assert.equal(buffer.getText(), "longer longer tail");
+      assert.equal(buffer.getTextInRange(marker.getRange()), "tail");
+      assert.ok(
+        isEqual(marker.getRange(), [
+          [0, 14],
+          [0, 18],
+        ]),
+      );
+      assert.equal(buffer.save.mock.callCount(), 0);
+      assert.equal(fs.readFileSync(filePath, "utf8"), originalText);
 
       buffer.undo();
-      expect(buffer.getText()).toBe(originalText);
+      assert.equal(buffer.getText(), originalText);
       buffer.redo();
-      expect(buffer.getText()).toBe("longer longer tail");
+      assert.equal(buffer.getText(), "longer longer tail");
     });
   });
 
   describe("::scan(regex, fn)", function () {
-    beforeEach(() => (buffer = loadBufferSync(require.resolve("./fixtures/sample.js"))));
+    beforeEach(() => {
+      return (buffer = loadBufferSync(require.resolve("../../spec/fixtures/sample.js")));
+    });
 
     it("calls the given function with the information about each match", function () {
       const matches = [];
       buffer.scan(/current/g, (match) => matches.push(match));
-      expect(matches.length).toBe(5);
+      assert.equal(matches.length, 5);
 
-      expect(matches[0].matchText).toBe("current");
-      expect(matches[0].range).toEqual([
-        [3, 31],
-        [3, 38],
-      ]);
-      expect(matches[0].lineText).toBe(
+      assert.equal(matches[0].matchText, "current");
+      assert.ok(
+        isEqual(matches[0].range, [
+          [3, 31],
+          [3, 38],
+        ]),
+      );
+      assert.equal(
+        matches[0].lineText,
         "    var pivot = items.shift(), current, left = [], right = [];",
       );
-      expect(matches[0].lineTextOffset).toBe(0);
-      expect(matches[0].leadingContextLines.length).toBe(0);
-      expect(matches[0].trailingContextLines.length).toBe(0);
+      assert.equal(matches[0].lineTextOffset, 0);
+      assert.equal(matches[0].leadingContextLines.length, 0);
+      assert.equal(matches[0].trailingContextLines.length, 0);
 
-      expect(matches[1].matchText).toBe("current");
-      expect(matches[1].range).toEqual([
-        [5, 6],
-        [5, 13],
-      ]);
-      expect(matches[1].lineText).toBe("      current = items.shift();");
-      expect(matches[1].lineTextOffset).toBe(0);
-      expect(matches[1].leadingContextLines.length).toBe(0);
-      expect(matches[1].trailingContextLines.length).toBe(0);
+      assert.equal(matches[1].matchText, "current");
+      assert.ok(
+        isEqual(matches[1].range, [
+          [5, 6],
+          [5, 13],
+        ]),
+      );
+      assert.equal(matches[1].lineText, "      current = items.shift();");
+      assert.equal(matches[1].lineTextOffset, 0);
+      assert.equal(matches[1].leadingContextLines.length, 0);
+      assert.equal(matches[1].trailingContextLines.length, 0);
     });
 
     it("calls the given function with the information about each match including context lines", function () {
@@ -3271,37 +3410,43 @@ three\
         { leadingContextLineCount: 1, trailingContextLineCount: 2 },
         (match) => matches.push(match),
       );
-      expect(matches.length).toBe(5);
+      assert.equal(matches.length, 5);
 
-      expect(matches[0].matchText).toBe("current");
-      expect(matches[0].range).toEqual([
-        [3, 31],
-        [3, 38],
-      ]);
-      expect(matches[0].lineText).toBe(
+      assert.equal(matches[0].matchText, "current");
+      assert.ok(
+        isEqual(matches[0].range, [
+          [3, 31],
+          [3, 38],
+        ]),
+      );
+      assert.equal(
+        matches[0].lineText,
         "    var pivot = items.shift(), current, left = [], right = [];",
       );
-      expect(matches[0].lineTextOffset).toBe(0);
-      expect(matches[0].leadingContextLines.length).toBe(1);
-      expect(matches[0].leadingContextLines[0]).toBe("    if (items.length <= 1) return items;");
-      expect(matches[0].trailingContextLines.length).toBe(2);
-      expect(matches[0].trailingContextLines[0]).toBe("    while(items.length > 0) {");
-      expect(matches[0].trailingContextLines[1]).toBe("      current = items.shift();");
+      assert.equal(matches[0].lineTextOffset, 0);
+      assert.equal(matches[0].leadingContextLines.length, 1);
+      assert.equal(matches[0].leadingContextLines[0], "    if (items.length <= 1) return items;");
+      assert.equal(matches[0].trailingContextLines.length, 2);
+      assert.equal(matches[0].trailingContextLines[0], "    while(items.length > 0) {");
+      assert.equal(matches[0].trailingContextLines[1], "      current = items.shift();");
 
-      expect(matches[1].matchText).toBe("current");
-      expect(matches[1].range).toEqual([
-        [5, 6],
-        [5, 13],
-      ]);
-      expect(matches[1].lineText).toBe("      current = items.shift();");
-      expect(matches[1].lineTextOffset).toBe(0);
-      expect(matches[1].leadingContextLines.length).toBe(1);
-      expect(matches[1].leadingContextLines[0]).toBe("    while(items.length > 0) {");
-      expect(matches[1].trailingContextLines.length).toBe(2);
-      expect(matches[1].trailingContextLines[0]).toBe(
+      assert.equal(matches[1].matchText, "current");
+      assert.ok(
+        isEqual(matches[1].range, [
+          [5, 6],
+          [5, 13],
+        ]),
+      );
+      assert.equal(matches[1].lineText, "      current = items.shift();");
+      assert.equal(matches[1].lineTextOffset, 0);
+      assert.equal(matches[1].leadingContextLines.length, 1);
+      assert.equal(matches[1].leadingContextLines[0], "    while(items.length > 0) {");
+      assert.equal(matches[1].trailingContextLines.length, 2);
+      assert.equal(
+        matches[1].trailingContextLines[0],
         "      current < pivot ? left.push(current) : right.push(current);",
       );
-      expect(matches[1].trailingContextLines[1]).toBe("    }");
+      assert.equal(matches[1].trailingContextLines[1], "    }");
     });
 
     it("includes every occupied row in lineText and starts trailing context after the match", function () {
@@ -3314,10 +3459,10 @@ three\
         (match) => matches.push(match),
       );
 
-      expect(matches.length).toBe(1);
-      expect(matches[0].lineText).toBe("xx first\nsecond yy");
-      expect(matches[0].leadingContextLines).toEqual(["before"]);
-      expect(matches[0].trailingContextLines).toEqual(["after", "last"]);
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0].lineText, "xx first\nsecond yy");
+      assert.ok(isEqual(matches[0].leadingContextLines, ["before"]));
+      assert.ok(isEqual(matches[0].trailingContextLines, ["after", "last"]));
     });
 
     it("does not treat a match ending at column zero as occupying the next row", function () {
@@ -3330,58 +3475,68 @@ three\
         (match) => matches.push(match),
       );
 
-      expect(matches.length).toBe(1);
-      expect(matches[0].range).toEqual([
-        [1, 0],
-        [2, 0],
-      ]);
-      expect(matches[0].lineText).toBe("first");
-      expect(matches[0].leadingContextLines).toEqual(["before"]);
-      expect(matches[0].trailingContextLines).toEqual(["second", "after"]);
+      assert.equal(matches.length, 1);
+      assert.ok(
+        isEqual(matches[0].range, [
+          [1, 0],
+          [2, 0],
+        ]),
+      );
+      assert.equal(matches[0].lineText, "first");
+      assert.ok(isEqual(matches[0].leadingContextLines, ["before"]));
+      assert.ok(isEqual(matches[0].trailingContextLines, ["second", "after"]));
     });
   });
 
   describe("::backwardsScan(regex, fn)", function () {
-    beforeEach(() => (buffer = loadBufferSync(require.resolve("./fixtures/sample.js"))));
+    beforeEach(() => {
+      return (buffer = loadBufferSync(require.resolve("../../spec/fixtures/sample.js")));
+    });
 
     it("calls the given function with the information about each match in backwards order", function () {
       const matches = [];
       buffer.backwardsScan(/current/g, (match) => matches.push(match));
-      expect(matches.length).toBe(5);
+      assert.equal(matches.length, 5);
 
-      expect(matches[0].matchText).toBe("current");
-      expect(matches[0].range).toEqual([
-        [6, 56],
-        [6, 63],
-      ]);
-      expect(matches[0].lineText).toBe(
+      assert.equal(matches[0].matchText, "current");
+      assert.ok(
+        isEqual(matches[0].range, [
+          [6, 56],
+          [6, 63],
+        ]),
+      );
+      assert.equal(
+        matches[0].lineText,
         "      current < pivot ? left.push(current) : right.push(current);",
       );
-      expect(matches[0].lineTextOffset).toBe(0);
-      expect(matches[0].leadingContextLines.length).toBe(0);
-      expect(matches[0].trailingContextLines.length).toBe(0);
+      assert.equal(matches[0].lineTextOffset, 0);
+      assert.equal(matches[0].leadingContextLines.length, 0);
+      assert.equal(matches[0].trailingContextLines.length, 0);
 
-      expect(matches[1].matchText).toBe("current");
-      expect(matches[1].range).toEqual([
-        [6, 34],
-        [6, 41],
-      ]);
-      expect(matches[1].lineText).toBe(
+      assert.equal(matches[1].matchText, "current");
+      assert.ok(
+        isEqual(matches[1].range, [
+          [6, 34],
+          [6, 41],
+        ]),
+      );
+      assert.equal(
+        matches[1].lineText,
         "      current < pivot ? left.push(current) : right.push(current);",
       );
-      expect(matches[1].lineTextOffset).toBe(0);
-      expect(matches[1].leadingContextLines.length).toBe(0);
-      expect(matches[1].trailingContextLines.length).toBe(0);
+      assert.equal(matches[1].lineTextOffset, 0);
+      assert.equal(matches[1].leadingContextLines.length, 0);
+      assert.equal(matches[1].trailingContextLines.length, 0);
     });
   });
 
   describe("::scanInRange(range, regex, fn)", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
-    describe("when given a regex with a ignore case flag", () =>
+    describe("when given a regex with a ignore case flag", () => {
       it("does a case-insensitive search", function () {
         const matches = [];
         buffer.scanInRange(
@@ -3392,10 +3547,11 @@ three\
           ],
           ({ match, range: _range }) => matches.push(match),
         );
-        expect(matches.length).toBe(1);
-      }));
+        assert.equal(matches.length, 1);
+      });
+    });
 
-    describe("when given a regex with no global flag", () =>
+    describe("when given a regex with no global flag", () => {
       it("calls the iterator with the first match for the given regex in the given range", function () {
         const matches = [];
         const ranges = [];
@@ -3411,18 +3567,21 @@ three\
           },
         );
 
-        expect(matches.length).toBe(1);
-        expect(ranges.length).toBe(1);
+        assert.equal(matches.length, 1);
+        assert.equal(ranges.length, 1);
 
-        expect(matches[0][0]).toBe("current");
-        expect(matches[0][1]).toBe("rr");
-        expect(ranges[0]).toEqual([
-          [5, 6],
-          [5, 13],
-        ]);
-      }));
+        assert.equal(matches[0][0], "current");
+        assert.equal(matches[0][1], "rr");
+        assert.ok(
+          isEqual(ranges[0], [
+            [5, 6],
+            [5, 13],
+          ]),
+        );
+      });
+    });
 
-    describe("when given a regex with a global flag", () =>
+    describe("when given a regex with a global flag", () => {
       it("calls the iterator with each match for the given regex in the given range", function () {
         const matches = [];
         const ranges = [];
@@ -3438,33 +3597,40 @@ three\
           },
         );
 
-        expect(matches.length).toBe(3);
-        expect(ranges.length).toBe(3);
+        assert.equal(matches.length, 3);
+        assert.equal(ranges.length, 3);
 
-        expect(matches[0][0]).toBe("current");
-        expect(matches[0][1]).toBe("rr");
-        expect(ranges[0]).toEqual([
-          [5, 6],
-          [5, 13],
-        ]);
+        assert.equal(matches[0][0], "current");
+        assert.equal(matches[0][1], "rr");
+        assert.ok(
+          isEqual(ranges[0], [
+            [5, 6],
+            [5, 13],
+          ]),
+        );
 
-        expect(matches[1][0]).toBe("current");
-        expect(matches[1][1]).toBe("rr");
-        expect(ranges[1]).toEqual([
-          [6, 6],
-          [6, 13],
-        ]);
+        assert.equal(matches[1][0], "current");
+        assert.equal(matches[1][1], "rr");
+        assert.ok(
+          isEqual(ranges[1], [
+            [6, 6],
+            [6, 13],
+          ]),
+        );
 
-        expect(matches[2][0]).toBe("current");
-        expect(matches[2][1]).toBe("rr");
-        expect(ranges[2]).toEqual([
-          [6, 34],
-          [6, 41],
-        ]);
-      }));
+        assert.equal(matches[2][0], "current");
+        assert.equal(matches[2][1], "rr");
+        assert.ok(
+          isEqual(ranges[2], [
+            [6, 34],
+            [6, 41],
+          ]),
+        );
+      });
+    });
 
     describe("when the last regex match exceeds the end of the range", function () {
-      describe("when the portion of the match within the range also matches the regex", () =>
+      describe("when the portion of the match within the range also matches the regex", () => {
         it("calls the iterator with the truncated match", function () {
           const matches = [];
           const ranges = [];
@@ -3480,25 +3646,30 @@ three\
             },
           );
 
-          expect(matches.length).toBe(2);
-          expect(ranges.length).toBe(2);
+          assert.equal(matches.length, 2);
+          assert.equal(ranges.length, 2);
 
-          expect(matches[0][0]).toBe("curr");
-          expect(matches[0][1]).toBe("rr");
-          expect(ranges[0]).toEqual([
-            [5, 6],
-            [5, 10],
-          ]);
+          assert.equal(matches[0][0], "curr");
+          assert.equal(matches[0][1], "rr");
+          assert.ok(
+            isEqual(ranges[0], [
+              [5, 6],
+              [5, 10],
+            ]),
+          );
 
-          expect(matches[1][0]).toBe("cur");
-          expect(matches[1][1]).toBe("r");
-          expect(ranges[1]).toEqual([
-            [6, 6],
-            [6, 9],
-          ]);
-        }));
+          assert.equal(matches[1][0], "cur");
+          assert.equal(matches[1][1], "r");
+          assert.ok(
+            isEqual(ranges[1], [
+              [6, 6],
+              [6, 9],
+            ]),
+          );
+        });
+      });
 
-      describe("when the portion of the match within the range does not matches the regex", () =>
+      describe("when the portion of the match within the range does not matches the regex", () => {
         it("does not call the iterator with the truncated match", function () {
           const matches = [];
           const ranges = [];
@@ -3514,16 +3685,19 @@ three\
             },
           );
 
-          expect(matches.length).toBe(1);
-          expect(ranges.length).toBe(1);
+          assert.equal(matches.length, 1);
+          assert.equal(ranges.length, 1);
 
-          expect(matches[0][0]).toBe("curre");
-          expect(matches[0][1]).toBe("rr");
-          expect(ranges[0]).toEqual([
-            [5, 6],
-            [5, 11],
-          ]);
-        }));
+          assert.equal(matches[0][0], "curre");
+          assert.equal(matches[0][1], "rr");
+          assert.ok(
+            isEqual(ranges[0], [
+              [5, 6],
+              [5, 11],
+            ]),
+          );
+        });
+      });
     });
 
     describe("when the iterator calls the 'replace' control function with a replacement string", function () {
@@ -3541,21 +3715,28 @@ three\
           },
         );
 
-        expect(ranges[0]).toEqual([
-          [5, 6],
-          [5, 13],
-        ]);
-        expect(ranges[1]).toEqual([
-          [6, 6],
-          [6, 13],
-        ]);
-        expect(ranges[2]).toEqual([
-          [6, 30],
-          [6, 37],
-        ]);
+        assert.ok(
+          isEqual(ranges[0], [
+            [5, 6],
+            [5, 13],
+          ]),
+        );
+        assert.ok(
+          isEqual(ranges[1], [
+            [6, 6],
+            [6, 13],
+          ]),
+        );
+        assert.ok(
+          isEqual(ranges[2], [
+            [6, 30],
+            [6, 37],
+          ]),
+        );
 
-        expect(buffer.lineForRow(5)).toBe("      foo = items.shift();");
-        expect(buffer.lineForRow(6)).toBe(
+        assert.equal(buffer.lineForRow(5), "      foo = items.shift();");
+        assert.equal(
+          buffer.lineForRow(6),
           "      foo < pivot ? left.push(foo) : right.push(current);",
         );
       });
@@ -3570,12 +3751,12 @@ three\
           ({ replace }) => replace(""),
         );
 
-        expect(buffer.lineForRow(5)).toBe("       = items.shift();");
-        expect(buffer.lineForRow(6)).toBe("       < pivot ? left.push() : right.push(current);");
+        assert.equal(buffer.lineForRow(5), "       = items.shift();");
+        assert.equal(buffer.lineForRow(6), "       < pivot ? left.push() : right.push(current);");
       });
     });
 
-    describe("when the iterator calls the 'stop' control function", () =>
+    describe("when the iterator calls the 'stop' control function", () => {
       it("stops the traversal", function () {
         const ranges = [];
         buffer.scanInRange(
@@ -3592,8 +3773,9 @@ three\
           },
         );
 
-        expect(ranges.length).toBe(2);
-      }));
+        assert.equal(ranges.length, 2);
+      });
+    });
 
     it("returns the same results as a regex match on a regular string", function () {
       const regexps = [
@@ -3637,7 +3819,7 @@ three\
           forwardRanges.push(range);
           forwardMatches.push(matchText);
         });
-        expect(forwardMatches).toEqual(expectedMatches, `Seed: ${seed}`);
+        assert.deepEqual(forwardMatches, expectedMatches, `Seed: ${seed}`);
 
         var backwardRanges = [];
         var backwardMatches = [];
@@ -3645,7 +3827,7 @@ three\
           backwardRanges.push(range);
           backwardMatches.push(matchText);
         });
-        expect(backwardMatches).toEqual(expectedMatches.reverse(), `Seed: ${seed}`);
+        assert.deepEqual(backwardMatches, expectedMatches.reverse(), `Seed: ${seed}`);
       }
     });
 
@@ -3659,16 +3841,18 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [0, 29],
-          [0, 29],
-        ],
-        [
-          [1, 0],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [0, 29],
+            [0, 29],
+          ],
+          [
+            [1, 0],
+            [1, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.scanInRange(
@@ -3679,12 +3863,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [1, 0],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [1, 0],
+            [1, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.scanInRange(
@@ -3695,12 +3881,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [0, 29],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [0, 29],
+            [1, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.scanInRange(
@@ -3711,12 +3899,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [1, 0],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [1, 0],
+            [1, 2],
+          ],
+        ]),
+      );
     });
 
     it("allows empty matches at the end of a range, when the range ends at column 0", function () {
@@ -3729,16 +3919,18 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [9, 0],
-          [9, 2],
-        ],
-        [
-          [10, 0],
-          [10, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [9, 0],
+            [9, 2],
+          ],
+          [
+            [10, 0],
+            [10, 0],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.scanInRange(
@@ -3749,12 +3941,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [10, 0],
-          [10, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [10, 0],
+            [10, 0],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.scanInRange(
@@ -3765,16 +3959,18 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [9, 0],
-          [9, 2],
-        ],
-        [
-          [10, 0],
-          [10, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [9, 0],
+            [9, 2],
+          ],
+          [
+            [10, 0],
+            [10, 0],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.scanInRange(
@@ -3785,12 +3981,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [10, 0],
-          [10, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [10, 0],
+            [10, 0],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.scanInRange(
@@ -3801,16 +3999,18 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [11, 0],
-          [11, 2],
-        ],
-        [
-          [12, 0],
-          [12, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [11, 0],
+            [11, 2],
+          ],
+          [
+            [12, 0],
+            [12, 0],
+          ],
+        ]),
+      );
     });
 
     it("handles multi-line patterns", function () {
@@ -3818,48 +4018,51 @@ three\
 
       // The '\s' character class
       buffer.scan(/{\s+var/, ({ matchText }) => matchStrings.push(matchText));
-      expect(matchStrings).toEqual(["{\n  var"]);
+      assert.ok(isEqual(matchStrings, ["{\n  var"]));
 
       // A literal newline character
       matchStrings.length = 0;
       // eslint-disable-next-line no-control-regex, no-regex-spaces -- matches literal control characters on purpose
       buffer.scan(RegExp("{\n  var"), ({ matchText }) => matchStrings.push(matchText));
-      expect(matchStrings).toEqual(["{\n  var"]);
+      assert.ok(isEqual(matchStrings, ["{\n  var"]));
 
       // A '\n' escape sequence
       matchStrings.length = 0;
       buffer.scan(/{\n {2}var/, ({ matchText }) => matchStrings.push(matchText));
-      expect(matchStrings).toEqual(["{\n  var"]);
+      assert.ok(isEqual(matchStrings, ["{\n  var"]));
 
       // A negated character class in the middle of the pattern
       matchStrings.length = 0;
       buffer.scan(/{[^a] {2}var/, ({ matchText }) => matchStrings.push(matchText));
-      expect(matchStrings).toEqual(["{\n  var"]);
+      assert.ok(isEqual(matchStrings, ["{\n  var"]));
 
       // A negated character class at the beginning of the pattern
       matchStrings.length = 0;
       buffer.scan(/[^a] {2}var/, ({ matchText }) => matchStrings.push(matchText));
-      expect(matchStrings).toEqual(["\n  var"]);
+      assert.ok(isEqual(matchStrings, ["\n  var"]));
     });
   });
 
-  describe("::find(regex)", () =>
-    it("resolves with the first range that matches the given regex", function (done) {
+  describe("::find(regex)", () => {
+    it("resolves with the first range that matches the given regex", async () => {
       buffer = new TextBuffer("abc\ndefghi");
-      buffer.find(/\wf\w*/).then(function (range) {
-        expect(range).toEqual(Range(Point(1, 1), Point(1, 6)));
-        done();
-      });
-    }));
+      const range = await buffer.find(/\wf\w*/);
 
-  describe("::findAllSync(regex)", () =>
+      assert.deepEqual(range, { start: { row: 1, column: 1 }, end: { row: 1, column: 6 } });
+    });
+  });
+
+  describe("::findAllSync(regex)", () => {
     it("returns all the ranges that match the given regex", function () {
       buffer = new TextBuffer("abc\ndefghi");
-      expect(buffer.findAllSync(/[bf]\w+/)).toEqual([
-        Range(Point(0, 1), Point(0, 3)),
-        Range(Point(1, 2), Point(1, 6)),
-      ]);
-    }));
+      assert.ok(
+        isEqual(buffer.findAllSync(/[bf]\w+/), [
+          Range(Point(0, 1), Point(0, 3)),
+          Range(Point(1, 2), Point(1, 6)),
+        ]),
+      );
+    });
+  });
 
   describe("searching range-compatible arrays", function () {
     it("restricts synchronous and asynchronous regex searches to the given range", async function () {
@@ -3869,12 +4072,12 @@ three\
         [0, 11],
       ];
       const expected = Range([0, 8], [0, 11]);
-      expect(buffer.findInRangeSync(/abc/, range)).toEqual(expected);
-      expect(buffer.findAllInRangeSync(/abc/g, range)).toEqual([expected]);
-      expect(await buffer.findInRange(/abc/, range)).toEqual(expected);
-      expect(await buffer.findAllInRange(/abc/g, range)).toEqual([expected]);
-      expect(buffer.findInRangeSync(/def/, range)).toBeNull();
-      expect(await buffer.findAllInRange(/def/g, range)).toEqual([]);
+      assert.ok(isEqual(buffer.findInRangeSync(/abc/, range), expected));
+      assert.ok(isEqual(buffer.findAllInRangeSync(/abc/g, range), [expected]));
+      assert.ok(isEqual(await buffer.findInRange(/abc/, range), expected));
+      assert.ok(isEqual(await buffer.findAllInRange(/abc/g, range), [expected]));
+      assert.equal(buffer.findInRangeSync(/def/, range), null);
+      assert.ok(isEqual(await buffer.findAllInRange(/def/g, range), []));
     });
 
     it("resolves fuzzy matches within an array of point-compatible positions", async function () {
@@ -3883,9 +4086,9 @@ three\
         Point(0, 8),
         Point(0, 11),
       ]);
-      expect(results.length).toBe(1);
-      expect(results[0].word).toBe("ghi");
-      expect(results[0].positions.length).toBe(1);
+      assert.equal(results.length, 1);
+      assert.equal(results[0].word, "ghi");
+      assert.equal(results[0].positions.length, 1);
     });
   });
 
@@ -3907,17 +4110,19 @@ three\
           options,
         );
         const exclusive = options.exclusive ?? options.invalidate === "inside";
-        expect(marker.isExclusive()).toBe(exclusive);
+        assert.equal(marker.isExclusive(), exclusive);
 
         buffer.insert([0, 1], "x");
-        expect(marker.getRange()).toEqual(Range([0, exclusive ? 2 : 1], [0, 5]));
+        assert.ok(isEqual(marker.getRange(), Range([0, exclusive ? 2 : 1], [0, 5])));
         buffer.insert([0, 5], "y");
-        expect(marker.getRange()).toEqual(Range([0, exclusive ? 2 : 1], [0, exclusive ? 5 : 6]));
+        assert.ok(
+          isEqual(marker.getRange(), Range([0, exclusive ? 2 : 1], [0, exclusive ? 5 : 6])),
+        );
       });
     }
   });
 
-  describe("::findAndMarkAllInRangeSync(markerLayer, regex, range, options)", () =>
+  describe("::findAndMarkAllInRangeSync(markerLayer, regex, range, options)", () => {
     it("populates the marker index with the matching ranges", function () {
       buffer = new TextBuffer("abc def\nghi jkl\n");
       const layer = buffer.addMarkerLayer();
@@ -3930,26 +4135,31 @@ three\
         ],
         { invalidate: "inside" },
       );
-      expect(markers.map((marker) => marker.getRange())).toEqual([
-        [
-          [0, 1],
-          [0, 3],
-        ],
-        [
-          [0, 4],
-          [0, 7],
-        ],
-        [
-          [1, 0],
-          [1, 3],
-        ],
-        [
-          [1, 4],
-          [1, 6],
-        ],
-      ]);
-      expect(markers[0].getInvalidationStrategy()).toBe("inside");
-      expect(markers[0].isExclusive()).toBe(true);
+      assert.ok(
+        isEqual(
+          markers.map((marker) => marker.getRange()),
+          [
+            [
+              [0, 1],
+              [0, 3],
+            ],
+            [
+              [0, 4],
+              [0, 7],
+            ],
+            [
+              [1, 0],
+              [1, 3],
+            ],
+            [
+              [1, 4],
+              [1, 6],
+            ],
+          ],
+        ),
+      );
+      assert.equal(markers[0].getInvalidationStrategy(), "inside");
+      assert.equal(markers[0].isExclusive(), true);
 
       markers = buffer.findAndMarkAllInRangeSync(
         layer,
@@ -3960,107 +4170,111 @@ three\
         ],
         { invalidate: "touch" },
       );
-      expect(markers.map((marker) => marker.getRange())).toEqual([
-        [
-          [0, 0],
-          [0, 3],
-        ],
-      ]);
-      expect(markers[0].getInvalidationStrategy()).toBe("touch");
-      expect(markers[0].isExclusive()).toBe(false);
-    }));
+      assert.ok(
+        isEqual(
+          markers.map((marker) => marker.getRange()),
+          [
+            [
+              [0, 0],
+              [0, 3],
+            ],
+          ],
+        ),
+      );
+      assert.equal(markers[0].getInvalidationStrategy(), "touch");
+      assert.equal(markers[0].isExclusive(), false);
+    });
+  });
 
   describe("::findWordsWithSubsequence and ::findWordsWithSubsequenceInRange", function () {
-    it("resolves with all words matching the given query", function (done) {
+    it("resolves with all words matching the given query", async () => {
       buffer = new TextBuffer("banana bandana ban_ana bandaid band bNa\nbanana");
-      buffer.findWordsWithSubsequence("bna", "_", 4).then(function (results) {
-        const expected = [
-          {
-            score: 29,
-            matchIndices: [0, 1, 2],
-            positions: [{ row: 0, column: 36 }],
-            word: "bNa",
-          },
-          {
-            score: 16,
-            matchIndices: [0, 2, 4],
-            positions: [{ row: 0, column: 15 }],
-            word: "ban_ana",
-          },
-          {
-            score: 12,
-            matchIndices: [0, 2, 3],
-            positions: [
-              { row: 0, column: 0 },
-              { row: 1, column: 0 },
-            ],
-            word: "banana",
-          },
-          {
-            score: 7,
-            matchIndices: [0, 5, 6],
-            positions: [{ row: 0, column: 7 }],
-            word: "bandana",
-          },
-        ];
-        // JSON serialization doesn't work properly with `SubsequenceMatch`
-        // results, so we use another strategy to test deep equality.
-        for (var i in results) {
-          var result = results[i];
-          for (var value = 0; value < result.length; value++) {
-            var prop = result[value];
-            expect(value).toEqual(expected[i][prop]);
-          }
+      const results = await buffer.findWordsWithSubsequence("bna", "_", 4);
+
+      const expected = [
+        {
+          score: 29,
+          matchIndices: [0, 1, 2],
+          positions: [{ row: 0, column: 36 }],
+          word: "bNa",
+        },
+        {
+          score: 16,
+          matchIndices: [0, 2, 4],
+          positions: [{ row: 0, column: 15 }],
+          word: "ban_ana",
+        },
+        {
+          score: 12,
+          matchIndices: [0, 2, 3],
+          positions: [
+            { row: 0, column: 0 },
+            { row: 1, column: 0 },
+          ],
+          word: "banana",
+        },
+        {
+          score: 7,
+          matchIndices: [0, 5, 6],
+          positions: [{ row: 0, column: 7 }],
+          word: "bandana",
+        },
+      ];
+      // JSON serialization doesn't work properly with `SubsequenceMatch`
+      // results, so we use another strategy to test deep equality.
+      for (var i in results) {
+        var result = results[i];
+        for (var value = 0; value < result.length; value++) {
+          var prop = result[value];
+          assert.deepEqual(value, expected[i][prop]);
         }
-        done();
-      });
+      }
     });
 
-    it("resolves with all words matching the given query and range", function (done) {
+    it("resolves with all words matching the given query and range", async () => {
       const range = { start: { column: 0, row: 0 }, end: { column: 22, row: 0 } };
       buffer = new TextBuffer("banana bandana ban_ana bandaid band bNa\nbanana");
-      buffer.findWordsWithSubsequenceInRange("bna", "_", 3, range).then(function (results) {
-        const expected = [
-          {
-            score: 16,
-            matchIndices: [0, 2, 4],
-            positions: [{ row: 0, column: 15 }],
-            word: "ban_ana",
-          },
-          {
-            score: 12,
-            matchIndices: [0, 2, 3],
-            positions: [{ row: 0, column: 0 }],
-            word: "banana",
-          },
-          {
-            score: 7,
-            matchIndices: [0, 5, 6],
-            positions: [{ row: 0, column: 7 }],
-            word: "bandana",
-          },
-        ];
-        // JSON serialization doesn't work properly with `SubsequenceMatch`
-        // results, so we use another strategy to test deep equality.
-        for (var i in results) {
-          var result = results[i];
-          for (var value = 0; value < result.length; value++) {
-            var prop = result[value];
-            expect(value).toEqual(expected[i][prop]);
-          }
+      const results = await buffer.findWordsWithSubsequenceInRange("bna", "_", 3, range);
+
+      const expected = [
+        {
+          score: 16,
+          matchIndices: [0, 2, 4],
+          positions: [{ row: 0, column: 15 }],
+          word: "ban_ana",
+        },
+        {
+          score: 12,
+          matchIndices: [0, 2, 3],
+          positions: [{ row: 0, column: 0 }],
+          word: "banana",
+        },
+        {
+          score: 7,
+          matchIndices: [0, 5, 6],
+          positions: [{ row: 0, column: 7 }],
+          word: "bandana",
+        },
+      ];
+      // JSON serialization doesn't work properly with `SubsequenceMatch`
+      // results, so we use another strategy to test deep equality.
+      for (var i in results) {
+        var result = results[i];
+        for (var value = 0; value < result.length; value++) {
+          var prop = result[value];
+          assert.deepEqual(value, expected[i][prop]);
         }
-        done();
-      });
+      }
     });
   });
 
   describe("::backwardsScanInRange(range, regex, fn)", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
-    describe("when given a regex with no global flag", () =>
+    describe("when given a regex with no global flag", () => {
       it("calls the iterator with the last match for the given regex in the given range", function () {
         const matches = [];
         const ranges = [];
@@ -4076,18 +4290,21 @@ three\
           },
         );
 
-        expect(matches.length).toBe(1);
-        expect(ranges.length).toBe(1);
+        assert.equal(matches.length, 1);
+        assert.equal(ranges.length, 1);
 
-        expect(matches[0][0]).toBe("current");
-        expect(matches[0][1]).toBe("rr");
-        expect(ranges[0]).toEqual([
-          [6, 34],
-          [6, 41],
-        ]);
-      }));
+        assert.equal(matches[0][0], "current");
+        assert.equal(matches[0][1], "rr");
+        assert.ok(
+          isEqual(ranges[0], [
+            [6, 34],
+            [6, 41],
+          ]),
+        );
+      });
+    });
 
-    describe("when given a regex with a global flag", () =>
+    describe("when given a regex with a global flag", () => {
       it("calls the iterator with each match for the given regex in the given range, starting with the last match", function () {
         const matches = [];
         const ranges = [];
@@ -4103,32 +4320,39 @@ three\
           },
         );
 
-        expect(matches.length).toBe(3);
-        expect(ranges.length).toBe(3);
+        assert.equal(matches.length, 3);
+        assert.equal(ranges.length, 3);
 
-        expect(matches[0][0]).toBe("current");
-        expect(matches[0][1]).toBe("rr");
-        expect(ranges[0]).toEqual([
-          [6, 34],
-          [6, 41],
-        ]);
+        assert.equal(matches[0][0], "current");
+        assert.equal(matches[0][1], "rr");
+        assert.ok(
+          isEqual(ranges[0], [
+            [6, 34],
+            [6, 41],
+          ]),
+        );
 
-        expect(matches[1][0]).toBe("current");
-        expect(matches[1][1]).toBe("rr");
-        expect(ranges[1]).toEqual([
-          [6, 6],
-          [6, 13],
-        ]);
+        assert.equal(matches[1][0], "current");
+        assert.equal(matches[1][1], "rr");
+        assert.ok(
+          isEqual(ranges[1], [
+            [6, 6],
+            [6, 13],
+          ]),
+        );
 
-        expect(matches[2][0]).toBe("current");
-        expect(matches[2][1]).toBe("rr");
-        expect(ranges[2]).toEqual([
-          [5, 6],
-          [5, 13],
-        ]);
-      }));
+        assert.equal(matches[2][0], "current");
+        assert.equal(matches[2][1], "rr");
+        assert.ok(
+          isEqual(ranges[2], [
+            [5, 6],
+            [5, 13],
+          ]),
+        );
+      });
+    });
 
-    describe("when the last regex match starts at the beginning of the range", () =>
+    describe("when the last regex match starts at the beginning of the range", () => {
       it("calls the iterator with the match", function () {
         let matches = [];
         let ranges = [];
@@ -4144,14 +4368,16 @@ three\
           },
         );
 
-        expect(matches.length).toBe(1);
-        expect(ranges.length).toBe(1);
+        assert.equal(matches.length, 1);
+        assert.equal(ranges.length, 1);
 
-        expect(matches[0][0]).toBe("quick");
-        expect(ranges[0]).toEqual([
-          [0, 4],
-          [0, 9],
-        ]);
+        assert.equal(matches[0][0], "quick");
+        assert.ok(
+          isEqual(ranges[0], [
+            [0, 4],
+            [0, 9],
+          ]),
+        );
 
         matches = [];
         ranges = [];
@@ -4167,18 +4393,21 @@ three\
           },
         );
 
-        expect(matches.length).toBe(1);
-        expect(ranges.length).toBe(1);
+        assert.equal(matches.length, 1);
+        assert.equal(ranges.length, 1);
 
-        expect(matches[0][0]).toBe("");
-        expect(ranges[0]).toEqual([
-          [0, 0],
-          [0, 0],
-        ]);
-      }));
+        assert.equal(matches[0][0], "");
+        assert.ok(
+          isEqual(ranges[0], [
+            [0, 0],
+            [0, 0],
+          ]),
+        );
+      });
+    });
 
     describe("when the first regex match exceeds the end of the range", function () {
-      describe("when the portion of the match within the range also matches the regex", () =>
+      describe("when the portion of the match within the range also matches the regex", () => {
         it("calls the iterator with the truncated match", function () {
           const matches = [];
           const ranges = [];
@@ -4194,25 +4423,30 @@ three\
             },
           );
 
-          expect(matches.length).toBe(2);
-          expect(ranges.length).toBe(2);
+          assert.equal(matches.length, 2);
+          assert.equal(ranges.length, 2);
 
-          expect(matches[0][0]).toBe("cur");
-          expect(matches[0][1]).toBe("r");
-          expect(ranges[0]).toEqual([
-            [6, 6],
-            [6, 9],
-          ]);
+          assert.equal(matches[0][0], "cur");
+          assert.equal(matches[0][1], "r");
+          assert.ok(
+            isEqual(ranges[0], [
+              [6, 6],
+              [6, 9],
+            ]),
+          );
 
-          expect(matches[1][0]).toBe("curr");
-          expect(matches[1][1]).toBe("rr");
-          expect(ranges[1]).toEqual([
-            [5, 6],
-            [5, 10],
-          ]);
-        }));
+          assert.equal(matches[1][0], "curr");
+          assert.equal(matches[1][1], "rr");
+          assert.ok(
+            isEqual(ranges[1], [
+              [5, 6],
+              [5, 10],
+            ]),
+          );
+        });
+      });
 
-      describe("when the portion of the match within the range does not matches the regex", () =>
+      describe("when the portion of the match within the range does not matches the regex", () => {
         it("does not call the iterator with the truncated match", function () {
           const matches = [];
           const ranges = [];
@@ -4228,19 +4462,22 @@ three\
             },
           );
 
-          expect(matches.length).toBe(1);
-          expect(ranges.length).toBe(1);
+          assert.equal(matches.length, 1);
+          assert.equal(ranges.length, 1);
 
-          expect(matches[0][0]).toBe("curre");
-          expect(matches[0][1]).toBe("rr");
-          expect(ranges[0]).toEqual([
-            [5, 6],
-            [5, 11],
-          ]);
-        }));
+          assert.equal(matches[0][0], "curre");
+          assert.equal(matches[0][1], "rr");
+          assert.ok(
+            isEqual(ranges[0], [
+              [5, 6],
+              [5, 11],
+            ]),
+          );
+        });
+      });
     });
 
-    describe("when the iterator calls the 'replace' control function with a replacement string", () =>
+    describe("when the iterator calls the 'replace' control function with a replacement string", () => {
       it("replaces each occurrence of the regex match with the string", function () {
         const ranges = [];
         buffer.backwardsScanInRange(
@@ -4257,26 +4494,34 @@ three\
           },
         );
 
-        expect(ranges[0]).toEqual([
-          [6, 34],
-          [6, 41],
-        ]);
-        expect(ranges[1]).toEqual([
-          [6, 6],
-          [6, 13],
-        ]);
-        expect(ranges[2]).toEqual([
-          [5, 6],
-          [5, 13],
-        ]);
+        assert.ok(
+          isEqual(ranges[0], [
+            [6, 34],
+            [6, 41],
+          ]),
+        );
+        assert.ok(
+          isEqual(ranges[1], [
+            [6, 6],
+            [6, 13],
+          ]),
+        );
+        assert.ok(
+          isEqual(ranges[2], [
+            [5, 6],
+            [5, 13],
+          ]),
+        );
 
-        expect(buffer.lineForRow(5)).toBe("      foo = items.shift();");
-        expect(buffer.lineForRow(6)).toBe(
+        assert.equal(buffer.lineForRow(5), "      foo = items.shift();");
+        assert.equal(
+          buffer.lineForRow(6),
           "      current < pivot ? left.push(foo) : right.push(current);",
         );
-      }));
+      });
+    });
 
-    describe("when the iterator calls the 'stop' control function", () =>
+    describe("when the iterator calls the 'stop' control function", () => {
       it("stops the traversal", function () {
         const ranges = [];
         buffer.backwardsScanInRange(
@@ -4293,16 +4538,21 @@ three\
           },
         );
 
-        expect(ranges.length).toBe(2);
-        expect(ranges[0]).toEqual([
-          [6, 34],
-          [6, 41],
-        ]);
-        expect(ranges[1]).toEqual([
-          [6, 6],
-          [6, 13],
-        ]);
-      }));
+        assert.equal(ranges.length, 2);
+        assert.ok(
+          isEqual(ranges[0], [
+            [6, 34],
+            [6, 41],
+          ]),
+        );
+        assert.ok(
+          isEqual(ranges[1], [
+            [6, 6],
+            [6, 13],
+          ]),
+        );
+      });
+    });
 
     describe("when called with a random range", () => {
       it("returns the same results as ::scanInRange, but in the opposite order", () => {
@@ -4341,8 +4591,8 @@ three\
               backwardRanges.unshift(range);
             });
 
-            expect(backwardRanges).toEqual(forwardRanges, `Seed: ${seed}`);
-            expect(backwardMatches).toEqual(forwardMatches, `Seed: ${seed}`);
+            assert.ok(isEqual(backwardRanges, forwardRanges), `Seed: ${seed}`);
+            assert.deepEqual(backwardMatches, forwardMatches, `Seed: ${seed}`);
           } else {
             var referenceBuffer = new TextBuffer({ text: buffer.getText() });
             referenceBuffer.scanInRange(regex, range, ({ matchText, replace }) =>
@@ -4353,7 +4603,7 @@ three\
               replace(matchText + "."),
             );
 
-            expect(buffer.getText()).toBe(referenceBuffer.getText(), `Seed: ${seed}`);
+            assert.equal(buffer.getText(), referenceBuffer.getText(), `Seed: ${seed}`);
           }
         }
       });
@@ -4370,12 +4620,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [1, 0],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [1, 0],
+            [1, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.backwardsScanInRange(
@@ -4386,12 +4638,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [1, 0],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [1, 0],
+            [1, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.backwardsScanInRange(
@@ -4402,12 +4656,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [1, 0],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [1, 0],
+            [1, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.backwardsScanInRange(
@@ -4418,12 +4674,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [0, 29],
-          [1, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [0, 29],
+            [1, 2],
+          ],
+        ]),
+      );
     });
 
     it("allows empty matches at the end of a range, when the range ends at column 0", function () {
@@ -4436,16 +4694,18 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [10, 0],
-          [10, 0],
-        ],
-        [
-          [9, 0],
-          [9, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [10, 0],
+            [10, 0],
+          ],
+          [
+            [9, 0],
+            [9, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.backwardsScanInRange(
@@ -4456,12 +4716,14 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [10, 0],
-          [10, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [10, 0],
+            [10, 0],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.backwardsScanInRange(
@@ -4472,16 +4734,18 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [10, 0],
-          [10, 0],
-        ],
-        [
-          [9, 0],
-          [9, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [10, 0],
+            [10, 0],
+          ],
+          [
+            [9, 0],
+            [9, 2],
+          ],
+        ]),
+      );
 
       ranges.length = 0;
       buffer.backwardsScanInRange(
@@ -4492,94 +4756,100 @@ three\
         ],
         ({ range }) => ranges.push(range),
       );
-      expect(ranges).toEqual([
-        [
-          [10, 0],
-          [10, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(ranges, [
+          [
+            [10, 0],
+            [10, 0],
+          ],
+        ]),
+      );
     });
   });
 
   describe("::characterIndexForPosition(position) on a loaded buffer", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
     it("returns the total number of characters that precede the given position", function () {
-      expect(buffer.characterIndexForPosition([0, 0])).toBe(0);
-      expect(buffer.characterIndexForPosition([0, 1])).toBe(1);
-      expect(buffer.characterIndexForPosition([0, 29])).toBe(29);
-      expect(buffer.characterIndexForPosition([1, 0])).toBe(30);
-      expect(buffer.characterIndexForPosition([2, 0])).toBe(61);
-      expect(buffer.characterIndexForPosition([12, 2])).toBe(408);
-      expect(buffer.characterIndexForPosition([Infinity])).toBe(408);
+      assert.equal(buffer.characterIndexForPosition([0, 0]), 0);
+      assert.equal(buffer.characterIndexForPosition([0, 1]), 1);
+      assert.equal(buffer.characterIndexForPosition([0, 29]), 29);
+      assert.equal(buffer.characterIndexForPosition([1, 0]), 30);
+      assert.equal(buffer.characterIndexForPosition([2, 0]), 61);
+      assert.equal(buffer.characterIndexForPosition([12, 2]), 408);
+      assert.equal(buffer.characterIndexForPosition([Infinity]), 408);
     });
 
-    describe("when the buffer contains crlf line endings", () =>
+    describe("when the buffer contains crlf line endings", () => {
       it("returns the total number of characters that precede the given position", function () {
         buffer.setText("line1\r\nline2\nline3\r\nline4");
-        expect(buffer.characterIndexForPosition([1])).toBe(7);
-        expect(buffer.characterIndexForPosition([2])).toBe(13);
-        expect(buffer.characterIndexForPosition([3])).toBe(20);
-      }));
+        assert.equal(buffer.characterIndexForPosition([1]), 7);
+        assert.equal(buffer.characterIndexForPosition([2]), 13);
+        assert.equal(buffer.characterIndexForPosition([3]), 20);
+      });
+    });
   });
 
   describe("::positionForCharacterIndex(position)", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
     it("returns the position based on character index", function () {
-      expect(buffer.positionForCharacterIndex(0)).toEqual([0, 0]);
-      expect(buffer.positionForCharacterIndex(1)).toEqual([0, 1]);
-      expect(buffer.positionForCharacterIndex(29)).toEqual([0, 29]);
-      expect(buffer.positionForCharacterIndex(30)).toEqual([1, 0]);
-      expect(buffer.positionForCharacterIndex(61)).toEqual([2, 0]);
-      expect(buffer.positionForCharacterIndex(408)).toEqual([12, 2]);
+      assert.ok(isEqual(buffer.positionForCharacterIndex(0), [0, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(1), [0, 1]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(29), [0, 29]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(30), [1, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(61), [2, 0]));
+      assert.ok(isEqual(buffer.positionForCharacterIndex(408), [12, 2]));
     });
 
-    describe("when the buffer contains crlf line endings", () =>
+    describe("when the buffer contains crlf line endings", () => {
       it("returns the position based on character index", function () {
         buffer.setText("line1\r\nline2\nline3\r\nline4");
-        expect(buffer.positionForCharacterIndex(7)).toEqual([1, 0]);
-        expect(buffer.positionForCharacterIndex(13)).toEqual([2, 0]);
-        expect(buffer.positionForCharacterIndex(20)).toEqual([3, 0]);
-      }));
+        assert.ok(isEqual(buffer.positionForCharacterIndex(7), [1, 0]));
+        assert.ok(isEqual(buffer.positionForCharacterIndex(13), [2, 0]));
+        assert.ok(isEqual(buffer.positionForCharacterIndex(20), [3, 0]));
+      });
+    });
   });
 
   describe("::isEmpty()", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
     it("returns true for an empty buffer", function () {
       buffer.setText("");
-      expect(buffer.isEmpty()).toBeTruthy();
+      assert.ok(buffer.isEmpty());
     });
 
     it("returns false for a non-empty buffer", function () {
       buffer.setText("a");
-      expect(buffer.isEmpty()).toBeFalsy();
+      assert.ok(!buffer.isEmpty());
       buffer.setText("a\nb\nc");
-      expect(buffer.isEmpty()).toBeFalsy();
+      assert.ok(!buffer.isEmpty());
       buffer.setText("\n");
-      expect(buffer.isEmpty()).toBeFalsy();
+      assert.ok(!buffer.isEmpty());
     });
   });
 
   describe("::hasAstral()", function () {
-    it("returns true for buffers containing surrogate pairs", () =>
-      expect(new TextBuffer("hooray 😄").hasAstral()).toBeTruthy());
+    it("returns true for buffers containing surrogate pairs", () => {
+      return assert.ok(new TextBuffer("hooray 😄").hasAstral());
+    });
 
-    it("returns false for buffers that do not contain surrogate pairs", () =>
-      expect(new TextBuffer("nope").hasAstral()).toBeFalsy());
+    it("returns false for buffers that do not contain surrogate pairs", () => {
+      return assert.ok(!new TextBuffer("nope").hasAstral());
+    });
   });
 
-  describe("::onWillChange(callback)", () =>
+  describe("::onWillChange(callback)", () => {
     it("notifies observers before a transaction, an undo or a redo", function () {
       let changeCount = 0;
       let expectedText = "";
@@ -4588,40 +4858,41 @@ three\
       const checkpoint = buffer.createCheckpoint();
 
       buffer.onWillChange(function (_change) {
-        expect(buffer.getText()).toBe(expectedText);
+        assert.equal(buffer.getText(), expectedText);
         changeCount++;
       });
 
       buffer.append("a");
-      expect(changeCount).toBe(1);
+      assert.equal(changeCount, 1);
       expectedText = "a";
 
       buffer.transact(function () {
         buffer.append("b");
         buffer.append("c");
       });
-      expect(changeCount).toBe(2);
+      assert.equal(changeCount, 2);
       expectedText = "abc";
 
       // Empty transactions do not cause onWillChange listeners to be called
       buffer.transact(function () {});
-      expect(changeCount).toBe(2);
+      assert.equal(changeCount, 2);
 
       buffer.undo();
-      expect(changeCount).toBe(3);
+      assert.equal(changeCount, 3);
       expectedText = "a";
 
       buffer.redo();
-      expect(changeCount).toBe(4);
+      assert.equal(changeCount, 4);
       expectedText = "abc";
 
       buffer.revertToCheckpoint(checkpoint);
-      expect(changeCount).toBe(5);
-    }));
+      assert.equal(changeCount, 5);
+    });
+  });
 
   describe("::onDidChange(callback)", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
@@ -4779,18 +5050,18 @@ three\
       ]);
     });
 
-    it("doesn't notify observers after an empty transaction", function () {
-      const didChangeTextSpy = jasmine.createSpy();
+    it("doesn't notify observers after an empty transaction", function (t) {
+      const didChangeTextSpy = t.mock.fn();
       buffer.onDidChange(didChangeTextSpy);
       buffer.transact(function () {});
-      expect(didChangeTextSpy).not.toHaveBeenCalled();
+      assert.equal(didChangeTextSpy.mock.callCount(), 0);
     });
 
-    it("doesn't throw an error when clearing the undo stack within a transaction", function () {
+    it("doesn't throw an error when clearing the undo stack within a transaction", function (t) {
       let didChangeTextSpy;
-      buffer.onDidChange((didChangeTextSpy = jasmine.createSpy()));
-      expect(() => buffer.transact(() => buffer.clearUndoStack())).not.toThrowError();
-      expect(didChangeTextSpy).not.toHaveBeenCalled();
+      buffer.onDidChange((didChangeTextSpy = t.mock.fn()));
+      assert.doesNotThrow(() => buffer.transact(() => buffer.clearUndoStack()));
+      assert.equal(didChangeTextSpy.mock.callCount(), 0);
     });
   });
 
@@ -4799,17 +5070,19 @@ three\
 
     const wait = (milliseconds, callback) => setTimeout(callback, milliseconds);
 
-    beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+    beforeEach(function (t) {
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
       delay = buffer.stoppedChangingDelay;
-      didStopChangingCallback = jasmine.createSpy("didStopChangingCallback");
+      didStopChangingCallback = t.mock.fn();
       buffer.onDidStopChanging(didStopChangingCallback);
     });
 
-    it("notifies observers after a delay passes following changes", function (done) {
+    it("notifies observers after a delay passes following changes", async () => {
+      const finished = Promise.withResolvers();
+
       buffer.insert([0, 0], "a");
-      expect(didStopChangingCallback).not.toHaveBeenCalled();
+      assert.equal(didStopChangingCallback.mock.callCount(), 0);
 
       wait(delay / 2, function () {
         buffer.transact(() =>
@@ -4819,14 +5092,14 @@ three\
             buffer.insert([1, 1], "d");
           }),
         );
-        expect(didStopChangingCallback).not.toHaveBeenCalled();
+        assert.equal(didStopChangingCallback.mock.callCount(), 0);
 
         wait(delay / 2, function () {
-          expect(didStopChangingCallback).not.toHaveBeenCalled();
+          assert.equal(didStopChangingCallback.mock.callCount(), 0);
 
           wait(delay, function () {
-            expect(didStopChangingCallback).toHaveBeenCalled();
-            assertChangesEqual(didStopChangingCallback.calls.mostRecent().args[0].changes, [
+            assert.notEqual(didStopChangingCallback.mock.callCount(), 0);
+            assertChangesEqual(didStopChangingCallback.mock.calls.at(-1).arguments[0].changes, [
               {
                 oldRange: [
                   [0, 0],
@@ -4853,12 +5126,12 @@ three\
               },
             ]);
 
-            didStopChangingCallback.calls.reset();
+            didStopChangingCallback.mock.resetCalls();
             buffer.undo();
             buffer.undo();
             wait(delay * 2, function () {
-              expect(didStopChangingCallback).toHaveBeenCalled();
-              assertChangesEqual(didStopChangingCallback.calls.mostRecent().args[0].changes, [
+              assert.notEqual(didStopChangingCallback.mock.callCount(), 0);
+              assertChangesEqual(didStopChangingCallback.mock.calls.at(-1).arguments[0].changes, [
                 {
                   oldRange: [
                     [0, 0],
@@ -4884,14 +5157,18 @@ three\
                   newText: "",
                 },
               ]);
-              done();
+              finished.resolve();
             });
           });
         });
       });
+
+      await finished.promise;
     });
 
-    it("provides the correct changes when the buffer is mutated in the onDidChange callback", function (done) {
+    it("provides the correct changes when the buffer is mutated in the onDidChange callback", async () => {
+      const finished = Promise.withResolvers();
+
       buffer.onDidChange(function ({ changes }) {
         switch (changes[0].newText) {
           case "a":
@@ -4909,8 +5186,8 @@ three\
       buffer.insert([0, 0], "a");
 
       wait(delay * 2, function () {
-        expect(didStopChangingCallback).toHaveBeenCalled();
-        assertChangesEqual(didStopChangingCallback.calls.mostRecent().args[0].changes, [
+        assert.notEqual(didStopChangingCallback.mock.callCount(), 0);
+        assertChangesEqual(didStopChangingCallback.mock.calls.at(-1).arguments[0].changes, [
           {
             oldRange: [
               [0, 0],
@@ -4924,23 +5201,25 @@ three\
             newText: "abcd",
           },
         ]);
-        done();
+        finished.resolve();
       });
+
+      await finished.promise;
     });
   });
 
   describe("::append(text)", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
     it("adds text to the end of the buffer", function () {
       buffer.setText("");
       buffer.append("a");
-      expect(buffer.getText()).toBe("a");
+      assert.equal(buffer.getText(), "a");
       buffer.append("b\nc");
-      expect(buffer.getText()).toBe("ab\nc");
+      assert.equal(buffer.getText(), "ab\nc");
     });
   });
 
@@ -4969,21 +5248,21 @@ three\
       };
 
       buffer.setLanguageMode(languageMode1);
-      expect(languageMode1.alive).toBe(true);
-      expect(languageMode2.alive).toBe(true);
+      assert.equal(languageMode1.alive, true);
+      assert.equal(languageMode2.alive, true);
 
       buffer.setLanguageMode(languageMode2);
-      expect(languageMode1.alive).toBe(false);
-      expect(languageMode2.alive).toBe(true);
+      assert.equal(languageMode1.alive, false);
+      assert.equal(languageMode2.alive, true);
 
       buffer.destroy();
-      expect(languageMode1.alive).toBe(false);
-      expect(languageMode2.alive).toBe(false);
+      assert.equal(languageMode1.alive, false);
+      assert.equal(languageMode2.alive, false);
     });
 
     it("notifies ::onDidChangeLanguageMode observers when the language mode changes", function () {
       buffer = new TextBuffer();
-      expect(buffer.getLanguageMode() instanceof NullLanguageMode).toBe(true);
+      assert.equal(buffer.getLanguageMode() instanceof NullLanguageMode, true);
 
       const events = [];
       buffer.onDidChangeLanguageMode((newMode, oldMode) => events.push({ newMode, oldMode }));
@@ -4995,62 +5274,67 @@ three\
       };
 
       buffer.setLanguageMode(languageMode);
-      expect(buffer.getLanguageMode()).toBe(languageMode);
-      expect(events.length).toBe(1);
-      expect(events[0].newMode).toBe(languageMode);
-      expect(events[0].oldMode instanceof NullLanguageMode).toBe(true);
+      assert.equal(buffer.getLanguageMode(), languageMode);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].newMode, languageMode);
+      assert.equal(events[0].oldMode instanceof NullLanguageMode, true);
 
       buffer.setLanguageMode(null);
-      expect(buffer.getLanguageMode() instanceof NullLanguageMode).toBe(true);
-      expect(events.length).toBe(2);
-      expect(events[1].newMode).toBe(buffer.getLanguageMode());
-      expect(events[1].oldMode).toBe(languageMode);
+      assert.equal(buffer.getLanguageMode() instanceof NullLanguageMode, true);
+      assert.equal(events.length, 2);
+      assert.equal(events[1].newMode, buffer.getLanguageMode());
+      assert.equal(events[1].oldMode, languageMode);
     });
   });
 
   describe("line ending support", function () {
     beforeEach(function () {
-      const filePath = require.resolve("./fixtures/sample.js");
+      const filePath = require.resolve("../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
     });
 
-    describe(".getText()", () =>
+    describe(".getText()", () => {
       it("returns the text with the corrent line endings for each row", function () {
         buffer.setText("a\r\nb\nc");
-        expect(buffer.getText()).toBe("a\r\nb\nc");
+        assert.equal(buffer.getText(), "a\r\nb\nc");
         buffer.setText("a\r\nb\nc\n");
-        expect(buffer.getText()).toBe("a\r\nb\nc\n");
-      }));
+        assert.equal(buffer.getText(), "a\r\nb\nc\n");
+      });
+    });
 
-    describe("when editing a line", () =>
+    describe("when editing a line", () => {
       it("preserves the existing line ending", function () {
         buffer.setText("a\r\nb\nc");
         buffer.insert([0, 1], "1");
-        expect(buffer.getText()).toBe("a1\r\nb\nc");
-      }));
+        assert.equal(buffer.getText(), "a1\r\nb\nc");
+      });
+    });
 
     describe("when inserting text with multiple lines", function () {
-      describe("when the current line has a line ending", () =>
+      describe("when the current line has a line ending", () => {
         it("uses the same line ending as the line where the text is inserted", function () {
           buffer.setText("a\r\n");
           buffer.insert([0, 1], "hello\n1\n\n2");
-          expect(buffer.getText()).toBe("ahello\r\n1\r\n\r\n2\r\n");
-        }));
+          assert.equal(buffer.getText(), "ahello\r\n1\r\n\r\n2\r\n");
+        });
+      });
 
       describe("when the current line has no line ending (because it's the last line of the buffer)", function () {
-        describe("when the buffer contains only a single line", () =>
+        describe("when the buffer contains only a single line", () => {
           it("honors the line endings in the inserted text", function () {
             buffer.setText("initialtext");
             buffer.append("hello\n1\r\n2\n");
-            expect(buffer.getText()).toBe("initialtexthello\n1\r\n2\n");
-          }));
+            assert.equal(buffer.getText(), "initialtexthello\n1\r\n2\n");
+          });
+        });
 
-        describe("when the buffer contains a preceding line", () =>
+        describe("when the buffer contains a preceding line", () => {
           it("uses the line ending of the preceding line", function () {
             buffer.setText("\ninitialtext");
             buffer.append("hello\n1\r\n2\n");
-            expect(buffer.getText()).toBe("\ninitialtexthello\n1\n2\n");
-          }));
+            assert.equal(buffer.getText(), "\ninitialtexthello\n1\n2\n");
+          });
+        });
       });
     });
 
@@ -5058,47 +5342,52 @@ three\
       it("uses the given line ending when normalizing, rather than inferring one from the surrounding text", function () {
         buffer = new TextBuffer({ text: "a \r\n" });
 
-        expect(buffer.getPreferredLineEnding()).toBe(null);
+        assert.equal(buffer.getPreferredLineEnding(), null);
         buffer.append(" b \n");
-        expect(buffer.getText()).toBe("a \r\n b \r\n");
+        assert.equal(buffer.getText(), "a \r\n b \r\n");
 
         buffer.setPreferredLineEnding("\n");
-        expect(buffer.getPreferredLineEnding()).toBe("\n");
+        assert.equal(buffer.getPreferredLineEnding(), "\n");
         buffer.append(" c \n");
-        expect(buffer.getText()).toBe("a \r\n b \r\n c \n");
+        assert.equal(buffer.getText(), "a \r\n b \r\n c \n");
 
         buffer.setPreferredLineEnding(null);
         buffer.append(" d \r\n");
-        expect(buffer.getText()).toBe("a \r\n b \r\n c \n d \n");
+        assert.equal(buffer.getText(), "a \r\n b \r\n c \n d \n");
       });
 
-      it("persists across serialization and deserialization", function (done) {
+      it("persists across serialization and deserialization", async () => {
         const bufferA = new TextBuffer();
         bufferA.setPreferredLineEnding("\r\n");
 
-        deserializeBuffer(bufferA.serialize()).then(function (bufferB) {
-          expect(bufferB.getPreferredLineEnding()).toBe("\r\n");
-          done();
-        });
+        const bufferB = await deserializeBuffer(bufferA.serialize());
+
+        assert.equal(bufferB.getPreferredLineEnding(), "\r\n");
       });
     });
   });
 });
 
 describe("when a buffer is already open", () => {
-  const filePath = path.join(__dirname, "fixtures", "sample.js");
+  const filePath = path.join(
+    require("node:path").resolve(__dirname, "../../spec"),
+    "fixtures",
+    "sample.js",
+  );
   let buffer;
   beforeEach(() => {
     buffer = new TextBuffer();
   });
-  afterEach(() => buffer.destroy());
+  afterEach(() => {
+    return buffer.destroy();
+  });
 
   it("replaces foo( with bar( using /\bfoo\\(\b/gim", () => {
     buffer.setPath(filePath);
     buffer.setText("foo(x)");
     buffer.replace(/\bfoo\(\b/gim, "bar(");
 
-    expect(buffer.getText()).toBe("bar(x)");
+    assert.equal(buffer.getText(), "bar(x)");
   });
 
   describe("Texts should be replaced properly with strings containing literals when using the regex option", () => {
@@ -5110,26 +5399,26 @@ describe("when a buffer is already open", () => {
         "tstat_set_curr_setpoint($1, $2);",
       );
 
-      expect(buffer.getText()).toBe("tstat_set_curr_setpoint(HEAT_EN, new_tptr->heat_limit);");
+      assert.equal(buffer.getText(), "tstat_set_curr_setpoint(HEAT_EN, new_tptr->heat_limit);");
     });
 
     it("leaves unrelated text unchanged", () => {
       buffer.setText("example/project-name");
       buffer.replace(/\.(example)\./, "$1");
 
-      expect(buffer.getText()).toBe("example/project-name");
+      assert.equal(buffer.getText(), "example/project-name");
     });
   });
 });
 
 function assertChangesEqual(actualChanges, expectedChanges) {
-  expect(actualChanges.length).toBe(expectedChanges.length);
+  assert.equal(actualChanges.length, expectedChanges.length);
   for (let i = 0; i < actualChanges.length; i++) {
     var actualChange = actualChanges[i];
     var expectedChange = expectedChanges[i];
-    expect(actualChange.oldRange).toEqual(expectedChange.oldRange);
-    expect(actualChange.newRange).toEqual(expectedChange.newRange);
-    expect(actualChange.oldText).toEqual(expectedChange.oldText);
-    expect(actualChange.newText).toEqual(expectedChange.newText);
+    assert.ok(isEqual(actualChange.oldRange, expectedChange.oldRange));
+    assert.ok(isEqual(actualChange.newRange, expectedChange.newRange));
+    assert.deepEqual(actualChange.oldText, expectedChange.oldText);
+    assert.deepEqual(actualChange.newText, expectedChange.newText);
   }
 }

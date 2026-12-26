@@ -131,12 +131,15 @@ test("all CI renderer sessions check completion, with the same Electron argument
   for (const name of [
     "Test embedded syntax input with the worker backend",
     "Test offscreen spec window",
-    "Run Node integration tests in the editor",
     "Run editor specs",
     "Run bundled package specs",
   ]) {
     assert.match(steps.find((step) => step.name === name).run, /node script\/test-renderer\.js /);
   }
+  assert.match(
+    steps.find((step) => step.name === "Run editor specs").run,
+    /test-renderer\.js test\/integration/,
+  );
   assert.equal(
     require("../package.json").scripts.start,
     "electron --no-sandbox --enable-logging . -f --dev",

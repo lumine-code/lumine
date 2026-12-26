@@ -282,12 +282,6 @@ jobs:
         shell: bash
         timeout-minutes: 5
         run: env CI= node script/test-renderer.js test/integration/spec-window-rendering.test.js
-      - name: Run Node integration tests in the editor
-        shell: bash
-        run: |
-          prefix=""
-          if [ "$RUNNER_OS" = "Linux" ]; then prefix="xvfb-run --auto-servernum"; fi
-          $prefix node script/test-renderer.js test/integration
       - name: Test trusted scrollbar wheel input
         shell: bash
         timeout-minutes: 5
@@ -344,7 +338,7 @@ jobs:
           if command -v timeout >/dev/null 2>&1; then guard="timeout 2700"
           elif command -v gtimeout >/dev/null 2>&1; then guard="gtimeout 2700"
           else guard=""; fi
-          $guard $prefix node script/test-renderer.js spec
+          $guard $prefix node script/test-renderer.js test/integration
       # Each bundled suite gets a fresh renderer. During migration, preserve
       # both the Node and legacy suites, including their failure statuses.
       - name: Run bundled package specs

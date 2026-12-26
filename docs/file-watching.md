@@ -99,7 +99,7 @@ node benchmark/file-watch-benchmark.js
 
 Repository event routing builds one fresh shared-metadata index per batch. Its construction visits each repository once and indexes its current metadata aliases; each distinct event directory then walks lexical path ancestors and the repositories that actually match them. Working-tree and private Git lookups use their existing ownership maps. This avoids scanning the entire repository fleet for each event directory while preserving enclosing repositories, submodules, worktrees and newly discovered metadata aliases without renderer filesystem reads.
 
-The routing benchmark uses 128 and 512 synthetic repositories, including linked worktrees, and batches of 1000 and 8000 distinct working-tree or metadata directories. It reports entry visits, routing lookups and uninstrumented timing samples. Set `LUMINE_REPOSITORY_ROUTING_RUNS` to an integer from 1 to 10 to choose the sample count; the default is three. Deterministic routing-work bounds are covered by `spec/repository-routing-performance-spec.js`, while reported latency varies with the machine and concurrent load.
+The routing benchmark uses 128 and 512 synthetic repositories, including linked worktrees, and batches of 1000 and 8000 distinct working-tree or metadata directories. It reports entry visits, routing lookups and uninstrumented timing samples. Set `LUMINE_REPOSITORY_ROUTING_RUNS` to an integer from 1 to 10 to choose the sample count; the default is three. Deterministic routing-work bounds are covered by `test/integration/repository-routing-performance.test.js`, while reported latency varies with the machine and concurrent load.
 
 ```sh
 node benchmark/repository-routing-benchmark.js
