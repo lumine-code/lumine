@@ -170,7 +170,43 @@ module.exports = class ItemOpenRequestManager {
   }
 
   shouldOpenInBackground(request, pane) {
-    return request.keepWhenLate && this.#paneSequences.get(pane) > request.sequence;
+    return (
+      request.keepWhenLate &&
+      (request.selectionChanged || this.#paneSequences.get(pane) > request.sequence)
+    );
+  }
+
+  observeFileLoad(request) {
+    const pane = request.pane;
+    if (
+      !request.active ||
+      !this.isCurrent(request) ||
+      !pane.isActive() ||
+      this.shouldOpenInBackground(request, pane)
+    )
+      return;
+    // A tab click uses Pane.activateItem directly. It does not create a
+    // newer workspace request, but still takes priority over a slow read.
+    const leave = () => {
+      if (request.track) request.controller.abort();
+      else request.selectionChanged = true;
+      this.stopTracking(request);
+    };
+    const subscriptions = request.subscriptions;
+    addSubscription(
+      subscriptions,
+      pane.onDidChangeActiveItem((item) => {
+        if (item) leave();
+      }),
+    );
+    addSubscription(
+      subscriptions,
+      pane.onDidChangeActive((active) => {
+        if (!active) leave();
+      }),
+    );
+    const progress = pane.element?.beginFileProgress(request.filePath);
+    if (progress) addSubscription(subscriptions, progress);
   }
 
   activate(request, pane = request?.pane) {

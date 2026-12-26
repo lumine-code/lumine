@@ -115,6 +115,28 @@ lumine-pane-container {
         left: 0;
       }
     }
+
+    > .pane-file-progress {
+      position: absolute;
+      inset: auto 0 0;
+      z-index: 3;
+      height: 2px;
+      overflow: hidden;
+      pointer-events: none;
+
+      &::before {
+        display: block;
+        width: 100%;
+        height: 100%;
+        background-color: var(--accent-indicator-color);
+        content: "";
+
+        @media (prefers-reduced-motion: no-preference) {
+          width: 33.333%;
+          animation: lumine-file-progress 1.4s ease-in-out infinite alternate;
+        }
+      }
+    }
   }
 
   /* Keep the empty editor surface identifiable without turning it into a
@@ -215,6 +237,12 @@ lumine-pane-container {
     height: 6px;
     transform: none;
     transition: none;
+  }
+}
+
+@keyframes lumine-file-progress {
+  to {
+    transform: translateX(200%);
   }
 }
 

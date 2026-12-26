@@ -1,8 +1,9 @@
 const path = require("path");
-const { CompositeDisposable } = require("@lumine-code/event-kit");
+const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 
 class PaneElement extends HTMLElement {
   #activation = 0;
+  #fileProgress;
 
   constructor() {
     super();
@@ -111,6 +112,29 @@ class PaneElement extends HTMLElement {
 
   getModel() {
     return this.model;
+  }
+
+  beginFileProgress(filePath) {
+    this.#fileProgress?.dispose();
+    if (!this.isConnected) return;
+    const owner = this.ownerDocument.defaultView;
+    let bar;
+    const timer = owner.setTimeout(() => {
+      if (this.#fileProgress !== pending || !this.isConnected) return;
+      bar = this.ownerDocument.createElement("div");
+      bar.className = "pane-file-progress loading-indicator";
+      bar.dataset.loadingReady = "";
+      bar.setAttribute("role", "progressbar");
+      bar.setAttribute("aria-label", `Opening ${path.basename(filePath)}`);
+      this.append(bar);
+    }, 200);
+    const pending = new Disposable(() => {
+      owner.clearTimeout(timer);
+      bar?.remove();
+      if (this.#fileProgress === pending) this.#fileProgress = null;
+    });
+    this.#fileProgress = pending;
+    return pending;
   }
 
   // Temporary presentations retain a slot in the model's split layout.
@@ -304,6 +328,7 @@ class PaneElement extends HTMLElement {
 
   paneDestroyed() {
     this.#activation++;
+    this.#fileProgress?.dispose();
     if (this.visibleItemView?.parentNode === this.itemViews)
       this.visibleItemView.removeAttribute("data-active-pane-item");
     this.itemViewsByItem.clear();

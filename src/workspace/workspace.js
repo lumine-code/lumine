@@ -3858,6 +3858,10 @@ module.exports = class Workspace extends Model {
     if (!isCurrent()) return;
     const filePath = normalizePathOpening(this.project.resolvePath(uri)).uri;
 
+    // A tree preview changes the visible item while leaving keyboard focus
+    // in the tree. Only activateItem:false denotes a background read.
+    if (openRequest?.filePath && !options.split && options.activateItem !== false)
+      this.#itemOpenRequests.observeFileLoad(openRequest);
     const signal = openRequest?.controller.signal ?? options.signal;
     const fileSize =
       filePath == null ? -1 : await this.#textFileProbe.size(filePath, isCurrent, signal);
