@@ -6,6 +6,27 @@ const { pathToFileURL } = require("url");
 const TextEditor = require("../../../src/editor/text-editor");
 
 describe("Renders Markdown", () => {
+  for (const block of [
+    "> quote\n>\n> > nested",
+    "- first\n  - nested\n- last",
+    "1. first\n2. last",
+  ]) {
+    it(
+      "keeps the paragraph after a suppressed block in strict mode: " + JSON.stringify(block),
+      () => {
+        const output = lumine.tools.markdown.render("Before\n\n" + block + "\n\n**After**", {
+          disableMode: "strict",
+        });
+        assert.equal(output, "<p>Before</p>\n<p><strong>After</strong></p>\n");
+      },
+    );
+  }
+
+  it("recognizes a permitted line break after formatted text", () => {
+    const output = lumine.tools.markdown.render("**Before**<br/>After", { disableMode: "strict" });
+    assert.equal(output, "<p><strong>Before</strong><br>After</p>\n");
+  });
+
   describe("properly when given no opts", () => {
     it("handles bold", () => {
       assert.equal(

@@ -1,124 +1,40 @@
-const path = require("path");
-const fs = require("fs");
-const { pathToFileURL } = require("url");
+"use strict";
+
 const { renderEditorLines } = require("./highlight-text");
 const MarkdownIt = require("markdown-it");
+const applyExtensions = require("./markdown/extensions");
+const withFrontMatter = require("./markdown/front-matter");
+const applyLinks = require("./markdown/links");
+const useStrictMode = require("./markdown/strict");
 
-// Helper Markdown Components
-const mdComponents = {
-  deps: {
-    domPurify: null,
-    yaml: null,
-    markdownItEmoji: null,
-  },
-  // Regex Declarations
-  reg: {
-    localLinks: {
-      currentDir: new RegExp(/^\.\//),
-      rootDir: new RegExp(/^\//),
-    },
-    globalLinks: {
-      base64: new RegExp(/^data:image\/.*;base64/, "i"),
-    },
-  },
-};
-
-function addGitHubHeadingLinks(markdown) {
-  const sluggerModule = require("github-slugger");
-  const slugger = new (sluggerModule.default ?? sluggerModule)();
-  let Token;
-  markdown.core.ruler.push("github_heading_links", (state) => {
-    Token = state.Token;
-  });
-
-  markdown.renderer.rules.heading_open = (tokens, index, options, env, renderer) => {
-    const children = tokens[index + 1].children;
-    if (children?.length) {
-      // Slug emoji aliases and preserve the spacing between rendered text fragments.
-      const inline = children.map((token) =>
-        token.type === "emoji" ? { ...token, content: token.markup } : token,
-      );
-      const text = renderer
-        .renderInline(inline, options, env)
-        .split(/<[^>]+>/)
-        .map((fragment) => fragment.trim())
-        .filter(Boolean)
-        .join(" ")
-        .replace(/&[a-z#][a-z0-9]{1,31};/gi, (entity) => markdown.utils.unescapeAll(entity))
-        .replace(/[<>]/g, "");
-      const slug = slugger.slug(text);
-      const link = new Token("link_open", "a", 1);
-      // Prefix the id so it survives DOMPurify. GitHub links keep the bare fragment.
-      link.attrSet("id", `user-content-${slug}`);
-      link.attrSet("class", "anchor");
-      link.attrSet("href", `#${slug}`);
-      link.attrSet("aria-hidden", "true");
-      children.unshift(link, new Token("link_close", "a", -1));
+function createRenderer(opts) {
+  const md = new MarkdownIt({ html: opts.html, breaks: opts.breaks });
+  // Support more image/link formats by default
+  const defaultValidateLink = md.validateLink;
+  md.validateLink = (url) => {
+    if (defaultValidateLink(url)) {
+      return true;
     }
 
-    return renderer.renderToken(tokens, index, options);
+    if (opts.allowFileProtocol && /^file:/i.test(url)) {
+      return true;
+    }
+
+    if (/^data:image\/svg\+xml;/.test(url)) {
+      return true;
+    }
+
+    return false;
   };
-}
-
-function parseFrontMatter(content) {
-  const opening = /^\uFEFF?---(?:(yaml|yml|json))?[ \t]*\r?\n/.exec(content);
-  if (!opening) return { content, data: null };
-  const remainder = content.slice(opening[0].length);
-  const closing = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m.exec(remainder);
-  if (!closing) return { content, data: null };
-
-  const source = remainder.slice(0, closing.index);
-  let data;
-  if (opening[1] === "json") {
-    data = source.trim() ? JSON.parse(source) : null;
-  } else {
-    mdComponents.deps.yaml ??= require("yaml");
-    data = mdComponents.deps.yaml.parse(source);
-  }
-  return { content: remainder.slice(closing.index + closing[0].length), data };
-}
-
-function addTaskListCheckboxes(markdown, { taskCheckboxDisabled, taskCheckboxDivWrap }) {
-  markdown.core.ruler.after("inline", "task_list_checkboxes", ({ tokens, Token }) => {
-    const makeToken = (type, tag, nesting, attrs = null) =>
-      Object.assign(new Token(type, tag, nesting), { attrs });
-    let nextId = 0;
-    for (let index = 2; index < tokens.length; index++) {
-      const inline = tokens[index];
-      const item = tokens[index - 2];
-      if (
-        inline.type !== "inline" ||
-        tokens[index - 1].type !== "paragraph_open" ||
-        item.type !== "list_item_open"
-      ) {
-        continue;
-      }
-      const marker = /^\[([xX \u00a0])\][ \u00a0]/.exec(inline.content);
-      if (!marker) continue;
-
-      const id = `cbx_${nextId++}`;
-      const checkbox = makeToken("checkbox_input", "input", 0, [
-        ["type", "checkbox"],
-        ["id", id],
-      ]);
-      if (marker[1].toLowerCase() === "x") checkbox.attrPush(["checked", "true"]);
-      if (taskCheckboxDisabled === true) checkbox.attrPush(["disabled", "true"]);
-      const children = inline.children;
-      children[0].content = children[0].content.slice(3);
-      children.unshift(checkbox, makeToken("label_open", "label", 1, [["for", id]]));
-      children.push(makeToken("label_close", "label", -1));
-      if (taskCheckboxDivWrap) {
-        children.unshift(makeToken("checkbox_open", "div", 0, [["class", "checkbox"]]));
-        children.push(makeToken("checkbox_close", "div", -1));
-      }
-      item.attrSet("class", "task-list-item");
-      for (let parent = index - 3; parent >= 0; parent--) {
-        if (tokens[parent].level !== item.level - 1) continue;
-        tokens[parent].attrSet("class", "task-list");
-        break;
-      }
-    }
-  });
+  applyExtensions(md, opts);
+  applyLinks(md, opts);
+  // Here we can add some simple additions that make code highlighting possible later on,
+  // but doesn't actually perform any code highlighting.
+  md.options.highlight = function (str, lang) {
+    return `<pre><code class="language-${lang}">${md.utils.escapeHtml(str)}</code></pre>`;
+  };
+  if (opts.disableMode === "strict") useStrictMode(md);
+  return md;
 }
 
 /**
@@ -166,7 +82,6 @@ function addTaskListCheckboxes(markdown, { taskCheckboxDisabled, taskCheckboxDiv
  * @returns {String} Parsed HTML content.
  */
 function renderMarkdown(content, givenOpts = {}) {
-  // First we will setup our markdown renderer instance according to the opts provided
   const defaultOpts = {
     renderMode: "full", // Determines if we are rendering a fragment or full page.
     // Valid values: 'full', 'fragment'
@@ -192,362 +107,15 @@ function renderMarkdown(content, givenOpts = {}) {
     // - none: Nothing is disabled
     // - strict: Everything possible is disabled, except what is otherwise needed
   };
-
-  let opts = { ...defaultOpts, ...givenOpts };
-
-  const validateRootDomain = () => {
-    return typeof opts.rootDomain === "string" && opts.rootDomain.length > 1;
-  };
-
-  const validateFilePath = () => {
-    return typeof opts.filePath === "string" && opts.filePath.length > 1;
-  };
-
-  const cleanRootDomain = () => {
-    // We will also remove any trailing `/` as link resolvers down the line add them in
-    return opts.rootDomain.replace(".git", "").replace(/\/$/, "");
-  };
-
-  const markdownItOpts = {
-    html: opts.html,
-    breaks: opts.breaks,
-  };
-
-  let md = new MarkdownIt(markdownItOpts);
-
-  // Support more image/link formats by default
-  const defaultValidateLink = md.validateLink;
-  md.validateLink = (url) => {
-    if (defaultValidateLink(url)) {
-      return true;
-    }
-
-    if (opts.allowFileProtocol && /^file:/i.test(url)) {
-      return true;
-    }
-
-    if (/^data:image\/svg\+xml;/.test(url)) {
-      return true;
-    }
-
-    return false;
-  };
-
-  for (const plugin of opts.plugins) {
-    md.use(plugin);
-  }
-  if (opts.useDefaultEmoji) {
-    mdComponents.deps.markdownItEmoji ??= require("markdown-it-emoji").full;
-    md.use(mdComponents.deps.markdownItEmoji, {});
-  }
-  if (opts.useGitHubHeadings) {
-    addGitHubHeadingLinks(md);
-  }
-  if (opts.useTaskCheckbox) {
-    addTaskListCheckboxes(md, opts);
-  }
-  if (opts.transformImageLinks && (validateRootDomain() || validateFilePath())) {
-    // Here we will take any links for images provided in the content, and do
-    // our best to ensure they can accurately resolve.
-    const defaultImageRenderer = md.renderer.rules.image; // We want to keep access to this
-
-    const hasRootDomain = validateRootDomain();
-    const hasFilePath = validateFilePath();
-    const hasGitHubRoot = hasRootDomain && opts.rootDomain.includes("github.");
-
-    const isFile = (filePath) => {
-      try {
-        return fs.statSync(filePath).isFile();
-      } catch {
-        return false;
-      }
-    };
-
-    const resolveLocalImage = (source) => {
-      if (!hasFilePath) return null;
-
-      if (mdComponents.reg.localLinks.rootDir.test(source)) {
-        if (isFile(source)) return pathToFileURL(source).href;
-
-        const [rootDirectory] = lumine.project.relativizePath(opts.filePath);
-        if (!rootDirectory) return null;
-
-        const candidate = path.join(
-          rootDirectory,
-          source.replace(mdComponents.reg.localLinks.rootDir, ""),
-        );
-        return isFile(candidate) ? pathToFileURL(candidate).href : null;
-      }
-
-      const candidate = path.resolve(
-        path.dirname(opts.filePath),
-        source.replace(mdComponents.reg.localLinks.currentDir, ""),
-      );
-      return isFile(candidate) ? pathToFileURL(candidate).href : null;
-    };
-
-    const resolveRemoteImage = (source) => {
-      if (!hasRootDomain) return null;
-
-      const relativeSource = source
-        .replace(mdComponents.reg.localLinks.currentDir, "")
-        .replace(mdComponents.reg.localLinks.rootDir, "");
-      if (hasGitHubRoot) {
-        return `${cleanRootDomain()}/raw/HEAD/${relativeSource}`;
-      }
-      return `${cleanRootDomain()}/${relativeSource}`;
-    };
-
-    md.renderer.rules.image = (tokens, idx, options, env, self) => {
-      const token = tokens[idx];
-      const source = token.attrGet("src");
-      const isRelative =
-        !source.startsWith("http") && !mdComponents.reg.globalLinks.base64.test(source);
-
-      if (isRelative) {
-        token.attrSet("src", resolveLocalImage(source) ?? resolveRemoteImage(source) ?? source);
-      } else if (source.startsWith("https://github.com") && source.includes("/blob/")) {
-        token.attrSet("src", source.replace("/blob/", "/raw/"));
-      }
-
-      // pass token to default renderer
-      return defaultImageRenderer(tokens, idx, options, env, self);
-    };
-  }
-  if (validateRootDomain() && opts.transformNonFqdnLinks) {
-    md.core.ruler.after("inline", "fix-links", (state) => {
-      state.tokens.forEach((blockToken) => {
-        if (blockToken.type === "inline" && blockToken.children) {
-          blockToken.children.forEach((token) => {
-            if (token.type === "link_open") {
-              token.attrs.forEach((attr) => {
-                if (attr[0] === "href") {
-                  let link = attr[1];
-
-                  if (
-                    opts.transformNonFqdnLinks &&
-                    mdComponents.reg.localLinks.currentDir.test(link)
-                  ) {
-                    attr[1] = `${cleanRootDomain()}/blob/HEAD/${link.replace(mdComponents.reg.localLinks.currentDir, "")}`;
-                  } else if (
-                    opts.transformNonFqdnLinks &&
-                    mdComponents.reg.localLinks.rootDir.test(link)
-                  ) {
-                    attr[1] = `${cleanRootDomain()}/blob/HEAD/${link.replace(mdComponents.reg.localLinks.rootDir, "")}`;
-                  } else if (
-                    opts.transformNonFqdnLinks &&
-                    !link.startsWith("http") &&
-                    !link.startsWith("#")
-                  ) {
-                    attr[1] = `${cleanRootDomain()}/blob/HEAD/${link.replace(".git", "")}`;
-                  }
-                }
-              });
-            }
-          });
-        }
-      });
-    });
-  }
-
-  // Here we can add some simple additions that make code highlighting possible later on,
-  // but doesn't actually perform any code highlighting.
-  md.options.highlight = function (str, lang) {
-    return `<pre><code class="language-${lang}">${md.utils.escapeHtml(str)}</code></pre>`;
-  };
-
-  // Process disables
-  if (opts.disableMode === "strict") {
-    // Easy Disable
-    md.disable("lheading");
-
-    // Disable Code Blocks
-    md.renderer.rules.code_block = (tokens, idx, _options, _env, _self) => {
-      if (tokens[idx].type === "code_block") {
-        return "";
-      }
-    };
-
-    // Disable Code Fences
-    md.renderer.rules.fence = (tokens, idx, _options, _env, _self) => {
-      if (tokens[idx].type === "fence") {
-        return "";
-      }
-    };
-
-    // Disable Images
-    md.renderer.rules.image = (tokens, idx, _options, _env, _self) => {
-      // Double check this is an image
-      if (tokens[idx].type === "image") {
-        return "";
-      }
-    };
-
-    // Only support line breaks in HTML that's inline
-    md.inline.ruler.before("html_inline", "only_allow_line_breaks", (state) => {
-      // Determine how to best handle this to only allow line breaks. Research needed
-      if (state.src.charAt(state.pos) === "<") {
-        // We only want to act once on the beginning of the inline element
-        // Then confirm if it's the item we expect
-        const textAfterPending = state.src.replace(state.pending, "");
-        const match = textAfterPending.match(/^<br\s*\/?>/);
-        if (match) {
-          // We define breakline as a custom Token Type
-          let token = state.push("html_inline", "breakline", 0);
-          token.content = "<br>";
-          state.pos += match[0].length;
-          return true;
-        }
-      }
-    });
-
-    // Disable Heading
-    md.block.ruler.before("heading", "strip_heading", (state, startLine, _endLine) => {
-      let pos = state.bMarks[startLine] + state.tShift[startLine];
-
-      if (state.src.charAt(pos) === "#") {
-        let max = state.eMarks[startLine];
-
-        const isSpace = () => {
-          let code = state.src.charCodeAt(pos);
-          switch (code) {
-            case 0x09:
-            case 0x20:
-              return true;
-          }
-          return false;
-        };
-
-        let level = 1;
-
-        let ch = state.src.charAt(++pos);
-        while (ch === "#" && pos < max && level <= 6) {
-          level++;
-          ch = state.src.charAt(++pos);
-        }
-
-        if (level > 6 || (pos < max && !isSpace())) {
-          return false;
-        }
-        // Now that we are confident we are within a heading, lets strip it
-        state.pos += level;
-        state.line = startLine + 1;
-        return true;
-      }
-    });
-
-    const stripAllTokensTill = (tokens, initIdx, endType) => {
-      // This function will loop a given set of tokens, stripping them of all data
-      // (converting them to empty text tokens)
-      // until the specified token is reached. Which it will also strip to text,
-      // then return
-      let idx = initIdx;
-      while (idx < tokens.length) {
-        tokens[idx].type = "text";
-        tokens[idx].content = "";
-
-        if (tokens[idx].type == endType) {
-          break;
-        }
-
-        idx++;
-      }
-      return;
-    };
-
-    // Disable blockquotes
-    md.renderer.rules.blockquote_open = (tokens, idx, _options, _env, _self) => {
-      stripAllTokensTill(tokens, idx, "blockquote_close");
-      return "";
-    };
-
-    // Disable Bullet lists
-    md.renderer.rules.bullet_list_open = (tokens, idx, _options, _env, _self) => {
-      stripAllTokensTill(tokens, idx, "bullet_list_close");
-      return "";
-    };
-
-    // Disable Ordered lists
-    md.renderer.rules.ordered_list_open = (tokens, idx, _options, _env, _self) => {
-      stripAllTokensTill(tokens, idx, "ordered_list_close");
-      return "";
-    };
-
-    // Ensure that only breaklines are supported as inline raw HTML
-    md.renderer.rules.html_inline = (tokens, idx, _options, _env, _self) => {
-      if (tokens[idx].type === "html_inline") {
-        // Here we can build an allow list of inline HTML elements to keep.
-        if (tokens[idx].tag !== "breakline") {
-          return "";
-        } else {
-          return tokens[idx].content;
-        }
-      }
-    };
-
-    // Ensure nothing is supported as block HTML
-    md.renderer.rules.html_block = (tokens, idx, _options, _env, _self) => {
-      if (tokens[idx].type === "html_block") {
-        return "";
-      }
-    };
-  }
-
-  let textContent;
-
-  if (opts.handleFrontMatter) {
-    const { content: body, data } = parseFrontMatter(content);
-    const vars = data?.vars;
-    const ancestors = new Set();
-
-    const renderYamlTable = (variables) => {
-      if (variables == null || typeof variables !== "object") {
-        return "";
-      }
-      if (ancestors.has(variables)) throw new SyntaxError("Front matter contains cyclic variables");
-      ancestors.add(variables);
-
-      const entries = Object.entries(variables);
-
-      if (!entries.length) {
-        ancestors.delete(variables);
-        return "";
-      }
-
-      const markdownRows = [
-        entries.map((entry) => entry[0]),
-        entries.map((_entry) => "--"),
-        entries.map((entry) => {
-          if (entry[1] !== null && typeof entry[1] === "object" && !Array.isArray(entry[1])) {
-            // Remove all newlines, or they ruin formatting of parent table
-            return md.render(renderYamlTable(entry[1])).replace(/\n/g, "");
-          } else {
-            return entry[1];
-          }
-        }),
-      ];
-
-      ancestors.delete(variables);
-      return markdownRows.map((row) => "| " + row.join(" | ") + " |").join("\n") + "\n";
-    };
-
-    textContent = renderYamlTable(vars) + "\n" + body;
-  } else {
-    textContent = content;
-  }
-
-  let rendered = md.render(textContent);
-
-  if (opts.sanitize) {
-    mdComponents.deps.domPurify ??= require("dompurify");
-
-    rendered = mdComponents.deps.domPurify.sanitize(rendered, {
-      ALLOW_UNKNOWN_PROTOCOLS: opts.sanitizeAllowUnknownProtocols,
-      ALLOW_SELF_CLOSE_IN_ATTR: opts.sanitizeAllowSelfClose,
-    });
-  }
-
-  return rendered;
+  const opts = { ...defaultOpts, ...givenOpts };
+  const md = createRenderer(opts);
+  const text = opts.handleFrontMatter ? withFrontMatter(md, content) : content;
+  const rendered = md.render(text);
+  if (!opts.sanitize) return rendered;
+  return require("dompurify").sanitize(rendered, {
+    ALLOW_UNKNOWN_PROTOCOLS: opts.sanitizeAllowUnknownProtocols,
+    ALLOW_SELF_CLOSE_IN_ATTR: opts.sanitizeAllowSelfClose,
+  });
 }
 
 /**
