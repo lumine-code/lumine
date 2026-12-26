@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const FoldResolver = require("../../src/syntax/tree-sitter/fold-resolver");
 const Host = require("../../src/syntax/worker/host");
+const { QueryBudgetExceeded } = require("../../src/syntax/tree-sitter/query/query-budget");
 const { configuration } = require("../../src/syntax/worker/environment");
 
 async function openJson(t, text, notify) {
@@ -236,6 +237,9 @@ test(
       if (event.event === "paint-folds") observed.push(event);
       if (event.deferred) deferred.resolve(event);
     });
+    // Exercise local and distant range collection independently of machine
+    // load. A separate case below drives the timeout path explicitly.
+    mode.queryBudget = { now: () => 0 };
     await mode.rootLanguageLayer.grammar.setQueryForTest(
       "foldsQuery",
       "(true) @fold.start\n(false) @fold.end\n(array) @fold",
@@ -251,13 +255,54 @@ test(
     );
     assert.equal(observed[0], "color");
     const local = observed.find((event) => event.event === "paint-folds" && !event.deferred);
-    assert.ok(local.folds.some(([row, fold]) => row === 2 && fold));
+    assert.ok(local?.folds.some(([row, fold]) => row === 2 && fold));
     assert.ok(!observed.some((event) => event.deferred));
     const distant = await deferred.promise;
     assert.deepEqual(foldRows([distant.folds.find(([row]) => row === 1)[1]]), [[1, 356]]);
     assert.deepEqual(foldRows([await builtin("getFoldRangeForRow", [1, 4])]), [[1, 356]]);
   },
 );
+
+for (const reason of ["timeout", "match-limit"]) {
+  test(`fold paint handles a ${reason} after an exact color tile`, async (t) => {
+    const painted = [];
+    const updated = Promise.withResolvers();
+    const { host, data, mode } = await openJson(t, "[\n  [\n    true\n  ]\n]\n", (event) => {
+      if (event.event !== "paint-folds") return;
+      painted.push(event);
+      if (event.deferred) updated.resolve(event.folds);
+    });
+    mode.queryBudget = { now: () => 0 };
+    await mode.rootLanguageLayer.grammar.setQueryForTest("foldsQuery", "(array) @fold");
+    const schedule = t.mock.method(host, "scheduleDeferredPaintFolds");
+    const lookup = t.mock.method(mode, "getFoldRangeForRow");
+    lookup.mock.mockImplementationOnce(() => {
+      throw new QueryBudgetExceeded(reason);
+    });
+    await host.dispatch(
+      "view",
+      { ...data, ranges: [[0, 4]], stream: true },
+      {
+        emit(packet) {
+          if (packet.kind === "end") painted.push(packet.quality);
+        },
+      },
+    );
+    assert.deepEqual(painted, ["exact"]);
+    assert.equal(lookup.mock.callCount(), 1);
+    if (reason === "match-limit") {
+      assert.equal(schedule.mock.callCount(), 0);
+      return;
+    }
+    assert.equal(schedule.mock.callCount(), 1);
+    const folds = await updated.promise;
+    assert.deepEqual(
+      folds.filter(([, fold]) => fold).map(([row]) => row),
+      [0, 1],
+    );
+    assert.equal(painted.length, 2);
+  });
+}
 
 test("fold scans discard cancelled work and distinguish an exhausted budget", async (t) => {
   const { host, mode, builtin } = await openJson(

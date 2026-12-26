@@ -7,6 +7,7 @@ const GrammarRegistry = require("../grammar-registry");
 const TreeSitterGrammar = require("../tree-sitter/grammar");
 const TreeSitterLanguageMode = require("../tree-sitter/language-mode");
 const FoldResolver = require("../tree-sitter/fold-resolver");
+const { QueryBudgetExceeded } = require("../tree-sitter/query/query-budget");
 const TextBuffer = require("../../buffer/text-buffer");
 const runtime = require("../tree-sitter/runtime");
 const { paintTile } = require("../syntax-paint-policy");
@@ -1557,8 +1558,18 @@ class SyntaxWorkerHost {
             deferredFolds.delete(row);
           } catch (error) {
             if (error.code !== "ERR_SYNTAX_QUERY_BUDGET") throw error;
-            if (FoldResolver.needsRangeCollection(error)) deferredFolds.set(row, folds);
-            else break;
+            if (FoldResolver.needsRangeCollection(error)) {
+              deferredFolds.set(row, folds);
+            } else {
+              // A preempted local query must not strand the rest of the
+              // gutter. Give it one deferred pass, preserving the color tile
+              // and any local folds already computed. Structural limits stand.
+              if (error instanceof QueryBudgetExceeded && error.reason === "timeout") {
+                for (let pending = row; pending <= endRow; pending++)
+                  deferredFolds.set(pending, folds);
+              }
+              break;
+            }
           }
           if (row < endRow && performance.now() >= deadline) {
             await this.yieldForInput(current, signal);
