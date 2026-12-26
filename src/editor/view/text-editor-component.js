@@ -1853,11 +1853,15 @@ module.exports = class TextEditorComponent {
     const longestLineRow = model.getApproximateLongestScreenRow();
     const length = model.lineLengthForScreenRow(longestLineRow);
     if (model.displayLayer.requiresScreenLineWindow(longestLineRow, length)) {
-      if (this.longestWindowLength !== length) {
-        this.measurements.longestLineWidth =
-          model.displayLayer.getUnwrappedRowPixelGeometry(longestLineRow).pixelLength *
-          this.getBaseCharacterWidth();
+      // Equal-length edits can change glyph widths outside the rendered
+      // window. Keep a measured line end only while its estimate is current.
+      const estimate =
+        model.displayLayer.getUnwrappedRowPixelGeometry(longestLineRow).pixelLength *
+        this.getBaseCharacterWidth();
+      if (this.longestWindowLength !== length || this.longestWindowEstimate !== estimate) {
+        this.measurements.longestLineWidth = estimate;
         this.longestWindowLength = length;
+        this.longestWindowEstimate = estimate;
       }
       const line =
         this.renderedScreenLineForRow(longestLineRow) ||
@@ -1869,6 +1873,7 @@ module.exports = class TextEditorComponent {
       return;
     }
     this.longestWindowLength = null;
+    this.longestWindowEstimate = null;
     const longestLine = model.screenLineForScreenRow(longestLineRow);
     if (longestLine !== this.previousLongestLine || this.remeasureCharacterDimensions) {
       this.requestLineToMeasure(longestLineRow, longestLine);

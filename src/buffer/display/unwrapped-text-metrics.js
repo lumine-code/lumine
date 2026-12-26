@@ -1,3 +1,7 @@
+// Use the same native encoder in Node and Electron. The DOM implementation
+// is significantly slower on the repeated small writes of a long row.
+const { TextEncoder } = require("node:util");
+
 // Persistent summaries share the immutable identities used by text snapshots.
 // A changed row reuses unchanged subtrees instead of rebuilding every chunk.
 const EMPTY = Object.freeze({
@@ -103,10 +107,24 @@ class UnwrappedTextMetrics {
   }
 }
 
+// A UTF-8 encoding has exactly one byte per UTF-16 unit only for ASCII.
+// Check both counts: a non-ASCII suffix can fill the destination before
+// the whole leaf fits. Limit the workspace to one ordinary backing piece.
+let encoder, scratch;
+function isAsciiLeaf(text) {
+  if (/[\u0080-\uffff]/.test(text.slice(0, 64))) return false;
+  if (text.length <= 64) return true;
+  encoder ??= new TextEncoder();
+  scratch ??= new Uint8Array(32768);
+  const { read, written } = encoder.encodeInto(text, scratch);
+  return read === text.length && written === read;
+}
+
 class UnwrappedPixelMetrics {
-  constructor(metrics, measure, spaceRatio) {
+  constructor(metrics, measure, spaceRatio, standard = false) {
     this.metrics = metrics;
     this.measure = measure;
+    this.unitAscii = standard && spaceRatio === 1;
     this.spaceRatio = Number.isFinite(spaceRatio) && spaceRatio >= 0 ? spaceRatio : 1;
     this.widths = new WeakMap();
     this.lowSurrogateWidths = new Map();
@@ -116,10 +134,17 @@ class UnwrappedPixelMetrics {
     if (!node.length) return 0;
     let zero = this.widths.get(node);
     if (zero === undefined) {
-      zero = node.left
-        ? this.width(node.left, 0, NaN) +
-          this.width(node.right, node.left.width, node.left.lastUnit)
-        : this.measure(node.text, 0, 0, NaN, Infinity, Infinity).pixel;
+      if (node.left) {
+        zero =
+          this.width(node.left, 0, NaN) +
+          this.width(node.right, node.left.width, node.left.lastUnit);
+      } else if (this.unitAscii && isAsciiLeaf(node.text)) {
+        // Tab expansion and the correction for a shifted starting column
+        // are already available from the logical width calculation.
+        zero = node.width;
+      } else {
+        zero = this.measure(node.text, 0, 0, NaN, Infinity, Infinity).pixel;
+      }
       this.widths.set(node, zero);
     }
     let width = zero + (this.metrics.advance(node, column) - column - node.width) * this.spaceRatio;

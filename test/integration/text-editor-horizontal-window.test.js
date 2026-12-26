@@ -124,6 +124,27 @@ describe("TextEditor horizontal windows", () => {
     },
   );
 
+  it("refreshes the scroll extent when a same-length edit changes offscreen glyph widths", () => {
+    const { component } = attach("a".repeat(80000));
+    const original = component.getScrollWidth();
+    const width = component.getBaseCharacterWidth();
+    editor.getBuffer().setTextInRange(
+      [
+        [0, 24000],
+        [0, 64000],
+      ],
+      "e\u0301".repeat(20000),
+    );
+    component.updateSync();
+    assert.equal(editor.lineLengthForScreenRow(0), 80000);
+    assert.equal(component.renderedScreenLineForRow(0).startScreenColumn, 0);
+    // Both extents round up to CSS pixels independently.
+    assert.ok(Math.abs(component.getScrollWidth() - (original - 20000 * width)) < 1);
+    editor.undo();
+    component.updateSync();
+    assert.equal(component.getScrollWidth(), original);
+  });
+
   it("keeps visible CJK, astral, tabs, decorations and hit testing aligned", () => {
     const text = "prefix".repeat(10000) + "\t我😀xyz" + "a".repeat(200);
     const { element, component } = attach(text);

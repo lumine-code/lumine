@@ -991,6 +991,7 @@ class DisplayLayer {
         metrics,
         (...args) => measureUnwrappedPixelColumns(this, ...args),
         this.ratioForCharacter(" "),
+        this.hasStandardCharacterWidth(),
       );
       this.unwrappedPixelRatio = this.ratioForCharacter;
       this.unwrappedPixelSignature = signature;
@@ -2896,6 +2897,7 @@ function measureUnwrappedPixelColumns(
   targetColumn,
   targetPixel,
 ) {
+  const whole = targetColumn === Infinity && targetPixel === Infinity;
   const asciiEvents = /[\t\u0080-\uffff]/g;
   const standard = layer.hasStandardCharacterWidth();
   for (let index = 0; index < text.length;) {
@@ -2905,7 +2907,7 @@ function measureUnwrappedPixelColumns(
     let width;
     if (standard && code < 128 && code !== 9) {
       asciiEvents.lastIndex = index;
-      const end = asciiEvents.exec(text)?.index ?? text.length;
+      const end = asciiEvents.test(text) ? asciiEvents.lastIndex - 1 : text.length;
       columns = end - index;
       width = columns;
     } else if (code === 9) {
@@ -2926,10 +2928,16 @@ function measureUnwrappedPixelColumns(
       width = 2 * layer.ratioForCharacter(" ");
     } else width = layer.ratioForCharacter(text[index]);
     if (!Number.isFinite(width) || width < 0) width = columns;
-    const fraction = Math.max(
-      0,
-      Math.min(1, (targetColumn - column) / columns, width > 0 ? (targetPixel - pixel) / width : 1),
-    );
+    const fraction = whole
+      ? 1
+      : Math.max(
+          0,
+          Math.min(
+            1,
+            (targetColumn - column) / columns,
+            width > 0 ? (targetPixel - pixel) / width : 1,
+          ),
+        );
     column += columns * fraction;
     pixel += width * fraction;
     if (fraction < 1) break;

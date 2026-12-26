@@ -38,6 +38,40 @@ function measure(text, column, pixel, previous, targetColumn = Infinity, targetP
   return { column, pixel };
 }
 
+test("unit-width ASCII leaves reuse their existing tab expansion at every origin", () => {
+  const text = "abc\tdefg".repeat(9000);
+  const metrics = new UnwrappedTextMetrics(4);
+  const root = metrics.measure(new PieceTree(text));
+  const pixels = new UnwrappedPixelMetrics(metrics, () => assert.fail("remeasured ASCII"), 1, true);
+  for (const column of [0, 1, 2, 3, 10]) {
+    assert.equal(pixels.width(root, column, NaN), metrics.advance(root, column) - column);
+  }
+});
+
+test("a non-ASCII suffix and split surrogate pairs still use glyph widths", () => {
+  const metrics = new UnwrappedTextMetrics(4);
+  const reference = measure.bind({ tabLength: 4 });
+  const pixels = new UnwrappedPixelMetrics(metrics, reference, 1, true);
+  for (const tail of ["界", "😀", "\ud800", "\udc00", "\u0301", "\u200d", "\ufe0f"]) {
+    const text = "a".repeat(32767) + tail + "\tb";
+    const root = metrics.measure(new PieceTree(text));
+    assert.equal(pixels.width(root, 0, NaN), reference(text, 0, 0, NaN).pixel, tail);
+  }
+});
+
+test("custom ASCII and space widths cannot use the unit-width shortcut", () => {
+  const metrics = new UnwrappedTextMetrics(4);
+  const text = "Z\tZZ".repeat(2000);
+  const root = metrics.measure(new PieceTree(text));
+  const reference = measure.bind({ tabLength: 4 });
+  const custom = new UnwrappedPixelMetrics(metrics, reference, 1);
+  assert.equal(custom.width(root, 0, NaN), reference(text, 0, 0, NaN).pixel);
+  const tab = metrics.measure(new PieceTree("\t"));
+  const wideSpaces = new UnwrappedPixelMetrics(metrics, () => ({ pixel: 8 }), 2, true);
+  assert.equal(wideSpaces.width(tab, 0, NaN), 8);
+  assert.equal(wideSpaces.width(tab, 3, NaN), 2);
+});
+
 test("subtree tab transforms and pixel widths match scalar traversal at shifted origins", () => {
   const text = "\tZ界😀é\t👩‍🔬 A ".repeat(5000) + "tail\t";
   const source = new PieceTree(text);
