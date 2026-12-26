@@ -6,6 +6,20 @@ const temporaryDirectory = require("../helpers/temp-directory");
 const { inventory } = require("../../script/check-commands");
 
 describe("check-commands", () => {
+  it("reports both distinct descriptions even if a command has more than two handlers", (t) => {
+    const root = temporaryDirectory(t, "lumine-check-commands-");
+    fs.mkdirSync(path.join(root, "lib"));
+    fs.writeFileSync(
+      path.join(root, "lib", "main.js"),
+      `lumine.commands.add(".first", { "fixture:save": { description: "Save this document.", didDispatch() {} } });
+lumine.commands.add(".second", { "fixture:save": { description: "Save this folder.", didDispatch() {} } });
+lumine.commands.add(".third", { "fixture:save": { description: "Save this document.", didDispatch() {} } });`,
+    );
+    const entry = inventory("fixture", root).get("fixture:save");
+    assert.equal(entry.description, "Save this document.");
+    assert.equal(entry.conflict, "Save this folder.");
+  });
+
   it("reads command metadata from an imported literal used by a registration loop", (t) => {
     const root = temporaryDirectory(t, "lumine-check-commands-");
     fs.mkdirSync(path.join(root, "lib"));

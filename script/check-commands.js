@@ -470,7 +470,6 @@ function inventory(name, dir) {
       commands.set(command, {
         displayName: null,
         description: null,
-        runtimeDescription: null,
       });
     }
     return commands.get(command);
@@ -482,11 +481,8 @@ function inventory(name, dir) {
     const entry = note(command);
     if (typeof metadata.displayName === "string") entry.displayName = metadata.displayName;
     if (typeof metadata.description !== "string") return;
-    if (entry.runtimeDescription != null && entry.runtimeDescription !== metadata.description) {
-      entry.conflict = metadata.description;
-    }
-    entry.runtimeDescription = metadata.description;
-    entry.description = metadata.description;
+    entry.description ??= metadata.description;
+    if (entry.description !== metadata.description) entry.conflict ??= metadata.description;
   };
 
   for (const file of declaredFiles(dir)) {
