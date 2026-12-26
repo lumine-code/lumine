@@ -1,10 +1,25 @@
 const path = require("path");
 const _ = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
-const CSON = require("@lumine-code/season");
 const { scanBundledPackageNames } = require("./bundled-packages");
 
 let normalizePackageData = null;
+
+// Most manifests are strict JSON. Reading through the selected directory
+// avoids a stat and a realpath walk for every development link. Keep season's
+// canonical filenames and source locations for JSONC and parse failures.
+function readManifest(packagePath) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(packagePath, "package.json"), "utf8")) || {};
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error.code !== "ENOENT" && error.code !== "ENOTDIR")
+      throw error;
+    const extensions = error instanceof SyntaxError ? ["json", "jsonc"] : ["jsonc"];
+    const file = fs.resolve(packagePath, "package", extensions);
+    if (file) return require("@lumine-code/season").readFileSync(file) || {};
+    return null;
+  }
+}
 
 module.exports = class PackageInventory {
   packageDirPaths = [];
@@ -309,16 +324,14 @@ module.exports = class PackageInventory {
     if (isBundled && this.packagesCache[cacheName] != null) {
       manifest.metadata = this.packagesCache[cacheName].metadata || {};
     } else {
-      const metadataPath = sourceMetadata
-        ? null
-        : fs.resolve(packagePath, "package", ["json", "jsonc"]);
-      if (sourceMetadata || metadataPath) {
-        try {
-          manifest.metadata = sourceMetadata || CSON.readFileSync(metadataPath) || {};
+      try {
+        const metadata = sourceMetadata ?? readManifest(packagePath);
+        if (metadata) {
+          manifest.metadata = metadata;
           this.#normalizePackageMetadata(manifest.metadata);
-        } catch (error) {
-          manifest.error = error;
         }
+      } catch (error) {
+        manifest.error = error;
       }
     }
 

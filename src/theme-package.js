@@ -1,6 +1,5 @@
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const { globSync } = require("tinyglobby");
 const Package = require("./package");
 
 const STYLESHEET_EXTENSIONS = new Set([".css"]);
@@ -51,6 +50,9 @@ module.exports = class ThemePackage extends Package {
   }
 
   getExtendedStylesheetPaths() {
+    // Load the glob engine only for themes that inherit styles.
+    if (this.themeStyleExtensions.length === 0) return [];
+    const { globSync } = require("tinyglobby");
     const stylesheetPaths = [];
     const seenPaths = new Set();
 

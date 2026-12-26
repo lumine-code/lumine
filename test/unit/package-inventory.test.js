@@ -1,0 +1,127 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const PackageInventory = require("../../src/package-inventory");
+
+function fixture(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lumine-inventory-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const checkout = path.join(root, "checkout");
+  const link = path.join(root, "packages-dev", "alias");
+  fs.mkdirSync(checkout);
+  fs.mkdirSync(path.dirname(link));
+  fs.symlinkSync(checkout, link, process.platform === "win32" ? "junction" : "dir");
+  const inventory = new PackageInventory({ bundled: { metadata: { name: "bundled" } } });
+  inventory.initialize({
+    resourcePath: path.join(root, "editor"),
+    configDirPath: root,
+    devMode: true,
+  });
+  const write = (source, name = "package.json") =>
+    fs.writeFileSync(path.join(checkout, name), source);
+  return { inventory, link, write };
+}
+
+test("reads a linked JSON manifest once without stat or realpath probes and keeps the selected path", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write(
+    JSON.stringify({
+      name: "linked",
+      version: "v1.2.3",
+      repository: "example/repo",
+      author: "A <a@example.org>",
+    }),
+  );
+  const read = t.mock.method(fs, "readFileSync");
+  const stat = t.mock.method(fs, "statSync");
+  const canonicalize = t.mock.method(fs, "realpathSync");
+  const manifest = path.join(link, "package.json");
+  const calls = (fn) => fn.mock.calls.filter((call) => call.arguments[0] === manifest).length;
+
+  const original = inventory.getAvailablePackage("linked");
+  assert.equal(original.path, link);
+  assert.equal(original.tier, "dev");
+  assert.equal(original.nameSource, "manifest");
+  assert.deepEqual(original.metadata.repository, {
+    type: "git",
+    url: "https://github.com/example/repo",
+  });
+  assert.deepEqual(original.metadata.author, { name: "A", email: "a@example.org" });
+  assert.equal(original.metadata.version, "1.2.3");
+
+  await Promise.resolve();
+  assert.equal(
+    (await inventory.loadAvailablePackageIndex()).get("linked").metadata,
+    original.metadata,
+  );
+  assert.equal(inventory.loadPackageMetadata(link), original.metadata);
+  assert.equal(calls(read), 1);
+  assert.equal(calls(stat), 0);
+  assert.equal(calls(canonicalize), 0);
+
+  write('{"name":"updated","version":"2.0.0"}');
+  inventory.refreshPackageIndex(link);
+  assert.equal(inventory.getAvailablePackage("linked"), undefined);
+  assert.equal(inventory.getAvailablePackage("updated").metadata.version, "2.0.0");
+  assert.equal(original.metadata.version, "1.2.3");
+  assert.equal(calls(read), 2);
+});
+
+test("supports JSONC in either manifest extension and gives package.json precedence", (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"jsonc", /* comment */ "version":"1.0.0",}', "package.jsonc");
+  assert.equal(inventory.loadPackageMetadata(link).name, "jsonc");
+  write('// package\n{"name":"json", "repository":"example/json",}');
+  inventory.refreshPackageIndex(link);
+  assert.equal(inventory.loadPackageMetadata(link).name, "json");
+  assert.equal(
+    inventory.loadPackageMetadata(link).repository.url,
+    "https://github.com/example/json",
+  );
+});
+
+for (const [kind, source, line, diagnostic] of [
+  ["invalid syntax", '{\n"name": "broken", "version": \n}', 2, /ValueExpected/],
+  ["byte order mark", '\uFEFF{"name":"bom"}', 0, /InvalidSymbol/],
+]) {
+  test("preserves season diagnostics for " + kind + " through a development link", (t) => {
+    const { inventory, link, write } = fixture(t);
+    write(source);
+    write('{"name":"fallback"}', "package.jsonc");
+    const file = fs.realpathSync(path.join(link, "package.json"));
+    const descriptor = inventory.describePackagePath(link);
+    assert.ok(descriptor.error instanceof SyntaxError);
+    assert.match(descriptor.error.message, diagnostic);
+    assert.equal(descriptor.error.filename, file);
+    assert.equal(descriptor.error.path, file);
+    assert.deepEqual(descriptor.error.location, { first_line: line, first_column: 0 });
+    assert.throws(
+      () => inventory.loadPackageMetadata(descriptor),
+      (error) => error === descriptor.error,
+    );
+    assert.equal(inventory.loadPackageMetadata(descriptor, true), descriptor.metadata);
+  });
+}
+
+test("keeps missing and empty manifests distinct from failed normalization", (t) => {
+  const { inventory, link, write } = fixture(t);
+  for (const source of [null, "", " \n", "null"]) {
+    if (source !== null) write(source);
+    inventory.refreshPackageIndex(link);
+    const descriptor = inventory.describePackagePath(link);
+    assert.equal(descriptor.error, null);
+    assert.equal(descriptor.name, "alias");
+    assert.equal(descriptor.nameSource, "dirname");
+  }
+  write('{"name":"invalid-version","version":"broken"}');
+  inventory.refreshPackageIndex(link);
+  const descriptor = inventory.describePackagePath(link);
+  assert.equal(descriptor.name, "invalid-version");
+  assert.match(descriptor.error.message, /Invalid version/);
+  assert.throws(
+    () => inventory.loadPackageMetadata(link),
+    (e) => e === descriptor.error,
+  );
+});
