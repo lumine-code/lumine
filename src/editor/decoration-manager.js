@@ -1,4 +1,5 @@
 const { Emitter } = require("@lumine-code/event-kit");
+const completeCleanup = require("../base/complete-cleanup");
 const Decoration = require("./decoration");
 const LayerDecoration = require("./layer-decoration");
 
@@ -73,8 +74,7 @@ module.exports = class DecorationManager {
   }
 
   getOverlayDecorations(propertyFilter) {
-    const result = [];
-    result.push(...Array.from(this.overlayDecorations));
+    const result = Array.from(this.overlayDecorations);
     if (propertyFilter != null) {
       return result.filter(function (decoration) {
         for (let key in propertyFilter) {
@@ -213,10 +213,15 @@ module.exports = class DecorationManager {
     decorationsForMarker.add(decoration);
     if (decoration.isType("overlay")) this.overlayDecorations.add(decoration);
     this.observeDecoratedLayer(marker.layer, true);
-    this.editor.didAddDecoration(decoration);
-    this.emitDidUpdateDecorations();
-    this.emitter.emit("did-add-decoration", decoration);
-    return decoration;
+    try {
+      this.editor.didAddDecoration(decoration);
+      if (!decoration.isDestroyed()) this.emitter.emit("did-add-decoration", decoration);
+      if (!decoration.isDestroyed()) this.emitDidUpdateDecorations();
+      return decoration;
+    } catch (error) {
+      // The caller never received the handle and cannot remove it.
+      completeCleanup([() => decoration.destroy()], "Decoration publication failed", [error]);
+    }
   }
 
   decorateMarkerLayer(markerLayer, decorationParams) {
@@ -232,8 +237,12 @@ module.exports = class DecorationManager {
     }
     layerDecorations.add(decoration);
     this.observeDecoratedLayer(markerLayer, false);
-    this.emitDidUpdateDecorations();
-    return decoration;
+    try {
+      this.emitDidUpdateDecorations();
+      return decoration;
+    } catch (error) {
+      completeCleanup([() => decoration.destroy()], "Layer decoration publication failed", [error]);
+    }
   }
 
   emitDidUpdateDecorations() {
@@ -286,7 +295,15 @@ module.exports = class DecorationManager {
       if (decorations.size === 0) this.decorationsByMarker.delete(marker);
       this.overlayDecorations.delete(decoration);
       this.unobserveDecoratedLayer(marker.layer, true);
-      this.emitter.emit("did-remove-decoration", decoration);
+      try {
+        this.emitter.emit("did-remove-decoration", decoration);
+      } catch (error) {
+        completeCleanup(
+          [() => this.emitDidUpdateDecorations()],
+          "Decoration removal observers failed",
+          [error],
+        );
+      }
       this.emitDidUpdateDecorations();
     }
   }

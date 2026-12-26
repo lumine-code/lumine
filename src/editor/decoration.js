@@ -1,4 +1,5 @@
 const { Emitter } = require("@lumine-code/event-kit");
+const completeCleanup = require("../base/complete-cleanup");
 
 let idCounter = 0;
 const nextId = () => idCounter++;
@@ -45,6 +46,8 @@ const normalizeDecorationProperties = function (decoration, decorationParams) {
  * the marker.
  */
 module.exports = class Decoration {
+  #emitter;
+
   /**
    * Check if the `decorationProperties.type` matches `type`
    *
@@ -84,9 +87,9 @@ module.exports = class Decoration {
   constructor(marker, decorationManager, properties) {
     this.marker = marker;
     this.decorationManager = decorationManager;
-    this.emitter = new Emitter();
     this.id = nextId();
-    this.setProperties(properties);
+    // The manager publishes this decoration once its marker and type are indexed.
+    this.properties = normalizeDecorationProperties(this, properties);
     this.destroyed = false;
     this.markerDestroyDisposable = this.marker.onDidDestroy(() => this.destroy());
   }
@@ -108,9 +111,23 @@ module.exports = class Decoration {
     this.markerDestroyDisposable.dispose();
     this.markerDestroyDisposable = null;
     this.destroyed = true;
-    this.decorationManager.didDestroyMarkerDecoration(this);
-    this.emitter.emit("did-destroy");
-    return this.emitter.dispose();
+    try {
+      this.decorationManager.didDestroyMarkerDecoration(this);
+    } catch (error) {
+      completeCleanup([() => this.#releaseObservers()], "Decoration destruction observers failed", [
+        error,
+      ]);
+    }
+    this.#releaseObservers();
+  }
+
+  #releaseObservers() {
+    try {
+      this.#emitter?.emit("did-destroy");
+    } finally {
+      this.#emitter?.dispose();
+      this.#emitter = null;
+    }
   }
 
   isDestroyed() {
@@ -134,7 +151,7 @@ module.exports = class Decoration {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChangeProperties(callback) {
-    return this.emitter.on("did-change-properties", callback);
+    return this.#events().on("did-change-properties", callback);
   }
 
   /**
@@ -147,7 +164,7 @@ module.exports = class Decoration {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidDestroy(callback) {
-    return this.emitter.once("did-destroy", callback);
+    return this.#events().once("did-destroy", callback);
   }
 
   /**
@@ -229,7 +246,7 @@ module.exports = class Decoration {
     this.properties = normalizeDecorationProperties(this, newProperties);
     this.decorationManager.decorationDidChangeType(this, oldProperties);
     this.decorationManager.emitDidUpdateDecorations();
-    return this.emitter.emit("did-change-properties", {
+    return this.#emitter?.emit("did-change-properties", {
       oldProperties,
       newProperties,
     });
@@ -238,6 +255,13 @@ module.exports = class Decoration {
   /**
    * @category Utility
    */
+
+  #events() {
+    // Most text decorations only follow a marker. Allocate subscription state
+    // when an observer arrives, and never reopen the stream after disposal.
+    if (this.#emitter === null) throw new Error("Cannot observe a destroyed decoration");
+    return (this.#emitter ??= new Emitter());
+  }
 
   inspect() {
     return `<Decoration ${this.id}>`;
@@ -268,7 +292,7 @@ module.exports = class Decoration {
     this.properties.flashClass = klass;
     this.properties.flashDuration = duration;
     this.decorationManager.emitDidUpdateDecorations();
-    return this.emitter.emit("did-flash");
+    return this.#emitter?.emit("did-flash");
   }
 
   cancelPendingFlash() {
