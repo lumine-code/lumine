@@ -85,8 +85,9 @@ module.exports = class Project extends Model {
   }
 
   disposeFileWatchers() {
-    for (const watcher of this.watchersByPath.values()) watcher.dispose();
-    this.watchersByPath.clear();
+    const previous = this.watchersByPath;
+    this.watchersByPath = new Map();
+    for (const { handle } of previous.values()) handle?.dispose();
   }
 
   reset(packageManager) {
@@ -546,7 +547,6 @@ module.exports = class Project extends Model {
     this.rootDirectories = [];
 
     this.disposeFileWatchers();
-    this.watchersByPath = new Map();
 
     const missingProjectPaths = [];
     for (let projectPath of projectPaths) {
@@ -648,71 +648,74 @@ module.exports = class Project extends Model {
       }
     }
 
-    for (let existingDirectory of this.getDirectories()) {
-      if (existingDirectory.getPath() === directory.getPath()) {
-        return;
-      }
-    }
-
+    const root = directory.getPath();
+    if (this.watchersByPath.has(root)) return;
+    // A provider can reuse its directory object after a root is removed.
+    // The registration, not the directory or path, owns these callbacks.
+    const registration = { directory, handle: null };
+    this.watchersByPath.set(root, registration);
     this.rootDirectories.push(directory);
-
-    const didChangeCallback = (events) => {
-      // Stop event delivery immediately on removal of a rootDirectory, even if its watcher
-      // promise has yet to resolve at the time of removal
-      if (this.rootDirectories.includes(directory)) {
-        this.emitter.emit("did-change-files", events);
-      }
+    const current = () => this.watchersByPath.get(root) === registration;
+    const changed = (events) => {
+      if (current()) this.emitter.emit("did-change-files", events);
     };
 
     let handle;
-    if (directory.onDidChangeFiles) {
-      let disposed = false;
-      const start = Promise.resolve(directory.onDidChangeFiles(didChangeCallback));
-      handle = {
-        ready: start.then((subscription) => {
-          if (disposed) subscription.dispose();
-        }),
-        dispose() {
-          disposed = true;
-          start.then(
-            (subscription) => subscription.dispose(),
-            () => {},
-          );
-        },
-      };
-    } else {
-      handle = this.fileWatchClient
-        ? this.fileWatchClient.watchDirectory(directory.getPath(), { recursive: true })
-        : watchDirectory(directory.getPath(), { recursive: true });
-      handle.onDidChange(didChangeCallback);
-      handle.onDidInvalidate(({ reason, generation }) => {
-        if (this.rootDirectories.includes(directory)) {
-          this.emitter.emit("did-invalidate-files", {
-            rootPaths: [directory.getPath()],
-            reason,
-            generation,
-          });
-        }
-      });
-      handle.onDidError((error) => {
-        if (this.rootDirectories.includes(directory) && error.code !== "ABORT_ERR") {
-          this.notificationManager.addWarning("Unable to observe project files", {
-            detail: directory.getPath() + ": " + error.message,
-            dismissable: true,
-          });
-        }
-      });
+    try {
+      if (directory.onDidChangeFiles) {
+        const subscription = Promise.resolve(directory.onDidChangeFiles(changed));
+        let disposed = false;
+        handle = {
+          ready: subscription.then(() => {}),
+          dispose() {
+            if (disposed) return;
+            disposed = true;
+            subscription.then(
+              (value) => value.dispose(),
+              () => {},
+            );
+          },
+        };
+      } else {
+        handle = this.fileWatchClient
+          ? this.fileWatchClient.watchDirectory(root, { recursive: true })
+          : watchDirectory(root, { recursive: true });
+        handle.onDidChange(changed);
+        handle.onDidInvalidate(({ reason, generation }) => {
+          if (current()) {
+            this.emitter.emit("did-invalidate-files", { rootPaths: [root], reason, generation });
+          }
+        });
+        handle.onDidError((error) => {
+          if (current() && error.code !== "ABORT_ERR") {
+            this.notificationManager.addWarning("Unable to observe project files", {
+              detail: root + ": " + error.message,
+              dismissable: true,
+            });
+          }
+        });
+      }
+    } catch (error) {
+      if (current()) {
+        this.watchersByPath.delete(root);
+        this.rootDirectories.splice(this.rootDirectories.indexOf(directory), 1);
+      }
+      handle?.dispose();
+      throw error;
     }
     handle.ready.then(
       () => {
-        if (this.rootDirectories.includes(directory)) {
-          // An index may already have scanned while this source was arming.
-          this.fileIndex?.refresh({ rootPaths: [directory.getPath()] });
-        }
+        // An index may already have scanned while this source was arming.
+        if (current()) this.fileIndex?.refresh({ rootPaths: [root] });
       },
       () => {},
     );
-    this.watchersByPath.set(directory.getPath(), handle);
+    // A synchronous provider callback can remove or replace this registration.
+    if (!current()) {
+      handle.dispose();
+      return;
+    }
+    registration.handle = handle;
 
     if (options.reconcileRepositories !== false) {
       this.repositoryRegistry.setProjectRoots(this.rootDirectories);
@@ -734,7 +737,7 @@ module.exports = class Project extends Model {
    * @param {Object} [options] - An optional `Object` passed to {@link #addPath} for each path.
    */
   addPaths(projectPaths, options = {}) {
-    const pathsBefore = this.getPaths().length;
+    const pathsBefore = this.rootDirectories.length;
     for (const projectPath of projectPaths) {
       this.addPath(projectPath, {
         ...options,
@@ -742,7 +745,7 @@ module.exports = class Project extends Model {
         reconcileRepositories: false,
       });
     }
-    if (this.getPaths().length !== pathsBefore) {
+    if (this.rootDirectories.length !== pathsBefore) {
       this.repositoryRegistry.setProjectRoots(this.rootDirectories);
       this.emitter.emit("did-change-paths", this.getPaths());
     }
@@ -783,7 +786,7 @@ module.exports = class Project extends Model {
    * @category Filesystem Watching
    */
   getWatcherPromise(projectPath) {
-    const watcher = this.watchersByPath.get(projectPath);
+    const watcher = this.watchersByPath.get(projectPath)?.handle;
     return watcher
       ? watcher.ready.then(() => watcher)
       : Promise.reject(new Error(projectPath + " is not a project root"));
@@ -800,29 +803,18 @@ module.exports = class Project extends Model {
    */
   removePath(projectPath) {
     // The projectPath may be a URI, in which case it should not be normalized.
-    if (!this.getPaths().includes(projectPath)) {
+    if (!this.watchersByPath.has(projectPath)) {
       projectPath = this.defaultDirectoryProvider.normalizePath(projectPath);
     }
+    const registration = this.watchersByPath.get(projectPath);
+    if (!registration) return false;
 
-    let indexToRemove = null;
-    for (let i = 0; i < this.rootDirectories.length; i++) {
-      const directory = this.rootDirectories[i];
-      if (directory.getPath() === projectPath) {
-        indexToRemove = i;
-        break;
-      }
-    }
-
-    if (indexToRemove != null) {
-      this.rootDirectories.splice(indexToRemove, 1);
-      this.watchersByPath.get(projectPath)?.dispose();
-      this.watchersByPath.delete(projectPath);
-      this.repositoryRegistry.setProjectRoots(this.rootDirectories);
-      this.emitter.emit("did-change-paths", this.getPaths());
-      return true;
-    } else {
-      return false;
-    }
+    this.watchersByPath.delete(projectPath);
+    this.rootDirectories.splice(this.rootDirectories.indexOf(registration.directory), 1);
+    registration.handle?.dispose();
+    this.repositoryRegistry.setProjectRoots(this.rootDirectories);
+    this.emitter.emit("did-change-paths", this.getPaths());
+    return true;
   }
 
   /**
