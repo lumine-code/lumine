@@ -18,18 +18,14 @@ const {
 
 describe("DisplayLayer", () => {
   it("updates the displayed text correctly when the underlying buffer changes", () => {
-    const now = Date.now();
+    const initialSeed = createRandom.seed() >>> 0;
 
     for (let i = -1; i < 200; i++) {
-      const seed = i === -1 ? 1798249125610 : now + i;
+      const seed = i === -1 ? 1798249125610 : initialSeed + i;
+      const random = createRandom(seed);
+      const buffer = new TextBuffer({ text: buildRandomLines(random, 20) });
 
       try {
-        const random = createRandom(seed);
-
-        const buffer = new TextBuffer({
-          text: buildRandomLines(random, 20),
-        });
-
         const invisibles = {};
 
         if (random(2) > 0) {
@@ -107,8 +103,10 @@ describe("DisplayLayer", () => {
           verifyScreenColumnBlockTranslations(random, displayLayer);
         }
       } catch (error) {
-        console.log(`Failing Seed: ${seed}`);
+        console.log(`Reproduce with LUMINE_TEST_SEED=${seed}`);
         throw error;
+      } finally {
+        buffer.destroy();
       }
     }
   });

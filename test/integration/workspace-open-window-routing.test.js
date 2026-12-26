@@ -79,12 +79,7 @@ describe("Workspace window-local opening", () => {
   it("matches the requested opener in the window before routing a sibling split", async (t) => {
     const main = viewer(file);
     const localViewer = viewer(file);
-    const open = t.mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([main, localViewer]),
-    );
+    const open = t.mock.fn(globalThis.mockResult.sequence([main, localViewer]));
     register(open, (item) => item === main || item === localViewer);
     const opener = "window-route-viewer";
     await workspace.open(file, { pane: mainPane, opener });
@@ -141,12 +136,7 @@ describe("Workspace window-local opening", () => {
     await workspace.open(existing, { pane: mainPane });
     const selected = await workspace.open(otherFile, { pane: mainPane });
     const candidate = viewer(file, "window-route-singleton");
-    const open = t.mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([existing, candidate]),
-    );
+    const open = t.mock.fn(globalThis.mockResult.sequence([existing, candidate]));
     register(open);
     const activate = t.mock.method(mainPane, "activate");
 

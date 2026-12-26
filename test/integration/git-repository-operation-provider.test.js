@@ -97,16 +97,8 @@ describe("GitRepositoryOperationProvider", () => {
 
   it("routes named mutations and output requests through one GitHostClient", async (t) => {
     const gitHostClient = {
-      exec: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })({ exitCode: 0, stdout: "ok", stderr: "" }),
-      ),
-      performOperation: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })("ok"),
-      ),
+      exec: t.mock.fn(globalThis.mockResult.resolve({ exitCode: 0, stdout: "ok", stderr: "" })),
+      performOperation: t.mock.fn(() => Promise.resolve("ok")),
     };
     const provider = new GitRepositoryOperationProvider({ gitHostClient });
     const workingDirectory = temp.mkdirSync("git-client-transport");
@@ -751,11 +743,7 @@ describe("GitRepositoryOperationProvider", () => {
         exitCode: 128,
         stderr,
       });
-      exec.mock.mockImplementation(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(failure),
-      );
+      exec.mock.mockImplementation(() => Promise.reject(failure));
       await assert.rejects(
         operations.createBlob({ filePath: "protected.txt" }),
         (

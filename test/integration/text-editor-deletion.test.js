@@ -63,7 +63,10 @@ describe("TextEditor", () => {
         describe("when the cursor is at the first column of the first line", () => {
           it("does nothing, but doesn't raise an error", () => {
             editor.setCursorScreenPosition({ row: 0, column: 0 });
+            const text = editor.getText();
             editor.backspace();
+            assert.equal(editor.getText(), text);
+            assert.deepEqual(editor.getCursorBufferPosition().toArray(), [0, 0]);
           });
         });
 

@@ -427,7 +427,7 @@ describe("TextBuffer", () => {
         /\w+/g, // 1 word
         /\w+\n\s*\w+/g, // 2 words separated by an newline (escape sequence)
         // eslint-disable-next-line no-control-regex -- matches literal control characters on purpose
-        RegExp("\\w+\n\\s*w+", "g"), // 2 words separated by a newline (literal)
+        RegExp("\\w+\n\\s*\\w+", "g"), // 2 words separated by a newline (literal)
         /\w+\s+\w+/g, // 2 words separated by some whitespace
         /\w+[^\w]+\w+/g, // 2 words separated by anything
         /\w+\n\s*\w+\n\s*\w+/g, // 3 words separated by newlines (escape sequence)
@@ -436,44 +436,46 @@ describe("TextBuffer", () => {
         /\w+[^\w]+\w+[^\w]+\w+/g, // 3 words separated by anything
       ];
 
-      let i = 0;
-      while (i < 20) {
-        var left;
-        var seed = Date.now();
-        var random = createRandom(seed);
-
-        var text = buildRandomLines(random, 40);
+      const initialSeed = createRandom.seed() >>> 0;
+      let matched = 0;
+      // Some generated ranges have no matches. Keep comparing empty results
+      // too, but bound the search for 20 nonempty examples.
+      for (let trial = 0; trial < 500 && matched < 20; trial++) {
+        const seed = initialSeed + trial;
+        const random = createRandom(seed);
+        const text = buildRandomLines(random, 40);
         buffer = createBuffer(t, { text });
         buffer.backwardsScanChunkSize = random.intBetween(100, 1000);
 
-        var range = getRandomBufferRange(random, buffer)
+        const range = getRandomBufferRange(random, buffer)
           .union(getRandomBufferRange(random, buffer))
           .union(getRandomBufferRange(random, buffer));
-        var regex = regexps[random(regexps.length)];
-
-        var expectedMatches =
-          (left = buffer.getTextInRange(range).match(regex)) != null ? left : [];
-        if (!(expectedMatches.length > 0)) {
-          continue;
-        }
-        i++;
-
-        var forwardRanges = [];
-        var forwardMatches = [];
+        const regex = regexps[random(regexps.length)];
+        const expectedMatches = buffer.getTextInRange(range).match(regex) ?? [];
+        if (expectedMatches.length) matched++;
+        const message = `LUMINE_TEST_SEED=${seed}, pattern ${regex}`;
+        const forwardRanges = [];
+        const forwardMatches = [];
         buffer.scanInRange(regex, range, function ({ range, matchText }) {
           forwardRanges.push(range);
           forwardMatches.push(matchText);
         });
-        assert.deepEqual(forwardMatches, expectedMatches, `Seed: ${seed}`);
+        assert.deepEqual(forwardMatches, expectedMatches, message);
 
-        var backwardRanges = [];
-        var backwardMatches = [];
+        const backwardRanges = [];
+        const backwardMatches = [];
         buffer.backwardsScanInRange(regex, range, function ({ range, matchText }) {
           backwardRanges.push(range);
           backwardMatches.push(matchText);
         });
-        assert.deepEqual(backwardMatches, expectedMatches.reverse(), `Seed: ${seed}`);
+        assert.deepEqual(backwardMatches, expectedMatches.toReversed(), message);
+        assert.deepEqual(backwardRanges, forwardRanges.toReversed(), message);
       }
+      assert.equal(
+        matched,
+        20,
+        `Insufficient nonempty examples for LUMINE_TEST_SEED=${initialSeed}`,
+      );
     });
 
     it("does not return empty matches at the end of the range", function () {
@@ -1200,30 +1202,32 @@ describe("TextBuffer", () => {
 
     describe("when called with a random range", () => {
       it("returns the same results as ::scanInRange, but in the opposite order", (t) => {
-        for (let i = 1; i < 50; i++) {
-          var seed = Date.now();
-          var random = createRandom(seed);
+        const initialSeed = createRandom.seed() >>> 0;
+        for (let i = 0; i < 49; i++) {
+          // Replacements accumulate, so replay the entire sequence.
+          const random = createRandom(initialSeed + i);
+          const message = `LUMINE_TEST_SEED=${initialSeed}, trial ${i + 1}`;
 
           buffer.backwardsScanChunkSize = random.intBetween(1, 80);
 
-          var [startRow, endRow] = [
+          const [startRow, endRow] = [
             random(buffer.getLineCount()),
             random(buffer.getLineCount()),
-          ].sort();
-          var startColumn = random(buffer.lineForRow(startRow).length);
-          var endColumn = random(buffer.lineForRow(endRow).length);
-          var range = [
+          ].sort((a, b) => a - b);
+          const startColumn = random(buffer.lineForRow(startRow).length);
+          const endColumn = random(buffer.lineForRow(endRow).length);
+          const range = [
             [startRow, startColumn],
             [endRow, endColumn],
           ];
 
-          var regex = [/\w/g, /\w{2}/g, /\w{3}/g, /.{5}/g][random(4)];
+          const regex = [/\w/g, /\w{2}/g, /\w{3}/g, /.{5}/g][random(4)];
 
           if (random(2) > 0) {
-            var forwardRanges = [];
-            var backwardRanges = [];
-            var forwardMatches = [];
-            var backwardMatches = [];
+            const forwardRanges = [];
+            const backwardRanges = [];
+            const forwardMatches = [];
+            const backwardMatches = [];
 
             buffer.scanInRange(regex, range, function ({ range, matchText }) {
               forwardMatches.push(matchText);
@@ -1235,10 +1239,10 @@ describe("TextBuffer", () => {
               backwardRanges.unshift(range);
             });
 
-            assert.ok(isEqual(backwardRanges, forwardRanges), `Seed: ${seed}`);
-            assert.deepEqual(backwardMatches, forwardMatches, `Seed: ${seed}`);
+            assert.deepEqual(backwardRanges, forwardRanges, message);
+            assert.deepEqual(backwardMatches, forwardMatches, message);
           } else {
-            var referenceBuffer = createBuffer(t, { text: buffer.getText() });
+            const referenceBuffer = createBuffer(t, { text: buffer.getText() });
             referenceBuffer.scanInRange(regex, range, ({ matchText, replace }) =>
               replace(matchText + "."),
             );
@@ -1247,7 +1251,7 @@ describe("TextBuffer", () => {
               replace(matchText + "."),
             );
 
-            assert.equal(buffer.getText(), referenceBuffer.getText(), `Seed: ${seed}`);
+            assert.equal(buffer.getText(), referenceBuffer.getText(), message);
           }
         }
       });

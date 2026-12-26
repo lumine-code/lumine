@@ -70,11 +70,7 @@ describe("DialogSource", () => {
   });
 
   it("loads an initial snapshot immediately with raw and parsed queries", async (t) => {
-    const load = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })(["one", "two"]),
-    );
+    const load = t.mock.fn(globalThis.mockResult.value(["one", "two"]));
     build({ mode: "snapshot", load });
 
     const completion = source.open();
@@ -519,11 +515,7 @@ describe("DialogSource", () => {
     abortError.name = "AbortError";
     build({
       mode: "snapshot",
-      load: t.mock.fn(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(abortError),
-      ),
+      load: t.mock.fn(() => Promise.reject(abortError)),
     });
     await source.open();
     assert.deepEqual(errors, []);
@@ -531,11 +523,7 @@ describe("DialogSource", () => {
     const failure = new Error("network failed");
     await source.setSource({
       mode: "snapshot",
-      load: t.mock.fn(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(failure),
-      ),
+      load: t.mock.fn(() => Promise.reject(failure)),
     });
     assert.deepEqual(errors, [failure]);
     assert.equal(source.isLoading(), false);

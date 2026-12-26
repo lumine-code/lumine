@@ -961,11 +961,7 @@ describe("FileIndex", () => {
       const visible = touch("out", "visible.js");
       const ignored = touch("out", "ignored.js");
       const refreshStatusSnapshot = t.mock.fn();
-      const checkIgnoredPaths = t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })([ignored]),
-      );
+      const checkIgnoredPaths = t.mock.fn(globalThis.mockResult.resolve([ignored]));
       project.repository = { checkIgnoredPaths, refreshStatusSnapshot };
 
       project.emitFileEvents([

@@ -219,10 +219,7 @@ describe("AuxiliaryWindowService", () => {
 
   it("returns zoom results from its own native presentation", async () => {
     delegate.invokeAuxiliaryWindow.mock.mockImplementation(
-      (
-        (values) => () =>
-          values.shift()
-      )([
+      globalThis.mockResult.sequence([
         Promise.resolve(1.2),
         Promise.resolve({ factor: 1.2, defaultFactor: 1.1 }),
         Promise.resolve(1.3),
@@ -267,10 +264,7 @@ describe("AuxiliaryWindowService", () => {
     const selected = { canceled: false, filePaths: ["chosen.ipynb"] };
     const canceled = { canceled: true, filePaths: [] };
     delegate.invokeAuxiliaryWindow.mock.mockImplementation(
-      (
-        (values) => () =>
-          values.shift()
-      )([Promise.resolve(selected), Promise.resolve(canceled)]),
+      globalThis.mockResult.sequence([Promise.resolve(selected), Promise.resolve(canceled)]),
     );
     assert.equal(await service.showOpenDialog(options), selected);
     assert.equal(await service.showOpenDialog(), canceled);

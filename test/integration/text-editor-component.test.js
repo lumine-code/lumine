@@ -1772,11 +1772,9 @@ describe("TextEditorComponent", () => {
         "renders the visible rows correctly after randomly mutating the editor",
         { timeout: 60000 },
         async () => {
-          const initialSeed = Date.now();
-          for (var i = 0; i < 20; i++) {
-            let seed = initialSeed + i;
-            // seed = 1520247533732
-            const failureMessage = "Randomized test failed with seed: " + seed;
+          const initialSeed = createRandom.seed() >>> 0;
+          for (let i = -1; i < 20; i++) {
+            const seed = i === -1 ? 1520247533732 : initialSeed + i;
             const random = createRandom(seed);
 
             const rowsPerTile = random.intBetween(1, 6);
@@ -1784,96 +1782,102 @@ describe("TextEditorComponent", () => {
               rowsPerTile,
               autoHeight: false,
             });
-            editor.setSoftWrapped(Boolean(random(2)));
-            await setEditorWidthInCharacters(component, random(20));
-            await setEditorHeightInLines(component, random(10));
+            try {
+              editor.setSoftWrapped(Boolean(random(2)));
+              await setEditorWidthInCharacters(component, random(20));
+              await setEditorHeightInLines(component, random(10));
 
-            element.style.fontSize = random(20) + "px";
-            element.style.lineHeight = random.floatBetween(0.1, 2.0);
-            TextEditor.didUpdateStyles();
-            await component.getNextUpdatePromise();
-
-            element.focus();
-
-            for (var j = 0; j < 5; j++) {
-              const k = random(100);
-              const range = getRandomBufferRange(random, editor.buffer);
-
-              if (k < 10) {
-                editor.setSoftWrapped(!editor.isSoftWrapped());
-              } else if (k < 15) {
-                if (random(2)) await setEditorWidthInCharacters(component, random(20));
-                if (random(2)) await setEditorHeightInLines(component, random(10));
-              } else if (k < 40) {
-                editor.setSelectedBufferRange(range);
-                editor.backspace();
-              } else if (k < 80) {
-                const linesToInsert = buildRandomLines(random, 5);
-                editor.setCursorBufferPosition(range.start);
-                editor.insertText(linesToInsert);
-              } else if (k < 90) {
-                if (random(2)) {
-                  editor.foldBufferRange(range);
-                } else {
-                  editor.destroyFoldsIntersectingBufferRange(range);
-                }
-              } else if (k < 95) {
-                editor.setSelectedBufferRange(range);
-              } else {
-                if (random(2)) {
-                  component.setScrollTop(random(component.getScrollHeight()));
-                }
-                if (random(2)) {
-                  component.setScrollLeft(random(component.getScrollWidth()));
-                }
-              }
-
-              component.scheduleUpdate();
+              element.style.fontSize = random(20) + "px";
+              element.style.lineHeight = random.floatBetween(0.1, 2.0);
+              TextEditor.didUpdateStyles();
               await component.getNextUpdatePromise();
 
-              const renderedLines = queryOnScreenLineElements(element).sort(
-                (a, b) => a.dataset.screenRow - b.dataset.screenRow,
-              );
-              const renderedLineNumbers = queryOnScreenLineNumberElements(element).sort(
-                (a, b) => a.dataset.screenRow - b.dataset.screenRow,
-              );
-              const renderedStartRow = component.getRenderedStartRow();
-              const expectedLines = editor.displayLayer.getScreenLines(
-                renderedStartRow,
-                component.getRenderedEndRow(),
-              );
+              element.focus();
 
-              assert.equal(renderedLines.length, expectedLines.length, failureMessage);
-              assert.equal(renderedLineNumbers.length, expectedLines.length, failureMessage);
-              for (let k = 0; k < renderedLines.length; k++) {
-                const expectedLine = expectedLines[k];
-                const expectedText = expectedLine.lineText || " ";
+              for (let j = 0; j < 5; j++) {
+                const failureMessage = `LUMINE_TEST_SEED=${seed}, edit ${j + 1}`;
+                const k = random(100);
+                const range = getRandomBufferRange(random, editor.buffer);
 
-                const renderedLine = renderedLines[k];
-                const renderedLineNumber = renderedLineNumbers[k];
-                let renderedText = renderedLine.textContent;
-                // We append zero width NBSPs after folds at the end of the
-                // line in order to support measurement.
-                if (expectedText.endsWith(editor.displayLayer.foldCharacter)) {
-                  renderedText = renderedText.substring(0, renderedText.length - 1);
+                if (k < 10) {
+                  editor.setSoftWrapped(!editor.isSoftWrapped());
+                } else if (k < 15) {
+                  if (random(2)) await setEditorWidthInCharacters(component, random(20));
+                  if (random(2)) await setEditorHeightInLines(component, random(10));
+                } else if (k < 40) {
+                  editor.setSelectedBufferRange(range);
+                  editor.backspace();
+                } else if (k < 80) {
+                  const linesToInsert = buildRandomLines(random, 5);
+                  editor.setCursorBufferPosition(range.start);
+                  editor.insertText(linesToInsert);
+                } else if (k < 90) {
+                  if (random(2)) {
+                    editor.foldBufferRange(range);
+                  } else {
+                    editor.destroyFoldsIntersectingBufferRange(range);
+                  }
+                } else if (k < 95) {
+                  editor.setSelectedBufferRange(range);
+                } else {
+                  if (random(2)) {
+                    component.setScrollTop(random(component.getScrollHeight()));
+                  }
+                  if (random(2)) {
+                    component.setScrollLeft(random(component.getScrollWidth()));
+                  }
                 }
 
-                assert.equal(renderedText, expectedText, failureMessage);
-                assert.equal(
-                  parseInt(renderedLine.dataset.screenRow),
-                  renderedStartRow + k,
-                  failureMessage,
-                );
-                assert.equal(
-                  parseInt(renderedLineNumber.dataset.screenRow),
-                  renderedStartRow + k,
-                  failureMessage,
-                );
-              }
-            }
+                component.scheduleUpdate();
+                await component.getNextUpdatePromise();
 
-            element.remove();
-            editor.destroy();
+                const renderedLines = queryOnScreenLineElements(element).sort(
+                  (a, b) => a.dataset.screenRow - b.dataset.screenRow,
+                );
+                const renderedLineNumbers = queryOnScreenLineNumberElements(element).sort(
+                  (a, b) => a.dataset.screenRow - b.dataset.screenRow,
+                );
+                const renderedStartRow = component.getRenderedStartRow();
+                const expectedLines = editor.displayLayer.getScreenLines(
+                  renderedStartRow,
+                  component.getRenderedEndRow(),
+                );
+
+                assert.equal(renderedLines.length, expectedLines.length, failureMessage);
+                assert.equal(renderedLineNumbers.length, expectedLines.length, failureMessage);
+                for (let k = 0; k < renderedLines.length; k++) {
+                  const expectedLine = expectedLines[k];
+                  const expectedText = expectedLine.lineText || " ";
+
+                  const renderedLine = renderedLines[k];
+                  const renderedLineNumber = renderedLineNumbers[k];
+                  let renderedText = renderedLine.textContent;
+                  // We append zero width NBSPs after folds at the end of the
+                  // line in order to support measurement.
+                  if (expectedText.endsWith(editor.displayLayer.foldCharacter)) {
+                    renderedText = renderedText.substring(0, renderedText.length - 1);
+                  }
+
+                  assert.equal(renderedText, expectedText, failureMessage);
+                  assert.equal(
+                    parseInt(renderedLine.dataset.screenRow),
+                    renderedStartRow + k,
+                    failureMessage,
+                  );
+                  assert.equal(
+                    parseInt(renderedLineNumber.dataset.screenRow),
+                    renderedStartRow + k,
+                    failureMessage,
+                  );
+                }
+              }
+            } catch (error) {
+              console.log(`Reproduce with LUMINE_TEST_SEED=${seed}`);
+              throw error;
+            } finally {
+              element.remove();
+              editor.destroy();
+            }
           }
         },
       );

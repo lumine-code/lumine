@@ -8,11 +8,7 @@ describe("Initial editor highlighting", () => {
     const previous = await workspace.open();
     const factory = workspace.textEditorFactory;
     const build = factory.build.bind(factory);
-    const prepare = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })(new Promise(() => {})),
-    );
+    const prepare = t.mock.fn(globalThis.mockResult.value(new Promise(() => {})));
     t.mock.method(factory, "build", (params) => {
       const editor = build(params);
       editor.getBuffer().getLanguageMode().prepareInitialHighlighting = prepare;

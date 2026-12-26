@@ -56,12 +56,7 @@ describe("Asynchronous syntax actions", () => {
   });
 
   it("stops queued growth when a selection observer moves the cursor", async (t) => {
-    const query = t.mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([gate, Promise.resolve([large()])]),
-    );
+    const query = t.mock.fn(globalThis.mockResult.sequence([gate, Promise.resolve([large()])]));
     mode.syntaxSelectionRanges = query;
     let moved = false;
     const subscription = editor.onDidChangeSelectionRange(() => {

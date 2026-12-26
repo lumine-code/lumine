@@ -4,6 +4,10 @@ const temp = require("@lumine-code/fs-temp").track();
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");
 
+function returningInOrder(values) {
+  return () => values.shift();
+}
+
 describe("RepositoryRegistry workflows", () => {
   let registry, repositories;
   beforeEach(() => {
@@ -437,10 +441,10 @@ describe("RepositoryRegistry workflows", () => {
     it("rechecks the fresh HEAD after force-push confirmation", async (t) => {
       const head = { name: "feature", oid: "a".repeat(40) };
       repository.readHead = t.mock.fn(
-        (
-          (values) => () =>
-            values.shift()
-        )([Promise.resolve(head), Promise.resolve({ ...head, oid: "b".repeat(40) })]),
+        returningInOrder([
+          Promise.resolve(head),
+          Promise.resolve({ ...head, oid: "b".repeat(40) }),
+        ]),
       );
       t.mock.method(registry.config, "get", (key) => key === "git.confirmForcePush");
       registry.operationManager.workflowPolicy.confirm = t.mock.fn(async () => 0);

@@ -288,11 +288,7 @@ describe("Atomic input marker publication", () => {
   it("destroys custom-tracked diagnostics once and keeps them absent through undo and redo", async (t) => {
     const original = "class Record:\n    value = 1";
     await start(original);
-    const tracker = t.mock.fn(
-      ((value) => () => {
-        return value;
-      })([]),
-    );
+    const tracker = t.mock.fn(globalThis.mockResult.value([]));
     const layer = editor.addMarkerLayer({
       maintainHistory: false,
       destroyInvalidatedMarkers: true,

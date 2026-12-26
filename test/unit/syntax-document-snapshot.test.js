@@ -251,7 +251,11 @@ test("replacing one injection owner cannot borrow a different same-language owne
     const remainingCSS = parsed.filter(({ scope }) => scope === "source.css");
     assert.equal(remainingCSS.length, 1);
     assert.ok(remainingCSS[0].previous, "The surviving second owner still reuses its own CSS tree");
-    assert.equal(remainingCSS[0].previous.rootNode.toString().includes("declaration"), true);
+    const declarations = remainingCSS[0].previous.rootNode.descendantsOfType("declaration");
+    assert.deepEqual(
+      declarations.map((node) => node.text),
+      ["color: blue;"],
+    );
   } finally {
     host.close();
   }

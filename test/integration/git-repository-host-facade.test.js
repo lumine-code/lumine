@@ -325,11 +325,7 @@ describe("GitRepository host facade", () => {
   });
 
   it("batches config keys and fills omitted values with null", async (t) => {
-    const getConfigValues = t.mock.fn(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({ "user.name": "Lumine" }),
-    );
+    const getConfigValues = t.mock.fn(globalThis.mockResult.resolve({ "user.name": "Lumine" }));
     repo = await createGitRepository(copyRepository(), { gitHostClient: { getConfigValues } });
 
     const values = await repo.getConfigValuesAsync(["user.name", "user.email"]);
@@ -338,11 +334,7 @@ describe("GitRepository host facade", () => {
   });
 
   it("rejects pre-aborted single and batched config reads without returning late values", async (t) => {
-    const getConfigValues = t.mock.fn(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({ "user.name": "Lumine" }),
-    );
+    const getConfigValues = t.mock.fn(globalThis.mockResult.resolve({ "user.name": "Lumine" }));
     repo = await createGitRepository(copyRepository(), { gitHostClient: { getConfigValues } });
     const controller = new AbortController();
     controller.abort();
@@ -492,11 +484,7 @@ describe("GitRepository host facade", () => {
   });
 
   it("reads an explicit stage-0 index object through the host client", async (t) => {
-    const getIndexFile = t.mock.fn(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })("staged contents\n"),
-    );
+    const getIndexFile = t.mock.fn(() => Promise.resolve("staged contents\n"));
     repo = await createGitRepository(copyRepository(), { gitHostClient: { getIndexFile } });
 
     assert.equal(await repo.getIndexFile("nested/staged.txt"), "staged contents\n");
@@ -507,11 +495,7 @@ describe("GitRepository host facade", () => {
   });
 
   it("expresses all-ref history without leaking a Git CLI flag", async (t) => {
-    const getHistory = t.mock.fn(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })([]),
-    );
+    const getHistory = t.mock.fn(globalThis.mockResult.resolve([]));
     repo = await createGitRepository(copyRepository(), { gitHostClient: { getHistory } });
 
     await repo.getCommits({ allRefs: true, limit: 25 });
@@ -1045,11 +1029,7 @@ describe("GitRepository host facade", () => {
     const error = new Error("Git repository is unavailable");
     error.code = "ERR_GIT_REPOSITORY_UNAVAILABLE";
     error.reason = "worktree-marker-mismatch";
-    const getConfigValues = t.mock.fn(
-      ((value) => () => {
-        return Promise.reject(value);
-      })(error),
-    );
+    const getConfigValues = t.mock.fn(() => Promise.reject(error));
     repo = await createGitRepository(copyRepository(), { gitHostClient: { getConfigValues } });
     const unavailable = t.mock.fn();
     repo.onDidBecomeUnavailable(unavailable);
@@ -1081,11 +1061,7 @@ describe("GitRepository host facade", () => {
     unavailableError.code = "ERR_GIT_REPOSITORY_UNAVAILABLE";
     unavailableError.reason = "worktree-marker-mismatch";
     const listenerError = new Error("unavailable listener failed");
-    const getConfigValues = t.mock.fn(
-      ((value) => () => {
-        return Promise.reject(value);
-      })(unavailableError),
-    );
+    const getConfigValues = t.mock.fn(() => Promise.reject(unavailableError));
     repo = await createGitRepository(copyRepository(), { gitHostClient: { getConfigValues } });
     const unavailable = t.mock.fn(() => {
       throw listenerError;
@@ -1138,11 +1114,7 @@ describe("GitRepository host facade", () => {
     error.reason = "worktree-marker-missing";
     repo = await createGitRepository(copyRepository(), {
       gitHostClient: {
-        getSnapshot: t.mock.fn(
-          ((value) => () => {
-            return Promise.reject(value);
-          })(error),
-        ),
+        getSnapshot: t.mock.fn(() => Promise.reject(error)),
       },
     });
     repo.onDidBecomeUnavailable(() => repo.destroy());

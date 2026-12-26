@@ -23,18 +23,17 @@ describe("highlighting after random changes", () => {
     lumine.grammars.loadGrammarSync(javascript.path);
     lumine.grammars.assignLanguageMode(buffer, "source.js");
 
-    // Seeded by the clock so each run explores different edits. Set
-    // `LUMINE_SPEC_SEED` to replay the seed reported by a failure.
-    const initialSeed = Number(process.env.LUMINE_SPEC_SEED) || Date.now();
-    for (let i = 0, trialCount = 10; i < trialCount; i++) {
-      let seed = initialSeed + i;
+    const initialSeed = createRandom.seed() >>> 0;
+    for (let i = 0; i < 10; i++) {
+      const seed = initialSeed + i;
+      const replay = `LUMINE_TEST_SEED=${initialSeed}, trial ${i + 1}`;
       const random = createRandom(seed);
 
       // Parse the initial content and render all of the screen lines.
       buffer.setText(text);
       buffer.clearUndoStack();
-      let languageModeA = buffer.getLanguageMode();
-      assert.equal(languageModeA instanceof TreeSitterLanguageMode, true);
+      const languageModeA = buffer.getLanguageMode();
+      assert.equal(languageModeA instanceof TreeSitterLanguageMode, true, replay);
       await languageModeA.ready;
       editor.displayLayer.getScreenLines();
 
@@ -69,20 +68,21 @@ describe("highlighting after random changes", () => {
       await languageModeA.atTransactionEnd();
 
       // Create a fresh buffer and editor with the same text.
-      const buffer2 = new TextBuffer(buffer.getText());
+      assert.equal(buffer.getText(), text, replay);
+      const buffer2 = new TextBuffer(text);
       const editor2 = new TextEditor({ buffer: buffer2 });
       try {
         lumine.grammars.assignLanguageMode(buffer2, "source.js");
 
         // Verify that the two buffers have the same syntax highlighting.
-        let languageModeB = buffer2.getLanguageMode();
-        assert.equal(languageModeB instanceof TreeSitterLanguageMode, true);
+        const languageModeB = buffer2.getLanguageMode();
+        assert.equal(languageModeB instanceof TreeSitterLanguageMode, true, replay);
         await languageModeB.ready;
         await languageModeB.atTransactionEnd();
         assert.deepEqual(
           languageModeA.tree.rootNode.toString(),
           languageModeB.tree.rootNode.toString(),
-          `Seed: ${seed}`,
+          replay,
         );
 
         await Promise.all([
@@ -90,10 +90,11 @@ describe("highlighting after random changes", () => {
           languageModeB.atGrammarSettlement(),
         ]);
 
+        assert.equal(editor.getScreenLineCount(), editor2.getScreenLineCount(), replay);
         for (let j = 0, n = editor.getScreenLineCount(); j < n; j++) {
           const tokens1 = editor.tokensForScreenRow(j);
           const tokens2 = editor2.tokensForScreenRow(j);
-          assert.deepEqual(tokens1, tokens2, `Seed: ${seed}, screen line: ${j}`);
+          assert.deepEqual(tokens1, tokens2, `${replay}, screen line: ${j}`);
         }
       } finally {
         editor2.destroy();

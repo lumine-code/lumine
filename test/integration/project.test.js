@@ -140,21 +140,21 @@ describe("Project paths", () => {
       });
 
       it("optionally throws an error with any paths that did not exist", () => {
+        const first = temp.mkdirSync("exists0");
+        const second = temp.mkdirSync("exists1");
+        // A missing child alone falls back to its parent directory.
         const paths = [
-          temp.mkdirSync("exists0"),
-          "/doesnt-exists/0",
-          temp.mkdirSync("exists1"),
-          "/doesnt-exists/1",
+          first,
+          path.join(first, "absent", "a"),
+          second,
+          path.join(second, "absent", "b"),
         ];
 
-        try {
-          lumine.project.setPaths(paths, { mustExist: true });
-          assert.equal("no exception thrown", undefined);
-        } catch (e) {
-          assert.deepEqual(e.missingProjectPaths, [paths[1], paths[3]]);
-        }
+        assert.throws(() => lumine.project.setPaths(paths, { mustExist: true }), {
+          missingProjectPaths: [paths[1], paths[3]],
+        });
 
-        assert.deepEqual(lumine.project.getPaths(), [paths[0], paths[2]]);
+        assert.deepEqual(lumine.project.getPaths(), [first, second]);
       });
     });
 

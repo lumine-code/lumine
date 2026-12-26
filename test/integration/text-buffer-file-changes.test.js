@@ -55,20 +55,12 @@ describe("TextBuffer known file changes", () => {
     const inserted = "unsaved".repeat(500000);
     buffer.append(inserted);
     const change = fileChange(oldText, [{ start: 0, end: 6, newText: "updated" }]);
-    t.mock.method(
-      buffer,
-      "getText",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("full buffer read"),
-    );
-    t.mock.method(
-      buffer,
-      "getTextInRange",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })("full range read"),
-    );
+    t.mock.method(buffer, "getText", () => {
+      throw new Error("full buffer read");
+    });
+    t.mock.method(buffer, "getTextInRange", () => {
+      throw new Error("full range read");
+    });
 
     apply(change);
 

@@ -1,13 +1,13 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { uniq, times } = require("@lumine-code/underscore-plus");
-const TextBuffer = require("../../src/text-buffer");
+const { createBuffer } = require("../helpers/text-buffer");
 
 describe("MarkerLayer", function () {
   let buffer, layer1, layer2;
 
-  beforeEach(function () {
-    buffer = new TextBuffer({ text: "abcdefghijklmnopqrstuvwxyz" });
+  beforeEach(function (t) {
+    buffer = createBuffer(t, "abcdefghijklmnopqrstuvwxyz");
     layer1 = buffer.addMarkerLayer();
     layer2 = buffer.addMarkerLayer();
   });
@@ -617,6 +617,7 @@ describe("MarkerLayer", function () {
     });
 
     it("ignores snapshot references to marker layers that no longer exist", function () {
+      const original = buffer.getText();
       layer3.markRange([
         [0, 6],
         [0, 9],
@@ -624,8 +625,12 @@ describe("MarkerLayer", function () {
       buffer.append("stuff");
       layer3.destroy();
 
-      // Should not throw an exception
-      buffer.undo();
+      assert.equal(buffer.undo(), true);
+      assert.equal(buffer.getText(), original);
+      assert.equal(buffer.getMarkerLayer(layer3.id), undefined);
+      assert.equal(buffer.redo(), true);
+      assert.equal(buffer.getText(), original + "stuff");
+      assert.equal(buffer.getMarkerLayer(layer3.id), undefined);
     });
   });
 
@@ -774,9 +779,9 @@ describe("MarkerLayer", function () {
   });
 
   describe("::clear()", () => {
-    it("destroys all of the layer's markers", async function () {
+    it("destroys all of the layer's markers", async function (t) {
       const { promise, resolve: done } = Promise.withResolvers();
-      buffer = new TextBuffer({ text: "abc" });
+      buffer = createBuffer(t, "abc");
       const displayLayer = buffer.addDisplayLayer();
       const markerLayer = buffer.addMarkerLayer();
       const displayMarkerLayer = displayLayer.getMarkerLayer(markerLayer.id);
@@ -874,7 +879,7 @@ describe("MarkerLayer", function () {
 
   describe("::destroy", () => {
     it("destroys the layer's markers", (t) => {
-      buffer = new TextBuffer();
+      buffer = createBuffer(t);
       const markerLayer = buffer.addMarkerLayer();
 
       const marker1 = markerLayer.markRange([

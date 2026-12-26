@@ -191,9 +191,7 @@ describe("Git repository ownership through the Git Host worker", () => {
     const probe = t.mock.method(
       workerTrust,
       "probe",
-      ((value) => () => {
-        return value;
-      })(heldProbe.promise),
+      globalThis.mockResult.value(heldProbe.promise),
     );
     const controller = new AbortController();
     const first = workerTrust.assertTrusted(descriptor, { signal: controller.signal });
@@ -233,19 +231,11 @@ describe("Git repository ownership through the Git Host worker", () => {
       code: "ABORT_ERR",
     });
     try {
-      runner.runResult.mock.mockImplementation(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(missingDirectory),
-      );
+      runner.runResult.mock.mockImplementation(globalThis.mockResult.reject(missingDirectory));
       assert.deepEqual(await workerTrust.discover(repositoryPath), { status: "absent" });
       assert.equal(runner.runResult.mock.callCount(), 1);
 
-      runner.runResult.mock.mockImplementation(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(missingExecutable),
-      );
+      runner.runResult.mock.mockImplementation(globalThis.mockResult.reject(missingExecutable));
       await assert.rejects(
         workerTrust.discover(repositoryPath),
         (
@@ -254,11 +244,7 @@ describe("Git repository ownership through the Git Host worker", () => {
         )(missingExecutable),
       );
 
-      runner.runResult.mock.mockImplementation(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(aborted),
-      );
+      runner.runResult.mock.mockImplementation(globalThis.mockResult.reject(aborted));
       await assert.rejects(
         workerTrust.discover(repositoryPath),
         (

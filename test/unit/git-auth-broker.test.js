@@ -44,6 +44,10 @@ async function requestPrompt(broker, query, { session } = {}) {
   }
 }
 
+function resolving(value) {
+  return () => Promise.resolve(value);
+}
+
 describe("GitAuthBroker", () => {
   let broker;
 
@@ -123,16 +127,8 @@ describe("GitAuthBroker", () => {
   it("rolls back failed startup and allows a clean retry", async (t) => {
     const failure = new Error("Cannot copy helper");
     const filesystem = {
-      mkdtemp: t.mock.fn(
-        ((value) => () => {
-          return Promise.resolve(value);
-        })("virtual-helper-directory"),
-      ),
-      copyFile: t.mock.fn(
-        ((value) => () => {
-          return Promise.reject(value);
-        })(failure),
-      ),
+      mkdtemp: t.mock.fn(() => Promise.resolve("virtual-helper-directory")),
+      copyFile: t.mock.fn(() => Promise.reject(failure)),
       chmod: t.mock.fn(async () => {}),
       rm: t.mock.fn(async () => {}),
     };
@@ -158,13 +154,7 @@ describe("GitAuthBroker", () => {
     );
     assert.equal(broker.server, null);
     filesystem.copyFile.mock.mockImplementation(async () => {});
-    t.mock.method(
-      broker,
-      "listen",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })({ address: () => ({ port: 1 }), listening: false }),
-    );
+    t.mock.method(broker, "listen", resolving({ address: () => ({ port: 1 }), listening: false }));
     await broker.ensureStarted();
     assert.equal(broker.getAddress(), "tcp:1");
   });

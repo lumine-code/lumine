@@ -351,13 +351,7 @@ describe("GitRepository", () => {
     it("preserves unsaved edits when checkout fails", async (t) => {
       editor.setText("unsaved changes");
       const failure = new Error("Git index is locked");
-      t.mock.method(
-        repo,
-        "checkoutHead",
-        ((value) => () => {
-          return Promise.reject(value);
-        })(failure),
-      );
+      t.mock.method(repo, "checkoutHead", () => Promise.reject(failure));
       const reload = t.mock.method(editor.getBuffer(), "reload");
       await assert.rejects(
         repo.checkoutHeadForEditor(editor),
@@ -372,13 +366,7 @@ describe("GitRepository", () => {
 
     it("preserves unsaved edits when no restore operation is available", async (t) => {
       editor.setText("unsaved changes");
-      t.mock.method(
-        repo,
-        "checkoutHead",
-        ((value) => () => {
-          return Promise.resolve(value);
-        })(false),
-      );
+      t.mock.method(repo, "checkoutHead", () => Promise.resolve(false));
       const reload = t.mock.method(editor.getBuffer(), "reload");
       assert.equal(await repo.checkoutHeadForEditor(editor), false);
       assert.equal(editor.getText(), "unsaved changes");

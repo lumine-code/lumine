@@ -104,9 +104,7 @@ describe("file document moves", () => {
     t.mock.method(
       lumine.project.repositoryRegistry,
       "beginFileMove",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(failure),
+      globalThis.mockResult.throw(failure),
     );
 
     assert.throws(
@@ -132,9 +130,7 @@ describe("file document moves", () => {
     const match = t.mock.method(
       workspace,
       "cancelPathOpensForFileMove",
-      ((value) => () => {
-        throw typeof value === "string" ? new Error(value) : value;
-      })(failure),
+      globalThis.mockResult.throw(failure),
     );
 
     assert.throws(

@@ -9,13 +9,13 @@ function serializePositions(change) {
   );
 }
 const { difference } = require("@lumine-code/underscore-plus");
-const TextBuffer = require("../../src/text-buffer");
+const { createBuffer } = require("../helpers/text-buffer");
 
 describe("Marker", function () {
   let buffer, markerCreations, markersUpdatedCount;
 
-  beforeEach(function () {
-    buffer = new TextBuffer({ text: "abcdefghijklmnopqrstuvwxyz" });
+  beforeEach(function (t) {
+    buffer = createBuffer(t, "abcdefghijklmnopqrstuvwxyz");
     markerCreations = [];
     buffer.onDidCreateMarker((marker) => markerCreations.push(marker));
     markersUpdatedCount = 0;
@@ -1273,37 +1273,27 @@ describe("Marker", function () {
     });
 
     it("handles markers deleted in event handlers", function () {
-      let marker1 = buffer.markRange([
-        [0, 3],
-        [0, 6],
-      ]);
-      let marker2 = marker1.copy();
-      let marker3 = marker1.copy();
+      const original = buffer.getText();
+      for (const edit of [() => buffer.insert([0, 0], "!"), () => buffer.undo()]) {
+        const first = buffer.markRange([
+          [0, 3],
+          [0, 6],
+        ]);
+        const markers = [first, first.copy(), first.copy()];
+        let changes = 0;
+        first.onDidChange(() => {
+          changes++;
+          for (const marker of markers) marker.destroy();
+        });
 
-      marker1.onDidChange(function () {
-        marker1.destroy();
-        marker2.destroy();
-        marker3.destroy();
-      });
-
-      // doesn't blow up.
-      buffer.insert([0, 0], "!");
-
-      marker1 = buffer.markRange([
-        [0, 3],
-        [0, 6],
-      ]);
-      marker2 = marker1.copy();
-      marker3 = marker1.copy();
-
-      marker1.onDidChange(function () {
-        marker1.destroy();
-        marker2.destroy();
-        marker3.destroy();
-      });
-
-      // doesn't blow up.
-      buffer.undo();
+        edit();
+        assert.equal(changes, 1);
+        for (const marker of markers) {
+          assert.equal(marker.isDestroyed(), true);
+          assert.equal(buffer.getMarker(marker.id), undefined);
+        }
+      }
+      assert.equal(buffer.getText(), original);
     });
 
     it("does not reinsert the marker if its range is later updated", function () {
@@ -1320,13 +1310,17 @@ describe("Marker", function () {
       assert.deepEqual(buffer.findMarkers({ intersectsRow: 0 }), []);
     });
 
-    it("does not blow up when destroy is called twice", function () {
+    it("does not blow up when destroy is called twice", (t) => {
       const marker = buffer.markRange([
         [0, 3],
         [0, 6],
       ]);
+      const destroyed = t.mock.fn();
+      marker.onDidDestroy(destroyed);
       marker.destroy();
       marker.destroy();
+      assert.equal(destroyed.mock.callCount(), 1);
+      assert.equal(buffer.getMarker(marker.id), undefined);
     });
   });
 
@@ -1379,9 +1373,12 @@ describe("Marker", function () {
       ]);
       const changeSubscription = marker.onDidChange(() => {});
       const destroySubscription = marker.onDidDestroy(() => {});
+      const { layer } = marker;
       marker.destroy();
       changeSubscription.dispose();
       destroySubscription.dispose();
+      assert.equal(layer.markersWithChangeListeners.has(marker), false);
+      assert.equal(layer.markersWithDestroyListeners.has(marker), false);
     });
   });
 

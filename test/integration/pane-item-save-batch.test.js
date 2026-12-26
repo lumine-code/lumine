@@ -131,10 +131,7 @@ describe("Saving shared documents", () => {
     t.mock.method(
       pane.getContainer().getWindow(),
       "confirm",
-      (
-        (values) => () =>
-          values.shift()
-      )([dialog.promise, closing.promise]),
+      globalThis.mockResult.sequence([dialog.promise, closing.promise]),
     );
     t.mock.method(editor, "getFileState", () => "conflicted");
     t.mock.method(editor, "shouldPromptToSave", () => true);

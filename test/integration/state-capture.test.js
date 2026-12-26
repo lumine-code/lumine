@@ -191,14 +191,7 @@ describe("workspace state capture", () => {
       ]),
     );
     const changed = Object.assign(new Error("changed"), { code: "STATE_SNAPSHOT_CHANGED" });
-    t.mock.method(
-      lumine,
-      "serialize",
-      (
-        (values) => () =>
-          values.shift()
-      )([undefined]),
-    );
+    t.mock.method(lumine, "serialize", globalThis.mockResult.sequence([undefined]));
     lumine.serialize.mock.mockImplementation(() => {
       if (prepare.mock.callCount() === 1) throw changed;
       return { current: true };

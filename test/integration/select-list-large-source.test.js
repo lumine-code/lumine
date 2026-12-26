@@ -92,10 +92,11 @@ describe("SelectList large sources", () => {
     const snapshot = list.dialogActions.snapshot(context);
     assert.equal(map.mock.callCount(), 0);
     await list.update({ items: ["replacement"] });
-    assert.deepEqual(snapshot.items, values);
-    assert.equal(Object.isFrozen(snapshot.items), true);
+    const captured = snapshot.items;
+    assert.deepEqual(captured, values);
+    assert.equal(Object.isFrozen(captured), true);
+    assert.equal(snapshot.items, captured);
     assert.equal(map.mock.callCount(), 1);
-    assert.equal(snapshot.items, snapshot.items);
 
     const modified = list.getActionContext();
     modified.items.push("extra");

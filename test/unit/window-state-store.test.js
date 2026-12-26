@@ -255,10 +255,15 @@ test("an unreadable optional snapshot reports errors and permits native restorat
   assert.equal(window.eventNames().length, 0);
 });
 
-test("native migration does not write an initial normal snapshot before the window is shown", (t) => {
+function trackWorkspace(t) {
   const store = fixture(t);
   const window = new NativeWindow();
   const controller = store.track(window, "workspace");
+  return { store, window, controller };
+}
+
+test("native migration does not write an initial normal snapshot before the window is shown", (t) => {
+  const { store, window, controller } = trackWorkspace(t);
   t.after(controller.dispose);
 
   controller.restore();
@@ -316,9 +321,7 @@ test("immediate maximize and unmaximize persist their new mode and exact normal 
 });
 
 test("a frozen snapshot survives hidden teardown events and disposal of a destroyed window", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   window.maximize();
   controller.freeze();
   window.maximized = false;
@@ -333,9 +336,7 @@ test("a frozen snapshot survives hidden teardown events and disposal of a destro
 });
 
 test("minimizing a maximized window retains the last non-minimized display mode", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   t.after(controller.dispose);
   window.maximize();
   window.minimized = true;
@@ -348,9 +349,7 @@ test("minimizing a maximized window retains the last non-minimized display mode"
 });
 
 test("minimized native bounds cannot replace the last non-minimized normal rectangle", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   window.maximize();
   window.minimized = true;
   window.maximized = false;
@@ -365,9 +364,7 @@ test("minimized native bounds cannot replace the last non-minimized normal recta
 });
 
 test("stable maximized resizes cannot replace cached normal bounds with the work area", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   window.maximize();
   window.normalBounds = { x: 0, y: 0, width: 1920, height: 1080 };
   const readBounds = t.mock.method(window, "getNormalBounds");
@@ -380,9 +377,7 @@ test("stable maximized resizes cannot replace cached normal bounds with the work
 });
 
 test("entering maximization still captures a newly changed normal rectangle", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   window.normalBounds = { ...INITIAL_BOUNDS, width: 1110, height: 760 };
   window.maximize();
   controller.freeze();
@@ -415,9 +410,7 @@ for (const exit of ["unmaximize", "leave-full-screen"]) {
 }
 
 test("normal geometry is accepted after the mode exit event, including an earlier transitional resize", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   window.maximize();
   window.maximized = false;
   window.normalBounds = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -434,9 +427,7 @@ test("normal geometry is accepted after the mode exit event, including an earlie
 
 test("terminal manual resize accepts normal geometry when leaving zoomed mode emits no unmaximize", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   t.after(controller.dispose);
   window.maximize();
   window.maximized = false;
@@ -455,9 +446,7 @@ test("terminal manual resize accepts normal geometry when leaving zoomed mode em
 });
 
 test("completed explicit sizing accepts normal geometry without a native unmaximize event", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   t.after(controller.dispose);
   window.maximize();
   window.maximized = false;
@@ -488,9 +477,7 @@ for (const mode of ["maximized", "fullScreen"]) {
 }
 
 test("fullscreen native bounds cannot replace the cached normal rectangle", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   window.maximize();
   window.normalBounds = { x: -1, y: -8, width: 1922, height: 1091 };
   const readBounds = t.mock.method(window, "getNormalBounds");
@@ -913,9 +900,7 @@ test("ordinary fullscreen ignores native kiosk aliases and unknown kiosk metadat
 });
 
 test("a vetoed close does not freeze subsequent bounds or display-mode changes", (t) => {
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   t.after(controller.dispose);
   window.emit("close", { defaultPrevented: true });
   window.changeBounds({ x: 250 });
@@ -961,9 +946,7 @@ test("a replacement generation cannot be overwritten by an older pending timer o
 
 test("clear retires pending writers so a reset cannot resurrect an old record", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const store = fixture(t);
-  const window = new NativeWindow();
-  const controller = store.track(window, "workspace");
+  const { store, window, controller } = trackWorkspace(t);
   window.changeBounds({ x: 300 });
   store.clear("workspace");
   window.maximize();

@@ -145,9 +145,15 @@ describe("DecorationManager", function () {
       );
     });
 
-    it("will not fail if the decoration is removed twice", function () {
+    it("will not fail if the decoration is removed twice", (t) => {
+      const destroyed = t.mock.fn();
+      layer1MarkerDecoration.onDidDestroy(destroyed);
       layer1MarkerDecoration.destroy();
       layer1MarkerDecoration.destroy();
+      assert.equal(destroyed.mock.callCount(), 1);
+      assert.deepEqual(decorationManager.decorationsForScreenRowRange(2, 3), {
+        [layer2Marker.id]: [layer2MarkerDecoration],
+      });
     });
 
     it("does not allow destroyed markers to be decorated", function () {

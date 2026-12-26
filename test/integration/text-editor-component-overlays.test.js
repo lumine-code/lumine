@@ -208,6 +208,17 @@ describe("TextEditorComponent", () => {
       return () => component.refs.content.getBoundingClientRect().top;
     }
 
+    function buildOverlayEditor(t) {
+      const { component, element, editor } = buildComponent({
+        width: 200,
+        height: 300,
+        attach: false,
+      });
+      element.style.lineHeight = "16px";
+      attachWithWindowHeight(t, component, () => 100000);
+      return { component, editor };
+    }
+
     function buildOverlayItem(height = 20) {
       const item = document.createElement("div");
       item.style.width = "20px";
@@ -222,13 +233,7 @@ describe("TextEditorComponent", () => {
     }
 
     it("places an overlay above the line when the decoration asks for that side", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       const item = buildOverlayItem();
       editor.decorateMarker(editor.markScreenPosition([4, 5]), {
@@ -244,13 +249,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("uses the other side when the requested one would overflow the window", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       // Too tall to stand above the first row, whatever the window offers below.
       const item = buildOverlayItem(2000);
@@ -304,13 +303,7 @@ describe("TextEditorComponent", () => {
     }
 
     it("retains the actual selected side when locked overlay content shrinks", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
       const item = buildOverlayItem(2000);
       editor.decorateMarker(editor.markScreenPosition([4, 5]), {
         type: "overlay",
@@ -332,13 +325,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("retains a locked side when growing content overflows that window edge", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
       const item = buildOverlayItem();
       editor.decorateMarker(editor.markScreenPosition([4, 5]), {
         type: "overlay",
@@ -434,13 +421,7 @@ describe("TextEditorComponent", () => {
     }
 
     it("keeps overlays on the same row off each other, highest priority first", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       const high = buildOverlayItem();
       const low = buildOverlayItem();
@@ -468,13 +449,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("gives the contested side to the higher priority overlay regardless of creation order", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       // The low-priority overlay is created first this time; the markers also
       // arrive in spatial order rather than creation order, so nothing about
@@ -498,13 +473,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("orders overlay elements by priority so the higher one paints last", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       const low = buildOverlayItem();
       const high = buildOverlayItem();
@@ -525,13 +494,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("pushes an overlay past the one blocking its side when the other side will not fit", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       const high = buildOverlayItem();
       // On the first row and far too tall to stand above it, so the side it
@@ -558,13 +521,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("marks a displaced overlay, and only a displaced one", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       const high = buildOverlayItem();
       const pushed = buildOverlayItem(2000);
@@ -646,13 +603,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("does not let an overlay that opted out of overflow avoidance claim or block a side", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       const optedOut = buildOverlayItem();
       const normal = buildOverlayItem();
@@ -681,13 +632,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("does not treat an overlay with no size as an obstacle", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       // Nothing drawn, but margins of its own — which must claim nothing.
       const empty = buildOverlayItem(0);
@@ -843,13 +788,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("resolves the resized overlay's update promise when its placement is unchanged", async (t) => {
-      const { component, element, editor } = buildComponent({
-        width: 200,
-        height: 300,
-        attach: false,
-      });
-      element.style.lineHeight = "16px";
-      attachWithWindowHeight(t, component, () => 100000);
+      const { component, editor } = buildOverlayEditor(t);
 
       const item = buildOverlayItem();
       editor.decorateMarker(editor.markScreenPosition([4, 5]), { type: "overlay", item });

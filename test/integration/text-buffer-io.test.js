@@ -1,10 +1,6 @@
 const { describe, before, afterEach, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
-let testMocks;
-beforeEach((t) => {
-  testMocks = t.mock;
-});
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const { Writable, Transform } = require("stream");
@@ -17,13 +13,9 @@ const { SaveCancelledError } = require("../../src/save-errors");
 const TextBufferFile = require("../../src/text-buffer-file");
 const TextStore = require("../../src/text-store");
 const fsAdmin = require("@lumine-code/fs-admin");
-const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
+const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 
 let winattr = null;
-
-async function wait(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
 
 describe("TextBuffer IO", () => {
   let buffer, buffer2;
@@ -52,7 +44,7 @@ describe("TextBuffer IO", () => {
     });
 
     it("resolves with an empty buffer if there is no file at the given path", async () => {
-      const filePath = "does-not-exist.txt";
+      const filePath = path.join(temp.mkdirSync("missing"), "absent.txt");
       buffer = await TextBuffer.load(filePath);
       assert.equal(buffer.getText(), "");
       assert.equal(buffer.getFileState(), "unmodified");
@@ -66,7 +58,7 @@ describe("TextBuffer IO", () => {
     });
 
     it("optionally rejects with an ENOENT if there is no file at the given path", async () => {
-      const filePath = "does-not-exist.txt";
+      const filePath = path.join(temp.mkdirSync("missing"), "absent.txt");
       await assert.rejects(TextBuffer.load(filePath, { mustExist: true }), { code: "ENOENT" });
     });
 
@@ -93,27 +85,18 @@ describe("TextBuffer IO", () => {
     });
 
     it("returns an empty buffer if the file does not exist", () => {
-      buffer = TextBuffer.loadSync("/this/does/not/exist");
+      buffer = TextBuffer.loadSync(path.join(temp.mkdirSync("missing"), "absent.txt"));
       assert.equal(buffer.getText(), "");
     });
 
     it("throws EISDIR if the path is a directory", () => {
       const dirPath = temp.mkdirSync("lumine");
-      try {
-        TextBuffer.loadSync(dirPath);
-        assert.equal("Did not fail with EISDIR", undefined);
-      } catch (e) {
-        assert.equal(e.code, "EISDIR");
-      }
+      assert.throws(() => TextBuffer.loadSync(dirPath), { code: "EISDIR" });
     });
 
     it("optionally throws ENOENT if there is no file at the given path", () => {
-      try {
-        TextBuffer.loadSync("/does-not-exist.txt", { mustExist: true });
-        assert.equal("Did not fail with mustExist: true", undefined);
-      } catch (e) {
-        assert.equal(e.code, "ENOENT");
-      }
+      const filePath = path.join(temp.mkdirSync("missing"), "absent.txt");
+      assert.throws(() => TextBuffer.loadSync(filePath, { mustExist: true }), { code: "ENOENT" });
     });
   });
 
@@ -716,7 +699,7 @@ describe("TextBuffer IO", () => {
       assert.equal(didChangeHandler.mock.callCount(), 0);
 
       fs.writeFileSync(filePath, "does not trigger a buffer change");
-      await timeoutPromise(100);
+      await wait(100);
       assert.equal(didChangeHandler.mock.callCount(), 0);
       assert.equal(buffer.getText(), "a");
 
@@ -770,8 +753,9 @@ describe("TextBuffer IO", () => {
           buffer.setText(`lorem ipsum`);
           await buffer.save();
           buffer.setText(`lorem ipsum dolor`);
+          const removed = deletionPromise(buffer);
           fs.unlinkSync(filePath);
-          await wait(500);
+          await removed;
           assert.equal(buffer.getFileState(), "removed");
         });
       });
@@ -1291,24 +1275,15 @@ describe("TextBuffer IO", () => {
     });
 
     it("enters conflicted if the buffer is modified", async () => {
-      const finished = Promise.withResolvers();
-
       buffer.append("f");
       assert.equal(buffer.getText(), "abcdef");
       assert.equal(buffer.getFileState(), "modified");
 
+      const conflicted = fileStatePromise(buffer, "conflicted");
       fs.writeFileSync(buffer.getPath(), "  abc");
-
-      const subscription = buffer.onDidChangeFileState((fileState) => {
-        if (fileState === "conflicted") {
-          subscription.dispose();
-          assert.equal(buffer.getText(), "abcdef");
-          assert.equal(buffer.getFileState(), "conflicted");
-          finished.resolve();
-        }
-      });
-
-      await finished.promise;
+      await conflicted;
+      assert.equal(buffer.getText(), "abcdef");
+      assert.equal(buffer.getFileState(), "conflicted");
     });
 
     for (const changedText of ["abc", "abcdef"]) {
@@ -1330,8 +1305,6 @@ describe("TextBuffer IO", () => {
     }
 
     it("enters conflicted if the buffer is modified and backed by a custom file", async () => {
-      const finished = Promise.withResolvers();
-
       fs.writeFileSync(buffer.getPath(), "abcde");
       const file = new ReverseCaseFile(filePath);
       buffer.setFile(file);
@@ -1344,23 +1317,14 @@ describe("TextBuffer IO", () => {
       assert.equal(buffer.getText(), "abcdef");
       assert.equal(buffer.getFileState(), "modified");
 
-      const subscription = buffer.onDidChangeFileState((fileState) => {
-        if (fileState === "conflicted") {
-          subscription.dispose();
-          assert.equal(buffer.getText(), "abcdef");
-          assert.equal(buffer.getFileState(), "conflicted");
-          finished.resolve();
-        }
-      });
-
+      const conflicted = fileStatePromise(buffer, "conflicted");
       fs.writeFileSync(buffer.getPath(), "  abc");
-
-      await finished.promise;
+      await conflicted;
+      assert.equal(buffer.getText(), "abcdef");
+      assert.equal(buffer.getFileState(), "conflicted");
     });
 
     it("updates the buffer and its markers and notifies change observers if the buffer is unmodified", async () => {
-      const finished = Promise.withResolvers();
-
       assert.deepEqual(buffer.getText(), "abcde");
 
       const newTextSuffix = "!".repeat(1024);
@@ -1378,103 +1342,99 @@ describe("TextBuffer IO", () => {
       const markerB = buffer.markRange(Range(Point(0, 1), Point(0, 2)));
       const markerD = buffer.markRange(Range(Point(0, 3), Point(0, 4)));
 
-      fs.writeFileSync(buffer.getPath(), newText);
-
-      const subscription = buffer.onDidReload(() => {
-        subscription.dispose();
-
-        assert.equal(buffer.getFileState(), "unmodified");
-        assert.equal(buffer.getText(), newText);
-
-        assert.ok(isEqual(markerB.getRange(), Range(Point(0, 2), Point(0, 3))));
-        assert.ok(isEqual(markerD.getRange(), Range(Point(0, 4), Point(0, newText.length))));
-        assert.equal(markerB.isValid(), true);
-        assert.equal(markerD.isValid(), false);
-
-        assert.deepEqual(
-          toPlainObject(events),
-          toPlainObject([
-            ["will-reload"],
-            ["will-change"],
-            [
-              "did-change",
-              {
-                origin: "reload",
-                oldRange: Range(Point(0, 0), Point(0, 5)),
-                newRange: Range(Point(0, 0), Point(0, newText.length)),
-                changes: [
-                  {
-                    oldRange: Range(Point.ZERO, Point.ZERO),
-                    newRange: Range(Point.ZERO, Point(0, 1)),
-                    oldText: "",
-                    newText: " ",
-                  },
-                  {
-                    oldRange: Range(Point(0, 3), Point(0, 5)),
-                    newRange: Range(Point(0, 4), Point(0, newText.length)),
-                    oldText: "de",
-                    newText: newTextSuffix,
-                  },
-                ],
-              },
-            ],
-            ["did-reload"],
-          ]),
-        );
-
-        finished.resolve();
+      const reloaded = new Promise((resolve) => {
+        const subscription = buffer.onDidReload(() => {
+          subscription.dispose();
+          resolve();
+        });
       });
+      fs.writeFileSync(buffer.getPath(), newText);
+      await reloaded;
 
-      await finished.promise;
+      assert.equal(buffer.getFileState(), "unmodified");
+      assert.equal(buffer.getText(), newText);
+
+      assert.ok(isEqual(markerB.getRange(), Range(Point(0, 2), Point(0, 3))));
+      assert.ok(isEqual(markerD.getRange(), Range(Point(0, 4), Point(0, newText.length))));
+      assert.equal(markerB.isValid(), true);
+      assert.equal(markerD.isValid(), false);
+
+      assert.deepEqual(
+        toPlainObject(events),
+        toPlainObject([
+          ["will-reload"],
+          ["will-change"],
+          [
+            "did-change",
+            {
+              origin: "reload",
+              oldRange: Range(Point(0, 0), Point(0, 5)),
+              newRange: Range(Point(0, 0), Point(0, newText.length)),
+              changes: [
+                {
+                  oldRange: Range(Point.ZERO, Point.ZERO),
+                  newRange: Range(Point.ZERO, Point(0, 1)),
+                  oldText: "",
+                  newText: " ",
+                },
+                {
+                  oldRange: Range(Point(0, 3), Point(0, 5)),
+                  newRange: Range(Point(0, 4), Point(0, newText.length)),
+                  oldText: "de",
+                  newText: newTextSuffix,
+                },
+              ],
+            },
+          ],
+          ["did-reload"],
+        ]),
+      );
     });
 
     it("passes the smallest possible change event to onDidChange listeners", async () => {
-      const finished = Promise.withResolvers();
-
-      fs.writeFileSync(buffer.getPath(), "abc de ");
-
       const events = [];
       buffer.onWillChange(() => events.push(["will-change"]));
       buffer.onDidChange((event) => events.push(["did-change", event]));
 
-      const subscription = buffer.onDidReload(() => {
-        subscription.dispose();
-
-        assert.equal(buffer.getText(), "abc de ");
-
-        assert.deepEqual(
-          toPlainObject(events),
-          toPlainObject([
-            ["will-change"],
-            [
-              "did-change",
-              {
-                origin: "reload",
-                oldRange: Range(Point(0, 3), Point(0, 5)),
-                newRange: Range(Point(0, 3), Point(0, 7)),
-                changes: [
-                  {
-                    oldRange: Range(Point(0, 3), Point(0, 3)),
-                    newRange: Range(Point(0, 3), Point(0, 4)),
-                    oldText: "",
-                    newText: " ",
-                  },
-                  {
-                    oldRange: Range(Point(0, 5), Point(0, 5)),
-                    newRange: Range(Point(0, 6), Point(0, 7)),
-                    oldText: "",
-                    newText: " ",
-                  },
-                ],
-              },
-            ],
-          ]),
-        );
-
-        finished.resolve();
+      const reloaded = new Promise((resolve) => {
+        const subscription = buffer.onDidReload(() => {
+          subscription.dispose();
+          resolve();
+        });
       });
+      fs.writeFileSync(buffer.getPath(), "abc de ");
+      await reloaded;
 
-      await finished.promise;
+      assert.equal(buffer.getText(), "abc de ");
+
+      assert.deepEqual(
+        toPlainObject(events),
+        toPlainObject([
+          ["will-change"],
+          [
+            "did-change",
+            {
+              origin: "reload",
+              oldRange: Range(Point(0, 3), Point(0, 5)),
+              newRange: Range(Point(0, 3), Point(0, 7)),
+              changes: [
+                {
+                  oldRange: Range(Point(0, 3), Point(0, 3)),
+                  newRange: Range(Point(0, 3), Point(0, 4)),
+                  oldText: "",
+                  newText: " ",
+                },
+                {
+                  oldRange: Range(Point(0, 5), Point(0, 5)),
+                  newRange: Range(Point(0, 6), Point(0, 7)),
+                  oldText: "",
+                  newText: " ",
+                },
+              ],
+            },
+          ],
+        ]),
+      );
     });
 
     it("does nothing when the file is rewritten with the same contents", async () => {
@@ -1489,6 +1449,7 @@ describe("TextBuffer IO", () => {
       // Wait for the watcher (or the arm-time reconcile) to process the write.
       await wait(buffer.fileChangeDelay + 250);
       assert.equal(buffer.getText(), "abcde");
+      assert.deepEqual(events, []);
       assert.equal(events.length, 0);
     });
 
@@ -1496,7 +1457,7 @@ describe("TextBuffer IO", () => {
       const controlledFile = new ControlledFile(filePath);
       buffer.setFile(controlledFile);
 
-      const controlledLoad = pauseNextNativeLoad(buffer);
+      const controlledLoad = pauseNextNativeLoad(t, buffer);
       const loadSpy = t.mock.method(buffer, "load");
       const events = [];
       buffer.onDidChangeFileState((fileState) => {
@@ -1527,7 +1488,7 @@ describe("TextBuffer IO", () => {
       const controlledFile = new ControlledFile(filePath);
       buffer.setFile(controlledFile);
 
-      const controlledLoad = pauseNextNativeLoad(buffer);
+      const controlledLoad = pauseNextNativeLoad(t, buffer);
       const loadSpy = t.mock.method(buffer, "load");
       const events = [];
       buffer.onDidChangeFileState((fileState) => {
@@ -1743,8 +1704,6 @@ describe("TextBuffer IO", () => {
     }
 
     it("resumes watching of the file when it is re-saved", async () => {
-      const finished = Promise.withResolvers();
-
       if (process.env.LUMINE_FILE_WATCH_TRACE) console.error("FILE_WATCH_SPEC_RESAVE", filePath);
       const removed = fileStatePromise(buffer, "removed");
       fs.removeSync(filePath);
@@ -1753,15 +1712,12 @@ describe("TextBuffer IO", () => {
       assert.ok(fs.existsSync(buffer.getPath()));
       assert.equal(buffer.getFileState(), "unmodified");
 
-      buffer.onDidChange(() => {
-        assert.equal(buffer.getText(), "moo");
-        finished.resolve();
-      });
+      const changed = new Promise((resolve) => buffer.onDidChange(resolve));
       await buffer.getFileWatchStartPromise();
       await wait(process.env.CI ? 200 : 20);
       fs.writeFileSync(filePath, "moo");
-
-      await finished.promise;
+      await changed;
+      assert.equal(buffer.getText(), "moo");
     });
   });
 });
@@ -1817,7 +1773,7 @@ class ControlledFile extends TextBufferFile {
   }
 }
 
-function pauseNextNativeLoad(buffer) {
+function pauseNextNativeLoad(t, buffer) {
   const originalLoad = buffer.buffer.load;
   let releaseLoad;
   let resolveLoadStarted;
@@ -1825,7 +1781,7 @@ function pauseNextNativeLoad(buffer) {
     resolveLoadStarted = resolve;
   });
 
-  testMocks.method(TextStore.prototype, "load", function (pathToLoad, ...args) {
+  t.mock.method(TextStore.prototype, "load", function (pathToLoad, ...args) {
     const pathToLoadCopy = temp.openSync("lumine").path;
     fs.writeFileSync(pathToLoadCopy, fs.readFileSync(pathToLoad));
 
@@ -1856,11 +1812,7 @@ function reverseCase(buffer, _encoding) {
 }
 
 function stopChangingPromise() {
-  return timeoutPromise(TextBuffer.prototype.stoppedChangingDelay * 2);
-}
-
-function timeoutPromise(duration) {
-  return new Promise((resolve) => setTimeout(resolve, duration));
+  return wait(TextBuffer.prototype.stoppedChangingDelay * 2);
 }
 
 function deletionPromise(buffer) {

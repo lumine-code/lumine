@@ -68,11 +68,7 @@ describe("Git line diff worker", () => {
   function createFakeWorker() {
     const worker = new EventEmitter();
     worker.postMessage = mock.fn();
-    worker.terminate = mock.fn(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(0),
-    );
+    worker.terminate = mock.fn(() => Promise.resolve(0));
     worker.unref = () => {};
     return worker;
   }

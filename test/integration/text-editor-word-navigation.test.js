@@ -28,6 +28,7 @@ describe("TextEditor", () => {
       it("does not fail at position [0, 0]", () => {
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfWord();
+        assert.deepEqual(editor.getCursorBufferPosition().toArray(), [0, 0]);
       });
 
       it("treats lines with only whitespace as a word", () => {

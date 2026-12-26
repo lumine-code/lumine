@@ -3,6 +3,10 @@ const assert = require("node:assert/strict");
 const ServiceHub = require("../../src/service-hub");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 
+function returningInOrder(values) {
+  return () => values.shift();
+}
+
 describe("ServiceHub", () => {
   let hub;
 
@@ -389,10 +393,7 @@ describe("ServiceHub", () => {
       const disposeSurviving = t.mock.fn();
       const disposeReplacement = t.mock.fn();
       const older = t.mock.fn(
-        (
-          (values) => () =>
-            values.shift()
-        )([{ dispose: disposeSurviving }, { dispose: disposeReplacement }]),
+        returningInOrder([{ dispose: disposeSurviving }, { dispose: disposeReplacement }]),
       );
       const newer = t.mock.fn(
         (

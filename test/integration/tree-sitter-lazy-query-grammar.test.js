@@ -192,10 +192,7 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
     const firstLanguage = deferred();
     const secondLanguage = deferred();
     grammar.getLanguage.mock.mockImplementation(
-      (
-        (values) => () =>
-          values.shift()
-      )([firstLanguage.promise, secondLanguage.promise]),
+      globalThis.mockResult.sequence([firstLanguage.promise, secondLanguage.promise]),
     );
     const first = grammar.getQuery("tagsQuery");
     const firstSettled = first.catch((error) => error);
