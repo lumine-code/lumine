@@ -16,7 +16,12 @@ const {
 } = require("./screen-line-constants");
 const { MAX_UNITS: PAINT_WINDOW_UNITS } = require("../../syntax/syntax-paint-window");
 const SCREEN_LINE_WINDOW_THRESHOLD = 10000;
-const { isWrapBoundary: defaultIsWrapBoundary } = require("../../text/unicode");
+const {
+  isWrapBoundary: defaultIsWrapBoundary,
+  isKoreanCharacter,
+  isHalfWidthCharacter,
+  isDoubleWidthCharacter,
+} = require("../../text/unicode");
 const completeCleanup = require("../../base/complete-cleanup");
 const bufferPositionAfterChange = require("../buffer-position-after-change");
 const {
@@ -115,6 +120,19 @@ class DisplayLayer {
     this.foldIdCounter = params.foldIdCounter || 1;
 
     this.bufferDidChangeLanguageMode();
+    const prepared = params.initialUnwrappedMetrics;
+    if (
+      prepared?.pixels instanceof UnwrappedPixelMetrics &&
+      this.softWrapColumn === Infinity &&
+      this.tabLength === prepared.pixels.metrics.tabLength &&
+      this.hasStandardCharacterWidth() &&
+      this.buffer.getTextSnapshot() === prepared.snapshot
+    ) {
+      this.layoutState.unwrappedMetrics = prepared.pixels.metrics;
+      this.unwrappedPixelMetrics = prepared.pixels;
+      this.unwrappedPixelRatio = this.ratioForCharacter;
+      this.unwrappedPixelSignature = prepared.signature;
+    }
   }
 
   get spatialIndex() {
@@ -976,11 +994,55 @@ class DisplayLayer {
     return line;
   }
 
+  unwrappedPixelRatios() {
+    return [" ", "我", "한", "ｱ"].map((character) => this.ratioForCharacter(character));
+  }
+
+  // A second view can reuse the immutable node summaries synchronously. Its
+  // width callback must not retain the display layer that first measured them.
+  shareUnwrappedMetrics() {
+    const current = this.unwrappedPixelMetrics;
+    if (
+      !current?.unitAscii ||
+      current.metrics !== this.layoutState.unwrappedMetrics ||
+      !this.hasStandardCharacterWidth() ||
+      this.unwrappedPixelRatio !== this.ratioForCharacter
+    )
+      return;
+    const ratios = this.unwrappedPixelRatios();
+    const signature = ratios.join(":");
+    if (signature !== this.unwrappedPixelSignature) return;
+    const pixels = initialPixelMetrics(current.metrics, ratios);
+    pixels.widths = current.widths;
+    return { snapshot: this.buffer.getTextSnapshot(), signature, pixels };
+  }
+
+  // Only immutable summaries cross the opening boundary. The incoming
+  // editor validates its own measured font before reading any pixel width.
+  async prepareUnwrappedMetrics(buffer, row, isCurrent) {
+    if (this.destroyed || !this.hasStandardCharacterWidth()) return;
+    const ratios = this.unwrappedPixelRatios();
+    if (ratios[0] !== 1 || !ratios.every((value) => Number.isFinite(value) && value >= 0)) return;
+    const snapshot = buffer.getTextSnapshot();
+    const start = snapshot.lineStart(row);
+    const line = snapshot.subtext(start, start + buffer.lineLengthForRow(row));
+    const metrics = new UnwrappedTextMetrics(this.tabLength);
+    const pixels = initialPixelMetrics(metrics, ratios);
+    let deadline = performance.now() + 3;
+    for (const entry of line.snapshotNodes(metrics.nodes)) {
+      const node = metrics.measureNode(entry);
+      pixels.width(node, 0, NaN);
+      if (performance.now() < deadline) continue;
+      await new Promise((resolve) => setImmediate(resolve));
+      if (!isCurrent() || buffer.isDestroyed() || buffer.getTextSnapshot() !== snapshot) return;
+      deadline = performance.now() + 3;
+    }
+    return { snapshot, signature: ratios.join(":"), pixels };
+  }
+
   getUnwrappedRowPixelGeometry(screenRow) {
     const row = this.getUnwrappedRow(screenRow);
-    const signature = [" ", "我", "한", "ｱ"]
-      .map((character) => this.ratioForCharacter(character))
-      .join(":");
+    const signature = this.unwrappedPixelRatios().join(":");
     const metrics = this.layoutState.unwrappedMetrics;
     if (
       this.unwrappedPixelMetrics?.metrics !== metrics ||
@@ -2887,6 +2949,21 @@ function measureUnwrappedRow(state, screenRow) {
   // bounded-chunk checkpoints so navigation and windows start near the target.
   if (rawLength > 8192 || longSourceLine) state.unwrappedRows.set(screenRow, result);
   return result;
+}
+
+// The previous tab can close or change fonts between turns. Capture only
+// its four standard ratios and never keep its editor alive in the new cache.
+function initialPixelMetrics(metrics, [space, double, korean, half]) {
+  const font = {
+    tabLength: metrics.tabLength,
+    ratioForCharacter(character) {
+      if (isKoreanCharacter(character)) return korean;
+      if (isHalfWidthCharacter(character)) return half;
+      if (isDoubleWidthCharacter(character)) return double;
+      return space;
+    },
+  };
+  return new UnwrappedPixelMetrics(metrics, (text) => measureWholeLeaf(font, text), space, true);
 }
 
 // Stable prefix estimates are computed once per chunk, independent of the

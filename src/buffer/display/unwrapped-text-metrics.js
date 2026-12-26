@@ -24,51 +24,55 @@ class UnwrappedTextMetrics {
     const iterator = source.snapshotNodes(this.nodes);
     for (let step = iterator.next(); ; step = iterator.next()) {
       if (step.done) return step.value ? this.nodes.get(step.value) : EMPTY;
-      const entry = step.value;
-      let node;
-      if (entry.text !== undefined) {
-        const text = entry.text;
-        let width = 0,
-          previous = 0,
-          tabs = 0;
-        const firstTab = text.indexOf("\t");
-        for (let index = firstTab; index >= 0; index = text.indexOf("\t", previous)) {
-          width += index - previous;
-          width += this.tabLength - (width % this.tabLength);
-          previous = index + 1;
-          tabs++;
-        }
-        width += text.length - previous;
-        const first = text.search(/[^ \t]/);
-        node = {
-          text,
-          length: text.length,
-          tabs,
-          width,
-          firstTab,
-          firstNonWhitespace: first < 0 ? Infinity : first,
-          firstUnit: text.charCodeAt(0),
-          lastUnit: text.charCodeAt(text.length - 1),
-        };
-      } else {
-        const left = this.nodes.get(entry.left),
-          right = this.nodes.get(entry.right);
-        node = {
-          left,
-          right,
-          length: left.length + right.length,
-          tabs: left.tabs + right.tabs,
-          width: this.advance(right, left.width),
-          firstTab: left.tabs ? left.firstTab : right.tabs ? left.length + right.firstTab : -1,
-          firstNonWhitespace: Number.isFinite(left.firstNonWhitespace)
-            ? left.firstNonWhitespace
-            : left.length + right.firstNonWhitespace,
-          firstUnit: left.firstUnit,
-          lastUnit: right.lastUnit,
-        };
-      }
-      this.nodes.set(entry.identity, Object.freeze(node));
+      this.measureNode(step.value);
     }
+  }
+
+  measureNode(entry) {
+    let node;
+    if (entry.text !== undefined) {
+      const text = entry.text;
+      let width = 0,
+        previous = 0,
+        tabs = 0;
+      const firstTab = text.indexOf("\t");
+      for (let index = firstTab; index >= 0; index = text.indexOf("\t", previous)) {
+        width += index - previous;
+        width += this.tabLength - (width % this.tabLength);
+        previous = index + 1;
+        tabs++;
+      }
+      width += text.length - previous;
+      const first = text.search(/[^ \t]/);
+      node = {
+        text,
+        length: text.length,
+        tabs,
+        width,
+        firstTab,
+        firstNonWhitespace: first < 0 ? Infinity : first,
+        firstUnit: text.charCodeAt(0),
+        lastUnit: text.charCodeAt(text.length - 1),
+      };
+    } else {
+      const left = this.nodes.get(entry.left),
+        right = this.nodes.get(entry.right);
+      node = {
+        left,
+        right,
+        length: left.length + right.length,
+        tabs: left.tabs + right.tabs,
+        width: this.advance(right, left.width),
+        firstTab: left.tabs ? left.firstTab : right.tabs ? left.length + right.firstTab : -1,
+        firstNonWhitespace: Number.isFinite(left.firstNonWhitespace)
+          ? left.firstNonWhitespace
+          : left.length + right.firstNonWhitespace,
+        firstUnit: left.firstUnit,
+        lastUnit: right.lastUnit,
+      };
+    }
+    this.nodes.set(entry.identity, Object.freeze(node));
+    return node;
   }
 
   advance(node, column) {

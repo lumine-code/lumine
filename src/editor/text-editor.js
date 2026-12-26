@@ -339,6 +339,7 @@ module.exports = class TextEditor {
     } else {
       const ratioForCharacter = this.ratioForCharacter.bind(this);
       const displayLayerParams = {
+        initialUnwrappedMetrics: params.initialUnwrappedMetrics,
         resolveSoftWrapColumn: (size) => this.softWrapColumnForDocumentSize(size),
         invisibles: this.getInvisibles(),
         softWrapColumn: this.getSoftWrapColumn(),

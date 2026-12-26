@@ -8,6 +8,7 @@ const DefaultDockItems = require("./layout/default-dock-items");
 const Model = require("../base/model");
 const StateStore = require("../session/state-store");
 const TextEditor = require("../editor/text-editor");
+const { LARGE_DOCUMENT_UNITS } = require("../editor/document-cost-policy");
 const NullGrammar = require("../syntax/null-grammar");
 const Panel = require("./layout/panel");
 const PanelContainer = require("./layout/panel-container");
@@ -3820,6 +3821,7 @@ module.exports = class Workspace extends Model {
     const generation = this.#layoutGeneration;
     const isCurrent = () =>
       this.isAlive() &&
+      !options.signal?.aborted &&
       this.#layoutGeneration === generation &&
       (!openRequest || this.#itemOpenRequests.isCurrent(openRequest));
     if (!isCurrent()) return;
@@ -3858,9 +3860,41 @@ module.exports = class Workspace extends Model {
     // owned by this request. Leave it with its current owner and stop before
     // entering a replaced or destroyed editor factory.
     if (!isCurrent()) return;
+    let initialMetrics;
+    if (
+      options.activateItem !== false &&
+      buffer.getTextSnapshot?.().maxLineSpan >= LARGE_DOCUMENT_UNITS
+    ) {
+      const previous = options.pane?.getActiveItem() ?? this.getActiveTextEditor();
+      const row =
+        Number.isSafeInteger(options.initialLine) && options.initialLine > 0
+          ? Math.min(options.initialLine, buffer.getLastRow())
+          : 0;
+      // Another view could close while we yield. Keep the synchronous handoff
+      // for retained buffers without adding a reference that counts as a view.
+      if (buffer.isRetained()) {
+        initialMetrics =
+          this.getTextEditorsForBuffer(buffer)[0]?.displayLayer.shareUnwrappedMetrics();
+      } else if (
+        previous instanceof TextEditor &&
+        previous.getDefaultCharWidth() > 0 &&
+        buffer.lineLengthForRow(row) >= LARGE_DOCUMENT_UNITS
+      ) {
+        // Keep the previous item visible. The buffer may be shared by other
+        // openings, so cancellation only stops this request's preparation.
+        initialMetrics = await previous.displayLayer.prepareUnwrappedMetrics(
+          buffer,
+          row,
+          isCurrent,
+        );
+        if (!isCurrent() || buffer.isDestroyed()) return;
+      }
+    }
     let editor;
     try {
-      editor = this.textEditorFactory.build(Object.assign({ buffer, autoHeight: false }, options));
+      const params = Object.assign({ buffer, autoHeight: false }, options);
+      if (initialMetrics) params.initialUnwrappedMetrics = initialMetrics;
+      editor = this.textEditorFactory.build(params);
     } catch (error) {
       if (openRequest) openRequest.synchronousFailure = { error };
       throw error;
