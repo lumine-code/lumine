@@ -34,9 +34,12 @@ module.exports = function installProbe({ core, packagePaths }) {
       object[key] = original;
     });
   }
-  const Mode = requireCore("./src/syntax/tree-sitter/language-mode");
-  const DocumentParser = requireCore("./src/syntax/tree-sitter/parser");
-  const Presentation = requireCore("./src/syntax/tree-sitter/highlighting/presentation");
+  const { coreSource } = require("./helpers/core-source");
+  const Mode = requireCore(coreSource(core, "syntax/tree-sitter/language-mode"));
+  const DocumentParser = requireCore(coreSource(core, "syntax/tree-sitter/parser"));
+  const Presentation = requireCore(
+    coreSource(core, "syntax/tree-sitter/highlighting/presentation"),
+  );
   for (const key of ["copy", "delete", "getChangedRanges"])
     wrap(Tree.prototype, key, `tree.${key}`);
   wrap(Parser.prototype, "parse", "wasm.parse");

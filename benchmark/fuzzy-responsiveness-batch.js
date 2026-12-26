@@ -65,6 +65,7 @@ function fingerprint(corpus) {
     "fuzzy-responsiveness.test.js",
     "fuzzy-responsiveness-monitor.js",
     "fuzzy-review-snapshot.js",
+    "helpers/fuzzy-sources.js",
     "fuzzy-trace-client.js",
   ])
     add(path.join(__dirname, name), `core/benchmark/${name}`);

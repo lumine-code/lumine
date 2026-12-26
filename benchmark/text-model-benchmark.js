@@ -1,3 +1,4 @@
+const { coreSource, sourceName } = require("./helpers/core-source");
 // Measure JavaScript editor models in separate processes:
 // npm run benchmark:text-model -- --samples 9 --warmups 2
 const assert = require("node:assert/strict");
@@ -33,7 +34,7 @@ function option(name, fallback) {
 
 const source = path.resolve(option("source", path.join(__dirname, "..")));
 assert(
-  fs.existsSync(path.join(source, "src", "text/model/text-model.js")),
+  fs.existsSync(coreSource(source, "text/model/text-model.js")),
   "The benchmark requires a JavaScript text-model source",
 );
 const samples = Number(option("samples", 9));
@@ -50,8 +51,8 @@ assert(
 
 const editorRequire = Module.createRequire(path.join(source, "package.json"));
 
-const TextBuffer = editorRequire(path.join(source, "src", "buffer/text-buffer"));
-const TextEditor = editorRequire(path.join(source, "src", "editor/text-editor"));
+const TextBuffer = editorRequire(coreSource(source, "buffer/text-buffer"));
+const TextEditor = editorRequire(coreSource(source, "editor/text-editor"));
 const oldIdleCallback = globalThis.requestIdleCallback;
 const oldCancelIdleCallback = globalThis.cancelIdleCallback;
 // Standalone model measurements explicitly drive spatial indexing, while idle
@@ -532,6 +533,7 @@ async function main() {
         "text/model/marker-index.js",
         "text/model/text-model.js",
       ]
+        .map((file) => sourceName(source, file))
         .filter((file) => fs.existsSync(path.join(source, "src", file)))
         .map((file) => [
           file,

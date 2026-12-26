@@ -1,4 +1,5 @@
 "use strict";
+const { referenceDependency } = require("./helpers/fuzzy-sources");
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -16,8 +17,11 @@ module.exports = function loadSnapshot(directory, mock) {
   const sources = {};
   const workerLibraryHashes = {};
   const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+  const flat = fs.existsSync(path.join(directory, "lumine/src/select-list.js"));
   function load(relative) {
     relative = relative.replaceAll("\\", "/");
+    if (flat && relative.startsWith("lumine/src/"))
+      relative = "lumine/src/" + path.posix.basename(relative);
     const file = path.join(directory, relative);
     if (cache.has(file)) return cache.get(file).exports;
     const original = path.join(workspace, relative);
@@ -28,7 +32,7 @@ module.exports = function loadSnapshot(directory, mock) {
     const localRequire = Module.createRequire(original);
     instance.require = (name) => {
       if (name === "@lumine-code/fuzzy-search") return library;
-      if (relative === "lumine/src/tools/fuzzy-search-worker-client.js" && name === "node:fs") {
+      if (relative.endsWith("/fuzzy-search-worker-client.js") && name === "node:fs") {
         return {
           ...fs,
           readFileSync(filename, ...args) {
@@ -50,7 +54,9 @@ module.exports = function loadSnapshot(directory, mock) {
           return load(path.relative(directory, candidate));
         }
       }
-      return localRequire(name);
+      return localRequire(
+        flat && relative.startsWith("lumine/src/") ? referenceDependency(name) : name,
+      );
     };
     const bytes = fs.readFileSync(file);
     sources[relative.replaceAll("\\", "/")] = hash(bytes);

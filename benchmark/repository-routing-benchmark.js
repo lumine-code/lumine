@@ -8,16 +8,31 @@ if (args.length) {
   const path = require("path");
   const Module = require("module");
   const filename = require.resolve("../src/git/repository-registry");
-  const source = execFileSync("git", ["show", `${args[1]}:src/git/repository-registry.js`], {
-    cwd: path.resolve(__dirname, ".."),
-    encoding: "utf8",
-    windowsHide: true,
-  });
+  const git = (...argv) =>
+    execFileSync("git", argv, {
+      cwd: path.resolve(__dirname, ".."),
+      encoding: "utf8",
+      windowsHide: true,
+    });
+  const flat = git("ls-tree", "--name-only", args[1], "src/repository-registry.js").trim();
+  const source = git("show", `${args[1]}:${flat || "src/git/repository-registry.js"}`);
   // Load only the historical registry in memory. Its dependencies, fixture,
   // lookup counters and timing driver remain identical to the current arm.
   const historical = new Module(filename, module);
   historical.filename = filename;
   historical.paths = Module._nodeModulePaths(path.dirname(filename));
+  if (flat) {
+    const resolve = Module.createRequire(filename);
+    const moved = {
+      "./git-host-client": "./host/client",
+      "./git-diff-options": "./diff/diff-options",
+      "./repository-operation-manager": "./operations/operation-manager",
+      "./complete-cleanup": "../base/complete-cleanup",
+      "./repository-operations": "./operations/repository-operations",
+      "./project-directory": "../project/project-directory",
+    };
+    historical.require = (request) => resolve(moved[request] ?? request);
+  }
   require.cache[filename] = historical;
   historical._compile(source, filename);
   historical.loaded = true;

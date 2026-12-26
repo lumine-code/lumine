@@ -1,3 +1,4 @@
+const { coreSource, sourceName } = require("./helpers/core-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -6,7 +7,7 @@ const args = process.argv.slice(2);
 const option = (key, fallback) =>
   args.includes(`--${key}`) ? args[args.indexOf(`--${key}`) + 1] : fallback;
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
+const TextBuffer = require(coreSource(source, "buffer/text-buffer"));
 const samples = Number(option("samples", 9)),
   warmups = Number(option("warmups", 3));
 const scenarios = [
@@ -125,7 +126,9 @@ const files = [
   "text/model/piece-tree.js",
   "text/model/marker-index.js",
   "text/model/text-model.js",
-].filter((file) => fs.existsSync(path.join(source, "src", file)));
+]
+  .map((file) => sourceName(source, file))
+  .filter((file) => fs.existsSync(path.join(source, "src", file)));
 const report = {
   node: process.version,
   samples,

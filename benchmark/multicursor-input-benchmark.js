@@ -1,3 +1,4 @@
+const { coreSource, sourceName } = require("./helpers/core-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
@@ -58,7 +59,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function measureInput(editor, input, plan, probe, trial) {
   const buffer = editor.getBuffer();
-  const dispatch = require(path.join(sourcePath, "src/editor/input-queue.js"));
+  const dispatch = require(coreSource(sourcePath, "editor/input-queue.js"));
   const controller = new AbortController();
   const sample = { trial, actions: [] };
   const publications = [];
@@ -166,7 +167,8 @@ const sourceFingerprint = () =>
       "src/syntax/tree-sitter/input/node.js",
       "src/syntax/tree-sitter/input/policy.js",
       "src/syntax/tree-sitter/input/ownership.js",
-      "src/tree-sitter-input-indentation.js",
+      "src/text/indentation.js",
+      "src/syntax/plain-indentation.js",
       "src/syntax/tree-sitter/indent-resolver.js",
       "src/syntax/tree-sitter/indentation-stream.js",
       "src/syntax/tree-sitter/parser.js",
@@ -181,7 +183,11 @@ const sourceFingerprint = () =>
       "src/editor/operations/prepared-indent.js",
       "package.json",
       "package-lock.json",
-    ].map((file) => [file, fileHash(path.join(sourcePath, file))]),
+    ]
+      .map((file) =>
+        file.startsWith("src/") ? "src/" + sourceName(sourcePath, file.slice(4)) : file,
+      )
+      .map((file) => [file, fileHash(path.join(sourcePath, file))]),
   );
 function grammarFingerprint() {
   const result = {};
@@ -330,7 +336,7 @@ async function runBenchmark() {
       assert.ok(module, "Actual language mode module provenance");
       assert.equal(
         fs.realpathSync(module),
-        fs.realpathSync(path.join(sourcePath, "src/syntax/tree-sitter/worker-language-mode.js")),
+        fs.realpathSync(coreSource(sourcePath, "syntax/tree-sitter/worker-language-mode.js")),
       );
       result.backend = {
         mode: mode.constructor.name,

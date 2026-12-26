@@ -1,3 +1,4 @@
+const { coreSource } = require("../benchmark/helpers/core-source");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -173,7 +174,7 @@ function confidence(before, after) {
 }
 
 async function run(source, label, index) {
-  if (!fs.existsSync(path.join(source, "src", "syntax/tree-sitter/language-mode.js")))
+  if (!fs.existsSync(coreSource(source, "syntax/tree-sitter/language-mode.js")))
     throw new Error(`No source at ${source}`);
   const file = path.join(output, `${label}-${index}.json`);
   if (fs.existsSync(file))

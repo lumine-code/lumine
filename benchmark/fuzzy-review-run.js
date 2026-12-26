@@ -1,4 +1,5 @@
 "use strict";
+const { fuzzySource } = require("./helpers/fuzzy-sources");
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -95,9 +96,12 @@ function freeze(label, refs) {
     manifest.refs[repo] = git(repo, "rev-parse", ref).toString().trim();
     const files =
       repo === "lumine"
-        ? sources.map((name) => `src/${name}`)
+        ? sources.map((name) =>
+            label === "before" ? "src/" + name : fuzzySource(name.slice(0, -3)),
+          )
         : git(repo, "ls-tree", "-r", "--name-only", ref, "lib").toString().trim().split("\n");
-    const matching = "src/ui/lists/select-list-matching.js";
+    const matching =
+      label === "before" ? "src/select-list-matching.js" : fuzzySource("select-list-matching");
     if (repo === "lumine" && git(repo, "ls-tree", "--name-only", ref, matching).length > 0) {
       files.push(matching);
     }

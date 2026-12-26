@@ -1,3 +1,4 @@
+const { currentFile, referenceDependency } = require("./helpers/fuzzy-sources");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 // Isolated renderer benchmark. LUMINE_FUZZY_BENCHMARK supplies corpus/output paths.
@@ -19,12 +20,13 @@ describe("Fuzzy search performance", () => {
       if (referenceDirectory) {
         const directory = referenceDirectory;
         const compile = (name, overrides = {}) => {
-          const filename = path.resolve(__dirname, "../src", name + ".js");
+          const filename = currentFile(name);
           const instance = new Module(filename, module);
           instance.filename = filename;
           instance.paths = Module._nodeModulePaths(path.dirname(filename));
           const localRequire = Module.createRequire(filename);
-          instance.require = (request) => overrides[request] ?? localRequire(request);
+          instance.require = (request) =>
+            overrides[request] ?? localRequire(referenceDependency(request));
           instance._compile(
             fs.readFileSync(path.join(directory, name + "-before.js"), "utf8"),
             filename,
@@ -148,7 +150,7 @@ describe("Fuzzy search performance", () => {
       for (const name of listSources) {
         const filename = referenceDirectory
           ? path.join(referenceDirectory, name + "-before.js")
-          : path.resolve(__dirname, "../src", name + ".js");
+          : currentFile(name);
         sources[name] = hash(fs.readFileSync(filename));
       }
       const libraryDirectory = config.javascriptReferenceDirectory

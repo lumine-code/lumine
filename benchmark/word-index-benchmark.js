@@ -1,3 +1,4 @@
+const { coreSource, sourceName } = require("./helpers/core-source");
 // Compare scanning and the bounded edit-aware word index in fresh Node processes.
 // node --expose-gc benchmark/word-index-benchmark.js --mode index --output report.json
 const fs = require("node:fs");
@@ -9,7 +10,7 @@ const option = (key, fallback) =>
   args.includes(`--${key}`) ? args[args.indexOf(`--${key}`) + 1] : fallback;
 const mode = option("mode", "index");
 const core = path.resolve(option("core", path.join(__dirname, "..")));
-const TextStore = require(path.join(core, "src/buffer/text-store"));
+const TextStore = require(coreSource(core, "buffer/text-store"));
 assert(["scan", "index"].includes(mode));
 const samples = Number(option("samples", 9)),
   warmups = Number(option("warmups", 3));
@@ -194,7 +195,9 @@ async function measure(id, setup, run, verify) {
     "tools/completion-matcher.js",
     "text/model/piece-tree.js",
     "text/model/text-model.js",
-  ].filter((file) => fs.existsSync(path.join(core, "src", file)));
+  ]
+    .map((file) => sourceName(core, file))
+    .filter((file) => fs.existsSync(path.join(core, "src", file)));
   const sourceHashes = Object.fromEntries(
     files.map((name) => [
       name,

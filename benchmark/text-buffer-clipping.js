@@ -1,3 +1,4 @@
+const { coreSource } = require("./helpers/core-source");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -12,7 +13,7 @@ function option(name, fallback) {
 
 const source = path.resolve(option("source", path.join(__dirname, "..")));
 const baselineSource = path.resolve(option("baseline", source));
-const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
+const TextBuffer = require(coreSource(source, "buffer/text-buffer"));
 const BaselineTextBuffer = require(path.join(baselineSource, "src/buffer/text-buffer"));
 const samples = Number(option("samples", 20));
 const warmups = Number(option("warmups", 20));

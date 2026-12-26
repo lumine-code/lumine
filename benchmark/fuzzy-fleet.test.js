@@ -1,3 +1,4 @@
+const { currentFile, referenceDependency } = require("./helpers/fuzzy-sources");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -38,7 +39,13 @@ describe("Fleet fuzzy interaction performance", () => {
       instance.filename = filename;
       instance.paths = Module._nodeModulePaths(path.dirname(filename));
       const localRequire = Module.createRequire(filename);
-      instance.require = (name) => overrides[name] ?? localRequire(name);
+      instance.require = (name) =>
+        overrides[name] ??
+        localRequire(
+          filename.startsWith(path.resolve(__dirname, "../src") + path.sep)
+            ? referenceDependency(name)
+            : name,
+        );
       instance._compile(fs.readFileSync(file, "utf8"), filename);
       return instance.exports;
     };
@@ -87,7 +94,7 @@ describe("Fleet fuzzy interaction performance", () => {
     for (const name of snapshot ? [] : listSources) {
       const file = config.reference
         ? path.join(config.reference, `${name}-before.js`)
-        : path.resolve(__dirname, "../src", `${name}.js`);
+        : currentFile(name);
       sources[name] = hash(fs.readFileSync(file));
     }
     for (const name of snapshot
@@ -100,7 +107,7 @@ describe("Fleet fuzzy interaction performance", () => {
           "modal-dialog-factory",
         ]
       : ["input-dialog", "dialog-actions", "fuzzy-search-worker", "fuzzy-search-worker-client"])
-      sources[name] = hash(fs.readFileSync(path.resolve(__dirname, "../src", `${name}.js`)));
+      sources[name] = hash(fs.readFileSync(currentFile(name)));
     const libraryDirectory =
       snapshot?.libraryDirectory ??
       (config.library

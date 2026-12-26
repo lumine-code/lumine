@@ -1,3 +1,4 @@
+const { coreSource } = require("./helpers/core-source");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -11,8 +12,8 @@ function option(name, fallback) {
   return index < 0 ? fallback : args[index + 1];
 }
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
-const utils = require(path.join(source, "src/text/unicode"));
+const TextBuffer = require(coreSource(source, "buffer/text-buffer"));
+const utils = require(coreSource(source, "text/unicode"));
 const samples = Number(option("samples", 12));
 const warmups = Number(option("warmups", 4));
 const hash = (value) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");

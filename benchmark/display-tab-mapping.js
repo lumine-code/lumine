@@ -1,3 +1,4 @@
+const { coreSource } = require("./helpers/core-source");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -12,13 +13,13 @@ function option(name) {
 }
 const baselinePath = option("baseline");
 const sourcePath = path.resolve(option("source") || path.join(__dirname, ".."));
-const TextBuffer = require(path.join(sourcePath, "src/buffer/text-buffer"));
-const { isWrapBoundary } = require(path.join(sourcePath, "src/text/unicode"));
+const TextBuffer = require(coreSource(sourcePath, "buffer/text-buffer"));
+const { isWrapBoundary } = require(coreSource(sourcePath, "text/unicode"));
 const BaselineBuffer = baselinePath
-  ? require(path.resolve(baselinePath, "src/buffer/text-buffer"))
+  ? require(coreSource(baselinePath, "buffer/text-buffer"))
   : TextBuffer;
 const baselineWrapBoundary = baselinePath
-  ? require(path.resolve(baselinePath, "src/text/unicode")).isWrapBoundary
+  ? require(coreSource(baselinePath, "text/unicode")).isWrapBoundary
   : isWrapBoundary;
 const samples = 12;
 const repetitions = 16;

@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const { fuzzySource } = require("./helpers/fuzzy-sources");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const assert = require("node:assert/strict");
@@ -342,7 +343,7 @@ function summarize(resultFiles, { manifestFile = null, series = null } = {}) {
     if (manifest)
       assert.equal(snapshotIdentity.hash, expectedFiles[`snapshot/${variant}/manifest.json`]);
     for (const [name, actual] of Object.entries(result.sources || {})) {
-      const expected = result.snapshot.hashes[name] ?? expectedFiles?.[`core/src/${name}.js`];
+      const expected = result.snapshot.hashes[name] ?? expectedFiles?.[`core/${fuzzySource(name)}`];
       assert.ok(expected, `${label}: unaccounted loaded module ${name}`);
       assert.equal(actual, expected, `${label}: loaded module differs: ${name}`);
       sourceChecks++;

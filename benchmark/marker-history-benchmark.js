@@ -1,3 +1,4 @@
+const { coreSource, sourceName } = require("./helpers/core-source");
 // Use one immutable source and one JavaScript model per process. The runner writes
 // only when --output is supplied; alternate baseline/candidate process order.
 const assert = require("node:assert/strict");
@@ -13,8 +14,8 @@ function option(name, fallback) {
 }
 
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
-const MarkerLayer = require(path.join(source, "src/buffer/markers/marker-layer"));
+const TextBuffer = require(coreSource(source, "buffer/text-buffer"));
+const MarkerLayer = require(coreSource(source, "buffer/markers/marker-layer"));
 const samples = Number(option("samples", 20));
 const warmups = Number(option("warmups", 5));
 const counts = option("counts", "0,1000,10000").split(",").map(Number);
@@ -89,7 +90,7 @@ for (const count of counts) {
 }
 
 if (process.argv.includes("--models")) {
-  const TextEditor = require(path.join(source, "src/editor/text-editor"));
+  const TextEditor = require(coreSource(source, "editor/text-editor"));
   globalThis.requestIdleCallback = () => 1;
   globalThis.cancelIdleCallback = () => {};
   TextEditor.setClipboard({ readWithMetadata: () => ({ text: "" }) });
@@ -205,6 +206,7 @@ const sourceHashes = Object.fromEntries(
     "buffer/history-provider.js",
     "buffer/markers/marker-history-map.js",
   ]
+    .map((name) => sourceName(source, name))
     .filter((name) => fs.existsSync(path.join(source, "src", name)))
     .map((name) => [name, hash(path.join(source, "src", name))]),
 );

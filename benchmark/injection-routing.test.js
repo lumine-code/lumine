@@ -1,3 +1,4 @@
+const { coreSource } = require("./helpers/core-source");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,12 +12,14 @@ const CONFIG = JSON.parse(process.env.LUMINE_INJECTION_ROUTING_CONFIG || "{}");
 const SOURCE = CONFIG.source || path.resolve(__dirname, "..");
 const GRAMMAR_ROOT = CONFIG.grammarRoot || path.dirname(path.resolve(__dirname, ".."));
 const sourceRequire = createRequire(path.join(SOURCE, "package.json"));
-const GrammarRegistry = sourceRequire("./src/syntax/grammar-registry");
-const TextBuffer = sourceRequire("./src/buffer/text-buffer");
-const TreeSitterGrammar = sourceRequire("./src/syntax/tree-sitter/grammar");
-const TreeSitterLanguageMode = sourceRequire("./src/syntax/tree-sitter/language-mode");
-const Marker = sourceRequire("./src/buffer/markers/marker");
-const MarkerLayer = sourceRequire("./src/buffer/markers/marker-layer");
+const GrammarRegistry = sourceRequire(coreSource(SOURCE, "syntax/grammar-registry"));
+const TextBuffer = sourceRequire(coreSource(SOURCE, "buffer/text-buffer"));
+const TreeSitterGrammar = sourceRequire(coreSource(SOURCE, "syntax/tree-sitter/grammar"));
+const TreeSitterLanguageMode = sourceRequire(
+  coreSource(SOURCE, "syntax/tree-sitter/language-mode"),
+);
+const Marker = sourceRequire(coreSource(SOURCE, "buffer/markers/marker"));
+const MarkerLayer = sourceRequire(coreSource(SOURCE, "buffer/markers/marker-layer"));
 const { Point } = TextBuffer;
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const fileHash = (file) => ({ path: file, sha256: sha256(fs.readFileSync(file)) });
