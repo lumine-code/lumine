@@ -81,7 +81,7 @@ const packagejson = require("../../../package.json");
 
 const createFileWatchClient = require("../../platform/file-watch/renderer");
 const GitHost = require("../../git/host/git-host");
-const stat = util.promisify(fs.stat);
+const classifyPaths = require("../../project/classify-paths");
 
 // How long any one package may take to deactivate while the window is going
 // away. Generous, because a package doing real work on the way out — writing a
@@ -2196,17 +2196,12 @@ class Environment {
     const fileLocationsToOpen = [];
     const missingFolders = [];
 
-    // Asynchronously fetch stat information about each requested path to open.
-    const locationStats = await Promise.all(
-      locations.map(async (location) => {
-        const stats = location.pathToOpen
-          ? await stat(location.pathToOpen).catch(() => null)
-          : null;
-        return { location, stats };
-      }),
-    );
-
-    for (const { location, stats } of locationStats) {
+    // Classification precedes the editor limit because directories, wait
+    // sessions and custom openers must all retain their original semantics.
+    const pending = locations.slice();
+    const kinds = await classifyPaths(pending.map((location) => location.pathToOpen));
+    for (const [index, location] of pending.entries()) {
+      const kind = kinds[index];
       const { pathToOpen } = location;
       if (!pathToOpen) {
         // Untitled buffer
@@ -2214,9 +2209,9 @@ class Environment {
         continue;
       }
 
-      if (stats !== null) {
+      if (kind !== null) {
         // Path exists
-        if (stats.isDirectory()) {
+        if (kind === "directory") {
           if (location.opener != null && location.opener !== "project-folder") {
             // An explicitly selected directory viewer owns the path.
             fileLocationsToOpen.push(location);
@@ -2226,7 +2221,7 @@ class Environment {
               this.project.getDirectoryForProjectPath(pathToOpen).getPath(),
             );
           }
-        } else if (stats.isFile()) {
+        } else if (kind === "file") {
           if (location.isDirectory) {
             // File: no longer a directory
             missingFolders.push(location);

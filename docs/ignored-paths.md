@@ -15,3 +15,23 @@ The shared `FileIndex` contains the core discovery population only. A package th
 `project.crawl()` and `workspace.scan()` treat `ignoredNames` as additions to the core list and accept `useCoreIgnoredNames: false` to omit that list. VCS metadata directories `.git`, `.hg`, and `.svn` remain technical exclusions from bulk discovery regardless of these options.
 
 `watchFile()`, `watchDirectory()` and `project.onDidChangeFiles()` remain raw event sources. They report changes under ignored names, VCS-ignored paths, and VCS metadata so open buffers, repository state, ignore-rule changes, and consumers with different policies stay correct; filtering belongs to the index or the operation consuming those events.
+
+## Large selections and multiple project folders
+
+Use `ProjectPathIndex` from `require("lumine")` for repeated lexical lookups in a snapshot of local folders. It preserves the spelling of registered paths, compares whole components and folds case on Windows. The default chooses the longest registered spelling, with project order breaking ties. Pass `{ first: true }` when an operation belongs to the first containing project, including when a parent precedes a nested project. `matches(paths)` checks whether a previously built index still has the same roots in the same order.
+
+```js
+const { ProjectPathIndex, classifyPaths } = require("lumine");
+const roots = new ProjectPathIndex(lumine.project.getPaths(), { first: true });
+const groups = await roots.group(selectedPaths, { signal });
+for (const { projectPath, targetPaths } of groups) {
+  const kinds = await classifyPaths(targetPaths, { signal });
+  // kinds[i] describes targetPaths[i] in the original selection order.
+}
+```
+
+`rootFor(path)` and `overlaps(folder)` are synchronous and perform no I/O. Use them for availability checks on cached selections. Grouping omits paths outside the registered folders and repeated strings and yields between batches. These lexical decisions leave symlinks unresolved. Use the existing project directory APIs when real path aliases matter.
+
+`classifyPaths` follows links and limits concurrent metadata reads. It returns `"file"`, `"directory"`, `"other"` or `null` for each input. A missing or unreadable path gives `null` by default. Pass `{ strict: true }` to reject on the first error. Cancellation stops scheduling further reads and ends the wait, including when a filesystem request is still in flight. A later write must still validate its own target.
+
+File discovery and project text search have independent queues. Each starts at most one directory per event loop turn and runs up to four directory operations at once across requests. A cancelled request drops queued directories and partial batches. The renderer benchmark `node script/test-renderer.js benchmark/multi-root-search.test.js` records first results, total elapsed time and frame intervals during a scroll.

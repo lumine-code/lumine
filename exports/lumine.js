@@ -19,6 +19,8 @@ const {
 } = require("../src/platform/process/process-tree");
 const ServiceSelection = require("../src/packages/service-selection");
 const waitWithSignal = require("../src/base/wait-with-signal");
+const ProjectPathIndex = require("../src/project/project-path-index");
+const classifyPaths = require("../src/project/classify-paths");
 
 const lumineExport = {
   BufferedNodeProcess,
@@ -42,6 +44,8 @@ const lumineExport = {
   terminateOwnedProcess,
   terminateWindowsProcessTree,
   waitWithSignal,
+  ProjectPathIndex,
+  classifyPaths,
   watchDirectory,
   watchFile,
   // The factories an `icons.provider` builds its answers with. `Icon.none()` in

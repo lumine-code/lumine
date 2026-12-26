@@ -1,4 +1,4 @@
-const fs = require("@lumine-code/fs-plus");
+const classifyPaths = require("../../project/classify-paths");
 const { webUtils } = require("electron");
 const { isPathURI } = require("../items/path-opener-registry");
 const { uniqueStrings } = require("./drop-protocol");
@@ -52,21 +52,14 @@ module.exports = class NativePathsDropProvider {
     paths = uniqueStrings(paths);
     if (paths.length === 0) return null;
 
-    const classified = await Promise.all(
-      paths.map(async (filePath) => {
-        // Package documents have an opener but no filesystem entry to stat.
-        if (!isPathURI(filePath)) return { path: filePath, directory: false };
-        try {
-          const stats = await fs.promises.stat(filePath);
-          return { path: filePath, directory: stats.isDirectory() };
-        } catch {
-          // Preserve the editor's existing missing-file behavior.
-          return { path: filePath, directory: false };
-        }
-      }),
-    );
-    const filePaths = classified.filter((entry) => !entry.directory).map((entry) => entry.path);
-    const directoryPaths = classified.filter((entry) => entry.directory).map((entry) => entry.path);
+    // Package documents and missing paths use the existing file opener.
+    const kinds = await classifyPaths(paths.map((file) => (isPathURI(file) ? file : null)));
+    const filePaths = [],
+      directoryPaths = [];
+    for (const [index, file] of paths.entries()) {
+      if (kinds[index] === "directory") directoryPaths.push(file);
+      else filePaths.push(file);
+    }
     return { filePaths, directoryPaths, allowSplit: filePaths.length > 0 };
   }
 
