@@ -33,11 +33,11 @@
   },
   {
     "repo": "file-operations",
-    "sha": "189a28669f2282f5e379b0f5936218ec0cd836f6"
+    "sha": "adb40ffbcb47e41b5b32aaa47184f11ac896e888"
   },
   {
     "repo": "ide",
-    "sha": "5e1d5b2cb46c4535da09804291a69d8307a02d9a"
+    "sha": "e377078c112bf58f44ea6723f881375b806da7db"
   },
   {
     "repo": "native-clip",
@@ -49,7 +49,7 @@
   },
   {
     "repo": "jupyter-repl",
-    "sha": "fd4ea503b8853b3f4f83c5aba09487dec9763272"
+    "sha": "b545a0d24d05c064089edfe1b76be0efedfff091"
   },
   {
     "repo": "latex-tools",
