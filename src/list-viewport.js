@@ -111,12 +111,17 @@ module.exports = class ListViewport {
     return this.positions.get(this.key(item)) ?? -1;
   }
 
-  setItems(items, { preserve = true } = {}) {
+  // An immediate jump (e.g. when switching documents) can mount the new
+  // window at its destination instead of rendering the old location first.
+  setItems(items, { preserve = true, scrollTop } = {}) {
     if (this.disposed) return;
     const old = this.geometry;
     const origin = this.origin;
+    const jump = Number.isFinite(scrollTop);
     const anchor =
-      preserve && this.port.scrollTop > 0 ? old.anchor(this.port.scrollTop - origin) : null;
+      !jump && preserve && this.port.scrollTop > 0
+        ? old.anchor(this.port.scrollTop - origin)
+        : null;
     const positions = new Map();
     const geometry = new ListGeometry(items.length, this.estimate);
     for (let i = 0; i < items.length; i++) {
@@ -127,11 +132,13 @@ module.exports = class ListViewport {
       if (previous != null && old.sizes) geometry.measure(i, old.size(previous));
     }
     const next = anchor && positions.get(this.key(this.items[anchor.index]));
-    const top = !preserve
-      ? 0
-      : next != null
-        ? origin + geometry.restore(anchor, next)
-        : this.port.scrollTop;
+    const top = jump
+      ? scrollTop
+      : !preserve
+        ? 0
+        : next != null
+          ? origin + geometry.restore(anchor, next)
+          : this.port.scrollTop;
     const kept = new Map();
     for (const [index, entry] of this.mounted) {
       const replacement = positions.get(this.key(this.items[index]));
@@ -146,7 +153,7 @@ module.exports = class ListViewport {
     this.geometry = geometry;
     this.positions = positions;
     this.update(true, top);
-    if (!preserve || top > 0) this.port.scrollTop = top;
+    if (jump || !preserve || top > 0) this.port.scrollTop = top;
   }
 
   update(force = false, target = this.port.scrollTop) {

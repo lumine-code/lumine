@@ -75,6 +75,40 @@ describe("List geometry and viewport", () => {
     assert.equal(geometry.restore(anchor), 113.5);
     assert.deepEqual(new ListGeometry(0, 12).range(0, 10), { start: 0, end: 0 });
   });
+  it("mounts only the requested window on replacement and resumes keyed anchoring", () => {
+    const port = document.createElement("div");
+    port.style.cssText = "height:200px;width:230px;overflow:auto";
+    attachToDOM(port);
+    const mounts = [];
+    const viewport = new ListViewport(port, port, {
+      estimate: 20,
+      mount(item, index) {
+        mounts.push(index);
+        const element = document.createElement("div");
+        element.style.height = "20px";
+        element.textContent = item;
+        return element;
+      },
+    });
+    try {
+      const rows = Array.from({ length: 2000 }, (_, i) => String(i));
+      viewport.setItems(rows);
+      mounts.length = 0;
+      viewport.setItems(rows, { scrollTop: 20000 });
+      assert.equal(port.scrollTop, 20000);
+      assert.equal(viewport.elementAt(1000).textContent, "1000");
+      assert.ok(mounts.every((index) => index >= 990 && index < 1020));
+      viewport.setItems(["new", ...rows]);
+      assert.equal(port.scrollTop, 20020);
+      viewport.setItems(rows, { scrollTop: 0 });
+      assert.equal(port.scrollTop, 0);
+      assert.equal(viewport.elementAt(0).textContent, "0");
+    } finally {
+      viewport.dispose();
+      port.remove();
+    }
+  });
+
   it("keeps a keyed anchor, overlapping nodes and interaction targets without retaining obsolete rows", () => {
     const port = document.createElement("div");
     port.style.cssText = "height:200px;width:230px;overflow:auto";
