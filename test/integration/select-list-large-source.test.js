@@ -78,6 +78,24 @@ describe("SelectList large sources", () => {
     assert.ok(!(list.model.getFilteredItems.mock.callCount() > 0));
   });
 
+  it("copies a published source only when an item observer needs a snapshot", async (t) => {
+    list = create();
+    const items = Object.freeze(values.slice());
+    const read = t.mock.method(list.model, "getItems");
+    await list.setItems(items);
+    assert.equal(read.mock.callCount(), 0);
+    const snapshots = [];
+    const subscription = list.onDidChangeItems((event) => snapshots.push(event.items));
+    await list.setItems(items);
+    snapshots[0].pop();
+    await list.setItems(items);
+    assert.deepEqual(snapshots[1], items);
+    subscription.dispose();
+    await list.setItems(items);
+    assert.equal(read.mock.callCount(), 2);
+    assert.equal(list.getItemCount(), items.length);
+  });
+
   it("captures action items lazily from the original source with frozen snapshot semantics", async (testContext) => {
     list = create();
     const context = list.getActionContext();

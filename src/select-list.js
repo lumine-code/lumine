@@ -818,7 +818,11 @@ class SelectList extends InputDialog {
       this.sourceItemsSource = null;
       this.sourceItemsQuery = null;
     }
-    if (!this.model || this.suppressModelQueryUpdate || !this.getQueryStatus().available)
+    if (
+      !this.model ||
+      this.applyingModelChanges?.source !== undefined ||
+      !this.getQueryStatus().available
+    )
       return sourcePromise;
 
     const query = this.modelQuery(this.getQuery(), this.props);
@@ -1169,15 +1173,6 @@ class SelectList extends InputDialog {
       this.sourceItemsQuery =
         query != null && query.length <= (nextProps.maxQueryLength ?? 65536) ? String(query) : null;
     }
-    // Query/selection observers may synchronously replace this update. Keep
-    // the state for which its selection was calculated, not just a query string.
-    const pendingSearch = searchInWorker
-      ? {
-          query: this.model.getQuery(),
-          generation: this.model.getGeneration(),
-          records: this.model._records,
-        }
-      : null;
 
     const listProps = [
       "items",
@@ -1205,22 +1200,25 @@ class SelectList extends InputDialog {
     this.modelGetItemId = nextGetItemId;
     this.modelSearch = nextSearch;
 
-    // A reentrant observer must inherit a deferred selection notification
-    // even if it replaces the query before the worker gets its first turn.
-    const startsBeforeObservers = searchInWorker && querySelection.previous != null;
-    if (startsBeforeObservers) this.startQueryWork(querySelection);
-    const wasSuppressingModelQueryUpdate = this.suppressModelQueryUpdate;
+    // Observers can confirm or replace a query synchronously. Reserve its
+    // worker before notifying them, so they cannot act on temporary results
+    // and a nested update can cancel this work before its first turn.
+    if (searchInWorker) this.startQueryWork(querySelection);
+    const previousUpdate = this.applyingModelChanges;
     try {
       if (!this.supportsKeepOpen()) this.changeKeepOpenState(false);
-      this.suppressModelQueryUpdate = true;
+      this.applyingModelChanges = {
+        query: "query" in props || ("maxQueryLength" in props && !this.queryBudgetUnavailable),
+        source: "source" in props ? (props.source ?? null) : undefined,
+      };
       super.updateProps(props);
     } catch (error) {
-      if (startsBeforeObservers && this.queryWork?.selection === querySelection) {
+      if (searchInWorker && this.queryWork?.selection === querySelection) {
         this.cancelQueryWork();
       }
       throw error;
     } finally {
-      this.suppressModelQueryUpdate = wasSuppressingModelQueryUpdate;
+      this.applyingModelChanges = previousUpdate;
     }
     if (this.destroyed) return;
     if (changesModel && !searchInWorker && !recentsOnly) this.clearQueryFailure();
@@ -1237,15 +1235,6 @@ class SelectList extends InputDialog {
       this.showMoreSelected = false;
       this.resetRenderedItems(viewport);
       this.syncModelState();
-      if (
-        !startsBeforeObservers &&
-        pendingSearch &&
-        !this.queryWork &&
-        pendingSearch.query === this.model.getQuery() &&
-        pendingSearch.generation === this.model.getGeneration() &&
-        pendingSearch.records === this.model._records
-      )
-        this.startQueryWork(querySelection);
       if (!searchInWorker || !querySelection.previous) {
         this.publishSelectionChange(
           querySelection?.previous ?? previousSelection,
@@ -1254,7 +1243,11 @@ class SelectList extends InputDialog {
       }
     }
 
-    if (itemsChanged) {
+    if (
+      itemsChanged &&
+      !this.emitter.disposed &&
+      this.emitter.listenerCountForEventName("did-change-items")
+    ) {
       this.emitter.emit("did-change-items", { list: this, items: this.getItems() });
     }
     if (recentItemIdsChanged) {
@@ -1274,12 +1267,14 @@ class SelectList extends InputDialog {
   isFiltering() {
     if (this.destroyed) return false;
     if (!this.getQueryStatus().available) return true;
+    // InputDialog notifies query observers before installing a source that
+    // arrived in the same update. Only that source can own the new results.
+    const staged = this.applyingModelChanges?.source;
+    const source = staged === undefined ? this.props.source : staged;
     return (
-      !this.destroyed &&
-      (this.queryWork != null ||
-        (this.props.source?.mode === "query" &&
-          (this.sourceItemsSource !== this.props.source ||
-            this.sourceItemsQuery !== this.getQuery())))
+      this.queryWork != null ||
+      (source?.mode === "query" &&
+        (this.sourceItemsSource !== source || this.sourceItemsQuery !== this.getQuery()))
     );
   }
 
@@ -1649,6 +1644,10 @@ class SelectList extends InputDialog {
   }
 
   didChangeQuery() {
+    // Only the editor notification for this update is already represented
+    // in the model. A subsequent edit from an observer is a new query.
+    const queryApplied = this.applyingModelChanges?.query;
+    if (queryApplied) this.applyingModelChanges.query = false;
     if (!this.getQueryStatus().available) {
       const previousPublication = this.queryWork?.selection.previous;
       this.cancelQueryWork(false);
@@ -1662,7 +1661,7 @@ class SelectList extends InputDialog {
       return;
     }
     let previousSelection = null;
-    if (this.model && !this.suppressModelQueryUpdate) {
+    if (this.model && !queryApplied) {
       previousSelection = this.selectionSnapshot();
       const changes = {
         query: this.modelQuery(this.getQuery()),
@@ -1692,6 +1691,7 @@ class SelectList extends InputDialog {
     const rendering = super.update(props);
     const pending = [
       "query",
+      "maxQueryLength",
       "items",
       "sections",
       "search",

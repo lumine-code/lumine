@@ -7,6 +7,72 @@ describe("SelectList query recovery and reentrant observers", () => {
     await list?.destroy();
   });
 
+  it("blocks confirmation and action requests inside a worker query notification", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["old", "new"] });
+    globalThis.attachToDOM(list.getElement());
+    const target = list.getQueryEditor().getElement();
+    const events = [];
+    let earlyConfirm;
+    list.onDidConfirmSelection(({ item }) => events.push(item));
+    list.onDidConfirmEmptySelection(() => events.push("empty"));
+    list.onDidRequestActions(() => events.push("actions"));
+    list.onDidChangeQuery(() => {
+      events.push([list.isFiltering(), list.canConfirm(), list.shouldShowFilteringProgress()]);
+      earlyConfirm = lumine.commands.dispatch(target, "core:confirm");
+      list.confirm();
+      list.requestActions();
+    });
+    await list.setQuery("new");
+    await earlyConfirm;
+    await lumine.commands.dispatch(target, "core:confirm");
+    assert.deepEqual(events, [[true, false, false], "new"]);
+  });
+
+  for (const worker of [false, true]) {
+    it(`honors an editor rewrite inside a query observer with worker=${worker}`, async () => {
+      list = lumine.workspace.buildSelectList({
+        items: ["first", "second", "third"],
+        search: { worker },
+      });
+      const confirmed = [];
+      list.onDidConfirmSelection(({ item }) => confirmed.push(item));
+      list.onDidChangeQuery(({ query }) => {
+        if (query === "second") list.getQueryEditor().setText("third");
+      });
+      await list.setQuery("second");
+      assert.equal(list.getQuery(), "third");
+      assert.deepEqual(list.getFilteredItems(), ["third"]);
+      list.confirm();
+      assert.deepEqual(confirmed, ["third"]);
+    });
+  }
+
+  it("ranks the retained draft when the query length limit is raised", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["old", "new"], maxQueryLength: 2 });
+    await list.setQuery("new");
+    assert.equal(list.canConfirm(), false);
+    await list.update({ maxQueryLength: 3 });
+    assert.equal(list.getQuery(), "new");
+    assert.equal(list.isFiltering(), false);
+    assert.equal(list.getSelectedItem(), "new");
+    const change = list.update({ maxQueryLength: 10 });
+    assert.equal(list.isFiltering(), false);
+    assert.equal(list.getSelectedItem(), "new");
+    await change;
+  });
+
+  it("blocks confirmation of an old row while replacing the provider and query", async () => {
+    list = lumine.workspace.buildSelectList({ items: ["old"] });
+    const confirmed = [];
+    list.onDidConfirmSelection(({ item }) => confirmed.push(item));
+    list.onDidChangeQuery(() => list.confirm());
+    await list.update({ query: "next", source: { mode: "query", load: () => ["new"] } });
+    assert.equal(list.canConfirm(), false);
+    await list.reload();
+    list.confirm();
+    assert.deepEqual(confirmed, ["new"]);
+  });
+
   it("keeps core matcher scoring independent of old caller option objects", () => {
     const values = ["src/main.js", "main.js"];
     const { Matcher } = require("@lumine-code/fuzzy-search");
