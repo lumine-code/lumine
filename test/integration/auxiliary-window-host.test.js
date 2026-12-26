@@ -1,33 +1,35 @@
+const { describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const path = require("node:path");
 const temp = require("@lumine-code/fs-temp").track();
-const { conditionPromise } = require("./helpers/async-spec-helpers");
+const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("Auxiliary editor windows", () => {
   afterEach(async () => {
     await lumine.workspace.discardEditorWindows();
   });
 
-  it("creates an empty additional window from the application menu command", async () => {
+  it("creates an empty additional window from the application menu command", async (t) => {
     const workspace = lumine.workspace;
     const paths = lumine.project.getPaths();
-    const openIndependentWindow = spyOn(lumine.application, "openWindow");
-    jasmine.attachToDOM(workspace.getElement());
+    const openIndependentWindow = t.mock.method(lumine.application, "openWindow", () => {});
+    attachToDOM(workspace.getElement());
     lumine.commands.dispatch(workspace.getElement(), "window:new-detached-window");
     await conditionPromise(() => workspace.getWindows().length === 2);
     const extra = workspace.getWindows().find((window) => !window.isMain());
-    expect(extra.getEditorContainer().getPaneItems()).toEqual([]);
-    expect(extra.getElement().getModel()).toBe(workspace);
-    expect(extra.getDOMWindow().lumine).toBe(lumine);
-    expect(lumine.project.getPaths()).toEqual(paths);
-    expect(openIndependentWindow).not.toHaveBeenCalled();
+    assert.deepEqual(extra.getEditorContainer().getPaneItems(), []);
+    assert.equal(extra.getElement().getModel(), workspace);
+    assert.equal(extra.getDOMWindow().lumine, lumine);
+    assert.deepEqual(lumine.project.getPaths(), paths);
+    assert.ok(!(openIndependentWindow.mock.callCount() > 0));
     lumine.commands.dispatch(extra.getElement(), "window:new-detached-window");
     await conditionPromise(() => workspace.getWindows().length === 3);
-    expect(openIndependentWindow).not.toHaveBeenCalled();
+    assert.ok(!(openIndependentWindow.mock.callCount() > 0));
   });
 
-  it("keeps an auxiliary window open when an approved document changes during the next save prompt", async () => {
-    jasmine.useRealClock();
+  it("keeps an auxiliary window open when an approved document changes during the next save prompt", async (t) => {
     lumine.config.set("core.promptOnCloseDirtyBuffer", true);
     const workspace = lumine.workspace;
     const extra = await workspace.openEditorWindow({ show: false });
@@ -39,97 +41,121 @@ describe("Auxiliary editor windows", () => {
     fs.writeFileSync(secondPath, "second original");
     const first = await workspace.open(firstPath, { pane });
     const second = await workspace.open(secondPath, { pane });
-    first.shouldPromptToSave.and.callThrough();
+    first.shouldPromptToSave.mock.restore();
     first.setText("first edit");
     second.setText("second edit");
 
-    const confirm = spyOn(extra, "confirm").and.callFake(async ({ message }) => {
+    const confirm = t.mock.method(extra, "confirm", async ({ message }) => {
       if (message.includes("second.txt")) {
-        expect(fs.readFileSync(firstPath, "utf8")).toBe("first edit");
+        assert.equal(fs.readFileSync(firstPath, "utf8"), "first edit");
         first.setText("newer first edit");
       }
       return 0;
     });
 
-    expect(await workspace.closeEditorWindow(extra)).toBeFalse();
-    expect(confirm).toHaveBeenCalledTimes(2);
-    expect(workspace.getWindows()).toContain(extra);
+    assert.equal(await workspace.closeEditorWindow(extra), false);
+    assert.equal(confirm.mock.callCount(), 2);
+    assert.ok(workspace.getWindows().includes(extra));
     if (extra.isDestroyed()) return;
-    expect(first.getText()).toBe("newer first edit");
-    expect(first.getFileState()).toBe("modified");
-    expect(fs.readFileSync(secondPath, "utf8")).toBe("second edit");
+    assert.equal(first.getText(), "newer first edit");
+    assert.equal(first.getFileState(), "modified");
+    assert.equal(fs.readFileSync(secondPath, "utf8"), "second edit");
 
-    expect(await workspace.closeEditorWindow(extra)).toBeTrue();
-    expect(fs.readFileSync(firstPath, "utf8")).toBe("newer first edit");
+    assert.equal(await workspace.closeEditorWindow(extra), true);
+    assert.equal(fs.readFileSync(firstPath, "utf8"), "newer first edit");
   });
 
-  it("reports a failed new-window request without an unhandled rejection", async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
-    spyOn(lumine.workspace, "openEditorWindow").and.rejectWith(
-      new Error("Native host unavailable"),
+  it("reports a failed new-window request without an unhandled rejection", async (t) => {
+    attachToDOM(lumine.workspace.getElement());
+    t.mock.method(
+      lumine.workspace,
+      "openEditorWindow",
+      ((value) => () => {
+        return Promise.reject(value);
+      })(new Error("Native host unavailable")),
     );
-    const error = spyOn(lumine.notifications, "addError");
+    const error = t.mock.method(lumine.notifications, "addError", () => {});
     lumine.commands.dispatch(lumine.workspace.getElement(), "window:new-detached-window");
-    await conditionPromise(() => error.calls.count() === 1);
-    expect(error).toHaveBeenCalledWith("Unable to open a detached window.", {
-      detail: "Native host unavailable",
-      dismissable: true,
-    });
+    await conditionPromise(() => error.mock.callCount() === 1);
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        error.mock.calls,
+        [
+          "Unable to open a detached window.",
+          {
+            detail: "Native host unavailable",
+            dismissable: true,
+          },
+        ],
+      ),
+    );
   });
 
   for (const hasFocus of [false, true]) {
-    it(`initializes its own ${hasFocus ? "focused" : "blurred"} state instead of copying the main window's`, async () => {
+    it(`initializes its own ${hasFocus ? "focused" : "blurred"} state instead of copying the main window's`, async (t) => {
       const open = window.open.bind(window);
       const sourceClasses = `${document.body.className.replace(/\bis-blurred\b/g, "")} auxiliary-source${hasFocus ? " is-blurred" : ""}`;
-      spyOnProperty(document.body, "className", "get").and.returnValue(sourceClasses);
-      spyOn(window, "open").and.callFake((...args) => {
+      t.mock.getter(
+        document.body,
+        "className",
+        ((value) => () => {
+          return value;
+        })(sourceClasses),
+      );
+      t.mock.method(window, "open", (...args) => {
         const domWindow = open(...args);
-        spyOn(domWindow.document, "hasFocus").and.returnValue(hasFocus);
+        t.mock.method(
+          domWindow.document,
+          "hasFocus",
+          ((value) => () => {
+            return value;
+          })(hasFocus),
+        );
         return domWindow;
       });
 
       const extra = await lumine.workspace.openEditorWindow({ show: false });
       const domWindow = extra.getDOMWindow();
       const body = extra.getDocument().body;
-      expect(body.classList.contains("is-blurred")).toBe(!hasFocus);
-      expect(body.classList.contains("auxiliary-source")).toBeTrue();
+      assert.equal(body.classList.contains("is-blurred"), !hasFocus);
+      assert.equal(body.classList.contains("auxiliary-source"), true);
 
-      extra.getDocument().hasFocus.and.returnValue(true);
+      extra.getDocument().hasFocus.mock.mockImplementation(() => true);
       domWindow.dispatchEvent(new domWindow.Event("focus"));
-      expect(body.classList.contains("is-blurred")).toBeFalse();
+      assert.equal(body.classList.contains("is-blurred"), false);
       // A parent Window blur from entering an iframe retains document focus.
       domWindow.dispatchEvent(new domWindow.Event("blur"));
-      expect(body.classList.contains("is-blurred")).toBeFalse();
-      extra.getDocument().hasFocus.and.returnValue(false);
+      assert.equal(body.classList.contains("is-blurred"), false);
+      extra.getDocument().hasFocus.mock.mockImplementation(() => false);
       domWindow.dispatchEvent(new domWindow.Event("blur"));
-      expect(body.classList.contains("is-blurred")).toBeTrue();
+      assert.equal(body.classList.contains("is-blurred"), true);
     });
   }
 
-  it("tracks focus inside an embedded document without changing the active pane on window blur", async () => {
+  it("tracks focus inside an embedded document without changing the active pane on window blur", async (t) => {
     const extra = await lumine.workspace.openEditorWindow({ show: false });
     const document = extra.getDocument();
     const domWindow = extra.getDOMWindow();
     const pane = extra.getEditorContainer().getActivePane();
-    spyOn(document, "hasFocus").and.returnValue(true);
+    t.mock.method(document, "hasFocus", () => true);
     const frame = document.createElement("iframe");
     pane.activateItem({ element: frame, getTitle: () => "Embedded input" }, { activatePane: true });
     const input = frame.contentDocument.createElement("input");
     frame.contentDocument.body.append(input);
     input.focus();
     domWindow.dispatchEvent(new domWindow.Event("blur"));
-    expect(document.activeElement).toBe(frame);
-    expect(document.body.classList.contains("is-blurred")).toBeFalse();
-    expect(pane.getElement().classList.contains("is-focused")).toBeTrue();
+    assert.equal(document.activeElement, frame);
+    assert.equal(document.body.classList.contains("is-blurred"), false);
+    assert.equal(pane.getElement().classList.contains("is-focused"), true);
 
-    document.hasFocus.and.returnValue(false);
+    document.hasFocus.mock.mockImplementation(() => false);
     domWindow.dispatchEvent(new domWindow.Event("blur"));
-    expect(document.body.classList.contains("is-blurred")).toBeTrue();
-    expect(pane.getElement().classList.contains("is-focused")).toBeFalse();
-    expect(pane.getElement().classList.contains("active")).toBeTrue();
+    assert.equal(document.body.classList.contains("is-blurred"), true);
+    assert.equal(pane.getElement().classList.contains("is-focused"), false);
+    assert.equal(pane.getElement().classList.contains("active"), true);
   });
 
-  it("restores a document layout into its existing native presentation", async () => {
+  it("restores a document layout into its existing native presentation", async (t) => {
     const workspace = lumine.workspace;
     const editor = await workspace.open();
     editor.setText("restore this document in the same native window");
@@ -138,24 +164,25 @@ describe("Auxiliary editor windows", () => {
     const persistentId = extra.persistentId;
     const state = lumine.serialize({ isUnloading: true });
     const saved = state.workspace.paneContainers.center.windows[0];
-    expect(saved.id).toBe(persistentId);
-    expect(saved.bounds).toBeUndefined();
-    expect(saved.maximized).toBeUndefined();
-    expect(saved.fullScreen).toBeUndefined();
-    expect(state.windowDimensions).toBeUndefined();
-    expect(state.fullScreen).toBeUndefined();
-    const open = spyOn(workspace, "openEditorWindow").and.callThrough();
+    assert.equal(saved.id, persistentId);
+    assert.equal(saved.bounds, undefined);
+    assert.equal(saved.maximized, undefined);
+    assert.equal(saved.fullScreen, undefined);
+    assert.equal(state.windowDimensions, undefined);
+    assert.equal(state.fullScreen, undefined);
+    const open = t.mock.method(workspace, "openEditorWindow");
 
     await lumine.deserialize(state);
 
-    expect(open).not.toHaveBeenCalled();
-    expect(extra.isDestroyed()).toBeFalse();
-    expect(extra.getDOMWindow()).toBe(domWindow);
-    expect(extra.persistentId).toBe(persistentId);
-    expect(extra.getEditorContainer().getActivePaneItem().getText()).toBe(
+    assert.ok(!(open.mock.callCount() > 0));
+    assert.equal(extra.isDestroyed(), false);
+    assert.equal(extra.getDOMWindow(), domWindow);
+    assert.equal(extra.persistentId, persistentId);
+    assert.equal(
+      extra.getEditorContainer().getActivePaneItem().getText(),
       "restore this document in the same native window",
     );
-    expect(workspace.getWindows()).toContain(extra);
+    assert.ok(workspace.getWindows().includes(extra));
   });
 
   it("uses standards-mode geometry for icon-only lines and inline controls", async () => {
@@ -163,10 +190,10 @@ describe("Auxiliary editor windows", () => {
     const extra = await workspace.openEditorWindow({ show: false });
     const mainDocument = workspace.getMainWindow().getDocument();
     const extraDocument = extra.getDocument();
-    expect(extraDocument.compatMode).toBe("CSS1Compat");
-    expect(extraDocument.compatMode).toBe(mainDocument.compatMode);
-    expect(extraDocument.doctype.name).toBe("html");
-    expect(extraDocument.body.tabIndex).toBe(-1);
+    assert.equal(extraDocument.compatMode, "CSS1Compat");
+    assert.equal(extraDocument.compatMode, mainDocument.compatMode);
+    assert.equal(extraDocument.doctype.name, "html");
+    assert.equal(extraDocument.body.tabIndex, -1);
     const samples = [];
     for (const document of [mainDocument, extraDocument]) {
       const sample = document.createElement("div");
@@ -194,7 +221,7 @@ describe("Auxiliary editor windows", () => {
         };
         return [root.height, relative(icon), relative(control)];
       };
-      expect(geometry(samples[1])).toEqual(geometry(samples[0]));
+      assert.deepEqual(geometry(samples[1]), geometry(samples[0]));
     } finally {
       for (const { sample } of samples) sample.remove();
     }
@@ -211,27 +238,28 @@ describe("Auxiliary editor windows", () => {
       styles.insertRule("body { --window-spec: first; }");
       const second = await workspace.openEditorWindow({ show: false });
       const docs = [document, first.getDocument(), second.getDocument()];
-      expect(docs.map(value)).toEqual(["first", "first", "first"]);
+      assert.deepEqual(docs.map(value), ["first", "first", "first"]);
       styles.insertRule("body { --window-spec: second; }");
-      expect(docs.map(value)).toEqual(["second", "second", "second"]);
+      assert.deepEqual(docs.map(value), ["second", "second", "second"]);
       await workspace.closeEditorWindow(first);
       styles.clear();
-      expect(value(document)).toBe("");
-      expect(value(second.getDocument())).toBe("");
+      assert.equal(value(document), "");
+      assert.equal(value(second.getDocument()), "");
       styles.insertRule("body { --window-spec: current; }");
-      expect(value(second.getDocument())).toBe("current");
+      assert.equal(value(second.getDocument()), "current");
     } finally {
       styles.dispose();
     }
-    expect(document.querySelector(selector)).toBeNull();
-    expect(
+    assert.equal(document.querySelector(selector), null);
+    assert.equal(
       workspace.getWindows().every((win) => !win.getDocument().querySelector(selector)),
-    ).toBeTrue();
+      true,
+    );
   });
 
   it("aligns matching status-bar icons and text across presentation documents", async () => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     const service = (
       await lumine.packages.activatePackage("status-bar")
     ).mainModule.provideStatusBar();
@@ -258,7 +286,7 @@ describe("Auxiliary editor windows", () => {
           return [bounds.top - root.top, bounds.height];
         });
       };
-      expect(geometry(samples[1])).toEqual(geometry(samples[0]));
+      assert.deepEqual(geometry(samples[1]), geometry(samples[0]));
     } finally {
       for (const tile of tiles) tile.destroy();
     }
@@ -271,32 +299,32 @@ describe("Auxiliary editor windows", () => {
     const pane = workspace.paneForItem(editor);
     const element = editor.getElement();
     const window = await workspace.detachPane(pane);
-    expect(window.isMain()).toBeFalse();
-    expect(pane.getContainer()).toBe(window.getEditorContainer());
-    expect(element.ownerDocument).toBe(window.getDocument());
-    expect(window.getDocument().defaultView.opener).toBe(globalThis.window);
-    expect(workspace.getTextEditors()).toEqual([editor]);
+    assert.equal(window.isMain(), false);
+    assert.equal(pane.getContainer(), window.getEditorContainer());
+    assert.equal(element.ownerDocument, window.getDocument());
+    assert.equal(window.getDocument().defaultView.opener, globalThis.window);
+    assert.deepEqual(workspace.getTextEditors(), [editor]);
     const second = pane.splitDown({ activate: false });
     const copy = editor.copy();
     second.activateItem(copy, { activatePane: true });
     copy.setText("edited in additional window");
-    expect(editor.getText()).toBe("edited in additional window");
+    assert.equal(editor.getText(), "edited in additional window");
     copy.undo();
-    expect(editor.getText()).toBe("unsaved shared document");
+    assert.equal(editor.getText(), "unsaved shared document");
     await workspace.attachWindow(window);
-    expect(workspace.getWindows()).toEqual([workspace.getMainWindow()]);
-    expect(workspace.getMainWindow().getEditorContainer().getPanes()).toEqual([pane, second]);
-    expect(editor.getElement()).toBe(element);
-    expect(copy.getBuffer()).toBe(editor.getBuffer());
-    expect(element.ownerDocument).toBe(document);
-    if (require("../src/get-window-load-settings")().offscreen) {
-      expect(await lumine.window.isVisible()).toBe(false);
+    assert.deepEqual(workspace.getWindows(), [workspace.getMainWindow()]);
+    assert.deepEqual(workspace.getMainWindow().getEditorContainer().getPanes(), [pane, second]);
+    assert.equal(editor.getElement(), element);
+    assert.equal(copy.getBuffer(), editor.getBuffer());
+    assert.equal(element.ownerDocument, document);
+    if (require("../../src/get-window-load-settings")().offscreen) {
+      assert.equal(await lumine.window.isVisible(), false);
     }
   });
 
-  it("honors logo clicks while the visible detached pane is finishing its window operation", async () => {
+  it("honors logo clicks while the visible detached pane is finishing its window operation", async (t) => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     await lumine.packages.activatePackage("title-bar");
     const editor = await workspace.open();
     editor.setText("Attach from the first click");
@@ -306,10 +334,10 @@ describe("Auxiliary editor windows", () => {
     const focusGate = new Promise((resolve) => (releaseFocus = resolve));
     const visibleWindow = new Promise((resolve) => (visible = resolve));
     const open = workspace.openEditorWindow.bind(workspace);
-    spyOn(workspace, "openEditorWindow").and.callFake(async (...args) => {
+    t.mock.method(workspace, "openEditorWindow", async (...args) => {
       const extra = await open(...args);
       const focus = extra.focus.bind(extra);
-      spyOn(extra, "focus").and.callFake(async () => {
+      t.mock.method(extra, "focus", async () => {
         visible(extra);
         await focusGate;
         return focus();
@@ -319,10 +347,10 @@ describe("Auxiliary editor windows", () => {
     const detach = workspace.detachPane(pane);
     try {
       const extra = await visibleWindow;
-      expect(workspace.windowOperations.has(workspace.getMainWindow())).toBeTrue();
-      expect(pane.getContainer()).toBe(extra.getEditorContainer());
-      const attach = spyOn(workspace, "attachWindow").and.callThrough();
-      const release = spyOn(workspace, "releaseEditorWindow").and.callThrough();
+      assert.equal(workspace.windowOperations.has(workspace.getMainWindow()), true);
+      assert.equal(pane.getContainer(), extra.getEditorContainer());
+      const attach = t.mock.method(workspace, "attachWindow");
+      const release = t.mock.method(workspace, "releaseEditorWindow");
       const logo = extra.getElement().querySelector(".app-icon");
       const bounds = logo.getBoundingClientRect();
       const target = extra
@@ -330,22 +358,23 @@ describe("Auxiliary editor windows", () => {
         .elementFromPoint((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2);
       target.click();
       target.click();
-      const requests = attach.calls
-        .all()
-        .map(({ returnValue }) => returnValue.catch((error) => error));
-      expect(requests.length).toBe(2);
-      expect(pane.getContainer()).toBe(extra.getEditorContainer());
+      const requests = attach.mock.calls.map(({ result }) => result.catch((error) => error));
+      assert.equal(requests.length, 2);
+      assert.equal(pane.getContainer(), extra.getEditorContainer());
       releaseFocus();
       await detach;
-      expect(await Promise.all(requests)).toEqual([
+      assert.deepEqual(await Promise.all(requests), [
         workspace.getMainWindow(),
         workspace.getMainWindow(),
       ]);
-      expect(release).toHaveBeenCalledOnceWith(extra);
-      expect(workspace.getMainWindow().getEditorContainer().getPanes()).toContain(pane);
-      expect(editor.getElement()).toBe(element);
-      expect(element.ownerDocument).toBe(document);
-      expect(editor.getText()).toBe("Attach from the first click");
+      assert.deepEqual(
+        release.mock.calls.map((call) => call.arguments),
+        [[extra]],
+      );
+      assert.ok(workspace.getMainWindow().getEditorContainer().getPanes().includes(pane));
+      assert.equal(editor.getElement(), element);
+      assert.equal(element.ownerDocument, document);
+      assert.equal(editor.getText(), "Attach from the first click");
     } finally {
       releaseFocus();
       await detach;
@@ -354,7 +383,7 @@ describe("Auxiliary editor windows", () => {
 
   it("keeps an attach request after an earlier main-window operation fails", async () => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     const editor = await workspace.open();
     editor.setText("Keep the queued document");
     const extra = await workspace.detachItem(editor);
@@ -369,10 +398,10 @@ describe("Auxiliary editor windows", () => {
       .catch((error) => error);
     const attach = workspace.attachWindow(extra);
     finish();
-    expect(await preceding).toBe(error);
-    expect(await attach).toBe(workspace.getMainWindow());
-    expect(workspace.getMainWindow().getEditorContainer().getPaneItems()).toContain(editor);
-    expect(editor.getText()).toBe("Keep the queued document");
+    assert.equal(await preceding, error);
+    assert.equal(await attach, workspace.getMainWindow());
+    assert.ok(workspace.getMainWindow().getEditorContainer().getPaneItems().includes(editor));
+    assert.equal(editor.getText(), "Keep the queued document");
   });
 
   it("restores unsaved models and the split layout after an unexpected native close", async () => {
@@ -388,18 +417,18 @@ describe("Auxiliary editor windows", () => {
     copy.insertText("still shared ");
     await extra.windowService.close();
     await conditionPromise(() => extra.isDestroyed());
-    expect(workspace.getWindows()).toEqual([workspace.getMainWindow()]);
-    expect(workspace.getMainWindow().getEditorContainer().getPanes()).toEqual([pane, sibling]);
-    expect(editor.getElement()).toBe(root);
-    expect(root.ownerDocument).toBe(document);
-    expect(copy.getBuffer()).toBe(editor.getBuffer());
-    expect(editor.getText()).toBe("still shared recover unsaved content");
+    assert.deepEqual(workspace.getWindows(), [workspace.getMainWindow()]);
+    assert.deepEqual(workspace.getMainWindow().getEditorContainer().getPanes(), [pane, sibling]);
+    assert.equal(editor.getElement(), root);
+    assert.equal(root.ownerDocument, document);
+    assert.equal(copy.getBuffer(), editor.getBuffer());
+    assert.equal(editor.getText(), "still shared recover unsaved content");
     copy.undo();
-    expect(editor.getText()).toBe("recover unsaved content");
+    assert.equal(editor.getText(), "recover unsaved content");
   });
 
   for (const cleanup of ["discard", "reset", "discard after focus rejects"]) {
-    it(`drains recovery before ${cleanup} even after its lost source window has been released`, async () => {
+    it(`drains recovery before ${cleanup} even after its lost source window has been released`, async (t) => {
       const workspace = lumine.workspace;
       const editor = await workspace.open();
       const extra = await workspace.detachItem(editor);
@@ -412,7 +441,7 @@ describe("Auxiliary editor windows", () => {
             ? () => reject(new Error("The native focus request failed"))
             : resolve;
       });
-      spyOn(main, "focus").and.callFake(() => {
+      t.mock.method(main, "focus", () => {
         enterFocus();
         return gate;
       });
@@ -425,43 +454,51 @@ describe("Auxiliary editor windows", () => {
       ).then(() => (settled = true));
       try {
         await flushMicrotasks();
-        expect(extra.isDestroyed()).toBe(true);
-        expect(workspace.getWindows()).toEqual([main]);
-        expect(workspace.windowOperations.has(main)).toBe(true);
-        expect(settled).toBe(false);
-        await expectAsync(workspace.runWindowOperation([main], () => {})).toBeRejectedWithError(
-          "The workspace windows are preparing to unload.",
+        assert.equal(extra.isDestroyed(), true);
+        assert.deepEqual(workspace.getWindows(), [main]);
+        assert.equal(workspace.windowOperations.has(main), true);
+        assert.equal(settled, false);
+        await assert.rejects(
+          workspace.runWindowOperation([main], () => {}),
+          (error) =>
+            error instanceof Error &&
+            error.message === "The workspace windows are preparing to unload.",
         );
-        await expectAsync(workspace.openEditorWindow()).toBeRejectedWithError(
-          "The workspace windows are preparing to unload.",
+        await assert.rejects(
+          workspace.openEditorWindow(),
+          (error) =>
+            error instanceof Error &&
+            error.message === "The workspace windows are preparing to unload.",
         );
       } finally {
         releaseFocus();
         await recovery.catch(() => {});
         await discard;
       }
-      expect(workspace.windowOperations.size).toBe(0);
-      expect(workspace.windowLifecycleChanging).toBe(false);
-      expect(workspace.getMainWindow().getDocument()).toBe(document);
+      assert.ok(workspace.windowOperations.size === 0);
+      assert.equal(workspace.windowLifecycleChanging, false);
+      assert.equal(workspace.getMainWindow().getDocument(), document);
     });
   }
 
-  it("keeps documents accessible when a lost host prevents a presentation checkpoint", async () => {
+  it("keeps documents accessible when a lost host prevents a presentation checkpoint", async (t) => {
     const workspace = lumine.workspace;
     const editor = await workspace.open();
     editor.setText("authoritative unsaved content");
     const extra = await workspace.detachItem(editor);
-    const warning = spyOn(lumine.notifications, "addWarning").and.callThrough();
+    const warning = t.mock.method(lumine.notifications, "addWarning");
     editor.prepareWindowChange = () => {
       throw new Error("the old frame is unavailable");
     };
     await extra.windowService.close();
     await conditionPromise(() => extra.isDestroyed());
     await workspace.whenWindowOperationsIdle({ prepareToUnload: false });
-    expect(workspace.getMainWindow().getEditorContainer().getPaneItems()).toContain(editor);
-    expect(editor.getText()).toBe("authoritative unsaved content");
-    expect(editor.getElement().ownerDocument).toBe(document);
-    expect(warning.calls.mostRecent().args[1].detail).toContain("the old frame is unavailable");
+    assert.ok(workspace.getMainWindow().getEditorContainer().getPaneItems().includes(editor));
+    assert.equal(editor.getText(), "authoritative unsaved content");
+    assert.equal(editor.getElement().ownerDocument, document);
+    assert.ok(
+      warning.mock.calls.at(-1).arguments[1].detail.includes("the old frame is unavailable"),
+    );
     delete editor.prepareWindowChange;
   });
 
@@ -472,29 +509,32 @@ describe("Auxiliary editor windows", () => {
     const service = extra.windowService;
     await service.close();
     await conditionPromise(() => extra.isDestroyed());
-    await expectAsync(service.invoke("setTitle", "late title")).toBeResolved();
-    await expectAsync(service.invoke("setRepresentedFilename", "late path")).toBeResolved();
-    await expectAsync(service.invoke("showSaveDialog", {})).toBeRejectedWithError(/has closed/);
-    expect((await service.getState()).visible).toBe(false);
+    await assert.doesNotReject(service.invoke("setTitle", "late title"));
+    await assert.doesNotReject(service.invoke("setRepresentedFilename", "late path"));
+    await assert.rejects(
+      service.invoke("showSaveDialog", {}),
+      (error) => error instanceof Error && /has closed/.test(error.message),
+    );
+    assert.equal((await service.getState()).visible, false);
   });
 
-  it("captures local save and close targets even when another window is globally active", async () => {
+  it("captures local save and close targets even when another window is globally active", async (t) => {
     const workspace = lumine.workspace;
     const main = await workspace.open();
     const extra = await workspace.openEditorWindow({ show: false });
     const other = workspace.buildTextEditor();
     extra.getEditorContainer().getActivePane().activateItem(other, { activatePane: true });
-    const save = spyOn(main, "save").and.resolveTo();
-    const otherSave = spyOn(other, "save").and.resolveTo();
-    spyOn(main, "getURI").and.returnValue("main-document");
-    spyOn(other, "getURI").and.returnValue("other-document");
+    const save = t.mock.method(main, "save", async () => {});
+    const otherSave = t.mock.method(other, "save", async () => {});
+    t.mock.method(main, "getURI", () => "main-document");
+    t.mock.method(other, "getURI", () => "other-document");
     lumine.commands.dispatch(workspace.getMainWindow().getElement(), "core:save");
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(otherSave).not.toHaveBeenCalled();
+    assert.equal(save.mock.callCount(), 1);
+    assert.ok(!(otherSave.mock.callCount() > 0));
     lumine.commands.dispatch(workspace.getMainWindow().getElement(), "core:close");
     await conditionPromise(() => main.isDestroyed());
-    expect(other.isDestroyed()).toBeFalse();
-    expect(workspace.getCenter().getActivePaneItem()).toBe(other);
+    assert.equal(other.isDestroyed(), false);
+    assert.equal(workspace.getCenter().getActivePaneItem(), other);
   });
 
   it("restores several physical layouts with one shared unsaved buffer and separate view state", async () => {
@@ -507,22 +547,30 @@ describe("Auxiliary editor windows", () => {
     copy.setCursorBufferPosition([2, 2]);
     extra.getEditorContainer().getActivePane().activateItem(copy, { activatePane: true });
     const state = lumine.serialize({ isUnloading: true });
-    expect(state.project.buffers).toHaveSize(1);
-    expect(state.workspace.paneContainers.center.windows).toHaveSize(1);
+    assert.equal(
+      ((item) => item.size ?? item.length ?? Object.keys(item).length)(state.project.buffers),
+      1,
+    );
+    assert.equal(
+      ((item) => item.size ?? item.length ?? Object.keys(item).length)(
+        state.workspace.paneContainers.center.windows,
+      ),
+      1,
+    );
     const id = extra.persistentId;
     await lumine.deserialize(state);
     const windows = workspace.getWindows();
-    expect(windows).toHaveSize(2);
+    assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(windows), 2);
     const mainEditor = workspace.getMainWindow().getEditorContainer().getActivePaneItem();
     const extraWindow = windows.find((window) => !window.isMain());
     const extraEditor = extraWindow.getEditorContainer().getActivePaneItem();
-    expect(extraWindow.persistentId).toBe(id);
-    expect(extraEditor.getBuffer()).toBe(mainEditor.getBuffer());
-    expect(extraEditor.getText()).toBe("one\ntwo\nthree");
-    expect(mainEditor.getCursorBufferPosition().toArray()).toEqual([1, 1]);
-    expect(extraEditor.getCursorBufferPosition().toArray()).toEqual([2, 2]);
-    expect(extraEditor.getElement().ownerDocument).toBe(extraWindow.getDocument());
-    expect(workspace.getActiveTextEditor()).toBe(extraEditor);
+    assert.equal(extraWindow.persistentId, id);
+    assert.equal(extraEditor.getBuffer(), mainEditor.getBuffer());
+    assert.equal(extraEditor.getText(), "one\ntwo\nthree");
+    assert.deepEqual(mainEditor.getCursorBufferPosition().toArray(), [1, 1]);
+    assert.deepEqual(extraEditor.getCursorBufferPosition().toArray(), [2, 2]);
+    assert.equal(extraEditor.getElement().ownerDocument, extraWindow.getDocument());
+    assert.equal(workspace.getActiveTextEditor(), extraEditor);
   });
 
   it("dispatches a keyboard command once through its own document root", async () => {
@@ -544,9 +592,9 @@ describe("Auxiliary editor windows", () => {
         cancelable: true,
       });
       extra.getDocument().body.dispatchEvent(event);
-      expect(received).toHaveSize(1);
-      expect(received[0].window).toBe(extra);
-      expect(event.defaultPrevented).toBeTrue();
+      assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(received), 1);
+      assert.equal(received[0].window, extra);
+      assert.equal(event.defaultPrevented, true);
     } finally {
       command.dispose();
       binding.dispose();
@@ -563,19 +611,19 @@ describe("Auxiliary editor windows", () => {
     const attached = [];
     second.didAttachToWindow = ({ document }) => attached.push(document);
     const extra = await workspace.detachItem(second);
-    expect(pane.getItems()).toEqual([first, third]);
-    expect(extra.getEditorContainer().getPaneItems()).toEqual([second]);
-    expect(second.getElement()).toBe(element);
-    expect(element.ownerDocument).toBe(extra.getDocument());
-    expect(attached).toEqual([extra.getDocument()]);
+    assert.deepEqual(pane.getItems(), [first, third]);
+    assert.deepEqual(extra.getEditorContainer().getPaneItems(), [second]);
+    assert.equal(second.getElement(), element);
+    assert.equal(element.ownerDocument, extra.getDocument());
+    assert.deepEqual(attached, [extra.getDocument()]);
     await workspace.movePaneItem(second, { targetPane: pane, index: 1 });
-    expect(pane.getItems()).toEqual([first, second, third]);
-    expect(attached).toEqual([extra.getDocument(), document]);
+    assert.deepEqual(pane.getItems(), [first, second, third]);
+    assert.deepEqual(attached, [extra.getDocument(), document]);
   });
 
-  it("keeps a detached tab in its new window until native focus finishes", async () => {
+  it("keeps a detached tab in its new window until native focus finishes", async (t) => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     const editor = await workspace.open();
     editor.setText("Keep this exact document during detachment");
     const sibling = await workspace.open(undefined, { forceNew: true });
@@ -585,10 +633,10 @@ describe("Auxiliary editor windows", () => {
     let releaseFocus, showWindow;
     const focusGate = new Promise((resolve) => (releaseFocus = resolve));
     const visibleWindow = new Promise((resolve) => (showWindow = resolve));
-    spyOn(workspace, "openEditorWindow").and.callFake(async (...args) => {
+    t.mock.method(workspace, "openEditorWindow", async (...args) => {
       const extra = await open(...args);
       const focus = extra.focus.bind(extra);
-      spyOn(extra, "focus").and.callFake(async () => {
+      t.mock.method(extra, "focus", async () => {
         showWindow(extra);
         await focusGate;
         return focus();
@@ -601,24 +649,30 @@ describe("Auxiliary editor windows", () => {
     try {
       const extra = await Promise.race([visibleWindow, detach]);
       const container = extra.getEditorContainer();
-      const confirmClose = spyOn(container, "confirmClose").and.resolveTo(false);
-      expect(await extra.close()).toBeFalse();
-      expect(confirmClose).not.toHaveBeenCalled();
+      const confirmClose = t.mock.method(
+        container,
+        "confirmClose",
+        ((value) => () => {
+          return Promise.resolve(value);
+        })(false),
+      );
+      assert.equal(await extra.close(), false);
+      assert.ok(!(confirmClose.mock.callCount() > 0));
 
       attach = workspace.attachWindow(extra);
       await flushMicrotasks();
-      expect(container.getPaneItems()).toEqual([editor]);
-      expect(main.getEditorContainer().getPaneItems()).toEqual([sibling]);
-      expect(element.ownerDocument).toBe(extra.getDocument());
+      assert.deepEqual(container.getPaneItems(), [editor]);
+      assert.deepEqual(main.getEditorContainer().getPaneItems(), [sibling]);
+      assert.equal(element.ownerDocument, extra.getDocument());
 
       releaseFocus();
-      expect(await detach).toBe(extra);
-      expect(await attach).toBe(main);
-      expect(workspace.getWindows()).toEqual([main]);
-      expect(workspace.getPaneItems()).toEqual([sibling, editor]);
-      expect(editor.getElement()).toBe(element);
-      expect(element.ownerDocument).toBe(document);
-      expect(editor.getText()).toBe("Keep this exact document during detachment");
+      assert.equal(await detach, extra);
+      assert.equal(await attach, main);
+      assert.deepEqual(workspace.getWindows(), [main]);
+      assert.deepEqual(workspace.getPaneItems(), [sibling, editor]);
+      assert.equal(editor.getElement(), element);
+      assert.equal(element.ownerDocument, document);
+      assert.equal(editor.getText(), "Keep this exact document during detachment");
     } finally {
       releaseFocus();
       await Promise.allSettled([detach, attach]);
@@ -632,16 +686,17 @@ describe("Auxiliary editor windows", () => {
     const extra = await workspace.openEditorWindow({ show: false });
     editor.prepareWindowChange = () => ({ scroll: 23 });
     editor.didChangeWindow = ({ state, rollback }) => {
-      expect(state).toEqual({ scroll: 23 });
+      assert.deepEqual(state, { scroll: 23 });
       if (!rollback) throw new Error("unable to mount");
     };
-    await expectAsync(
+    await assert.rejects(
       workspace.movePaneItem(editor, { targetPane: extra.getEditorContainer().getActivePane() }),
-    ).toBeRejectedWithError("unable to mount");
-    expect(editor.isDestroyed()).toBeFalse();
-    expect(pane.getItems()).toEqual([editor]);
-    expect(editor.getElement().ownerDocument).toBe(document);
-    expect(extra.getEditorContainer().getPaneItems()).toEqual([]);
+      (error) => error instanceof Error && error.message === "unable to mount",
+    );
+    assert.equal(editor.isDestroyed(), false);
+    assert.deepEqual(pane.getItems(), [editor]);
+    assert.equal(editor.getElement().ownerDocument, document);
+    assert.deepEqual(extra.getEditorContainer().getPaneItems(), []);
   });
 
   it("waits for a dragged tab's presentation preparation before inserting and releasing its session", async () => {
@@ -686,25 +741,25 @@ describe("Auxiliary editor windows", () => {
     );
     try {
       await entered;
-      expect(settled).toBeFalse();
-      expect(workspace.paneForItem(editor)).toBe(sourcePane);
-      expect(sourcePane.getItems()).toEqual([editor, remaining]);
-      expect(targetPane.getItems()).toEqual([first, last]);
-      expect(element.ownerDocument).toBe(document);
-      expect(lumine.workspaceDrops.getSession(descriptor.token)).toBe(record);
-      expect(workspace.windowOperations.has(workspace.getMainWindow())).toBeTrue();
-      expect(workspace.windowOperations.has(extra)).toBeTrue();
+      assert.equal(settled, false);
+      assert.equal(workspace.paneForItem(editor), sourcePane);
+      assert.deepEqual(sourcePane.getItems(), [editor, remaining]);
+      assert.deepEqual(targetPane.getItems(), [first, last]);
+      assert.equal(element.ownerDocument, document);
+      assert.equal(lumine.workspaceDrops.getSession(descriptor.token), record);
+      assert.equal(workspace.windowOperations.has(workspace.getMainWindow()), true);
+      assert.equal(workspace.windowOperations.has(extra), true);
       releasePrepare();
-      expect(await completion).toEqual({ result: { pane: targetPane, item: editor } });
-      expect(sourcePane.getItems()).toEqual([remaining]);
-      expect(targetPane.getItems()).toEqual([first, editor, last]);
-      expect(targetPane.getActiveItem()).toBe(editor);
-      expect(workspace.getActivePane()).toBe(targetPane);
-      expect(editor.getElement()).toBe(element);
-      expect(element.ownerDocument).toBe(extra.getDocument());
-      expect(editor.getText()).toBe("Retain the exact dragged document");
-      expect(lumine.workspaceDrops.getSession(descriptor.token)).toBeUndefined();
-      expect(workspace.windowOperations.size).toBe(0);
+      assert.deepEqual(await completion, { result: { pane: targetPane, item: editor } });
+      assert.deepEqual(sourcePane.getItems(), [remaining]);
+      assert.deepEqual(targetPane.getItems(), [first, editor, last]);
+      assert.equal(targetPane.getActiveItem(), editor);
+      assert.equal(workspace.getActivePane(), targetPane);
+      assert.equal(editor.getElement(), element);
+      assert.equal(element.ownerDocument, extra.getDocument());
+      assert.equal(editor.getText(), "Retain the exact dragged document");
+      assert.equal(lumine.workspaceDrops.getSession(descriptor.token), undefined);
+      assert.ok(workspace.windowOperations.size === 0);
     } finally {
       releasePrepare();
       await completion;
@@ -714,7 +769,7 @@ describe("Auxiliary editor windows", () => {
     }
   });
 
-  it("rejects a dragged tab's failed presentation and settles its session after restoring the source", async () => {
+  it("rejects a dragged tab's failed presentation and settles its session after restoring the source", async (t) => {
     const workspace = lumine.workspace;
     const editor = await workspace.open();
     editor.setText("Keep the source after a failed drop");
@@ -729,33 +784,38 @@ describe("Auxiliary editor windows", () => {
     const record = lumine.workspaceDrops.getSession(descriptor.token);
     const failure = new Error("The dragged view could not attach");
     editor.prepareWindowChange = () => ({ scroll: 23 });
-    editor.didChangeWindow = jasmine.createSpy("didChangeWindow").and.callFake(({ rollback }) => {
+    editor.didChangeWindow = t.mock.fn(({ rollback }) => {
       if (!rollback) throw failure;
     });
     try {
-      await expectAsync(
+      await assert.rejects(
         scope.performDrop(
           { pane: targetPane, surface: "tab-bar", index: 0, resolvePane: () => targetPane },
           scope.prepareDrop(descriptor, targetPane),
         ),
-      ).toBeRejectedWith(failure);
-      expect(await record.completion).toBeFalse();
-      expect(editor.isDestroyed()).toBeFalse();
-      expect(workspace.paneForItem(editor)).toBe(sourcePane);
-      expect(sourcePane.getItems()).toEqual([editor]);
-      expect(sourcePane.getActiveItem()).toBe(editor);
-      expect(targetPane.getItems()).toEqual([targetEditor]);
-      expect(targetPane.getActiveItem()).toBe(targetEditor);
-      expect(editor.getElement()).toBe(element);
-      expect(element.ownerDocument).toBe(document);
-      expect(editor.getText()).toBe("Keep the source after a failed drop");
-      expect(editor.didChangeWindow).toHaveBeenCalledTimes(2);
-      expect(editor.didChangeWindow.calls.mostRecent().args[0]).toEqual(
-        jasmine.objectContaining({ rollback: true, state: { scroll: 23 } }),
+        (
+          (expected) => (error) =>
+            isDeepStrictEqual(error, expected)
+        )(failure),
       );
-      expect(lumine.workspaceDrops.getSession(descriptor.token)).toBeUndefined();
-      expect(scope.sessions.has(descriptor.token)).toBeFalse();
-      expect(workspace.windowOperations.size).toBe(0);
+      assert.equal(await record.completion, false);
+      assert.equal(editor.isDestroyed(), false);
+      assert.equal(workspace.paneForItem(editor), sourcePane);
+      assert.deepEqual(sourcePane.getItems(), [editor]);
+      assert.equal(sourcePane.getActiveItem(), editor);
+      assert.deepEqual(targetPane.getItems(), [targetEditor]);
+      assert.equal(targetPane.getActiveItem(), targetEditor);
+      assert.equal(editor.getElement(), element);
+      assert.equal(element.ownerDocument, document);
+      assert.equal(editor.getText(), "Keep the source after a failed drop");
+      assert.equal(editor.didChangeWindow.mock.callCount(), 2);
+      assert.partialDeepStrictEqual(editor.didChangeWindow.mock.calls.at(-1).arguments[0], {
+        rollback: true,
+        state: { scroll: 23 },
+      });
+      assert.equal(lumine.workspaceDrops.getSession(descriptor.token), undefined);
+      assert.equal(scope.sessions.has(descriptor.token), false);
+      assert.ok(workspace.windowOperations.size === 0);
     } finally {
       delete editor.prepareWindowChange;
       delete editor.didChangeWindow;
@@ -763,53 +823,74 @@ describe("Auxiliary editor windows", () => {
     }
   });
 
-  it("asks once for a document when every one of its views is closing", async () => {
+  it("asks once for a document when every one of its views is closing", async (t) => {
     lumine.config.set("core.promptOnCloseDirtyBuffer", true);
     const workspace = lumine.workspace;
     const editor = await workspace.open();
     editor.setText("unsaved document");
-    editor.shouldPromptToSave.and.callThrough();
+    editor.shouldPromptToSave.mock.restore();
     const extra = await workspace.openEditorWindow({ show: false });
     extra.getEditorContainer().getActivePane().activateItem(editor.copy());
-    const mainConfirm = spyOn(workspace.getMainWindow(), "confirm").and.resolveTo(2);
-    const extraConfirm = spyOn(extra, "confirm").and.resolveTo(2);
-    expect(editor.getFileState()).not.toBe("unmodified");
-    expect(
+    const mainConfirm = t.mock.method(
+      workspace.getMainWindow(),
+      "confirm",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })(2),
+    );
+    const extraConfirm = t.mock.method(
+      extra,
+      "confirm",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })(2),
+    );
+    assert.notEqual(editor.getFileState(), "unmodified");
+    assert.equal(
       editor.shouldPromptToSave({
         lastView: true,
         windowCloseRequested: true,
         projectHasPaths: false,
       }),
-    ).toBeTrue();
-    expect(workspace.paneForItem(editor).getContainer().getWindow()).toBe(
+      true,
+    );
+    assert.equal(
+      workspace.paneForItem(editor).getContainer().getWindow(),
       workspace.getMainWindow(),
     );
-    expect(
+    assert.equal(
       await workspace.confirmClose({ windowCloseRequested: true, projectHasPaths: false }),
-    ).toBeTrue();
-    expect(mainConfirm).toHaveBeenCalledTimes(1);
-    expect(extraConfirm).not.toHaveBeenCalled();
+      true,
+    );
+    assert.equal(mainConfirm.mock.callCount(), 1);
+    assert.ok(!(extraConfirm.mock.callCount() > 0));
   });
 
-  it("closes an additional view silently while its dirty document stays open elsewhere", async () => {
+  it("closes an additional view silently while its dirty document stays open elsewhere", async (t) => {
     lumine.config.set("core.promptOnCloseDirtyBuffer", true);
     const workspace = lumine.workspace;
     const editor = await workspace.open();
     editor.setText("keep these edits");
-    editor.shouldPromptToSave.and.callThrough();
+    editor.shouldPromptToSave.mock.restore();
     const extra = await workspace.openEditorWindow({ show: false });
     const copy = editor.copy();
     extra.getEditorContainer().getActivePane().activateItem(copy);
-    const confirm = spyOn(extra, "confirm").and.resolveTo(1);
-    expect(await extra.close()).toBeTrue();
-    expect(confirm).not.toHaveBeenCalled();
-    expect(copy.isDestroyed()).toBeTrue();
-    expect(editor.getText()).toBe("keep these edits");
-    expect(editor.isDestroyed()).toBeFalse();
+    const confirm = t.mock.method(
+      extra,
+      "confirm",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })(1),
+    );
+    assert.equal(await extra.close(), true);
+    assert.ok(!(confirm.mock.callCount() > 0));
+    assert.equal(copy.isDestroyed(), true);
+    assert.equal(editor.getText(), "keep these edits");
+    assert.equal(editor.isDestroyed(), false);
   });
 
   for (const backgroundWarning of [false, true]) {
-    it(`restores unavailable native windows' unsaved tabs into main before deserializing views${backgroundWarning ? " while another service notifies" : ""}`, async () => {
+    it(`restores unavailable native windows' unsaved tabs into main before deserializing views${backgroundWarning ? " while another service notifies" : ""}`, async (t) => {
       const workspace = lumine.workspace;
       const editor = await workspace.open();
       editor.setText("preserve a failed host's document");
@@ -817,14 +898,14 @@ describe("Auxiliary editor windows", () => {
       const state = lumine.serialize({ isUnloading: true });
       await workspace.discardEditorWindows();
       const notifications = workspace.notificationManager;
-      const windowNotifications = jasmine.createSpyObj("window notifications", ["addWarning"]);
-      const globalWarning = spyOn(lumine.notifications, "addWarning");
-      const publishBackgroundWarning = jasmine.createSpy("background service").and.callFake(() =>
+      const windowNotifications = { addWarning: t.mock.fn() };
+      const globalWarning = t.mock.method(lumine.notifications, "addWarning", () => {});
+      const publishBackgroundWarning = t.mock.fn(() =>
         lumine.notifications.addWarning("Background service changed", {
           detail: "independent of window restoration",
         }),
       );
-      spyOn(workspace, "openEditorWindow").and.callFake(async () => {
+      t.mock.method(workspace, "openEditorWindow", async () => {
         if (backgroundWarning) publishBackgroundWarning();
         throw new Error("native host unavailable");
       });
@@ -833,22 +914,44 @@ describe("Auxiliary editor windows", () => {
       workspace.notificationManager = windowNotifications;
       try {
         await lumine.deserialize(state);
-        expect(extra.isDestroyed()).toBeTrue();
-        expect(workspace.getWindows()).toEqual([workspace.getMainWindow()]);
-        expect(workspace.getTextEditors()).toHaveSize(1);
-        expect(workspace.getActiveTextEditor().getText()).toBe("preserve a failed host's document");
-        expect(windowNotifications.addWarning).toHaveBeenCalledTimes(1);
-        expect(windowNotifications.addWarning).toHaveBeenCalledWith(
-          "An editor window could not be restored. Its tabs were restored in the main window.",
-          { detail: "native host unavailable" },
+        assert.equal(extra.isDestroyed(), true);
+        assert.deepEqual(workspace.getWindows(), [workspace.getMainWindow()]);
+        assert.equal(
+          ((item) => item.size ?? item.length ?? Object.keys(item).length)(
+            workspace.getTextEditors(),
+          ),
+          1,
+        );
+        assert.equal(
+          workspace.getActiveTextEditor().getText(),
+          "preserve a failed host's document",
+        );
+        assert.equal(windowNotifications.addWarning.mock.callCount(), 1);
+        assert.ok(
+          ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+            windowNotifications.addWarning.mock.calls,
+            [
+              "An editor window could not be restored. Its tabs were restored in the main window.",
+              { detail: "native host unavailable" },
+            ],
+          ),
         );
         if (backgroundWarning) {
-          expect(publishBackgroundWarning).toHaveBeenCalledTimes(1);
-          expect(globalWarning).toHaveBeenCalledWith("Background service changed", {
-            detail: "independent of window restoration",
-          });
+          assert.equal(publishBackgroundWarning.mock.callCount(), 1);
+          assert.ok(
+            ((calls, expected) =>
+              calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+              globalWarning.mock.calls,
+              [
+                "Background service changed",
+                {
+                  detail: "independent of window restoration",
+                },
+              ],
+            ),
+          );
         } else {
-          expect(publishBackgroundWarning).not.toHaveBeenCalled();
+          assert.ok(!(publishBackgroundWarning.mock.callCount() > 0));
         }
       } finally {
         workspace.notificationManager = notifications;
@@ -867,12 +970,18 @@ describe("Auxiliary editor windows", () => {
       });
     const transfer = workspace.detachPane(pane);
     await conditionPromise(() => complete);
-    expect(() => pane.splitRight()).toThrowError(/completing a pane operation/);
-    expect(() => pane.destroy()).toThrowError(/completing a pane operation/);
-    expect(editor.isDestroyed()).toBeFalse();
+    assert.throws(
+      () => pane.splitRight(),
+      (error) => error instanceof Error && /completing a pane operation/.test(error.message),
+    );
+    assert.throws(
+      () => pane.destroy(),
+      (error) => error instanceof Error && /completing a pane operation/.test(error.message),
+    );
+    assert.equal(editor.isDestroyed(), false);
     complete();
     const extra = await transfer;
-    expect(workspace.paneForItem(editor).getContainer()).toBe(extra.getEditorContainer());
+    assert.equal(workspace.paneForItem(editor).getContainer(), extra.getEditorContainer());
   });
 
   it("hosts modal input and independent breadcrumb trails in the requested windows", async () => {
@@ -884,16 +993,17 @@ describe("Auxiliary editor windows", () => {
     try {
       await mainHost.show({ query: "main query" });
       await extraHost.show({ query: "extra query" });
-      expect(mainHost.getPanel().getElement().ownerDocument).toBe(document);
-      expect(extraHost.getPanel().getElement().ownerDocument).toBe(extra.getDocument());
-      expect(extraHost.getModel().getQueryEditor().getElement().ownerDocument).toBe(
+      assert.equal(mainHost.getPanel().getElement().ownerDocument, document);
+      assert.equal(extraHost.getPanel().getElement().ownerDocument, extra.getDocument());
+      assert.equal(
+        extraHost.getModel().getQueryEditor().getElement().ownerDocument,
         extra.getDocument(),
       );
-      expect(mainHost.isVisible()).toBeTrue();
-      expect(extraHost.isVisible()).toBeTrue();
-      expect(mainHost.getModel().getQuery()).toBe("main query");
-      expect(extraHost.getModel().getQuery()).toBe("extra query");
-      expect(extra.getModalFlow()).not.toBe(main.getModalFlow());
+      assert.equal(mainHost.isVisible(), true);
+      assert.equal(extraHost.isVisible(), true);
+      assert.equal(mainHost.getModel().getQuery(), "main query");
+      assert.equal(extraHost.getModel().getQuery(), "extra query");
+      assert.notEqual(extra.getModalFlow(), main.getModalFlow());
     } finally {
       await mainHost.destroy();
       await extraHost.destroy();
@@ -909,50 +1019,62 @@ describe("Auxiliary editor windows", () => {
     try {
       const tooltip = lumine.tooltips.findTooltips(button)[0];
       tooltip.show();
-      expect(tooltip.getTooltipElement().ownerDocument).toBe(extra.getDocument());
-      expect(extra.getDocument().body.querySelector(".tooltip")).toBe(tooltip.getTooltipElement());
+      assert.equal(tooltip.getTooltipElement().ownerDocument, extra.getDocument());
+      assert.equal(extra.getDocument().body.querySelector(".tooltip"), tooltip.getTooltipElement());
       const domWindow = extra.getDOMWindow();
       extra.getDocument().body.dispatchEvent(new domWindow.MouseEvent("click", { bubbles: true }));
-      expect(tooltip.getTooltipElement().classList.contains("in")).toBeFalse();
+      assert.equal(tooltip.getTooltipElement().classList.contains("in"), false);
     } finally {
       registration.dispose();
     }
   });
-  it("uses an independent setting for closing an empty detached window", async () => {
+  it("uses an independent setting for closing an empty detached window", async (t) => {
     const workspace = lumine.workspace;
     const main = workspace.getMainWindow();
     const extra = await workspace.openEditorWindow({ show: false });
-    const mainClose = spyOn(main, "close").and.resolveTo(true);
-    const extraClose = spyOn(extra, "close").and.resolveTo(true);
+    const mainClose = t.mock.method(
+      main,
+      "close",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })(true),
+    );
+    const extraClose = t.mock.method(
+      extra,
+      "close",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })(true),
+    );
     lumine.config.set("core.closeEmptyWindows", true);
     lumine.config.set("core.closeEmptyDetachedWindows", false);
     lumine.commands.dispatch(extra.getElement(), "core:close");
-    expect(extraClose).not.toHaveBeenCalled();
+    assert.ok(!(extraClose.mock.callCount() > 0));
     lumine.commands.dispatch(main.getElement(), "core:close");
-    expect(mainClose).toHaveBeenCalledTimes(1);
+    assert.equal(mainClose.mock.callCount(), 1);
     lumine.config.set("core.closeEmptyWindows", false);
     lumine.config.set("core.closeEmptyDetachedWindows", true);
     lumine.commands.dispatch(extra.getElement(), "core:close");
-    expect(extraClose).toHaveBeenCalledTimes(1);
+    assert.equal(extraClose.mock.callCount(), 1);
     lumine.commands.dispatch(main.getElement(), "core:close");
-    expect(mainClose).toHaveBeenCalledTimes(1);
+    assert.equal(mainClose.mock.callCount(), 1);
   });
 
-  it("toggles developer tools on the dispatch window", async () => {
+  it("toggles developer tools on the dispatch window", async (t) => {
     const extra = await lumine.workspace.openEditorWindow({ show: false });
-    expect(extra.getDOMWindow().lumine).toBe(lumine);
-    expect(extra.getDOMWindow().editorWindow).toBe(extra);
-    expect(extra.getDOMWindow().require).toBe(window.require);
-    expect(extra.getDOMWindow().process).toBe(window.process);
-    const toggle = spyOn(extra.windowService, "toggleDevTools").and.resolveTo();
-    const mainToggle = spyOn(lumine.window, "toggleDevTools").and.resolveTo();
+    assert.equal(extra.getDOMWindow().lumine, lumine);
+    assert.equal(extra.getDOMWindow().editorWindow, extra);
+    assert.equal(extra.getDOMWindow().require, window.require);
+    assert.equal(extra.getDOMWindow().process, window.process);
+    const toggle = t.mock.method(extra.windowService, "toggleDevTools", async () => {});
+    const mainToggle = t.mock.method(lumine.window, "toggleDevTools", async () => {});
     lumine.commands.dispatch(extra.getElement(), "window:toggle-dev-tools");
-    expect(toggle).toHaveBeenCalledTimes(1);
-    expect(mainToggle).not.toHaveBeenCalled();
+    assert.equal(toggle.mock.callCount(), 1);
+    assert.ok(!(mainToggle.mock.callCount() > 0));
   });
-  it("binds late presentation participants once and removes their transfer participation", async () => {
+  it("binds late presentation participants once and removes their transfer participation", async (t) => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     const root = document.createElement("div");
     const item = {
       canCopy: () => false,
@@ -964,27 +1086,27 @@ describe("Auxiliary editor windows", () => {
     root.append(component);
     const bound = [];
     const changed = [];
-    const disposed = jasmine.createSpy("prepared state disposal");
+    const disposed = t.mock.fn();
     const registration = lumine.views.addWindowParticipant(component, {
       didAttachToWindow: (context) => bound.push(context.window),
       prepareWindowChange: () => ({ value: "checkpoint", dispose: disposed }),
       didChangeWindow: (context) => changed.push(context),
     });
-    expect(bound).toEqual([workspace.getMainWindow()]);
+    assert.deepEqual(bound, [workspace.getMainWindow()]);
     const extra = await workspace.detachPane(workspace.paneForItem(item));
-    expect(bound).toEqual([workspace.getMainWindow(), extra]);
-    expect(changed).toHaveSize(1);
-    expect(changed[0].state.value).toBe("checkpoint");
-    expect(component.ownerDocument).toBe(extra.getDocument());
-    expect(disposed).toHaveBeenCalledTimes(1);
+    assert.deepEqual(bound, [workspace.getMainWindow(), extra]);
+    assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(changed), 1);
+    assert.equal(changed[0].state.value, "checkpoint");
+    assert.equal(component.ownerDocument, extra.getDocument());
+    assert.equal(disposed.mock.callCount(), 1);
     registration.dispose();
     await workspace.attachWindow(extra);
-    expect(changed).toHaveSize(1);
-    expect(disposed).toHaveBeenCalledTimes(1);
+    assert.equal(((item) => item.size ?? item.length ?? Object.keys(item).length)(changed), 1);
+    assert.equal(disposed.mock.callCount(), 1);
   });
-  it("keeps dock commands on the global editing item while bar and root commands remain local", async () => {
+  it("keeps dock commands on the global editing item while bar and root commands remain local", async (t) => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     const mainEditor = await workspace.open();
     const extra = await workspace.openEditorWindow({ show: false });
     const extraEditor = workspace.buildTextEditor();
@@ -998,93 +1120,107 @@ describe("Auxiliary editor windows", () => {
     const dockPane = workspace.getLeftDock().getPanes()[0];
     dockPane.activateItem(panel, { activatePane: true });
     const context = workspace.resolveCommandContext(root);
-    expect(context.window).toBe(workspace.getMainWindow());
-    expect(context.pane).toBe(dockPane);
-    expect(context.documentPane).toBe(extra.getEditorContainer().getActivePane());
-    expect(context.fileEditor).toBe(extraEditor);
-    expect(workspace.resolveCommandContext(workspace.getMainWindow().getElement()).fileEditor).toBe(
+    assert.equal(context.window, workspace.getMainWindow());
+    assert.equal(context.pane, dockPane);
+    assert.equal(context.documentPane, extra.getEditorContainer().getActivePane());
+    assert.equal(context.fileEditor, extraEditor);
+    assert.equal(
+      workspace.resolveCommandContext(workspace.getMainWindow().getElement()).fileEditor,
       mainEditor,
     );
-    spyOn(extraEditor, "getURI").and.returnValue("extra-document");
-    const saved = spyOn(extraEditor, "save").and.resolveTo();
-    const mainSave = spyOn(mainEditor, "save").and.resolveTo();
+    t.mock.method(extraEditor, "getURI", () => "extra-document");
+    const saved = t.mock.method(extraEditor, "save", async () => {});
+    const mainSave = t.mock.method(mainEditor, "save", async () => {});
     lumine.commands.dispatch(root, "core:save");
-    expect(saved).toHaveBeenCalledTimes(1);
-    expect(mainSave).not.toHaveBeenCalled();
+    assert.equal(saved.mock.callCount(), 1);
+    assert.ok(!(mainSave.mock.callCount() > 0));
   });
-  it("rebinds text editor observers and releases the cursor timer from its original window", async () => {
+  it("rebinds text editor observers and releases the cursor timer from its original window", async (t) => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     const editor = await workspace.open();
     const component = editor.getElement().getComponent();
     component.startCursorBlinking();
     const originalHandle = component.cursorBlinkIntervalHandle;
     const originalWindow = component.cursorBlinkWindow;
-    const cancel = spyOn(originalWindow, "clearInterval").and.callThrough();
+    const cancel = t.mock.method(originalWindow, "clearInterval");
     const extra = await workspace.detachPane(workspace.paneForItem(editor));
-    expect(cancel).toHaveBeenCalledWith(originalHandle);
-    expect(component.blockDecorationWindow).toBe(extra.getDOMWindow());
-    expect(component.resizeObserver instanceof extra.getDOMWindow().ResizeObserver).toBeTrue();
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        cancel.mock.calls,
+        [originalHandle],
+      ),
+    );
+    assert.equal(component.blockDecorationWindow, extra.getDOMWindow());
+    assert.equal(component.resizeObserver instanceof extra.getDOMWindow().ResizeObserver, true);
     component.startCursorBlinking();
-    expect(component.cursorBlinkWindow).toBe(extra.getDOMWindow());
+    assert.equal(component.cursorBlinkWindow, extra.getDOMWindow());
     component.stopCursorBlinking();
     await workspace.attachWindow(extra);
-    expect(component.blockDecorationWindow).toBe(window);
+    assert.equal(component.blockDecorationWindow, window);
   });
 
-  it("defers outside-dialog clicks on the dialog's own window frame", async () => {
+  it("defers outside-dialog clicks on the dialog's own window frame", async (t) => {
     const extra = await lumine.workspace.openEditorWindow({ show: false });
     const host = lumine.workspace.addInputDialog({ prompt: "Local frame" }, { window: extra });
     await host.show();
     const frames = [];
-    spyOn(extra.getDOMWindow(), "requestAnimationFrame").and.callFake((callback) =>
+    t.mock.method(extra.getDOMWindow(), "requestAnimationFrame", (callback) =>
       frames.push(callback),
     );
-    const mainFrame = spyOn(window, "requestAnimationFrame").and.callThrough();
-    const cancel = spyOn(host, "cancel").and.callThrough();
+    const mainFrame = t.mock.method(window, "requestAnimationFrame");
+    const cancel = t.mock.method(host, "cancel");
     host.didPointerDown({ target: extra.getDocument().body });
-    expect(frames.length).toBe(1);
-    expect(mainFrame).not.toHaveBeenCalled();
+    assert.equal(frames.length, 1);
+    assert.ok(!(mainFrame.mock.callCount() > 0));
     frames[0]();
-    expect(cancel).toHaveBeenCalledOnceWith("click-outside");
+    assert.deepEqual(
+      cancel.mock.calls.map((call) => call.arguments),
+      [["click-outside"]],
+    );
     await host.destroy();
   });
 
-  it("opens a tree file in main after its empty pane takes focus following tab-menu detachment", async () => {
+  it("opens a tree file in main after its empty pane takes focus following tab-menu detachment", async (t) => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     await lumine.packages.activatePackage("tabs");
     const treePackage = await lumine.packages.activatePackage("tree-view");
-    lumine.project.setPaths([__dirname]);
+    lumine.project.setPaths([require("node:path").resolve(__dirname, "../../spec")]);
     const editor = await workspace.open(__filename);
     const pane = workspace.paneForItem(editor);
     const tab = pane.getElement().querySelector(".tab.active");
     const popup = lumine.contextMenu.show(tab, lumine.contextMenu.templateForElement(tab));
     const menuItem = popup.rootList.items.find((item) => item.template.command === "pane:detach");
-    expect(menuItem).toBeDefined();
-    const detach = spyOn(workspace, "detachPane").and.callThrough();
+    assert.notEqual(menuItem, undefined);
+    const detach = t.mock.method(workspace, "detachPane");
     menuItem.activate();
-    await conditionPromise(() => detach.calls.count() === 1);
-    const extra = await detach.calls.mostRecent().returnValue;
+    await conditionPromise(() => detach.mock.callCount() === 1);
+    const extra = await detach.mock.calls.at(-1).result;
     const main = workspace.getMainWindow().getEditorContainer();
-    expect(main.getPaneItems()).toEqual([]);
-    expect(workspace.getCenter().getActivePane().getContainer()).toBe(extra.getEditorContainer());
+    assert.deepEqual(main.getPaneItems(), []);
+    assert.equal(workspace.getCenter().getActivePane().getContainer(), extra.getEditorContainer());
     if (process.env.CI) {
       // A click in the main window first transfers native focus. DOM focus
       // alone leaves the detached window's asynchronous focus request pending.
       await workspace.getMainWindow().focus();
-      await require("../src/focus-test-window")();
+      await require("../../src/focus-test-window")();
     }
     const emptyPane = main.getActivePane();
     emptyPane.getElement().focus();
-    expect(workspace.getCenter().getActivePane()).toBe(emptyPane);
-    const target = require("node:path").join(__dirname, "scroll-mode-spec.js");
+    assert.equal(workspace.getCenter().getActivePane(), emptyPane);
+    const target = require("node:path").join(__dirname, "../../spec", "fixtures", "sample.js");
     const tree = treePackage.mainModule.getTreeViewInstance();
     await tree.revealPath(target, { show: true, focus: false });
     const entry = tree.entryForPath(target);
-    expect(tree.treeEntryForElement(entry).kind).toBe("file");
+    assert.equal(tree.treeEntryForElement(entry).kind, "file");
     await tree.fileViewEntryClicked({ target: entry, detail: 1 });
-    expect(main.getPaneItems().map((item) => item.getPath())).toContain(target);
-    expect(extra.getEditorContainer().getPaneItems()).toEqual([editor]);
+    assert.ok(
+      main
+        .getPaneItems()
+        .map((item) => item.getPath())
+        .includes(target),
+    );
+    assert.deepEqual(extra.getEditorContainer().getPaneItems(), [editor]);
   });
 });

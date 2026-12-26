@@ -1,15 +1,18 @@
+const { describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 const { GitError } = require("lumine");
-const GitRunner = require("../src/git-runner");
-const GitRepositoryOperations = require("../src/git-repository-operations");
-const GitWorkflowPolicy = require("../src/git-workflow-policy");
-const RepositoryRegistry = require("../src/repository-registry");
-const RepositoryPathObserver = require("../src/repository-path-observer");
-const { serializeError, reviveError } = require("../src/git-host-protocol");
-const { createGitExec } = require("../src/git-executor");
+const GitRunner = require("../../src/git-runner");
+const GitRepositoryOperations = require("../../src/git-repository-operations");
+const GitWorkflowPolicy = require("../../src/git-workflow-policy");
+const RepositoryRegistry = require("../../src/repository-registry");
+const RepositoryPathObserver = require("../../src/repository-path-observer");
+const { serializeError, reviveError } = require("../../src/git-host-protocol");
+const { createGitExec } = require("../../src/git-executor");
 
 function deferred() {
   let resolve, reject;
@@ -77,15 +80,16 @@ describe("Git write boundaries", () => {
       .getOperations()
       .executeGit(["status"], { readOnly: true })
       .catch((error) => error);
-    expect(failure.code).toBe("ERR_GIT_COMMAND_FAILED");
-    expect(failure.stdout).toBe("probe output");
-    expect(failure.outcome).toBe("failed");
-    expect(registry.getPendingOperations()).toEqual([]);
-    expect(
+    assert.equal(failure.code, "ERR_GIT_COMMAND_FAILED");
+    assert.equal(failure.stdout, "probe output");
+    assert.equal(failure.outcome, "failed");
+    assert.deepEqual(registry.getPendingOperations(), []);
+    assert.equal(
       await repository
         .getOperations()
         .executeGit(["status"], { readOnly: true, allowedExitCodes: [128] }),
-    ).toBe(result);
+      result,
+    );
     lease.dispose();
   });
 
@@ -105,16 +109,20 @@ describe("Git write boundaries", () => {
       ["push", ["origin", "feature", { forceWithLease: true }]],
       ["executeGit", [["push", "--force-with-lease=feature:abc"], {}]],
     ]) {
-      expect(policy.requiresCheck(name, args)).toBe(true);
+      assert.equal(policy.requiresCheck(name, args), true);
       const failure = await policy.assertAllowed(repository, name, args).catch((error) => error);
-      expect(failure.code).toBe("ERR_GIT_OPERATION_CANCELLED");
-      expect(failure.outcome).toBe("not-started");
+      assert.equal(failure.code, "ERR_GIT_OPERATION_CANCELLED");
+      assert.equal(failure.outcome, "not-started");
     }
-    expect(confirmations).toBe(2);
+    assert.equal(confirmations, 2);
   });
 
-  it("rejects repository selectors in bound raw argv, including after config arguments", async () => {
-    const runRepositoryRaw = jasmine.createSpy("raw backend").and.resolveTo({ exitCode: 0 });
+  it("rejects repository selectors in bound raw argv, including after config arguments", async (t) => {
+    const runRepositoryRaw = t.mock.fn(
+      ((value) => () => {
+        return Promise.resolve(value);
+      })({ exitCode: 0 }),
+    );
     const operations = new GitRepositoryOperations(
       { runRepositoryRaw },
       { workingDirectory: process.cwd() },
@@ -132,14 +140,12 @@ describe("Git write boundaries", () => {
         } catch (error) {
           failure = error;
         }
-        expect(failure?.code)
-          .withContext([...prefix, selector].join(" "))
-          .toBe("ERR_GIT_REPOSITORY_SELECTOR");
+        assert.equal(failure?.code, "ERR_GIT_REPOSITORY_SELECTOR", [...prefix, selector].join(" "));
       }
     }
-    expect(runRepositoryRaw).not.toHaveBeenCalled();
+    assert.ok(!(runRepositoryRaw.mock.callCount() > 0));
     await operations.executeGit(["log", "--", "--git-dir=filename"]);
-    expect(runRepositoryRaw).toHaveBeenCalledTimes(1);
+    assert.equal(runRepositoryRaw.mock.callCount(), 1);
   });
 
   it("checks bound raw exit codes by default and revives the shared GitError identity", async () => {
@@ -153,30 +159,32 @@ describe("Git write boundaries", () => {
       { workingDirectory: process.cwd() },
     );
     const failure = await operations.executeGit(["show", "missing"]).catch((error) => error);
-    expect(failure instanceof GitError).toBe(true);
-    expect(failure.exitCode).toBe(128);
-    expect(failure.stdout).toBe(result.stdout);
+    assert.equal(failure instanceof GitError, true);
+    assert.equal(failure.exitCode, 128);
+    assert.equal(failure.stdout, result.stdout);
     const revived = reviveError(serializeError(failure));
-    expect(revived instanceof GitError).toBe(true);
-    expect(revived.exitCode).toBe(128);
-    expect(revived.stderr).toBe(result.stderr);
-    expect(
+    assert.equal(revived instanceof GitError, true);
+    assert.equal(revived.exitCode, 128);
+    assert.equal(revived.stderr, result.stderr);
+    assert.deepEqual(
       await operations.executeGit(["show", "missing"], { allowedExitCodes: [0, 128] }),
-    ).toEqual(result);
-    await expectAsync(
+      result,
+    );
+    await assert.rejects(
       operations.executeGit(["show", "missing"], { allowedExitCodes: [0, 1] }),
-    ).toBeRejectedWithError(/invalid revision/);
+      (error) => error instanceof Error && /invalid revision/.test(error.message),
+    );
   });
 
-  it("discovers an uncached cwd and queues its raw command behind a named write", async () => {
+  it("discovers an uncached cwd and queues its raw command behind a named write", async (t) => {
     const directory = temp.mkdirSync("git-boundary-queue-");
     const repository = fakeRepository(directory);
     const registry = registryFor();
     const started = deferred(),
       finish = deferred();
     const calls = [];
-    const unbound = jasmine.createSpy("unbound transport");
-    const bound = jasmine.createSpy("bound transport").and.callFake(async () => {
+    const unbound = t.mock.fn();
+    const bound = t.mock.fn(async () => {
       calls.push("raw");
       return { exitCode: 0 };
     });
@@ -192,60 +200,65 @@ describe("Git write boundaries", () => {
         },
       }),
     });
-    const discovery = spyOn(registry, "resolveForPath").and.callFake(async () => {
+    const discovery = t.mock.method(registry, "resolveForPath", async () => {
       registry.register(repository);
       registry.retain(repository, "boundary-test");
       return repository;
     });
-    expect(registry.getForPath(directory)).toBeNull();
+    assert.equal(registry.getForPath(directory), null);
     await registry.resolveForPath(directory);
     const first = repository.getOperations().commit("Subject");
     await started.promise;
     // Force this command's path lookup through discovery while the named turn is held.
-    spyOn(registry, "getForPath").and.returnValue(null);
+    t.mock.method(registry, "getForPath", () => null);
     const next = registry.executeGit(["status"], directory, { readOnly: true });
     await Promise.resolve();
     await Promise.resolve();
-    expect(bound).not.toHaveBeenCalled();
+    assert.ok(!(bound.mock.callCount() > 0));
     finish.resolve();
-    expect(await first).toBe("written");
-    expect((await next).exitCode).toBe(0);
-    expect(calls).toEqual(["commit", "raw"]);
-    expect(discovery).toHaveBeenCalledWith(directory, { refresh: false });
-    expect(unbound).not.toHaveBeenCalled();
+    assert.equal(await first, "written");
+    assert.ok((await next).exitCode === 0);
+    assert.deepEqual(calls, ["commit", "raw"]);
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        discovery.mock.calls,
+        [directory, { refresh: false }],
+      ),
+    );
+    assert.ok(!(unbound.mock.callCount() > 0));
   });
 
-  it("applies branch policy to a raw write after discovering its uncached cwd", async () => {
+  it("applies branch policy to a raw write after discovering its uncached cwd", async (t) => {
     const directory = temp.mkdirSync("git-boundary-policy-");
     const repository = fakeRepository(directory);
     const registry = registryFor({ "git.protectCommits": true, "git.protectedBranches": ["main"] });
-    const transport = jasmine.createSpy("Git transport");
+    const transport = t.mock.fn();
     registry.addOperationProvider({
       executeGit: transport,
       createRepositoryOperations: () => ({ executeGit: transport }),
     });
-    spyOn(registry, "resolveForPath").and.callFake(async () => {
+    t.mock.method(registry, "resolveForPath", async () => {
       registry.register(repository);
       return repository;
     });
-    expect(registry.getForPath(directory)).toBeNull();
+    assert.equal(registry.getForPath(directory), null);
     const failure = await registry
       .executeGit(["commit", "-m", "Subject"], directory)
       .catch((error) => error);
-    expect(failure.code).toBe("ERR_GIT_OPERATION_BLOCKED");
-    expect(failure.outcome).toBe("not-started");
-    expect(transport).not.toHaveBeenCalled();
+    assert.equal(failure.code, "ERR_GIT_OPERATION_BLOCKED");
+    assert.equal(failure.outcome, "not-started");
+    assert.ok(!(transport.mock.callCount() > 0));
   });
 
-  it("refuses a force push whose confirmation outlives a switch to a protected HEAD", async () => {
+  it("refuses a force push whose confirmation outlives a switch to a protected HEAD", async (t) => {
     let head = { name: "feature", oid: "a" };
     const values = {
       "git.protectPushes": true,
       "git.protectedBranches": ["main"],
       "git.confirmForcePush": true,
     };
-    const refresh = jasmine.createSpy("refresh HEAD").and.callFake(async () => ({ head }));
-    const confirm = jasmine.createSpy("confirm").and.callFake(async () => {
+    const refresh = t.mock.fn(async () => ({ head }));
+    const confirm = t.mock.fn(async () => {
       head = { name: "main", oid: "b" };
       return 0;
     });
@@ -253,13 +266,13 @@ describe("Git write boundaries", () => {
     const failure = await policy
       .assertAllowed({ refreshStatusSnapshot: refresh }, "executeGit", [["push", "--force"], {}])
       .catch((error) => error);
-    expect(failure.code).toBe("ERR_GIT_OPERATION_BLOCKED");
-    expect(failure.outcome).toBe("not-started");
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(refresh).toHaveBeenCalledTimes(2);
+    assert.equal(failure.code, "ERR_GIT_OPERATION_BLOCKED");
+    assert.equal(failure.outcome, "not-started");
+    assert.equal(confirm.mock.callCount(), 1);
+    assert.equal(refresh.mock.callCount(), 2);
   });
 
-  it("preserves the newest readiness observer when its callback synchronously changes paths", async () => {
+  it("preserves the newest readiness observer when its callback synchronously changes paths", async (t) => {
     const events = new Emitter(),
       paths = new Emitter(),
       statusEvents = new Emitter();
@@ -280,7 +293,7 @@ describe("Git write boundaries", () => {
       ["/second", second],
     ]);
     let filePath = "/first";
-    const callback = jasmine.createSpy("path observer").and.callFake((_repository, context) => {
+    const callback = t.mock.fn((_repository, context) => {
       if (context.path === "/first") {
         filePath = "/second";
         paths.emit("path");
@@ -303,7 +316,10 @@ describe("Git write boundaries", () => {
       await Promise.resolve();
       status.initialized = true;
       statusEvents.emit("status");
-      expect(callback.calls.mostRecent().args).toEqual([second, { path: "/second", ready: true }]);
+      assert.deepEqual(callback.mock.calls.at(-1).arguments, [
+        second,
+        { path: "/second", ready: true },
+      ]);
     } finally {
       observer.dispose();
       events.dispose();
@@ -312,31 +328,34 @@ describe("Git write boundaries", () => {
     }
   });
 
-  it("drains a POSIX Git process group whose child ignores the first termination signal", async () => {
-    if (process.platform === "win32") {
-      pending("POSIX process-group escalation; Windows uses taskkill /T /F.");
-      return;
-    }
-    jasmine.useRealClock();
-    const directory = temp.mkdirSync("git-boundary-cancel-");
-    const marker = path.join(directory, "pid");
-    const controller = new AbortController();
-    const code =
-      "const fs=require('fs');process.on('SIGTERM',()=>{});fs.writeFileSync(process.argv[1],String(process.pid));setInterval(()=>{},1000);";
-    const running = createGitExec(process.execPath)(["-e", code, marker], directory, {
-      signal: controller.signal,
-      env: { ELECTRON_RUN_AS_NODE: "1" },
-    }).catch((error) => error);
-    try {
-      await conditionPromise(() => fs.existsSync(marker));
-      const pid = Number(fs.readFileSync(marker, "utf8"));
-      controller.abort();
-      const failure = await running;
-      expect(failure.code).toBe("ABORT_ERR");
-      expect(() => process.kill(pid, 0)).toThrow();
-    } finally {
-      controller.abort();
-      await running;
-    }
-  }, 15000);
+  it(
+    "drains a POSIX Git process group whose child ignores the first termination signal",
+    { timeout: 15000 },
+    async (t) => {
+      if (process.platform === "win32") {
+        t.skip("POSIX process-group escalation; Windows uses taskkill /T /F.");
+        return;
+      }
+      const directory = temp.mkdirSync("git-boundary-cancel-");
+      const marker = path.join(directory, "pid");
+      const controller = new AbortController();
+      const code =
+        "const fs=require('fs');process.on('SIGTERM',()=>{});fs.writeFileSync(process.argv[1],String(process.pid));setInterval(()=>{},1000);";
+      const running = createGitExec(process.execPath)(["-e", code, marker], directory, {
+        signal: controller.signal,
+        env: { ELECTRON_RUN_AS_NODE: "1" },
+      }).catch((error) => error);
+      try {
+        await conditionPromise(() => fs.existsSync(marker));
+        const pid = Number(fs.readFileSync(marker, "utf8"));
+        controller.abort();
+        const failure = await running;
+        assert.equal(failure.code, "ABORT_ERR");
+        assert.throws(() => process.kill(pid, 0));
+      } finally {
+        controller.abort();
+        await running;
+      }
+    },
+  );
 });

@@ -3,7 +3,7 @@
 //
 // This exists because the failure it catches is invisible everywhere else. A
 // capture left with its Neovim name — `@tag.delimiter`, `@spell`, `@embedded` —
-// *compiles*, and it *matches*. `spec/grammar-query-validation-spec.js` proves
+// *compiles*, and it *matches*. `test/integration/grammar-query-validation.test.js` proves
 // the query compiles, so it passes. The package's own specs pass. The grammar
 // loads. The only symptom is that the capture themes as nothing and no scope
 // selector can see it, which nobody notices until someone asks why a token is

@@ -1,12 +1,20 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { EventEmitter } = require("events");
-const FileWatchWorker = require("../src/file-watch-worker");
-const FileWatchService = require("../src/file-watch-service");
-const FileWatchClient = require("../src/file-watch-client");
-const { containsPath, ancestors } = require("../src/file-watch-paths");
-const { VERSION, deferred, MAX_QUEUED_EVENTS, mergeChange } = require("../src/file-watch-protocol");
+const FileWatchWorker = require("../../src/file-watch-worker");
+const FileWatchService = require("../../src/file-watch-service");
+const FileWatchClient = require("../../src/file-watch-client");
+const { containsPath, ancestors } = require("../../src/file-watch-paths");
+const {
+  VERSION,
+  deferred,
+  MAX_QUEUED_EVENTS,
+  mergeChange,
+} = require("../../src/file-watch-protocol");
 
 async function until(condition, message = "condition") {
   const deadline = Date.now() + 5000;
@@ -120,7 +128,6 @@ describe("File watch runtime", () => {
   let links;
 
   beforeEach(() => {
-    jasmine.useRealClock?.();
     directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lumine-watch-")));
     engine = new FakeEngine();
     events = [];
@@ -169,14 +176,14 @@ describe("File watch runtime", () => {
   }
 
   it("preserves UNC roots and does not match sibling prefixes or case variants", () => {
-    expect(ancestors("\\\\server\\share\\folder", path.win32)).toEqual([
+    assert.deepEqual(ancestors("\\\\server\\share\\folder", path.win32), [
       "\\\\server\\share\\",
       "\\\\server\\share\\folder",
     ]);
-    expect(containsPath("C:\\foo", "C:\\foo-other\\file", true, path.win32)).toBe(false);
-    expect(containsPath("C:\\foo", "C:\\Foo\\file", true, path.win32)).toBe(false);
-    expect(containsPath("C:\\foo", "C:\\foo\\file", false, path.win32)).toBe(true);
-    expect(containsPath("C:\\foo", "C:\\foo\\sub\\file", false, path.win32)).toBe(false);
+    assert.equal(containsPath("C:\\foo", "C:\\foo-other\\file", true, path.win32), false);
+    assert.equal(containsPath("C:\\foo", "C:\\Foo\\file", true, path.win32), false);
+    assert.equal(containsPath("C:\\foo", "C:\\foo\\file", false, path.win32), true);
+    assert.equal(containsPath("C:\\foo", "C:\\foo\\sub\\file", false, path.win32), false);
   });
 
   it("preserves membership transitions in the coalescer shared by all three queues", () => {
@@ -189,8 +196,8 @@ describe("File watch runtime", () => {
       const queue = new Map();
       let count = mergeChange(queue, { action: first, path: directory });
       count += mergeChange(queue, { action: second, path: directory });
-      expect(queue.get(directory)?.action || null).toBe(expected);
-      expect(count).toBe(queue.size);
+      assert.equal(queue.get(directory)?.action || null, expected);
+      assert.equal(count, queue.size);
     }
   });
 
@@ -235,13 +242,14 @@ describe("File watch runtime", () => {
           }
 
           await until(() => changes(1).length && (!watchFile || changes(2).length));
-          expect(changes(1)).toEqual(
-            jasmine.arrayWithExactContents([
+          assert.deepEqual(
+            changes(1).toSorted((a, b) => a.path.localeCompare(b.path)),
+            [
               { action: "updated", path: first },
               { action: "updated", path: second },
-            ]),
+            ].toSorted((a, b) => a.path.localeCompare(b.path)),
           );
-          if (watchFile) expect(changes(2)).toEqual([{ action: "updated", path: second }]);
+          if (watchFile) assert.deepEqual(changes(2), [{ action: "updated", path: second }]);
         });
       }
     }
@@ -253,11 +261,12 @@ describe("File watch runtime", () => {
       for (const event of exchange()) engine.emit(event);
 
       await until(() => changes(1).length);
-      expect(changes(1)).toEqual(
-        jasmine.arrayWithExactContents([
+      assert.deepEqual(
+        changes(1).toSorted((a, b) => a.path.localeCompare(b.path)),
+        [
           { action: "updated", path: first },
           { action: "created", path: second },
-        ]),
+        ].toSorted((a, b) => a.path.localeCompare(b.path)),
       );
     });
 
@@ -273,7 +282,7 @@ describe("File watch runtime", () => {
       engine.emit({ action: "updated", path: first, contentChanged: true });
 
       await until(() => changes(1).length);
-      expect(changes(1)).toEqual([{ action: "updated", path: first }]);
+      assert.deepEqual(changes(1), [{ action: "updated", path: first }]);
     });
 
     it("reports creation when a transient path is created again before delivery", async () => {
@@ -286,7 +295,7 @@ describe("File watch runtime", () => {
       engine.emit({ action: "created", path: second });
 
       await until(() => changes(1).length);
-      expect(changes(1)).toEqual([{ action: "created", path: second }]);
+      assert.deepEqual(changes(1), [{ action: "created", path: second }]);
     });
 
     it("reports deletion when a previously existing exchange partner is then removed", async () => {
@@ -297,17 +306,18 @@ describe("File watch runtime", () => {
       engine.emit({ action: "deleted", path: second });
 
       await until(() => changes(1).length);
-      expect(changes(1)).toEqual(
-        jasmine.arrayWithExactContents([
+      assert.deepEqual(
+        changes(1).toSorted((a, b) => a.path.localeCompare(b.path)),
+        [
           { action: "updated", path: first },
           { action: "deleted", path: second },
-        ]),
+        ].toSorted((a, b) => a.path.localeCompare(b.path)),
       );
     });
 
-    it("keeps a newer creation when a directory presence read is already in flight", async () => {
+    it("keeps a newer creation when a directory presence read is already in flight", async (t) => {
       await subscribe(1, "directory", directory, true);
-      spyOn(worker, "schedule");
+      t.mock.method(worker, "schedule", () => {});
       const started = deferred();
       const finish = deferred();
       const filesystem = worker.fs;
@@ -340,7 +350,7 @@ describe("File watch runtime", () => {
       }
 
       await worker.update(logical);
-      expect(changes(1)).toEqual([{ action: "created", path: second }]);
+      assert.deepEqual(changes(1), [{ action: "created", path: second }]);
     });
   });
 
@@ -350,7 +360,7 @@ describe("File watch runtime", () => {
     engine.emit({ action: "created", path: target });
     for (let i = 0; i < 20; i++) engine.emit({ action: "updated", path: target });
     await until(() => changes(1).length);
-    expect(changes(1)).toEqual([{ action: "created", path: target }]);
+    assert.deepEqual(changes(1), [{ action: "created", path: target }]);
   });
 
   it("uses a restored fixed-file baseline for a retained FSEvents creation hint", async () => {
@@ -381,8 +391,8 @@ describe("File watch runtime", () => {
     fs.writeFileSync(head, "ref: refs/heads/recreated\n");
     engine.emit({ action: "created", path: head, contentChanged: true });
     await until(() => changes(1).length && changes(2).length);
-    expect(changes(1)).toEqual([{ action: "updated", path: head }]);
-    expect(changes(2)).toEqual([{ action: "updated", path: head }]);
+    assert.deepEqual(changes(1), [{ action: "updated", path: head }]);
+    assert.deepEqual(changes(2), [{ action: "updated", path: head }]);
   });
 
   for (const fileFirst of [true, false]) {
@@ -401,8 +411,8 @@ describe("File watch runtime", () => {
       // even when the stat fingerprint stays identical.
       engine.emit({ action: "created", path: target, contentChanged: true });
       await until(() => changes(1).length && changes(2).length);
-      expect(changes(1)).toEqual([{ action: "updated", path: target }]);
-      expect(changes(2)).toEqual([{ action: "updated", path: target }]);
+      assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
+      assert.deepEqual(changes(2), [{ action: "updated", path: target }]);
     });
   }
 
@@ -417,8 +427,8 @@ describe("File watch runtime", () => {
     engine.emit({ action: "created", path: target });
     engine.emit({ action: "created", path: unknown });
     await until(() => changes(1).length && changes(2).length === 2);
-    expect(changes(1)).toEqual([{ action: "created", path: target }]);
-    expect(changes(2)).toEqual([
+    assert.deepEqual(changes(1), [{ action: "created", path: target }]);
+    assert.deepEqual(changes(2), [
       { action: "created", path: target },
       { action: "created", path: unknown },
     ]);
@@ -441,8 +451,8 @@ describe("File watch runtime", () => {
       ],
     });
     await until(() => changes(1).length && changes(2).length);
-    expect(changes(1)).toEqual([{ action: "updated", path: target }]);
-    expect(changes(2)).toEqual([{ action: "updated", path: target }]);
+    assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
+    assert.deepEqual(changes(2), [{ action: "updated", path: target }]);
   });
 
   it("keeps deletion evidence when creation arrives before the file stat reconciles", async () => {
@@ -456,17 +466,17 @@ describe("File watch runtime", () => {
     fs.writeFileSync(target, "replacement");
     engine.emit({ action: "created", path: target, contentChanged: true });
     await until(() => changes(1).length && changes(2).length);
-    expect(changes(1)).toEqual([{ action: "updated", path: target }]);
-    expect(changes(2)).toEqual([{ action: "updated", path: target }]);
+    assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
+    assert.deepEqual(changes(2), [{ action: "updated", path: target }]);
   });
 
-  it("does not overwrite a newer deletion hint with a stale file stat", async () => {
+  it("does not overwrite a newer deletion hint with a stale file stat", async (t) => {
     worker.platform = "darwin";
     const target = path.join(directory, "HEAD");
     fs.writeFileSync(target, "previous");
     await subscribe(1, "file", target);
     await subscribe(2, "directory", directory, true);
-    spyOn(worker, "schedule");
+    t.mock.method(worker, "schedule", () => {});
     const entered = deferred();
     const finish = deferred();
     const filesystem = worker.fs;
@@ -490,19 +500,19 @@ describe("File watch runtime", () => {
     engine.emit({ action: "deleted", path: target });
     finish.resolve();
     await reconcile;
-    expect(logical.nativePresence).toBe(false);
+    assert.equal(logical.nativePresence, false);
 
     fs.writeFileSync(target, "replacement");
     engine.emit({ action: "created", path: target, contentChanged: true });
     worker.fs = filesystem;
     await worker.update(logical);
     await worker.update(worker.subscriptions.get(2));
-    expect(changes(1)).toEqual([{ action: "updated", path: target }]);
-    expect(changes(2)).toEqual([{ action: "updated", path: target }]);
+    assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
+    assert.deepEqual(changes(2), [{ action: "updated", path: target }]);
   });
 
   for (const fileFirst of [true, false]) {
-    it(`retains descendant creation after an ancestor deletion while file reconciliation is delayed (file first: ${fileFirst})`, async () => {
+    it(`retains descendant creation after an ancestor deletion while file reconciliation is delayed (file first: ${fileFirst})`, async (t) => {
       worker.platform = "darwin";
       const metadata = path.join(directory, ".git");
       const head = path.join(metadata, "HEAD");
@@ -515,14 +525,14 @@ describe("File watch runtime", () => {
         await subscribe(2, "directory", directory, true);
         await subscribe(1, "file", head);
       }
-      spyOn(worker, "schedule");
+      t.mock.method(worker, "schedule", () => {});
       fs.rmSync(metadata, { recursive: true });
       engine.emit({ action: "deleted", path: metadata });
       // The directory acknowledges a real absence before the fixed file's
       // delayed stat has had an opportunity to replace its old fingerprint.
       await worker.update(worker.subscriptions.get(2));
-      expect(changes(2)).toEqual([{ action: "deleted", path: metadata }]);
-      expect(worker.subscriptions.get(1).nativePresence).toBe(false);
+      assert.deepEqual(changes(2), [{ action: "deleted", path: metadata }]);
+      assert.equal(worker.subscriptions.get(1).nativePresence, false);
       events.length = 0;
 
       fs.mkdirSync(metadata);
@@ -530,14 +540,14 @@ describe("File watch runtime", () => {
       engine.emit({ action: "created", path: metadata });
       engine.emit({ action: "created", path: head, contentChanged: true });
       await worker.update(worker.subscriptions.get(2));
-      expect(changes(2)).toEqual([
+      assert.deepEqual(changes(2), [
         { action: "created", path: metadata },
         { action: "created", path: head },
       ]);
       await worker.update(worker.subscriptions.get(1));
     });
 
-    it(`retains descendant creation after delete/create of an ancestor in one batch (file first: ${fileFirst})`, async () => {
+    it(`retains descendant creation after delete/create of an ancestor in one batch (file first: ${fileFirst})`, async (t) => {
       worker.platform = "darwin";
       const metadata = path.join(directory, ".git");
       const head = path.join(metadata, "HEAD");
@@ -550,7 +560,7 @@ describe("File watch runtime", () => {
         await subscribe(2, "directory", directory, true);
         await subscribe(1, "file", head);
       }
-      spyOn(worker, "schedule");
+      t.mock.method(worker, "schedule", () => {});
       fs.rmSync(metadata, { recursive: true });
       fs.mkdirSync(metadata);
       fs.writeFileSync(head, "replacement");
@@ -564,7 +574,7 @@ describe("File watch runtime", () => {
         ],
       });
       await worker.update(worker.subscriptions.get(2));
-      expect(changes(2)).toEqual([
+      assert.deepEqual(changes(2), [
         { action: "updated", path: metadata },
         { action: "created", path: head },
       ]);
@@ -572,7 +582,7 @@ describe("File watch runtime", () => {
     });
   }
 
-  it("does not restore descendant presence from a stat begun before its ancestor was deleted", async () => {
+  it("does not restore descendant presence from a stat begun before its ancestor was deleted", async (t) => {
     worker.platform = "darwin";
     const metadata = path.join(directory, ".git");
     const head = path.join(metadata, "HEAD");
@@ -580,7 +590,7 @@ describe("File watch runtime", () => {
     fs.writeFileSync(head, "previous");
     await subscribe(1, "file", head);
     await subscribe(2, "directory", directory, true);
-    spyOn(worker, "schedule");
+    t.mock.method(worker, "schedule", () => {});
     const entered = deferred();
     const finish = deferred();
     const filesystem = worker.fs;
@@ -604,8 +614,8 @@ describe("File watch runtime", () => {
     engine.emit({ action: "deleted", path: metadata });
     finish.resolve();
     await reconcile;
-    expect(logical.nativePresence).toBe(false);
-    expect(logical.presenceVersion).toBe(1);
+    assert.equal(logical.nativePresence, false);
+    assert.equal(logical.presenceVersion, 1);
     worker.fs = filesystem;
     await worker.update(worker.subscriptions.get(2));
     events.length = 0;
@@ -615,14 +625,14 @@ describe("File watch runtime", () => {
     engine.emit({ action: "created", path: metadata });
     engine.emit({ action: "created", path: head, contentChanged: true });
     await worker.update(worker.subscriptions.get(2));
-    expect(changes(2)).toEqual([
+    assert.deepEqual(changes(2), [
       { action: "created", path: metadata },
       { action: "created", path: head },
     ]);
     await worker.update(logical);
   });
 
-  it("invalidates a pending canonical target when its ancestor is deleted during rebind", async () => {
+  it("invalidates a pending canonical target when its ancestor is deleted during rebind", async (t) => {
     worker.platform = "darwin";
     const first = path.join(directory, "first");
     const second = path.join(directory, "second");
@@ -635,12 +645,12 @@ describe("File watch runtime", () => {
     links.add(alias);
     await subscribe(1, "file", path.join(alias, "HEAD"));
     await subscribe(2, "directory", directory, true);
-    spyOn(worker, "schedule");
+    t.mock.method(worker, "schedule", () => {});
     const entered = deferred();
     const finish = deferred();
     const acquire = worker.acquire.bind(worker);
     let held = false;
-    spyOn(worker, "acquire").and.callFake(async (logical, descriptor) => {
+    t.mock.method(worker, "acquire", async (logical, descriptor) => {
       const source = await acquire(logical, descriptor);
       if (
         logical.id === 1 &&
@@ -660,12 +670,12 @@ describe("File watch runtime", () => {
     await entered.promise;
     fs.rmSync(second, { recursive: true });
     engine.emit({ action: "deleted", path: second });
-    expect(logical.nativePresence).toBe(false);
-    expect(logical.presenceVersion).toBe(1);
+    assert.equal(logical.nativePresence, false);
+    assert.equal(logical.presenceVersion, 1);
     finish.resolve();
     await rebind;
-    expect(logical.plan.canonicalTarget).toBe(path.join(second, "HEAD"));
-    expect(logical.plan.stat).toBeNull();
+    assert.equal(logical.plan.canonicalTarget, path.join(second, "HEAD"));
+    assert.equal(logical.plan.stat, null);
   });
 
   it("invalidates when a single native batch exactly overflows the subscription queue", async () => {
@@ -681,10 +691,11 @@ describe("File watch runtime", () => {
       })),
     });
     await until(() => events.some((event) => event.id === 1 && event.type === "invalidate"));
-    expect(
+    assert.equal(
       events.find((event) => event.id === 1 && event.type === "invalidate").payload.reason,
-    ).toBe("subscription-queue-overflow");
-    expect(changes(1)).toEqual([]);
+      "subscription-queue-overflow",
+    );
+    assert.deepEqual(changes(1), []);
   });
 
   it("retains membership changes while a renderer's previous event is awaiting acknowledgement", async () => {
@@ -712,12 +723,12 @@ describe("File watch runtime", () => {
     emit("updated", "removed");
     emit("deleted", "removed");
     await service.dispatch("paused", { type: "ack", sequence: delivered[0].sequence });
-    expect(delivered[1].payload).toEqual([
+    assert.deepEqual(delivered[1].payload, [
       { action: "created", path: path.join(directory, "new-file") },
       { action: "updated", path: path.join(directory, "replacement") },
       { action: "deleted", path: path.join(directory, "removed") },
     ]);
-    expect(service.owners.get("paused").queuedEvents).toBe(0);
+    assert.ok(service.owners.get("paused").queuedEvents === 0);
     await service.closeOwner("paused");
   });
 
@@ -757,9 +768,12 @@ describe("File watch runtime", () => {
     for (let index = 0; index < delivered.length; index++) {
       await service.dispatch("handoff", { type: "ack", sequence: delivered[index].sequence });
     }
-    expect(
-      delivered.filter((event) => event.type === "changes").flatMap((event) => event.payload),
-    ).toContain({ action: "created", path: target });
+    assert.ok(
+      ((items, expected) => items.some((item) => isDeepStrictEqual(item, expected)))(
+        delivered.filter((event) => event.type === "changes").flatMap((event) => event.payload),
+        { action: "created", path: target },
+      ),
+    );
     await service.closeOwner("handoff");
   });
 
@@ -807,15 +821,18 @@ describe("File watch runtime", () => {
     await acknowledge();
     const changes = () =>
       delivered.filter((event) => event.type === "changes").flatMap((event) => event.payload);
-    expect(changes()).toEqual([{ action: "deleted", path: target }]);
-    expect([...child.engine.sources].every((source) => source.guard)).toBe(true);
+    assert.deepEqual(changes(), [{ action: "deleted", path: target }]);
+    assert.equal(
+      [...child.engine.sources].every((source) => source.guard),
+      true,
+    );
     fs.writeFileSync(target, "recreated");
     child.engine.emit({ action: "created", path: target });
     await until(async () => {
       await acknowledge();
       return changes().some((event) => event.action === "created");
     });
-    expect(changes()).toEqual([
+    assert.deepEqual(changes(), [
       { action: "deleted", path: target },
       { action: "created", path: target },
     ]);
@@ -835,14 +852,15 @@ describe("File watch runtime", () => {
     fs.writeFileSync(target, "after modification");
     engine.emit({ action: "updated", path: target });
     await until(() => changes(2).length && changes(3).length);
-    expect(changes(1)).toEqual([]);
-    expect(changes(2)).toEqual([{ action: "updated", path: target }]);
-    expect(worker.diagnostics().sources.filter((source) => source.path === directory).length).toBe(
+    assert.deepEqual(changes(1), []);
+    assert.deepEqual(changes(2), [{ action: "updated", path: target }]);
+    assert.equal(
+      worker.diagnostics().sources.filter((source) => source.path === directory).length,
       1,
     );
     await Promise.all([1, 2, 3].map((id) => worker.unsubscribe(id)));
-    expect(worker.diagnostics().sources).toEqual([]);
-    expect(engine.sources.size).toBe(0);
+    assert.deepEqual(worker.diagnostics().sources, []);
+    assert.ok(engine.sources.size === 0);
   });
 
   it("shares concurrent preliminary reads but verifies topology with fresh filesystem reads", async () => {
@@ -857,26 +875,26 @@ describe("File watch runtime", () => {
     };
     const logical = { path: directory, kind: "directory", recursive: true };
     await Promise.all(Array.from({ length: 20 }, () => worker.plan(logical, true)));
-    expect(reads).toBe(1);
-    expect(worker.planningReads.size).toBe(0);
+    assert.equal(reads, 1);
+    assert.ok(worker.planningReads.size === 0);
     await worker.plan(logical);
-    expect(reads).toBe(2);
+    assert.equal(reads, 2);
   });
 
   it("shares file parent sources and releases every listener after repeated arm/close", async () => {
     const first = path.join(directory, "one");
     const second = path.join(directory, "two");
     await Promise.all([subscribe(1, "file", first), subscribe(2, "file", second)]);
-    expect([...engine.sources].filter((source) => source.directory === directory).length).toBe(1);
+    assert.equal([...engine.sources].filter((source) => source.directory === directory).length, 1);
     await worker.unsubscribe(1);
-    expect(engine.sources.size).toBeGreaterThan(0);
+    assert.ok(engine.sources.size > 0);
     await worker.unsubscribe(2);
     for (let i = 3; i < 23; i++) {
       await subscribe(i, "file", first);
       await worker.unsubscribe(i);
     }
-    expect(worker.subscriptions.size).toBe(0);
-    expect(engine.sources.size).toBe(0);
+    assert.ok(worker.subscriptions.size === 0);
+    assert.ok(engine.sources.size === 0);
   });
 
   it("cancels a pending shared source without waiting for the other owner's ready", async () => {
@@ -887,13 +905,13 @@ describe("File watch runtime", () => {
     second.catch(() => {});
     await until(() => [...worker.sources.values()].some((source) => source.members.size === 2));
     await worker.unsubscribe(1);
-    await expectAsync(first).toBeRejected();
-    expect(engine.sources.size).toBe(1);
+    await assert.rejects(first);
+    assert.equal(engine.sources.size, 1);
     engine.holdReady = false;
     for (const source of engine.sources) source.arm();
     await second;
     await worker.unsubscribe(2);
-    expect(engine.sources.size).toBe(0);
+    assert.ok(engine.sources.size === 0);
   });
 
   it("cancels startup without waiting for a stalled filesystem metadata read", async () => {
@@ -913,16 +931,16 @@ describe("File watch runtime", () => {
     try {
       await until(() => worker.subscriptions.size === 0, "cancelled startup");
       await closed;
-      await expectAsync(ready).toBeRejectedWith(jasmine.objectContaining({ code: "ABORT_ERR" }));
-      expect(engine.created.length).toBe(0);
+      await assert.rejects(ready, { code: "ABORT_ERR" });
+      assert.ok(engine.created.length === 0);
     } finally {
       finish.resolve();
       await ready.catch(() => {});
       await closed;
     }
     await until(() => worker.planningReads.size === 0);
-    expect(events).toEqual([]);
-    expect(engine.created.length).toBe(0);
+    assert.deepEqual(events, []);
+    assert.ok(engine.created.length === 0);
   });
 
   it("releases an active source without waiting for a stalled content stat", async () => {
@@ -946,14 +964,14 @@ describe("File watch runtime", () => {
     try {
       await until(() => worker.subscriptions.size === 0, "cancelled reconciliation");
       await closed;
-      expect(engine.sources.size).toBe(0);
-      expect(events).toEqual([]);
+      assert.ok(engine.sources.size === 0);
+      assert.deepEqual(events, []);
     } finally {
       finish.resolve();
       await closed;
     }
     await new Promise((resolve) => setImmediate(resolve));
-    expect(events).toEqual([]);
+    assert.deepEqual(events, []);
   });
 
   it("does not lend a closing source to a new owner while the old owner's work drains", async () => {
@@ -968,8 +986,11 @@ describe("File watch runtime", () => {
     const closing = worker.unsubscribe(1);
     try {
       await subscribe(2, "file", second);
-      expect(engine.sources.size).toBeGreaterThan(0);
-      expect([...engine.sources].every((source) => !originalSources.has(source))).toBe(true);
+      assert.ok(engine.sources.size > 0);
+      assert.equal(
+        [...engine.sources].every((source) => !originalSources.has(source)),
+        true,
+      );
       fs.writeFileSync(second, "change before old work finishes");
       engine.emit({ action: "updated", path: second, contentChanged: true });
       await until(() => changes(2).length === 1, "new source delivering while old work drains");
@@ -980,7 +1001,8 @@ describe("File watch runtime", () => {
     fs.writeFileSync(second, "change after old work finishes");
     engine.emit({ action: "updated", path: second, contentChanged: true });
     await until(() => changes(2).length === 2, "new source surviving old source cleanup");
-    expect(changes(2).every((event) => event.path === second && event.action === "updated")).toBe(
+    assert.equal(
+      changes(2).every((event) => event.path === second && event.action === "updated"),
       true,
     );
   });
@@ -993,7 +1015,7 @@ describe("File watch runtime", () => {
     fs.writeFileSync(target, "created");
     engine.emit({ action: "created", path: path.join(directory, "missing") });
     await until(() => changes(1).some((event) => event.action === "created"));
-    expect(changes(1)[0].path).toBe(target);
+    assert.equal(changes(1)[0].path, target);
     fs.writeFileSync(target, "new contents");
     engine.emit({ action: "updated", path: target });
     await until(() => changes(1).some((event) => event.action === "updated"));
@@ -1021,7 +1043,10 @@ describe("File watch runtime", () => {
       fs.writeFileSync(file, "new");
       engine.emit({ action: "created", path: file });
       await until(() => changes(1).some((event) => event.path === file));
-      expect(changes(1).every((event) => containsPath(target, event.path))).toBe(true);
+      assert.equal(
+        changes(1).every((event) => containsPath(target, event.path)),
+        true,
+      );
     });
   }
 
@@ -1034,18 +1059,18 @@ describe("File watch runtime", () => {
     fs.utimesSync(target, new Date(), new Date(1600000000000));
     engine.emit({ action: "updated", path: target });
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(changes(1)).toEqual([]);
+    assert.deepEqual(changes(1), []);
     const temporary = path.join(directory, "temporary");
     fs.writeFileSync(temporary, "replacement");
     fs.renameSync(temporary, target);
     engine.emit({ action: "deleted", path: target });
     engine.emit({ action: "created", path: target });
     await until(() => changes(1).length);
-    expect(changes(1)).toEqual([{ action: "updated", path: target }]);
+    assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
     fs.renameSync(target, temporary);
     engine.emit({ action: "deleted", path: target });
     await until(() => changes(1).length === 2);
-    expect(changes(1)[1]).toEqual({ action: "deleted", path: target });
+    assert.deepEqual(changes(1)[1], { action: "deleted", path: target });
   });
 
   it("arms replacement sources before closing invalidated sources and invalidates before changes", async () => {
@@ -1060,27 +1085,26 @@ describe("File watch runtime", () => {
         [...engine.sources].filter((item) => item.directory === directory && item.recursive)
           .length === 2,
     );
-    expect(engine.sources.has(source)).toBe(true);
+    assert.equal(engine.sources.has(source), true);
     engine.holdReady = false;
     for (const item of engine.sources) item.arm();
     await until(() => events.some((event) => event.type === "invalidate"));
-    expect(engine.sources.has(source)).toBe(false);
+    assert.equal(engine.sources.has(source), false);
     engine.emit({ action: "created", path: path.join(directory, "after") });
     await until(() => changes(1).length);
-    expect(events.map((event) => event.type)).toEqual(["invalidate", "changes"]);
+    assert.deepEqual(
+      events.map((event) => event.type),
+      ["invalidate", "changes"],
+    );
   });
 
   it("rejects the wrong target kind and cleans partial startup sources", async () => {
     const target = path.join(directory, "file");
     fs.writeFileSync(target, "file");
-    await expectAsync(subscribe(1, "directory", target)).toBeRejectedWith(
-      jasmine.objectContaining({ code: "ENOTDIR" }),
-    );
-    await expectAsync(subscribe(2, "file", directory)).toBeRejectedWith(
-      jasmine.objectContaining({ code: "EISDIR" }),
-    );
-    expect(engine.sources.size).toBe(0);
-    expect(worker.subscriptions.size).toBe(0);
+    await assert.rejects(subscribe(1, "directory", target), { code: "ENOTDIR" });
+    await assert.rejects(subscribe(2, "file", directory), { code: "EISDIR" });
+    assert.ok(engine.sources.size === 0);
+    assert.ok(worker.subscriptions.size === 0);
   });
 
   it("preserves explicit native content changes when size and mtime remain equal", async () => {
@@ -1092,7 +1116,7 @@ describe("File watch runtime", () => {
     fs.utimesSync(target, new Date(1600000000000), new Date(1600000000000));
     engine.emit({ action: "updated", path: target, contentChanged: true });
     await until(() => changes(1).length);
-    expect(changes(1)).toEqual([{ action: "updated", path: target }]);
+    assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
   });
 
   it("assigns a new recovery generation to each overflow within one process", async () => {
@@ -1109,8 +1133,8 @@ describe("File watch runtime", () => {
     await until(() => invalidations.length === 1);
     invalidate();
     await until(() => invalidations.length === 2);
-    expect(invalidations[1].generation).toBeGreaterThan(invalidations[0].generation);
-    expect(children.length).toBe(1);
+    assert.ok(invalidations[1].generation > invalidations[0].generation);
+    assert.equal(children.length, 1);
     await client.close();
   });
 
@@ -1130,42 +1154,43 @@ describe("File watch runtime", () => {
     children[1].kill();
     await until(() => children.length === 3);
     await until(() => invalidations.length === 2);
-    expect(invalidations.map((event) => event.generation)).toEqual([1, 2]);
+    assert.deepEqual(
+      invalidations.map((event) => event.generation),
+      [1, 2],
+    );
     await first.close();
     await service.closeOwner("first-window");
-    expect(service.diagnostics("second-window").subscriptions.length).toBe(1);
+    assert.equal(service.diagnostics("second-window").subscriptions.length, 1);
     fs.writeFileSync(b.path, "alive");
     children[2].engine.emit({ action: "created", path: b.path });
     await until(() => received.length);
-    expect(received[0].path).toBe(b.path);
+    assert.equal(received[0].path, b.path);
     await second.close();
-    expect(service.diagnostics().subscriptions).toEqual([]);
+    assert.deepEqual(service.diagnostics().subscriptions, []);
   });
 
-  it("suppresses callbacks synchronously on dispose, rejects pending ready, and supports reuse after disposeAll", async () => {
+  it("suppresses callbacks synchronously on dispose, rejects pending ready, and supports reuse after disposeAll", async (t) => {
     const client = service.createClient("test-window");
     const first = client.watchFile(path.join(directory, "first"));
     first.dispose();
     first.dispose();
-    await expectAsync(first.ready).toBeRejectedWith(
-      jasmine.objectContaining({ name: "AbortError" }),
-    );
+    await assert.rejects(first.ready, { name: "AbortError" });
     await first.closed;
     const second = client.watchDirectory(directory);
-    const callback = jasmine.createSpy("change");
+    const callback = t.mock.fn();
     second.onDidChange(callback);
     await second.ready;
     children.at(-1).engine.emit({ action: "created", path: path.join(directory, "test") });
     second.dispose();
     await client.disposeAll();
-    expect(callback).not.toHaveBeenCalled();
-    expect(client.isClosed).toBe(false);
+    assert.ok(!(callback.mock.callCount() > 0));
+    assert.equal(client.isClosed, false);
     const third = client.watchFile(path.join(directory, "third"));
     await third.ready;
     await client.close();
-    expect(client.isClosed).toBe(true);
-    expect((await client.diagnostics()).subscriptions).toEqual([]);
-    expect(service.owners.size).toBe(0);
+    assert.equal(client.isClosed, true);
+    assert.deepEqual((await client.diagnostics()).subscriptions, []);
+    assert.ok(service.owners.size === 0);
   });
 
   it("rejects permanent worker startup errors instead of retrying unresolved ready forever", async () => {
@@ -1175,15 +1200,13 @@ describe("File watch runtime", () => {
       type: "fatal",
       error: { message: "Addon unavailable", code: "MODULE_NOT_FOUND" },
     });
-    await expectAsync(handle.ready).toBeRejectedWith(
-      jasmine.objectContaining({ code: "MODULE_NOT_FOUND" }),
-    );
+    await assert.rejects(handle.ready, { code: "MODULE_NOT_FOUND" });
     await handle.closed;
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(children.length).toBe(1);
-    expect(service.diagnostics().subscriptions).toEqual([]);
+    assert.equal(children.length, 1);
+    assert.deepEqual(service.diagnostics().subscriptions, []);
     await client.close();
-    expect(service.owners.size).toBe(0);
+    assert.ok(service.owners.size === 0);
   });
 
   it("retains desired subscriptions when a recovered worker temporarily cannot rearm them", async () => {
@@ -1214,8 +1237,11 @@ describe("File watch runtime", () => {
     await handle.ready;
     children[0].kill();
     await until(() => invalidations.length);
-    expect(errors.some((error) => error.code === "EACCES")).toBe(true);
-    expect(service.diagnostics("recovery-error").subscriptions[0].active).toBe(true);
+    assert.equal(
+      errors.some((error) => error.code === "EACCES"),
+      true,
+    );
+    assert.equal(service.diagnostics("recovery-error").subscriptions[0].active, true);
     await client.close();
   });
 
@@ -1247,17 +1273,17 @@ describe("File watch runtime", () => {
         path: path.join(directory, String(i)),
       })),
     });
-    expect(service.owners.get("blocked").queuedEvents).toBe(0);
+    assert.ok(service.owners.get("blocked").queuedEvents === 0);
     children[0].engine.emit({ action: "created", path: path.join(directory, "responsive") });
     await until(() => received.length);
     await service.dispatch("blocked", { type: "ack", sequence: blocked[0].sequence });
-    expect(blocked[1].type).toBe("invalidate");
-    expect(blocked[1].payload.reason).toBe("client-queue-overflow");
+    assert.equal(blocked[1].type, "invalidate");
+    assert.equal(blocked[1].payload.reason, "client-queue-overflow");
     await client.close();
     await service.closeOwner("blocked");
   });
 
-  it("reports callback failures while still acknowledging delivery and running other callbacks", async () => {
+  it("reports callback failures while still acknowledging delivery and running other callbacks", async (t) => {
     let emit;
     const requests = [];
     const errors = [];
@@ -1274,13 +1300,13 @@ describe("File watch runtime", () => {
     handle.onDidChange(() => {
       throw new Error("observer failed");
     });
-    const callback = jasmine.createSpy("second listener");
+    const callback = t.mock.fn();
     handle.onDidChange(callback);
     emit({ id: 1, type: "changes", payload: [], sequence: 7 });
-    expect(errors.length).toBe(1);
-    expect(callback).toHaveBeenCalled();
+    assert.equal(errors.length, 1);
+    assert.ok(callback.mock.callCount() > 0);
     await Promise.resolve();
-    expect(requests.at(-1)).toEqual({ type: "ack", sequence: 7 });
+    assert.deepEqual(requests.at(-1), { type: "ack", sequence: 7 });
     await client.close();
   });
 
@@ -1294,7 +1320,7 @@ describe("File watch runtime", () => {
     };
     await subscribe(1, "file", target);
     await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(changes(1)).toEqual([]);
+    assert.deepEqual(changes(1), []);
   });
 
   it("ignores access-time-only metadata without a native content hint", async () => {
@@ -1312,7 +1338,7 @@ describe("File watch runtime", () => {
     };
     engine.emit({ action: "updated", path: target, contentChanged: false });
     await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(changes(1)).toEqual([]);
+    assert.deepEqual(changes(1), []);
   });
 
   for (const platform of ["win32", "linux", "darwin"]) {
@@ -1333,7 +1359,7 @@ describe("File watch runtime", () => {
       };
       engine.emit({ action: "updated", path: target, contentChanged: true });
       await until(() => changes(1).length);
-      expect(changes(1)).toEqual([{ action: "updated", path: target }]);
+      assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
     });
   }
 
@@ -1362,17 +1388,17 @@ describe("File watch runtime", () => {
     finishStat.resolve();
     await ready;
     await until(() => changes(1).length);
-    expect(changes(1)).toEqual([{ action: "updated", path: target }]);
+    assert.deepEqual(changes(1), [{ action: "updated", path: target }]);
   });
 
-  it("shares a pending file stat among subscribers to the same native update", async () => {
+  it("shares a pending file stat among subscribers to the same native update", async (t) => {
     const target = path.join(directory, "shared-file");
     fs.writeFileSync(target, "before");
     await Promise.all([subscribe(1, "file", target), subscribe(2, "file", target)]);
     const release = deferred();
     const filesystemStat = worker.fs.stat.bind(worker.fs);
     let reads = 0;
-    spyOn(worker.fs, "stat").and.callFake(async (filePath, options) => {
+    t.mock.method(worker.fs, "stat", async (filePath, options) => {
       if (filePath === target) {
         reads++;
         await release.promise;
@@ -1383,15 +1409,15 @@ describe("File watch runtime", () => {
       fs.writeFileSync(target, "after");
       engine.emit({ action: "updated", path: target, contentChanged: true });
       await until(() => [1, 2].every((id) => worker.subscriptions.get(id).processing));
-      expect(reads).toBe(1);
+      assert.equal(reads, 1);
     } finally {
       release.resolve();
     }
     await until(() => changes(1).length && changes(2).length);
-    for (const id of [1, 2]) expect(changes(id)).toEqual([{ action: "updated", path: target }]);
+    for (const id of [1, 2]) assert.deepEqual(changes(id), [{ action: "updated", path: target }]);
   });
 
-  it("reads a later native update while an earlier stat is still pending", async () => {
+  it("reads a later native update while an earlier stat is still pending", async (t) => {
     const target = path.join(directory, "successive-updates");
     fs.writeFileSync(target, "before");
     await subscribe(1, "file", target);
@@ -1400,7 +1426,7 @@ describe("File watch runtime", () => {
     const filesystemStat = worker.fs.stat.bind(worker.fs);
     let held = false;
     let reads = 0;
-    spyOn(worker.fs, "stat").and.callFake(async (filePath, options) => {
+    t.mock.method(worker.fs, "stat", async (filePath, options) => {
       if (filePath !== target) return filesystemStat(filePath, options);
       reads++;
       const value = await filesystemStat(filePath, options);
@@ -1420,9 +1446,9 @@ describe("File watch runtime", () => {
       fs.writeFileSync(target, "different subsequent contents");
       engine.emit({ action: "updated", path: target, contentChanged: true });
       await until(() => changes(2).length);
-      expect(changes(1)).toEqual([]);
-      expect(changes(2)).toEqual([{ action: "updated", path: target }]);
-      expect(reads).toBe(beforeNextUpdate + 1);
+      assert.deepEqual(changes(1), []);
+      assert.deepEqual(changes(2), [{ action: "updated", path: target }]);
+      assert.equal(reads, beforeNextUpdate + 1);
     } finally {
       release.resolve();
     }
@@ -1451,13 +1477,14 @@ describe("File watch runtime", () => {
       fs.writeFileSync(file, "present");
       await subscribe(1, "directory", directory, true);
       await subscribe(2, "file", file);
-      expect(
+      assert.deepEqual(
         [...engine.sources].map(({ directory, recursive, guard }) => ({
           directory,
           recursive,
           guard,
         })),
-      ).toEqual([{ directory, recursive: true, guard: false }]);
+        [{ directory, recursive: true, guard: false }],
+      );
     });
 
     it("uses cheap macOS guards only at the nearest missing anchor and then arms the target", async () => {
@@ -1465,16 +1492,18 @@ describe("File watch runtime", () => {
       const parent = path.join(directory, "missing", "nested");
       const target = path.join(parent, "file");
       await subscribe(1, "file", target);
-      expect([...engine.sources].map(({ directory, guard }) => ({ directory, guard }))).toEqual([
-        { directory, guard: true },
-      ]);
+      assert.deepEqual(
+        [...engine.sources].map(({ directory, guard }) => ({ directory, guard })),
+        [{ directory, guard: true }],
+      );
       fs.mkdirSync(parent, { recursive: true });
       fs.writeFileSync(target, "created");
       engine.emit({ action: "created", path: path.join(directory, "missing") });
       await until(() => changes(1).some((event) => event.action === "created"));
-      expect([...engine.sources].map(({ directory, guard }) => ({ directory, guard }))).toEqual([
-        { directory: parent, guard: false },
-      ]);
+      assert.deepEqual(
+        [...engine.sources].map(({ directory, guard }) => ({ directory, guard })),
+        [{ directory: parent, guard: false }],
+      );
     });
 
     for (const platform of ["darwin", "linux", "win32"]) {
@@ -1490,16 +1519,20 @@ describe("File watch runtime", () => {
         const requested = path.join(alias, "file");
         await subscribe(1, "file", requested);
         if (platform === "darwin") {
-          expect([...engine.sources].map((source) => source.directory).sort()).toEqual(
+          assert.deepEqual(
+            [...engine.sources].map((source) => source.directory).sort(),
             [aliases, targets].sort(),
           );
-          expect([...engine.sources].every((source) => source.guard)).toBe(true);
+          assert.equal(
+            [...engine.sources].every((source) => source.guard),
+            true,
+          );
         }
         fs.mkdirSync(missing, { recursive: true });
         fs.writeFileSync(path.join(missing, "file"), "target created");
         engine.emit({ action: "created", path: path.join(targets, "missing") });
         await until(() => changes(1).some((event) => event.action === "created"));
-        expect(changes(1)[0].path).toBe(requested);
+        assert.equal(changes(1)[0].path, requested);
         fs.writeFileSync(path.join(missing, "file"), "updated target");
         engine.emit({ action: "updated", path: path.join(missing, "file"), contentChanged: true });
         await until(() => changes(1).some((event) => event.action === "updated"));
@@ -1530,18 +1563,25 @@ describe("File watch runtime", () => {
       };
       const requested = path.join(first, "file");
       await subscribe(1, "file", requested);
-      expect(
+      assert.deepEqual(
         [...engine.sources]
           .filter((source) => source.guard)
           .map((source) => source.directory)
           .sort(),
-      ).toEqual([firstParent, secondParent].sort());
+        [firstParent, secondParent].sort(),
+      );
       fs.unlinkSync(second);
       directoryLink(replacement, second);
       engine.emit({ action: "created", path: second });
       await until(() => changes(1).some((event) => event.action === "updated"));
-      expect(worker.subscriptions.get(1).plan.canonicalTarget).toBe(path.join(replacement, "file"));
-      expect(changes(1).every((event) => event.path === requested)).toBe(true);
+      assert.equal(
+        worker.subscriptions.get(1).plan.canonicalTarget,
+        path.join(replacement, "file"),
+      );
+      assert.equal(
+        changes(1).every((event) => event.path === requested),
+        true,
+      );
     });
 
     it("reuses a main shallow source for a symlink guard in that same directory", async () => {
@@ -1551,9 +1591,10 @@ describe("File watch runtime", () => {
       const alias = path.join(directory, "self");
       directoryLink(directory, alias);
       await subscribe(1, "file", path.join(alias, "file"));
-      expect([...engine.sources].map(({ directory, guard }) => ({ directory, guard }))).toEqual([
-        { directory, guard: false },
-      ]);
+      assert.deepEqual(
+        [...engine.sources].map(({ directory, guard }) => ({ directory, guard })),
+        [{ directory, guard: false }],
+      );
     });
 
     it("rejects symlink loops without leaving native sources behind", async () => {
@@ -1561,11 +1602,9 @@ describe("File watch runtime", () => {
       const second = path.join(directory, "loop-b");
       directoryLink(second, first);
       directoryLink(first, second);
-      await expectAsync(subscribe(1, "directory", first, true)).toBeRejectedWith(
-        jasmine.objectContaining({ code: "ELOOP" }),
-      );
-      expect(engine.sources.size).toBe(0);
-      expect(worker.subscriptions.size).toBe(0);
+      await assert.rejects(subscribe(1, "directory", first, true), { code: "ELOOP" });
+      assert.ok(engine.sources.size === 0);
+      assert.ok(worker.subscriptions.size === 0);
     });
 
     it("recovers promptly when a symlink loop is repaired during retry backoff", async () => {
@@ -1588,7 +1627,7 @@ describe("File watch runtime", () => {
       directoryLink(target, alias);
       engine.emit({ action: "created", path: alias });
       await until(() => events.some((event) => event.type === "invalidate"));
-      expect(worker.subscriptions.get(1).rebind).toBe(false);
+      assert.equal(worker.subscriptions.get(1).rebind, false);
     });
 
     it("resolves dot segments after traversing symbolic components in a link target", async () => {
@@ -1608,8 +1647,8 @@ describe("File watch runtime", () => {
             : fs.promises.readlink(linkPath),
       };
       const resolved = await worker.resolveTarget(alias);
-      expect(resolved.path).toBe(path.join(target, "file"));
-      expect(resolved.stat.isFile()).toBe(true);
+      assert.equal(resolved.path, path.join(target, "file"));
+      assert.equal(resolved.stat.isFile(), true);
     });
 
     it("guards a non-directory path component until it is replaced with a directory", async () => {
@@ -1618,15 +1657,16 @@ describe("File watch runtime", () => {
       fs.writeFileSync(blocker, "not a directory yet");
       const requested = path.join(blocker, "file");
       await subscribe(1, "file", requested);
-      expect([...engine.sources].map(({ directory, guard }) => ({ directory, guard }))).toEqual([
-        { directory, guard: true },
-      ]);
+      assert.deepEqual(
+        [...engine.sources].map(({ directory, guard }) => ({ directory, guard })),
+        [{ directory, guard: true }],
+      );
       fs.unlinkSync(blocker);
       fs.mkdirSync(blocker);
       fs.writeFileSync(requested, "now it exists");
       engine.emit({ action: "created", path: blocker });
       await until(() => changes(1).some((event) => event.action === "created"));
-      expect(changes(1)[0].path).toBe(requested);
+      assert.equal(changes(1)[0].path, requested);
     });
 
     it("verifies link targets again after native arming and releases the obsolete source", async () => {
@@ -1648,12 +1688,15 @@ describe("File watch runtime", () => {
       engine.holdReady = false;
       for (const source of engine.sources) source.arm();
       await ready;
-      expect(worker.subscriptions.get(1).plan.canonicalTarget).toBe(path.join(second, "file"));
-      expect([...engine.sources].some((source) => source.directory === first)).toBe(false);
+      assert.equal(worker.subscriptions.get(1).plan.canonicalTarget, path.join(second, "file"));
+      assert.equal(
+        [...engine.sources].some((source) => source.directory === first),
+        false,
+      );
       fs.writeFileSync(path.join(second, "file"), "new contents");
       engine.emit({ action: "updated", path: path.join(second, "file"), contentChanged: true });
       await until(() => changes(1).length);
-      expect(changes(1)[0].path).toBe(requested);
+      assert.equal(changes(1)[0].path, requested);
     });
   });
 });

@@ -1,13 +1,15 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
-const PackageInventory = require("../src/package-inventory");
+const PackageInventory = require("../../src/package-inventory");
 const {
   isLuminePackageDir,
   scanBundledPackageNames,
   resolveBundledPackageDir,
   clearCache,
-} = require("../src/bundled-packages");
+} = require("../../src/bundled-packages");
 
 // The scan in src/bundled-packages.js is the single definition of "bundled":
 // a dependency is a Lumine package iff its installed manifest declares an
@@ -17,66 +19,65 @@ const {
 const EXPECTED_BUNDLED_COUNT = 53;
 
 describe("bundled-packages", function () {
-  const repoRoot = path.resolve(__dirname, "..");
+  const repoRoot = path.resolve(__dirname, "../../spec", "..");
 
   it("finds every bundled package and no library", function () {
     const names = scanBundledPackageNames(repoRoot);
-    expect(names.length).toBe(EXPECTED_BUNDLED_COUNT);
-    expect(names).toContain("about");
-    expect(names).toContain("settings-view");
-    expect(names).toContain("launcher");
-    expect(names).toContain("breadcrumbs");
-    expect(names).toContain("metadata");
-    expect(names).toContain("git-chunk");
-    expect(names).not.toContain("git-diff");
-    expect(names).toContain("language-c");
+    assert.equal(names.length, EXPECTED_BUNDLED_COUNT);
+    assert.ok(names.includes("about"));
+    assert.ok(names.includes("settings-view"));
+    assert.ok(names.includes("launcher"));
+    assert.ok(names.includes("breadcrumbs"));
+    assert.ok(names.includes("metadata"));
+    assert.ok(names.includes("git-chunk"));
+    assert.ok(!names.includes("git-diff"));
+    assert.ok(names.includes("language-c"));
     // snippets and language-source are bundled because core assumes them: core
     // seeds ~/.lumine/snippets.json and ships File > Open Your Snippets, and
     // language-source carries the base .source indent and comment settings every
     // source.* grammar without its own settings/ falls back to.
-    expect(names).toEqual(
-      jasmine.arrayContaining([
-        "snippets",
-        "language-source",
-        "language-gfm",
-        "language-git",
-        "language-ipython",
-        "language-log",
-        "language-regex",
-      ]),
-    );
+    for (const name of [
+      "snippets",
+      "language-source",
+      "language-gfm",
+      "language-git",
+      "language-ipython",
+      "language-log",
+      "language-regex",
+    ])
+      assert.ok(names.includes(name));
     // Diff rendering belongs to the optional git-panel package.
-    expect(names).not.toContain("patch-view");
+    assert.ok(!names.includes("patch-view"));
     // Deliberately unbundled — in packages/index.json, installed on demand.
-    expect(names).not.toContain("autocomplete");
-    expect(names).not.toContain("bracket-matcher");
-    expect(names).not.toContain("fuzzy-files");
-    expect(names).not.toContain("markdown-preview");
-    expect(names).not.toContain("semver");
-    expect(names).not.toContain("@lumine-code/fs-plus");
+    assert.ok(!names.includes("autocomplete"));
+    assert.ok(!names.includes("bracket-matcher"));
+    assert.ok(!names.includes("fuzzy-files"));
+    assert.ok(!names.includes("markdown-preview"));
+    assert.ok(!names.includes("semver"));
+    assert.ok(!names.includes("@lumine-code/fs-plus"));
   });
 
   it("rejects a directory whose manifest declares no lumine engine", function () {
-    expect(isLuminePackageDir(path.join(repoRoot, "node_modules", "semver"))).toBe(false);
-    expect(isLuminePackageDir(path.join(repoRoot, "node_modules", "no-such-dir"))).toBe(false);
+    assert.equal(isLuminePackageDir(path.join(repoRoot, "node_modules", "semver")), false);
+    assert.equal(isLuminePackageDir(path.join(repoRoot, "node_modules", "no-such-dir")), false);
   });
 
   it("resolves every scanned name to a package directory", function () {
     for (const name of scanBundledPackageNames(repoRoot)) {
-      expect(resolveBundledPackageDir(repoRoot, name)).not.toBe(null);
+      assert.notEqual(resolveBundledPackageDir(repoRoot, name), null);
     }
   });
 
   it("memoizes per root until the cache is cleared", function () {
     const first = scanBundledPackageNames(repoRoot);
-    expect(scanBundledPackageNames(repoRoot)).toBe(first);
+    assert.equal(scanBundledPackageNames(repoRoot), first);
     clearCache();
     const second = scanBundledPackageNames(repoRoot);
-    expect(second).not.toBe(first);
-    expect(second).toEqual(first);
+    assert.notEqual(second, first);
+    assert.deepEqual(second, first);
   });
 
-  it("reuses the source manifest from the bundled scan until its inventory entry is refreshed", () => {
+  it("reuses the source manifest from the bundled scan until its inventory entry is refreshed", (t) => {
     const root = fs.realpathSync(temp.mkdirSync("lumine-bundled-manifest-"));
     const sourcePath = path.join(root, "node_modules", "source-package");
     const manifestPath = path.join(sourcePath, "package.json");
@@ -95,26 +96,28 @@ describe("bundled-packages", function () {
       );
     writeManifest("Initial description.");
 
-    const readFile = spyOn(fs, "readFileSync").and.callThrough();
+    const readFile = t.mock.method(fs, "readFileSync");
     const countManifestReads = () =>
-      readFile.calls.allArgs().filter(([file]) => file === manifestPath).length;
+      readFile.mock.calls.map((call) => call.arguments).filter(([file]) => file === manifestPath)
+        .length;
     const inventory = new PackageInventory({});
     inventory.initialize({ resourcePath: root, safeMode: true });
 
     const original = inventory.getAvailablePackage("source-package");
-    expect(original.metadata.description).toBe("Initial description.");
-    expect(original.metadata.repository).toEqual({
+    assert.equal(original.metadata.description, "Initial description.");
+    assert.deepEqual(original.metadata.repository, {
       type: "git",
       url: "https://example.test/fixture/source-package",
     });
-    expect(countManifestReads()).toBe(1);
+    assert.equal(countManifestReads(), 1);
 
     writeManifest("Updated description.");
     inventory.refreshPackageIndex(sourcePath);
-    expect(inventory.getAvailablePackage("source-package").metadata.description).toBe(
+    assert.equal(
+      inventory.getAvailablePackage("source-package").metadata.description,
       "Updated description.",
     );
-    expect(original.metadata.description).toBe("Initial description.");
-    expect(countManifestReads()).toBe(2);
+    assert.equal(original.metadata.description, "Initial description.");
+    assert.equal(countManifestReads(), 2);
   });
 });

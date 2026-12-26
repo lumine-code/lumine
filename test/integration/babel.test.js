@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 // Users may have this environment variable set. Currently, it causes babel to
 // log to stderr, which causes errors on Windows.
 // See https://github.com/atom/electron/issues/2033
@@ -8,8 +10,8 @@ const path = require("path");
 const nodeModule = require("node:module");
 const vm = require("node:vm");
 const temp = require("@lumine-code/fs-temp").track();
-const Babel = require("../src/babel");
-const CompileCache = require("../src/compile-cache");
+const Babel = require("../../src/babel");
+const CompileCache = require("../../src/compile-cache");
 
 describe("Babel transpiler support", function () {
   let originalCacheDir = null;
@@ -21,7 +23,7 @@ describe("Babel transpiler support", function () {
     return (() => {
       const result = [];
       for (let cacheKey of Object.keys(require.cache)) {
-        if (cacheKey.startsWith(path.join(__dirname, "fixtures", "babel"))) {
+        if (cacheKey.startsWith(path.join(__dirname, "../../spec", "fixtures", "babel"))) {
           result.push(delete require.cache[cacheKey]);
         } else {
           result.push(undefined);
@@ -40,8 +42,8 @@ describe("Babel transpiler support", function () {
     }
   });
 
-  it("invalidates cached output when the TypeScript transformer updates without Babel core", function () {
-    const babelModulePath = require.resolve("../src/babel");
+  it("invalidates cached output when the TypeScript transformer updates without Babel core", function (t) {
+    const babelModulePath = require.resolve("../../src/babel");
     const originalBabelModule = require.cache[babelModulePath];
     const transformerManifestPath = fs.realpathSync.native(
       require.resolve("@babel/plugin-transform-typescript/package.json"),
@@ -57,7 +59,7 @@ describe("Babel transpiler support", function () {
     );
     let useUpdatedManifest = false;
 
-    spyOn(fs, "readFileSync").and.callFake(function (filePath, ...args) {
+    t.mock.method(fs, "readFileSync", function (filePath, ...args) {
       if (useUpdatedManifest && filePath === transformerManifestPath) return updatedManifest;
       return readFileSync.call(this, filePath, ...args);
     });
@@ -75,16 +77,16 @@ describe("Babel transpiler support", function () {
       useUpdatedManifest = true;
       const updatedCachePath = freshCachePath();
 
-      expect(updatedCachePath).not.toBe(originalCachePath);
-      expect(JSON.parse(fs.readFileSync(coreManifestPath, "utf8")).version).toBe(coreVersion);
+      assert.notEqual(updatedCachePath, originalCachePath);
+      assert.equal(JSON.parse(fs.readFileSync(coreManifestPath, "utf8")).version, coreVersion);
     } finally {
       require.cache[babelModulePath] = originalBabelModule;
     }
   });
 
-  it("fingerprints private manifests and the nested scoped transformer selected by each owner", () => {
+  it("fingerprints private manifests and the nested scoped transformer selected by each owner", (t) => {
     const directory = temp.mkdirSync("babel-fingerprint-graph");
-    const babelPath = require.resolve("../src/babel");
+    const babelPath = require.resolve("../../src/babel");
     const configPath = path.join(directory, "babel.config.js");
     fs.writeFileSync(
       configPath,
@@ -117,8 +119,8 @@ describe("Babel transpiler support", function () {
     const hoisted = writePackage("@fixture/transformer", "@fixture/transformer", "1.0.0");
     const createRequire = nodeModule.createRequire;
     const fixtureRequire = createRequire(path.join(directory, "package.json"));
-    const fallbackResolve = jasmine.createSpy("manifest fallback");
-    spyOn(nodeModule, "createRequire").and.callFake((filename) => {
+    const fallbackResolve = t.mock.fn();
+    t.mock.method(nodeModule, "createRequire", (filename) => {
       const localRequire = createRequire(filename);
       const resolve = localRequire.resolve;
       localRequire.resolve = Object.assign(
@@ -148,24 +150,24 @@ describe("Babel transpiler support", function () {
     fs.mkdirSync(nestedScope, { recursive: true });
     fs.symlinkSync(nested, path.join(nestedScope, "transformer"), "junction");
     const second = cachePath();
-    expect(second).not.toBe(first);
+    assert.notEqual(second, first);
     const manifest = path.join(nested, "package.json");
     fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace("2.0.0", "2.0.1"));
     const third = cachePath();
-    expect(third).not.toBe(second);
+    assert.notEqual(third, second);
     const hoistedManifest = path.join(hoisted, "package.json");
     fs.writeFileSync(
       hoistedManifest,
       fs.readFileSync(hoistedManifest, "utf8").replace("1.0.0", "1.0.1"),
     );
     const fourth = cachePath();
-    expect(fourth).not.toBe(third);
+    assert.notEqual(fourth, third);
     writePackage("@fixture/plugin", "@fixture/plugin", "1.0.1");
     const fifth = cachePath();
-    expect(fifth).not.toBe(fourth);
+    assert.notEqual(fifth, fourth);
     fs.appendFileSync(configPath, "// New preset configuration.\n");
-    expect(cachePath()).not.toBe(fifth);
-    expect(fallbackResolve).not.toHaveBeenCalled();
+    assert.notEqual(cachePath(), fifth);
+    assert.ok(!(fallbackResolve.mock.callCount() > 0));
   });
 
   it("preserves static and asynchronous native imports while removing types", () => {
@@ -174,10 +176,10 @@ describe("Babel transpiler support", function () {
       "native-modules.ts",
     );
 
-    expect(compiled).toContain('import { basename } from "node:path"');
-    expect(compiled).toContain('import("node:fs")');
-    expect(compiled).toContain("export const name =");
-    expect(compiled).not.toContain("require(");
+    assert.ok(compiled.includes('import { basename } from "node:path"'));
+    assert.ok(compiled.includes('import("node:fs")'));
+    assert.ok(compiled.includes("export const name ="));
+    assert.ok(!compiled.includes("require("));
   });
 
   it("uses native JavaScript syntax through compiled package reloads", async () => {
@@ -215,11 +217,11 @@ export function fail() {
 
     try {
       const original = (await lumine.packages.activatePackage(directory)).mainModule;
-      expect(original.paths.basename("a/b")).toBe("b");
-      expect(original.separator).toBe(String.fromCodePoint(0x2028));
-      expect(original.render()).toEqual(["div", null, 1001]);
-      expect(original.render({ value: 0 })).toEqual(["div", null, 2]);
-      expect(stats.misses).toBe(misses + 1);
+      assert.equal(original.paths.basename("a/b"), "b");
+      assert.equal(original.separator, String.fromCodePoint(0x2028));
+      assert.deepEqual(original.render(), ["div", null, 1001]);
+      assert.deepEqual(original.render({ value: 0 }), ["div", null, 2]);
+      assert.equal(stats.misses, misses + 1);
       // The loader keys compilation by the resolved module path, which can differ
       // from the fixture path when the temporary directory is a symlink.
       const cachePath = Babel.getCachePath(source, require.resolve(mainPath));
@@ -235,22 +237,22 @@ export function fail() {
         "abstract &&= abstract + 1",
         "abstract ||= 2",
       ]) {
-        expect(compiled).toContain(syntax);
+        assert.ok(compiled.includes(syntax));
       }
 
       await lumine.packages.unloadPackage(name);
       const cached = (await lumine.packages.activatePackage(directory)).mainModule;
-      expect(cached.render).not.toBe(original.render);
-      expect(stats.hits).toBe(hits + 1);
+      assert.notEqual(cached.render, original.render);
+      assert.equal(stats.hits, hits + 1);
       // The literal U+2028 is a line break in the original source.
-      expect(stackFor(cached)).toMatch(/[/\\]index\.jsx:13:9\b/);
+      assert.match(stackFor(cached), /[/\\]index\.jsx:13:9\b/);
 
       await lumine.packages.unloadPackage(name);
       fs.writeFileSync(mainPath, "\n" + source.replace("1_000", "2_000"));
       const edited = (await lumine.packages.activatePackage(directory)).mainModule;
-      expect(edited.render()).toEqual(["div", null, 2001]);
-      expect(stats.misses).toBe(misses + 2);
-      expect(stackFor(edited)).toMatch(/[/\\]index\.jsx:14:9\b/);
+      assert.deepEqual(edited.render(), ["div", null, 2001]);
+      assert.equal(stats.misses, misses + 2);
+      assert.match(stackFor(edited), /[/\\]index\.jsx:14:9\b/);
     } finally {
       if (lumine.packages.isPackageLoaded(name)) await lumine.packages.unloadPackage(name);
     }
@@ -258,42 +260,45 @@ export function fail() {
 
   describe("when a .js file starts with /** @babel */;", () =>
     it("transpiles it using babel", function () {
-      const transpiled = require("./fixtures/babel/babel-comment.js");
-      expect(transpiled(3)).toBe(4);
+      const transpiled = require("../../spec/fixtures/babel/babel-comment.js");
+      assert.equal(transpiled(3), 4);
     }));
 
   describe("when a .js file contains a legacy JSX pragma", () =>
     it("transpiles it using the classic JSX runtime", function () {
-      const element = require("./fixtures/babel/jsx-pragma.js");
-      expect(element[0]).toBe("div");
-      expect(element[1]).toEqual({ className: "settings-view" });
+      const element = require("../../spec/fixtures/babel/jsx-pragma.js");
+      assert.equal(element[0], "div");
+      assert.deepEqual(element[1], { className: "settings-view" });
     }));
 
   describe("when a .jsx file has no pragma", function () {
     it("transpiles it with etch.dom as the default JSX factory", function () {
-      const element = require("./fixtures/babel/default-factory.jsx");
-      expect(element[0]).toBe("div");
-      expect(element[1]).toEqual({ className: "settings-view" });
+      const element = require("../../spec/fixtures/babel/default-factory.jsx");
+      assert.equal(element[0], "div");
+      assert.deepEqual(element[1], { className: "settings-view" });
     });
 
     it("resolves .jsx for an extensionless require", function () {
-      const element = require("./fixtures/babel/default-factory");
-      expect(element[0]).toBe("div");
+      const element = require("../../spec/fixtures/babel/default-factory");
+      assert.equal(element[0], "div");
     });
   });
 
   describe("when a .jsx file uses a fragment", () =>
     it("groups the siblings without wrapping them in an element", function () {
-      const node = require("./fixtures/babel/fragment.jsx");
-      expect(node.tag).toBe("div");
-      expect(node.children.map((child) => child.tag)).toEqual(["span", "span"]);
+      const node = require("../../spec/fixtures/babel/fragment.jsx");
+      assert.equal(node.tag, "div");
+      assert.deepEqual(
+        node.children.map((child) => child.tag),
+        ["span", "span"],
+      );
     }));
 
   describe("when a .jsx file carries its own JSX pragma", () =>
     it("prefers the per-file factory over etch.dom", function () {
-      const element = require("./fixtures/babel/factory-override.jsx");
-      expect(element[0]).toBe("custom");
-      expect(element[1]).toBe("span");
+      const element = require("../../spec/fixtures/babel/factory-override.jsx");
+      assert.equal(element[0], "custom");
+      assert.equal(element[1], "span");
     }));
 
   describe("when JSX text contains legacy unescaped characters", function () {
@@ -308,63 +313,63 @@ module.exports = <p>Menu > Settings } Advanced</p>;`;
       fs.writeFileSync(compiledPath, compiled);
       const element = require(compiledPath);
 
-      expect(element[2]).toBe("Menu > Settings } Advanced");
+      assert.equal(element[2], "Menu > Settings } Advanced");
     });
 
     it("does not hide unrelated parse errors", function () {
-      expect(() => Babel.compile("/** @babel */\nconst value = ;", "invalid.js")).toThrow();
+      assert.throws(() => Babel.compile("/** @babel */\nconst value = ;", "invalid.js"));
     });
   });
 
   describe("when a .js file contains a legacy decorator", () =>
     it("transpiles legacy class and field decorators before lowering fields", function () {
-      const Display = require("./fixtures/babel/legacy-decorator.js");
-      expect(Display.observed).toBe(true);
-      expect(new Display().value).toBe(4);
+      const Display = require("../../spec/fixtures/babel/legacy-decorator.js");
+      assert.equal(Display.observed, true);
+      assert.equal(new Display().value, 4);
     }));
 
   describe("when a .js file starts with 'use babel';", () =>
     it("transpiles it using babel", function () {
-      const transpiled = require("./fixtures/babel/babel-single-quotes.js");
-      expect(transpiled(3)).toBe(4);
+      const transpiled = require("../../spec/fixtures/babel/babel-single-quotes.js");
+      assert.equal(transpiled(3), 4);
     }));
 
   describe('when a .js file starts with "use babel";', () =>
     it("transpiles it using babel", function () {
-      const transpiled = require("./fixtures/babel/babel-double-quotes.js");
-      expect(transpiled(3)).toBe(4);
+      const transpiled = require("../../spec/fixtures/babel/babel-double-quotes.js");
+      assert.equal(transpiled(3), 4);
     }));
 
   describe("when a .js file starts with /* @flow */", () =>
     it("transpiles it using babel", function () {
-      const transpiled = require("./fixtures/babel/flow-comment.js");
-      expect(transpiled(3)).toBe(4);
+      const transpiled = require("../../spec/fixtures/babel/flow-comment.js");
+      assert.equal(transpiled(3), 4);
     }));
 
   describe("when a .js file starts with // @flow", () =>
     it("transpiles it using babel", function () {
-      const transpiled = require("./fixtures/babel/flow-slash-comment.js");
-      expect(transpiled(3)).toBe(4);
+      const transpiled = require("../../spec/fixtures/babel/flow-slash-comment.js");
+      assert.equal(transpiled(3), 4);
     }));
 
   describe("when a .js file does not start with 'use babel';", function () {
-    it("loads its native ESM without invoking Babel", function () {
-      spyOn(Babel, "compile").and.callThrough();
+    it("loads its native ESM without invoking Babel", function (t) {
+      t.mock.method(Babel, "compile");
       // The fixture package leaves its module type unspecified to exercise syntax detection.
-      const loaded = require("./fixtures/babel/invalid.js");
+      const loaded = require("../../spec/fixtures/babel/invalid.js");
 
-      expect(loaded.default).toBe(42);
-      expect(Babel.compile).not.toHaveBeenCalled();
+      assert.equal(loaded.default, 42);
+      assert.ok(!(Babel.compile.mock.callCount() > 0));
     });
 
-    it("does not try to log to stdout or stderr while parsing the file", function () {
-      spyOn(process.stderr, "write");
-      spyOn(process.stdout, "write");
+    it("does not try to log to stdout or stderr while parsing the file", function (t) {
+      t.mock.method(process.stderr, "write", () => {});
+      t.mock.method(process.stdout, "write", () => {});
 
-      require("./fixtures/babel/babel-double-quotes.js");
+      require("../../spec/fixtures/babel/babel-double-quotes.js");
 
-      expect(process.stdout.write).not.toHaveBeenCalled();
-      expect(process.stderr.write).not.toHaveBeenCalled();
+      assert.ok(!(process.stdout.write.mock.callCount() > 0));
+      assert.ok(!(process.stderr.write.mock.callCount() > 0));
     });
   });
 });

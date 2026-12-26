@@ -1,8 +1,12 @@
-const TextEditor = require("../src/text-editor");
-const TextBuffer = require("../src/text-buffer");
-const Clipboard = require("../src/clipboard");
-const clipboardBridge = require("../src/clipboard-bridge");
-const { PieceTree } = require("../src/text-model");
+const { describe, beforeEach, afterEach, mock, it } = require("node:test");
+afterEach(() => mock.restoreAll());
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const TextEditor = require("../../src/text-editor");
+const TextBuffer = require("../../src/text-buffer");
+const Clipboard = require("../../src/clipboard");
+const clipboardBridge = require("../../src/clipboard-bridge");
+const { PieceTree } = require("../../src/text-model");
 
 function random(seed) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
@@ -62,8 +66,7 @@ function deferred() {
 
 describe("Large document editing workflow differentials", () => {
   let editors, nativeText, clipboard, previousClipboard, writes;
-  beforeEach(() => {
-    jasmine.useRealClock();
+  beforeEach((testContext) => {
     editors = [];
     writes = [];
     nativeText = "";
@@ -71,16 +74,20 @@ describe("Large document editing workflow differentials", () => {
     clipboard = TextEditor.clipboard = new Clipboard();
     // Exercise the real Clipboard metadata/EOL pipeline, but never touch any
     // OS clipboard (including Linux PRIMARY and Chromium's native commands).
-    clipboardBridge.writeText.and.callFake(async (text, type) => {
+    clipboardBridge.writeText.mock.mockImplementation(async (text, type) => {
       if (type !== "selection") {
         nativeText = text;
         writes.push(text);
       }
     });
-    clipboardBridge.readText.and.callFake(async (type) => (type === "selection" ? "" : nativeText));
+    clipboardBridge.readText.mock.mockImplementation(async (type) =>
+      type === "selection" ? "" : nativeText,
+    );
     if (typeof document.execCommand === "function")
-      spyOn(document, "execCommand").and.returnValue(false);
-    spyOn(clipboardBridge, "readImage").and.throwError("Unexpected OS image clipboard access");
+      testContext.mock.method(document, "execCommand", () => false);
+    testContext.mock.method(clipboardBridge, "readImage", () => {
+      throw new Error("Unexpected OS image clipboard access");
+    });
     lumine.config.set("editor.autoIndentOnPaste", false);
   });
   afterEach(() => {
@@ -111,9 +118,11 @@ describe("Large document editing workflow differentials", () => {
     });
     editors.push(editor);
     if (giant) {
-      spyOn(buffer, "getText").and.throwError("Whole huge document materialization");
+      mock.method(buffer, "getText", () => {
+        throw new Error("Whole huge document materialization");
+      });
       const read = buffer.getTextInRange.bind(buffer);
-      spyOn(buffer, "getTextInRange").and.callFake((range) => {
+      mock.method(buffer, "getTextInRange", (range) => {
         range = buffer.clipRange(range);
         const length =
           buffer.characterIndexForPosition(range.end) -
@@ -161,123 +170,142 @@ describe("Large document editing workflow differentials", () => {
 
   for (const giant of [false, true])
     for (const seed of [0x5eed1234, 0xc0ffee, 0xa51a, 0x12345678, 0xdeadbeef, 0x5a17]) {
-      it(`matches the string oracle through seeded clipboard/source/undo workflows ${seed.toString(16)} giant=${giant}`, async () => {
-        const next = random(seed),
-          pick = (values) => values[Math.floor(next() * values.length)];
-        const fragments = [
-          "Z",
-          "😀",
-          "e\u0301",
-          "\r",
-          "\n",
-          "\r\n",
-          "\t",
-          "\ud800",
-          "\u2028",
-          " α\n  β",
-          "",
-        ];
-        let oracle = "α\r\nbeta\rtab\t😀\nlast\u2028Z\n";
-        const state = create(oracle, giant);
-        const { editor, buffer, firstRow } = state;
-        const trace = [];
-        for (let step = 0; step < 60; step++) {
-          const operation = pick(["insert", "source", "copy", "cut", "paste"]);
-          const indices = Array.from({ length: oracle.length + 1 }, (_, i) => i).filter(
-            (i) => !(oracle[i - 1] === "\r" && oracle[i] === "\n"),
-          );
-          const requested = [];
-          for (let count = 1 + Math.floor(next() * 4); count--;) {
-            let start = pick(indices),
-              end = pick(
-                next() < 0.15
-                  ? indices
-                  : indices.filter((index) => index >= start && index <= start + 12),
-              );
-            if (start > end) [start, end] = [end, start];
-            if ((operation === "copy" || operation === "cut") && start === end) continue;
-            requested.push([start, end]);
-          }
-          if (!requested.length) requested.push([0, oracle.length]);
-          if ((operation === "copy" || operation === "cut") && !oracle.length) continue;
-          editor.setSelectedBufferRanges(
-            requested.map(([start, end]) => [
-              pointAt(oracle, start, firstRow),
-              pointAt(oracle, end, firstRow),
-            ]),
-            { reversed: next() > 0.5, autoscroll: false },
-          );
-          const ranges = editor.getSelectionsOrderedByBufferPosition().map((selection) => {
-            const range = selection.getBufferRange();
-            return [offsetAt(oracle, range.start, firstRow), offsetAt(oracle, range.end, firstRow)];
-          });
-          trace.push({ operation, before: oracle, requested, ranges });
-          let context = `seed=${seed.toString(16)}, giant=${giant}, step=${step}, trace=${JSON.stringify(trace)}`;
-          assertEqual(ranges, unionRanges(requested), context + " merged selections");
-          const before = oracle,
-            beforeSelections = selections(editor);
-          if (operation === "copy" || operation === "cut") {
-            const copiedRanges = operation === "cut" ? unionRanges(ranges, true) : ranges;
-            const pieces = copiedRanges.map(([start, end]) => oracle.slice(start, end));
-            await command(editor, operation === "copy" ? "core:copy" : "core:cut");
-            assertEqual(
-              nativeText,
-              normalizeClipboard(pieces.join("\n")),
-              context + " native clipboard",
+      it(
+        `matches the string oracle through seeded clipboard/source/undo workflows ${seed.toString(16)} giant=${giant}`,
+        { timeout: 60000 },
+        async () => {
+          const next = random(seed),
+            pick = (values) => values[Math.floor(next() * values.length)];
+          const fragments = [
+            "Z",
+            "😀",
+            "e\u0301",
+            "\r",
+            "\n",
+            "\r\n",
+            "\t",
+            "\ud800",
+            "\u2028",
+            " α\n  β",
+            "",
+          ];
+          let oracle = "α\r\nbeta\rtab\t😀\nlast\u2028Z\n";
+          const state = create(oracle, giant);
+          const { editor, buffer, firstRow } = state;
+          const trace = [];
+          for (let step = 0; step < 60; step++) {
+            const operation = pick(["insert", "source", "copy", "cut", "paste"]);
+            const indices = Array.from({ length: oracle.length + 1 }, (_, i) => i).filter(
+              (i) => !(oracle[i - 1] === "\r" && oracle[i] === "\n"),
             );
-            if (operation === "cut")
-              oracle = replaceRanges(
-                oracle,
-                ranges,
-                ranges.map(() => ""),
-              );
-          } else if (operation === "paste") {
-            if (next() > 0.5 || !nativeText) await clipboard.write(pick(fragments));
-            const pieces =
-              clipboard.metadata?.selections?.length === ranges.length
-                ? clipboard.metadata.selections.map((selection) => selection.text)
-                : ranges.map(() => nativeText);
-            oracle = replaceRanges(oracle, ranges, pieces);
-            await command(editor, "editor:paste-without-reformatting");
-          } else {
-            const pieces = ranges.map(() => pick(fragments));
-            trace.at(-1).pieces = pieces;
-            if (operation === "source") {
-              buffer.setTextInIndependentRanges(
-                ranges.map(([start, end], index) => ({
-                  range: [pointAt(oracle, start, firstRow), pointAt(oracle, end, firstRow)],
-                  text: new PieceTree(pieces[index]),
-                })),
-              );
-              oracle = replaceRanges(oracle, ranges, pieces);
-            } else {
-              oracle = replaceRanges(
-                oracle,
-                ranges,
-                ranges.map(() => pieces[0]),
-              );
-              editor.insertText(pieces[0], {
-                autoIndent: false,
-                autoIndentNewline: false,
-                autoDecreaseIndent: false,
-                normalizeLineEndings: false,
-              });
+            const requested = [];
+            for (let count = 1 + Math.floor(next() * 4); count--;) {
+              let start = pick(indices),
+                end = pick(
+                  next() < 0.15
+                    ? indices
+                    : indices.filter((index) => index >= start && index <= start + 12),
+                );
+              if (start > end) [start, end] = [end, start];
+              if ((operation === "copy" || operation === "cut") && start === end) continue;
+              requested.push([start, end]);
             }
+            if (!requested.length) requested.push([0, oracle.length]);
+            if ((operation === "copy" || operation === "cut") && !oracle.length) continue;
+            editor.setSelectedBufferRanges(
+              requested.map(([start, end]) => [
+                pointAt(oracle, start, firstRow),
+                pointAt(oracle, end, firstRow),
+              ]),
+              { reversed: next() > 0.5, autoscroll: false },
+            );
+            const ranges = editor.getSelectionsOrderedByBufferPosition().map((selection) => {
+              const range = selection.getBufferRange();
+              return [
+                offsetAt(oracle, range.start, firstRow),
+                offsetAt(oracle, range.end, firstRow),
+              ];
+            });
+            trace.push({ operation, before: oracle, requested, ranges });
+            let context = `seed=${seed.toString(16)}, giant=${giant}, step=${step}, trace=${JSON.stringify(trace)}`;
+            assertEqual(ranges, unionRanges(requested), context + " merged selections");
+            const before = oracle,
+              beforeSelections = selections(editor);
+            if (operation === "copy" || operation === "cut") {
+              const copiedRanges = operation === "cut" ? unionRanges(ranges, true) : ranges;
+              const pieces = copiedRanges.map(([start, end]) => oracle.slice(start, end));
+              await command(editor, operation === "copy" ? "core:copy" : "core:cut");
+              assertEqual(
+                nativeText,
+                normalizeClipboard(pieces.join("\n")),
+                context + " native clipboard",
+              );
+              if (operation === "cut")
+                oracle = replaceRanges(
+                  oracle,
+                  ranges,
+                  ranges.map(() => ""),
+                );
+            } else if (operation === "paste") {
+              if (next() > 0.5 || !nativeText) await clipboard.write(pick(fragments));
+              const pieces =
+                clipboard.metadata?.selections?.length === ranges.length
+                  ? clipboard.metadata.selections.map((selection) => selection.text)
+                  : ranges.map(() => nativeText);
+              oracle = replaceRanges(oracle, ranges, pieces);
+              await command(editor, "editor:paste-without-reformatting");
+            } else {
+              const pieces = ranges.map(() => pick(fragments));
+              trace.at(-1).pieces = pieces;
+              if (operation === "source") {
+                buffer.setTextInIndependentRanges(
+                  ranges.map(([start, end], index) => ({
+                    range: [pointAt(oracle, start, firstRow), pointAt(oracle, end, firstRow)],
+                    text: new PieceTree(pieces[index]),
+                  })),
+                );
+                oracle = replaceRanges(oracle, ranges, pieces);
+              } else {
+                oracle = replaceRanges(
+                  oracle,
+                  ranges,
+                  ranges.map(() => pieces[0]),
+                );
+                editor.insertText(pieces[0], {
+                  autoIndent: false,
+                  autoIndentNewline: false,
+                  autoDecreaseIndent: false,
+                  normalizeLineEndings: false,
+                });
+              }
+            }
+            context = `seed=${seed.toString(16)}, giant=${giant}, step=${step}, trace=${JSON.stringify(trace)}`;
+            assertText(state, oracle, context);
+            if (before !== oracle) {
+              const afterSelections = selections(editor);
+              await command(editor, "core:undo");
+              assertText(state, before, context + " undo");
+              assertEqual(
+                selections(editor),
+                beforeSelections,
+                context + " undo selection geometry",
+              );
+              await command(editor, "core:redo");
+              assertText(state, oracle, context + " redo");
+              assertEqual(
+                selections(editor),
+                afterSelections,
+                context + " redo selection geometry",
+              );
+            } else if (operation === "copy" || operation === "source")
+              assertEqual(
+                selections(editor),
+                beforeSelections,
+                context + " nonmutating selections",
+              );
           }
-          context = `seed=${seed.toString(16)}, giant=${giant}, step=${step}, trace=${JSON.stringify(trace)}`;
-          assertText(state, oracle, context);
-          if (before !== oracle) {
-            const afterSelections = selections(editor);
-            await command(editor, "core:undo");
-            assertText(state, before, context + " undo");
-            assertEqual(selections(editor), beforeSelections, context + " undo selection geometry");
-            await command(editor, "core:redo");
-            assertText(state, oracle, context + " redo");
-            assertEqual(selections(editor), afterSelections, context + " redo selection geometry");
-          } else if (operation === "copy" || operation === "source")
-            assertEqual(selections(editor), beforeSelections, context + " nonmutating selections");
-        }
-      }, 60000);
+        },
+      );
     }
 
   it("cuts a line only once when two empty cursors select that same line", async () => {
@@ -331,14 +359,14 @@ describe("Large document editing workflow differentials", () => {
     );
     for (let repeat = 0; repeat < 4; repeat++) {
       await command(state.editor, "core:redo");
-      expect(state.editor.getSelections().length).toBe(2);
+      assert.equal(state.editor.getSelections().length, 2);
       assertText(state, "bg\n", "repeated adjacent redo");
       await command(state.editor, "core:undo");
       assertEqual(selections(state.editor), before, "repeated adjacent undo order");
     }
   });
 
-  it("copies immutable full-line unions without transient selection events, including readonly editors", async () => {
+  it("copies immutable full-line unions without transient selection events, including readonly editors", async (testContext) => {
     const state = create("  α😀\r\nlast", true),
       { editor } = state;
     editor.setSelectedBufferRanges([
@@ -353,14 +381,14 @@ describe("Large document editing workflow differentials", () => {
     ]);
     editor.setReadOnly(true);
     const before = selections(editor),
-      changed = jasmine.createSpy("selection changed");
+      changed = testContext.mock.fn();
     const subscription = editor.onDidChangeSelectionRange(changed);
     try {
       await command(editor, "core:copy");
-      expect(nativeText).toBe(normalizeClipboard("  α😀\r\n"));
-      expect(clipboard.metadata.fullLine).toBe(true);
-      expect(clipboard.metadata.selections).toBeUndefined();
-      expect(changed).not.toHaveBeenCalled();
+      assert.equal(nativeText, normalizeClipboard("  α😀\r\n"));
+      assert.equal(clipboard.metadata.fullLine, true);
+      assert.equal(clipboard.metadata.selections, undefined);
+      assert.ok(!(changed.mock.callCount() > 0));
       assertEqual(selections(editor), before, "readonly pure copy preserves selections");
     } finally {
       subscription.dispose();
@@ -406,8 +434,8 @@ describe("Large document editing workflow differentials", () => {
       const before = selections(editor);
       if (kind === "touching") {
         await command(editor, "core:copy");
-        expect(nativeText).toBe(normalizeClipboard("lp\nha"));
-        expect(clipboard.metadata.selections.length).toBe(2);
+        assert.equal(nativeText, normalizeClipboard("lp\nha"));
+        assert.equal(clipboard.metadata.selections.length, 2);
       }
       await command(editor, "core:cut");
       const cutText =
@@ -417,7 +445,7 @@ describe("Large document editing workflow differentials", () => {
             ? "p this\nlast"
             : "alpha\nkeep this\n";
       assertText(state, cutText, "cut union");
-      expect(clipboard.metadata.fullLine).toBe(kind === "eof");
+      assert.equal(clipboard.metadata.fullLine, kind === "eof");
       const cutSelections = selections(editor);
       await command(editor, "core:paste");
       assertText(state, text, "cut then paste roundtrip");
@@ -436,8 +464,8 @@ describe("Large document editing workflow differentials", () => {
     await state.editor.cutToEndOfBufferLine();
     await state.editor.getLastSelection().cut();
     assertText(state, "head\r\nkeep", "empty cut is a no-op");
-    expect(nativeText).toBe("previous");
-    expect(state.buffer.undo()).toBe(false);
+    assert.equal(nativeText, "previous");
+    assert.equal(state.buffer.undo(), false);
   });
 
   it("records the final merged markers for direct source batches (seed 5a17)", async () => {
@@ -471,7 +499,7 @@ describe("Large document editing workflow differentials", () => {
       },
     ]);
     const after = selections(editor);
-    expect(after.length).toBe(1);
+    assert.equal(after.length, 1);
     for (let repeat = 0; repeat < 3; repeat++) {
       await command(editor, "core:undo");
       assertText(state, "  ", "source batch undo");
@@ -499,23 +527,28 @@ describe("Large document editing workflow differentials", () => {
       { reversed: true },
     );
     const before = selections(editor),
-      finalizers = require("../src/text-buffer-marker-finalizers");
+      finalizers = require("../../src/text-buffer-marker-finalizers");
     const failure = new Error("Rejected marker finalization");
     const lease = finalizers.register(buffer, () => {
-      expect(editor.getSelections().length).toBe(1);
+      assert.equal(editor.getSelections().length, 1);
       throw failure;
     });
     try {
-      expect(() =>
-        buffer.delete([
-          [1, 0],
-          [1, 1],
-        ]),
-      ).toThrow(failure);
+      assert.throws(
+        () =>
+          buffer.delete([
+            [1, 0],
+            [1, 1],
+          ]),
+        (
+          (expected) => (error) =>
+            isDeepStrictEqual(error, expected)
+        )(failure),
+      );
       assertText(state, "xx", "failed finalizer source rollback");
       assertEqual(selections(editor), before, "failed finalizer marker and active cursor rollback");
-      expect(buffer.undo()).toBe(false);
-      expect(buffer.finalizingTransactionMarkers).toBe(false);
+      assert.equal(buffer.undo(), false);
+      assert.equal(buffer.finalizingTransactionMarkers, false);
     } finally {
       lease.dispose();
     }
@@ -528,7 +561,7 @@ describe("Large document editing workflow differentials", () => {
     assertEqual(selections(editor), before, "retry undo selection order");
   });
 
-  it("blocks text/history reentrancy, finalizes nesting once and skips no-op transactions", () => {
+  it("blocks text/history reentrancy, finalizes nesting once and skips no-op transactions", (testContext) => {
     const state = create("xx"),
       { editor, buffer } = state;
     editor.setSelectedBufferRanges([
@@ -542,16 +575,19 @@ describe("Large document editing workflow differentials", () => {
       ],
     ]);
     let calls = 0;
-    const update = jasmine.createSpy("selection marker update");
+    const update = testContext.mock.fn();
     const subscription = editor.selectionsMarkerLayer.onDidUpdate(update);
-    const lease = require("../src/text-buffer-marker-finalizers").register(buffer, () => {
+    const lease = require("../../src/text-buffer-marker-finalizers").register(buffer, () => {
       calls++;
       for (const mutation of [
         () => buffer.append("bad"),
         () => buffer.clearUndoStack(),
         () => buffer.transact(() => buffer.append("bad")),
       ])
-        expect(mutation).toThrowError(/marker finalization/);
+        assert.throws(
+          mutation,
+          (error) => error instanceof Error && /marker finalization/.test(error.message),
+        );
     });
     try {
       buffer.transact(() =>
@@ -562,31 +598,31 @@ describe("Large document editing workflow differentials", () => {
           ]),
         ),
       );
-      expect(calls).toBe(1);
-      expect(update.calls.count()).toBe(1);
+      assert.equal(calls, 1);
+      assert.equal(update.mock.callCount(), 1);
       buffer.transact(() => {});
       buffer.setTextInIndependentRanges([{ range: buffer.getRange(), text: new PieceTree("x") }]);
-      expect(calls).toBe(1);
+      assert.equal(calls, 1);
       editor.undo();
       assertText(state, "xx", "one real undo entry after no-op transactions");
-      expect(buffer.undo()).toBe(false);
+      assert.equal(buffer.undo(), false);
     } finally {
       lease.dispose();
       subscription.dispose();
     }
   });
 
-  it("disposes an editor's finalizer while a shared buffer remains alive", () => {
+  it("disposes an editor's finalizer while a shared buffer remains alive", (testContext) => {
     const state = create("xx"),
       { editor, buffer } = state;
     buffer.retain();
-    const merge = spyOn(editor, "mergeIntersectingSelections").and.callThrough();
+    const merge = testContext.mock.method(editor, "mergeIntersectingSelections");
     editor.destroy();
-    merge.calls.reset();
+    merge.mock.resetCalls();
     try {
       buffer.append("tail");
-      expect(merge).not.toHaveBeenCalled();
-      expect(buffer.getText()).toBe("xxtail");
+      assert.ok(!(merge.mock.callCount() > 0));
+      assert.equal(buffer.getText(), "xxtail");
     } finally {
       buffer.release();
     }
@@ -607,11 +643,11 @@ describe("Large document editing workflow differentials", () => {
     ]);
     const before = selections(editor),
       failure = new Error("Finalizer stopped edit");
-    const lease = require("../src/text-buffer-marker-finalizers").register(buffer, () => {
+    const lease = require("../../src/text-buffer-marker-finalizers").register(buffer, () => {
       throw failure;
     });
     try {
-      await expectAsync(
+      await assert.rejects(
         buffer.applyTextEdits([
           {
             range: [
@@ -621,10 +657,14 @@ describe("Large document editing workflow differentials", () => {
             text: new PieceTree(""),
           },
         ]),
-      ).toBeRejectedWith(failure);
+        (
+          (expected) => (error) =>
+            isDeepStrictEqual(error, expected)
+        )(failure),
+      );
       assertText(state, "xx", "streamed edit rollback");
       assertEqual(selections(editor), before, "streamed edit rollback markers");
-      expect(buffer.undo()).toBe(false);
+      assert.equal(buffer.undo(), false);
     } finally {
       lease.dispose();
     }
@@ -652,12 +692,17 @@ describe("Large document editing workflow differentials", () => {
       throw failure;
     });
     try {
-      expect(() =>
-        buffer.delete([
-          [0, 0],
-          [0, 1],
-        ]),
-      ).toThrow(failure);
+      assert.throws(
+        () =>
+          buffer.delete([
+            [0, 0],
+            [0, 1],
+          ]),
+        (
+          (expected) => (error) =>
+            isDeepStrictEqual(error, expected)
+        )(failure),
+      );
       assertText(state, "xx", "observer rollback text");
       assertEqual(selections(editor), before, "observer rollback live selections");
     } finally {
@@ -676,13 +721,16 @@ describe("Large document editing workflow differentials", () => {
           [0, 2],
         ],
       ]);
-      expect(events.every((selection) => editor.getSelections().includes(selection))).toBe(true);
+      assert.equal(
+        events.every((selection) => editor.getSelections().includes(selection)),
+        true,
+      );
       buffer.delete([
         [0, 0],
         [0, 1],
       ]);
       editor.undo();
-      expect(editor.getSelections().length).toBe(2);
+      assert.equal(editor.getSelections().length, 2);
     } finally {
       subscription.dispose();
     }
@@ -710,16 +758,17 @@ describe("Large document editing workflow differentials", () => {
         states.map(({ buffer }) => buffer.prepareReplaceAllMatches(/^x/, "")),
       );
       const lease = failed
-        ? require("../src/text-buffer-marker-finalizers").register(states[0].buffer, () => {
+        ? require("../../src/text-buffer-marker-finalizers").register(states[0].buffer, () => {
             throw Error("Coordinated marker observer failed");
           })
         : null;
       try {
         if (failed)
-          expect(() => TextBuffer.commitPreparedReplacements(plans)).toThrow(
-            jasmine.objectContaining({ committed: true, code: "ERR_REPLACE_OBSERVER_FAILED" }),
-          );
-        else expect(TextBuffer.commitPreparedReplacements(plans)).toBe(2);
+          assert.throws(() => TextBuffer.commitPreparedReplacements(plans), {
+            committed: true,
+            code: "ERR_REPLACE_OBSERVER_FAILED",
+          });
+        else assert.equal(TextBuffer.commitPreparedReplacements(plans), 2);
       } finally {
         lease?.dispose();
       }
@@ -727,8 +776,8 @@ describe("Large document editing workflow differentials", () => {
         const { editor, buffer } = states[index];
         assertText(states[index], "x", "coordinated source");
         const after = selections(editor);
-        expect(after.length).toBe(1);
-        expect(buffer.finalizingTransactionMarkers).toBe(false);
+        assert.equal(after.length, 1);
+        assert.equal(buffer.finalizingTransactionMarkers, false);
         editor.undo();
         assertText(states[index], "xx", "coordinated undo");
         assertEqual(selections(editor), before[index], "coordinated undo markers");
@@ -745,7 +794,7 @@ describe("Large document editing workflow differentials", () => {
         [1, 0],
         [1, 4],
       ]);
-      clipboardBridge.readText.and.callFake((type) =>
+      clipboardBridge.readText.mock.mockImplementation((type) =>
         type === "selection" ? Promise.resolve("") : gate.promise,
       );
       const pending = state.editor.pasteText({ autoIndent: false, normalizeLineEndings: false });
@@ -777,7 +826,7 @@ describe("Large document editing workflow differentials", () => {
       ]);
       const before = selections(state.editor),
         gate = deferred();
-      clipboardBridge.writeText.and.callFake((value, type) =>
+      clipboardBridge.writeText.mock.mockImplementation((value, type) =>
         type === "selection"
           ? Promise.resolve()
           : gate.promise.then(() => {
@@ -792,7 +841,11 @@ describe("Large document editing workflow differentials", () => {
         else state.buffer.append("!", { normalizeLineEndings: false });
         gate.resolve();
       }
-      if (action === "failure") await expectAsync(pending).toBeRejectedWithError(/refused/);
+      if (action === "failure")
+        await assert.rejects(
+          pending,
+          (error) => error instanceof Error && /refused/.test(error.message),
+        );
       else await pending;
       assertText(
         state,
@@ -801,7 +854,7 @@ describe("Large document editing workflow differentials", () => {
       );
       if (action === "failure")
         assertEqual(selections(state.editor), before, "failed cut selections");
-      if (action !== "edit") expect(state.buffer.undo()).toBe(false);
+      if (action !== "edit") assert.equal(state.buffer.undo(), false);
     });
 
   it("refuses whole-document clipboard materialization before native writes and keeps undo usable", async () => {
@@ -809,15 +862,21 @@ describe("Large document editing workflow differentials", () => {
     state.editor.selectAll();
     const before = selections(state.editor),
       snapshot = state.buffer.getTextSnapshot();
-    expect(() => state.editor.copySelectedText()).toThrowError(/clipboard string limit/);
-    expect(() => state.editor.cutSelectedText()).toThrowError(/clipboard string limit/);
-    expect(writes).toEqual([]);
-    expect(state.buffer.getTextSnapshot().equals(snapshot)).toBe(true);
+    assert.throws(
+      () => state.editor.copySelectedText(),
+      (error) => error instanceof Error && /clipboard string limit/.test(error.message),
+    );
+    assert.throws(
+      () => state.editor.cutSelectedText(),
+      (error) => error instanceof Error && /clipboard string limit/.test(error.message),
+    );
+    assert.deepEqual(writes, []);
+    assert.equal(state.buffer.getTextSnapshot().equals(snapshot), true);
     assertEqual(selections(state.editor), before, "clipboard refusal selections");
     state.editor.setCursorBufferPosition(state.buffer.getEndPosition());
     state.editor.insertText("new", { normalizeLineEndings: false });
     await command(state.editor, "core:undo");
-    expect(state.buffer.getTextSnapshot().equals(snapshot)).toBe(true);
+    assert.equal(state.buffer.getTextSnapshot().equals(snapshot), true);
     await command(state.editor, "core:redo");
     assertText(state, "tail😀\r\nnew", "redo after refused clipboard operation");
   });

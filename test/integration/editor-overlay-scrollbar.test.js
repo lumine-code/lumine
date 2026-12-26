@@ -1,8 +1,11 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("Editor overlay scrollbars", () => {
   let editor, element, component, itemViews;
 
   beforeEach(() => {
-    jasmine.useRealClock();
+    // The factory reapplies scoped settings when the editor enters the DOM.
+    lumine.config.set("editor.softWrap", false);
     editor = lumine.workspace.buildTextEditor({ autoHeight: false, softWrapped: false });
     editor.setText("long source line ".repeat(20) + "\n" + "row\n".repeat(100));
     element = editor.getElement();
@@ -10,7 +13,7 @@ describe("Editor overlay scrollbars", () => {
     itemViews = document.createElement("div");
     itemViews.className = "item-views";
     itemViews.appendChild(element);
-    jasmine.attachToDOM(itemViews);
+    attachToDOM(itemViews);
     element.setUpdatedSynchronously(true);
     component = element.component;
     editor.setSoftWrapped(false);
@@ -40,21 +43,22 @@ describe("Editor overlay scrollbars", () => {
     editor.setSoftWrapped(true);
     component.updateSync();
     const viewportWidth = component.getScrollContainerWidth();
-    expect(component.getScrollContainerClientWidth()).toBe(viewportWidth);
-    expect(component.getContentViewportWidth()).toBe(viewportWidth - 12);
-    expect(editor.getEditorWidthInChars()).toBe(
+    assert.equal(component.getScrollContainerClientWidth(), viewportWidth);
+    assert.equal(component.getContentViewportWidth(), viewportWidth - 12);
+    assert.equal(
+      editor.getEditorWidthInChars(),
       Math.floor((viewportWidth - 12) / component.getBaseCharacterWidth()),
     );
-    expect(component.getScrollWidth()).toBe(viewportWidth);
+    assert.equal(component.getScrollWidth(), viewportWidth);
     const wrappingWidth = editor.getEditorWidthInChars();
     component.didBlur({ relatedTarget: null });
     component.didFocus();
     component.updateSync();
-    expect(editor.getEditorWidthInChars()).toBe(wrappingWidth);
+    assert.equal(editor.getEditorWidthInChars(), wrappingWidth);
     editor.setText("short");
     component.updateSync();
-    expect(component.canScrollVertically()).toBe(false);
-    expect(component.getContentViewportWidth()).toBe(component.getScrollContainerWidth() - 12);
+    assert.equal(component.canScrollVertically(), false);
+    assert.equal(component.getContentViewportWidth(), component.getScrollContainerWidth() - 12);
   });
 
   for (const layout of ["overlay", "gutter"]) {
@@ -63,53 +67,54 @@ describe("Editor overlay scrollbars", () => {
       editor.update({ scrollPastEnd: false });
       component.updateSync();
       const inset = layout === "overlay" ? 12 : 0;
-      expect(component.canScrollHorizontally()).toBeTrue();
-      expect(lumine.scrollbars.getGeometry(element).scrollEndInset).toBe(inset);
-      expect(component.lastScrollGeometry.scrollEndInset).toBe(inset);
-      expect(component.getScrollHeight()).toBe(component.getContentHeight() + inset);
+      assert.equal(component.canScrollHorizontally(), true);
+      assert.equal(lumine.scrollbars.getGeometry(element).scrollEndInset, inset);
+      assert.equal(component.lastScrollGeometry.scrollEndInset, inset);
+      assert.equal(component.getScrollHeight(), component.getContentHeight() + inset);
       component.setScrollTop(component.getMaxScrollTop());
       component.updateSync();
-      expect(component.getContentHeight() - component.getScrollTop()).toBeLessThanOrEqual(
-        component.getContentViewportHeight() + 1,
+      assert.ok(
+        component.getContentHeight() - component.getScrollTop() <=
+          component.getContentViewportHeight() + 1,
       );
       editor.setSoftWrapped(true);
       component.updateSync();
-      expect(component.canScrollHorizontally()).toBeFalse();
-      expect(lumine.scrollbars.getGeometry(element).scrollEndInset).toBe(0);
+      assert.equal(component.canScrollHorizontally(), false);
+      assert.equal(lumine.scrollbars.getGeometry(element).scrollEndInset, 0);
     });
 
     it(`gives the ${layout} intersection to the full-height vertical rail and public geometry`, () => {
       element.dataset.scrollbarLayout = layout;
       component.updateSync();
-      expect(component.canScrollHorizontally()).toBeTrue();
-      expect(component.canScrollVertically()).toBeTrue();
+      assert.equal(component.canScrollHorizontally(), true);
+      assert.equal(component.canScrollVertically(), true);
       const vertical = component.refs.verticalScrollbar.element;
       const horizontal = component.refs.horizontalScrollbar.element;
       const container = component.refs.scrollContainer.getBoundingClientRect();
       const v = vertical.getBoundingClientRect();
       const h = horizontal.getBoundingClientRect();
       const geometry = lumine.scrollbars.getGeometry(element);
-      expect(v.height).toBe(geometry.verticalTrackSize);
-      expect(h.width).toBe(geometry.horizontalTrackSize);
-      expect(v.bottom).toBe(container.bottom);
-      expect(h.right).toBe(v.left);
-      expect(component.refs.scrollContainer.querySelector(".scrollbar-corner")).toBeNull();
-      expect(geometry.viewportHeight).toBe(container.height - (layout === "gutter" ? 12 : 0));
+      assert.equal(v.height, geometry.verticalTrackSize);
+      assert.equal(h.width, geometry.horizontalTrackSize);
+      assert.equal(v.bottom, container.bottom);
+      assert.equal(h.right, v.left);
+      assert.equal(component.refs.scrollContainer.querySelector(".scrollbar-corner"), null);
+      assert.equal(geometry.viewportHeight, container.height - (layout === "gutter" ? 12 : 0));
       const x = v.left + v.width / 2;
       const y = container.bottom - 2;
       const cornerTarget = document.elementFromPoint(x, y);
-      expect(cornerTarget).toBe(vertical);
+      assert.equal(cornerTarget, vertical);
       pointer(cornerTarget, "pointerdown", x, y);
       // Editor limits round to CSS pixels; the shared rail keeps fractional geometry.
-      expect(Math.round(component.getScrollTop())).toBe(component.getMaxScrollTop());
-      expect(component.getScrollLeft()).toBe(0);
+      assert.equal(Math.round(component.getScrollTop()), component.getMaxScrollTop());
+      assert.equal(component.getScrollLeft(), 0);
       pointer(cornerTarget, "pointerup", x, y);
       component.setScrollTop(component.getMaxScrollTop());
       component.setScrollLeft(component.getMaxScrollLeft());
       component.updateSync();
       const target = document.elementFromPoint(x, y);
-      expect(target).toBe(component.refs.verticalScrollbar.scrollbar.thumb);
-      expect(horizontal.contains(target)).toBeFalse();
+      assert.equal(target, component.refs.verticalScrollbar.scrollbar.thumb);
+      assert.equal(horizontal.contains(target), false);
     });
   }
 
@@ -123,13 +128,13 @@ describe("Editor overlay scrollbars", () => {
       element.dataset.scrollbarKind = kind;
       editor.setText("long source line ".repeat(20));
       component.updateSync();
-      expect(component.canScrollVertically()).toBeFalse();
-      expect(component.canScrollHorizontally()).toBeTrue();
-      expect(component.getContentViewportWidth()).toBe(component.getScrollContainerWidth() - 12);
+      assert.equal(component.canScrollVertically(), false);
+      assert.equal(component.canScrollHorizontally(), true);
+      assert.equal(component.getContentViewportWidth(), component.getScrollContainerWidth() - 12);
       const container = component.refs.scrollContainer.getBoundingClientRect();
       const horizontal = component.refs.horizontalScrollbar.element.getBoundingClientRect();
-      expect(horizontal.right).toBe(container.right - inset);
-      expect(horizontal.width).toBe(lumine.scrollbars.getGeometry(element).horizontalTrackSize);
+      assert.equal(horizontal.right, container.right - inset);
+      assert.equal(horizontal.width, lumine.scrollbars.getGeometry(element).horizontalTrackSize);
     });
   }
 
@@ -143,13 +148,13 @@ describe("Editor overlay scrollbars", () => {
       element.dataset.scrollbarKind = "panel";
       component.updateSync();
       const after = lumine.scrollbars.getGeometry(element);
-      expect(after.viewportWidth).toBe(before.viewportWidth);
-      expect(after.viewportHeight).toBe(before.viewportHeight);
-      expect(after.scrollWidth).toBe(before.scrollWidth);
-      expect(after.scrollHeight).toBe(before.scrollHeight);
-      expect(after.horizontalTrackSize).toBe(before.horizontalTrackSize + 12);
-      expect(snapshots.length).toBe(1);
-      expect(snapshots[0].horizontalTrackSize).toBe(after.horizontalTrackSize);
+      assert.equal(after.viewportWidth, before.viewportWidth);
+      assert.equal(after.viewportHeight, before.viewportHeight);
+      assert.equal(after.scrollWidth, before.scrollWidth);
+      assert.equal(after.scrollHeight, before.scrollHeight);
+      assert.equal(after.horizontalTrackSize, before.horizontalTrackSize + 12);
+      assert.equal(snapshots.length, 1);
+      assert.equal(snapshots[0].horizontalTrackSize, after.horizontalTrackSize);
     } finally {
       subscription.dispose();
     }
@@ -164,45 +169,43 @@ describe("Editor overlay scrollbars", () => {
       const trackSize = horizontal ? bounds.width : bounds.height;
       const thumbSize = horizontal ? thumb.width : thumb.height;
       const maximum = horizontal ? component.getMaxScrollLeft() : component.getMaxScrollTop();
-      expect(maximum).toBeGreaterThan(0);
+      assert.ok(maximum > 0);
       const offset = trackSize * 0.7;
       const expected =
         Math.max(0, Math.min(1, (offset - thumbSize / 2) / (trackSize - thumbSize))) * maximum;
       component.scrollAnimator.scrollBy({ x: 30, y: 30, duration: 120 });
-      expect(component.scrollAnimator.isAnimating()).toBe(true);
+      assert.equal(component.scrollAnimator.isAnimating(), true);
       const x = horizontal ? bounds.left + offset : bounds.left + bounds.width / 2;
       const y = horizontal ? bounds.top + bounds.height / 2 : bounds.top + offset;
       pointer(rail, "pointerdown", x, y);
-      expect(component.scrollAnimator.isAnimating()).toBe(false);
-      expect(horizontal ? component.getScrollLeft() : component.getScrollTop()).toBeCloseTo(
-        expected,
-        0,
+      assert.equal(component.scrollAnimator.isAnimating(), false);
+      assert.ok(
+        Math.round(
+          Math.abs((horizontal ? component.getScrollLeft() : component.getScrollTop()) - expected) *
+            10,
+        ) <= 5,
       );
-      expect(horizontal ? rail.scrollLeft : rail.scrollTop).toBe(0);
+      assert.equal(horizontal ? rail.scrollLeft : rail.scrollTop, 0);
       pointer(rail, "pointerup", x, y);
     });
   }
 
-  it("updates thumb transforms without reading rail layout or native offsets on scroll-only frames", () => {
+  it("updates thumb transforms without reading rail layout or native offsets on scroll-only frames", (t) => {
     if (component.updateScheduled) component.updateSync();
     const vertical = component.refs.verticalScrollbar;
     const horizontal = component.refs.horizontalScrollbar;
-    const verticalRect = spyOn(vertical.element, "getBoundingClientRect").and.callThrough();
-    const horizontalRect = spyOn(horizontal.element, "getBoundingClientRect").and.callThrough();
-    const verticalOffset = spyOnProperty(vertical.element, "scrollTop", "set").and.callThrough();
-    const horizontalOffset = spyOnProperty(
-      horizontal.element,
-      "scrollLeft",
-      "set",
-    ).and.callThrough();
+    const verticalRect = t.mock.method(vertical.element, "getBoundingClientRect");
+    const horizontalRect = t.mock.method(horizontal.element, "getBoundingClientRect");
+    const verticalOffset = t.mock.setter(vertical.element, "scrollTop");
+    const horizontalOffset = t.mock.setter(horizontal.element, "scrollLeft");
     component.scrollAnimator.scrollBy({ x: 10, y: 10, duration: 120 });
     component.scrollAnimator.advance(1000 / 60);
-    expect(vertical.props.scrollTop).toBe(component.getScrollTop());
-    expect(horizontal.props.scrollLeft).toBe(component.getScrollLeft());
-    expect(verticalRect).not.toHaveBeenCalled();
-    expect(horizontalRect).not.toHaveBeenCalled();
-    expect(verticalOffset).not.toHaveBeenCalled();
-    expect(horizontalOffset).not.toHaveBeenCalled();
+    assert.equal(vertical.props.scrollTop, component.getScrollTop());
+    assert.equal(horizontal.props.scrollLeft, component.getScrollLeft());
+    assert.ok(!(verticalRect.mock.callCount() > 0));
+    assert.ok(!(horizontalRect.mock.callCount() > 0));
+    assert.ok(!(verticalOffset.mock.callCount() > 0));
+    assert.ok(!(horizontalOffset.mock.callCount() > 0));
   });
 
   it("changes theme thickness in place and keeps the chosen logical position", () => {
@@ -212,12 +215,12 @@ describe("Editor overlay scrollbars", () => {
     element.style.setProperty("--scrollbar-size-editor", "18px");
     component.didUpdateScrollbarStyles();
     component.updateSync();
-    expect(component.refs.verticalScrollbar).toBe(vertical);
-    expect(component.getVerticalScrollbarWidth()).toBe(18);
-    expect(component.getContentViewportWidth()).toBe(component.getScrollContainerWidth() - 18);
-    expect(component.getScrollTop()).toBe(100.25);
-    expect(vertical.props.scrollTop).toBe(100.25);
-    expect(vertical.element.getBoundingClientRect().width).toBe(18);
+    assert.equal(component.refs.verticalScrollbar, vertical);
+    assert.equal(component.getVerticalScrollbarWidth(), 18);
+    assert.equal(component.getContentViewportWidth(), component.getScrollContainerWidth() - 18);
+    assert.equal(component.getScrollTop(), 100.25);
+    assert.equal(vertical.props.scrollTop, 100.25);
+    assert.equal(vertical.element.getBoundingClientRect().width, 18);
   });
 
   it("publishes changed row geometry even when total height stays the same, without notifying on thumb movement", () => {
@@ -226,7 +229,7 @@ describe("Editor overlay scrollbars", () => {
     try {
       component.setScrollTop(10);
       component.updateSync();
-      expect(snapshots).toEqual([]);
+      assert.deepEqual(snapshots, []);
       const items = [20, 40].map((height, index) => {
         const item = document.createElement("div");
         item.style.height = height + "px";
@@ -247,9 +250,9 @@ describe("Editor overlay scrollbars", () => {
       element.setUpdatedSynchronously(false);
       for (const { decoration } of items) component.invalidateBlockDecorationDimensions(decoration);
       component.updateSync();
-      expect(component.getScrollHeight()).toBe(height);
-      expect(snapshots.length).toBe(1);
-      expect(snapshots[0].rowGeometryVersion).toBeGreaterThan(version);
+      assert.equal(component.getScrollHeight(), height);
+      assert.equal(snapshots.length, 1);
+      assert.ok(snapshots[0].rowGeometryVersion > version);
     } finally {
       subscription.dispose();
     }

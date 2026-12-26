@@ -1,6 +1,15 @@
-const InputDialog = require("../src/input-dialog");
-const SelectList = require("../src/select-list");
-const { buildKeydownEvent } = require("./keymap-spec-helpers/helpers");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+
+function isCloseTo(actual, expected, precision = 2) {
+  if (actual === null || expected === null) throw new TypeError("Expected numbers");
+  if (Math.abs(expected) === Infinity) return actual === expected;
+  const scale = 10 ** (precision + 1);
+  return Math.round(Math.abs(expected - actual) * scale) <= (10 ** -precision / 2) * scale;
+}
+const InputDialog = require("../../src/input-dialog");
+const SelectList = require("../../src/select-list");
+const { buildKeydownEvent } = require("../../spec/keymap-spec-helpers/helpers");
 
 describe("InputDialog", () => {
   let host, view;
@@ -24,7 +33,7 @@ describe("InputDialog", () => {
   }
 
   beforeEach(() => {
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    attachToDOM(lumine.views.getView(lumine.workspace));
   });
 
   afterEach(async () => {
@@ -53,7 +62,7 @@ describe("InputDialog", () => {
         frames: 30,
         description: "input dialog scrollbar",
       });
-      expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
+      assert.ok(dialog.scrollHeight > dialog.clientHeight);
       const selector = ":scope > [data-scrollbar-chrome] > .vertical.is-scrollable";
       await waitForFrames(() => panel.querySelector(selector)?.getClientRects().length, {
         frames: 30,
@@ -62,10 +71,10 @@ describe("InputDialog", () => {
       const track = panel.querySelector(selector);
       const bounds = dialog.getBoundingClientRect();
       const rail = track.getBoundingClientRect();
-      expect(rail.top).toBeCloseTo(bounds.top, 0);
-      expect(rail.right).toBeCloseTo(bounds.right, 0);
-      expect(rail.height).toBeCloseTo(bounds.height, 0);
-      expect(getComputedStyle(track).cursor).toBe("default");
+      assert.ok(isCloseTo(rail.top, bounds.top, 0));
+      assert.ok(isCloseTo(rail.right, bounds.right, 0));
+      assert.ok(isCloseTo(rail.height, bounds.height, 0));
+      assert.equal(getComputedStyle(track).cursor, "default");
     } finally {
       theme.remove();
     }
@@ -74,53 +83,65 @@ describe("InputDialog", () => {
   describe("bounded selection prefills", () => {
     let editor;
 
-    beforeEach(() => {
+    beforeEach((t) => {
       editor = lumine.workspace.buildTextEditor();
-      spyOn(lumine.workspace, "getActiveTextEditor").and.returnValue(editor);
+      t.mock.method(
+        lumine.workspace,
+        "getActiveTextEditor",
+        ((value) => () => {
+          return value;
+        })(editor),
+      );
       view = createInputDialog({});
       view.setQuery("previous query");
     });
 
     afterEach(() => editor.destroy());
 
-    it("rejects multiline CRLF selections before reading their text", () => {
+    it("rejects multiline CRLF selections before reading their text", (t) => {
       editor.setText("first\r\nsecond");
       editor.selectAll();
-      const read = spyOn(editor, "getSelectedText").and.throwError("unexpected text read");
+      const read = t.mock.method(editor, "getSelectedText", () => {
+        throw new Error("unexpected text read");
+      });
 
-      expect(view.setQueryFromSelection()).toBe(false);
-      expect(read).not.toHaveBeenCalled();
-      expect(view.getQuery()).toBe("previous query");
+      assert.equal(view.setQueryFromSelection(), false);
+      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(view.getQuery(), "previous query");
     });
 
-    it("rejects oversized single-line selection metadata without materialization", () => {
+    it("rejects oversized single-line selection metadata without materialization", (t) => {
       editor.setText("short");
       editor.selectAll();
-      spyOn(editor.getBuffer(), "characterIndexForPosition").and.callFake((point) =>
+      t.mock.method(editor.getBuffer(), "characterIndexForPosition", (point) =>
         point.column === 0 ? 0 : 512 * 1024 * 1024,
       );
-      const read = spyOn(editor, "getSelectedText").and.throwError("unexpected text read");
+      const read = t.mock.method(editor, "getSelectedText", () => {
+        throw new Error("unexpected text read");
+      });
 
-      expect(view.setQueryFromSelection()).toBe(false);
-      expect(read).not.toHaveBeenCalled();
-      expect(view.getQuery()).toBe("previous query");
+      assert.equal(view.setQueryFromSelection(), false);
+      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(view.getQuery(), "previous query");
     });
 
-    it("accepts the inclusive UTF-16 budget and preserves Unicode exactly", () => {
+    it("accepts the inclusive UTF-16 budget and preserves Unicode exactly", (t) => {
       const text = `${"x".repeat(4092)}😀e\u0301`;
       editor.setText(text);
       editor.selectAll();
 
-      expect(view.setQueryFromSelection()).toBe(true);
-      expect(view.getQuery()).toBe(text);
-      expect(view.getQueryEditor().getSelectedText()).toBe(text);
+      assert.equal(view.setQueryFromSelection(), true);
+      assert.equal(view.getQuery(), text);
+      assert.equal(view.getQueryEditor().getSelectedText(), text);
 
       editor.insertText(`${text}x`);
       editor.selectAll();
-      const read = spyOn(editor, "getSelectedText").and.throwError("unexpected text read");
-      expect(view.setQueryFromSelection()).toBe(false);
-      expect(read).not.toHaveBeenCalled();
-      expect(view.getQuery()).toBe(text);
+      const read = t.mock.method(editor, "getSelectedText", () => {
+        throw new Error("unexpected text read");
+      });
+      assert.equal(view.setQueryFromSelection(), false);
+      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(view.getQuery(), text);
     });
 
     it("prefills from the last selection even when an earlier selection exceeds the budget", () => {
@@ -137,15 +158,17 @@ describe("InputDialog", () => {
         ],
       ]);
 
-      expect(view.setQueryFromSelection()).toBe(true);
-      expect(view.getQuery()).toBe("Zażółć😀");
+      assert.equal(view.setQueryFromSelection(), true);
+      assert.equal(view.getQuery(), "Zażółć😀");
     });
 
-    it("keeps the query for an empty selection without reading text", () => {
-      const read = spyOn(editor, "getSelectedText").and.throwError("unexpected text read");
-      expect(view.setQueryFromSelection()).toBe(false);
-      expect(read).not.toHaveBeenCalled();
-      expect(view.getQuery()).toBe("previous query");
+    it("keeps the query for an empty selection without reading text", (t) => {
+      const read = t.mock.method(editor, "getSelectedText", () => {
+        throw new Error("unexpected text read");
+      });
+      assert.equal(view.setQueryFromSelection(), false);
+      assert.ok(!(read.mock.callCount() > 0));
+      assert.equal(view.getQuery(), "previous query");
     });
   });
 
@@ -155,27 +178,27 @@ describe("InputDialog", () => {
       view = createInputDialog({});
       const queryEditor = view.getQueryEditor();
 
-      expect(view.component).toBeNull();
-      expect(view.element).toBeUndefined();
-      expect(lumine.textEditors.roleFor(queryEditor)).toBeNull();
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
+      assert.equal(view.component, null);
+      assert.equal(view.element, undefined);
+      assert.equal(lumine.textEditors.roleFor(queryEditor), null);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
 
       const element = view.getElement();
-      expect(view.getElement()).toBe(element);
-      expect(view.component).not.toBeNull();
-      expect(element.isConnected).toBe(false);
-      expect(lumine.textEditors.roleFor(queryEditor)).toBeNull();
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
+      assert.equal(view.getElement(), element);
+      assert.notEqual(view.component, null);
+      assert.equal(element.isConnected, false);
+      assert.equal(lumine.textEditors.roleFor(queryEditor), null);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
 
       lumine.workspace.getElement().appendChild(element);
-      expect(lumine.textEditors.roleFor(queryEditor)).toBe("input");
+      assert.equal(lumine.textEditors.roleFor(queryEditor), "input");
       element.remove();
-      expect(lumine.textEditors.roleFor(queryEditor)).toBeNull();
+      assert.equal(lumine.textEditors.roleFor(queryEditor), null);
 
-      expect(view.isDestroyed()).toBe(false);
+      assert.equal(view.isDestroyed(), false);
 
       await view.destroy();
-      expect(view.isDestroyed()).toBe(true);
+      assert.equal(view.isDestroyed(), true);
       view = null;
     });
 
@@ -200,43 +223,47 @@ describe("InputDialog", () => {
         "getCrumb",
         "setCrumb",
       ]) {
-        expect(view[method]).withContext(method).toBeUndefined();
+        assert.equal(view[method], undefined, method);
       }
     });
 
     it("rejects modal options when building a detached model", () => {
-      expect(() => createInputDialog({ crumb: "Step" })).toThrowError(
-        TypeError,
-        /'crumb' is a modal host option/,
+      assert.throws(
+        () => createInputDialog({ crumb: "Step" }),
+        (error) =>
+          error instanceof TypeError && /'crumb' is a modal host option/.test(error.message),
       );
-      expect(() =>
-        createInputDialog({ panelItem: document.createElement("section") }),
-      ).toThrowError(TypeError, /'panelItem' is a modal host option/);
-      expect(() => createInputDialog({ className: "dialog-spec" })).toThrowError(
-        TypeError,
-        /'className' is a modal host option/,
+      assert.throws(
+        () => createInputDialog({ panelItem: document.createElement("section") }),
+        (error) =>
+          error instanceof TypeError && /'panelItem' is a modal host option/.test(error.message),
+      );
+      assert.throws(
+        () => createInputDialog({ className: "dialog-spec" }),
+        (error) =>
+          error instanceof TypeError && /'className' is a modal host option/.test(error.message),
       );
     });
 
-    it("lets a host borrow the complete model through a caller-owned interactive item", async () => {
+    it("lets a host borrow the complete model through a caller-owned interactive item", async (t) => {
       view = createInputDialog({});
       const item = document.createElement("section");
       const button = document.createElement("button");
       item.appendChild(view.getElement());
       item.appendChild(button);
       host = lumine.workspace.addInputDialog(view, { item });
-      const cancel = jasmine.createSpy("cancel");
+      const cancel = t.mock.fn();
       host.onDidCancel(cancel);
 
-      expect(host.getModel()).toBe(view);
-      expect(host.getPanel().getItem()).toBe(item);
-      expect(host.getPanel().getElement().contains(view.getElement())).toBe(true);
+      assert.equal(host.getModel(), view);
+      assert.equal(host.getPanel().getItem(), item);
+      assert.equal(host.getPanel().getElement().contains(view.getElement()), true);
 
       host.show();
       button.focus();
       await new Promise(requestAnimationFrame);
-      expect(cancel).not.toHaveBeenCalled();
-      expect(host.isVisible()).toBe(true);
+      assert.ok(!(cancel.mock.callCount() > 0));
+      assert.equal(host.isVisible(), true);
     });
 
     it("publishes query changes through a Disposable event", () => {
@@ -246,9 +273,9 @@ describe("InputDialog", () => {
 
       view.getQueryEditor().setText("alpha");
 
-      expect(changes.length).toBe(1);
-      expect(changes[0].query).toBe("alpha");
-      expect(changes[0].dialog).toBe(view);
+      assert.equal(changes.length, 1);
+      assert.equal(changes[0].query, "alpha");
+      assert.equal(changes[0].dialog, view);
       subscription.dispose();
     });
 
@@ -266,9 +293,9 @@ describe("InputDialog", () => {
       await lumine.commands.dispatch(element, "select-list:restore-query");
       await view.runAction("spec:stay");
 
-      expect(view.getQuery()).toBe("embedded");
-      expect(view.isDestroyed()).toBe(false);
-      expect(lumine.workspace.getModalPanels()).toEqual(panels);
+      assert.equal(view.getQuery(), "embedded");
+      assert.equal(view.isDestroyed(), false);
+      assert.deepEqual(lumine.workspace.getModalPanels(), panels);
     });
 
     it("offers named getters and setters for presentation state", async () => {
@@ -283,12 +310,12 @@ describe("InputDialog", () => {
       await view.setHeaderElement(header);
       await view.setContentElement(content);
 
-      expect(view.getStatus()).toEqual({ type: "warning", message: "Careful" });
-      expect(view.getInfoMessage()).toBe("Info");
-      expect(view.getLoadingState()).toEqual({ message: "Loading", badge: 2 });
-      expect(view.getPlaceholderText()).toBe("Search");
-      expect(view.getHeaderElement()).toBe(header);
-      expect(view.getContentElement()).toBe(content);
+      assert.deepEqual(view.getStatus(), { type: "warning", message: "Careful" });
+      assert.equal(view.getInfoMessage(), "Info");
+      assert.deepEqual(view.getLoadingState(), { message: "Loading", badge: 2 });
+      assert.equal(view.getPlaceholderText(), "Search");
+      assert.equal(view.getHeaderElement(), header);
+      assert.equal(view.getContentElement(), content);
     });
   });
 
@@ -296,26 +323,26 @@ describe("InputDialog", () => {
     it("renders a query editor with the input-dialog root class", () => {
       view = createInputDialog({});
       const element = view.getElement();
-      expect(element.classList.contains("input-dialog")).toBe(true);
-      expect(element.classList.contains("dialog-form")).toBe(true);
-      expect(element.classList.contains("select-list")).toBe(false);
-      expect(view.getQueryEditor()).toBeDefined();
-      expect(element.querySelector("ol")).toBeNull();
+      assert.equal(element.classList.contains("input-dialog"), true);
+      assert.equal(element.classList.contains("dialog-form"), true);
+      assert.equal(element.classList.contains("select-list"), false);
+      assert.notEqual(view.getQueryEditor(), undefined);
+      assert.equal(element.querySelector("ol"), null);
     });
 
     it("hosts a caller-owned content element and preserves it across updates", async () => {
       const content = document.createElement("div");
       content.className = "dialog-body";
       view = createInputDialog({ contentElement: content });
-      expect(view.getElement().contains(content)).toBe(true);
+      assert.equal(view.getElement().contains(content), true);
 
       await view.update({ infoMessage: "changed" });
-      expect(view.getElement().contains(content)).toBe(true);
+      assert.equal(view.getElement().contains(content), true);
 
       const replacement = document.createElement("div");
       await view.update({ contentElement: replacement });
-      expect(view.getElement().contains(content)).toBe(false);
-      expect(view.getElement().contains(replacement)).toBe(true);
+      assert.equal(view.getElement().contains(content), false);
+      assert.equal(view.getElement().contains(replacement), true);
     });
 
     it("shows one message at a time, loading over status over info", async () => {
@@ -326,19 +353,20 @@ describe("InputDialog", () => {
         infoMessage: "fyi",
         loadingMessage: "wait",
       });
-      expect(view.getElement().querySelector(".loading-message").textContent).toBe("wait");
-      expect(view.getElement().querySelector(".status-message")).toBeNull();
-      expect(view.getElement().querySelector(".info-message")).toBeNull();
+      assert.equal(view.getElement().querySelector(".loading-message").textContent, "wait");
+      assert.equal(view.getElement().querySelector(".status-message"), null);
+      assert.equal(view.getElement().querySelector(".info-message"), null);
 
       await view.update({ loadingMessage: null });
-      expect(view.getElement().querySelector(".status-message").textContent).toBe("boom");
-      expect(
+      assert.equal(view.getElement().querySelector(".status-message").textContent, "boom");
+      assert.equal(
         view.getElement().querySelector(".status-message").classList.contains("text-error"),
-      ).toBe(true);
+        true,
+      );
 
       // Clearing the overlay uncovers the resting line the dialog never lost.
       await view.update({ status: null });
-      expect(view.getElement().querySelector(".info-message").textContent).toBe("fyi");
+      assert.equal(view.getElement().querySelector(".info-message").textContent, "fyi");
     });
 
     it("clears a status on the next keystroke unless it is sticky", async () => {
@@ -358,11 +386,11 @@ describe("InputDialog", () => {
       // Nothing to poll for here — a sticky status is expected not to move —
       // so flush with an update of our own and then assert.
       await view.update({});
-      expect(view.getElement().querySelector(".status-message").textContent).toBe("background");
+      assert.equal(view.getElement().querySelector(".status-message").textContent, "background");
     });
 
-    it("preserves status and query-source work during typography changes, then responds to text edits", async () => {
-      const load = jasmine.createSpy("load");
+    it("preserves status and query-source work during typography changes, then responds to text edits", async (t) => {
+      const load = t.mock.fn();
       createHostedInputDialog({ source: { mode: "query", debounceMs: 0, load } });
       await host.show({ query: "initial" });
       const status = { type: "info", message: "Query confirmed." };
@@ -374,22 +402,23 @@ describe("InputDialog", () => {
       editor.setTabLength(editor.getTabLength() + 1);
       await view.update({});
 
-      expect(view.getQuery()).toBe("initial");
-      expect(view.getStatus()).toEqual(status);
-      expect(view.getElement().querySelector(".status-message").textContent).toBe(
+      assert.equal(view.getQuery(), "initial");
+      assert.deepEqual(view.getStatus(), status);
+      assert.equal(
+        view.getElement().querySelector(".status-message").textContent,
         "Query confirmed.",
       );
-      expect(changes).toEqual([]);
-      expect(load).toHaveBeenCalledTimes(1);
+      assert.deepEqual(changes, []);
+      assert.equal(load.mock.callCount(), 1);
 
       editor.setText("changed");
-      expect(view.getStatus()).toBeNull();
-      expect(changes).toEqual(["changed"]);
+      assert.equal(view.getStatus(), null);
+      assert.deepEqual(changes, ["changed"]);
       await conditionPromise(() => !view.isLoading(), "the edited query source to finish");
 
-      expect(load).toHaveBeenCalledTimes(2);
-      expect(load.calls.mostRecent().args[0].query).toBe("changed");
-      expect(view.getElement().querySelector(".status-message")).toBeNull();
+      assert.equal(load.mock.callCount(), 2);
+      assert.equal(load.mock.calls.at(-1).arguments[0].query, "changed");
+      assert.equal(view.getElement().querySelector(".status-message"), null);
       subscription.dispose();
     });
 
@@ -402,8 +431,8 @@ describe("InputDialog", () => {
       const editorIndex = children.findIndex((child) =>
         child.contains(view.getQueryEditor().getElement()),
       );
-      expect(headerIndex).toBe(0);
-      expect(headerIndex).toBeLessThan(editorIndex);
+      assert.ok(headerIndex === 0);
+      assert.ok(headerIndex < editorIndex);
     });
   });
 
@@ -414,7 +443,7 @@ describe("InputDialog", () => {
       view.onDidConfirm(({ query }) => confirmed.push(query));
       view.getQueryEditor().setText("hello world");
       view.confirm();
-      expect(confirmed).toEqual(["hello world"]);
+      assert.deepEqual(confirmed, ["hello world"]);
     });
 
     it("reports query changes through didChangeQuery", () => {
@@ -422,7 +451,7 @@ describe("InputDialog", () => {
       view = createInputDialog({});
       view.onDidChangeQuery(({ query }) => queries.push(query));
       view.getQueryEditor().setText("abc");
-      expect(queries).toEqual(["abc"]);
+      assert.deepEqual(queries, ["abc"]);
     });
   });
 
@@ -431,21 +460,21 @@ describe("InputDialog", () => {
       const panelCount = lumine.workspace.getModalPanels().length;
       createHostedInputDialog({});
 
-      expect(host.getModel()).toBe(view);
-      expect(host.getElement).toBeUndefined();
-      expect(host.panel).toBeNull();
-      expect(view.component).toBeNull();
-      expect(host.isVisible()).toBe(false);
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
+      assert.equal(host.getModel(), view);
+      assert.equal(host.getElement, undefined);
+      assert.equal(host.panel, null);
+      assert.equal(view.component, null);
+      assert.equal(host.isVisible(), false);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
 
       host.show();
-      expect(host.isVisible()).toBe(true);
-      expect(lumine.workspace.getModalPanels()).toContain(host.getPanel());
-      expect(view.getElement().contains(document.activeElement)).toBe(true);
-      expect(lumine.textEditors.roleFor(view.getQueryEditor())).toBe("input");
+      assert.equal(host.isVisible(), true);
+      assert.ok(lumine.workspace.getModalPanels().includes(host.getPanel()));
+      assert.equal(view.getElement().contains(document.activeElement), true);
+      assert.equal(lumine.textEditors.roleFor(view.getQueryEditor()), "input");
 
       host.hide();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
     });
 
     it("finishes cleanup when an onDidDestroy listener throws", async () => {
@@ -456,20 +485,23 @@ describe("InputDialog", () => {
         throw new Error("listener failed");
       });
 
-      await expectAsync(firstHost.destroy()).toBeRejectedWithError("listener failed");
-      expect(firstHost.isDestroyed()).toBe(true);
-      expect(view.isDestroyed()).toBe(false);
-      expect(lumine.workspace.getModalPanels()).not.toContain(panel);
+      await assert.rejects(
+        firstHost.destroy(),
+        (error) => error instanceof Error && error.message === "listener failed",
+      );
+      assert.equal(firstHost.isDestroyed(), true);
+      assert.equal(view.isDestroyed(), false);
+      assert.ok(!lumine.workspace.getModalPanels().includes(panel));
 
       host = lumine.workspace.addInputDialog(view);
-      expect(host.getModel()).toBe(view);
+      assert.equal(host.getModel(), view);
     });
 
-    it("cancels when focus moves outside the dialog", async () => {
+    it("cancels when focus moves outside the dialog", async (t) => {
       // Window focus is a separate guard in the implementation. Pin it here so
       // an open DevTools window cannot turn an in-dialog focus test into a
       // window-blur test.
-      spyOn(document, "hasFocus").and.returnValue(true);
+      t.mock.method(document, "hasFocus", () => true);
       let cancelled = false;
       createHostedInputDialog({});
       host.onDidCancel(() => (cancelled = true));
@@ -482,7 +514,7 @@ describe("InputDialog", () => {
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
       outside.remove();
-      expect(cancelled).toBe(true);
+      assert.equal(cancelled, true);
     });
 
     it("does not reopen a source after an onDidOpen cancellation", async () => {
@@ -503,9 +535,9 @@ describe("InputDialog", () => {
 
       void host.show();
 
-      expect(host.isVisible()).toBe(false);
-      expect(signal.aborted).toBe(true);
-      expect(visibility).toEqual([true, false]);
+      assert.equal(host.isVisible(), false);
+      assert.equal(signal.aborted, true);
+      assert.deepEqual(visibility, [true, false]);
       finishLoad();
     });
 
@@ -523,9 +555,9 @@ describe("InputDialog", () => {
 
       void host.show();
 
-      expect(host.isVisible()).toBe(false);
-      expect(view.isLoading()).toBe(false);
-      expect(visibility).toEqual([true, false]);
+      assert.equal(host.isVisible(), false);
+      assert.equal(view.isLoading(), false);
+      assert.deepEqual(visibility, [true, false]);
     });
 
     it("reports coherent visibility when onDidHide reopens the dialog", () => {
@@ -542,13 +574,13 @@ describe("InputDialog", () => {
 
       host.hide();
 
-      expect(host.isVisible()).toBe(true);
-      expect(visibility).toEqual([true, false, true]);
+      assert.equal(host.isVisible(), true);
+      assert.deepEqual(visibility, [true, false, true]);
     });
 
-    it("does not cancel a session reopened from an external panel hide", () => {
+    it("does not cancel a session reopened from an external panel hide", (t) => {
       createHostedInputDialog({});
-      const cancel = jasmine.createSpy("cancel");
+      const cancel = t.mock.fn();
       host.onDidCancel(cancel);
       host.onDidHide(() => {
         if (!host.isVisible()) host.show();
@@ -557,12 +589,12 @@ describe("InputDialog", () => {
 
       host.getPanel().hide();
 
-      expect(host.isVisible()).toBe(true);
-      expect(cancel).not.toHaveBeenCalled();
+      assert.equal(host.isVisible(), true);
+      assert.ok(!(cancel.mock.callCount() > 0));
     });
 
-    it("does not continue a stale open cycle after a nested hide and show", () => {
-      const load = jasmine.createSpy("load");
+    it("does not continue a stale open cycle after a nested hide and show", (t) => {
+      const load = t.mock.fn();
       const visibility = [];
       let restart = true;
       let opens = 0;
@@ -578,10 +610,10 @@ describe("InputDialog", () => {
 
       host.show();
 
-      expect(host.isVisible()).toBe(true);
-      expect(visibility).toEqual([true, false, true]);
-      expect(opens).toBe(1);
-      expect(load).toHaveBeenCalledTimes(1);
+      assert.equal(host.isVisible(), true);
+      assert.deepEqual(visibility, [true, false, true]);
+      assert.equal(opens, 1);
+      assert.equal(load.mock.callCount(), 1);
     });
   });
 
@@ -595,11 +627,11 @@ describe("InputDialog", () => {
 
       panel.show();
 
-      expect(openCalls).toBe(1);
-      expect(host.isVisible()).toBe(true);
-      expect(view.getElement().contains(document.activeElement)).toBe(true);
+      assert.equal(openCalls, 1);
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.getElement().contains(document.activeElement), true);
       // Showing is showing, whoever did it: the dialog opens on an empty query.
-      expect(view.getQuery()).toBe("");
+      assert.equal(view.getQuery(), "");
     });
 
     it("captures the opener before an externally shown panel activates its focus trap", () => {
@@ -611,7 +643,7 @@ describe("InputDialog", () => {
 
       panel.show();
 
-      expect(view.getActionContext().opener).toBe(opener);
+      assert.equal(view.getActionContext().opener, opener);
       opener.remove();
     });
 
@@ -622,9 +654,9 @@ describe("InputDialog", () => {
       opener.focus();
 
       host.show();
-      expect(view.getActionContext().opener).toBe(opener);
+      assert.equal(view.getActionContext().opener, opener);
       host.show();
-      expect(view.getActionContext().opener).toBe(opener);
+      assert.equal(view.getActionContext().opener, opener);
 
       opener.remove();
     });
@@ -634,7 +666,7 @@ describe("InputDialog", () => {
 
       host.show({ query: "kept" });
 
-      expect(view.getQueryEditor().getSelectedText()).toBe("kept");
+      assert.equal(view.getQueryEditor().getSelectedText(), "kept");
     });
 
     it("restores and selects the query remembered by the host", () => {
@@ -642,23 +674,23 @@ describe("InputDialog", () => {
       host.show({ query: "remembered" });
       host.hide();
       host.show();
-      expect(view.getQuery()).toBe("");
+      assert.equal(view.getQuery(), "");
 
-      expect(host.restoreQuery()).toBe(true);
-      expect(view.getQuery()).toBe("remembered");
-      expect(view.getQueryEditor().getSelectedText()).toBe("remembered");
+      assert.equal(host.restoreQuery(), true);
+      assert.equal(view.getQuery(), "remembered");
+      assert.equal(view.getQueryEditor().getSelectedText(), "remembered");
     });
 
     it("keeps the declared crumb on the host and accepts a per-show crumb", () => {
       createHostedInputDialog({}, { crumb: "Branches" });
-      expect(host.getPanel().crumb).toBe("Branches");
+      assert.equal(host.getPanel().crumb, "Branches");
 
       host.show({ crumb: true });
-      expect(lumine.workspace.getModalTrail()).toEqual(["Branches"]);
+      assert.deepEqual(lumine.workspace.getModalTrail(), ["Branches"]);
       host.hide();
 
       host.show({ crumb: "Refs" });
-      expect(lumine.workspace.getModalTrail()).toEqual(["Refs"]);
+      assert.deepEqual(lumine.workspace.getModalTrail(), ["Refs"]);
     });
 
     it("enters a flow step without cancelling the dialog it covers", async () => {
@@ -671,10 +703,10 @@ describe("InputDialog", () => {
 
         stepHost.show({ crumb: "Step" });
 
-        expect(cancelled).toBe(false);
-        expect(host.isVisible()).toBe(false);
-        expect(stepHost.isVisible()).toBe(true);
-        expect(lumine.workspace.getModalTrail()).toEqual(["Root", "Step"]);
+        assert.equal(cancelled, false);
+        assert.equal(host.isVisible(), false);
+        assert.equal(stepHost.isVisible(), true);
+        assert.deepEqual(lumine.workspace.getModalTrail(), ["Root", "Step"]);
       } finally {
         await stepHost.destroy();
       }
@@ -705,11 +737,11 @@ describe("InputDialog", () => {
         );
         await new Promise(requestAnimationFrame);
 
-        expect(currentMouseDown.defaultPrevented).toBe(true);
-        expect(stepHost.isVisible()).toBe(true);
-        expect(lumine.workspace.getModalTrail()).toEqual(["Root", "Step"]);
-        expect(rootCancellations).toBe(0);
-        expect(stepCancellations).toBe(0);
+        assert.equal(currentMouseDown.defaultPrevented, true);
+        assert.equal(stepHost.isVisible(), true);
+        assert.deepEqual(lumine.workspace.getModalTrail(), ["Root", "Step"]);
+        assert.ok(rootCancellations === 0);
+        assert.ok(stepCancellations === 0);
 
         rootCrumb.dispatchEvent(
           new MouseEvent("mousedown", { bubbles: true, button: 0, cancelable: true }),
@@ -719,11 +751,11 @@ describe("InputDialog", () => {
         );
         await new Promise(requestAnimationFrame);
 
-        expect(host.isVisible()).toBe(true);
-        expect(stepHost.isVisible()).toBe(false);
-        expect(lumine.workspace.getModalTrail()).toEqual(["Root"]);
-        expect(rootCancellations).toBe(0);
-        expect(stepCancellations).toBe(0);
+        assert.equal(host.isVisible(), true);
+        assert.equal(stepHost.isVisible(), false);
+        assert.deepEqual(lumine.workspace.getModalTrail(), ["Root"]);
+        assert.ok(rootCancellations === 0);
+        assert.ok(stepCancellations === 0);
       } finally {
         await stepHost.destroy();
       }
@@ -751,11 +783,12 @@ describe("InputDialog", () => {
       host.show();
       await host.showActions();
 
-      expect(view.getAvailableActions().map((action) => action.command)).toEqual([
-        "dialog-spec:clear",
-      ]);
-      expect(lumine.workspace.getElement().querySelector(".select-list-actions")).not.toBeNull();
-      expect(lumine.workspace.getModalTrail()).toEqual(["Dialog", "Actions"]);
+      assert.deepEqual(
+        view.getAvailableActions().map((action) => action.command),
+        ["dialog-spec:clear"],
+      );
+      assert.notEqual(lumine.workspace.getElement().querySelector(".select-list-actions"), null);
+      assert.deepEqual(lumine.workspace.getModalTrail(), ["Dialog", "Actions"]);
     });
 
     it("reports a resume rather than a second fresh open when flow navigates back", async () => {
@@ -771,19 +804,19 @@ describe("InputDialog", () => {
         host.show();
         view.getQueryEditor().setText("query");
         stepHost.show({ crumb: "Step" });
-        expect(openCalls).toBe(1);
-        expect(resumeCalls).toBe(0);
+        assert.equal(openCalls, 1);
+        assert.ok(resumeCalls === 0);
 
-        expect(lumine.workspace.popModal()).toBe(true);
+        assert.equal(lumine.workspace.popModal(), true);
 
-        expect(openCalls).toBe(1);
-        expect(resumeCalls).toBe(1);
-        expect(host.isVisible()).toBe(true);
-        expect(view.getQueryEditor().getText()).toBe("query");
-        expect(view.getQueryEditor().getSelectedText()).toBe("query");
-        expect(view.getElement().contains(document.activeElement)).toBe(true);
-        expect(lumine.workspace.getModalTrail()).toEqual(["Root"]);
-        expect(visibility).toEqual([true, false, true]);
+        assert.equal(openCalls, 1);
+        assert.equal(resumeCalls, 1);
+        assert.equal(host.isVisible(), true);
+        assert.equal(view.getQueryEditor().getText(), "query");
+        assert.equal(view.getQueryEditor().getSelectedText(), "query");
+        assert.equal(view.getElement().contains(document.activeElement), true);
+        assert.deepEqual(lumine.workspace.getModalTrail(), ["Root"]);
+        assert.deepEqual(visibility, [true, false, true]);
       } finally {
         await stepHost.destroy();
       }
@@ -814,9 +847,9 @@ describe("InputDialog", () => {
 
         stepHost.cancel("escape");
 
-        expect(cancellations).toEqual(["modal-flow"]);
-        expect(sourceSignal.aborted).toBe(true);
-        expect(lumine.workspace.getModalTrail()).toEqual([]);
+        assert.deepEqual(cancellations, ["modal-flow"]);
+        assert.equal(sourceSignal.aborted, true);
+        assert.deepEqual(lumine.workspace.getModalTrail(), []);
         finishLoad();
       } finally {
         await stepHost.destroy();
@@ -847,9 +880,9 @@ describe("InputDialog", () => {
 
         lumine.workspace.popModal();
 
-        expect(hides).toBe(1);
-        expect(cancellations).toBe(0);
-        expect(sourceSignal.aborted).toBe(true);
+        assert.equal(hides, 1);
+        assert.ok(cancellations === 0);
+        assert.equal(sourceSignal.aborted, true);
         finishLoad();
       } finally {
         await stepHost.destroy();
@@ -880,9 +913,9 @@ describe("InputDialog", () => {
 
       await view.confirm();
 
-      expect(context.query).toBe("a value");
-      expect(context.dialog).toBe(view);
-      expect(host.isVisible()).toBe(false);
+      assert.equal(context.query, "a value");
+      assert.equal(context.dialog, view);
+      assert.equal(host.isVisible(), false);
     });
 
     it("lets a closing action move focus outside before the modal is hidden", async () => {
@@ -905,13 +938,13 @@ describe("InputDialog", () => {
 
       await view.confirm();
 
-      expect(host.isVisible()).toBe(false);
-      expect(document.activeElement).toBe(destination);
+      assert.equal(host.isVisible(), false);
+      assert.equal(document.activeElement, destination);
       destination.remove();
     });
 
-    it("leaves a disabled primary action silent when no reason is supplied", async () => {
-      const handler = jasmine.createSpy("disabled action");
+    it("leaves a disabled primary action silent when no reason is supplied", async (t) => {
+      const handler = t.mock.fn();
       view = createInputDialog({
         commands: { "spec:disabled-silent": handler },
         actions: [
@@ -927,9 +960,9 @@ describe("InputDialog", () => {
 
       const result = await view.confirm();
 
-      expect(result.status).toBe("disabled");
-      expect(handler).not.toHaveBeenCalled();
-      expect(view.getStatus()).toBeNull();
+      assert.equal(result.status, "disabled");
+      assert.ok(!(handler.mock.callCount() > 0));
+      assert.equal(view.getStatus(), null);
     });
 
     it("reports the reason when a primary action is disabled", async () => {
@@ -949,12 +982,18 @@ describe("InputDialog", () => {
 
       const result = await view.confirm();
 
-      expect(result.status).toBe("disabled");
-      expect(view.getStatus()).toEqual({ type: "warning", message: "Choose a value first." });
+      assert.equal(result.status, "disabled");
+      assert.deepEqual(view.getStatus(), { type: "warning", message: "Choose a value first." });
     });
 
-    it("awaits an asynchronous confirmation descriptor", async () => {
-      const confirm = spyOn(lumine.applicationDelegate, "confirm").and.resolveTo(0);
+    it("awaits an asynchronous confirmation descriptor", async (t) => {
+      const confirm = t.mock.method(
+        lumine.applicationDelegate,
+        "confirm",
+        ((value) => () => {
+          return Promise.resolve(value);
+        })(0),
+      );
       view = createInputDialog({
         commands: { "spec:confirmed": () => {} },
         actions: [
@@ -970,13 +1009,19 @@ describe("InputDialog", () => {
 
       const result = await view.confirm();
 
-      expect(result.status).toBe("success");
-      expect(confirm.calls.mostRecent().args[0].message).toBe("Async question");
-      expect(confirm.calls.mostRecent().args[0].buttons).toEqual(["Proceed", "Cancel"]);
+      assert.equal(result.status, "success");
+      assert.equal(confirm.mock.calls.at(-1).arguments[0].message, "Async question");
+      assert.deepEqual(confirm.mock.calls.at(-1).arguments[0].buttons, ["Proceed", "Cancel"]);
     });
 
-    it("does not open a late confirmation after destruction", async () => {
-      const confirm = spyOn(lumine.applicationDelegate, "confirm").and.resolveTo(0);
+    it("does not open a late confirmation after destruction", async (t) => {
+      const confirm = t.mock.method(
+        lumine.applicationDelegate,
+        "confirm",
+        ((value) => () => {
+          return Promise.resolve(value);
+        })(0),
+      );
       let finishDescriptor;
       view = createInputDialog({
         commands: { "spec:confirmed": () => {} },
@@ -996,9 +1041,9 @@ describe("InputDialog", () => {
       view = null;
       finishDescriptor({ message: "Too late" });
 
-      await expectAsync(running).toBeResolvedTo(jasmine.objectContaining({ status: "aborted" }));
+      await assert.partialDeepStrictEqual(await running, { status: "aborted" });
       await Promise.resolve();
-      expect(confirm).not.toHaveBeenCalled();
+      assert.ok(!(confirm.mock.callCount() > 0));
     });
 
     it("contains action failures at the UI command boundary after reporting them", async () => {
@@ -1018,16 +1063,17 @@ describe("InputDialog", () => {
         ],
       });
 
-      await expectAsync(lumine.commands.dispatch(view.getElement(), "core:confirm")).toBeResolved();
-      expect(view.getStatus()).toEqual({ type: "error", message: "Action failed" });
-      await expectAsync(view.runAction("spec:fail")).toBeRejectedWithError("Action failed");
+      await assert.doesNotReject(lumine.commands.dispatch(view.getElement(), "core:confirm"));
+      assert.deepEqual(view.getStatus(), { type: "error", message: "Action failed" });
+      await assert.rejects(
+        view.runAction("spec:fail"),
+        (error) => error instanceof Error && error.message === "Action failed",
+      );
     });
 
-    it("exposes pending state, shows progress, and deduplicates primary submission", async () => {
+    it("exposes pending state, shows progress, and deduplicates primary submission", async (t) => {
       let finish;
-      const command = jasmine
-        .createSpy("command")
-        .and.callFake(() => new Promise((resolve) => (finish = resolve)));
+      const command = t.mock.fn(() => new Promise((resolve) => (finish = resolve)));
       createHostedInputDialog({
         commands: { "spec:slow": command },
         actions: [
@@ -1046,17 +1092,17 @@ describe("InputDialog", () => {
       const second = view.confirm();
       await conditionPromise(() => view.getElement().querySelector(".action-pending-spinner"));
 
-      expect(command).toHaveBeenCalledTimes(1);
-      expect(view.getAvailableActions()[0].pending).toBe(true);
-      expect(view.getElement().getAttribute("aria-busy")).toBe("true");
-      expect(view.getElement().querySelector(".action-pending-spinner")).not.toBeNull();
+      assert.equal(command.mock.callCount(), 1);
+      assert.equal(view.getAvailableActions()[0].pending, true);
+      assert.equal(view.getElement().getAttribute("aria-busy"), "true");
+      assert.notEqual(view.getElement().querySelector(".action-pending-spinner"), null);
 
       finish();
       await Promise.all([first, second]);
       await conditionPromise(() => !view.getElement().querySelector(".action-pending-spinner"));
-      expect(view.isActionPending()).toBe(false);
-      expect(view.getAvailableActions()[0].pending).toBe(false);
-      expect(view.getElement().hasAttribute("aria-busy")).toBe(false);
+      assert.equal(view.isActionPending(), false);
+      assert.equal(view.getAvailableActions()[0].pending, false);
+      assert.equal(view.getElement().hasAttribute("aria-busy"), false);
     });
 
     it("refreshes pending rows while the shared action picker is open", async () => {
@@ -1079,8 +1125,11 @@ describe("InputDialog", () => {
       await conditionPromise(() => view.isActionPending("spec:slow"));
       await host.showActions();
       const picker = getActionPicker();
-      expect(picker.getElement().querySelector('[aria-busy="true"]').textContent).toContain(
-        "In progress…",
+      assert.ok(
+        picker
+          .getElement()
+          .querySelector('[aria-busy="true"]')
+          .textContent.includes("In progress…"),
       );
 
       finish();
@@ -1089,7 +1138,7 @@ describe("InputDialog", () => {
         () =>
           picker.getElement().querySelector('[role="option"]')?.getAttribute("aria-busy") == null,
       );
-      expect(picker.getElement().textContent).not.toContain("In progress…");
+      assert.ok(!picker.getElement().textContent.includes("In progress…"));
     });
 
     it("supports dynamic action registration on the full model", () => {
@@ -1100,9 +1149,12 @@ describe("InputDialog", () => {
         disposition: "stay",
       });
 
-      expect(view.getActions().map(({ command }) => command)).toEqual(["spec:temporary"]);
+      assert.deepEqual(
+        view.getActions().map(({ command }) => command),
+        ["spec:temporary"],
+      );
       registration.dispose();
-      expect(view.getActions()).toEqual([]);
+      assert.deepEqual(view.getActions(), []);
     });
 
     it("lets an action registration be disposed after the dialog", async () => {
@@ -1115,7 +1167,7 @@ describe("InputDialog", () => {
       await view.destroy();
       view = null;
 
-      expect(() => registration.dispose()).not.toThrow();
+      assert.doesNotThrow(() => registration.dispose());
     });
 
     it("validates contextual presentation and keeps omitted command descriptions", () => {
@@ -1127,34 +1179,45 @@ describe("InputDialog", () => {
         view.setActions([{ ...action, presentation: () => value }]);
         return view.getAvailableActions()[0];
       };
-      expect(present({ label: "Run task" }).description).toBe("Run a task.");
-      expect(present({ label: "Run task", description: undefined }).description).toBe(
+      assert.equal(present({ label: "Run task" }).description, "Run a task.");
+      assert.equal(
+        present({ label: "Run task", description: undefined }).description,
         "Run a task.",
       );
       for (const value of [null, 42, "Run", []]) {
-        expect(() => present(value)).toThrowError(
-          TypeError,
-          /'spec:run' presentation must return an object/,
+        assert.throws(
+          () => present(value),
+          (error) =>
+            error instanceof TypeError &&
+            /'spec:run' presentation must return an object/.test(error.message),
         );
       }
       for (const value of [null, 42, "   "]) {
-        expect(() => present({ label: value })).toThrowError(
-          TypeError,
-          /presentation\.label must be a non-empty string/,
+        assert.throws(
+          () => present({ label: value }),
+          (error) =>
+            error instanceof TypeError &&
+            /presentation\.label must be a non-empty string/.test(error.message),
         );
-        expect(() => present({ label: "Run", description: value })).toThrowError(
-          TypeError,
-          /presentation\.description must be a non-empty string/,
+        assert.throws(
+          () => present({ label: "Run", description: value }),
+          (error) =>
+            error instanceof TypeError &&
+            /presentation\.description must be a non-empty string/.test(error.message),
         );
       }
-      expect(() => present({})).toThrowError(
-        TypeError,
-        /presentation\.label must be a non-empty string/,
+      assert.throws(
+        () => present({}),
+        (error) =>
+          error instanceof TypeError &&
+          /presentation\.label must be a non-empty string/.test(error.message),
       );
       view.setActions([{ ...action, presentation: async () => ({ label: "Run" }) }]);
-      expect(() => view.getAvailableActions()).toThrowError(
-        TypeError,
-        /'spec:run' presentation must be synchronous/,
+      assert.throws(
+        () => view.getAvailableActions(),
+        (error) =>
+          error instanceof TypeError &&
+          /'spec:run' presentation must be synchronous/.test(error.message),
       );
     });
 
@@ -1176,11 +1239,11 @@ describe("InputDialog", () => {
         ],
       });
 
-      expect(view.getAvailableActions()[0].description).toBe("Run against the whole workspace.");
+      assert.equal(view.getAvailableActions()[0].description, "Run against the whole workspace.");
       registration.dispose();
     });
 
-    it("resolves the query editor's keymap once for local, opener, and confirmation actions", () => {
+    it("resolves the query editor's keymap once for local, opener, and confirmation actions", (t) => {
       const opener = document.createElement("button");
       const openerCommand = lumine.commands.add(opener, "spec:opener-action", {
         description: "Act on the opener.",
@@ -1215,26 +1278,32 @@ describe("InputDialog", () => {
       });
       try {
         view.setQuery("ready");
-        const keymapReads = spyOn(lumine.keymaps, "findKeyBindings").and.callThrough();
+        const keymapReads = t.mock.method(lumine.keymaps, "findKeyBindings");
         const readActions = () => view.getAvailableActions({ ...view.getActionContext(), opener });
         const [local, external] = readActions();
 
-        expect(keymapReads).toHaveBeenCalledOnceWith();
-        expect(local.displayName).toBe("Use value");
-        expect(local.enabled).toBeTrue();
-        expect(local.commandKeystrokes).toEqual(["ctrl-alt-shift-f7"]);
-        expect(local.keystrokes).toContain("ctrl-alt-shift-f9");
-        expect(external.description).toBe("Act on the opener.");
-        expect(external.commandKeystrokes).toEqual(["ctrl-alt-shift-f8"]);
+        assert.deepEqual(
+          keymapReads.mock.calls.map((call) => call.arguments),
+          [[]],
+        );
+        assert.equal(local.displayName, "Use value");
+        assert.equal(local.enabled, true);
+        assert.deepEqual(local.commandKeystrokes, ["ctrl-alt-shift-f7"]);
+        assert.ok(local.keystrokes.includes("ctrl-alt-shift-f9"));
+        assert.equal(external.description, "Act on the opener.");
+        assert.deepEqual(external.commandKeystrokes, ["ctrl-alt-shift-f8"]);
 
         view.setQuery("waiting");
         keymaps.dispose();
-        keymapReads.calls.reset();
+        keymapReads.mock.resetCalls();
         const [updated, updatedExternal] = readActions();
-        expect(keymapReads).toHaveBeenCalledOnceWith();
-        expect(updated.enabled).toBeFalse();
-        expect(updated.commandKeystrokes).toEqual([]);
-        expect(updatedExternal.commandKeystrokes).toEqual([]);
+        assert.deepEqual(
+          keymapReads.mock.calls.map((call) => call.arguments),
+          [[]],
+        );
+        assert.equal(updated.enabled, false);
+        assert.deepEqual(updated.commandKeystrokes, []);
+        assert.deepEqual(updatedExternal.commandKeystrokes, []);
       } finally {
         keymaps.dispose();
         openerCommand.dispose();
@@ -1260,16 +1329,16 @@ describe("InputDialog", () => {
       );
       await host.show({ query: "kept" });
 
-      expect(await host.showActions()).toBe(true);
+      assert.equal(await host.showActions(), true);
       const actionList = lumine.workspace
         .getElement()
         .querySelector(".select-list-actions lumine-input-dialog");
-      expect(actionList).not.toBeNull();
-      expect(actionList.classList.contains("owner-dialog")).toBe(false);
+      assert.notEqual(actionList, null);
+      assert.equal(actionList.classList.contains("owner-dialog"), false);
       await lumine.commands.dispatch(actionList, "core:confirm");
 
-      expect(dispatches).toEqual(["kept"]);
-      expect(host.isVisible()).toBe(true);
+      assert.deepEqual(dispatches, ["kept"]);
+      assert.equal(host.isVisible(), true);
     });
 
     it("keeps a selected danger action red", async () => {
@@ -1297,8 +1366,8 @@ describe("InputDialog", () => {
       probe.style.color = "var(--text-color-error)";
       lumine.workspace.getElement().appendChild(probe);
 
-      expect(row).not.toBeNull();
-      expect(getComputedStyle(row).color).toBe(getComputedStyle(probe).color);
+      assert.notEqual(row, null);
+      assert.equal(getComputedStyle(row).color, getComputedStyle(probe).color);
       probe.remove();
     });
 
@@ -1341,7 +1410,7 @@ describe("InputDialog", () => {
           }),
         );
         await conditionPromise(() => dispatches.length === 1);
-        expect(dispatches).toEqual(["alternate"]);
+        assert.deepEqual(dispatches, ["alternate"]);
 
         await host.showActions();
         picker = getActionPicker();
@@ -1350,7 +1419,7 @@ describe("InputDialog", () => {
           buildKeydownEvent({ key: "Enter", target: picker.getQueryEditor().getElement() }),
         );
         await conditionPromise(() => dispatches.length === 2);
-        expect(dispatches).toEqual(["alternate", "alternate"]);
+        assert.deepEqual(dispatches, ["alternate", "alternate"]);
       } finally {
         keymaps.dispose();
       }
@@ -1381,37 +1450,37 @@ describe("InputDialog", () => {
 
       await lumine.commands.dispatch(picker.getElement(), "core:cancel");
 
-      expect(cancellationReasons).toEqual(["modal-flow"]);
-      expect(hides).toBe(1);
-      expect(sourceSignal.aborted).toBe(true);
-      expect(host.isVisible()).toBe(false);
+      assert.deepEqual(cancellationReasons, ["modal-flow"]);
+      assert.equal(hides, 1);
+      assert.equal(sourceSignal.aborted, true);
+      assert.equal(host.isVisible(), false);
       finishLoad();
     });
   });
 
   describe("data sources", () => {
-    it("loads a snapshot on a fresh show and applies its publication", async () => {
-      const load = jasmine.createSpy("load").and.callFake(({ query, parsedQuery, signal }) => {
-        expect(query).toBe("seed");
-        expect(parsedQuery).toEqual({ text: "seed", data: null });
-        expect(signal).toEqual(jasmine.any(AbortSignal));
+    it("loads a snapshot on a fresh show and applies its publication", async (t) => {
+      const load = t.mock.fn(({ query, parsedQuery, signal }) => {
+        assert.equal(query, "seed");
+        assert.deepEqual(parsedQuery, { text: "seed", data: null });
+        assert.equal(signal instanceof AbortSignal, true);
         return { infoMessage: "Loaded" };
       });
       createHostedInputDialog({ source: { mode: "snapshot", load } });
 
       await host.show({ query: "seed" });
 
-      expect(load).toHaveBeenCalledTimes(1);
-      expect(view.getInfoMessage()).toBe("Loaded");
-      expect(view.isLoading()).toBe(false);
+      assert.equal(load.mock.callCount(), 1);
+      assert.equal(view.getInfoMessage(), "Loaded");
+      assert.equal(view.isLoading(), false);
     });
 
     it("keeps the previous source when a replacement is invalid", () => {
       const source = { mode: "snapshot", load() {} };
       view = createInputDialog({ source });
 
-      expect(() => view.setSource({ mode: "invalid", load() {} })).toThrowError(TypeError);
-      expect(view.getSource()).toBe(source);
+      assert.throws(() => view.setSource({ mode: "invalid", load() {} }), TypeError);
+      assert.equal(view.getSource(), source);
     });
   });
 
@@ -1430,9 +1499,9 @@ describe("InputDialog", () => {
       };
     }
 
-    it("keeps the dialog when the focus trap restores focus before cancellation", async () => {
-      spyOn(document, "hasFocus").and.returnValue(true);
-      const cancelled = jasmine.createSpy("cancelled");
+    it("keeps the dialog when the focus trap restores focus before cancellation", async (t) => {
+      t.mock.method(document, "hasFocus", () => true);
+      const cancelled = t.mock.fn();
       createHostedInputDialog({});
       host.onDidCancel(cancelled);
       await host.show();
@@ -1441,21 +1510,21 @@ describe("InputDialog", () => {
 
       try {
         outside.focus();
-        expect(view.getElement().contains(document.activeElement)).toBe(true);
+        assert.equal(view.getElement().contains(document.activeElement), true);
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
 
-        expect(cancelled).not.toHaveBeenCalled();
-        expect(host.isVisible()).toBe(true);
+        assert.ok(!(cancelled.mock.callCount() > 0));
+        assert.equal(host.isVisible(), true);
       } finally {
         outside.remove();
       }
     });
 
-    it("lets an outside mousedown through and cancels after the event", async () => {
-      spyOn(document, "hasFocus").and.returnValue(true);
+    it("lets an outside mousedown through and cancels after the event", async (t) => {
+      t.mock.method(document, "hasFocus", () => true);
       const cancellations = [];
-      const click = jasmine.createSpy("click");
+      const click = t.mock.fn();
       const outside = document.createElement("div");
       outside.addEventListener("click", click);
       lumine.workspace.getElement().appendChild(outside);
@@ -1474,17 +1543,17 @@ describe("InputDialog", () => {
       );
       await new Promise(requestAnimationFrame);
 
-      expect(event.defaultPrevented).toBe(false);
-      expect(click).toHaveBeenCalled();
-      expect(cancellations).toEqual(["click-outside"]);
-      expect(host.isVisible()).toBe(false);
+      assert.equal(event.defaultPrevented, false);
+      assert.ok(click.mock.callCount() > 0);
+      assert.deepEqual(cancellations, ["click-outside"]);
+      assert.equal(host.isVisible(), false);
       outside.remove();
     });
 
-    it("lets window controls run without dismissing the dialog or releasing its focus trap", async () => {
-      spyOn(document, "hasFocus").and.returnValue(true);
-      const cancelled = jasmine.createSpy("cancelled");
-      const activateWindowControl = jasmine.createSpy("activate window control");
+    it("lets window controls run without dismissing the dialog or releasing its focus trap", async (t) => {
+      t.mock.method(document, "hasFocus", () => true);
+      const cancelled = t.mock.fn();
+      const activateWindowControl = t.mock.fn();
       const windowControl = document.createElement("button");
       windowControl.setAttribute("data-window-control", "minimize");
       const icon = document.createElement("span");
@@ -1503,24 +1572,30 @@ describe("InputDialog", () => {
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
 
-        expect(press.defaultPrevented).toBe(false);
-        expect(activateWindowControl).toHaveBeenCalledTimes(1);
-        expect(cancelled).not.toHaveBeenCalled();
-        expect(host.isVisible()).toBe(true);
-        expect(view.getElement().contains(document.activeElement)).toBe(true);
+        assert.equal(press.defaultPrevented, false);
+        assert.equal(activateWindowControl.mock.callCount(), 1);
+        assert.ok(!(cancelled.mock.callCount() > 0));
+        assert.equal(host.isVisible(), true);
+        assert.equal(view.getElement().contains(document.activeElement), true);
       } finally {
         windowControl.remove();
       }
     });
 
-    it("treats the panel's backdrop pseudo-element as an outside click", async () => {
-      spyOn(document, "hasFocus").and.returnValue(true);
+    it("treats the panel's backdrop pseudo-element as an outside click", async (t) => {
+      t.mock.method(document, "hasFocus", () => true);
       const cancellations = [];
       createHostedInputDialog({});
       host.onDidCancel(({ reason }) => cancellations.push(reason));
       host.show();
       const panelElement = host.getPanel().getElement();
-      spyOn(panelElement, "getBoundingClientRect").and.returnValue(panelRect());
+      t.mock.method(
+        panelElement,
+        "getBoundingClientRect",
+        ((value) => () => {
+          return value;
+        })(panelRect()),
+      );
 
       panelElement.dispatchEvent(
         new MouseEvent("mousedown", {
@@ -1533,18 +1608,24 @@ describe("InputDialog", () => {
       );
       await new Promise(requestAnimationFrame);
 
-      expect(cancellations).toEqual(["click-outside"]);
-      expect(host.isVisible()).toBe(false);
+      assert.deepEqual(cancellations, ["click-outside"]);
+      assert.equal(host.isVisible(), false);
     });
 
-    it("keeps a panel pseudo-element click inside the panel rectangle", async () => {
-      spyOn(document, "hasFocus").and.returnValue(true);
+    it("keeps a panel pseudo-element click inside the panel rectangle", async (t) => {
+      t.mock.method(document, "hasFocus", () => true);
       const cancellations = [];
       createHostedInputDialog({});
       host.onDidCancel(({ reason }) => cancellations.push(reason));
       host.show();
       const panelElement = host.getPanel().getElement();
-      spyOn(panelElement, "getBoundingClientRect").and.returnValue(panelRect());
+      t.mock.method(
+        panelElement,
+        "getBoundingClientRect",
+        ((value) => () => {
+          return value;
+        })(panelRect()),
+      );
 
       panelElement.dispatchEvent(
         new MouseEvent("mousedown", {
@@ -1557,8 +1638,8 @@ describe("InputDialog", () => {
       );
       await new Promise(requestAnimationFrame);
 
-      expect(cancellations).toEqual([]);
-      expect(host.isVisible()).toBe(true);
+      assert.deepEqual(cancellations, []);
+      assert.equal(host.isVisible(), true);
     });
 
     it("keeps focus in the query editor when pressing non-interactive content", () => {
@@ -1569,7 +1650,7 @@ describe("InputDialog", () => {
 
       const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
       content.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
     });
 
     it("lets interactive controls inside the content take focus", () => {
@@ -1581,25 +1662,25 @@ describe("InputDialog", () => {
 
       const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
       input.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(false);
+      assert.equal(event.defaultPrevented, false);
 
       input.focus();
-      expect(document.activeElement).toBe(input);
+      assert.equal(document.activeElement, input);
     });
 
-    it("does not refocus when focus moves into the query editor's own subtree", () => {
+    it("does not refocus when focus moves into the query editor's own subtree", (t) => {
       // Refocusing here would re-fire focusout and recurse (RangeError). The
       // guard skips the refocus when the new focus target is inside the editor.
       createHostedInputDialog({});
       host.show();
       const editorElement = view.getQueryEditor().getElement();
       const inner = editorElement.querySelector("input") || editorElement;
-      spyOn(editorElement, "focus");
+      t.mock.method(editorElement, "focus", () => {});
 
       const event = new FocusEvent("focusout", { bubbles: true, relatedTarget: inner });
       view.getElement().dispatchEvent(event);
 
-      expect(editorElement.focus).not.toHaveBeenCalled();
+      assert.ok(!(editorElement.focus.mock.callCount() > 0));
     });
   });
 
@@ -1608,13 +1689,13 @@ describe("InputDialog", () => {
       view = createInputDialog({});
       const event = new KeyboardEvent("keydown", { key: "`", bubbles: true, cancelable: true });
       view.getQueryEditor().getElement().dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(false);
+      assert.equal(event.defaultPrevented, false);
     });
   });
 
   describe("class hierarchy", () => {
     it("is the base class of SelectList", () => {
-      expect(Object.getPrototypeOf(SelectList)).toBe(InputDialog);
+      assert.equal(Object.getPrototypeOf(SelectList), InputDialog);
     });
   });
 });

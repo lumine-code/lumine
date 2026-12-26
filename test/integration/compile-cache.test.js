@@ -1,20 +1,23 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
-const babelCompiler = require("../src/babel");
-const CompileCache = require("../src/compile-cache");
+const babelCompiler = require("../../src/babel");
+const CompileCache = require("../../src/compile-cache");
+const { compile } = babelCompiler;
 
 describe("CompileCache", () => {
   let lumineHome, fixtures, originalCacheDir;
 
-  beforeEach(() => {
+  beforeEach((t) => {
     fixtures = lumine.project.getPaths()[0];
     lumineHome = temp.mkdirSync("fake-lumine-home");
     originalCacheDir = CompileCache.getCacheDirectory();
 
     CompileCache.resetCacheStats();
 
-    spyOn(babelCompiler, "compile").and.returnValue("the-babel-code");
+    t.mock.method(babelCompiler, "compile", () => "the-babel-code");
   });
 
   afterEach(() => {
@@ -30,43 +33,43 @@ describe("CompileCache", () => {
     describe("when the given file is plain javascript", () => {
       it("does not compile or cache the file", function () {
         CompileCache.addPathToCache(path.join(fixtures, "sample.js"), lumineHome);
-        expect(CompileCache.getCacheStats()[".js"]).toEqual({ hits: 0, misses: 0 });
+        assert.deepEqual(CompileCache.getCacheStats()[".js"], { hits: 0, misses: 0 });
       });
     });
 
     describe("when the given file uses babel", () => {
       it("compiles the file with babel and caches it", () => {
         CompileCache.addPathToCache(path.join(fixtures, "babel", "babel-comment.js"), lumineHome);
-        expect(CompileCache.getCacheStats()[".js"]).toEqual({ hits: 0, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".js"], { hits: 0, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
 
         CompileCache.addPathToCache(path.join(fixtures, "babel", "babel-comment.js"), lumineHome);
-        expect(CompileCache.getCacheStats()[".js"]).toEqual({ hits: 1, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".js"], { hits: 1, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
       });
     });
 
     describe("when the given file is typescript", () => {
       it("compiles the file with babel unconditionally and caches it", function () {
         CompileCache.addPathToCache(path.join(fixtures, "typescript", "valid.ts"), lumineHome);
-        expect(CompileCache.getCacheStats()[".ts"]).toEqual({ hits: 0, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".ts"], { hits: 0, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
 
         CompileCache.addPathToCache(path.join(fixtures, "typescript", "valid.ts"), lumineHome);
-        expect(CompileCache.getCacheStats()[".ts"]).toEqual({ hits: 1, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".ts"], { hits: 1, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
       });
     });
 
     describe("when the given file is TSX", () => {
       it("compiles the file with babel unconditionally and caches it", function () {
         CompileCache.addPathToCache(path.join(fixtures, "typescript", "jsx.tsx"), lumineHome);
-        expect(CompileCache.getCacheStats()[".tsx"]).toEqual({ hits: 0, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".tsx"], { hits: 0, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
 
         CompileCache.addPathToCache(path.join(fixtures, "typescript", "jsx.tsx"), lumineHome);
-        expect(CompileCache.getCacheStats()[".tsx"]).toEqual({ hits: 1, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".tsx"], { hits: 1, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
       });
     });
 
@@ -76,15 +79,15 @@ describe("CompileCache", () => {
           path.join(fixtures, "babel", "default-factory.jsx"),
           lumineHome,
         );
-        expect(CompileCache.getCacheStats()[".jsx"]).toEqual({ hits: 0, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".jsx"], { hits: 0, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
 
         CompileCache.addPathToCache(
           path.join(fixtures, "babel", "default-factory.jsx"),
           lumineHome,
         );
-        expect(CompileCache.getCacheStats()[".jsx"]).toEqual({ hits: 1, misses: 1 });
-        expect(babelCompiler.compile.calls.count()).toBe(1);
+        assert.deepEqual(CompileCache.getCacheStats()[".jsx"], { hits: 1, misses: 1 });
+        assert.equal(babelCompiler.compile.mock.callCount(), 1);
       });
     });
 
@@ -99,9 +102,9 @@ describe("CompileCache", () => {
       CompileCache.addPathToCache(tsPath, lumineHome);
       CompileCache.addPathToCache(tsxPath, lumineHome);
 
-      expect(CompileCache.getCacheStats()[".ts"]).toEqual({ hits: 0, misses: 1 });
-      expect(CompileCache.getCacheStats()[".tsx"]).toEqual({ hits: 0, misses: 1 });
-      expect(babelCompiler.compile.calls.count()).toBe(2);
+      assert.deepEqual(CompileCache.getCacheStats()[".ts"], { hits: 0, misses: 1 });
+      assert.deepEqual(CompileCache.getCacheStats()[".tsx"], { hits: 0, misses: 1 });
+      assert.equal(babelCompiler.compile.mock.callCount(), 2);
     });
 
     it("keeps each file's source map when TypeScript source is identical", function () {
@@ -111,7 +114,7 @@ describe("CompileCache", () => {
       const source = "export const value: number = 42;";
       fs.writeFileSync(firstPath, source);
       fs.writeFileSync(secondPath, source);
-      babelCompiler.compile.and.callThrough();
+      babelCompiler.compile.mock.mockImplementation(compile);
 
       const firstCompiled = CompileCache.addPathToCache(firstPath, lumineHome);
       const secondCompiled = CompileCache.addPathToCache(secondPath, lumineHome);
@@ -120,10 +123,10 @@ describe("CompileCache", () => {
         return JSON.parse(Buffer.from(encodedMap, "base64").toString("utf8"));
       };
 
-      expect(readSourceMap(firstCompiled).sources).toEqual(["first.ts"]);
-      expect(readSourceMap(secondCompiled).sources).toEqual(["second.ts"]);
-      expect(CompileCache.getCacheStats()[".ts"]).toEqual({ hits: 0, misses: 2 });
-      expect(babelCompiler.compile.calls.count()).toBe(2);
+      assert.deepEqual(readSourceMap(firstCompiled).sources, ["first.ts"]);
+      assert.deepEqual(readSourceMap(secondCompiled).sources, ["second.ts"]);
+      assert.deepEqual(CompileCache.getCacheStats()[".ts"], { hits: 0, misses: 2 });
+      assert.equal(babelCompiler.compile.mock.callCount(), 2);
     });
   });
 
@@ -132,15 +135,15 @@ describe("CompileCache", () => {
       Error.prepareStackTrace = () => "a-stack-trace";
 
       let error = new Error("Oops");
-      expect(error.stack).toBe("a-stack-trace");
-      expect(Array.isArray(error.getRawStack())).toBe(true);
+      assert.equal(error.stack, "a-stack-trace");
+      assert.equal(Array.isArray(error.getRawStack()), true);
 
       // A renderer timer can run before Node's next-tick queue drains.
       await new Promise((resolve) => process.nextTick(resolve));
 
       error = new Error("Oops again");
-      expect(error.stack).not.toBe("a-stack-trace");
-      expect(Array.isArray(error.getRawStack())).toBe(true);
+      assert.notEqual(error.stack, "a-stack-trace");
+      assert.equal(Array.isArray(error.getRawStack()), true);
     });
 
     it("does not infinitely loop when the original prepareStackTrace value is reassigned", function () {
@@ -150,8 +153,8 @@ describe("CompileCache", () => {
       Error.prepareStackTrace = originalPrepareStackTrace;
 
       const error = new Error("Oops");
-      expect(error.stack).toContain("compile-cache-spec.js");
-      expect(Array.isArray(error.getRawStack())).toBe(true);
+      assert.ok(error.stack.includes("compile-cache.test.js"));
+      assert.equal(Array.isArray(error.getRawStack()), true);
     });
 
     it("does not infinitely loop when the assigned prepareStackTrace calls the original prepareStackTrace", function () {
@@ -163,9 +166,9 @@ describe("CompileCache", () => {
       };
 
       const error = new Error("Oops");
-      expect(error.stack).toContain("compile-cache-spec.js");
-      expect(error.foo).toBe("bar");
-      expect(Array.isArray(error.getRawStack())).toBe(true);
+      assert.ok(error.stack.includes("compile-cache.test.js"));
+      assert.equal(error.foo, "bar");
+      assert.equal(Array.isArray(error.getRawStack()), true);
     });
   });
 });

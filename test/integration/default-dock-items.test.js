@@ -1,11 +1,19 @@
-const Environment = require("../src/environment");
-const { copyableElement } = require("./helpers/pane-item-fixtures");
+const { describe, beforeEach, afterEach, mock, it } = require("node:test");
+const assert = require("node:assert/strict");
+
+function isCloseTo(actual, expected, precision = 2) {
+  if (actual === null || expected === null) throw new TypeError("Expected numbers");
+  if (Math.abs(expected) === Infinity) return actual === expected;
+  const scale = 10 ** (precision + 1);
+  return Math.round(Math.abs(expected - actual) * scale) <= (10 ** -precision / 2) * scale;
+}
+const Environment = require("../../src/environment");
+const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 
 describe("default dock items", () => {
   let environment, workspace, items, nextId;
 
   beforeEach(() => {
-    jasmine.useRealClock();
     environment = new Environment({ applicationDelegate: lumine.applicationDelegate });
     environment.configDirPath = lumine.getConfigDirPath();
     workspace = environment.workspace;
@@ -42,7 +50,7 @@ describe("default dock items", () => {
       getAllowedLocations: () => ["left", "right", "bottom"],
       getDefaultVisibility: () => visibility,
       isDestroyed: () => destroyed,
-      destroy: jasmine.createSpy(`${title} destroy`).and.callFake(() => (destroyed = true)),
+      destroy: mock.fn(() => (destroyed = true)),
       serialize: () => ({
         deserializer: "DefaultDockItemSpec",
         uri,
@@ -56,7 +64,11 @@ describe("default dock items", () => {
   }
 
   function registerItem(item = buildItem(), placement) {
-    const getItem = jasmine.createSpy("get default dock item").and.returnValue(item);
+    const getItem = mock.fn(
+      ((value) => () => {
+        return value;
+      })(item),
+    );
     const registration = workspace.addDefaultDockItem(getItem, placement);
     return { item, getItem, registration };
   }
@@ -82,7 +94,7 @@ describe("default dock items", () => {
     const element = workspace.getElement();
     element.style.width = "1000px";
     element.style.height = "600px";
-    jasmine.attachToDOM(element);
+    attachToDOM(element);
     const dock = workspace.getLeftDock();
     const center = workspace.getCenter().getActivePane().getElement();
     return {
@@ -104,23 +116,23 @@ describe("default dock items", () => {
     workspace.prepareDefaultDockItems({ hasProject: true });
 
     const prepared = measure();
-    expect(prepared.dock).toBe(214);
-    expect(prepared.center).toBeCloseTo(before.center - 214, 1);
-    expect(prepared.centerLeft).toBeCloseTo(before.centerLeft + 214, 1);
-    expect(dock.state.size).toBe(214);
-    expect(dock.isVisible()).toBe(true);
-    expect(dock.state.restoring).toBeFalsy();
-    expect(dock.getPaneItems()).toEqual([]);
-    expect(workspace.paneForItem(item)).toBeUndefined();
+    assert.equal(prepared.dock, 214);
+    assert.ok(isCloseTo(prepared.center, before.center - 214, 1));
+    assert.ok(isCloseTo(prepared.centerLeft, before.centerLeft + 214, 1));
+    assert.equal(dock.state.size, 214);
+    assert.equal(dock.isVisible(), true);
+    assert.ok(!dock.state.restoring);
+    assert.deepEqual(dock.getPaneItems(), []);
+    assert.equal(workspace.paneForItem(item), undefined);
 
     await openDefaults({ hasProject: true });
 
-    expect(measure()).toEqual(prepared);
-    expect(getItem).toHaveBeenCalledTimes(1);
-    expect(dock.getPaneItems()).toEqual([item]);
+    assert.deepEqual(measure(), prepared);
+    assert.equal(getItem.mock.callCount(), 1);
+    assert.deepEqual(dock.getPaneItems(), [item]);
   });
 
-  it("holds the reserved center geometry while activation and the default opening are pending", async () => {
+  it("holds the reserved center geometry while activation and the default opening are pending", async (t) => {
     const { dock, measure } = attachWorkspace();
     const { item, getItem } = registerItem();
     item.getPreferredWidth = () => 226;
@@ -129,7 +141,7 @@ describe("default dock items", () => {
     const activation = new Promise((resolve) => (releaseActivation = resolve));
     const openGate = new Promise((resolve) => (releaseOpen = resolve));
     const started = new Promise((resolve) => (entered = resolve));
-    spyOn(workspace, "open").and.callFake(async (openingItem, options) => {
+    t.mock.method(workspace, "open", async (openingItem, options) => {
       entered();
       await openGate;
       return open(openingItem, options);
@@ -139,22 +151,22 @@ describe("default dock items", () => {
     const opening = activation.then(() => openDefaults({ hasProject: true }));
     try {
       await Promise.resolve();
-      expect(measure()).toEqual(prepared);
-      expect(dock.getPaneItems()).toEqual([]);
+      assert.deepEqual(measure(), prepared);
+      assert.deepEqual(dock.getPaneItems(), []);
       releaseActivation();
       await started;
-      expect(measure()).toEqual(prepared);
-      expect(dock.getPaneItems()).toEqual([]);
+      assert.deepEqual(measure(), prepared);
+      assert.deepEqual(dock.getPaneItems(), []);
     } finally {
       releaseActivation();
       releaseOpen();
       await opening;
     }
 
-    expect(prepared.dock).toBe(226);
-    expect(measure()).toEqual(prepared);
-    expect(getItem).toHaveBeenCalledTimes(1);
-    expect(dock.getPaneItems()).toEqual([item]);
+    assert.equal(prepared.dock, 226);
+    assert.deepEqual(measure(), prepared);
+    assert.equal(getItem.mock.callCount(), 1);
+    assert.deepEqual(dock.getPaneItems(), [item]);
   });
 
   it("reserves no dock width for a standalone file launch", async () => {
@@ -164,11 +176,11 @@ describe("default dock items", () => {
 
     workspace.prepareDefaultDockItems({ hasOpenFiles: true });
 
-    expect(measure()).toEqual(before);
-    expect(measure().dock).toBe(0);
-    expect(dock.isVisible()).toBe(false);
+    assert.deepEqual(measure(), before);
+    assert.ok(measure().dock === 0);
+    assert.equal(dock.isVisible(), false);
     await openDefaults({ hasOpenFiles: true });
-    expect(measure()).toEqual(before);
+    assert.deepEqual(measure(), before);
   });
 
   it("skips a declared project-or-empty factory on a standalone file launch", async () => {
@@ -179,8 +191,8 @@ describe("default dock items", () => {
 
     await openDefaults({ hasOpenFiles: true });
 
-    expect(getItem).not.toHaveBeenCalled();
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   it("still checks the real item's visibility after a declared placement qualifies", async () => {
@@ -191,9 +203,9 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(getItem).toHaveBeenCalledTimes(1);
-    expect(workspace.getLeftDock().getPaneItems()).toEqual([]);
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.equal(getItem.mock.callCount(), 1);
+    assert.deepEqual(workspace.getLeftDock().getPaneItems(), []);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   it("keeps a saved hidden dock out of the first layout frame", async () => {
@@ -206,31 +218,31 @@ describe("default dock items", () => {
 
     workspace.prepareDefaultDockItems({ hasProject: true });
 
-    expect(dock.state.size).toBe(241);
-    expect(dock.isVisible()).toBe(false);
-    expect(measure()).toEqual(before);
-    expect(measure().dock).toBe(0);
+    assert.equal(dock.state.size, 241);
+    assert.equal(dock.isVisible(), false);
+    assert.deepEqual(measure(), before);
+    assert.ok(measure().dock === 0);
     await openDefaults({ hasProject: true });
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(measure()).toEqual(before);
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.deepEqual(measure(), before);
   });
 
-  it("releases an empty reservation when its registration is disposed", async () => {
+  it("releases an empty reservation when its registration is disposed", async (t) => {
     const { dock, measure } = attachWorkspace();
     const before = measure();
     const { registration, item } = registerItem();
-    const snapshot = spyOn(dock, "getPaneItems").and.callThrough();
+    const snapshot = t.mock.method(dock, "getPaneItems");
     workspace.prepareDefaultDockItems({ hasProject: true });
-    expect(measure().dock).toBeGreaterThan(0);
+    assert.ok(measure().dock > 0);
 
     registration.dispose();
 
-    expect(snapshot).not.toHaveBeenCalled();
-    expect(dock.isVisible()).toBe(false);
-    expect(measure()).toEqual(before);
+    assert.ok(!(snapshot.mock.callCount() > 0));
+    assert.equal(dock.isVisible(), false);
+    assert.deepEqual(measure(), before);
     await openDefaults({ hasProject: true });
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(measure()).toEqual(before);
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.deepEqual(measure(), before);
   });
 
   it("preserves an explicit item and its geometry when a prepared registration is disposed", async () => {
@@ -244,11 +256,11 @@ describe("default dock items", () => {
     registration.dispose();
     await openDefaults({ hasProject: true });
 
-    expect(dock.getPaneItems()).toEqual([explicit]);
-    expect(dock.getActivePaneItem()).toBe(explicit);
-    expect(dock.isVisible()).toBe(true);
-    expect(measure()).toEqual(explicitGeometry);
-    expect(workspace.paneForItem(item)).toBeUndefined();
+    assert.deepEqual(dock.getPaneItems(), [explicit]);
+    assert.equal(dock.getActivePaneItem(), explicit);
+    assert.equal(dock.isVisible(), true);
+    assert.deepEqual(measure(), explicitGeometry);
+    assert.equal(workspace.paneForItem(item), undefined);
   });
 
   it("honors a user hiding a prepared dock before its item opens", async () => {
@@ -261,9 +273,9 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(dock.isVisible()).toBe(false);
-    expect(measure()).toEqual(before);
-    expect(workspace.paneForItem(item)).toBeUndefined();
+    assert.equal(dock.isVisible(), false);
+    assert.deepEqual(measure(), before);
+    assert.equal(workspace.paneForItem(item), undefined);
   });
 
   it("preserves an empty dock the user reopens after canceling its reservation", async () => {
@@ -276,10 +288,10 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(dock.isVisible()).toBe(true);
-    expect(dock.getPaneItems()).toEqual([]);
-    expect(measure()).toEqual(reopened);
-    expect(workspace.paneForItem(item)).toBeUndefined();
+    assert.equal(dock.isVisible(), true);
+    assert.deepEqual(dock.getPaneItems(), []);
+    assert.deepEqual(measure(), reopened);
+    assert.equal(workspace.paneForItem(item), undefined);
   });
 
   it("ignores registrations made after the initial geometry was prepared", async () => {
@@ -288,23 +300,23 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(getItem).not.toHaveBeenCalled();
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
-  it("registers the item factory without constructing or opening its view", async () => {
-    const getItem = jasmine.createSpy("construct default item").and.callFake(() => buildItem());
+  it("registers the item factory without constructing or opening its view", async (t) => {
+    const getItem = t.mock.fn(() => buildItem());
     workspace.addDefaultDockItem(getItem);
 
-    expect(getItem).not.toHaveBeenCalled();
-    expect(workspace.getPaneItems()).toEqual([]);
+    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.deepEqual(workspace.getPaneItems(), []);
 
     await openDefaults();
 
-    expect(getItem).toHaveBeenCalledTimes(1);
-    expect(workspace.getLeftDock().getPaneItems()).toEqual([getItem.calls.first().returnValue]);
-    expect(workspace.getLeftDock().isVisible()).toBe(true);
+    assert.equal(getItem.mock.callCount(), 1);
+    assert.deepEqual(workspace.getLeftDock().getPaneItems(), [getItem.mock.calls.at(0).result]);
+    assert.equal(workspace.getLeftDock().isVisible(), true);
   });
 
   for (const hasOpenFiles of [false, true]) {
@@ -313,8 +325,8 @@ describe("default dock items", () => {
 
       await openDefaults({ hasProject: true, hasOpenFiles });
 
-      expect(workspace.getLeftDock().getActivePaneItem()).toBe(item);
-      expect(workspace.getLeftDock().isVisible()).toBe(true);
+      assert.equal(workspace.getLeftDock().getActivePaneItem(), item);
+      assert.equal(workspace.getLeftDock().isVisible(), true);
     });
   }
 
@@ -323,8 +335,8 @@ describe("default dock items", () => {
 
     await openDefaults();
 
-    expect(workspace.getLeftDock().getActivePaneItem()).toBe(item);
-    expect(workspace.getLeftDock().isVisible()).toBe(true);
+    assert.equal(workspace.getLeftDock().getActivePaneItem(), item);
+    assert.equal(workspace.getLeftDock().isVisible(), true);
   });
 
   for (const context of [{ hasOpenFiles: true }, { hasPaneItemTransfer: true }]) {
@@ -333,8 +345,8 @@ describe("default dock items", () => {
 
       await openDefaults(context);
 
-      expect(workspace.paneForItem(item)).toBeUndefined();
-      expect(workspace.getLeftDock().isVisible()).toBe(false);
+      assert.equal(workspace.paneForItem(item), undefined);
+      assert.equal(workspace.getLeftDock().isVisible(), false);
     });
   }
 
@@ -346,9 +358,9 @@ describe("default dock items", () => {
 
     await openDefaults();
 
-    expect(center.getItems()).toEqual([document]);
-    expect(workspace.getLeftDock().getActivePaneItem()).toBe(item);
-    expect(workspace.getLeftDock().isVisible()).toBe(true);
+    assert.deepEqual(center.getItems(), [document]);
+    assert.equal(workspace.getLeftDock().getActivePaneItem(), item);
+    assert.equal(workspace.getLeftDock().isVisible(), true);
   });
 
   for (const visibility of ["missing", undefined, false, "manual"]) {
@@ -360,11 +372,11 @@ describe("default dock items", () => {
 
       await openDefaults({ hasProject: true });
 
-      expect(workspace.paneForItem(item)).toBeUndefined();
-      expect(workspace.getLeftDock().isVisible()).toBe(false);
+      assert.equal(workspace.paneForItem(item), undefined);
+      assert.equal(workspace.getLeftDock().isVisible(), false);
       await workspace.open(item);
-      expect(workspace.getLeftDock().getActivePaneItem()).toBe(item);
-      expect(workspace.getLeftDock().isVisible()).toBe(true);
+      assert.equal(workspace.getLeftDock().getActivePaneItem(), item);
+      assert.equal(workspace.getLeftDock().isVisible(), true);
     });
   }
 
@@ -373,25 +385,25 @@ describe("default dock items", () => {
 
     await openDefaults({ hasOpenFiles: true });
 
-    expect(workspace.getRightDock().getActivePaneItem()).toBe(item);
-    expect(workspace.getRightDock().isVisible()).toBe(true);
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.equal(workspace.getRightDock().getActivePaneItem(), item);
+    assert.equal(workspace.getRightDock().isVisible(), true);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   it("preserves center focus while showing a default dock", async () => {
-    jasmine.attachToDOM(workspace.getElement());
+    attachToDOM(workspace.getElement());
     const center = workspace.getCenter().getActivePane();
     center.activate();
     center.getElement().focus();
     const focusedElement = document.activeElement;
-    expect(focusedElement).toBe(center.getElement());
+    assert.equal(focusedElement, center.getElement());
     registerItem();
 
     await openDefaults({ hasProject: true, hasOpenFiles: true });
 
-    expect(workspace.getLeftDock().isVisible()).toBe(true);
-    expect(workspace.getActivePane()).toBe(center);
-    expect(document.activeElement).toBe(focusedElement);
+    assert.equal(workspace.getLeftDock().isVisible(), true);
+    assert.equal(workspace.getActivePane(), center);
+    assert.equal(document.activeElement, focusedElement);
   });
 
   it("respects a saved layout in which the default item was closed", async () => {
@@ -401,10 +413,10 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(getItem).not.toHaveBeenCalled();
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(workspace.getLeftDock().getPaneItems()).toEqual([]);
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.deepEqual(workspace.getLeftDock().getPaneItems(), []);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   it("respects a saved empty dock even when other dock state is absent", async () => {
@@ -417,10 +429,10 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(getItem).not.toHaveBeenCalled();
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(workspace.getLeftDock().getPaneItems()).toEqual([]);
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.deepEqual(workspace.getLeftDock().getPaneItems(), []);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   for (const visible of [false, true]) {
@@ -442,18 +454,17 @@ describe("default dock items", () => {
 
       await openDefaults({ hasProject: true });
 
-      expect(dock.getPaneItems()).toEqual(expectedOrder);
-      expect(dock.getPaneItems().map((item) => item.getTitle())).toEqual([
-        "First",
-        "Project tree",
-        "Active item",
-      ]);
-      expect(dock.getActivePaneItem()).toBe(expectedActive);
-      expect(dock.getActivePaneItem().getTitle()).toBe("Active item");
-      expect(dock.isVisible()).toBe(visible);
-      expect(dock.state.size).toBe(231);
-      expect(workspace.paneContainerForItem(restoredCandidate)).toBe(dock);
-      expect(workspace.getLeftDock().getPaneItems()).toEqual([]);
+      assert.deepEqual(dock.getPaneItems(), expectedOrder);
+      assert.deepEqual(
+        dock.getPaneItems().map((item) => item.getTitle()),
+        ["First", "Project tree", "Active item"],
+      );
+      assert.equal(dock.getActivePaneItem(), expectedActive);
+      assert.equal(dock.getActivePaneItem().getTitle(), "Active item");
+      assert.equal(dock.isVisible(), visible);
+      assert.equal(dock.state.size, 231);
+      assert.equal(workspace.paneContainerForItem(restoredCandidate), dock);
+      assert.deepEqual(workspace.getLeftDock().getPaneItems(), []);
     });
   }
 
@@ -467,10 +478,10 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(dock.getPaneItems()).toEqual([explicit]);
-    expect(dock.getActivePaneItem()).toBe(explicit);
-    expect(dock.isVisible()).toBe(false);
-    expect(workspace.paneForItem(candidate)).toBeUndefined();
+    assert.deepEqual(dock.getPaneItems(), [explicit]);
+    assert.equal(dock.getActivePaneItem(), explicit);
+    assert.equal(dock.isVisible(), false);
+    assert.equal(workspace.paneForItem(candidate), undefined);
   });
 
   it("evaluates the startup context once and ignores later registrations", async () => {
@@ -480,10 +491,10 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(first.getItem).toHaveBeenCalledTimes(1);
-    expect(late.getItem).not.toHaveBeenCalled();
-    expect(workspace.getPaneItems()).toEqual([]);
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.equal(first.getItem.mock.callCount(), 1);
+    assert.ok(!(late.getItem.mock.callCount() > 0));
+    assert.deepEqual(workspace.getPaneItems(), []);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   it("does not reopen a default dock after the user hides it", async () => {
@@ -493,9 +504,9 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(getItem).toHaveBeenCalledTimes(1);
-    expect(workspace.getLeftDock().getActivePaneItem()).toBe(item);
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.equal(getItem.mock.callCount(), 1);
+    assert.equal(workspace.getLeftDock().getActivePaneItem(), item);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   it("does not evaluate a disposed registration", async () => {
@@ -504,18 +515,18 @@ describe("default dock items", () => {
 
     await openDefaults({ hasProject: true });
 
-    expect(getItem).not.toHaveBeenCalled();
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.ok(!(getItem.mock.callCount() > 0));
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
-  it("cancels a pending default opening when its registration is disposed", async () => {
+  it("cancels a pending default opening when its registration is disposed", async (t) => {
     const { registration, item } = registerItem();
     const open = workspace.open.bind(workspace);
     let release, entered, signal;
     const gate = new Promise((resolve) => (release = resolve));
     const started = new Promise((resolve) => (entered = resolve));
-    spyOn(workspace, "open").and.callFake(async (openingItem, options) => {
+    t.mock.method(workspace, "open", async (openingItem, options) => {
       signal = options.signal;
       entered();
       await gate;
@@ -525,18 +536,18 @@ describe("default dock items", () => {
     try {
       await started;
       registration.dispose();
-      expect(signal.aborted).toBe(true);
+      assert.equal(signal.aborted, true);
     } finally {
       release();
       await opening;
     }
 
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(workspace.getLeftDock().isVisible()).toBe(false);
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.equal(workspace.getLeftDock().isVisible(), false);
   });
 
   for (const visible of [false, true]) {
-    it(`preserves an explicit item opened into a ${visible ? "visible" : "subsequently hidden"} dock while a default is pending`, async () => {
+    it(`preserves an explicit item opened into a ${visible ? "visible" : "subsequently hidden"} dock while a default is pending`, async (t) => {
       const { item } = registerItem();
       const explicit = buildItem({ title: "Explicitly opened while starting" });
       const dock = workspace.getLeftDock();
@@ -544,7 +555,7 @@ describe("default dock items", () => {
       let release, entered, signal;
       const gate = new Promise((resolve) => (release = resolve));
       const started = new Promise((resolve) => (entered = resolve));
-      spyOn(workspace, "open").and.callFake(async (openingItem, options) => {
+      t.mock.method(workspace, "open", async (openingItem, options) => {
         if (openingItem === item) {
           signal = options.signal;
           entered();
@@ -557,27 +568,27 @@ describe("default dock items", () => {
         await started;
         await workspace.open(explicit);
         if (!visible) dock.hide();
-        expect(signal.aborted).toBe(true);
+        assert.equal(signal.aborted, true);
       } finally {
         release();
         await opening;
       }
 
-      expect(dock.getPaneItems()).toEqual([explicit]);
-      expect(dock.getActivePaneItem()).toBe(explicit);
-      expect(dock.isVisible()).toBe(visible);
-      expect(workspace.paneForItem(item)).toBeUndefined();
+      assert.deepEqual(dock.getPaneItems(), [explicit]);
+      assert.equal(dock.getActivePaneItem(), explicit);
+      assert.equal(dock.isVisible(), visible);
+      assert.equal(workspace.paneForItem(item), undefined);
     });
   }
 
-  it("honors an explicit dock visibility change while its default opening is pending", async () => {
+  it("honors an explicit dock visibility change while its default opening is pending", async (t) => {
     const { item } = registerItem();
     const dock = workspace.getLeftDock();
     const open = workspace.open.bind(workspace);
     let release, entered, signal;
     const gate = new Promise((resolve) => (release = resolve));
     const started = new Promise((resolve) => (entered = resolve));
-    spyOn(workspace, "open").and.callFake(async (openingItem, options) => {
+    t.mock.method(workspace, "open", async (openingItem, options) => {
       signal = options.signal;
       entered();
       await gate;
@@ -588,24 +599,24 @@ describe("default dock items", () => {
       await started;
       dock.show();
       dock.hide();
-      expect(signal.aborted).toBe(true);
+      assert.equal(signal.aborted, true);
     } finally {
       release();
       await opening;
     }
 
-    expect(workspace.paneForItem(item)).toBeUndefined();
-    expect(dock.isVisible()).toBe(false);
+    assert.equal(workspace.paneForItem(item), undefined);
+    assert.equal(dock.isVisible(), false);
   });
 
   for (const transition of ["reset", "destroy"]) {
-    it(`cancels a pending default opening when the workspace ${transition}s`, async () => {
+    it(`cancels a pending default opening when the workspace ${transition}s`, async (t) => {
       const { item } = registerItem();
       const open = workspace.open.bind(workspace);
       let release, entered, signal;
       const gate = new Promise((resolve) => (release = resolve));
       const started = new Promise((resolve) => (entered = resolve));
-      spyOn(workspace, "open").and.callFake(async (openingItem, options) => {
+      t.mock.method(workspace, "open", async (openingItem, options) => {
         signal = options.signal;
         entered();
         await gate;
@@ -616,24 +627,24 @@ describe("default dock items", () => {
         await started;
         if (transition === "reset") workspace.reset(environment.packages);
         else workspace.destroy();
-        expect(signal.aborted).toBe(true);
+        assert.equal(signal.aborted, true);
       } finally {
         release();
         await opening;
       }
 
-      expect(workspace.isAlive()).toBe(transition === "reset");
+      assert.equal(workspace.isAlive(), transition === "reset");
       if (transition === "reset") {
-        expect(workspace.paneForItem(item)).toBeUndefined();
-        expect(workspace.getLeftDock().getPaneItems()).toEqual([]);
-        expect(workspace.getLeftDock().isVisible()).toBe(false);
+        assert.equal(workspace.paneForItem(item), undefined);
+        assert.deepEqual(workspace.getLeftDock().getPaneItems(), []);
+        assert.equal(workspace.getLeftDock().isVisible(), false);
       }
     });
   }
 
   for (const failureSource of ["factory", "visibility hook", "invalid visibility"]) {
-    it(`reports a failing ${failureSource} and continues with the next default item`, async () => {
-      const report = spyOn(environment.notifications, "addError");
+    it(`reports a failing ${failureSource} and continues with the next default item`, async (t) => {
+      const report = t.mock.method(environment.notifications, "addError", () => {});
       const failure = new Error(`${failureSource} failed`);
       if (failureSource === "factory") {
         workspace.addDefaultDockItem(() => {
@@ -651,13 +662,17 @@ describe("default dock items", () => {
 
       await openDefaults({ hasProject: true });
 
-      expect(report).toHaveBeenCalledTimes(1);
-      expect(report.calls.first().args[0]).toBe("Unable to open default dock item");
-      expect(report.calls.first().args[1].detail).toContain(
-        failureSource === "invalid visibility" ? "sometimes" : failure.message,
+      assert.equal(report.mock.callCount(), 1);
+      assert.equal(report.mock.calls.at(0).arguments[0], "Unable to open default dock item");
+      assert.ok(
+        report.mock.calls
+          .at(0)
+          .arguments[1].detail.includes(
+            failureSource === "invalid visibility" ? "sometimes" : failure.message,
+          ),
       );
-      expect(workspace.getLeftDock().getPaneItems()).toEqual([item]);
-      expect(workspace.getLeftDock().isVisible()).toBe(true);
+      assert.deepEqual(workspace.getLeftDock().getPaneItems(), [item]);
+      assert.equal(workspace.getLeftDock().isVisible(), true);
     });
   }
 });

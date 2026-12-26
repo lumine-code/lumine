@@ -1,11 +1,10 @@
-const TextBuffer = require("../src/text-buffer");
-const SampleText = require("./text-buffer-helpers/sample-text");
+const { isEqual } = require("@lumine-code/underscore-plus");
+const { describe, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const TextBuffer = require("../../src/text-buffer");
+const SampleText = require("../../spec/text-buffer-helpers/sample-text");
 
 describe("DisplayMarkerLayer", function () {
-  beforeEach(() =>
-    jasmine.addCustomEqualityTester(require("@lumine-code/underscore-plus").isEqual),
-  );
-
   it("matches custom properties and every spatial filter through the display layer", function () {
     const buffer = new TextBuffer("ab\tc\nxyz");
     const layer = buffer.addDisplayLayer({ tabLength: 4 }).addMarkerLayer();
@@ -60,25 +59,27 @@ describe("DisplayMarkerLayer", function () {
       },
       { startScreenRow: 0, endBufferRow: 1, valid: true },
     ];
-    for (const params of matching) expect(marker.matchesProperties(params)).toBe(true);
-    expect(marker.matchesProperties({ kind: { name: "other" } })).toBe(false);
-    expect(
+    for (const params of matching) assert.equal(marker.matchesProperties(params), true);
+    assert.equal(marker.matchesProperties({ kind: { name: "other" } }), false);
+    assert.equal(
       marker.matchesProperties({
         startsInScreenRange: [
           [0, 0],
           [0, 3],
         ],
       }),
-    ).toBe(false);
-    expect(
+      false,
+    );
+    assert.equal(
       marker.matchesProperties({
         intersectsBufferRange: [
           [1, 3],
           [1, 3],
         ],
       }),
-    ).toBe(false);
-    expect(marker.matchesProperties({ containsBufferPosition: [1, 1], valid: false })).toBe(false);
+      false,
+    );
+    assert.equal(marker.matchesProperties({ containsBufferPosition: [1, 1], valid: false }), false);
     buffer.destroy();
   });
 
@@ -92,23 +93,23 @@ describe("DisplayMarkerLayer", function () {
     marker.onDidChange((event) => events.push(event));
 
     marker.setProperties({ kind: "b" });
-    expect(events.length).toBe(1);
-    expect(events[0].oldProperties).toEqual({ kind: "a" });
-    expect(events[0].newProperties).toEqual({ kind: "b" });
-    expect(events[0].hadTail).toBe(false);
-    expect(events[0].hasTail).toBe(false);
-    expect(events[0].newHeadBufferPosition).toEqual(events[0].oldHeadBufferPosition);
+    assert.equal(events.length, 1);
+    assert.ok(isEqual(events[0].oldProperties, { kind: "a" }));
+    assert.ok(isEqual(events[0].newProperties, { kind: "b" }));
+    assert.equal(events[0].hadTail, false);
+    assert.equal(events[0].hasTail, false);
+    assert.ok(isEqual(events[0].newHeadBufferPosition, events[0].oldHeadBufferPosition));
     marker.setProperties({ kind: "b" });
-    expect(events.length).toBe(1);
+    assert.equal(events.length, 1);
 
     marker.plantTail();
-    expect(events.length).toBe(2);
-    expect(events[1].hadTail).toBe(false);
-    expect(events[1].hasTail).toBe(true);
+    assert.equal(events.length, 2);
+    assert.equal(events[1].hadTail, false);
+    assert.equal(events[1].hasTail, true);
     marker.clearTail();
-    expect(events.length).toBe(3);
-    expect(events[2].hadTail).toBe(true);
-    expect(events[2].hasTail).toBe(false);
+    assert.equal(events.length, 3);
+    assert.equal(events[2].hadTail, true);
+    assert.equal(events[2].hasTail, false);
     buffer.destroy();
   });
 
@@ -124,11 +125,16 @@ describe("DisplayMarkerLayer", function () {
       if (event.newProperties.kind === "b") marker.setProperties({ kind: "c" });
     });
     marker.setProperties({ kind: "b" });
-    expect(events.map((event) => [event.oldProperties.kind, event.newProperties.kind])).toEqual([
-      ["a", "b"],
-      ["b", "c"],
-    ]);
-    expect(marker.getProperties()).toEqual({ kind: "c" });
+    assert.ok(
+      isEqual(
+        events.map((event) => [event.oldProperties.kind, event.newProperties.kind]),
+        [
+          ["a", "b"],
+          ["b", "c"],
+        ],
+      ),
+    );
+    assert.ok(isEqual(marker.getProperties(), { kind: "c" }));
     buffer.destroy();
   });
 
@@ -141,14 +147,18 @@ describe("DisplayMarkerLayer", function () {
       [3, 4],
       [4, 2],
     ]);
-    expect(marker.getScreenRange()).toEqual([
-      [3, 4],
-      [4, 2],
-    ]);
-    expect(marker.getBufferRange()).toEqual([
-      [3, 2],
-      [4, 2],
-    ]);
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [3, 4],
+        [4, 2],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [3, 2],
+        [4, 2],
+      ]),
+    );
 
     let markerChangeEvents = [];
     marker.onDidChange((change) => markerChangeEvents.push(change));
@@ -158,64 +168,76 @@ describe("DisplayMarkerLayer", function () {
       [4, 3],
     ]);
 
-    expect(marker.getBufferRange()).toEqual([
-      [3, 4],
-      [4, 3],
-    ]);
-    expect(marker.getScreenRange()).toEqual([
-      [3, 8],
-      [4, 3],
-    ]);
-    expect(markerChangeEvents[0]).toEqual({
-      oldHeadBufferPosition: [4, 2],
-      newHeadBufferPosition: [4, 3],
-      oldTailBufferPosition: [3, 2],
-      newTailBufferPosition: [3, 4],
-      oldHeadScreenPosition: [4, 2],
-      newHeadScreenPosition: [4, 3],
-      oldTailScreenPosition: [3, 4],
-      newTailScreenPosition: [3, 8],
-      wasValid: true,
-      isValid: true,
-      hadTail: true,
-      hasTail: true,
-      oldProperties: {},
-      newProperties: {},
-      textChanged: false,
-      origin: "edit",
-    });
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [3, 4],
+        [4, 3],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [3, 8],
+        [4, 3],
+      ]),
+    );
+    assert.ok(
+      isEqual(markerChangeEvents[0], {
+        oldHeadBufferPosition: [4, 2],
+        newHeadBufferPosition: [4, 3],
+        oldTailBufferPosition: [3, 2],
+        newTailBufferPosition: [3, 4],
+        oldHeadScreenPosition: [4, 2],
+        newHeadScreenPosition: [4, 3],
+        oldTailScreenPosition: [3, 4],
+        newTailScreenPosition: [3, 8],
+        wasValid: true,
+        isValid: true,
+        hadTail: true,
+        hasTail: true,
+        oldProperties: {},
+        newProperties: {},
+        textChanged: false,
+        origin: "edit",
+      }),
+    );
 
     markerChangeEvents = [];
     buffer.insert([4, 0], "\t");
 
-    expect(marker.getBufferRange()).toEqual([
-      [3, 4],
-      [4, 4],
-    ]);
-    expect(marker.getScreenRange()).toEqual([
-      [3, 8],
-      [4, 7],
-    ]);
-    expect(markerChangeEvents[0]).toEqual({
-      oldHeadBufferPosition: [4, 3],
-      newHeadBufferPosition: [4, 4],
-      oldTailBufferPosition: [3, 4],
-      newTailBufferPosition: [3, 4],
-      oldHeadScreenPosition: [4, 3],
-      newHeadScreenPosition: [4, 7],
-      oldTailScreenPosition: [3, 8],
-      newTailScreenPosition: [3, 8],
-      wasValid: true,
-      isValid: true,
-      hadTail: true,
-      hasTail: true,
-      oldProperties: {},
-      newProperties: {},
-      textChanged: true,
-      origin: "edit",
-    });
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [3, 4],
+        [4, 4],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [3, 8],
+        [4, 7],
+      ]),
+    );
+    assert.ok(
+      isEqual(markerChangeEvents[0], {
+        oldHeadBufferPosition: [4, 3],
+        newHeadBufferPosition: [4, 4],
+        oldTailBufferPosition: [3, 4],
+        newTailBufferPosition: [3, 4],
+        oldHeadScreenPosition: [4, 3],
+        newHeadScreenPosition: [4, 7],
+        oldTailScreenPosition: [3, 8],
+        newTailScreenPosition: [3, 8],
+        wasValid: true,
+        isValid: true,
+        hadTail: true,
+        hasTail: true,
+        oldProperties: {},
+        newProperties: {},
+        textChanged: true,
+        origin: "edit",
+      }),
+    );
 
-    expect(markerLayer.getMarker(marker.id)).toBe(marker);
+    assert.equal(markerLayer.getMarker(marker.id), marker);
 
     markerChangeEvents = [];
     const foldId = displayLayer.foldBufferRange([
@@ -223,95 +245,113 @@ describe("DisplayMarkerLayer", function () {
       [2, 2],
     ]);
 
-    expect(marker.getBufferRange()).toEqual([
-      [3, 4],
-      [4, 4],
-    ]);
-    expect(marker.getScreenRange()).toEqual([
-      [1, 8],
-      [2, 7],
-    ]);
-    expect(markerChangeEvents[0]).toEqual({
-      oldHeadBufferPosition: [4, 4],
-      newHeadBufferPosition: [4, 4],
-      oldTailBufferPosition: [3, 4],
-      newTailBufferPosition: [3, 4],
-      oldHeadScreenPosition: [4, 7],
-      newHeadScreenPosition: [2, 7],
-      oldTailScreenPosition: [3, 8],
-      newTailScreenPosition: [1, 8],
-      wasValid: true,
-      isValid: true,
-      hadTail: true,
-      hasTail: true,
-      oldProperties: {},
-      newProperties: {},
-      textChanged: false,
-      origin: "edit",
-    });
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [3, 4],
+        [4, 4],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [1, 8],
+        [2, 7],
+      ]),
+    );
+    assert.ok(
+      isEqual(markerChangeEvents[0], {
+        oldHeadBufferPosition: [4, 4],
+        newHeadBufferPosition: [4, 4],
+        oldTailBufferPosition: [3, 4],
+        newTailBufferPosition: [3, 4],
+        oldHeadScreenPosition: [4, 7],
+        newHeadScreenPosition: [2, 7],
+        oldTailScreenPosition: [3, 8],
+        newTailScreenPosition: [1, 8],
+        wasValid: true,
+        isValid: true,
+        hadTail: true,
+        hasTail: true,
+        oldProperties: {},
+        newProperties: {},
+        textChanged: false,
+        origin: "edit",
+      }),
+    );
 
     markerChangeEvents = [];
     displayLayer.destroyFold(foldId);
 
-    expect(marker.getBufferRange()).toEqual([
-      [3, 4],
-      [4, 4],
-    ]);
-    expect(marker.getScreenRange()).toEqual([
-      [3, 8],
-      [4, 7],
-    ]);
-    expect(markerChangeEvents[0]).toEqual({
-      oldHeadBufferPosition: [4, 4],
-      newHeadBufferPosition: [4, 4],
-      oldTailBufferPosition: [3, 4],
-      newTailBufferPosition: [3, 4],
-      oldHeadScreenPosition: [2, 7],
-      newHeadScreenPosition: [4, 7],
-      oldTailScreenPosition: [1, 8],
-      newTailScreenPosition: [3, 8],
-      wasValid: true,
-      isValid: true,
-      hadTail: true,
-      hasTail: true,
-      oldProperties: {},
-      newProperties: {},
-      textChanged: false,
-      origin: "edit",
-    });
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [3, 4],
+        [4, 4],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [3, 8],
+        [4, 7],
+      ]),
+    );
+    assert.ok(
+      isEqual(markerChangeEvents[0], {
+        oldHeadBufferPosition: [4, 4],
+        newHeadBufferPosition: [4, 4],
+        oldTailBufferPosition: [3, 4],
+        newTailBufferPosition: [3, 4],
+        oldHeadScreenPosition: [2, 7],
+        newHeadScreenPosition: [4, 7],
+        oldTailScreenPosition: [1, 8],
+        newTailScreenPosition: [3, 8],
+        wasValid: true,
+        isValid: true,
+        hadTail: true,
+        hasTail: true,
+        oldProperties: {},
+        newProperties: {},
+        textChanged: false,
+        origin: "edit",
+      }),
+    );
 
     markerChangeEvents = [];
     displayLayer.reset({ tabLength: 3 });
 
-    expect(marker.getBufferRange()).toEqual([
-      [3, 4],
-      [4, 4],
-    ]);
-    expect(marker.getScreenRange()).toEqual([
-      [3, 6],
-      [4, 6],
-    ]);
-    expect(markerChangeEvents[0]).toEqual({
-      oldHeadBufferPosition: [4, 4],
-      newHeadBufferPosition: [4, 4],
-      oldTailBufferPosition: [3, 4],
-      newTailBufferPosition: [3, 4],
-      oldHeadScreenPosition: [4, 7],
-      newHeadScreenPosition: [4, 6],
-      oldTailScreenPosition: [3, 8],
-      newTailScreenPosition: [3, 6],
-      wasValid: true,
-      isValid: true,
-      hadTail: true,
-      hasTail: true,
-      oldProperties: {},
-      newProperties: {},
-      textChanged: false,
-      origin: "edit",
-    });
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [3, 4],
+        [4, 4],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [3, 6],
+        [4, 6],
+      ]),
+    );
+    assert.ok(
+      isEqual(markerChangeEvents[0], {
+        oldHeadBufferPosition: [4, 4],
+        newHeadBufferPosition: [4, 4],
+        oldTailBufferPosition: [3, 4],
+        newTailBufferPosition: [3, 4],
+        oldHeadScreenPosition: [4, 7],
+        newHeadScreenPosition: [4, 6],
+        oldTailScreenPosition: [3, 8],
+        newTailScreenPosition: [3, 6],
+        wasValid: true,
+        isValid: true,
+        hadTail: true,
+        hasTail: true,
+        oldProperties: {},
+        newProperties: {},
+        textChanged: false,
+        origin: "edit",
+      }),
+    );
   });
 
-  it("caches observed positions and invalidates the cache during buffer edits", function () {
+  it("caches observed positions and invalidates the cache during buffer edits", function (testContext) {
     const buffer = new TextBuffer({ text: "abc\ndef\nghi" });
     const displayLayer = buffer.addDisplayLayer();
     const markerLayer = displayLayer.addMarkerLayer();
@@ -321,49 +361,59 @@ describe("DisplayMarkerLayer", function () {
     ]);
     marker.onDidChange(() => {});
 
-    const rangeReads = spyOn(marker.bufferMarker, "getRange").and.callThrough();
-    const translations = spyOn(displayLayer, "translateBufferPosition").and.callThrough();
+    const rangeReads = testContext.mock.method(marker.bufferMarker, "getRange");
+    const translations = testContext.mock.method(displayLayer, "translateBufferPosition");
 
-    expect(marker.getBufferRange()).toEqual([
-      [1, 1],
-      [2, 2],
-    ]);
-    expect(marker.getScreenRange()).toEqual([
-      [1, 1],
-      [2, 2],
-    ]);
-    expect(rangeReads).not.toHaveBeenCalled();
-    expect(translations).not.toHaveBeenCalled();
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [1, 1],
+        [2, 2],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [1, 1],
+        [2, 2],
+      ]),
+    );
+    assert.ok(!(rangeReads.mock.callCount() > 0));
+    assert.ok(!(translations.mock.callCount() > 0));
 
     buffer.transact(() => {
       buffer.insert([0, 0], "new\n");
-      rangeReads.calls.reset();
-      expect(marker.getBufferRange()).toEqual([
-        [2, 1],
-        [3, 2],
-      ]);
-      expect(rangeReads).toHaveBeenCalled();
+      rangeReads.mock.resetCalls();
+      assert.ok(
+        isEqual(marker.getBufferRange().serialize(), [
+          [2, 1],
+          [3, 2],
+        ]),
+      );
+      assert.ok(rangeReads.mock.callCount() > 0);
     });
 
-    rangeReads.calls.reset();
-    translations.calls.reset();
-    expect(marker.getBufferRange()).toEqual([
-      [2, 1],
-      [3, 2],
-    ]);
-    expect(marker.getScreenRange()).toEqual([
-      [2, 1],
-      [3, 2],
-    ]);
-    expect(rangeReads).not.toHaveBeenCalled();
-    expect(translations).not.toHaveBeenCalled();
+    rangeReads.mock.resetCalls();
+    translations.mock.resetCalls();
+    assert.ok(
+      isEqual(marker.getBufferRange().serialize(), [
+        [2, 1],
+        [3, 2],
+      ]),
+    );
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [2, 1],
+        [3, 2],
+      ]),
+    );
+    assert.ok(!(rangeReads.mock.callCount() > 0));
+    assert.ok(!(translations.mock.callCount() > 0));
 
     const cachedHead = marker.getHeadBufferPosition();
     cachedHead.column = 99;
-    expect(marker.getHeadBufferPosition()).toEqual([3, 2]);
+    assert.ok(isEqual(marker.getHeadBufferPosition(), [3, 2]));
   });
 
-  it("only translates endpoints that move in a direct marker change", function () {
+  it("only translates endpoints that move in a direct marker change", function (testContext) {
     const buffer = new TextBuffer({ text: "abcdef" });
     const displayLayer = buffer.addDisplayLayer();
     const marker = displayLayer.addMarkerLayer().markBufferRange([
@@ -371,18 +421,20 @@ describe("DisplayMarkerLayer", function () {
       [0, 3],
     ]);
     marker.onDidChange(() => {});
-    const translations = spyOn(displayLayer, "translateBufferPosition").and.callThrough();
+    const translations = testContext.mock.method(displayLayer, "translateBufferPosition");
 
     marker.setHeadBufferPosition([0, 4]);
 
-    expect(translations.calls.count()).toBe(1);
-    expect(marker.getScreenRange()).toEqual([
-      [0, 1],
-      [0, 4],
-    ]);
+    assert.equal(translations.mock.callCount(), 1);
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [0, 1],
+        [0, 4],
+      ]),
+    );
   });
 
-  it("translates collapsed endpoints once in each observed display layer", function () {
+  it("translates collapsed endpoints once in each observed display layer", function (testContext) {
     const buffer = new TextBuffer({ text: "abcdefghijkl\r\nmore\r\nend" });
     const markerLayer = buffer.addMarkerLayer();
     const marker = markerLayer.markPosition([0, 2]);
@@ -390,9 +442,9 @@ describe("DisplayMarkerLayer", function () {
     const plain = buffer.addDisplayLayer();
     const watched = [wrapped, plain].map((layer) => {
       const displayMarker = layer.getMarkerLayer(markerLayer.id).getMarker(marker.id);
-      const changed = jasmine.createSpy("marker changed");
+      const changed = testContext.mock.fn();
       displayMarker.onDidChange(changed);
-      const translate = spyOn(layer, "translateBufferPosition").and.callThrough();
+      const translate = testContext.mock.method(layer, "translateBufferPosition");
       return { changed, translate };
     });
 
@@ -401,25 +453,29 @@ describe("DisplayMarkerLayer", function () {
       [watched[0], [1, 2]],
       [watched[1], [0, 7]],
     ]) {
-      expect(translate).toHaveBeenCalledTimes(1);
-      expect(changed).toHaveBeenCalledTimes(1);
-      const event = changed.calls.mostRecent().args[0];
-      expect(event.newHeadScreenPosition).toEqual(expected);
-      expect(event.newTailScreenPosition).toEqual(expected);
-      expect(event.newHeadScreenPosition).not.toBe(event.newTailScreenPosition);
-      expect(event.newHeadBufferPosition).toEqual([0, 7]);
-      expect(event.newTailBufferPosition).toEqual([0, 7]);
+      assert.equal(translate.mock.callCount(), 1);
+      assert.equal(changed.mock.callCount(), 1);
+      const event = changed.mock.calls.at(-1).arguments[0];
+      assert.ok(isEqual(event.newHeadScreenPosition, expected));
+      assert.ok(isEqual(event.newTailScreenPosition, expected));
+      assert.notEqual(event.newHeadScreenPosition, event.newTailScreenPosition);
+      assert.ok(isEqual(event.newHeadBufferPosition, [0, 7]));
+      assert.ok(isEqual(event.newTailBufferPosition, [0, 7]));
     }
-    const plainEvent = watched[1].changed.calls.mostRecent().args[0];
-    expect(plainEvent.newTailScreenPosition).toBe(plainEvent.newTailBufferPosition);
+    const plainEvent = watched[1].changed.mock.calls.at(-1).arguments[0];
+    assert.equal(plainEvent.newTailScreenPosition, plainEvent.newTailBufferPosition);
 
     buffer.transact(() => buffer.insert([0, 0], "x"));
-    expect(watched[0].changed.calls.mostRecent().args[0].newTailScreenPosition).toEqual([1, 3]);
-    expect(watched[1].changed.calls.mostRecent().args[0].newTailScreenPosition).toEqual([0, 8]);
+    assert.ok(
+      isEqual(watched[0].changed.mock.calls.at(-1).arguments[0].newTailScreenPosition, [1, 3]),
+    );
+    assert.ok(
+      isEqual(watched[1].changed.mock.calls.at(-1).arguments[0].newTailScreenPosition, [0, 8]),
+    );
     buffer.destroy();
   });
 
-  it("translates both endpoints when a reversed range moves to two distinct positions", function () {
+  it("translates both endpoints when a reversed range moves to two distinct positions", function (testContext) {
     const buffer = new TextBuffer({ text: "abcdefghijkl" });
     const displayLayer = buffer.addDisplayLayer({ softWrapColumn: 5 });
     const marker = displayLayer.addMarkerLayer().markBufferRange(
@@ -429,19 +485,19 @@ describe("DisplayMarkerLayer", function () {
       ],
       { reversed: true },
     );
-    const changed = jasmine.createSpy("range changed");
+    const changed = testContext.mock.fn();
     marker.onDidChange(changed);
-    const translate = spyOn(displayLayer, "translateBufferPosition").and.callThrough();
+    const translate = testContext.mock.method(displayLayer, "translateBufferPosition");
 
     marker.setBufferRange([
       [0, 2],
       [0, 7],
     ]);
 
-    expect(translate).toHaveBeenCalledTimes(2);
-    const event = changed.calls.mostRecent().args[0];
-    expect(event.newHeadScreenPosition).toEqual([0, 2]);
-    expect(event.newTailScreenPosition).toEqual([1, 2]);
+    assert.equal(translate.mock.callCount(), 2);
+    const event = changed.mock.calls.at(-1).arguments[0];
+    assert.ok(isEqual(event.newHeadScreenPosition, [0, 2]));
+    assert.ok(isEqual(event.newTailScreenPosition, [1, 2]));
     buffer.destroy();
   });
 
@@ -470,13 +526,15 @@ describe("DisplayMarkerLayer", function () {
 
     bufferMarker.setHeadPosition([0, 1]);
 
-    expect(bufferMarker.getHeadPosition()).toEqual([0, 2]);
-    expect(secondMarkerPositionsDuringFirstCallbacks).toEqual([
-      [0, 1],
-      [0, 2],
-    ]);
-    expect(displayMarker1.getHeadBufferPosition()).toEqual([0, 2]);
-    expect(displayMarker2.getHeadBufferPosition()).toEqual([0, 2]);
+    assert.ok(isEqual(bufferMarker.getHeadPosition().serialize(), [0, 2]));
+    assert.ok(
+      isEqual(secondMarkerPositionsDuringFirstCallbacks, [
+        [0, 1],
+        [0, 2],
+      ]),
+    );
+    assert.ok(isEqual(displayMarker1.getHeadBufferPosition(), [0, 2]));
+    assert.ok(isEqual(displayMarker2.getHeadBufferPosition(), [0, 2]));
   });
 
   it("invalidates cached screen positions before reset observers run", function () {
@@ -484,7 +542,7 @@ describe("DisplayMarkerLayer", function () {
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const marker = displayLayer.addMarkerLayer().markBufferPosition([0, 2]);
     marker.onDidChange(() => {});
-    expect(marker.getHeadScreenPosition()).toEqual([0, 4]);
+    assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 4]));
     let positionDuringReset = null;
     displayLayer.onDidReset(() => {
       positionDuringReset = marker.getHeadScreenPosition();
@@ -492,8 +550,8 @@ describe("DisplayMarkerLayer", function () {
 
     displayLayer.reset({ tabLength: 2 });
 
-    expect(positionDuringReset).toEqual([0, 2]);
-    expect(marker.getHeadScreenPosition()).toEqual([0, 2]);
+    assert.ok(isEqual(positionDuringReset, [0, 2]));
+    assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 2]));
   });
 
   it("lazily refreshes screen positions when an edit changes only the display mapping", function () {
@@ -501,7 +559,7 @@ describe("DisplayMarkerLayer", function () {
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const marker = displayLayer.addMarkerLayer().markBufferPosition([0, 2]);
     marker.onDidChange(() => {});
-    expect(marker.getHeadScreenPosition()).toEqual([0, 2]);
+    assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 2]));
 
     buffer.setTextInRange(
       [
@@ -511,8 +569,8 @@ describe("DisplayMarkerLayer", function () {
       "\t",
     );
 
-    expect(marker.getHeadBufferPosition()).toEqual([0, 2]);
-    expect(marker.getHeadScreenPosition()).toEqual([0, 5]);
+    assert.ok(isEqual(marker.getHeadBufferPosition(), [0, 2]));
+    assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 5]));
   });
 
   it("does not reuse an endpoint cached before a display-only text change", function () {
@@ -523,10 +581,12 @@ describe("DisplayMarkerLayer", function () {
       [0, 2],
     ]);
     marker.onDidChange(() => {});
-    expect(marker.getScreenRange()).toEqual([
-      [0, 1],
-      [0, 2],
-    ]);
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [0, 1],
+        [0, 2],
+      ]),
+    );
 
     buffer.setTextInRange(
       [
@@ -537,10 +597,12 @@ describe("DisplayMarkerLayer", function () {
     );
     marker.setHeadBufferPosition([0, 3]);
 
-    expect(marker.getScreenRange()).toEqual([
-      [0, 4],
-      [0, 6],
-    ]);
+    assert.ok(
+      isEqual(marker.getScreenRange().serialize(), [
+        [0, 4],
+        [0, 6],
+      ]),
+    );
   });
 
   it("invalidates generations again for a reentrant text change", function () {
@@ -563,9 +625,9 @@ describe("DisplayMarkerLayer", function () {
 
     buffer.insert([0, 0], "y");
 
-    expect(buffer.getText()).toBe("y\tabc");
-    expect(marker.getHeadBufferPosition()).toEqual([0, 5]);
-    expect(marker.getHeadScreenPosition()).toEqual([0, 7]);
+    assert.equal(buffer.getText(), "y\tabc");
+    assert.ok(isEqual(marker.getHeadBufferPosition(), [0, 5]));
+    assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 7]));
   });
 
   it("invalidates cached screen positions before fold-change observers run", function () {
@@ -573,7 +635,7 @@ describe("DisplayMarkerLayer", function () {
     const displayLayer = buffer.addDisplayLayer();
     const marker = displayLayer.addMarkerLayer().markBufferPosition([2, 1]);
     marker.onDidChange(() => {});
-    expect(marker.getHeadScreenPosition()).toEqual([2, 1]);
+    assert.ok(isEqual(marker.getHeadScreenPosition(), [2, 1]));
     let positionDuringChange = null;
     displayLayer.onDidChange(() => {
       positionDuringChange = marker.getHeadScreenPosition();
@@ -584,8 +646,8 @@ describe("DisplayMarkerLayer", function () {
       [1, 1],
     ]);
 
-    expect(positionDuringChange).toEqual([1, 1]);
-    expect(marker.getHeadScreenPosition()).toEqual([1, 1]);
+    assert.ok(isEqual(positionDuringChange, [1, 1]));
+    assert.ok(isEqual(marker.getHeadScreenPosition(), [1, 1]));
   });
 
   it("keeps buffer-position caches dirty when a change observer throws", function () {
@@ -599,11 +661,14 @@ describe("DisplayMarkerLayer", function () {
     });
     marker2.onDidChange(() => {});
 
-    expect(() => buffer.insert([0, 0], "x")).toThrowError("marker observer");
+    assert.throws(
+      () => buffer.insert([0, 0], "x"),
+      (error) => error instanceof Error && error.message === "marker observer",
+    );
 
-    expect(markerLayer.bufferMarkerPositionsDirty).toBe(true);
-    expect(marker2.getHeadBufferPosition()).toEqual(marker2.bufferMarker.getHeadPosition());
-    expect(marker2.getHeadBufferPosition()).toEqual([0, 4]);
+    assert.equal(markerLayer.bufferMarkerPositionsDirty, true);
+    assert.ok(isEqual(marker2.getHeadBufferPosition(), marker2.bufferMarker.getHeadPosition()));
+    assert.ok(isEqual(marker2.getHeadBufferPosition(), [0, 4]));
   });
 
   it("keeps screen-position caches dirty when a fold observer throws", function () {
@@ -617,18 +682,23 @@ describe("DisplayMarkerLayer", function () {
     });
     marker2.onDidChange(() => {});
 
-    expect(() =>
-      displayLayer.foldBufferRange([
-        [0, 1],
-        [1, 1],
-      ]),
-    ).toThrowError("fold observer");
-
-    expect(markerLayer.screenPositionsDirty).toBe(true);
-    expect(marker2.getHeadScreenPosition()).toEqual(
-      displayLayer.translateBufferPosition(marker2.bufferMarker.getHeadPosition()),
+    assert.throws(
+      () =>
+        displayLayer.foldBufferRange([
+          [0, 1],
+          [1, 1],
+        ]),
+      (error) => error instanceof Error && error.message === "fold observer",
     );
-    expect(marker2.getHeadScreenPosition()).toEqual([2, 1]);
+
+    assert.equal(markerLayer.screenPositionsDirty, true);
+    assert.ok(
+      isEqual(
+        marker2.getHeadScreenPosition(),
+        displayLayer.translateBufferPosition(marker2.bufferMarker.getHeadPosition()),
+      ),
+    );
+    assert.ok(isEqual(marker2.getHeadScreenPosition(), [2, 1]));
   });
 
   it("does not create duplicate DisplayMarkers when it has onDidCreateMarker observers (regression)", function () {
@@ -643,7 +713,7 @@ describe("DisplayMarkerLayer", function () {
       [0, 1],
       [2, 3],
     ]);
-    expect(createdMarker).toBe(emittedMarker);
+    assert.equal(createdMarker, emittedMarker);
   });
 
   it("emits events when markers are created and destroyed", function () {
@@ -657,16 +727,17 @@ describe("DisplayMarkerLayer", function () {
       [1, 4],
     ]);
 
-    expect(createdMarkers).toEqual([marker]);
+    assert.ok(isEqual(createdMarkers, [marker]));
 
     let destroyEventCount = 0;
     marker.onDidDestroy(() => destroyEventCount++);
 
     marker.destroy();
-    expect(destroyEventCount).toBe(1);
+    assert.equal(destroyEventCount, 1);
   });
 
-  it("emits update events when markers are created, updated directly, updated indirectly, or destroyed", function (done) {
+  it("emits update events when markers are created, updated directly, updated indirectly, or destroyed", async function () {
+    const { promise, resolve } = Promise.withResolvers();
     const buffer = new TextBuffer({ text: "hello world" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const markerLayer = displayLayer.addMarkerLayer();
@@ -685,7 +756,7 @@ describe("DisplayMarkerLayer", function () {
       } else if (updateEventCount === 3) {
         marker.destroy();
       } else if (updateEventCount === 4) {
-        done();
+        resolve();
       }
     });
 
@@ -696,6 +767,7 @@ describe("DisplayMarkerLayer", function () {
           [1, 4],
         ])),
     );
+    await promise;
   });
 
   it("allows markers to be copied", function () {
@@ -712,9 +784,9 @@ describe("DisplayMarkerLayer", function () {
     );
     const markerB = markerA.copy({ b: 3, c: 4 });
 
-    expect(markerB.id).not.toBe(markerA.id);
-    expect(markerB.getProperties()).toEqual({ a: 1, b: 3, c: 4 });
-    expect(markerB.getScreenRange()).toEqual(markerA.getScreenRange());
+    assert.notEqual(markerB.id, markerA.id);
+    assert.ok(isEqual(markerB.getProperties(), { a: 1, b: 3, c: 4 }));
+    assert.ok(isEqual(markerB.getScreenRange(), markerA.getScreenRange()));
   });
 
   describe("::destroy()", function () {
@@ -751,40 +823,40 @@ describe("DisplayMarkerLayer", function () {
       displayMarkerLayer3.onDidDestroy(() => displayMarkerLayer3DestroyEventCount++);
 
       displayMarkerLayer1.destroy();
-      expect(bufferMarkerLayer.isDestroyed()).toBe(false);
-      expect(displayMarkerLayer1.isDestroyed()).toBe(true);
-      expect(displayMarkerLayer1DestroyEventCount).toBe(1);
-      expect(bufferMarker1.isDestroyed()).toBe(false);
-      expect(displayMarker1.isDestroyed()).toBe(true);
-      expect(displayMarker2.isDestroyed()).toBe(false);
-      expect(displayMarker3.isDestroyed()).toBe(false);
+      assert.equal(bufferMarkerLayer.isDestroyed(), false);
+      assert.equal(displayMarkerLayer1.isDestroyed(), true);
+      assert.equal(displayMarkerLayer1DestroyEventCount, 1);
+      assert.equal(bufferMarker1.isDestroyed(), false);
+      assert.equal(displayMarker1.isDestroyed(), true);
+      assert.equal(displayMarker2.isDestroyed(), false);
+      assert.equal(displayMarker3.isDestroyed(), false);
 
       displayMarkerLayer2.destroy();
-      expect(bufferMarkerLayer.isDestroyed()).toBe(false);
-      expect(displayMarkerLayer2.isDestroyed()).toBe(true);
-      expect(displayMarkerLayer2DestroyEventCount).toBe(1);
-      expect(bufferMarker1.isDestroyed()).toBe(false);
-      expect(displayMarker1.isDestroyed()).toBe(true);
-      expect(displayMarker2.isDestroyed()).toBe(true);
-      expect(displayMarker3.isDestroyed()).toBe(false);
+      assert.equal(bufferMarkerLayer.isDestroyed(), false);
+      assert.equal(displayMarkerLayer2.isDestroyed(), true);
+      assert.equal(displayMarkerLayer2DestroyEventCount, 1);
+      assert.equal(bufferMarker1.isDestroyed(), false);
+      assert.equal(displayMarker1.isDestroyed(), true);
+      assert.equal(displayMarker2.isDestroyed(), true);
+      assert.equal(displayMarker3.isDestroyed(), false);
 
       bufferMarkerLayer.destroy();
-      expect(bufferMarkerLayer.isDestroyed()).toBe(true);
-      expect(displayMarkerLayer1DestroyEventCount).toBe(1);
-      expect(displayMarkerLayer2DestroyEventCount).toBe(1);
-      expect(bufferMarker1.isDestroyed()).toBe(true);
-      expect(displayMarker1.isDestroyed()).toBe(true);
-      expect(displayMarker2.isDestroyed()).toBe(true);
-      expect(displayMarker3.isDestroyed()).toBe(false);
+      assert.equal(bufferMarkerLayer.isDestroyed(), true);
+      assert.equal(displayMarkerLayer1DestroyEventCount, 1);
+      assert.equal(displayMarkerLayer2DestroyEventCount, 1);
+      assert.equal(bufferMarker1.isDestroyed(), true);
+      assert.equal(displayMarker1.isDestroyed(), true);
+      assert.equal(displayMarker2.isDestroyed(), true);
+      assert.equal(displayMarker3.isDestroyed(), false);
 
       displayMarkerLayer3.destroy();
-      expect(displayMarkerLayer3.bufferMarkerLayer.isDestroyed()).toBe(true);
-      expect(displayMarkerLayer3.isDestroyed()).toBe(true);
-      expect(displayMarkerLayer3DestroyEventCount).toBe(1);
-      expect(displayMarker3.isDestroyed()).toBe(true);
+      assert.equal(displayMarkerLayer3.bufferMarkerLayer.isDestroyed(), true);
+      assert.equal(displayMarkerLayer3.isDestroyed(), true);
+      assert.equal(displayMarkerLayer3DestroyEventCount, 1);
+      assert.equal(displayMarker3.isDestroyed(), true);
     });
 
-    it("destroys the layer's markers", function () {
+    it("destroys the layer's markers", function (testContext) {
       const buffer = new TextBuffer();
       const displayLayer = buffer.addDisplayLayer();
       const displayMarkerLayer = displayLayer.addMarkerLayer();
@@ -798,17 +870,17 @@ describe("DisplayMarkerLayer", function () {
         [0, 0],
       ]);
 
-      const destroyListener = jasmine.createSpy("onDidDestroy listener");
+      const destroyListener = testContext.mock.fn();
       marker1.onDidDestroy(destroyListener);
 
       displayMarkerLayer.destroy();
 
-      expect(destroyListener).toHaveBeenCalled();
-      expect(marker1.isDestroyed()).toBe(true);
+      assert.ok(destroyListener.mock.callCount() > 0);
+      assert.equal(marker1.isDestroyed(), true);
 
       // Markers states are updated regardless of whether they have an
       // ::onDidDestroy listener
-      expect(marker2.isDestroyed()).toBe(true);
+      assert.equal(marker2.isDestroyed(), true);
     });
   });
 
@@ -827,14 +899,18 @@ describe("DisplayMarkerLayer", function () {
 
     const displayMarker1 = displayMarkerLayer1.getMarker(bufferMarker.id);
     const displayMarker2 = displayMarkerLayer2.getMarker(bufferMarker.id);
-    expect(displayMarker1.getScreenRange()).toEqual([
-      [0, 2],
-      [0, 3],
-    ]);
-    expect(displayMarker2.getScreenRange()).toEqual([
-      [0, 4],
-      [0, 5],
-    ]);
+    assert.ok(
+      isEqual(displayMarker1.getScreenRange().serialize(), [
+        [0, 2],
+        [0, 3],
+      ]),
+    );
+    assert.ok(
+      isEqual(displayMarker2.getScreenRange().serialize(), [
+        [0, 4],
+        [0, 5],
+      ]),
+    );
 
     let displayMarker1DestroyCount = 0;
     let displayMarker2DestroyCount = 0;
@@ -842,8 +918,8 @@ describe("DisplayMarkerLayer", function () {
     displayMarker2.onDidDestroy(() => displayMarker2DestroyCount++);
 
     bufferMarker.destroy();
-    expect(displayMarker1DestroyCount).toBe(1);
-    expect(displayMarker2DestroyCount).toBe(1);
+    assert.equal(displayMarker1DestroyCount, 1);
+    assert.equal(displayMarker2DestroyCount, 1);
   });
 
   it("does not throw exceptions when buffer markers are destroyed that don't have corresponding display markers", function () {
@@ -875,10 +951,10 @@ describe("DisplayMarkerLayer", function () {
     displayMarkerLayer2.onDidDestroy(() => displayMarkerLayer2DestroyEventCount++);
 
     bufferMarkerLayer.destroy();
-    expect(displayMarkerLayer1.isDestroyed()).toBe(true);
-    expect(displayMarkerLayer1DestroyEventCount).toBe(1);
-    expect(displayMarkerLayer2.isDestroyed()).toBe(true);
-    expect(displayMarkerLayer2DestroyEventCount).toBe(1);
+    assert.equal(displayMarkerLayer1.isDestroyed(), true);
+    assert.equal(displayMarkerLayer1DestroyEventCount, 1);
+    assert.equal(displayMarkerLayer2.isDestroyed(), true);
+    assert.equal(displayMarkerLayer2DestroyEventCount, 1);
   });
 
   describe("findMarkers(params)", function () {
@@ -913,14 +989,15 @@ describe("DisplayMarkerLayer", function () {
         { class: "b" },
       );
 
-      expect(markerLayer.findMarkers({ class: "a", startBufferRow: 0 })).toEqual([
-        marker2,
-        marker1,
-      ]);
-      expect(markerLayer.findMarkers({ class: "a", startBufferRow: 0, endBufferRow: 3 })).toEqual([
-        marker1,
-      ]);
-      expect(markerLayer.findMarkers({ endBufferRow: 10 })).toEqual([marker3]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", startBufferRow: 0 }), [marker2, marker1]),
+      );
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", startBufferRow: 0, endBufferRow: 3 }), [
+          marker1,
+        ]),
+      );
+      assert.ok(isEqual(markerLayer.findMarkers({ endBufferRow: 10 }), [marker3]));
     });
 
     it("allows the startScreenRow and endScreenRow to be specified", function () {
@@ -942,9 +1019,11 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(markerLayer.findMarkers({ class: "a", startScreenRow: 6, endScreenRow: 7 })).toEqual([
-        marker2,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", startScreenRow: 6, endScreenRow: 7 }), [
+          marker2,
+        ]),
+      );
 
       displayLayer.destroyFoldsIntersectingBufferRange([
         [4, 0],
@@ -961,16 +1040,20 @@ describe("DisplayMarkerLayer", function () {
         ],
         { class: "a" },
       );
-      expect(markerLayer.findMarkers({ class: "a", startScreenRow: 0 })).toEqual([
-        marker1,
-        marker2,
-        marker3,
-      ]);
-      expect(markerLayer.findMarkers({ class: "a", endScreenRow: 0 })).toEqual([
-        marker1,
-        marker2,
-        marker3,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", startScreenRow: 0 }), [
+          marker1,
+          marker2,
+          marker3,
+        ]),
+      );
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", endScreenRow: 0 }), [
+          marker1,
+          marker2,
+          marker3,
+        ]),
+      );
     });
 
     it("allows the startsInBufferRange/endsInBufferRange and startsInScreenRange/endsInScreenRange to be specified", function () {
@@ -992,42 +1075,54 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          startsInBufferRange: [
-            [5, 1],
-            [5, 3],
-          ],
-        }),
-      ).toEqual([marker1]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          endsInBufferRange: [
-            [8, 1],
-            [8, 3],
-          ],
-        }),
-      ).toEqual([marker2]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          startsInScreenRange: [
-            [4, 0],
-            [4, 1],
-          ],
-        }),
-      ).toEqual([marker1]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          endsInScreenRange: [
-            [5, 1],
-            [5, 3],
-          ],
-        }),
-      ).toEqual([marker2]);
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            startsInBufferRange: [
+              [5, 1],
+              [5, 3],
+            ],
+          }),
+          [marker1],
+        ),
+      );
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            endsInBufferRange: [
+              [8, 1],
+              [8, 3],
+            ],
+          }),
+          [marker2],
+        ),
+      );
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            startsInScreenRange: [
+              [4, 0],
+              [4, 1],
+            ],
+          }),
+          [marker1],
+        ),
+      );
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            endsInScreenRange: [
+              [5, 1],
+              [5, 3],
+            ],
+          }),
+          [marker2],
+        ),
+      );
     });
 
     it("allows intersectsBufferRowRange to be specified", function () {
@@ -1049,9 +1144,11 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(markerLayer.findMarkers({ class: "a", intersectsBufferRowRange: [5, 6] })).toEqual([
-        marker1,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", intersectsBufferRowRange: [5, 6] }), [
+          marker1,
+        ]),
+      );
     });
 
     it("allows intersectsScreenRowRange to be specified", function () {
@@ -1073,27 +1170,33 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(markerLayer.findMarkers({ class: "a", intersectsScreenRowRange: [5, 10] })).toEqual([
-        marker2,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", intersectsScreenRowRange: [5, 10] }), [
+          marker2,
+        ]),
+      );
 
       displayLayer.destroyAllFolds();
       displayLayer.foldBufferRange([
         [0, 20],
         [12, 2],
       ]);
-      expect(markerLayer.findMarkers({ class: "a", intersectsScreenRowRange: [0, 0] })).toEqual([
-        marker1,
-        marker2,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", intersectsScreenRowRange: [0, 0] }), [
+          marker1,
+          marker2,
+        ]),
+      );
 
       displayLayer.destroyAllFolds();
       displayLayer.reset({ softWrapColumn: 10 });
       marker1.setHeadScreenPosition([6, 5]);
       marker2.setHeadScreenPosition([9, 2]);
-      expect(markerLayer.findMarkers({ class: "a", intersectsScreenRowRange: [5, 7] })).toEqual([
-        marker1,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", intersectsScreenRowRange: [5, 7] }), [
+          marker1,
+        ]),
+      );
     });
 
     it("allows containedInScreenRange to be specified", function () {
@@ -1115,15 +1218,18 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          containedInScreenRange: [
-            [5, 0],
-            [7, 0],
-          ],
-        }),
-      ).toEqual([marker2]);
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            containedInScreenRange: [
+              [5, 0],
+              [7, 0],
+            ],
+          }),
+          [marker2],
+        ),
+      );
     });
 
     it("allows intersectsBufferRange to be specified", function () {
@@ -1145,15 +1251,18 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          intersectsBufferRange: [
-            [5, 0],
-            [6, 0],
-          ],
-        }),
-      ).toEqual([marker1]);
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            intersectsBufferRange: [
+              [5, 0],
+              [6, 0],
+            ],
+          }),
+          [marker1],
+        ),
+      );
     });
 
     it("allows intersectsScreenRange to be specified", function () {
@@ -1175,15 +1284,18 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          intersectsScreenRange: [
-            [5, 0],
-            [10, 0],
-          ],
-        }),
-      ).toEqual([marker2]);
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            intersectsScreenRange: [
+              [5, 0],
+              [10, 0],
+            ],
+          }),
+          [marker2],
+        ),
+      );
     });
 
     it("allows containsBufferPosition to be specified", function () {
@@ -1205,9 +1317,9 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(markerLayer.findMarkers({ class: "a", containsBufferPosition: [8, 0] })).toEqual([
-        marker2,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", containsBufferPosition: [8, 0] }), [marker2]),
+      );
     });
 
     it("allows containsScreenPosition to be specified", function () {
@@ -1229,9 +1341,9 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(markerLayer.findMarkers({ class: "a", containsScreenPosition: [5, 0] })).toEqual([
-        marker2,
-      ]);
+      assert.ok(
+        isEqual(markerLayer.findMarkers({ class: "a", containsScreenPosition: [5, 0] }), [marker2]),
+      );
     });
 
     it("allows containsBufferRange to be specified", function () {
@@ -1253,15 +1365,18 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          containsBufferRange: [
-            [8, 2],
-            [8, 4],
-          ],
-        }),
-      ).toEqual([marker2]);
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            containsBufferRange: [
+              [8, 2],
+              [8, 4],
+            ],
+          }),
+          [marker2],
+        ),
+      );
     });
 
     it("allows containsScreenRange to be specified", function () {
@@ -1283,15 +1398,18 @@ describe("DisplayMarkerLayer", function () {
         [4, 0],
         [7, 0],
       ]);
-      expect(
-        markerLayer.findMarkers({
-          class: "a",
-          containsScreenRange: [
-            [5, 2],
-            [5, 4],
-          ],
-        }),
-      ).toEqual([marker2]);
+      assert.ok(
+        isEqual(
+          markerLayer.findMarkers({
+            class: "a",
+            containsScreenRange: [
+              [5, 2],
+              [5, 4],
+            ],
+          }),
+          [marker2],
+        ),
+      );
     });
 
     it("works when used from within a Marker.onDidDestroy callback (regression)", function () {
@@ -1300,8 +1418,8 @@ describe("DisplayMarkerLayer", function () {
         [0, 6],
       ]);
       displayMarker.onDidDestroy(() =>
-        expect(markerLayer.findMarkers({ containsBufferPosition: [0, 4] })).not.toContain(
-          displayMarker,
+        assert.ok(
+          !markerLayer.findMarkers({ containsBufferPosition: [0, 4] }).includes(displayMarker),
         ),
       );
       displayMarker.destroy();

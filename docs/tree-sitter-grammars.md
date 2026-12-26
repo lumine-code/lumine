@@ -41,7 +41,7 @@ Link a grammar working copy into `~/.lumine/packages-dev` and run a development 
 
 ## Query validation and errors
 
-Every query of every bundled grammar is compiled in CI by `spec/grammar-query-validation-spec.js`, so a broken query cannot ship silently — even for a language package with no spec suite of its own. It enumerates the dependencies whose manifests declare `engines.lumine` rather than reading `packages/`, so it covers grammars delivered through `node_modules/` too, and `LUMINE_GRAMMAR_PACKAGE_ROOTS` adds checkouts that are not pinned yet.
+Every query of every bundled grammar is compiled in CI by `test/integration/grammar-query-validation.test.js`, so a broken query cannot ship silently — even for a language package with no spec suite of its own. It enumerates the dependencies whose manifests declare `engines.lumine` rather than reading `packages/`, so it covers grammars delivered through `node_modules/` too, and `LUMINE_GRAMMAR_PACKAGE_ROOTS` adds checkouts that are not pinned yet.
 
 A grammar package in its own repository carries the same gate as a spec of its own, `spec/grammar-queries-spec.js`, which compiles every query its configs declare against its committed wasm. It needs no CI change: the package's existing integration job already runs its specs inside a real Lumine build. Without it such a package has **no** query gate at all, and a broken highlights query does not fail its other specs — the language layer degrades to a placeholder, so everything stays green while highlighting is silently dead.
 
@@ -187,7 +187,7 @@ Typing and explicit reindent have different evidence available. Restrict structu
 
 The [Neovim Tree-sitter indentation vocabulary](https://github.com/nvim-treesitter/nvim-treesitter/blob/master/CONTRIBUTING.md#indents) and [Zed indentation documentation](https://zed.dev/docs/extensions/languages#auto-indentation) are useful references for syntax boundaries and cases to test. Their captures describe different algorithms: Neovim uses captures such as `@indent.begin`, while Zed's `@indent` describes a range with optional `@start` and `@end`. Translate the intended behavior to Lumine's row-based model and verify it against the package's committed parser; copying capture names is insufficient.
 
-Regression cases should exercise Enter after an incomplete header, a completed one-line construct, nested and sibling branches, closing delimiters, comments and multiline strings. Check edits to existing code, manual indentation, relative paste adjustment and undo where the change affects those operations. Run package specs against the working checkout and include all language directories in `LUMINE_GRAMMAR_PACKAGE_ROOTS` when running `spec/grammar-query-validation-spec.js`.
+Regression cases should exercise Enter after an incomplete header, a completed one-line construct, nested and sibling branches, closing delimiters, comments and multiline strings. Check edits to existing code, manual indentation, relative paste adjustment and undo where the change affects those operations. Run package specs against the working checkout and include all language directories in `LUMINE_GRAMMAR_PACKAGE_ROOTS` when running `test/integration/grammar-query-validation.test.js`.
 
 ## Keeping grammar work local
 

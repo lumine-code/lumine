@@ -1,4 +1,7 @@
-const { promptForGitCredential } = require("../src/git-credential-dialog");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { promptForGitCredential } = require("../../src/git-credential-dialog");
 
 describe("Git credential dialog", () => {
   let workspaceElement;
@@ -6,7 +9,7 @@ describe("Git credential dialog", () => {
 
   beforeEach(() => {
     workspaceElement = lumine.workspace.getElement();
-    jasmine.attachToDOM(workspaceElement);
+    attachToDOM(workspaceElement);
     panel = null;
   });
 
@@ -25,35 +28,38 @@ describe("Git credential dialog", () => {
   it("cancels the pending request without closing the document behind it", async () => {
     const editor = await lumine.workspace.open();
     const result = prompt();
-    const cancelled = expectAsync(result).toBeRejectedWithError(
-      "Git credential prompt was cancelled",
+    const cancelled = assert.rejects(
+      result,
+      (error) => error instanceof Error && error.message === "Git credential prompt was cancelled",
     );
     const input = panel.getElement().querySelector("lumine-text-editor[mini]");
 
     lumine.commands.dispatch(input, "core:cancel");
 
     await cancelled;
-    expect(panel.destroyed).toBe(true);
-    expect(editor.isDestroyed()).toBe(false);
-    expect(lumine.workspace.getModalPanels()).not.toContain(panel);
+    assert.equal(panel.destroyed, true);
+    assert.equal(editor.isDestroyed(), false);
+    assert.ok(!lumine.workspace.getModalPanels().includes(panel));
   });
 
   it("settles a pending request when its panel is hidden", async () => {
     const result = prompt();
-    const cancelled = expectAsync(result).toBeRejectedWithError(
-      "Git credential prompt was cancelled",
+    const cancelled = assert.rejects(
+      result,
+      (error) => error instanceof Error && error.message === "Git credential prompt was cancelled",
     );
 
     panel.hide();
 
     await cancelled;
-    expect(panel.destroyed).toBe(true);
+    assert.equal(panel.destroyed, true);
   });
 
   it("settles a pending request when its panel is destroyed", async () => {
     const result = prompt();
-    const cancelled = expectAsync(result).toBeRejectedWithError(
-      "Git credential prompt was cancelled",
+    const cancelled = assert.rejects(
+      result,
+      (error) => error instanceof Error && error.message === "Git credential prompt was cancelled",
     );
 
     panel.destroy();
@@ -69,32 +75,37 @@ describe("Git credential dialog", () => {
 
     lumine.commands.dispatch(input, "core:confirm");
 
-    await expectAsync(result).toBeResolvedTo({ password: "secret" });
-    expect(panel.destroyed).toBe(true);
-    expect(editor.isDestroyed()).toBe(true);
-    expect(lumine.commands.findCommands({ target: input }).map(({ name }) => name)).not.toContain(
-      "core:cancel",
+    await assert.deepEqual(await result, { password: "secret" });
+    assert.equal(panel.destroyed, true);
+    assert.equal(editor.isDestroyed(), true);
+    assert.ok(
+      !lumine.commands
+        .findCommands({ target: input })
+        .map(({ name }) => name)
+        .includes("core:cancel"),
     );
   });
 
   it("masks the password mini editor and uses the shared form actions", async () => {
     const result = prompt();
     const input = panel.getElement().querySelector("lumine-text-editor[mini]");
-    expect(input.style.webkitTextSecurity).toBe("none");
+    assert.equal(input.style.webkitTextSecurity, "none");
     input.getModel().setText("secret");
-    expect(input.style.webkitTextSecurity).toBe("disc");
+    assert.equal(input.style.webkitTextSecurity, "disc");
     input.getModel().setText("");
-    expect(input.style.webkitTextSecurity).toBe("none");
-    expect(input.getAttribute("aria-label")).toBe("Password:");
-    expect(panel.getElement().classList.contains("dialog-panel")).toBe(true);
-    expect(
+    assert.equal(input.style.webkitTextSecurity, "none");
+    assert.equal(input.getAttribute("aria-label"), "Password:");
+    assert.equal(panel.getElement().classList.contains("dialog-panel"), true);
+    assert.deepEqual(
       [...panel.getElement().querySelectorAll(".dialog-actions button")].map(
         (button) => button.textContent,
       ),
-    ).toEqual(["Cancel", "OK"]);
+      ["Cancel", "OK"],
+    );
 
-    const cancelled = expectAsync(result).toBeRejectedWithError(
-      "Git credential prompt was cancelled",
+    const cancelled = assert.rejects(
+      result,
+      (error) => error instanceof Error && error.message === "Git credential prompt was cancelled",
     );
     panel.getElement().querySelector(".dialog-actions .btn:not(.btn-primary)").click();
     await cancelled;
@@ -104,29 +115,41 @@ describe("Git credential dialog", () => {
     const result = promptForGitCredential({ prompt: "Username:" });
     panel = lumine.workspace.getModalPanels().find((candidate) => candidate.isVisible());
     const input = panel.getElement().querySelector("lumine-text-editor[mini]");
-    expect(input.style.webkitTextSecurity).toBe("");
+    assert.equal(input.style.webkitTextSecurity, "");
     input.getModel().setText("maintainer");
 
     panel.getElement().querySelector(".btn-primary").click();
 
-    await expectAsync(result).toBeResolvedTo({ password: "maintainer" });
+    await assert.deepEqual(await result, { password: "maintainer" });
   });
 
   it("closes the prompt when the Git operation is aborted", async () => {
     const controller = new AbortController();
     const result = prompt({ signal: controller.signal });
     const failure = new Error("Git operation cancelled");
-    const cancelled = expectAsync(result).toBeRejectedWith(failure);
+    const cancelled = assert.rejects(
+      result,
+      (
+        (expected) => (error) =>
+          isDeepStrictEqual(error, expected)
+      )(failure),
+    );
     controller.abort(failure);
     await cancelled;
-    expect(panel.destroyed).toBe(true);
+    assert.equal(panel.destroyed, true);
   });
 
   it("does not open a dialog for an already cancelled operation", async () => {
     const controller = new AbortController();
     controller.abort(new Error("Git operation cancelled"));
     const result = prompt({ signal: controller.signal });
-    await expectAsync(result).toBeRejectedWith(controller.signal.reason);
-    expect(panel).toBeUndefined();
+    await assert.rejects(
+      result,
+      (
+        (expected) => (error) =>
+          isDeepStrictEqual(error, expected)
+      )(controller.signal.reason),
+    );
+    assert.equal(panel, undefined);
   });
 });

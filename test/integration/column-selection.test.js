@@ -1,4 +1,8 @@
-const TextEditor = require("../src/text-editor");
+const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+afterEach(() => mock.restoreAll());
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const TextEditor = require("../../src/text-editor");
 
 describe("Column selection sessions", () => {
   let editor;
@@ -8,26 +12,29 @@ describe("Column selection sessions", () => {
   });
   afterEach(() => editor.destroy());
 
-  it("publishes one layer update only on commit and keeps the original marker on cancellation", () => {
+  it("publishes one layer update only on commit and keeps the original marker on cancellation", (t) => {
     const original = editor.getLastSelection();
-    const updates = jasmine.createSpy("updates");
+    const updates = t.mock.fn();
     editor.onDidUpdateDecorations(updates);
     let ended = 0;
     const session = editor.beginColumnSelection([0, 2], { onDidEnd: () => ended++ });
     session.update([100, 6]);
     session.update([130, 3]);
-    expect(updates).not.toHaveBeenCalled();
+    assert.ok(!(updates.mock.callCount() > 0));
     const next = editor.beginColumnSelection([90, 6]);
-    expect(ended).toBe(1);
-    expect(editor.getLastSelection()).toBe(original);
+    assert.equal(ended, 1);
+    assert.equal(editor.getLastSelection(), original);
     session.commit();
     next.update([1, 2]);
     next.commit();
     next.commit();
-    expect(updates).toHaveBeenCalledTimes(1);
-    expect(editor.getCursorCount()).toBe(90);
-    expect(editor.getLastCursor().getBufferPosition()).toEqual([1, 2]);
-    expect(editor.getSelections().every((s) => s.isReversed())).toBeTrue();
+    assert.equal(updates.mock.callCount(), 1);
+    assert.equal(editor.getCursorCount(), 90);
+    assert.deepEqual(editor.getLastCursor().getBufferPosition().serialize(), [1, 2]);
+    assert.equal(
+      editor.getSelections().every((s) => s.isReversed()),
+      true,
+    );
   });
 
   it("keeps the active cursor on the last eligible row when the pointer overshoots", () => {
@@ -35,10 +42,10 @@ describe("Column selection sessions", () => {
     const session = editor.beginColumnSelection([0, 2]);
     session.update([2, 4]);
     const head = editor.getDisplayCursorBufferPosition();
-    expect(head).toEqual([1, 4]);
-    expect(editor.getDisplaySelection().head).toEqual(head);
+    assert.deepEqual(head.serialize(), [1, 4]);
+    assert.deepEqual(editor.getDisplaySelection().head, head);
     session.commit();
-    expect(editor.getCursorBufferPosition()).toEqual(head);
+    assert.deepEqual(editor.getCursorBufferPosition(), head);
   });
 
   it("uses clipped columns to decide whether blank rows remain visible above a hard tab", () => {
@@ -46,18 +53,21 @@ describe("Column selection sessions", () => {
     editor.update({ tabLength: 4 });
     const session = editor.beginColumnSelection([0, 0]);
     session.update([3, 1]);
-    expect(session.screenEntries(0, 1).length).toBe(2);
-    expect(editor.getSelectionPreviewRows().cursorCount).toBe(4);
+    assert.equal(session.screenEntries(0, 1).length, 2);
+    assert.equal(editor.getSelectionPreviewRows().cursorCount, 4);
     session.commit();
-    expect(editor.getCursorBufferPositions()).toEqual([
-      [0, 0],
-      [1, 0],
-      [2, 0],
-      [3, 0],
-    ]);
+    assert.deepEqual(
+      editor.getCursorBufferPositions().map((item) => item.serialize()),
+      [
+        [0, 0],
+        [1, 0],
+        [2, 0],
+        [3, 0],
+      ],
+    );
   });
 
-  it("leaves only the newest session alive when an end callback starts a gesture", () => {
+  it("leaves only the newest session alive when an end callback starts a gesture", (t) => {
     let newest;
     const first = editor.beginColumnSelection([0, 2], {
       onDidEnd() {
@@ -66,38 +76,44 @@ describe("Column selection sessions", () => {
       },
     });
     first.update([0, 3]);
-    const ended = jasmine.createSpy("ended");
+    const ended = t.mock.fn();
     const retired = editor.beginColumnSelection([3, 3], { onDidEnd: ended });
     retired.update([4, 4]);
     retired.cancel();
-    expect(ended).toHaveBeenCalledTimes(1);
-    expect(editor.getSelectionPreview().head).toEqual([2, 2]);
+    assert.equal(ended.mock.callCount(), 1);
+    assert.deepEqual(editor.getSelectionPreview().head.serialize(), [2, 2]);
     newest.commit();
-    expect(editor.getSelectedBufferRanges()).toEqual([
+    assert.deepEqual(
+      editor.getSelectedBufferRanges().map((item) => item.serialize()),
       [
-        [1, 1],
-        [1, 2],
+        [
+          [1, 1],
+          [1, 2],
+        ],
+        [
+          [2, 1],
+          [2, 2],
+        ],
       ],
-      [
-        [2, 1],
-        [2, 2],
-      ],
-    ]);
-    expect(editor.getSelectionPreview()).toBeNull();
+    );
+    assert.equal(editor.getSelectionPreview(), null);
   });
 
-  it("releases the editor even when the gesture end observer throws", () => {
+  it("releases the editor even when the gesture end observer throws", (t) => {
     const buffer = editor.getBuffer();
-    const ended = jasmine.createSpy("destroyed");
+    const ended = t.mock.fn();
     editor.onDidDestroy(ended);
     editor.beginColumnSelection([0, 2], {
       onDidEnd() {
         throw new Error("end");
       },
     });
-    expect(() => editor.destroy()).toThrowError("end");
-    expect(ended).toHaveBeenCalledTimes(1);
-    expect(buffer.isDestroyed()).toBeTrue();
+    assert.throws(
+      () => editor.destroy(),
+      (error) => error instanceof Error && error.message === "end",
+    );
+    assert.equal(ended.mock.callCount(), 1);
+    assert.equal(buffer.isDestroyed(), true);
   });
 
   it("finishes destroying merged selections when removal observers throw", () => {
@@ -117,19 +133,19 @@ describe("Column selection sessions", () => {
       ],
     ]);
     try {
-      expect(() => editor.setSelectedBufferRanges(ranges)).toThrowError(AggregateError);
+      assert.throws(() => editor.setSelectedBufferRanges(ranges), AggregateError);
     } finally {
       subscription.dispose();
     }
-    expect(removed).toBe(3);
-    expect(editor.getCursorCount()).toBe(3);
-    expect(editor.selectionsMarkerLayer.getMarkerCount()).toBe(3);
-    expect(editor.cursorsByMarkerId.size).toBe(3);
+    assert.equal(removed, 3);
+    assert.equal(editor.getCursorCount(), 3);
+    assert.equal(editor.selectionsMarkerLayer.getMarkerCount(), 3);
+    assert.equal(editor.cursorsByMarkerId.size, 3);
     editor.setCursorBufferPosition([0, 0]);
-    expect(editor.selectionsMarkerLayer.getMarkerCount()).toBe(1);
+    assert.equal(editor.selectionsMarkerLayer.getMarkerCount(), 1);
   });
 
-  it("ignores an older queued command after a new gesture has started", async () => {
+  it("ignores an older queued command after a new gesture has started", async (t) => {
     let finish;
     const pending = editor.dispatchTextInput(
       { kind: "insert" },
@@ -138,15 +154,15 @@ describe("Column selection sessions", () => {
           finish = resolve;
         }),
     );
-    const replay = jasmine.createSpy("replay");
+    const replay = t.mock.fn();
     const queued = editor.dispatchTextInput({ kind: "delete" }, replay);
     const drag = editor.beginColumnSelection([0, 2]);
     drag.update([2, 4]);
     finish(true);
     await pending;
-    expect(await queued).toBeFalse();
-    expect(replay).not.toHaveBeenCalled();
-    expect(editor.getSelectionPreviewRows().cursorCount).toBe(3);
+    assert.equal(await queued, false);
+    assert.ok(!(replay.mock.callCount() > 0));
+    assert.equal(editor.getSelectionPreviewRows().cursorCount, 3);
   });
 
   it("delivers the first key aimed at a new column after cancelling older input", async () => {
@@ -166,11 +182,11 @@ describe("Column selection sessions", () => {
     );
     finish(false);
     await pending;
-    expect(await previousKey).toBeFalse();
+    assert.equal(await previousKey, false);
     await freshKey;
-    expect(editor.lineTextForBufferRow(0)).toBe("01X23456789");
-    expect(editor.lineTextForBufferRow(2)).toBe("01X23456789");
-    expect(editor.getCursorCount()).toBe(3);
+    assert.equal(editor.lineTextForBufferRow(0), "01X23456789");
+    assert.equal(editor.lineTextForBufferRow(2), "01X23456789");
+    assert.equal(editor.getCursorCount(), 3);
   });
 
   it("uses the preview as the clipboard target and rejects a paste superseded by a drag", async () => {
@@ -188,9 +204,9 @@ describe("Column selection sessions", () => {
         },
       },
     });
-    expect(copied).toBe("23\n23\n23");
-    expect(editor.lineTextForBufferRow(0)).toBe("0123456789");
-    expect(editor.lineTextForBufferRow(2)).toBe("01456789");
+    assert.equal(copied, "23\n23\n23");
+    assert.equal(editor.lineTextForBufferRow(0), "0123456789");
+    assert.equal(editor.lineTextForBufferRow(2), "01456789");
     const before = editor.getText();
     const paste = editor.pasteText({
       clipboard: { readWithMetadata: async () => ({ text: "stale" }) },
@@ -198,8 +214,8 @@ describe("Column selection sessions", () => {
     const newer = editor.beginColumnSelection([2, 1]);
     newer.update([4, 2]);
     await paste;
-    expect(editor.getText()).toBe(before);
-    expect(editor.getSelectionPreview().head).toEqual([4, 2]);
+    assert.equal(editor.getText(), before);
+    assert.deepEqual(editor.getSelectionPreview().head.serialize(), [4, 2]);
   });
 
   it("preserves the ordering of unrelated selections when the box absorbs earlier cursors", () => {
@@ -224,32 +240,35 @@ describe("Column selection sessions", () => {
     const session = editor.beginColumnSelection([2, 2], { preserve: true });
     session.update([0, 5]);
     session.commit();
-    expect(editor.getSelections()[0]).toBe(survivor);
-    expect(survivor.isReversed()).toBeTrue();
-    expect(editor.getSelectedBufferRanges()).toEqual([
+    assert.equal(editor.getSelections()[0], survivor);
+    assert.equal(survivor.isReversed(), true);
+    assert.deepEqual(
+      editor.getSelectedBufferRanges().map((item) => item.serialize()),
       [
-        [7, 4],
-        [7, 6],
+        [
+          [7, 4],
+          [7, 6],
+        ],
+        [
+          [2, 2],
+          [2, 5],
+        ],
+        [
+          [1, 2],
+          [1, 5],
+        ],
+        [
+          [0, 2],
+          [0, 5],
+        ],
       ],
-      [
-        [2, 2],
-        [2, 5],
-      ],
-      [
-        [1, 2],
-        [1, 5],
-      ],
-      [
-        [0, 2],
-        [0, 5],
-      ],
-    ]);
+    );
   });
 
-  it("reports the moving head without emitting cursor mutations or intermediate commit positions", () => {
+  it("reports the moving head without emitting cursor mutations or intermediate commit positions", (t) => {
     editor.setCursorBufferPosition([0, 1]);
-    const preview = jasmine.createSpy("preview");
-    const moved = jasmine.createSpy("moved");
+    const preview = t.mock.fn();
+    const moved = t.mock.fn();
     const displayed = [];
     editor.onDidChangeSelectionPreview(preview);
     editor.onDidChangeCursorBufferPosition(moved);
@@ -258,57 +277,57 @@ describe("Column selection sessions", () => {
     session.update([110, 30]);
     session.update([110, 30]);
     const value = editor.getSelectionPreview();
-    expect(value.kind).toBe("column");
-    expect(value.head).toEqual([110, 30]);
-    expect(value.bufferPosition).toEqual([110, 10]);
-    expect(Object.isFrozen(value)).toBeTrue();
-    expect(Object.isFrozen(value.head)).toBeTrue();
-    expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
-    expect(moved).not.toHaveBeenCalled();
-    expect(preview).toHaveBeenCalledTimes(1);
+    assert.equal(value.kind, "column");
+    assert.deepEqual(value.head.serialize(), [110, 30]);
+    assert.deepEqual(value.bufferPosition.serialize(), [110, 10]);
+    assert.equal(Object.isFrozen(value), true);
+    assert.equal(Object.isFrozen(value.head), true);
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 1]);
+    assert.ok(!(moved.mock.callCount() > 0));
+    assert.equal(preview.mock.callCount(), 1);
     session.commit();
-    expect(preview.calls.mostRecent().args).toEqual([null]);
-    expect(editor.getSelectionPreview()).toBeNull();
-    expect(displayed).toEqual([[110, 10]]);
+    assert.deepEqual(preview.mock.calls.at(-1).arguments, [null]);
+    assert.equal(editor.getSelectionPreview(), null);
+    assert.deepEqual(displayed, [[110, 10]]);
     const another = editor.beginColumnSelection([3, 5]);
     another.update([1, 1]);
     another.cancel();
-    expect(displayed).toEqual([
+    assert.deepEqual(displayed, [
       [110, 10],
       [1, 1],
       [110, 10],
     ]);
   });
 
-  it("shares compressed row runs and translates only the changing block on vertical moves", () => {
+  it("shares compressed row runs and translates only the changing block on vertical moves", (t) => {
     editor.setText("ab\n\nabcdef\n".repeat(1000));
     const session = editor.beginColumnSelection([0, 2]);
     session.update([2600, 5]);
     const preview = editor.getSelectionPreviewRows();
-    expect(preview.cursorRows.slice(0, 2)).toEqual([
+    assert.deepEqual(preview.cursorRows.slice(0, 2), [
       { first: 0, last: 0 },
       { first: 2, last: 3 },
     ]);
-    expect(preview.selectionRows[0]).toEqual({ first: 2, last: 2 });
-    expect(editor.getSelectionPreviewRows()).toBe(preview);
-    const translate = spyOn(editor, "bufferRangesForScreenColumnBlock").and.callThrough();
+    assert.deepEqual(preview.selectionRows[0], { first: 2, last: 2 });
+    assert.equal(editor.getSelectionPreviewRows(), preview);
+    const translate = t.mock.method(editor, "bufferRangesForScreenColumnBlock");
     session.update([2601, 5]);
     editor.getSelectionPreviewRows();
-    expect(translate).toHaveBeenCalledTimes(1);
-    expect(translate.calls.first().args[0]).toBeGreaterThan(2500);
+    assert.equal(translate.mock.callCount(), 1);
+    assert.ok(translate.mock.calls.at(0).arguments[0] > 2500);
     session.cancel();
-    expect(editor.getSelectionPreviewRows()).toBeNull();
+    assert.equal(editor.getSelectionPreviewRows(), null);
   });
 
   it("switches between bare cursors and ranges across cached block boundaries", () => {
     editor.setText("\n".repeat(1024) + "text");
     const session = editor.beginColumnSelection([0, 0]);
     session.update([1023, 4]);
-    expect(editor.getSelectionPreviewRows().cursorRows).toEqual([{ first: 0, last: 1023 }]);
+    assert.deepEqual(editor.getSelectionPreviewRows().cursorRows, [{ first: 0, last: 1023 }]);
     session.update([1024, 4]);
-    expect(editor.getSelectionPreviewRows().cursorRows).toEqual([{ first: 1024, last: 1024 }]);
+    assert.deepEqual(editor.getSelectionPreviewRows().cursorRows, [{ first: 1024, last: 1024 }]);
     session.update([800, 4]);
-    expect(editor.getSelectionPreviewRows().cursorRows).toEqual([{ first: 0, last: 800 }]);
+    assert.deepEqual(editor.getSelectionPreviewRows().cursorRows, [{ first: 0, last: 800 }]);
   });
 
   it("hits the preview for decorations while normal queries keep the committed targets", () => {
@@ -326,16 +345,16 @@ describe("Column selection sessions", () => {
       );
     const drag = editor.beginColumnSelection([0, 4]);
     drag.update([10, 7]);
-    expect(hits(0, 1)).toBeFalse();
-    expect(hits(0, 1, {})).toBeTrue();
-    expect(hits(9, 5)).toBeTrue();
+    assert.equal(hits(0, 1), false);
+    assert.equal(hits(0, 1, {}), true);
+    assert.equal(hits(9, 5), true);
     drag.update([10, 7], { preserve: true });
-    expect(hits(0, 1)).toBeTrue();
-    expect(hits(0, 3)).toBeFalse();
-    expect(hits(9, 5)).toBeTrue();
+    assert.equal(hits(0, 1), true);
+    assert.equal(hits(0, 3), false);
+    assert.equal(hits(9, 5), true);
     drag.commit();
-    expect(hits(9, 5)).toBeTrue();
-    expect(hits(0, 1)).toBeTrue();
+    assert.equal(hits(9, 5), true);
+    assert.equal(hits(0, 1), true);
   });
 
   it("keeps cursor row multiplicity through wraps, folds and overlap with a preserved selection", () => {
@@ -359,26 +378,27 @@ describe("Column selection sessions", () => {
       .getCursorBufferPositions()
       .map((p) => p.row)
       .sort((a, b) => a - b);
-    expect(expand(preview.bufferRows)).toEqual(rows);
-    expect(expand(preview.cursorRows)).toEqual(
+    assert.deepEqual(expand(preview.bufferRows), rows);
+    assert.deepEqual(
+      expand(preview.cursorRows),
       [...new Set(editor.getCursorScreenPositions().map((p) => p.row))].sort((a, b) => a - b),
     );
-    expect(preview.lastCursorRow).toBe(editor.getCursorScreenPosition().row);
+    assert.equal(preview.lastCursorRow, editor.getCursorScreenPosition().row);
   });
 
-  it("reuses a column of cursors completely covered by a new block", () => {
+  it("reuses a column of cursors completely covered by a new block", (t) => {
     const first = editor.beginColumnSelection([0, 2]);
     first.update([149, 2]);
     first.commit();
-    const add = spyOn(editor, "addSelectionForBufferRange").and.callThrough();
-    const remove = spyOn(editor, "destroySelections").and.callThrough();
+    const add = t.mock.method(editor, "addSelectionForBufferRange");
+    const remove = t.mock.method(editor, "destroySelections");
     const next = editor.beginColumnSelection([0, 2], { preserve: true });
     next.update([149, 6]);
     next.commit();
-    expect(editor.getCursorCount()).toBe(150);
-    expect(editor.getLastSelection().getText()).toBe("2345");
-    expect(add).not.toHaveBeenCalled();
-    expect(remove).not.toHaveBeenCalled();
+    assert.equal(editor.getCursorCount(), 150);
+    assert.equal(editor.getLastSelection().getText(), "2345");
+    assert.ok(!(add.mock.callCount() > 0));
+    assert.ok(!(remove.mock.callCount() > 0));
   });
 
   it("selects individual spaces without changing the display layer's atomic tabs setting", () => {
@@ -386,65 +406,77 @@ describe("Column selection sessions", () => {
     editor.setText("    hello\n    world");
     const session = editor.beginColumnSelection([0, 1]);
     session.update([1, 2]);
-    expect(editor.hasAtomicSoftTabs()).toBeTrue();
-    expect(session.screenEntries(0, 1).map((entry) => entry.screenRange)).toEqual([
+    assert.equal(editor.hasAtomicSoftTabs(), true);
+    assert.deepEqual(
+      session.screenEntries(0, 1).map((entry) => entry.screenRange.serialize()),
       [
-        [0, 1],
-        [0, 2],
+        [
+          [0, 1],
+          [0, 2],
+        ],
+        [
+          [1, 1],
+          [1, 2],
+        ],
       ],
-      [
-        [1, 1],
-        [1, 2],
-      ],
-    ]);
+    );
     session.commit();
-    expect(editor.getSelectedBufferRanges()).toEqual([
+    assert.deepEqual(
+      editor.getSelectedBufferRanges().map((item) => item.serialize()),
       [
-        [0, 1],
-        [0, 2],
+        [
+          [0, 1],
+          [0, 2],
+        ],
+        [
+          [1, 1],
+          [1, 2],
+        ],
       ],
+    );
+    assert.deepEqual(editor.getSelectedScreenRanges(), editor.getSelectedBufferRanges());
+    assert.deepEqual(
+      editor.getCursorScreenPositions().map((item) => item.serialize()),
       [
-        [1, 1],
+        [0, 2],
         [1, 2],
       ],
-    ]);
-    expect(editor.getSelectedScreenRanges()).toEqual(editor.getSelectedBufferRanges());
-    expect(editor.getCursorScreenPositions()).toEqual([
-      [0, 2],
-      [1, 2],
-    ]);
-    expect(editor.hasAtomicSoftTabs()).toBeTrue();
+    );
+    assert.equal(editor.hasAtomicSoftTabs(), true);
   });
 
-  it("resolves column zero across offscreen content without querying individual line lengths", () => {
+  it("resolves column zero across offscreen content without querying individual line lengths", (t) => {
     editor.setText("\r\n\n".repeat(5000) + "hello");
     const session = editor.beginColumnSelection([0, 0]);
-    const length = spyOn(editor, "lineLengthForScreenRow").and.callThrough();
+    const length = t.mock.method(editor, "lineLengthForScreenRow");
     session.update([9999, 3]);
-    expect(session.screenEntries(0, 1).length).toBe(2);
+    assert.equal(session.screenEntries(0, 1).length, 2);
     session.update([10000, 3]);
-    expect(session.screenEntries(0, 1)).toEqual([]);
-    expect(length.calls.count()).toBeLessThan(12);
+    assert.deepEqual(session.screenEntries(0, 1), []);
+    assert.ok(length.mock.callCount() < 12);
     session.commit();
-    expect(editor.getSelectedBufferRanges()).toEqual([
+    assert.deepEqual(
+      editor.getSelectedBufferRanges().map((item) => item.serialize()),
       [
-        [10000, 0],
-        [10000, 3],
+        [
+          [10000, 0],
+          [10000, 3],
+        ],
       ],
-    ]);
+    );
   });
 
   it("does not publish an invalid corner or a box beyond every line end", () => {
     const original = editor.getSelectedBufferRanges();
-    expect(() => editor.beginColumnSelection([-1, 1])).toThrowError(RangeError);
+    assert.throws(() => editor.beginColumnSelection([-1, 1]), RangeError);
     const session = editor.beginColumnSelection([1, 15]);
-    expect(() => session.update([9999999, 2])).toThrowError(RangeError);
+    assert.throws(() => session.update([9999999, 2]), RangeError);
     session.update([100, 17]);
     session.commit();
-    expect(editor.getSelectedBufferRanges()).toEqual(original);
+    assert.deepEqual(editor.getSelectedBufferRanges(), original);
   });
 
-  it("compacts intersecting chains once, leaving touching nonempty ranges separate", () => {
+  it("compacts intersecting chains once, leaving touching nonempty ranges separate", (t) => {
     const ranges = [];
     for (let i = 0; i < 80; i++) {
       ranges.push(
@@ -466,23 +498,35 @@ describe("Column selection sessions", () => {
         ],
       );
     }
-    const destroy = spyOn(editor, "destroySelections").and.callThrough();
+    const destroy = t.mock.method(editor, "destroySelections");
     const counts = [];
     editor.onDidRemoveSelection(() => counts.push(editor.getCursorCount()));
     editor.setSelectedBufferRanges(ranges, { reversed: true });
-    expect(destroy.calls.allArgs().filter(([items]) => items.length).length).toBe(1);
-    expect(counts).toEqual(Array(160).fill(160));
-    expect(editor.getSelectedBufferRanges().slice(0, 2)).toEqual([
+    assert.equal(
+      destroy.mock.calls.map((call) => call.arguments).filter(([items]) => items.length).length,
+      1,
+    );
+    assert.deepEqual(counts, Array(160).fill(160));
+    assert.deepEqual(
+      editor
+        .getSelectedBufferRanges()
+        .slice(0, 2)
+        .map((item) => item.serialize()),
       [
-        [0, 0],
-        [0, 7],
+        [
+          [0, 0],
+          [0, 7],
+        ],
+        [
+          [0, 7],
+          [0, 9],
+        ],
       ],
-      [
-        [0, 7],
-        [0, 9],
-      ],
-    ]);
-    expect(editor.getSelections().every((s) => s.isReversed())).toBeTrue();
+    );
+    assert.equal(
+      editor.getSelections().every((s) => s.isReversed()),
+      true,
+    );
   });
 });
 
@@ -500,7 +544,7 @@ describe("Independent multicursor edits", () => {
       { reversed: true },
     );
     editor.getBuffer().clearUndoStack();
-    return spyOn(editor.getBuffer(), "applySelectionEdits").and.callThrough();
+    return mock.method(editor.getBuffer(), "applySelectionEdits");
   }
   afterEach(() => editor?.destroy());
   const state = () => ({
@@ -527,17 +571,23 @@ describe("Independent multicursor edits", () => {
         else if (operation === "paste")
           await editor.pasteText({ clipboard: { readWithMetadata: () => ({ text: "XYZ" }) } });
         else editor[operation]();
-        expect(batch).toHaveBeenCalledTimes(1);
-        expect(editor.getText()).toBe((expected + "\r\n").repeat(count));
-        expect(editor.getSelections().every((s) => s.isEmpty())).toBeTrue();
-        expect(editor.getLastCursor().getBufferPosition()).toEqual([0, column]);
+        assert.equal(batch.mock.callCount(), 1);
+        assert.equal(editor.getText(), (expected + "\r\n").repeat(count));
+        assert.equal(
+          editor.getSelections().every((s) => s.isEmpty()),
+          true,
+        );
+        assert.deepEqual(editor.getLastCursor().getBufferPosition().serialize(), [0, column]);
         if (operation === "insert" || operation === "paste")
-          expect(events).toEqual(Array.from({ length: count }, (_, i) => [i, "XYZ"]));
+          assert.deepEqual(
+            events,
+            Array.from({ length: count }, (_, i) => [i, "XYZ"]),
+          );
         const after = state();
         editor.undo();
-        expect(state()).toEqual(before);
+        assert.deepEqual(state(), before);
         editor.redo();
-        expect(state()).toEqual(after);
+        assert.deepEqual(state(), after);
       },
     );
   }
@@ -547,13 +597,16 @@ describe("Independent multicursor edits", () => {
     const column = editor.beginColumnSelection([0, 2]);
     column.update([count - 1, 2]);
     column.commit();
-    expect(editor.getSelections().some((s) => s.marker.hasTail())).toBeFalse();
+    assert.equal(
+      editor.getSelections().some((s) => s.marker.hasTail()),
+      false,
+    );
     let insertions = 0;
     const publications = [];
     editor.onDidInsertText(() => insertions++);
     editor.onDidChangeCursorBufferPosition(() => publications.push(insertions));
     editor.insertText("X");
-    expect(publications).toEqual(Array(count).fill(count));
+    assert.deepEqual(publications, Array(count).fill(count));
   });
 
   it("edits the intended ranges even when a clear observer inserts a prefix", () => {
@@ -573,10 +626,10 @@ describe("Independent multicursor edits", () => {
       }
     });
     editor.insertText("X");
-    expect(editor.lineTextForBufferRow(1)).toBe("YabXde");
-    expect(editor.getCursorBufferPositions().at(-2)).toEqual([1, 4]);
+    assert.equal(editor.lineTextForBufferRow(1), "YabXde");
+    assert.deepEqual(editor.getCursorBufferPositions().at(-2).serialize(), [1, 4]);
     editor.undo();
-    expect(state()).toEqual(before);
+    assert.deepEqual(state(), before);
   });
 
   it("keeps an explicit cursor move made by a selection observer", () => {
@@ -589,7 +642,7 @@ describe("Independent multicursor edits", () => {
       other.cursor.setBufferPosition([1, 5]);
     });
     editor.insertText("X");
-    expect(other.cursor.getBufferPosition()).toEqual([1, 5]);
+    assert.deepEqual(other.cursor.getBufferPosition().serialize(), [1, 5]);
   });
 
   it("projects insertion ranges through edits by both preparation and publication observers", () => {
@@ -620,20 +673,20 @@ describe("Independent multicursor edits", () => {
         );
     });
     const inserted = editor.insertText("X");
-    expect(actual).toEqual(Array(count).fill("X"));
-    expect(inserted[0]).toEqual([
+    assert.deepEqual(actual, Array(count).fill("X"));
+    assert.deepEqual(inserted[0].serialize(), [
       [0, 2],
       [0, 3],
     ]);
-    expect(inserted[1]).toEqual([
+    assert.deepEqual(inserted[1].serialize(), [
       [1, 3],
       [1, 4],
     ]);
-    expect(inserted[2]).toEqual([
+    assert.deepEqual(inserted[2].serialize(), [
       [3, 2],
       [3, 3],
     ]);
-    expect(editor.getBuffer().transactionPositions.size).toBe(0);
+    assert.ok(editor.getBuffer().transactionPositions.size === 0);
   });
 
   it("restores projection and history after a nested edit rolls back", () => {
@@ -641,31 +694,36 @@ describe("Independent multicursor edits", () => {
     const before = state();
     const subscription = editor.onWillPublishTextInsertion(({ range }) => {
       if (range.start.row === 0) {
-        expect(() =>
-          editor.transact(() => {
-            editor.setTextInBufferRange(
-              [
-                [1, 1],
-                [1, 5],
-              ],
-              "",
-            );
-            throw new Error("rollback");
-          }),
-        ).toThrowError("rollback");
+        assert.throws(
+          () =>
+            editor.transact(() => {
+              editor.setTextInBufferRange(
+                [
+                  [1, 1],
+                  [1, 5],
+                ],
+                "",
+              );
+              throw new Error("rollback");
+            }),
+          (error) => error instanceof Error && error.message === "rollback",
+        );
       }
       if (range.start.row === 1) {
-        expect(range).toEqual([
+        assert.deepEqual(range.serialize(), [
           [1, 2],
           [1, 3],
         ]);
         throw new Error("stop");
       }
     });
-    expect(() => editor.insertText("X")).toThrowError("stop");
+    assert.throws(
+      () => editor.insertText("X"),
+      (error) => error instanceof Error && error.message === "stop",
+    );
     subscription.dispose();
-    expect(editor.getBuffer().transactionPositions.size).toBe(0);
-    expect(state()).toEqual(before);
+    assert.ok(editor.getBuffer().transactionPositions.size === 0);
+    assert.deepEqual(state(), before);
   });
 
   it("pastes separate clipboard entries in buffer order", async () => {
@@ -674,109 +732,121 @@ describe("Independent multicursor edits", () => {
     await editor.pasteText({
       clipboard: { readWithMetadata: () => ({ text: "ignored", metadata: { selections } }) },
     });
-    expect(batch).toHaveBeenCalledTimes(1);
-    expect(editor.lineTextForBufferRow(0)).toBe("a0bc");
-    expect(editor.lineTextForBufferRow(79)).toBe("a79bc");
+    assert.equal(batch.mock.callCount(), 1);
+    assert.equal(editor.lineTextForBufferRow(0), "a0bc");
+    assert.equal(editor.lineTextForBufferRow(79), "a79bc");
   });
 
-  it("notifies set observers once per keyboard action while per-cursor listeners keep every event", () => {
+  it("notifies set observers once per keyboard action while per-cursor listeners keep every event", (t) => {
     setup("abc", 1);
-    const changed = jasmine.createSpy("changed");
-    const cursor = jasmine.createSpy("cursor");
+    const changed = t.mock.fn();
+    const cursor = t.mock.fn();
     editor.onDidChangeSelectionSet(changed);
     editor.onDidChangeCursorBufferPosition(cursor);
     editor.moveRight();
-    expect(changed).toHaveBeenCalledOnceWith({ rangesChanged: true, textChanged: false });
-    expect(cursor.calls.count()).toBe(count);
-    changed.calls.reset();
-    cursor.calls.reset();
+    assert.deepEqual(
+      changed.mock.calls.map((call) => call.arguments),
+      [[{ rangesChanged: true, textChanged: false }]],
+    );
+    assert.equal(cursor.mock.callCount(), count);
+    changed.mock.resetCalls();
+    cursor.mock.resetCalls();
     editor.insertText("x");
-    expect(changed).toHaveBeenCalledOnceWith({ rangesChanged: true, textChanged: true });
-    expect(cursor.calls.count()).toBe(count);
-    changed.calls.reset();
+    assert.deepEqual(
+      changed.mock.calls.map((call) => call.arguments),
+      [[{ rangesChanged: true, textChanged: true }]],
+    );
+    assert.equal(cursor.mock.callCount(), count);
+    changed.mock.resetCalls();
     const drag = editor.beginColumnSelection([0, 2]);
     drag.update([9, 2]);
-    expect(changed).not.toHaveBeenCalled();
+    assert.ok(!(changed.mock.callCount() > 0));
     drag.commit();
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(editor.getCursorCount()).toBe(10);
+    assert.equal(changed.mock.callCount(), 1);
+    assert.equal(editor.getCursorCount(), 10);
   });
 
-  it("groups a typing burst into one undo and publishes one selection set per command", () => {
+  it("groups a typing burst into one undo and publishes one selection set per command", (t) => {
     setup("abc", 1);
     editor.update({ undoGroupingInterval: 10000 });
     const before = state();
-    const changed = jasmine.createSpy("changed");
+    const changed = t.mock.fn();
     editor.onDidChangeSelectionSet(changed);
     for (const text of "xyz") editor.insertText(text, { groupUndo: true });
     const after = state();
-    expect(editor.lineTextForBufferRow(0)).toBe("axyzbc");
-    expect(changed.calls.count()).toBe(3);
+    assert.equal(editor.lineTextForBufferRow(0), "axyzbc");
+    assert.equal(changed.mock.callCount(), 3);
     editor.undo();
-    expect(changed.calls.count()).toBe(4);
-    expect(state()).toEqual(before);
+    assert.equal(changed.mock.callCount(), 4);
+    assert.deepEqual(state(), before);
     editor.redo();
-    expect(changed.calls.count()).toBe(5);
-    expect(state()).toEqual(after);
+    assert.equal(changed.mock.callCount(), 5);
+    assert.deepEqual(state(), after);
   });
 
-  it("publishes every cursor in a dense typing burst and restores grouped history across wraps", async () => {
-    jasmine.useRealClock();
-    await lumine.packages.activatePackage("language-javascript");
-    editor = await lumine.workspace.open();
-    editor.getElement().setUpdatedSynchronously(false);
-    editor.update({ autoIndent: false, undoGroupingInterval: 10000 });
-    const line = "const value = 42;";
-    editor.setText((line + "\r\n").repeat(1400));
-    editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
-    await editor.whenGrammarSettled();
-    const drag = editor.beginColumnSelection([1399, 6]);
-    drag.update([0, 6]);
-    drag.commit();
-    editor.setSoftWrapped(true);
-    editor.setEditorWidthInChars(20);
-    expect(editor.getSelections().some((s) => s.marker.hasTail())).toBeFalse();
-    const layer = editor.selectionsMarkerLayer.bufferMarkerLayer;
-    const batch = spyOn(layer.index, "splicePointRows").and.callThrough();
-    const before = state();
-    const active = editor.getLastSelection();
-    const read = spyOn(active.marker.bufferMarker, "getRange").and.callThrough();
-    const check = editor.onDidInsertText(() => {
-      check.dispose();
-      const reads = read.calls.count();
-      expect(layer.index.hasDistinctPointRows).toBeTrue();
-      expect(active.isEmpty()).toBeTrue();
-      expect(read.calls.count()).toBe(reads);
-    });
-    const events = [];
-    const watch = editor.onDidChangeSelectionRange((event) => events.push(event));
-    for (const text of "abcdef") {
-      events.length = 0;
-      await editor.insertText(text, { groupUndo: true });
-      expect(events.length).toBe(1400);
-      for (const event of [events[0], events[750], events.at(-1)]) {
-        expect(event.newScreenRange).toEqual(
-          editor.screenRangeForBufferRange(event.newBufferRange),
-        );
+  it(
+    "publishes every cursor in a dense typing burst and restores grouped history across wraps",
+    { timeout: 30000 },
+    async (t) => {
+      await lumine.packages.activatePackage("language-javascript");
+      editor = await lumine.workspace.open();
+      editor.getElement().setUpdatedSynchronously(false);
+      editor.update({ autoIndent: false, undoGroupingInterval: 10000 });
+      const line = "const value = 42;";
+      editor.setText((line + "\r\n").repeat(1400));
+      editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
+      await editor.whenGrammarSettled();
+      const drag = editor.beginColumnSelection([1399, 6]);
+      drag.update([0, 6]);
+      drag.commit();
+      editor.setSoftWrapped(true);
+      editor.setEditorWidthInChars(20);
+      assert.equal(
+        editor.getSelections().some((s) => s.marker.hasTail()),
+        false,
+      );
+      const layer = editor.selectionsMarkerLayer.bufferMarkerLayer;
+      const batch = t.mock.method(layer.index, "splicePointRows");
+      const before = state();
+      const active = editor.getLastSelection();
+      const read = t.mock.method(active.marker.bufferMarker, "getRange");
+      const check = editor.onDidInsertText(() => {
+        check.dispose();
+        const reads = read.mock.callCount();
+        assert.equal(layer.index.hasDistinctPointRows, true);
+        assert.equal(active.isEmpty(), true);
+        assert.equal(read.mock.callCount(), reads);
+      });
+      const events = [];
+      const watch = editor.onDidChangeSelectionRange((event) => events.push(event));
+      for (const text of "abcdef") {
+        events.length = 0;
+        await editor.insertText(text, { groupUndo: true });
+        assert.equal(events.length, 1400);
+        for (const event of [events[0], events[750], events.at(-1)]) {
+          assert.deepEqual(
+            event.newScreenRange,
+            editor.screenRangeForBufferRange(event.newBufferRange),
+          );
+        }
       }
-    }
-    watch.dispose();
-    expect(batch.calls.count()).toBe(6);
-    expect(layer.index.hasDistinctPointRows).toBeTrue();
-    await editor.whenGrammarSettled();
-    const after = state();
-    expect(after.text).toBe("const abcdefvalue = 42;\r\n".repeat(1400));
-    expect(editor.getLastCursor().getBufferPosition()).toEqual([0, 12]);
-    editor.undo();
-    await editor.whenGrammarSettled();
-    expect(state()).toEqual(before);
-    editor.redo();
-    await editor.whenGrammarSettled();
-    expect(state()).toEqual(after);
-  }, 30000);
+      watch.dispose();
+      assert.equal(batch.mock.callCount(), 6);
+      assert.equal(layer.index.hasDistinctPointRows, true);
+      await editor.whenGrammarSettled();
+      const after = state();
+      assert.equal(after.text, "const abcdefvalue = 42;\r\n".repeat(1400));
+      assert.deepEqual(editor.getLastCursor().getBufferPosition().serialize(), [0, 12]);
+      editor.undo();
+      await editor.whenGrammarSettled();
+      assert.deepEqual(state(), before);
+      editor.redo();
+      await editor.whenGrammarSettled();
+      assert.deepEqual(state(), after);
+    },
+  );
 
-  it("reports point moves to the set observer and honors range listeners installed by cursor callbacks", async () => {
-    jasmine.useRealClock();
+  it("reports point moves to the set observer and honors range listeners installed by cursor callbacks", async (t) => {
     await lumine.packages.activatePackage("language-javascript");
     editor = new TextEditor({ autoIndent: false });
     editor.setText("const x=1;\n".repeat(128));
@@ -785,24 +855,27 @@ describe("Independent multicursor edits", () => {
     const drag = editor.beginColumnSelection([0, 6]);
     drag.update([127, 6]);
     drag.commit();
-    const changed = jasmine.createSpy("set");
+    const changed = t.mock.fn();
     editor.onDidChangeSelectionSet(changed);
-    const ranges = spyOn(editor, "selectionBufferRangeChanged").and.callThrough();
+    const ranges = t.mock.method(editor, "selectionBufferRangeChanged");
     editor.insertText("a");
-    expect(editor.hasDistinctPointSelections()).toBeTrue();
-    expect(changed).toHaveBeenCalledOnceWith({ textChanged: true, rangesChanged: true });
-    expect(ranges).not.toHaveBeenCalled();
+    assert.equal(editor.hasDistinctPointSelections(), true);
+    assert.deepEqual(
+      changed.mock.calls.map((call) => call.arguments),
+      [[{ textChanged: true, rangesChanged: true }]],
+    );
+    assert.ok(!(ranges.mock.callCount() > 0));
 
     const active = editor.getLastSelection();
-    const moved = jasmine.createSpy("range");
+    const moved = t.mock.fn();
     active.cursor.onDidChangeBufferPosition(() => active.onDidChangeBufferRange(moved));
     editor.insertText("b");
-    expect(moved).toHaveBeenCalledTimes(1);
-    expect(moved.calls.first().args[0].newBufferRange).toEqual([
+    assert.equal(moved.mock.callCount(), 1);
+    assert.deepEqual(moved.mock.calls.at(0).arguments[0].newBufferRange.serialize(), [
       [127, 8],
       [127, 8],
     ]);
-    expect(changed).toHaveBeenCalledTimes(2);
+    assert.equal(changed.mock.callCount(), 2);
     await editor.whenGrammarSettled();
   });
 
@@ -810,24 +883,24 @@ describe("Independent multicursor edits", () => {
     const batch = setup("    \u{1f601}z", 4);
     editor.update({ atomicSoftTabs: true, tabLength: 4 });
     editor.delete();
-    expect(editor.lineTextForBufferRow(0)).toBe("    z");
+    assert.equal(editor.lineTextForBufferRow(0), "    z");
     editor.backspace();
-    expect(editor.lineTextForBufferRow(0)).toBe("z");
-    expect(batch).toHaveBeenCalledTimes(2);
+    assert.equal(editor.lineTextForBufferRow(0), "z");
+    assert.equal(batch.mock.callCount(), 2);
   });
 
   it("keeps the scalar path for multiline input, same-row edits and cancelled text", () => {
     const batch = setup("abc", 1);
     const cancel = editor.onWillInsertText((e) => e.cancel());
-    expect(editor.insertText("no")).toBeFalse();
+    assert.equal(editor.insertText("no"), false);
     cancel.dispose();
     editor.insertText("x\ny");
-    expect(editor.getLineCount()).toBe(161);
+    assert.equal(editor.getLineCount(), 161);
     editor.undo();
     editor.addCursorAtBufferPosition([0, 2]);
     editor.insertText("xy");
-    expect(editor.lineTextForBufferRow(0)).toBe("axybxyc");
-    expect(batch).not.toHaveBeenCalled();
+    assert.equal(editor.lineTextForBufferRow(0), "axybxyc");
+    assert.ok(!(batch.mock.callCount() > 0));
   });
 });
 
@@ -836,7 +909,7 @@ describe("Column selection on the editor surface", () => {
   beforeEach(async () => {
     const workspace = lumine.workspace.getElement();
     workspace.style.cssText = "width: 1000px;height:400px";
-    jasmine.attachToDOM(workspace);
+    attachToDOM(workspace);
     editor = await lumine.workspace.open();
     editor.update({ autoIndent: false, softWrapped: false });
     editor.getElement().setUpdatedSynchronously(false);
@@ -858,8 +931,8 @@ describe("Column selection on the editor surface", () => {
     editor.setOvertypeMode(true);
     drag();
     input("X");
-    expect(editor.getText()).toBe("abcde\nfgXij\nklXno\npqXst\nuvwxy");
-    expect(editor.getCursorCount()).toBe(3);
+    assert.equal(editor.getText(), "abcde\nfgXij\nklXno\npqXst\nuvwxy");
+    assert.equal(editor.getCursorCount(), 3);
   });
 
   it("captures the composition checkpoint after resolving the gesture", () => {
@@ -867,14 +940,14 @@ describe("Column selection on the editor surface", () => {
     component.didCompositionStart();
     component.didCompositionUpdate({ data: "x" });
     input("y");
-    expect(editor.getText()).toBe("abcde\nfgyhij\nklymno\npqyrst\nuvwxy");
-    expect(editor.getCursorCount()).toBe(3);
+    assert.equal(editor.getText(), "abcde\nfgyhij\nklymno\npqyrst\nuvwxy");
+    assert.equal(editor.getCursorCount(), 3);
   });
 
-  it("resolves native paste targets before providers and discards a late fallback", async () => {
+  it("resolves native paste targets before providers and discards a late fallback", async (t) => {
     drag();
-    const read = jasmine.createSpy("targets");
-    spyOn(component, "handlePasteProviders").and.callFake(async () => {
+    const read = t.mock.fn();
+    t.mock.method(component, "handlePasteProviders", async () => {
       read(editor.getCursorCount());
       return false;
     });
@@ -885,9 +958,14 @@ describe("Column selection on the editor surface", () => {
     component.didPaste({ clipboardData, preventDefault() {} });
     drag(1, 3);
     await Promise.resolve();
-    expect(read).toHaveBeenCalledWith(3);
-    expect(editor.getText()).toBe(before);
-    expect(editor.getSelectionPreview().head).toEqual([3, 3]);
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        read.mock.calls,
+        [3],
+      ),
+    );
+    assert.equal(editor.getText(), before);
+    assert.deepEqual(editor.getSelectionPreview().head.serialize(), [3, 3]);
   });
 
   it("draws the merged survivors, then leaves the current selection visible for an empty box", () => {
@@ -906,12 +984,12 @@ describe("Column selection on the editor surface", () => {
       { reversed: true },
     );
     const empty = drag(8, 10);
-    expect(counts()).toEqual([1, 1]);
+    assert.deepEqual(counts(), [1, 1]);
     empty.cancel();
     const block = drag(2, 4, true);
-    expect(counts()).toEqual([3, 3]);
-    expect(block.screenEntries(1, 3)[0].reversed).toBeTrue();
+    assert.deepEqual(counts(), [3, 3]);
+    assert.equal(block.screenEntries(1, 3)[0].reversed, true);
     block.commit();
-    expect(counts()).toEqual([3, 3]);
+    assert.deepEqual(counts(), [3, 3]);
   });
 });

@@ -1,6 +1,9 @@
-const TextBuffer = require("../src/text-buffer");
-const TextEditor = require("../src/text-editor");
-const TextEditorComponent = require("../src/text-editor-component");
+const { describe, afterEach, mock, it } = require("node:test");
+afterEach(() => mock.restoreAll());
+const assert = require("node:assert/strict");
+const TextBuffer = require("../../src/text-buffer");
+const TextEditor = require("../../src/text-editor");
+const TextEditorComponent = require("../../src/text-editor-component");
 
 describe("Decoration screen-range batches", () => {
   let editor;
@@ -30,16 +33,16 @@ describe("Decoration screen-range batches", () => {
     component = new TextEditorComponent({ model: editor, updatedSynchronously: false });
     component.element.style.width = "800px";
     component.element.style.height = "600px";
-    jasmine.attachToDOM(component.element);
+    attachToDOM(component.element);
     component.updateSync();
-    spyOn(component, "getRenderedStartRow").and.returnValue(0);
-    spyOn(component, "getRenderedEndRow").and.callFake(() => editor.getScreenLineCount());
+    mock.method(component, "getRenderedStartRow", () => 0);
+    mock.method(component, "getRenderedEndRow", () => editor.getScreenLineCount());
     return result;
   }
 
   function captureRanges(callback) {
     const ranges = new Map();
-    spyOn(component, "addDecorationToRender").and.callFake((_type, _decoration, marker, range) => {
+    mock.method(component, "addDecorationToRender", (_type, _decoration, marker, range) => {
       ranges.set(marker, range);
       callback?.(marker, range);
     });
@@ -47,59 +50,60 @@ describe("Decoration screen-range batches", () => {
     return ranges;
   }
 
-  it("batches uncached decorations while retaining observed marker getters", () => {
+  it("batches uncached decorations while retaining observed marker getters", (t) => {
     const markers = build();
     const observed = markers.slice(0, 4);
     for (const marker of observed) marker.onDidChange(() => {});
     const expected = new Map(markers.map((marker) => [marker, marker.getScreenRange()]));
-    const observedReads = observed.map((marker) =>
-      spyOn(marker, "getScreenRange").and.callThrough(),
-    );
-    const batch = spyOn(editor.displayLayer, "translateBufferPositions").and.callThrough();
+    const observedReads = observed.map((marker) => t.mock.method(marker, "getScreenRange"));
+    const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
     const ranges = captureRanges();
-    expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch.calls.mostRecent().args[0].length).toBe((markers.length - observed.length) * 2);
-    for (const read of observedReads) expect(read).toHaveBeenCalled();
-    for (const marker of markers) expect(ranges.get(marker)).toEqual(expected.get(marker));
+    assert.equal(batch.mock.callCount(), 1);
+    assert.equal(
+      batch.mock.calls.at(-1).arguments[0].length,
+      (markers.length - observed.length) * 2,
+    );
+    for (const read of observedReads) assert.ok(read.mock.callCount() > 0);
+    for (const marker of markers) assert.deepEqual(ranges.get(marker), expected.get(marker));
   });
 
-  it("keeps small decoration sets on their existing getters", () => {
+  it("keeps small decoration sets on their existing getters", (t) => {
     const markers = build(16);
-    const reads = spyOn(markers[0], "getScreenRange").and.callThrough();
-    const batch = spyOn(editor.displayLayer, "translateBufferPositions").and.callThrough();
+    const reads = t.mock.method(markers[0], "getScreenRange");
+    const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
     captureRanges();
-    expect(batch).not.toHaveBeenCalled();
-    expect(reads).toHaveBeenCalled();
+    assert.ok(!(batch.mock.callCount() > 0));
+    assert.ok(reads.mock.callCount() > 0);
   });
 
-  it("retains cached-only reads without building a position batch", () => {
+  it("retains cached-only reads without building a position batch", (t) => {
     const markers = build();
     for (const marker of markers) marker.onDidChange(() => {});
-    const batch = spyOn(editor.displayLayer, "translateBufferPositions").and.callThrough();
-    const rangeReads = spyOn(markers[0].bufferMarker, "getRange").and.callThrough();
+    const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
+    const rangeReads = t.mock.method(markers[0].bufferMarker, "getRange");
     const ranges = captureRanges();
-    expect(batch).not.toHaveBeenCalled();
-    expect(rangeReads).not.toHaveBeenCalled();
-    for (const marker of markers) expect(ranges.get(marker)).toEqual(marker.getScreenRange());
+    assert.ok(!(batch.mock.callCount() > 0));
+    assert.ok(!(rangeReads.mock.callCount() > 0));
+    for (const marker of markers) assert.deepEqual(ranges.get(marker), marker.getScreenRange());
   });
 
-  it("does not batch identity geometry or custom width callbacks", () => {
+  it("does not batch identity geometry or custom width callbacks", (t) => {
     build();
-    const batch = spyOn(editor.displayLayer, "translateBufferPositions").and.callThrough();
+    const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
     editor.displayLayer.reset({ softWrapColumn: Infinity });
     captureRanges();
-    expect(batch).not.toHaveBeenCalled();
+    assert.ok(!(batch.mock.callCount() > 0));
     editor.displayLayer.reset({ softWrapColumn: 50, ratioForCharacter: () => 1 });
     component.queryDecorationsToRender();
-    expect(batch).not.toHaveBeenCalled();
+    assert.ok(!(batch.mock.callCount() > 0));
   });
 
-  it("re-reads a marker moved reentrantly after the batch was prepared", () => {
+  it("re-reads a marker moved reentrantly after the batch was prepared", (t) => {
     const markers = build();
     const first = markers[0];
     const changed = markers[1];
     let moved = false;
-    const batch = spyOn(editor.displayLayer, "translateBufferPositions").and.callThrough();
+    const batch = t.mock.method(editor.displayLayer, "translateBufferPositions");
     const ranges = captureRanges((marker) => {
       if (marker === first && !moved) {
         moved = true;
@@ -109,9 +113,9 @@ describe("Decoration screen-range batches", () => {
         ]);
       }
     });
-    expect(batch).toHaveBeenCalledTimes(1);
-    expect(moved).toBe(true);
-    expect(ranges.get(changed)).toEqual(changed.getScreenRange());
+    assert.equal(batch.mock.callCount(), 1);
+    assert.equal(moved, true);
+    assert.deepEqual(ranges.get(changed), changed.getScreenRange());
   });
 
   it("re-reads later ranges after a reentrant layout change", () => {
@@ -123,13 +127,13 @@ describe("Decoration screen-range batches", () => {
         editor.displayLayer.reset({ softWrapColumn: 25 });
       }
     });
-    expect(changed).toBe(true);
+    assert.equal(changed, true);
     for (const marker of markers.slice(1)) {
-      expect(ranges.get(marker)).toEqual(marker.getScreenRange());
+      assert.deepEqual(ranges.get(marker), marker.getScreenRange());
     }
   });
 
-  it("does not bless stale marker points when cold CJK layout reenters a marker move", () => {
+  it("does not bless stale marker points when cold CJK layout reenters a marker move", (t) => {
     buffer = new TextBuffer({ text: "a".repeat(100) + "\n我" + "a".repeat(100) });
     editor = new TextEditor({ buffer, unwrappedLineLengthLimit: 5 });
     component = new TextEditorComponent({ model: editor, updatedSynchronously: false });
@@ -148,7 +152,7 @@ describe("Decoration screen-range batches", () => {
     const changed = markers[1];
     const originalWidth = editor.getDoubleWidthCharWidth.bind(editor);
     let moved = false;
-    spyOn(editor, "getDoubleWidthCharWidth").and.callFake(() => {
+    t.mock.method(editor, "getDoubleWidthCharWidth", () => {
       if (!moved) {
         moved = true;
         changed.setBufferRange([
@@ -158,16 +162,19 @@ describe("Decoration screen-range batches", () => {
       }
       return originalWidth();
     });
-    spyOn(
+    t.mock.method(
       editor.decorationManager,
       "decorationPropertiesByMarkerForScreenRowRange",
-    ).and.returnValue(decorations);
+      ((value) => () => {
+        return value;
+      })(decorations),
+    );
     const ranges = captureRanges();
-    expect(moved).toBe(true);
-    expect(ranges.get(changed)).toEqual(changed.getScreenRange());
+    assert.equal(moved, true);
+    assert.deepEqual(ranges.get(changed), changed.getScreenRange());
   });
 
-  it("respects direct atomic-soft-tab toggles used by column selection", () => {
+  it("respects direct atomic-soft-tab toggles used by column selection", (t) => {
     const markers = build(80, "    " + "alpha beta/gamma delta ".repeat(100));
     const changed = markers[1];
     changed.setBufferRange([
@@ -177,10 +184,13 @@ describe("Decoration screen-range batches", () => {
     const decorations = new Map(
       markers.map((marker) => [marker, [{ type: "highlight", class: "atomic-spec" }]]),
     );
-    spyOn(
+    t.mock.method(
       editor.decorationManager,
       "decorationPropertiesByMarkerForScreenRowRange",
-    ).and.returnValue(decorations);
+      ((value) => () => {
+        return value;
+      })(decorations),
+    );
     let toggled = false;
     const ranges = captureRanges((marker) => {
       if (marker === markers[0] && !toggled) {
@@ -188,11 +198,11 @@ describe("Decoration screen-range batches", () => {
         editor.displayLayer.atomicSoftTabs = false;
       }
     });
-    expect(toggled).toBe(true);
-    expect(ranges.get(changed)).toEqual([
+    assert.equal(toggled, true);
+    assert.deepEqual(ranges.get(changed).serialize(), [
       [0, 1],
       [0, 2],
     ]);
-    expect(ranges.get(changed)).toEqual(changed.getScreenRange());
+    assert.deepEqual(ranges.get(changed), changed.getScreenRange());
   });
 });
