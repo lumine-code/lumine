@@ -15,7 +15,12 @@ module.exports = async function runInElectron(files, { setup, report, timeout = 
     setup() {
       describe("Lumine", () => {
         setup?.();
-        for (const file of files) require(path.resolve(file));
+        // A file's top-level hooks belong only to the tests it declares.
+        for (const file of files) {
+          describe(path.basename(file), () => {
+            require(path.resolve(file));
+          });
+        }
       });
     },
     timeout,

@@ -281,7 +281,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         timeout-minutes: 5
-        run: env CI= node script/test-renderer.js spec/spec-window-rendering-spec.js
+        run: env CI= node script/test-renderer.js test/integration/spec-window-rendering.test.js
+      - name: Run Node integration tests in the editor
+        shell: bash
+        run: |
+          prefix=""
+          if [ "$RUNNER_OS" = "Linux" ]; then prefix="xvfb-run --auto-servernum"; fi
+          $prefix node script/test-renderer.js test/integration
       - name: Test trusted scrollbar wheel input
         shell: bash
         timeout-minutes: 5
@@ -339,11 +345,8 @@ jobs:
           elif command -v gtimeout >/dev/null 2>&1; then guard="gtimeout 2700"
           else guard=""; fi
           $guard $prefix node script/test-renderer.js spec
-      # Run each bundled package in its own Electron session. The combined
-      # `npm run test:pkgs` session suffers cross-package state leakage (~200
-      # spurious failures) and has hung CI runners; per-package isolation
-      # matches how the packages are developed and verified. The `timeout`
-      # guard turns any hung package into a fast failure with logs intact.
+      # Each bundled suite gets a fresh renderer. During migration, preserve
+      # both the Node and legacy suites, including their failure statuses.
       - name: Run bundled package specs
         shell: bash
         timeout-minutes: 90
@@ -368,23 +371,23 @@ jobs:
           # out of the tree would silently stop running its specs against
           # core changes.
           dirs=$(node -e '
-            const fs = require("fs"), path = require("path");
+            const path = require("path");
+            const integrationTestPaths = require("./src/integration-test-paths");
             const { scanBundledPackageNames, resolveBundledPackageDir } = require("./src/bundled-packages");
             const out = [];
             for (const name of scanBundledPackageNames(".")) {
               const dir = resolveBundledPackageDir(".", name);
-              if (dir && fs.existsSync(path.join(dir, "spec"))) {
-                out.push(path.join(dir, "spec").split(path.sep).join("/"));
+              const suites = dir && integrationTestPaths(dir);
+              if (!suites?.length) throw new Error("Missing bundled integration tests for " + name);
+              for (const suite of suites) {
+                out.push([name, dir, suite].map(item => item.split(path.sep).join("/")).join("\t"));
               }
             }
             console.log(out.join("\n"));
           ')
-          for d in $dirs; do
-            pkg="${d#packages/}"
-            pkg="${pkg#node_modules/}"
-            pkg="${pkg%/spec}"
-            package_dir="${d%/spec}"
-            echo "::group::$pkg"
+          while IFS=$'\t' read -r pkg package_dir d <&3; do
+            [ -n "$pkg" ] || continue
+            echo "::group::$d"
             # A bundled package can still have integration specs for packages
             # installed on demand. Honour the same `specPackages` contract as
             # the package's own CI, with a private home for this Electron run.
@@ -393,7 +396,7 @@ jobs:
               const manifest = JSON.parse(fs.readFileSync(path.join(process.argv[1], "package.json"), "utf8"));
               process.stdout.write((manifest.specPackages || []).join(" "));
             ' "$package_dir")
-            spec_home="$RUNNER_TEMP/lumine-bundled-specs/$pkg"
+            spec_home="$RUNNER_TEMP/lumine-bundled-specs/$pkg/${d##*/}"
             if [ -n "$spec_packages" ]; then
               if ! node script/install-spec-packages.js --package "$package_dir" --home "$spec_home" --lock script/spec-packages.lock.json; then
                 echo "::error::Spec package installation failed: $pkg"
@@ -419,7 +422,7 @@ jobs:
               status=1
             fi
             echo "::endgroup::"
-          done
+          done 3<<< "$dirs"
           if [ -n "$failed" ]; then echo "Failed packages:$failed"; fi
           exit $status
       - name: Report remaining macOS test processes

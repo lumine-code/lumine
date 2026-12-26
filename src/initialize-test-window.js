@@ -152,7 +152,7 @@ module.exports = async function ({ blobStore }) {
     TextEditor.viewForItem = (item) => lumine.views.getView(item);
 
     const testRunner = requireModule(testRunnerPath);
-    const legacyTestRunner = require(legacyTestRunnerPath);
+    const legacyTestRunner = (...args) => require(legacyTestRunnerPath)(...args);
     const buildDefaultApplicationDelegate = () => new ApplicationDelegate();
     const buildEnvironment = function (params) {
       params = cloneObject(params);

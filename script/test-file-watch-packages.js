@@ -7,6 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
+const integrationTestPaths = require("../src/integration-test-paths");
 
 const coreDirectory = path.resolve(__dirname, "..");
 const packages = require("./file-watch-packages.json");
@@ -86,6 +87,24 @@ function revision(directory) {
   return result.stdout.trim();
 }
 
+function suiteCounts(output, nodeSuite) {
+  if (!nodeSuite) {
+    const match = [...output.matchAll(/(\d+) specs?, (\d+) failures?/g)].at(-1);
+    return match && { tests: Number(match[1]), failed: Number(match[2]) };
+  }
+  for (const line of output.split(/\r?\n/).reverse()) {
+    if (!line.startsWith("{")) continue;
+    try {
+      const { tests, failed, cancelled } = JSON.parse(line);
+      if ([tests, failed, cancelled].every((n) => Number.isSafeInteger(n) && n >= 0)) {
+        return { tests, failed: failed + cancelled };
+      }
+    } catch {
+      // Other lines can contain diagnostic output.
+    }
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length && (args.length !== 2 || args[0] !== "--package")) {
@@ -158,8 +177,9 @@ async function main() {
       if (revision(directory) !== result.sha)
         throw new Error("Checkout does not match the pinned SHA");
       const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
-      if (manifest.name !== result.repo || !fs.existsSync(path.join(directory, "spec"))) {
-        throw new Error("Checkout must contain the named package and its spec directory");
+      const suites = integrationTestPaths(directory);
+      if (manifest.name !== result.repo || !suites.length) {
+        throw new Error("Checkout must contain the named package and its integration tests");
       }
 
       phase("install");
@@ -199,28 +219,37 @@ async function main() {
       }));
 
       phase("specs");
-      const electron = require("electron");
-      const electronArgs = [
-        "--no-sandbox",
-        "--enable-logging",
-        ".",
-        "-f",
-        "--dev",
-        "--test",
-        path.join(directory, "spec"),
-      ];
       const specOptions = { ...options, cwd: coreDirectory };
-      if (process.platform === "linux") {
-        await run("xvfb-run", ["--auto-servernum", electron, ...electronArgs], specOptions);
-      } else {
-        await run(electron, electronArgs, specOptions);
+      const errors = [];
+      result.specCount = result.failureCount = 0;
+      for (const suite of suites) {
+        const offset = fs.statSync(logPath).size;
+        // The launcher validates the completion marker even if Electron exits
+        // with zero before the renderer has reported the end of the suite.
+        const args = ["script/test-renderer.js", suite];
+        let error;
+        try {
+          if (process.platform === "linux") {
+            await run("xvfb-run", ["--auto-servernum", process.execPath, ...args], specOptions);
+          } else {
+            await run(process.execPath, args, specOptions);
+          }
+        } catch (failure) {
+          error = failure.message;
+        }
+        const output = fs.readFileSync(logPath).subarray(offset).toString();
+        const counts = suiteCounts(output, path.basename(suite) === "integration");
+        if (counts) {
+          result.specCount += counts.tests;
+          result.failureCount += counts.failed;
+        }
+        if (error || !counts?.tests || counts.failed) {
+          errors.push(
+            path.relative(directory, suite) + ": " + (error || "no passing suite summary"),
+          );
+        }
       }
-      const output = fs.readFileSync(logPath, "utf8");
-      const summary = [...output.matchAll(/(\d+) specs?, (\d+) failures?/g)].at(-1);
-      if (!summary || Number(summary[1]) === 0 || Number(summary[2]) !== 0) {
-        throw new Error("Electron did not report a completed, passing spec suite");
-      }
-      result.specCount = Number(summary[1]);
+      if (errors.length) throw new Error(errors.join("; "));
       result.status = "passed";
     } catch (error) {
       result.status = "failed";
@@ -228,14 +257,6 @@ async function main() {
       console.error(`::error::${result.repo} ${result.phase}: ${error.message}`);
     } finally {
       result.finishedAt = new Date().toISOString();
-      if (result.phase === "specs") {
-        const output = fs.readFileSync(logPath, "utf8");
-        const summary = [...output.matchAll(/(\d+) specs?, (\d+) failures?/g)].at(-1);
-        if (summary) {
-          result.specCount = Number(summary[1]);
-          result.failureCount = Number(summary[2]);
-        }
-      }
       const crashes = path.join(home, "crashdumps");
       if (fs.existsSync(crashes)) {
         fs.cpSync(crashes, path.join(resultsDirectory, `${result.repo}-crashdumps`), {
@@ -267,7 +288,11 @@ async function main() {
   process.exitCode = report.packages.every((entry) => entry.status === "passed") ? 0 : 1;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { suiteCounts };

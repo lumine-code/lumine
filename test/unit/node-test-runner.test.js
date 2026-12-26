@@ -56,6 +56,17 @@ test("rejections cannot be masked by a later passing test", (t) => {
   assert.equal(counts.passed, 1);
 });
 
+test("file-level hooks never affect a sibling module", (t) => {
+  const result = execute(t, [
+    'require("node:test").beforeEach(() => { throw Error("local hook"); }); test("one", () => {})',
+    'test("two", () => {})',
+  ]);
+  assert.equal(result.status, 1, result.stderr);
+  const counts = JSON.parse(result.stdout);
+  assert.equal(counts.failed, 1);
+  assert.equal(counts.passed, 1);
+});
+
 test("missing cases and import failures fail the run", (t) => {
   for (const files of [[], [""], ['throw Error("loading")']]) {
     const result = execute(t, files);

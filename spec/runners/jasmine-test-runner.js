@@ -35,36 +35,17 @@ const specBody = (originalFn) =>
       };
 
 module.exports = function ({ logFile, headless, testPaths, buildEnvironment }) {
+  if (
+    testPaths.some((entry) =>
+      /(?:^|[\\/])test[\\/]integration(?:[\\/]|$)|\.test\.jsx?$/.test(entry),
+    )
+  )
+    throw new Error("Run legacy and Node suites separately.");
   // Load Jasmine
   require("../helpers/jasmine-singleton");
   defineJasmineHelpersOnWindow(jasmine.getEnv());
 
-  // Build the Lumine environment.
-  const { lumineHome, applicationDelegate } = require("../helpers/build-environment");
-  const cleanupSpecHome = () => {
-    try {
-      fs.removeSync(lumineHome);
-    } catch (error) {
-      console.warn("Unable to remove the spec window's temporary home", error);
-    }
-  };
-  window.addEventListener("unload", cleanupSpecHome, { once: true });
-  window.lumine = buildEnvironment({
-    applicationDelegate,
-    window,
-    document,
-    configDirPath: lumineHome,
-    enablePersistence: false,
-    syntaxExecution: process.env.LUMINE_SYNTAX_EXECUTION || "inline",
-  });
-
-  // Load general helpers
-  require("../../src/window");
-  require("../helpers/async-spec-helpers");
-  require("../helpers/normalize-comments");
-  require("../helpers/document-title");
-  require("../helpers/load-jasmine-stylesheet");
-  require("../helpers/fixture-packages");
+  const cleanupSpecHome = require("../helpers/open-test-environment")(buildEnvironment);
   require("../helpers/set-prototype-extensions");
   require("../helpers/default-timeout");
   require("../helpers/attach-to-dom");

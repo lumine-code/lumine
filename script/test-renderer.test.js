@@ -49,6 +49,7 @@ test("all CI renderer sessions check completion, with the same Electron argument
   for (const name of [
     "Test embedded syntax input with the worker backend",
     "Test offscreen spec window",
+    "Run Node integration tests in the editor",
     "Run editor specs",
     "Run bundled package specs",
   ]) {

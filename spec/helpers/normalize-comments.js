@@ -1,3 +1,5 @@
+const assert = require("node:assert/strict");
+
 // Normalize comments in the assertion format used by Tree-sitter grammar tests.
 //
 // Basically, receiving a text editor and the regex that probably defines
@@ -69,10 +71,7 @@ async function openDocument(fullPath) {
 async function runGrammarTests(fullPath, commentRegex, trailingCommentRegex = null) {
   const editor = await openDocument(fullPath);
   const normalized = normalizeTreeSitterTextData(editor, commentRegex, trailingCommentRegex);
-  expect(normalized.length).toBeGreaterThan(
-    0,
-    "Tokenizer didn't run correctly - could not find any comment",
-  );
+  assert.ok(normalized.length > 0, `No grammar assertions found in ${fullPath}`);
 
   normalized.forEach(({ expected, editorPosition, testPosition }) => {
     let descriptor = editor.scopeDescriptorForBufferPosition(editorPosition);
@@ -92,7 +91,7 @@ async function runGrammarTests(fullPath, commentRegex, trailingCommentRegex = nu
     const scopeRegex = new RegExp("^" + normalized + "(\\..+)?$");
     let result = scopes.find((e) => e.match(scopeRegex)) !== undefined;
     if (negate) result = !result;
-    expect(result).toBe(true, message);
+    assert.ok(result, message);
   });
 }
 exports.runGrammarTests = runGrammarTests;
@@ -112,6 +111,7 @@ async function runFoldsTests(fullPath, commentRegex) {
     grouped[id] ||= {};
     grouped[id][kind] = test;
   });
+  assert.ok(Object.keys(grouped).length > 0, `No fold assertions found in ${fullPath}`);
   for (const k in grouped) {
     const v = grouped[k];
     const keys = Object.keys(v);
@@ -127,28 +127,20 @@ async function runFoldsTests(fullPath, commentRegex) {
     const end = fold["fold_end"];
     const newPos = fold["fold_new_position"];
 
-    expect(editor.isFoldableAtBufferRow(begin.editorPosition.row)).toSatisfy((foldable, reason) => {
-      reason(
-        `Editor is not foldable at row ${begin.editorPosition.row + 1}\n` +
-          `      at ${fullPath}:${begin.testPosition.row + 1}:${begin.testPosition.column + 1}`,
-      );
-      return foldable;
-    });
+    assert.ok(
+      editor.isFoldableAtBufferRow(begin.editorPosition.row),
+      `Editor is not foldable at row ${begin.editorPosition.row + 1}\n` +
+        `      at ${fullPath}:${begin.testPosition.row + 1}:${begin.testPosition.column + 1}`,
+    );
     editor.foldBufferRow(begin.editorPosition.row);
 
-    expect(editor.screenPositionForBufferPosition(end.editorPosition)).toSatisfy(
-      (screenPosition, reason) => {
-        const { row, column } = newPos.editorPosition;
-        reason(
-          `At row ${begin.editorPosition.row + 1}, editor should fold ` +
-            `up to the ${end.editorPosition.row + 1}:${end.editorPosition.column + 1}\n` +
-            `    into the new position  ${row + 1}:${column + 1}\n` +
-            `    but folded to position ${screenPosition.row + 1}:${screenPosition.column + 1}\n` +
-            `      at ${fullPath}:${newPos.testPosition.row + 1}:${newPos.testPosition.column + 1}\n` +
-            `      at ${fullPath}:${end.testPosition.row + 1}:${end.testPosition.column + 1}`,
-        );
-        return row === screenPosition.row && column === screenPosition.column;
-      },
+    const { row, column } = editor.screenPositionForBufferPosition(end.editorPosition);
+    assert.deepEqual(
+      { row, column },
+      newPos.editorPosition,
+      `Fold ${k} beginning at row ${begin.editorPosition.row + 1} has the wrong screen position\n` +
+        `      at ${fullPath}:${newPos.testPosition.row + 1}:${newPos.testPosition.column + 1}\n` +
+        `      at ${fullPath}:${end.testPosition.row + 1}:${end.testPosition.column + 1}`,
     );
     editor.unfoldAll();
   }

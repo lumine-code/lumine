@@ -2002,14 +2002,13 @@ module.exports = class LumineApplication extends EventEmitter {
     }
 
     const packageMetadata = require(path.join(packageRoot, "package.json"));
-    let lumineTestRunner = packageMetadata.lumineTestRunner;
-
-    if (!lumineTestRunner) {
-      process.stdout.write(
-        "lumineTestRunner was not defined, using runners/jasmine-test-runner.\n",
-      );
-      lumineTestRunner = "runners/jasmine-test-runner";
-    }
+    const defaultRunner = "runners/jasmine-test-runner";
+    const useNode = /(?:^|[\\/])test[\\/]integration(?:[\\/]|$)|\.test\.jsx?$/.test(testPath);
+    const declared = packageMetadata.lumineTestRunner;
+    const lumineTestRunner =
+      useNode && (!declared || declared === defaultRunner)
+        ? "runners/renderer-test-runner"
+        : declared || defaultRunner;
 
     process.stdout.write(`Using test runner: ${lumineTestRunner}\n`);
 
