@@ -1,4 +1,4 @@
-const { coreSource, sourceName } = require("./helpers/core-source");
+const { coreSource, coreModules } = require("./helpers/core-source");
 // Measure JavaScript editor models in separate processes:
 // npm run benchmark:text-model -- --samples 9 --warmups 2
 const assert = require("node:assert/strict");
@@ -518,30 +518,13 @@ async function main() {
       yieldsBetweenSamples: true,
     },
     sourceHashes: Object.fromEntries(
-      [
-        "buffer/text-buffer.js",
-        "buffer/history-provider.js",
-        "buffer/text-changes.js",
-        "editor/text-editor.js",
-        "buffer/display/display-layer.js",
-        "text/model/document-core.js",
-        "text/model/piece-tree.js",
-        "text/model/change-tree.js",
-        "buffer/text-store.js",
-        "buffer/search/text-store-search.js",
-        "text/model/text-patch.js",
-        "text/model/marker-index.js",
-        "text/model/text-model.js",
-      ]
-        .map((file) => sourceName(source, file))
-        .filter((file) => fs.existsSync(path.join(source, "src", file)))
-        .map((file) => [
-          file,
-          crypto
-            .createHash("sha256")
-            .update(fs.readFileSync(path.join(source, "src", file)))
-            .digest("hex"),
-        ]),
+      coreModules(source, ["text", "buffer", "editor"]).map((file) => [
+        file,
+        crypto
+          .createHash("sha256")
+          .update(fs.readFileSync(path.join(source, "src", file)))
+          .digest("hex"),
+      ]),
     ),
     benchmarkSha256: crypto.createHash("sha256").update(fs.readFileSync(__filename)).digest("hex"),
     results: [],

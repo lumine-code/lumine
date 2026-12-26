@@ -1,5 +1,4 @@
 "use strict";
-
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -16,10 +15,14 @@ const renamed = {
   "syntax/tree-sitter/highlighting/presentation": "tree-sitter-presentation",
 };
 
-function sourceName(root, name) {
+function isFlat(root) {
   if (!layouts.has(root))
     layouts.set(root, fs.existsSync(path.resolve(root, "src/text-buffer.js")));
-  if (!layouts.get(root)) return name;
+  return layouts.get(root);
+}
+
+function sourceName(root, name) {
+  if (!isFlat(root)) return name;
   const moduleName = name.replace(/\.js$/, "");
   const old =
     renamed[moduleName] ??
@@ -33,4 +36,19 @@ function coreSource(root, name) {
   return path.resolve(root, "src", sourceName(root, name));
 }
 
-module.exports = { coreSource, sourceName };
+// Fingerprint the measured subsystems, including extracted implementations.
+// Historical flat revisions have no domain directories, so hash all their JS.
+function coreModules(root, domains) {
+  const directory = path.resolve(root, "src");
+  const flat = isFlat(root);
+  return fs
+    .readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
+    .map((entry) =>
+      path.relative(directory, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
+    )
+    .filter((name) => flat || domains.includes(name.split("/")[0]))
+    .sort();
+}
+
+module.exports = { coreSource, sourceName, coreModules };

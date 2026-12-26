@@ -1,4 +1,4 @@
-const { coreSource, sourceName } = require("./helpers/core-source");
+const { coreSource, coreModules } = require("./helpers/core-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -117,18 +117,7 @@ for (const scenario of scenarios.filter(
       samples: times,
     });
 }
-const files = [
-  "buffer/text-buffer.js",
-  "buffer/text-store.js",
-  "text/model/text-patch.js",
-  "buffer/markers/marker-layer.js",
-  "buffer/text-changes.js",
-  "text/model/piece-tree.js",
-  "text/model/marker-index.js",
-  "text/model/text-model.js",
-]
-  .map((file) => sourceName(source, file))
-  .filter((file) => fs.existsSync(path.join(source, "src", file)));
+const files = coreModules(source, ["text", "buffer"]);
 const report = {
   node: process.version,
   samples,

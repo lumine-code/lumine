@@ -2,12 +2,12 @@
 // measures sendInputEvent -> subscription-observed composited frame. It does
 // not measure physical monitor scanout. No DevTools or offscreen rendering.
 //   node script/benchmark-presentation.js --samples 100 --output <directory>
+const { coreModules } = require("../benchmark/helpers/core-source");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn, execFileSync } = require("node:child_process");
-
 const root = path.resolve(__dirname, "..");
 const argv = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -66,24 +66,14 @@ const hashedFiles = [
   ...[
     "package.json",
     "package-lock.json",
-    "src/editor/view/text-editor-component.js",
-    "src/syntax/tree-sitter/language-mode.js",
-    "src/buffer/display/display-layer.js",
-    "src/buffer/text-buffer.js",
     "benchmark/presentation-main.js",
     "benchmark/presentation-renderer.js",
     "benchmark/presentation-observer.js",
     "script/benchmark-presentation.js",
   ].map((file) => path.join(root, file)),
-  ...[
-    "text/model/text-model.js",
-    "text/model/piece-tree.js",
-    "text/model/document-core.js",
-    "text/model/text-patch.js",
-    "text/model/change-tree.js",
-    "text/model/marker-index.js",
-  ].map((file) => path.join(root, "src", file)),
-  path.join(root, "src", "buffer/text-store.js"),
+  ...coreModules(root, ["text", "buffer", "editor", "syntax"]).map((file) =>
+    path.join(root, "src", file),
+  ),
   ...packagePaths.flatMap((source) => [
     path.join(source, "package.json"),
     ...filesBelow(path.join(source, "grammars")),

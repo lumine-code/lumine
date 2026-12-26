@@ -1,4 +1,4 @@
-const { coreSource, sourceName } = require("./helpers/core-source");
+const { coreSource, coreModules } = require("./helpers/core-source");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
@@ -161,34 +161,14 @@ async function measureInput(editor, input, plan, probe, trial) {
 const sourceFingerprint = () =>
   Object.fromEntries(
     [
-      "src/syntax/worker/host.js",
-      "src/syntax/worker/service.js",
-      "src/syntax/tree-sitter/input/snapshot.js",
-      "src/syntax/tree-sitter/input/node.js",
-      "src/syntax/tree-sitter/input/policy.js",
-      "src/syntax/tree-sitter/input/ownership.js",
-      "src/text/indentation.js",
-      "src/syntax/plain-indentation.js",
-      "src/syntax/tree-sitter/indent-resolver.js",
-      "src/syntax/tree-sitter/indentation-stream.js",
-      "src/syntax/tree-sitter/parser.js",
-      "src/syntax/tree-sitter/tree.js",
-      "src/syntax/tree-sitter/syntax-snapshot.js",
-      "src/syntax/tree-sitter/language-mode.js",
-      "src/syntax/tree-sitter/grammar.js",
-      "src/syntax/tree-sitter/worker-language-mode.js",
-      "src/syntax/worker/protocol.js",
-      "src/editor/text-editor.js",
-      "src/editor/input-queue.js",
-      "src/editor/operations/prepared-indent.js",
+      ...coreModules(sourcePath, ["text", "buffer", "editor", "syntax"]).map(
+        (name) => "src/" + name,
+      ),
       "package.json",
       "package-lock.json",
-    ]
-      .map((file) =>
-        file.startsWith("src/") ? "src/" + sourceName(sourcePath, file.slice(4)) : file,
-      )
-      .map((file) => [file, fileHash(path.join(sourcePath, file))]),
+    ].map((file) => [file, fileHash(path.join(sourcePath, file))]),
   );
+
 function grammarFingerprint() {
   const result = {};
   const visit = (directory) => {

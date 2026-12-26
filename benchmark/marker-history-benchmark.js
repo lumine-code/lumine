@@ -1,4 +1,4 @@
-const { coreSource, sourceName } = require("./helpers/core-source");
+const { coreSource, coreModules } = require("./helpers/core-source");
 // Use one immutable source and one JavaScript model per process. The runner writes
 // only when --output is supplied; alternate baseline/candidate process order.
 const assert = require("node:assert/strict");
@@ -193,22 +193,10 @@ if (memoryEdits) {
 
 const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const sourceHashes = Object.fromEntries(
-  [
-    "buffer/text-buffer.js",
-    "text/model/text-model.js",
-    "text/model/marker-index.js",
-    "text/model/text-patch.js",
-    "text/model/piece-tree.js",
-    "text/model/document-core.js",
-    "text/model/change-tree.js",
-    "buffer/markers/marker-layer.js",
-    "buffer/markers/marker.js",
-    "buffer/history-provider.js",
-    "buffer/markers/marker-history-map.js",
-  ]
-    .map((name) => sourceName(source, name))
-    .filter((name) => fs.existsSync(path.join(source, "src", name)))
-    .map((name) => [name, hash(path.join(source, "src", name))]),
+  coreModules(source, ["text", "buffer", "editor"]).map((name) => [
+    name,
+    hash(path.join(source, "src", name)),
+  ]),
 );
 const report = {
   schemaVersion: 1,
