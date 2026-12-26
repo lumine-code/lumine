@@ -206,6 +206,14 @@ lumine-pane-container {
   }
 }
 
+/* A center awaiting its restored items is not an empty workspace yet. */
+body.is-restoring-workspace lumine-pane:not(lumine-dock lumine-pane) {
+  > .item-views:empty,
+  > background-tips {
+    opacity: 0;
+  }
+}
+
 /* Packages deactivate before the renderer closes. Hide the core mark for
    that interval so removing package-owned empty-workspace UI cannot expose
    the mark by itself for the last visible frame. */

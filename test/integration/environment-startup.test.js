@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const temp = require("@lumine-code/fs-temp").track();
 const Environment = require("../../src/environment");
+const { showWindowSplash } = require("../../src/window-splash");
 const { timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const { calledWith, returns } = require("../helpers/environment");
 
@@ -47,6 +48,35 @@ describe("Environment startup", () => {
     afterEach(() => {
       environment?.destroy();
       environment = undefined;
+    });
+
+    it("hands off the splash at the first shell layout while documents are still restoring", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      const doc = env.document;
+      showWindowSplash(doc, {});
+      const shell = Promise.withResolvers();
+      const documents = Promise.withResolvers();
+      const started = Promise.withResolvers();
+      t.mock.method(env.packages, "activate", () => shell.promise);
+      t.mock.method(env, "deserialize", () => {
+        started.resolve();
+        return documents.promise;
+      });
+      const opening = env.startEditorWindow();
+      try {
+        await started.promise;
+        assert.ok(doc.getElementById("lumine-window-splash"));
+        shell.resolve();
+        await shell.promise;
+        await new Promise((resolve) => env.views.readDocument(resolve));
+        assert.equal(doc.getElementById("lumine-window-splash"), null);
+        assert.ok(doc.body.classList.contains("is-restoring-workspace"));
+      } finally {
+        shell.resolve();
+        documents.resolve();
+        await opening;
+      }
+      assert.ok(!doc.body.classList.contains("is-restoring-workspace"));
     });
 
     it("keeps a partial restore out of automatic saves, project switches and native close", async (testContext) => {

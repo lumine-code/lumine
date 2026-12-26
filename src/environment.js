@@ -8,6 +8,7 @@ const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event
 const fs = require("@lumine-code/fs-plus");
 const { mapSourcePosition } = require("source-map-support");
 const WindowEventHandler = require("./window-event-handler");
+const { saveWindowSplash, removeWindowSplash } = require("./window-splash");
 const StateStore = require("./state-store");
 const {
   cloneSessionSnapshot,
@@ -1120,7 +1121,7 @@ class Environment {
 
   // Geometry and display mode are restored by the native window before loading.
   async displayWindow() {
-    await Promise.all([this.restoreWindowBackground(), this.window.show(), this.window.focus()]);
+    await Promise.all([this.window.show(), this.window.focus()]);
   }
 
   // Get the dimensions of this window.
@@ -1166,25 +1167,6 @@ class Environment {
     return Promise.all(steps);
   }
 
-  restoreWindowBackground() {
-    const backgroundColor = window.localStorage.getItem("lumine:window-background-color");
-    if (backgroundColor) {
-      this.backgroundStylesheet = document.createElement("style");
-      this.backgroundStylesheet.type = "text/css";
-      this.backgroundStylesheet.innerText = `html, body { background: ${backgroundColor} !important; }`;
-      document.head.appendChild(this.backgroundStylesheet);
-    }
-  }
-
-  storeWindowBackground() {
-    if (this.window.isSpecMode()) return;
-
-    const backgroundColor = this.domWindow.getComputedStyle(this.workspace.getElement())[
-      "background-color"
-    ];
-    this.domWindow.localStorage.setItem("lumine:window-background-color", backgroundColor);
-  }
-
   // Call this method when establishing a real application window.
   async startEditorWindow() {
     StartupTime.addMarker("window:environment:start-editor-window:start");
@@ -1212,11 +1194,12 @@ class Environment {
 
     const updateProcessEnvPromise = this.updateProcessEnvAndTriggerHooks();
 
-    const loadStatePromise = this.loadState().then(async (state) => {
-      if (!this.window.isHeadless()) {
-        StartupTime.addMarker("window:environment:start-editor-window:display-window");
-        await this.displayWindow();
-      }
+    let display;
+    if (!this.window.isHeadless()) {
+      StartupTime.addMarker("window:environment:start-editor-window:display-window");
+      display = this.displayWindow();
+    }
+    const loadStatePromise = Promise.all([this.loadState(), display]).then(async ([state]) => {
       this.#commandInstaller.installLumineCommand(false, (error) => {
         if (error) console.warn(error.message);
       });
@@ -1268,11 +1251,11 @@ class Environment {
       this.project.addPaths(this.#getLoadSettings().initialProjectRoots ?? [], { exact: true });
 
       // Reserve the saved dock geometry before package activation can open a
-      // default item. Dock contents stay hidden until deserialization chooses
-      // their final active items, while the center remains visible throughout.
+      // default item. Restored views can appear as soon as they mount, but
+      // keep the empty center's logo and tips out of the provisional layout.
       this.workspace.beginInitialDockRestore(state?.workspace);
+      this.document.body.classList.add("is-restoring-workspace");
       this.document.body.appendChild(this.workspace.getElement());
-      if (this.backgroundStylesheet) this.backgroundStylesheet.remove();
 
       let previousProjectPaths = this.project.getPaths();
       this.disposables.add(
@@ -1312,11 +1295,15 @@ class Environment {
           hasPaneItemTransfer: Boolean(loadSettings.paneItemTransfer),
         };
         this.workspace.prepareDefaultDockItems(initialDockContext);
+        // The themed shell has its final dimensions before documents finish
+        // restoring. Hand off at its first layout, independent of file openers.
+        const revealShell = () =>
+          this.views.updateDocument(() => removeWindowSplash(this.document));
 
         const startTime = Date.now();
         StartupTime.addMarker("window:environment:start-editor-window:deserialize-state");
         const readiness = await Promise.allSettled([
-          shellReady,
+          Promise.resolve(shellReady).finally(revealShell),
           this.deserialize(state, { documentStatesStaged: true }),
         ]);
         for (const result of readiness) if (result.status === "rejected") throw result.reason;
@@ -1376,11 +1363,13 @@ class Environment {
     });
 
     const output = await Promise.all([
-      loadStatePromise.catch((error) => {
-        if (scheduler === this.#sessionSaves && this.#initialSession === "restoring")
-          this.#initialSession = "failed";
-        throw error;
-      }),
+      loadStatePromise
+        .catch((error) => {
+          if (scheduler === this.#sessionSaves && this.#initialSession === "restoring")
+            this.#initialSession = "failed";
+          throw error;
+        })
+        .finally(() => this.document.body.classList.remove("is-restoring-workspace")),
       loadHistoryPromise,
       updateProcessEnvPromise,
     ]);
@@ -1585,10 +1574,7 @@ class Environment {
         // Package deactivation removes themes and UI before navigation. Conceal
         // the document first so the surviving editor cannot paint without its
         // layout and styles.
-        captureLifecycleError(failures, () => {
-          this.document.body.classList.add("is-unloading");
-          this.#hideWindowContent();
-        });
+        captureLifecycleError(failures, () => this.#hideWindowContent());
         // Every orderly unload deactivates, reload included. Skipping it there
         // used to be how a package that would not finish deactivating was kept
         // from hanging the reload; `timeout` is that guarantee now, and it holds
@@ -1651,11 +1637,16 @@ class Environment {
     if (this.secrets) this.secrets.dispose();
     if (!this.project) return;
 
-    this.storeWindowBackground();
     this.saveBlobStoreSync();
   }
 
   #hideWindowContent() {
+    // The native unload event can follow an orderly teardown or run alone.
+    // Remember the layout once, while the panels and theme are still mounted.
+    if (!this.document.body.classList.contains("is-unloading")) {
+      if (!this.window.isSpecMode()) saveWindowSplash(this.domWindow, this.workspace?.element);
+      this.document.body.classList.add("is-unloading");
+    }
     // Inline styles survive stylesheet teardown. Keep layout intact for cleanup
     // and suppress transitions so no partially dismantled frame can appear.
     this.document.body.style.setProperty("transition", "none", "important");

@@ -29,6 +29,11 @@
   const electron = require("electron");
   const path = require("path");
   const getWindowLoadSettings = require("../src/get-window-load-settings");
+  const {
+    readWindowSplash,
+    showWindowSplash,
+    removeWindowSplash,
+  } = require("../src/window-splash");
   const StartupTime = require("../src/startup-time");
   const entryPointDirPath = __dirname;
   let blobStore = null;
@@ -45,9 +50,16 @@
     StartupTime.addMarker("window:start", startWindowTime);
   });
 
+  // Reload can paint before the bootstrap reply or even the body exists.
+  const layout = readWindowSplash(window);
+  if (layout.background) document.documentElement.style.backgroundColor = layout.background;
+
   async function onWindowLoad() {
     try {
       await bootstrapPromise;
+      const settings = getWindowLoadSettings();
+      if (!settings.isSpec && !settings.headless) showWindowSplash(document, layout, settings);
+      document.documentElement.style.removeProperty("background-color");
       StartupTime.addMarker("window:onload:start");
       const startTime = Date.now();
 
@@ -93,6 +105,7 @@
   }
 
   function handleSetupError(error) {
+    removeWindowSplash(document);
     electron.ipcRenderer
       .invoke("lumine:setup-error", error?.stack || String(error))
       .catch((ipcError) => console.error(ipcError));
