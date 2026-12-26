@@ -19,13 +19,19 @@ const {
   isWordStart,
 } = require("./long-line-layout");
 const { sortedFoldEvents } = require("./fold-ranges");
+
+function recordScreenLine(output, screenRow, width, flags, tabCount) {
+  output.insertedScreenLineLengths.push(width);
+  output.insertedScreenLineStartFlags.push(flags);
+  output.insertedTabCounts.push(tabCount);
+  const rightmost = output.rightmostInsertedScreenPosition;
+  if (width > rightmost.column) {
+    rightmost.row = screenRow;
+    rightmost.column = width;
+  }
+}
+
 function layoutTabLine(layer, output, bufferLine, screenRow) {
-  const {
-    insertedTabCounts,
-    insertedScreenLineLengths,
-    insertedScreenLineStartFlags,
-    rightmostInsertedScreenPosition,
-  } = output;
   const bufferLineLength = bufferLine.length;
   const currentScreenLineStartFlags = SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE;
   let tabCount = 0;
@@ -43,14 +49,7 @@ function layoutTabLine(layer, output, bufferLine, screenRow) {
     } while (tabColumn >= 0);
     expandedLineLength += bufferLineLength - sourceColumn;
   }
-
-  insertedScreenLineLengths.push(expandedLineLength);
-  insertedTabCounts.push(tabCount);
-  insertedScreenLineStartFlags.push(currentScreenLineStartFlags);
-  if (expandedLineLength > rightmostInsertedScreenPosition.column) {
-    rightmostInsertedScreenPosition.row = screenRow;
-    rightmostInsertedScreenPosition.column = expandedLineLength;
-  }
+  recordScreenLine(output, screenRow, expandedLineLength, currentScreenLineStartFlags, tabCount);
 }
 
 // Append an ordinary ASCII row without falling into the character loop.
@@ -89,25 +88,12 @@ function layoutAsciiRow(
     let remainingLength = bufferLineLength;
     while (remainingLength > layer.softWrapColumn) {
       queueSpatialSplice(pendingSpatialSplices, screenRow, layer.softWrapColumn, 0, 0, 1, 0);
-      insertedScreenLineLengths.push(layer.softWrapColumn);
-      insertedTabCounts.push(0);
-      insertedScreenLineStartFlags.push(currentScreenLineStartFlags);
-      if (layer.softWrapColumn > rightmostInsertedScreenPosition.column) {
-        rightmostInsertedScreenPosition.row = screenRow;
-        rightmostInsertedScreenPosition.column = layer.softWrapColumn;
-      }
+      recordScreenLine(output, screenRow, layer.softWrapColumn, currentScreenLineStartFlags, 0);
       screenRow++;
       remainingLength -= layer.softWrapColumn;
       currentScreenLineStartFlags = 0;
     }
-
-    insertedScreenLineLengths.push(remainingLength);
-    insertedTabCounts.push(0);
-    insertedScreenLineStartFlags.push(currentScreenLineStartFlags);
-    if (remainingLength > rightmostInsertedScreenPosition.column) {
-      rightmostInsertedScreenPosition.row = screenRow;
-      rightmostInsertedScreenPosition.column = remainingLength;
-    }
+    recordScreenLine(output, screenRow, remainingLength, currentScreenLineStartFlags, 0);
 
     return screenRow + 1;
   }
@@ -152,6 +138,276 @@ function layoutAsciiRow(
   return null;
 }
 
+function wrapBoundary(layer, mode, previous, character, foldEnd) {
+  if (!previous || !character) return false;
+  // A fold can introduce a non-ASCII marker even on an otherwise ASCII line.
+  if (foldEnd || mode === ASCII_WRAP_BOUNDARY_NONE)
+    return layer.isWrapBoundary(previous, character);
+  if (mode === ASCII_WRAP_BOUNDARY_WHITESPACE) return isWordStart(previous, character);
+  if (mode === ASCII_WRAP_BOUNDARY_STANDARD)
+    return (
+      (previous === " " || previous === "\t" || previous === "-" || previous === "/") &&
+      character !== " " &&
+      character !== "\t"
+    );
+  return layer.isWrapBoundary(previous, character);
+}
+
+function wrapCharacterWidth(layer, mode, character, column, foldEnd) {
+  if (character === "\t") {
+    const spaces = layer.tabLength - (column % layer.tabLength);
+    return (mode === ASCII_WRAP_BOUNDARY_NONE ? layer.ratioForCharacter(" ") : 1) * spaces;
+  }
+  if (!character) return 0;
+  return mode === ASCII_WRAP_BOUNDARY_NONE || foldEnd ? layer.ratioForCharacter(character) : 1;
+}
+
+function continuationIndent(layer, firstNonWhitespaceScreenColumn) {
+  let indentLength =
+    firstNonWhitespaceScreenColumn < layer.softWrapColumn
+      ? Math.max(0, firstNonWhitespaceScreenColumn)
+      : 0;
+  if (indentLength + layer.softWrapHangingIndent < layer.softWrapColumn) {
+    indentLength += layer.softWrapHangingIndent;
+  }
+  return indentLength;
+}
+
+// Tabs after a word break move onto the continuation. Recompute their
+// expansion in place, keeping unexpanded offsets for the spatial index.
+function rebaseTabs(layer, tabs, unexpandedWrapColumn, indentLength, unexpandedScreenColumn) {
+  if (tabs.length === 0) return unexpandedScreenColumn;
+  let unexpandedScreenColumnAfterLastTab = indentLength;
+  let expandedScreenColumnAfterLastTab = indentLength;
+  let tabCountPrecedingWrap = 0;
+  for (let i = 0; i < tabs.length; i++) {
+    const tabColumn = tabs[i];
+    if (tabColumn < unexpandedWrapColumn) {
+      tabCountPrecedingWrap++;
+    } else {
+      const tabColumnAfterWrap = indentLength + tabColumn - unexpandedWrapColumn;
+      expandedScreenColumnAfterLastTab += tabColumnAfterWrap - unexpandedScreenColumnAfterLastTab;
+      expandedScreenColumnAfterLastTab +=
+        layer.tabLength - (expandedScreenColumnAfterLastTab % layer.tabLength);
+      unexpandedScreenColumnAfterLastTab = tabColumnAfterWrap + 1;
+      tabs[i - tabCountPrecedingWrap] = tabColumnAfterWrap;
+    }
+  }
+  tabs.length -= tabCountPrecedingWrap;
+  return (
+    expandedScreenColumnAfterLastTab + unexpandedScreenColumn - unexpandedScreenColumnAfterLastTab
+  );
+}
+
+// A single pass may encounter several folds, and a fold can cross buffer
+// rows. Carry its position across lines without allocating per character.
+function layoutComplexRow(layer, output, cursor, bufferLine, asciiWrapBoundaryMode) {
+  const { pendingSpatialSplices } = output;
+  let { bufferRow, screenRow, foldEventIndex } = cursor;
+  const { readLine, foldEvents, currentScreenLineTabColumns } = cursor;
+  let nextFoldEvent = foldEvents[foldEventIndex];
+  let bufferColumn = 0,
+    unexpandedScreenColumn = 0,
+    expandedScreenColumn = 0;
+  let bufferLineLength = bufferLine.length;
+  let screenLineBuilderInLeadingWhitespace = true;
+  let currentScreenLineStartFlags = SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE;
+  currentScreenLineTabColumns.length = 0;
+  let asciiRunEvents = asciiRunEventsForLine(layer, bufferLine, asciiWrapBoundaryMode);
+  let nextAsciiRunEventColumn = -1;
+  let screenLineWidth = 0;
+  let lastWrapBoundaryUnexpandedScreenColumn = 0;
+  let lastWrapBoundaryExpandedScreenColumn = 0;
+  let lastWrapBoundaryScreenLineWidth = 0;
+  let firstNonWhitespaceScreenColumn = -1;
+
+  while (bufferColumn <= bufferLineLength) {
+    let foldEnd = null;
+    if (
+      nextFoldEvent &&
+      nextFoldEvent.bufferRow === bufferRow &&
+      nextFoldEvent.bufferColumn === bufferColumn
+    ) {
+      foldEnd = nextFoldEvent.end;
+      nextFoldEvent = foldEvents[++foldEventIndex];
+    }
+    const previousCharacter = bufferLine[bufferColumn - 1];
+    const character = foldEnd ? layer.foldCharacter : bufferLine[bufferColumn];
+
+    // Are we in leading whitespace? If yes, record the *end* of the leading
+    // whitespace if we've reached a non whitespace character. If no, record
+    // the current column if it is a viable soft wrap boundary.
+    if (firstNonWhitespaceScreenColumn < 0) {
+      if (character !== " " && character !== "\t") {
+        firstNonWhitespaceScreenColumn = expandedScreenColumn;
+      }
+    } else if (wrapBoundary(layer, asciiWrapBoundaryMode, previousCharacter, character, foldEnd)) {
+      lastWrapBoundaryUnexpandedScreenColumn = unexpandedScreenColumn;
+      lastWrapBoundaryExpandedScreenColumn = expandedScreenColumn;
+      lastWrapBoundaryScreenLineWidth = screenLineWidth;
+    }
+    const characterWidth = wrapCharacterWidth(
+      layer,
+      asciiWrapBoundaryMode,
+      character,
+      expandedScreenColumn,
+      foldEnd,
+    );
+    const insertSoftLineBreak =
+      screenLineWidth > 0 &&
+      characterWidth > 0 &&
+      screenLineWidth + characterWidth > layer.softWrapColumn &&
+      previousCharacter &&
+      character &&
+      ((asciiWrapBoundaryMode !== ASCII_WRAP_BOUNDARY_NONE && !foldEnd) ||
+        !isCharacterPair(previousCharacter, character));
+
+    if (insertSoftLineBreak) {
+      const indentLength = continuationIndent(layer, firstNonWhitespaceScreenColumn);
+      const unexpandedWrapColumn = lastWrapBoundaryUnexpandedScreenColumn || unexpandedScreenColumn;
+      const expandedWrapColumn = lastWrapBoundaryExpandedScreenColumn || expandedScreenColumn;
+      const wrapWidth = lastWrapBoundaryScreenLineWidth || screenLineWidth;
+      queueSpatialSplice(
+        pendingSpatialSplices,
+        screenRow,
+        unexpandedWrapColumn,
+        0,
+        0,
+        1,
+        indentLength,
+      );
+      const tabCount = currentScreenLineTabColumns.length;
+      unexpandedScreenColumn = unexpandedScreenColumn - unexpandedWrapColumn + indentLength;
+      expandedScreenColumn = rebaseTabs(
+        layer,
+        currentScreenLineTabColumns,
+        unexpandedWrapColumn,
+        indentLength,
+        unexpandedScreenColumn,
+      );
+      recordScreenLine(
+        output,
+        screenRow,
+        expandedWrapColumn,
+        currentScreenLineStartFlags,
+        tabCount - currentScreenLineTabColumns.length,
+      );
+      screenRow++;
+      currentScreenLineStartFlags = screenLineBuilderInLeadingWhitespace
+        ? SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE
+        : 0;
+      screenLineWidth =
+        indentLength *
+          (asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_NONE ? layer.ratioForCharacter(" ") : 1) +
+        (screenLineWidth - wrapWidth);
+
+      lastWrapBoundaryUnexpandedScreenColumn = 0;
+      lastWrapBoundaryExpandedScreenColumn = 0;
+      lastWrapBoundaryScreenLineWidth = 0;
+    }
+
+    if (!foldEnd && character && character !== " " && character !== "\t") {
+      screenLineBuilderInLeadingWhitespace = false;
+    }
+
+    // If there is a fold at this position, splice it into the spatial index
+    // and jump to the end of the fold.
+    if (foldEnd) {
+      const foldCrossesRows = foldEnd.row !== bufferRow;
+      const foldExtent = traversal(foldEnd, { row: bufferRow, column: bufferColumn });
+      queueSpatialSplice(
+        pendingSpatialSplices,
+        screenRow,
+        unexpandedScreenColumn,
+        foldExtent.row,
+        foldExtent.column,
+        0,
+        1,
+      );
+      unexpandedScreenColumn++;
+      expandedScreenColumn++;
+      screenLineWidth += characterWidth;
+      bufferRow = foldEnd.row;
+      bufferColumn = foldEnd.column;
+      bufferLine = readLine(bufferRow);
+      bufferLineLength = bufferLine.length;
+      if (foldCrossesRows) {
+        // A cross-row fold can land in a line with a different alphabet.
+        // Reclassify it before interpreting the visible suffix.
+        asciiWrapBoundaryMode = asciiWrapBoundaryModeForLine(layer, bufferLine, bufferLineLength);
+        asciiRunEvents = asciiRunEventsForLine(layer, bufferLine, asciiWrapBoundaryMode);
+        nextAsciiRunEventColumn = -1;
+      }
+    } else {
+      // If there is no fold at this position, handle a hard tab here and
+      // advance by a single buffer column.
+      if (character === "\t") {
+        currentScreenLineTabColumns.push(unexpandedScreenColumn);
+        const distanceToNextTabStop = layer.tabLength - (expandedScreenColumn % layer.tabLength);
+        expandedScreenColumn += distanceToNextTabStop;
+        screenLineWidth +=
+          distanceToNextTabStop *
+          (asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_NONE ? layer.ratioForCharacter(" ") : 1);
+      } else {
+        expandedScreenColumn++;
+        screenLineWidth += characterWidth;
+      }
+      unexpandedScreenColumn++;
+      bufferColumn++;
+
+      // A Unicode event needs the full width, boundary and paired-character
+      // logic, but it does not make the ordinary ASCII around it special.
+      // Consume the event's first successor normally, then jump over the
+      // rest of its run. Keep the next event cached across wrap points so
+      // a distant Unicode character is searched for only once.
+      if (
+        asciiRunEvents &&
+        character &&
+        character.charCodeAt(0) < 128 &&
+        character !== " " &&
+        character !== "\t" &&
+        character !== "-" &&
+        character !== "/" &&
+        Number.isInteger(screenLineWidth) &&
+        Number.isInteger(unexpandedScreenColumn) &&
+        Number.isInteger(expandedScreenColumn)
+      ) {
+        if (bufferColumn >= nextAsciiRunEventColumn) {
+          asciiRunEvents.lastIndex = bufferColumn;
+          nextAsciiRunEventColumn = asciiRunEvents.exec(bufferLine)?.index ?? Infinity;
+        }
+        let runEndColumn = Math.min(
+          bufferLineLength,
+          nextAsciiRunEventColumn,
+          bufferColumn + Math.max(0, Math.floor(layer.softWrapColumn - screenLineWidth)),
+        );
+        if (nextFoldEvent?.bufferRow === bufferRow) {
+          runEndColumn = Math.min(runEndColumn, nextFoldEvent.bufferColumn);
+        }
+        const runLength = runEndColumn - bufferColumn;
+        if (runLength > 0) {
+          bufferColumn = runEndColumn;
+          unexpandedScreenColumn += runLength;
+          expandedScreenColumn += runLength;
+          screenLineWidth += runLength;
+        }
+      }
+    }
+  }
+
+  // The character scan includes the end-of-line position.
+  recordScreenLine(
+    output,
+    screenRow,
+    expandedScreenColumn - 1,
+    currentScreenLineStartFlags,
+    currentScreenLineTabColumns.length,
+  );
+  cursor.foldEventIndex = foldEventIndex;
+  cursor.bufferRow = bufferRow + 1;
+  cursor.screenRow = screenRow + 1;
+}
+
 // Collect one contiguous span. The display layer commits the resulting row
 // sequences and splice journal together, including when a deadline interrupts it.
 function layoutWrappedRows(
@@ -162,34 +418,18 @@ function layoutWrappedRows(
   endScreenRow,
   deadline,
 ) {
-  const pendingSpatialSplices = [];
-
   const folds = layer.computeFoldsInBufferRowRange(startBufferRow, newEndBufferRow);
   const foldEvents = sortedFoldEvents(folds);
   let foldEventIndex = 0;
   while (foldEvents[foldEventIndex]?.bufferRow < startBufferRow) foldEventIndex++;
-  let nextFoldEvent = foldEvents[foldEventIndex];
-
-  const insertedScreenLineLengths = [];
-  const insertedTabCounts = [];
-  const insertedScreenLineStartFlags = [];
-  const reflowableRows = [];
-  const currentScreenLineTabColumns = [];
-  const rightmostInsertedScreenPosition = Point(0, -1);
   const output = {
-    pendingSpatialSplices,
-    insertedScreenLineLengths,
-    insertedTabCounts,
-    insertedScreenLineStartFlags,
-    rightmostInsertedScreenPosition,
-    reflowableRows,
+    pendingSpatialSplices: [],
+    insertedScreenLineLengths: [],
+    insertedTabCounts: [],
+    insertedScreenLineStartFlags: [],
+    rightmostInsertedScreenPosition: Point(0, -1),
+    reflowableRows: [],
   };
-  let bufferRow = startBufferRow;
-  let screenRow = startScreenRow;
-  let bufferColumn = 0;
-  let unexpandedScreenColumn = 0;
-  let expandedScreenColumn = 0;
-
   let source = layer.buffer.getTextSnapshot();
   let reader = source.lineReader();
   const readLine = (row) => {
@@ -200,17 +440,25 @@ function layoutWrappedRows(
     }
     return reader(row);
   };
-
+  const cursor = {
+    bufferRow: startBufferRow,
+    screenRow: startScreenRow,
+    foldEvents,
+    foldEventIndex,
+    readLine,
+    currentScreenLineTabColumns: [],
+  };
   while (true) {
-    if (bufferRow >= newEndBufferRow) break;
-    if (screenRow >= endScreenRow && bufferColumn === 0) break;
-    if (deadline.timeRemaining() < 2) break;
-    let bufferLine = readLine(bufferRow);
+    if (
+      cursor.bufferRow >= newEndBufferRow ||
+      cursor.screenRow >= endScreenRow ||
+      deadline.timeRemaining() < 2
+    )
+      break;
+    const { bufferRow, screenRow } = cursor;
+    const bufferLine = readLine(bufferRow);
     if (bufferLine == null) break;
-    let bufferLineLength = bufferLine.length;
-    let screenLineBuilderInLeadingWhitespace = true;
-    let currentScreenLineStartFlags = SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE;
-
+    const bufferLineLength = bufferLine.length;
     const foldEndsByColumn = folds[bufferRow];
 
     // Standard ASCII rows without tabs or folds have unit width. If
@@ -221,37 +469,31 @@ function layoutWrappedRows(
       layer.hasStandardWrapBoundary() &&
       !/[^ -~]/.test(bufferLine);
     if (plainAscii && bufferLineLength <= layer.softWrapColumn) {
-      insertedScreenLineLengths.push(bufferLineLength);
-      insertedTabCounts.push(0);
-      insertedScreenLineStartFlags.push(currentScreenLineStartFlags);
-      if (bufferLineLength > rightmostInsertedScreenPosition.column) {
-        rightmostInsertedScreenPosition.row = screenRow;
-        rightmostInsertedScreenPosition.column = bufferLineLength;
-      }
-      bufferRow++;
-      screenRow++;
+      recordScreenLine(
+        output,
+        screenRow,
+        bufferLineLength,
+        SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE,
+        0,
+      );
+      cursor.bufferRow++;
+      cursor.screenRow++;
       continue;
     }
 
-    // With wrapping disabled and no fold beginning on this row, display and
-    // buffer columns differ only at hard tabs. The general character loop
-    // still asks the width and wrap-boundary callbacks about every code unit,
-    // even though neither answer can affect the result. Long generated lines
-    // turn that constant overhead into a visible input stall, so derive the
-    // row metrics directly and let String#indexOf scan tab-free runs in
-    // native code.
+    // Without folds or wrapping, scan runs between hard tabs in native code.
     if (
       !foldEndsByColumn &&
       layer.softWrapColumn === Infinity &&
       canUseUnwrappedLineFastPath(layer, bufferLine, bufferLineLength)
     ) {
       layoutTabLine(layer, output, bufferLine, screenRow);
-      bufferRow++;
-      screenRow++;
+      cursor.bufferRow++;
+      cursor.screenRow++;
       continue;
     }
 
-    let asciiWrapBoundaryMode = asciiWrapBoundaryModeForLine(layer, bufferLine, bufferLineLength);
+    const asciiWrapBoundaryMode = asciiWrapBoundaryModeForLine(layer, bufferLine, bufferLineLength);
     if (!foldEndsByColumn) {
       const nextRow = layoutAsciiRow(
         layer,
@@ -263,279 +505,14 @@ function layoutWrappedRows(
         asciiWrapBoundaryMode,
       );
       if (nextRow !== null) {
-        screenRow = nextRow;
-        bufferRow++;
+        cursor.screenRow = nextRow;
+        cursor.bufferRow++;
         continue;
       }
     }
-
-    currentScreenLineTabColumns.length = 0;
-    let asciiRunEvents = asciiRunEventsForLine(layer, bufferLine, asciiWrapBoundaryMode);
-    let nextAsciiRunEventColumn = -1;
-    let screenLineWidth = 0;
-    let lastWrapBoundaryUnexpandedScreenColumn = 0;
-    let lastWrapBoundaryExpandedScreenColumn = 0;
-    let lastWrapBoundaryScreenLineWidth = 0;
-    let firstNonWhitespaceScreenColumn = -1;
-
-    while (bufferColumn <= bufferLineLength) {
-      let foldEnd = null;
-      if (
-        nextFoldEvent &&
-        nextFoldEvent.bufferRow === bufferRow &&
-        nextFoldEvent.bufferColumn === bufferColumn
-      ) {
-        foldEnd = nextFoldEvent.end;
-        nextFoldEvent = foldEvents[++foldEventIndex];
-      }
-      const previousCharacter = bufferLine[bufferColumn - 1];
-      const character = foldEnd ? layer.foldCharacter : bufferLine[bufferColumn];
-
-      // Are we in leading whitespace? If yes, record the *end* of the leading
-      // whitespace if we've reached a non whitespace character. If no, record
-      // the current column if it is a viable soft wrap boundary.
-      if (firstNonWhitespaceScreenColumn < 0) {
-        if (character !== " " && character !== "\t") {
-          firstNonWhitespaceScreenColumn = expandedScreenColumn;
-        }
-      } else {
-        let atWrapBoundary = false;
-        if (previousCharacter && character) {
-          if (foldEnd) {
-            // The fold marker need not be ASCII. Preserve custom widths,
-            // combining-character protection and the standard predicate's
-            // special handling of CJK while retaining the cheap known mode
-            // for ordinary characters on either side of it.
-            atWrapBoundary = layer.isWrapBoundary(previousCharacter, character);
-          } else {
-            atWrapBoundary =
-              asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_WHITESPACE
-                ? (previousCharacter === " " || previousCharacter === "\t") &&
-                  character !== " " &&
-                  character !== "\t"
-                : asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_STANDARD
-                  ? (previousCharacter === " " ||
-                      previousCharacter === "\t" ||
-                      previousCharacter === "-" ||
-                      previousCharacter === "/") &&
-                    character !== " " &&
-                    character !== "\t"
-                  : layer.isWrapBoundary(previousCharacter, character);
-          }
-        }
-        if (atWrapBoundary) {
-          lastWrapBoundaryUnexpandedScreenColumn = unexpandedScreenColumn;
-          lastWrapBoundaryExpandedScreenColumn = expandedScreenColumn;
-          lastWrapBoundaryScreenLineWidth = screenLineWidth;
-        }
-      }
-
-      // Determine the on-screen width of the character for soft-wrap calculations
-      let characterWidth;
-      if (character === "\t") {
-        const distanceToNextTabStop = layer.tabLength - (expandedScreenColumn % layer.tabLength);
-        characterWidth =
-          (asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_NONE ? layer.ratioForCharacter(" ") : 1) *
-          distanceToNextTabStop;
-      } else if (character) {
-        characterWidth =
-          asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_NONE || foldEnd
-            ? layer.ratioForCharacter(character)
-            : 1;
-      } else {
-        characterWidth = 0;
-      }
-
-      const insertSoftLineBreak =
-        screenLineWidth > 0 &&
-        characterWidth > 0 &&
-        screenLineWidth + characterWidth > layer.softWrapColumn &&
-        previousCharacter &&
-        character &&
-        ((asciiWrapBoundaryMode !== ASCII_WRAP_BOUNDARY_NONE && !foldEnd) ||
-          !isCharacterPair(previousCharacter, character));
-
-      if (insertSoftLineBreak) {
-        let indentLength =
-          firstNonWhitespaceScreenColumn < layer.softWrapColumn
-            ? Math.max(0, firstNonWhitespaceScreenColumn)
-            : 0;
-        if (indentLength + layer.softWrapHangingIndent < layer.softWrapColumn) {
-          indentLength += layer.softWrapHangingIndent;
-        }
-
-        const unexpandedWrapColumn =
-          lastWrapBoundaryUnexpandedScreenColumn || unexpandedScreenColumn;
-        const expandedWrapColumn = lastWrapBoundaryExpandedScreenColumn || expandedScreenColumn;
-        const wrapWidth = lastWrapBoundaryScreenLineWidth || screenLineWidth;
-        queueSpatialSplice(
-          pendingSpatialSplices,
-          screenRow,
-          unexpandedWrapColumn,
-          0,
-          0,
-          1,
-          indentLength,
-        );
-
-        insertedScreenLineLengths.push(expandedWrapColumn);
-        insertedScreenLineStartFlags.push(currentScreenLineStartFlags);
-        if (expandedWrapColumn > rightmostInsertedScreenPosition.column) {
-          rightmostInsertedScreenPosition.row = screenRow;
-          rightmostInsertedScreenPosition.column = expandedWrapColumn;
-        }
-        screenRow++;
-        currentScreenLineStartFlags = screenLineBuilderInLeadingWhitespace
-          ? SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE
-          : 0;
-
-        // To determine the expanded screen column following the wrap, we need
-        // to re-expand each tab following the wrap boundary, because tabs may
-        // take on different lengths due to starting at different screen columns.
-        let unexpandedScreenColumnAfterLastTab = indentLength;
-        let expandedScreenColumnAfterLastTab = indentLength;
-        let tabCountPrecedingWrap = 0;
-        for (let i = 0; i < currentScreenLineTabColumns.length; i++) {
-          const tabColumn = currentScreenLineTabColumns[i];
-          if (tabColumn < unexpandedWrapColumn) {
-            tabCountPrecedingWrap++;
-          } else {
-            const tabColumnAfterWrap = indentLength + tabColumn - unexpandedWrapColumn;
-            expandedScreenColumnAfterLastTab +=
-              tabColumnAfterWrap - unexpandedScreenColumnAfterLastTab;
-            expandedScreenColumnAfterLastTab +=
-              layer.tabLength - (expandedScreenColumnAfterLastTab % layer.tabLength);
-            unexpandedScreenColumnAfterLastTab = tabColumnAfterWrap + 1;
-            currentScreenLineTabColumns[i - tabCountPrecedingWrap] = tabColumnAfterWrap;
-          }
-        }
-        insertedTabCounts.push(tabCountPrecedingWrap);
-        currentScreenLineTabColumns.length -= tabCountPrecedingWrap;
-
-        unexpandedScreenColumn = unexpandedScreenColumn - unexpandedWrapColumn + indentLength;
-        expandedScreenColumn =
-          expandedScreenColumnAfterLastTab +
-          unexpandedScreenColumn -
-          unexpandedScreenColumnAfterLastTab;
-        screenLineWidth =
-          indentLength *
-            (asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_NONE
-              ? layer.ratioForCharacter(" ")
-              : 1) +
-          (screenLineWidth - wrapWidth);
-
-        lastWrapBoundaryUnexpandedScreenColumn = 0;
-        lastWrapBoundaryExpandedScreenColumn = 0;
-        lastWrapBoundaryScreenLineWidth = 0;
-      }
-
-      if (!foldEnd && character && character !== " " && character !== "\t") {
-        screenLineBuilderInLeadingWhitespace = false;
-      }
-
-      // If there is a fold at this position, splice it into the spatial index
-      // and jump to the end of the fold.
-      if (foldEnd) {
-        const foldCrossesRows = foldEnd.row !== bufferRow;
-        const foldExtent = traversal(foldEnd, { row: bufferRow, column: bufferColumn });
-        queueSpatialSplice(
-          pendingSpatialSplices,
-          screenRow,
-          unexpandedScreenColumn,
-          foldExtent.row,
-          foldExtent.column,
-          0,
-          1,
-        );
-        unexpandedScreenColumn++;
-        expandedScreenColumn++;
-        screenLineWidth += characterWidth;
-        bufferRow = foldEnd.row;
-        bufferColumn = foldEnd.column;
-        bufferLine = readLine(bufferRow);
-        bufferLineLength = bufferLine.length;
-        if (foldCrossesRows) {
-          // A cross-row fold can land in a line with a different alphabet.
-          // Reclassify it before interpreting the visible suffix.
-          asciiWrapBoundaryMode = asciiWrapBoundaryModeForLine(layer, bufferLine, bufferLineLength);
-          asciiRunEvents = asciiRunEventsForLine(layer, bufferLine, asciiWrapBoundaryMode);
-          nextAsciiRunEventColumn = -1;
-        }
-      } else {
-        // If there is no fold at this position, handle a hard tab here and
-        // advance by a single buffer column.
-        if (character === "\t") {
-          currentScreenLineTabColumns.push(unexpandedScreenColumn);
-          const distanceToNextTabStop = layer.tabLength - (expandedScreenColumn % layer.tabLength);
-          expandedScreenColumn += distanceToNextTabStop;
-          screenLineWidth +=
-            distanceToNextTabStop *
-            (asciiWrapBoundaryMode === ASCII_WRAP_BOUNDARY_NONE ? layer.ratioForCharacter(" ") : 1);
-        } else {
-          expandedScreenColumn++;
-          screenLineWidth += characterWidth;
-        }
-        unexpandedScreenColumn++;
-        bufferColumn++;
-
-        // A Unicode event needs the full width, boundary and paired-character
-        // logic, but it does not make the ordinary ASCII around it special.
-        // Consume the event's first successor normally, then jump over the
-        // rest of its run. Keep the next event cached across wrap points so
-        // a distant Unicode character is searched for only once.
-        if (
-          asciiRunEvents &&
-          character &&
-          character.charCodeAt(0) < 128 &&
-          character !== " " &&
-          character !== "\t" &&
-          character !== "-" &&
-          character !== "/" &&
-          Number.isInteger(screenLineWidth) &&
-          Number.isInteger(unexpandedScreenColumn) &&
-          Number.isInteger(expandedScreenColumn)
-        ) {
-          if (bufferColumn >= nextAsciiRunEventColumn) {
-            asciiRunEvents.lastIndex = bufferColumn;
-            nextAsciiRunEventColumn = asciiRunEvents.exec(bufferLine)?.index ?? Infinity;
-          }
-          let runEndColumn = Math.min(
-            bufferLineLength,
-            nextAsciiRunEventColumn,
-            bufferColumn + Math.max(0, Math.floor(layer.softWrapColumn - screenLineWidth)),
-          );
-          if (nextFoldEvent?.bufferRow === bufferRow) {
-            runEndColumn = Math.min(runEndColumn, nextFoldEvent.bufferColumn);
-          }
-          const runLength = runEndColumn - bufferColumn;
-          if (runLength > 0) {
-            bufferColumn = runEndColumn;
-            unexpandedScreenColumn += runLength;
-            expandedScreenColumn += runLength;
-            screenLineWidth += runLength;
-          }
-        }
-      }
-    }
-
-    expandedScreenColumn--;
-    insertedScreenLineLengths.push(expandedScreenColumn);
-    insertedTabCounts.push(currentScreenLineTabColumns.length);
-    insertedScreenLineStartFlags.push(currentScreenLineStartFlags);
-    if (expandedScreenColumn > rightmostInsertedScreenPosition.column) {
-      rightmostInsertedScreenPosition.row = screenRow;
-      rightmostInsertedScreenPosition.column = expandedScreenColumn;
-    }
-
-    bufferRow++;
-    bufferColumn = 0;
-
-    screenRow++;
-    unexpandedScreenColumn = 0;
-    expandedScreenColumn = 0;
+    layoutComplexRow(layer, output, cursor, bufferLine, asciiWrapBoundaryMode);
   }
-
-  output.bufferRow = bufferRow;
+  output.bufferRow = cursor.bufferRow;
   return output;
 }
 
