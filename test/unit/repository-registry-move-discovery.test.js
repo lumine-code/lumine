@@ -1,3 +1,4 @@
+const RepositoryMoveLedger = require("../../src/git/registry/move-ledger");
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -213,12 +214,13 @@ describe("RepositoryRegistry move discovery", () => {
   });
 
   it("retains a later move candidate when the correlation ledger is full", async () => {
+    const ledger = new RepositoryMoveLedger(registry);
     const generation = registry.fileChangeGeneration;
     const recordedAt = Date.now();
     for (let index = 0; index < 4096; index++) {
       const candidatePath = path.join("C:\\ledger", String(index));
       const key = normalize(candidatePath);
-      registry.repositoryMoveCreatedPaths.set(key, {
+      ledger.createdPaths.set(key, {
         key,
         path: candidatePath,
         generation,
@@ -228,17 +230,14 @@ describe("RepositoryRegistry move discovery", () => {
     }
     const laterPath = path.join("C:\\ledger", "later");
 
-    await registry.rememberRepositoryMoveCreatedPaths(
+    await ledger.rememberCreatedPaths(
       [{ action: "created", kind: "directory", path: laterPath }],
       generation,
     );
 
-    assert.equal(registry.repositoryMoveCreatedPaths.size, 4096);
-    assert.equal(registry.repositoryMoveCreatedPaths.has(normalize(laterPath)), true);
-    assert.equal(
-      registry.repositoryMoveCreatedPaths.has(normalize(path.join("C:\\ledger", "0"))),
-      false,
-    );
+    assert.equal(ledger.createdPaths.size, 4096);
+    assert.equal(ledger.createdPaths.has(normalize(laterPath)), true);
+    assert.equal(ledger.createdPaths.has(normalize(path.join("C:\\ledger", "0"))), false);
   });
 
   it("does not pair a removed repository with an unrelated created repository", async (t) => {
