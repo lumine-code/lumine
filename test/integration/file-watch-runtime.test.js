@@ -5,16 +5,16 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { EventEmitter } = require("events");
-const FileWatchWorker = require("../../src/file-watch-worker");
-const FileWatchService = require("../../src/file-watch-service");
-const FileWatchClient = require("../../src/file-watch-client");
-const { containsPath, ancestors } = require("../../src/file-watch-paths");
+const FileWatchWorker = require("../../src/platform/file-watch/worker");
+const FileWatchService = require("../../src/platform/file-watch/service");
+const FileWatchClient = require("../../src/platform/file-watch/client");
+const { containsPath, ancestors } = require("../../src/platform/file-watch/paths");
 const {
   VERSION,
   deferred,
   MAX_QUEUED_EVENTS,
   mergeChange,
-} = require("../../src/file-watch-protocol");
+} = require("../../src/platform/file-watch/protocol");
 
 async function until(condition, message = "condition") {
   const deadline = Date.now() + 5000;

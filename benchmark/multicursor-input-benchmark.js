@@ -58,7 +58,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function measureInput(editor, input, plan, probe, trial) {
   const buffer = editor.getBuffer();
-  const dispatch = require(path.join(sourcePath, "src/text-editor-input-queue.js"));
+  const dispatch = require(path.join(sourcePath, "src/editor/input-queue.js"));
   const controller = new AbortController();
   const sample = { trial, actions: [] };
   const publications = [];
@@ -160,25 +160,25 @@ async function measureInput(editor, input, plan, probe, trial) {
 const sourceFingerprint = () =>
   Object.fromEntries(
     [
-      "src/syntax-worker-host.js",
-      "src/syntax-worker-service.js",
-      "src/tree-sitter-input-snapshot.js",
-      "src/tree-sitter-input-node.js",
-      "src/tree-sitter-input-policy.js",
-      "src/tree-sitter-input-ownership.js",
+      "src/syntax/worker/host.js",
+      "src/syntax/worker/service.js",
+      "src/syntax/tree-sitter/input/snapshot.js",
+      "src/syntax/tree-sitter/input/node.js",
+      "src/syntax/tree-sitter/input/policy.js",
+      "src/syntax/tree-sitter/input/ownership.js",
       "src/tree-sitter-input-indentation.js",
-      "src/tree-sitter-indent-resolver.js",
-      "src/tree-sitter-indentation-stream.js",
-      "src/tree-sitter-parser.js",
-      "src/tree-sitter-tree.js",
-      "src/tree-sitter-syntax-snapshot.js",
-      "src/tree-sitter-language-mode.js",
-      "src/tree-sitter-grammar.js",
-      "src/tree-sitter-worker-language-mode.js",
-      "src/syntax-worker-protocol.js",
-      "src/text-editor.js",
-      "src/text-editor-input-queue.js",
-      "src/text-editor-prepared-indent.js",
+      "src/syntax/tree-sitter/indent-resolver.js",
+      "src/syntax/tree-sitter/indentation-stream.js",
+      "src/syntax/tree-sitter/parser.js",
+      "src/syntax/tree-sitter/tree.js",
+      "src/syntax/tree-sitter/syntax-snapshot.js",
+      "src/syntax/tree-sitter/language-mode.js",
+      "src/syntax/tree-sitter/grammar.js",
+      "src/syntax/tree-sitter/worker-language-mode.js",
+      "src/syntax/worker/protocol.js",
+      "src/editor/text-editor.js",
+      "src/editor/input-queue.js",
+      "src/editor/operations/prepared-indent.js",
       "package.json",
       "package-lock.json",
     ].map((file) => [file, fileHash(path.join(sourcePath, file))]),
@@ -330,7 +330,7 @@ async function runBenchmark() {
       assert.ok(module, "Actual language mode module provenance");
       assert.equal(
         fs.realpathSync(module),
-        fs.realpathSync(path.join(sourcePath, "src/tree-sitter-worker-language-mode.js")),
+        fs.realpathSync(path.join(sourcePath, "src/syntax/tree-sitter/worker-language-mode.js")),
       );
       result.backend = {
         mode: mode.constructor.name,

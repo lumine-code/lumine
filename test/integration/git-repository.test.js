@@ -5,12 +5,12 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const CoreGitRepository = require("../../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
-const Project = require("../../src/project");
-const RepositoryRegistry = require("../../src/repository-registry");
-const { parseRefsSnapshot } = require("../../src/repository-refs-snapshot");
-const { parseStatusSnapshot } = require("../../src/repository-status-snapshot");
+const CoreGitRepository = require("../../src/git/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
+const Project = require("../../src/project/project");
+const RepositoryRegistry = require("../../src/git/repository-registry");
+const { parseRefsSnapshot } = require("../../src/git/refs-snapshot");
+const { parseStatusSnapshot } = require("../../src/git/status-snapshot");
 
 async function createGitRepository(filePath, options) {
   return new CoreGitRepository(await discoverRepositoryDescriptorAsync(filePath), options);

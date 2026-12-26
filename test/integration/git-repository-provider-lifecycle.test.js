@@ -5,11 +5,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const ChildProcess = require("node:child_process");
-const GitRepositoryProvider = require("../../src/git-repository-provider");
-const GitRunner = require("../../src/git-runner");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
-const repositoryPaths = require("../../src/repository-paths");
-const { deferred } = require("../../src/file-watch-protocol");
+const GitRepositoryProvider = require("../../src/git/providers/repository-provider");
+const GitRunner = require("../../src/git/host/git-runner");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
+const repositoryPaths = require("../../src/git/repository-paths");
+const { deferred } = require("../../src/platform/file-watch/protocol");
 
 describe("Git repository provider filesystem lifecycle", () => {
   let directory;

@@ -1,11 +1,11 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const CSON = require("@lumine-code/season");
-const GrammarRegistry = require("../src/grammar-registry");
-const TextBuffer = require("../src/text-buffer");
+const GrammarRegistry = require("../src/syntax/grammar-registry");
+const TextBuffer = require("../src/buffer/text-buffer");
 const { Point } = TextBuffer;
-const TreeSitterGrammar = require("../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../src/tree-sitter-language-mode");
+const TreeSitterGrammar = require("../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../src/syntax/tree-sitter/language-mode");
 const luminePackage = require("../package.json");
 
 const jsGrammarPath = require.resolve("language-javascript/grammars/javascript.json");

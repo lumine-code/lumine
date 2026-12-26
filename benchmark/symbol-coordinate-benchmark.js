@@ -3,8 +3,8 @@
 // post-edit-refresh-benchmark.test.js measures the actual editor/package fleet.
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const Point = require("../src/point");
-const Range = require("../src/range");
+const Point = require("../src/text/point");
+const Range = require("../src/text/range");
 const config = JSON.parse(process.env.SYMBOL_COORDINATE_CONFIG);
 const track = require(config.modulePath);
 const documentWork = require(config.documentWorkPath);

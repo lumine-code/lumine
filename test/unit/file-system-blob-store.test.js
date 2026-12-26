@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const temporaryDirectory = require("../helpers/temp-directory");
 const path = require("node:path");
 const fs = require("node:fs");
-const FileSystemBlobStore = require("../../src/file-system-blob-store");
+const FileSystemBlobStore = require("../../src/platform/loader/file-system-blob-store");
 
 describe("FileSystemBlobStore", () => {
   let storageDirectory, blobStore;

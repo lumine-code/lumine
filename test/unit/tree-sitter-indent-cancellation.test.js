@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const IndentResolver = require("../../src/tree-sitter-indent-resolver");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const IndentResolver = require("../../src/syntax/tree-sitter/indent-resolver");
 
 function deferredFixture() {
   const buffer = new TextBuffer({ text: "def work():\n    value = 1\n" });

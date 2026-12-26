@@ -6,7 +6,7 @@ const ChildProcess = require("child_process");
 const timers = require("node:timers");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const BufferedProcess = require("../../src/buffered-process");
+const BufferedProcess = require("../../src/platform/process/buffered-process");
 const { EventEmitter } = require("events");
 const { terminateWindowsProcessTree } = require("lumine");
 

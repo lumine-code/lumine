@@ -1,10 +1,10 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const WindowService = require("../../src/window-service");
-const AuxiliaryWindowService = require("../../src/auxiliary-window-service");
+const WindowService = require("../../src/app/renderer/window-service");
+const AuxiliaryWindowService = require("../../src/app/renderer/auxiliary-window-service");
 const { Disposable } = require("@lumine-code/event-kit");
-const getWindowLoadSettings = require("../../src/get-window-load-settings");
+const getWindowLoadSettings = require("../../src/platform/get-window-load-settings");
 
 describe("WindowService", () => {
   const bootstrapSettings = getWindowLoadSettings();

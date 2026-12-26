@@ -6,7 +6,7 @@ Supplies the _write_ half of version control: commit, stage, branch, clone, and 
 | ----------- | -------------------------------------------------------------- |
 | Version     | `1.0.0`                                                        |
 | Provided by | `provideRepositoriesOperationsProvider()` returning a provider |
-| Consumed by | core, in `src/repository-operation-manager.js`                 |
+| Consumed by | core, in `src/git/operations/operation-manager.js`             |
 | Owner       | the editor itself                                              |
 
 The registry routes repository writes through operation providers. A provider can implement as much or as little as it likes, and consumers ask before acting via `canPerformOperation`.

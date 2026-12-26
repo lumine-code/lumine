@@ -5,13 +5,13 @@ const fs = require("fs");
 const path = require("path");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 const { GitError } = require("lumine");
-const GitRunner = require("../../src/git-runner");
-const GitRepositoryOperations = require("../../src/git-repository-operations");
-const GitWorkflowPolicy = require("../../src/git-workflow-policy");
-const RepositoryRegistry = require("../../src/repository-registry");
-const RepositoryPathObserver = require("../../src/repository-path-observer");
-const { serializeError, reviveError } = require("../../src/git-host-protocol");
-const { createGitExec } = require("../../src/git-executor");
+const GitRunner = require("../../src/git/host/git-runner");
+const GitRepositoryOperations = require("../../src/git/operations/git-repository-operations");
+const GitWorkflowPolicy = require("../../src/git/operations/workflow-policy");
+const RepositoryRegistry = require("../../src/git/repository-registry");
+const RepositoryPathObserver = require("../../src/git/repository-path-observer");
+const { serializeError, reviveError } = require("../../src/git/host/protocol");
+const { createGitExec } = require("../../src/git/host/git-executor");
 
 function deferred() {
   let resolve, reject;

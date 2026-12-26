@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const ItemRegistry = require("../../src/item-registry");
+const ItemRegistry = require("../../src/workspace/items/item-registry");
 
 function item(key, uri = "test://results") {
   const callbacks = new Set();

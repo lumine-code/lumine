@@ -4,9 +4,9 @@ const fs = require("@lumine-code/fs-plus");
 const { inspect } = require("node:util");
 const { beforeEach, afterEach, describe, it, mock } = require("node:test");
 const runInElectron = require("./node-test-runner");
-const { registerTestModule } = require("../../src/module-loader");
-const isBenignResizeObserverNotification = require("../../src/is-benign-resize-observer-notification");
-const focusTestWindow = require("../../src/focus-test-window");
+const { registerTestModule } = require("../../src/platform/loader/module-loader");
+const isBenignResizeObserverNotification = require("../../src/ui/is-benign-resize-observer-notification");
+const focusTestWindow = require("../../src/app/testing/focus-test-window");
 const {
   ensureNoDeprecatedFunctionCalls,
   warnIfLeakingPathSubscriptions,
@@ -47,7 +47,7 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
     });
   };
   window.describeWithNativeWindowFocus = (title, body) => {
-    if (require("../../src/get-window-load-settings")().offscreen) {
+    if (require("../../src/platform/get-window-load-settings")().offscreen) {
       return it.skip(title, { skip: "Native window focus unavailable offscreen" }, () => {});
     }
     return window.describeWithDocumentFocus(title, body);

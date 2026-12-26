@@ -1,7 +1,7 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const PaneItemSaveBatch = require("../../src/pane-item-save-batch");
+const PaneItemSaveBatch = require("../../src/workspace/panes/pane-item-save-batch");
 
 describe("Saving shared documents", () => {
   let workspace, pane, filePath;

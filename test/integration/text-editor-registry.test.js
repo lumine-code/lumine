@@ -1,12 +1,12 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditorRegistry = require("../../src/text-editor-registry");
-const TextEditorFactory = require("../../src/text-editor-factory");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
+const TextEditorRegistry = require("../../src/editor/text-editor-registry");
+const TextEditorFactory = require("../../src/editor/text-editor-factory");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { Point, Range } = TextBuffer;
 const dedent = require("dedent");
-const NullGrammar = require("../../src/null-grammar");
+const NullGrammar = require("../../src/syntax/null-grammar");
 
 function setupLanguageMode(editor) {
   let languageMode = editor.getBuffer().getLanguageMode();

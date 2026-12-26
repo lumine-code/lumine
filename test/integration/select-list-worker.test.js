@@ -8,7 +8,7 @@ describe("SelectList worker search", () => {
     testMocks = t.mock;
   });
   it("keeps required long-input highlights across the Chromium worker boundary", async () => {
-    const Client = require("../../src/fuzzy-search-worker-client");
+    const Client = require("../../src/tools/fuzzy-search-worker-client");
     const client = new Client({ ignoreDiacritics: false });
     try {
       await client.ready;
@@ -29,7 +29,7 @@ describe("SelectList worker search", () => {
   });
 
   it("uses corrected long-input scoring across worker requests", async () => {
-    const Client = require("../../src/fuzzy-search-worker-client");
+    const Client = require("../../src/tools/fuzzy-search-worker-client");
     const client = new Client({ ignoreDiacritics: false });
     try {
       await client.ready;
@@ -57,7 +57,7 @@ describe("SelectList worker search", () => {
     }
   });
   it("retires the Chromium worker and rejects all waiting requests on messageerror", async (t) => {
-    const Client = require("../../src/fuzzy-search-worker-client");
+    const Client = require("../../src/tools/fuzzy-search-worker-client");
     const client = new Client({ ignoreDiacritics: false });
     const { worker, url } = client;
     try {
@@ -90,7 +90,7 @@ describe("SelectList worker search", () => {
   });
 
   it("settles cancellation and retires other requests if sending the cancel message throws", async (t) => {
-    const Client = require("../../src/fuzzy-search-worker-client");
+    const Client = require("../../src/tools/fuzzy-search-worker-client");
     const client = new Client({ ignoreDiacritics: false });
     try {
       await client.ready;
@@ -719,7 +719,7 @@ describe("SelectList worker search", () => {
 
   for (const phase of ["add", "compare", "truncate"]) {
     it(`stops sending candidate batches when the query is superseded during ${phase}`, async (t) => {
-      const Client = require("../../src/fuzzy-search-worker-client");
+      const Client = require("../../src/tools/fuzzy-search-worker-client");
       list = lumine.workspace.buildSelectList(options({ prepareOnIdle: phase !== "add" }));
       if (phase !== "add") await list.setQuery("sample");
       const started = Promise.withResolvers();
@@ -883,7 +883,7 @@ describe("SelectList worker search", () => {
   });
 
   it("does not run a constructor query synchronously or show a premature empty result", async (t) => {
-    const SelectList = require("../../src/select-list");
+    const SelectList = require("../../src/ui/lists/select-list");
     t.mock.method(SelectList.prototype, "matchCandidates");
     list = lumine.workspace.buildSelectList({
       ...options(),

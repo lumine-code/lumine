@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const AuxiliaryWindowBroker = require("../../src/auxiliary-window-broker");
-const windowZoom = require("../../src/window-zoom");
+const AuxiliaryWindowBroker = require("../../src/app/main/auxiliary-window-broker");
+const windowZoom = require("../../src/app/main/window-zoom");
 
 function assertZoomFactor(factor, expectedFactor) {
   assert.ok(Math.abs(factor - expectedFactor) < 0.0000000001);

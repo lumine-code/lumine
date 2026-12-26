@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { sortMenuItems } = require("../../src/menu-sort-helpers");
+const { sortMenuItems } = require("../../src/commands/menus/menu-sort-helpers");
 
 describe("contextMenu", () => {
   describe("preserves submenus", () => {

@@ -1,8 +1,8 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const Clipboard = require("../../src/clipboard");
-const clipboardBridge = require("../../src/clipboard-bridge");
+const Clipboard = require("../../src/platform/os/clipboard");
+const clipboardBridge = require("../../src/platform/os/clipboard-bridge");
 
 function createClipboardData(initialData = {}) {
   const data = new Map(Object.entries(initialData));

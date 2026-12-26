@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
-const clipboardBridge = require("../../src/clipboard-bridge");
+const clipboardBridge = require("../../src/platform/os/clipboard-bridge");
 const os = require("os");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 

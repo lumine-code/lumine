@@ -3,12 +3,12 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 const electron = require("electron");
-const LumineApplication = require("../../src/lumine-application");
+const LumineApplication = require("../../src/app/main/lumine-application");
 const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {
   describe("clipboard requests", function () {
-    // The renderer half of this lives in `src/clipboard-bridge.js`; Electron
+    // The renderer half of this lives in `src/platform/os/clipboard-bridge.js`; Electron
     // deprecated its direct access to the clipboard, so every operation
     // arrives here by name instead.
     const handle = (method, ...args) =>

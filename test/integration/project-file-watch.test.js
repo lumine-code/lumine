@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("@lumine-code/fs-plus");
 
-const GitRepository = require("../../src/git-repository");
+const GitRepository = require("../../src/git/git-repository");
 
 describe("Project file watch", () => {
   const specRoot = path.resolve(__dirname, "../../spec");

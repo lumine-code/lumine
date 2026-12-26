@@ -2,9 +2,9 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const { EventEmitter } = require("events");
-const KeymapManager = require("../../src/keymap-manager");
-const Bridge = require("../../src/embedded-pane-keyboard-bridge");
-const PaneContainer = require("../../src/pane-container");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
+const Bridge = require("../../src/app/renderer/embedded-pane-keyboard-bridge");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
 
 describe("embedded pane keyboard renderer bridge", () => {
   let bridge, keymaps, transport, frame, root, registration;

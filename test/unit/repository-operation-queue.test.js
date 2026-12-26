@@ -1,6 +1,6 @@
 const { describe, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
-const RepositoryOperationQueue = require("../../src/repository-operation-queue");
+const RepositoryOperationQueue = require("../../src/git/operations/repository-queue");
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("RepositoryOperationQueue", () => {

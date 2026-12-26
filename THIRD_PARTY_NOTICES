@@ -3,7 +3,7 @@ Source: https://github.com/lumine-code/superstring
 Revision: 809c57b536eca226a6cb9433bc75e07a39462574
 Upstream: https://github.com/pulsar-edit/superstring
 Upstream revision: bcdd63874dcd243291c8e83615bcb1647e31c876
-Components: src/text-store-search.js (subsequence scoring), src/marker-index.js (marker affinity and invalidation), src/text-patch.js (change composition semantics). These JavaScript implementations adapt the behavior of the corresponding Superstring core algorithms; the native binding, PCRE and vendored C++ runtime are not incorporated into them.
+Components: src/buffer/search/text-store-search.js (subsequence scoring), src/text/model/marker-index.js (marker affinity and invalidation), src/text/model/text-patch.js (change composition semantics). These JavaScript implementations adapt the behavior of the corresponding Superstring core algorithms; the native binding, PCRE and vendored C++ runtime are not incorporated into them.
 
 The MIT License (MIT)
 
@@ -34,9 +34,9 @@ Revision: 857b0d17a64145205f4db636ff8971a4115c25f6
 Additional port: 5c08daa64af316d8c14c7648a605f451e2101d97 (overlay scrollbar mouse targeting).
 Components: src/dummy-scrollbar-component.js and its regression specifications.
 Additional ports: 98cf119ff8213a1c3d4b55f576848c2c37f66a3a (bounded shell operations) and ba3a7e9e4155a7462f7ae27b66c3b2072dff5ce5 (system registry executable).
-Components: src/shell-invoker.js, src/win-registry.js, src/win-shell.js and their regression specifications.
+Components: src/platform/process/shell-invoker.js, src/platform/os/win-registry.js, src/platform/os/win-shell.js and their regression specifications.
 Additional port: 0d98acb25cac88c234029d7c6a45ef30a81241c1 (installation-owned Windows shell entry removal).
-Components: resources/win/installer.nsh and src/win-shell.js.
+Components: resources/win/installer.nsh and src/platform/os/win-shell.js.
 
 Original file: LICENSE.md
 
@@ -160,7 +160,7 @@ SOFTWARE.
 Source: https://chromium.googlesource.com/chromium/src/+/ec385701fa11cffe4bb8102fa78cee741f3b774a/cc/animation/scroll_offset_animation_curve.cc
 Revision: ec385701fa11cffe4bb8102fa78cee741f3b774a (137.0.7151.41)
 
-Applies to the Chromium-inspired cubic retargeting and duration selection in src/scroll-animator.js.
+Applies to the Chromium-inspired cubic retargeting and duration selection in src/ui/scroll/scroll-animator.js.
 
 Original file: cc/animation/scroll_offset_animation_curve.cc
 
@@ -201,7 +201,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Source: https://github.com/Flet/markdown-it-github-headings
 Revision: npm release 2.0.1
 
-Applies to the heading link renderer in src/markdown.js.
+Applies to the heading link renderer in src/tools/markdown.js.
 
 Original file: LICENSE.md
 
@@ -216,7 +216,7 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 Source: https://github.com/revin/innertext
 Revision: npm release 1.0.3
 
-Applies to heading text extraction in src/markdown.js.
+Applies to heading text extraction in src/tools/markdown.js.
 
 Original file: LICENSE
 
@@ -239,7 +239,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 Source: https://github.com/linsir/markdown-it-task-checkbox
 Revision: npm release 1.0.6
 
-Applies to the task list checkbox rule in src/markdown.js.
+Applies to the task list checkbox rule in src/tools/markdown.js.
 
 Original file: LICENSE
 
@@ -266,7 +266,7 @@ Revision: 09df2d75bda9c56bb4b8abf0bc25f7c64a0e9039
 Source: https://github.com/pulsar-edit/babel-preset-atomic
 Revision: 5380c91ca5bbabcdc5e0ffbf9415afb76747fbd8
 
-Applies to the legacy strict-mode compatibility transform in src/babel.config.js.
+Applies to the legacy strict-mode compatibility transform in src/platform/loader/babel.config.js.
 
 Original file in both repositories: LICENSE.txt
 

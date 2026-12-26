@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
-const PieceTree = require("../../src/piece-tree");
-const { DocumentCore } = require("../../src/document-core");
-const TreeSitterDocument = require("../../src/tree-sitter-document");
+const PieceTree = require("../../src/text/model/piece-tree");
+const { DocumentCore } = require("../../src/text/model/document-core");
+const TreeSitterDocument = require("../../src/syntax/tree-sitter/document");
 
 function random(seed) {
   return (limit) => {
@@ -443,7 +443,7 @@ test("the parser journal captures piece roots without materializing the document
 });
 
 test("document core loads and edits without loading any native addon", () => {
-  const modulePath = require.resolve("../../src/document-core");
+  const modulePath = require.resolve("../../src/text/model/document-core");
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   delete env.CI;
   const result = spawnSync(

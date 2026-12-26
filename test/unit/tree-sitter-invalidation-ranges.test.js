@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Ranges = require("../../src/tree-sitter-invalidation-ranges");
-const Range = require("../../src/range");
+const Ranges = require("../../src/syntax/tree-sitter/highlighting/invalidation-ranges");
+const Range = require("../../src/text/range");
 
 test("invalidation dependencies follow edits and retain untouched captured regions", () => {
   const ranges = new Ranges();

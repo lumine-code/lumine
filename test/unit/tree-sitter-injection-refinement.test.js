@@ -1,14 +1,14 @@
 const { before, after, test } = require("node:test");
 const assert = require("node:assert/strict");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
-const { Point } = require("../../src/text-buffer");
-const { QueryBudgetExceeded } = require("../../src/tree-sitter-query-budget");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
+const { Point } = require("../../src/buffer/text-buffer");
+const { QueryBudgetExceeded } = require("../../src/syntax/tree-sitter/query/query-budget");
 
 let host, layerPrototype;
 before(async () => {
   host = new Host();
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const file = require.resolve("language-json/grammars/json.json");
   const definition = require("@lumine-code/season").readFileSync(file);

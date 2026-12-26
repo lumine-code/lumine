@@ -2,13 +2,13 @@ const { test, before } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Parser, Language, Query } = require("web-tree-sitter");
-require("../../src/tree-sitter-node-text");
-const TextBuffer = require("../../src/text-buffer");
-const Point = require("../../src/point");
-const FoldResolver = require("../../src/tree-sitter-fold-resolver");
-const IndentResolver = require("../../src/tree-sitter-indent-resolver");
-const captureQuery = require("../../src/tree-sitter-query-cache");
-const { checkPredicateTextLength } = require("../../src/tree-sitter-query-budget");
+require("../../src/syntax/tree-sitter/node-text");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Point = require("../../src/text/point");
+const FoldResolver = require("../../src/syntax/tree-sitter/fold-resolver");
+const IndentResolver = require("../../src/syntax/tree-sitter/indent-resolver");
+const captureQuery = require("../../src/syntax/tree-sitter/query/query-cache");
+const { checkPredicateTextLength } = require("../../src/syntax/tree-sitter/query/query-budget");
 
 let language;
 before(async () => {

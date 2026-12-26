@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { app, ipcMain } = require("electron");
-const registerApplicationIpc = require("../../src/application-ipc");
+const registerApplicationIpc = require("../../src/app/main/application-ipc");
 
 const CATALOG = "https://catalog.example/index.json";
 const BEGIN = { type: "begin", id: "refresh", sources: [CATALOG] };

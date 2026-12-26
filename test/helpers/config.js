@@ -1,4 +1,4 @@
-const Config = require("../../src/config");
+const Config = require("../../src/config/config");
 
 function createConfig(t, saveCallback) {
   const config = new Config({ mainSource: "user.json", saveCallback });

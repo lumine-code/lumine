@@ -8,7 +8,7 @@ function isCloseTo(actual, expected, precision = 2) {
   const scale = 10 ** (precision + 1);
   return Math.round(Math.abs(expected - actual) * scale) <= (10 ** -precision / 2) * scale;
 }
-const Environment = require("../../src/environment");
+const Environment = require("../../src/app/renderer/environment");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 
 describe("default dock items", () => {

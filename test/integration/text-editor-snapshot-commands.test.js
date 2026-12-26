@@ -1,8 +1,8 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 describe("Source-backed editing commands", () => {
   let editor;
@@ -180,7 +180,7 @@ describe("Source-backed editing commands", () => {
             editor.setCursorBufferPosition([0, 0]);
           }
           legacy.joinLines();
-          await require("../../src/text-editor-join-lines").joinSelections(
+          await require("../../src/editor/operations/join-lines").joinSelections(
             editor,
             editor.getSelectionsOrderedByBufferPosition(),
           );

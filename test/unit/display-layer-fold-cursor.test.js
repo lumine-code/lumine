@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const createRandom = require("../../spec/helpers/seeded-random");
-const TextBuffer = require("../../src/text-buffer");
-const Range = require("../../src/range");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Range = require("../../src/text/range");
 
 const CASE_COUNT = 500;
 const EDIT_COUNT = 2;

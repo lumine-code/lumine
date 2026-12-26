@@ -1,8 +1,8 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {

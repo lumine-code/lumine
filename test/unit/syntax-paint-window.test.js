@@ -1,10 +1,10 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const TextBuffer = require("../../src/text-buffer");
-const { paintWindows, windowTile, MAX_UNITS } = require("../../src/syntax-paint-window");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
-const Cache = require("../../src/tree-sitter-highlight-cache");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { paintWindows, windowTile, MAX_UNITS } = require("../../src/syntax/syntax-paint-window");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
+const Cache = require("../../src/syntax/tree-sitter/highlighting/highlight-cache");
 const { Point } = TextBuffer;
 
 test("column windows bound source work without splitting CRLF or surrogate pairs", () => {
@@ -46,7 +46,7 @@ test("copied source-limited paint never becomes proof of a prepared column windo
 
 test("a long-line column query uses the full tree and returns exact scopes far beyond the prefix", async () => {
   const host = new Host();
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const file = require.resolve("language-javascript/grammars/javascript.json");
   const definition = require("@lumine-code/season").readFileSync(file);

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const PackageInventory = require("../../src/package-inventory");
+const PackageInventory = require("../../src/packages/inventory");
 
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lumine-inventory-")));

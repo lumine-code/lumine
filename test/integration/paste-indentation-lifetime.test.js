@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 const { setTimeout, clearTimeout } = require("node:timers");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 for (const batched of [false, true])
   describe(`Deferred paste indentation (batch ${batched})`, () => {

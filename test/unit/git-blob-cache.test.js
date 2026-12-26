@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const GitBlobCache = require("../../src/git-blob-cache");
+const GitBlobCache = require("../../src/git/host/git-blob-cache");
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("GitBlobCache", () => {

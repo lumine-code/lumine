@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 describe("Tab indentation with worker syntax", () => {
   let service, editor, mode;
@@ -92,7 +92,7 @@ describe("Tab indentation with worker syntax", () => {
   });
 
   it("awaits scalar-only asynchronous language modes for every cursor", async () => {
-    const NullMode = require("../../src/null-language-mode");
+    const NullMode = require("../../src/syntax/null-language-mode");
     editor.setText(source.repeat(2));
     const scalar = new NullMode({ buffer: editor.getBuffer() });
     scalar.suggestedIndentForBufferRow = () => ({

@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
-const TreeSitterDocument = require("../../src/tree-sitter-document");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
+const TreeSitterDocument = require("../../src/syntax/tree-sitter/document");
 const CSON = require("@lumine-code/season");
 const grammarPath = require.resolve("language-javascript/grammars/javascript.json");
 

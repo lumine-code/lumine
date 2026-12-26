@@ -1,7 +1,7 @@
-const Project = require("../../src/project");
-const RepositoryRegistry = require("../../src/repository-registry");
+const Project = require("../../src/project/project");
+const RepositoryRegistry = require("../../src/git/repository-registry");
 const { afterEach } = require("node:test");
-const completeCleanup = require("../../src/complete-cleanup");
+const completeCleanup = require("../../src/base/complete-cleanup");
 
 // Release detached projects before the renderer checks its watcher handles.
 function useProjectFactory() {

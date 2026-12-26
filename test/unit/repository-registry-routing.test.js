@@ -5,8 +5,8 @@ const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 const temporaryDirectory = require("../helpers/temp-directory");
 const fs = require("node:fs");
-const RepositoryRegistry = require("../../src/repository-registry");
-const RepositoryDiscovery = require("../../src/repository-discovery");
+const RepositoryRegistry = require("../../src/git/repository-registry");
+const RepositoryDiscovery = require("../../src/git/repository-discovery");
 const {
   createRegistry,
   FakeRepository,

@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { createQuery } = require("../../src/completion-matcher");
-const TextStore = require("../../src/text-store");
-const { rankWords } = require("../../src/text-store-search");
-const { scorer, traceMatch } = require("../../src/completion-matcher");
+const { createQuery } = require("../../src/tools/completion-matcher");
+const TextStore = require("../../src/buffer/text-store");
+const { rankWords } = require("../../src/buffer/search/text-store-search");
+const { scorer, traceMatch } = require("../../src/tools/completion-matcher");
 
 test("bounded word ranking agrees with full sorting for ties, Unicode and result limits", async () => {
   const words = new Map(

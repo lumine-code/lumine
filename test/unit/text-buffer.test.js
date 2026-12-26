@@ -1,10 +1,10 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
-const DisplayLayer = require("../../src/display-layer");
-const NullLanguageMode = require("../../src/null-language-mode");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
+const DisplayLayer = require("../../src/buffer/display/display-layer");
+const NullLanguageMode = require("../../src/syntax/null-language-mode");
 const { createBuffer, assertChangesEqual } = require("../helpers/text-buffer");
 
 describe("TextBuffer", () => {

@@ -7,8 +7,8 @@ if (args.length) {
   const { execFileSync } = require("child_process");
   const path = require("path");
   const Module = require("module");
-  const filename = require.resolve("../src/repository-registry");
-  const source = execFileSync("git", ["show", `${args[1]}:src/repository-registry.js`], {
+  const filename = require.resolve("../src/git/repository-registry");
+  const source = execFileSync("git", ["show", `${args[1]}:src/git/repository-registry.js`], {
     cwd: path.resolve(__dirname, ".."),
     encoding: "utf8",
     windowsHide: true,

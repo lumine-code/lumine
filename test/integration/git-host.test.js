@@ -4,9 +4,9 @@ const assert = require("node:assert/strict");
 const EventEmitter = require("events");
 const Timers = require("timers");
 const v8 = require("v8");
-const GitHost = require("../../src/git-host");
-const { GIT_HOST_PROTOCOL_VERSION } = require("../../src/git-host-protocol");
-const { GIT_HOST_STREAM_MAX_BYTES } = require("../../src/git-host-stream");
+const GitHost = require("../../src/git/host/git-host");
+const { GIT_HOST_PROTOCOL_VERSION } = require("../../src/git/host/protocol");
+const { GIT_HOST_STREAM_MAX_BYTES } = require("../../src/git/host/stream");
 
 // A stand-in for the forked child process so the transport (id correlation,
 // crash-restart, cancellation, error revival) can be driven deterministically

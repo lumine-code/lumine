@@ -7,8 +7,8 @@ function isCloseTo(actual, expected, precision = 2) {
   const scale = 10 ** (precision + 1);
   return Math.round(Math.abs(expected - actual) * scale) <= (10 ** -precision / 2) * scale;
 }
-const TextEditor = require("../../src/text-editor");
-const TextEditorComponent = require("../../src/text-editor-component");
+const TextEditor = require("../../src/editor/text-editor");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
 
 describe("Collapsing whitespace preserves the reading position", () => {
   let editor, component;

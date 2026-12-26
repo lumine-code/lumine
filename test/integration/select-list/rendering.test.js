@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const SelectList = require("../../../src/select-list");
+const SelectList = require("../../../src/ui/lists/select-list");
 const useSelectList = require("../../helpers/select-list-fixture");
 
 const fixture = useSelectList();

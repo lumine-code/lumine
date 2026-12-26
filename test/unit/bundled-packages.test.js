@@ -3,15 +3,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("path");
 const temporaryDirectory = require("../helpers/temp-directory");
-const PackageInventory = require("../../src/package-inventory");
+const PackageInventory = require("../../src/packages/inventory");
 const {
   isLuminePackageDir,
   scanBundledPackageNames,
   resolveBundledPackageDir,
   clearCache,
-} = require("../../src/bundled-packages");
+} = require("../../src/packages/bundled-packages");
 
-// The scan in src/bundled-packages.js is the single definition of "bundled":
+// The scan in src/packages/bundled-packages.js is the single definition of "bundled":
 // a dependency is a Lumine package iff its installed manifest declares an
 // engines.lumine range. The count is a tripwire, like EXPECTED_GRAMMAR_COUNT
 // in the grammar sweep: adding or dropping a bundled package means updating

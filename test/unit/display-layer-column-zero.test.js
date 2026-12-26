@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const Point = require("../../src/point");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Point = require("../../src/text/point");
 
 describe("DisplayLayer clipping at column zero", () => {
   const buffers = [];

@@ -2,7 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
-const ShellService = require("../../src/shell-service");
+const ShellService = require("../../src/app/renderer/shell-service");
 const path = require("path");
 
 describe("ShellService", () => {

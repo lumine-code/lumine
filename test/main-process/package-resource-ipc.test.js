@@ -1,6 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { handlePackageResource } = require("../../src/lumine-application");
+const { handlePackageResource } = require("../../src/app/main/lumine-application");
 
 describe("Package resource lifecycle IPC", () => {
   let originalApplication, sender, frame, publications;

@@ -12,7 +12,7 @@ const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 const asar = require("@electron/asar");
 const CSON = require("@lumine-code/season");
-const { scanBundledPackageNames, clearCache } = require("../src/bundled-packages");
+const { scanBundledPackageNames, clearCache } = require("../src/packages/bundled-packages");
 const { readNativeBinary } = require("./native-binary");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -25,8 +25,8 @@ const LEGAL_FILE =
 const RUNTIME_ASSETS = [
   "exports/lumine.js",
   "src/main.js",
-  "src/electron-rm-sync-compatibility.js",
-  "src/parse-command-line-options.js",
+  "src/platform/electron-rm-sync-compatibility.js",
+  "src/app/cli/options.js",
   "static/index.html",
   "static/index.js",
   "static/auxiliary-window.js",

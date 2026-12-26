@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Range = require("../../src/range");
-const TextEditor = require("../../src/text-editor");
+const Range = require("../../src/text/range");
+const TextEditor = require("../../src/editor/text-editor");
 
 describe("Fold range replacement", () => {
   let editor, copy, buffer, mode;

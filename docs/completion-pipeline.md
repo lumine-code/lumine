@@ -1,6 +1,6 @@
 # Completion matching and buffer ownership
 
-Completion matching uses one JavaScript scoring kernel in `src/completion-matcher.js`. Buffer-word search and autocomplete consume it through different APIs: storage searches immutable text; the completion model owns candidate matching and reuse; the view requests highlight indices for the displayed label. The generic native `lumine.tools.fuzzyMatcher` remains available for other search surfaces and is not called by autocomplete's ranking or highlighting path.
+Completion matching uses one JavaScript scoring kernel in `src/tools/completion-matcher.js`. Buffer-word search and autocomplete consume it through different APIs: storage searches immutable text; the completion model owns candidate matching and reuse; the view requests highlight indices for the displayed label. The generic native `lumine.tools.fuzzyMatcher` remains available for other search surfaces and is not called by autocomplete's ranking or highlighting path.
 
 ## Responsibilities
 

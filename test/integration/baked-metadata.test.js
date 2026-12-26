@@ -9,8 +9,8 @@ function loadWithManifest(name, manifest, replacements = {}) {
   const filename = require.resolve(`../../src/${name}`);
   const sourceRequire = createRequire(filename);
   const localRequire = (request) => {
-    if (request === "../package.json") return manifest;
     if (Object.hasOwn(replacements, request)) return replacements[request];
+    if (sourceRequire.resolve(request) === require.resolve("../../package.json")) return manifest;
     return sourceRequire(request);
   };
   localRequire.resolve = sourceRequire.resolve;
@@ -35,7 +35,7 @@ describe("baked build metadata", () => {
   const manifest = JSON.parse(JSON.stringify({ lumineMetadata: metadata }));
 
   it("uses bundled package metadata on construction and after lifecycle reset", async () => {
-    const PackageManager = loadWithManifest("package-manager", manifest);
+    const PackageManager = loadWithManifest("packages/package-manager", manifest);
     const manager = new PackageManager({ config: lumine.config, storage: {} });
     assert.deepEqual(manager.packagesCache, metadata.packages);
     assert.deepEqual(Array.from(manager.inventory.getBundledPackageNames()), ["fixture-package"]);
@@ -47,7 +47,7 @@ describe("baked build metadata", () => {
   });
 
   it("loads the baked application menu without source menu files", (t) => {
-    const MenuManager = loadWithManifest("menu-manager", manifest);
+    const MenuManager = loadWithManifest("commands/menus/menu-manager", manifest);
     const add = t.mock.fn();
     MenuManager.prototype.loadPlatformItems.call({
       resourcePath: "missing-build-source",
@@ -59,7 +59,7 @@ describe("baked build metadata", () => {
   });
 
   it("loads baked context-menu selectors without source menu files", (t) => {
-    const ContextMenuManager = loadWithManifest("context-menu-manager", manifest);
+    const ContextMenuManager = loadWithManifest("commands/menus/context-menu-manager", manifest);
     const add = t.mock.fn();
     ContextMenuManager.prototype.loadPlatformItems.call({
       resourcePath: "missing-build-source",
@@ -71,7 +71,9 @@ describe("baked build metadata", () => {
 
   it("loads baked key bindings with their core source identity", (t) => {
     class KeymapManager {}
-    loadWithManifest("keymap-extensions", manifest, { "./keymap-manager": KeymapManager });
+    loadWithManifest("commands/keymaps/keymap-extensions", manifest, {
+      "./keymap-manager": KeymapManager,
+    });
     const keymaps = new KeymapManager();
     keymaps.add = t.mock.fn();
     keymaps.loadKeymap = t.mock.fn();

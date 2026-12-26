@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditorComponent = require("../../src/text-editor-component");
-const TextEditorElement = require("../../src/text-editor-element");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
+const TextEditorElement = require("../../src/editor/view/text-editor-element");
 
 describe("Mounted text editor component lifecycle", () => {
   const fixtures = [];

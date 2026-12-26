@@ -4,8 +4,8 @@ const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const { Emitter } = require("@lumine-code/event-kit");
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
-const RepositoryRegistry = require("../../src/repository-registry");
-const { deferred } = require("../../src/file-watch-protocol");
+const RepositoryRegistry = require("../../src/git/repository-registry");
+const { deferred } = require("../../src/platform/file-watch/protocol");
 
 class ObservedRepository {
   constructor() {

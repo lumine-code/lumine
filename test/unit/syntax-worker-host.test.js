@@ -1,10 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
-const TextBuffer = require("../../src/text-buffer");
-const { serialize } = require("../../src/syntax-analysis-context");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { serialize } = require("../../src/syntax/analysis/context");
 const processor = path.resolve(__dirname, "../../spec/fixtures/syntax-worker-analysis.js");
 
 test(
@@ -437,7 +437,7 @@ test("session invalidation releases indentation waiting for an unacknowledged pa
 });
 
 test("background update failures notify the owner once without console errors or a waiting request", async (t) => {
-  const { QueryBudgetExceeded } = require("../../src/tree-sitter-query-budget");
+  const { QueryBudgetExceeded } = require("../../src/syntax/tree-sitter/query/query-budget");
   const { host, data } = await setup();
   const failures = [];
   host.notify = (event) => {
@@ -485,7 +485,7 @@ test("a newer revision supersedes a queued update failure", async (t) => {
 
 async function setup(text = "const value = 3;\r\n") {
   const host = new Host();
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const file = require.resolve("language-javascript/grammars/javascript.json");
   const definition = require("@lumine-code/season").readFileSync(file);
@@ -891,7 +891,7 @@ test("candidate text packets assemble immutable chunks instead of joining a whol
       });
     await host.dispatch("edit-text-end", { session: 2 });
     const inserted = host.sessions.get(2).pendingEdit.changes[0].text;
-    assert.ok(inserted instanceof require("../../src/text-model").PieceTree);
+    assert.ok(inserted instanceof require("../../src/text/model/text-model").PieceTree);
     assert.equal(inserted.length, text.length);
     await host.dispatch("edit-commit", { session: 2 });
     assert.equal(host.sessions.get(2).buffer.getTextSnapshot().slice(0, text.length), text);

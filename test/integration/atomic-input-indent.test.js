@@ -3,9 +3,9 @@ afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { ipcRenderer } = require("electron");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const dispatchInput = require("../../src/text-editor-input-queue");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const dispatchInput = require("../../src/editor/input-queue");
 
 describe("Atomic input indentation", () => {
   let editor, service;
@@ -57,7 +57,7 @@ describe("Atomic input indentation", () => {
     ]);
     const positions = [100, 6000, 12000].map((row) => [row, 9]);
     editor.setSelectedBufferRanges(positions.map((position) => [position, position]));
-    const DisplayLayer = require("../../src/display-layer");
+    const DisplayLayer = require("../../src/buffer/display/display-layer");
     const update = DisplayLayer.prototype.updateSpatialIndex;
     const privateScans = [];
     testContext.mock.method(DisplayLayer.prototype, "updateSpatialIndex", function (...args) {
@@ -124,7 +124,7 @@ describe("Atomic input indentation", () => {
     const path = require("node:path");
     const file = require.resolve("language-python/grammars/python.json");
     const definition = require("@lumine-code/season").readFileSync(file);
-    const root = new (require("../../src/tree-sitter-grammar"))(lumine.grammars, file, {
+    const root = new (require("../../src/syntax/tree-sitter/grammar"))(lumine.grammars, file, {
       ...definition,
       scopeName: "source.typing-context-test",
       injectionNames: [],
@@ -732,7 +732,7 @@ describe("Atomic input indentation", () => {
     await start(text);
     editor.setCursorBufferPosition([0, Infinity]);
     const streaming = testContext.mock.method(
-      require("../../src/text-buffer").prototype,
+      require("../../src/buffer/text-buffer").prototype,
       "applyTextEdits",
     );
     const changes = [];
@@ -766,7 +766,7 @@ describe("Atomic input indentation", () => {
   });
 
   it("keeps newline and indentation transport local for 128 cursors beyond the string limit", async (testContext) => {
-    const { PieceTree } = require("../../src/text-model");
+    const { PieceTree } = require("../../src/text/model/text-model");
     let source = new PieceTree("a\n".repeat(1024));
     while (source.canMaterialize()) source = source.replace(source.length, source.length, source);
     editor.getBuffer().setTextInRange(editor.getBuffer().getRange(), source);

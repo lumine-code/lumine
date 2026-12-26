@@ -4,7 +4,7 @@ const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const { CompositeDisposable } = require("lumine");
 const fs = require("node:fs");
 const path = require("path");
-const Pane = require("../../src/pane");
+const Pane = require("../../src/workspace/panes/pane");
 
 describe("TextEditor advanced behavior", () => {
   let editor;

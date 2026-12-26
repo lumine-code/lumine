@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const ApplicationService = require("../../src/application-service");
-const getWindowLoadSettings = require("../../src/get-window-load-settings");
+const ApplicationService = require("../../src/app/renderer/application-service");
+const getWindowLoadSettings = require("../../src/platform/get-window-load-settings");
 
 describe("ApplicationService", () => {
   let delegate;

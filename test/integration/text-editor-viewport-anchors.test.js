@@ -1,6 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 
 describe("Text editor viewport anchors", () => {
   let editor, element, component;

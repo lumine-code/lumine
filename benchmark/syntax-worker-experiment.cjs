@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const { Worker, isMainThread, parentPort, workerData } = require("node:worker_threads");
 const { Parser, Language } = require("web-tree-sitter");
-const { DocumentCore } = require("../src/document-core");
+const { DocumentCore } = require("../src/text/model/document-core");
 const hash = (text) => crypto.createHash("sha256").update(text).digest("hex");
 const yieldTask = () => new Promise((resolve) => setImmediate(resolve));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

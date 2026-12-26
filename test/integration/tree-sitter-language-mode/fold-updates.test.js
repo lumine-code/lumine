@@ -1,7 +1,7 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const dedent = require("dedent");
-const { Range } = require("../../../src/text-buffer");
+const { Range } = require("../../../src/buffer/text-buffer");
 const {
   useGrammars,
   attachLanguageMode,

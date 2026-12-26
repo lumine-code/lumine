@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const PieceTree = require("../../src/piece-tree");
-const TextBuffer = require("../../src/text-buffer");
-const { DocumentSearch } = require("../../src/document-search");
+const PieceTree = require("../../src/text/model/piece-tree");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { DocumentSearch } = require("../../src/buffer/search/document-search");
 
 test("bounded reverse replay preserves the forward global sequence and captures", () => {
   const inputs = [

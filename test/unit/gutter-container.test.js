@@ -1,7 +1,7 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Gutter = require("../../src/gutter");
-const GutterContainer = require("../../src/gutter-container");
+const Gutter = require("../../src/editor/gutter");
+const GutterContainer = require("../../src/editor/gutter-container");
 
 describe("GutterContainer", () => {
   let gutterContainer = null;

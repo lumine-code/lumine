@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
 const CSON = require("@lumine-code/season");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 
 describe("Tree-sitter update budgets", () => {
   let editor;

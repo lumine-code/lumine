@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const PaneAxis = require("../../src/pane-axis");
-const PaneContainer = require("../../src/pane-container");
-const Pane = require("../../src/pane");
+const PaneAxis = require("../../src/workspace/panes/pane-axis");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
+const Pane = require("../../src/workspace/panes/pane");
 
 const buildPane = () =>
   new Pane({

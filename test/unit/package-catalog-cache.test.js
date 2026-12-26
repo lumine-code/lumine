@@ -5,7 +5,7 @@ const { promises: fs } = fileSystem;
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const PackageCatalogCache = require("../../src/package-catalog-cache");
+const PackageCatalogCache = require("../../src/packages/install/catalog-cache");
 
 const CATALOG = "https://catalog.example/index.json";
 const REMOVED = "https://removed.example/index.json";

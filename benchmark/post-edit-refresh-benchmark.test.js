@@ -196,7 +196,7 @@ describe("Typing then scrolling with language services", () => {
       const retirement = {};
       if (retiredTree) {
         const { idleDisposals } = require(
-          path.join(process.env.LUMINE_RESOURCE_PATH, "src/idle-disposal-queue"),
+          path.join(process.env.LUMINE_RESOURCE_PATH, "src/base/idle-disposal-queue"),
         );
         retirement.queuedAt = performance.now();
         idleDisposals.add(retiredTree, (tree) => {

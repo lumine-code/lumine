@@ -1,9 +1,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextEditor = require("../../src/text-editor");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
-const Tooltip = require("../../src/tooltip");
+const TextEditor = require("../../src/editor/text-editor");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
+const Tooltip = require("../../src/ui/tooltip");
 
 describe("shared background work across presentation windows", () => {
   it("does not park model layout on the main window's idle queue", (t) => {

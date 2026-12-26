@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { Emitter } = require("@lumine-code/event-kit");
-const Environment = require("../../src/environment");
+const Environment = require("../../src/app/renderer/environment");
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("Pending pane item reuse", () => {

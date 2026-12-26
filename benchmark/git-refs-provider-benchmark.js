@@ -2,7 +2,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const GitRepositoryRefsProvider = require("../src/git-repository-refs-provider");
+const GitRepositoryRefsProvider = require("../src/git/providers/refs-provider");
 
 // Run with `node benchmark/git-refs-provider-benchmark.js`. Set SIZE,
 // SCENARIO (local, remote, or tag), STORAGE (packed or loose), and

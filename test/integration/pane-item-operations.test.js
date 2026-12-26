@@ -2,9 +2,9 @@ const { mock, describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const { Emitter } = require("@lumine-code/event-kit");
-const { createStylesElement } = require("../../src/styles-element");
-const Pane = require("../../src/pane");
-const PaneAxis = require("../../src/pane-axis");
+const { createStylesElement } = require("../../src/ui/themes/styles-element");
+const Pane = require("../../src/workspace/panes/pane");
+const PaneAxis = require("../../src/workspace/panes/pane-axis");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 function viewItem({

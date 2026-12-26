@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const MarkerLayer = require("../../src/marker-layer");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const MarkerLayer = require("../../src/buffer/markers/marker-layer");
 
 describe("Independent multiline edits", () => {
   const buffers = [];

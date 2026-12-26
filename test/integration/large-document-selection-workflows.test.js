@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const { MAX_DOM_EXTENT } = require("../../src/scroll-coordinate-space");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { MAX_DOM_EXTENT } = require("../../src/editor/view/scroll-coordinate-space");
 
 function random(seed) {
   return () => {
@@ -456,7 +456,7 @@ describe("Large-document selection workflows", () => {
     },
   );
   it("keeps inverse pixel columns independent of snapshot topology and fold boundaries", () => {
-    const { PieceTree } = require("../../src/text-model");
+    const { PieceTree } = require("../../src/text/model/text-model");
     const examples = [
       "a\u0301b",
       "\u0301b",

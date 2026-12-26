@@ -2,8 +2,8 @@ const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const { waitForFrames } = require("../../spec/helpers/async-spec-helpers");
-const PaneContainer = require("../../src/pane-container");
-const PaneAxis = require("../../src/pane-axis");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
+const PaneAxis = require("../../src/workspace/panes/pane-axis");
 
 const params = {
   location: "center",

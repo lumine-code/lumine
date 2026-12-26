@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const ProjectWrites = require("../../src/project-writes");
+const ProjectWrites = require("../../src/project/writes");
 
 test("a write started by another write keeps the session open until both settle", async () => {
   const writes = new ProjectWrites();

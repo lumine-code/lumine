@@ -1,6 +1,6 @@
 const { describe, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditorComponent = require("../../src/text-editor-component");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
 
 describe("longest-line measurement lifetime", () => {
   function componentFor(line) {

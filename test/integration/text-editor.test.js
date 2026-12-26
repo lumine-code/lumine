@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 
 describe("TextEditor", () => {
   it("generates unique ids for each editor", (t) => {

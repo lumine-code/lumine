@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 
 function expectSameTree(actual, expected, phase) {
   const actualShape = actual.rootNode.toString(),
@@ -342,7 +342,7 @@ it(
       assert.equal(comparisons.mock.callCount(), 1);
       assert.equal(mode.tree.revision, editor.getBuffer().getTextRevision());
       assert.equal(mode.tree.input, editor.getText());
-      const Parser = require("../../src/tree-sitter-parser");
+      const Parser = require("../../src/syntax/tree-sitter/parser");
       const reference = new Parser(mode.tree.language);
       try {
         expectSameTree(
@@ -445,7 +445,7 @@ it(
 );
 
 it("returns a queued first-edit lease after cancellation without starting another parse", async (t) => {
-  const scheduler = require("../../src/tree-sitter-scheduler"),
+  const scheduler = require("../../src/syntax/tree-sitter/scheduler"),
     releases = [];
   const blockers = Array.from({ length: scheduler.concurrency }, () =>
     scheduler.run(() => new Promise((resolve) => releases.push(resolve))),

@@ -6,8 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const test = require("node:test");
-const PackageStorage = require("../src/package-storage");
-const StateStore = require("../src/state-store");
+const PackageStorage = require("../src/packages/package-storage");
+const StateStore = require("../src/session/state-store");
 
 async function profile(t, options = {}) {
   const configDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-package-storage-"));
@@ -121,7 +121,7 @@ test("a committed update refreshes a stale cache after another window clears sto
 test("independent Node processes update the same profile without losing writes", async (t) => {
   const { open, configDirPath } = await profile(t);
   const manager = await open();
-  const modulePath = require.resolve("../src/package-storage");
+  const modulePath = require.resolve("../src/packages/package-storage");
   const source = `
     const PackageStorage = require(process.argv[1]);
     (async () => {

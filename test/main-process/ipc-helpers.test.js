@@ -6,13 +6,16 @@ const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 
-const helperSource = fs.readFileSync(path.join(__dirname, "../../src/ipc-helpers.js"), "utf8");
+const helperSource = fs.readFileSync(
+  path.join(__dirname, "../../src/platform/ipc-helpers.js"),
+  "utf8",
+);
 const delegateSource = fs.readFileSync(
-  path.join(__dirname, "../../src/application-delegate.js"),
+  path.join(__dirname, "../../src/app/renderer/application-delegate.js"),
   "utf8",
 );
 const loadSettingsSource = fs.readFileSync(
-  path.join(__dirname, "../../src/get-window-load-settings.js"),
+  path.join(__dirname, "../../src/platform/get-window-load-settings.js"),
   "utf8",
 );
 
@@ -66,9 +69,9 @@ function createDelegate({ helpers, ipcRenderer, getWindowLoadSettings }) {
     module: { exports: {} },
     require: (name) => {
       if (name === "electron") return { ipcRenderer };
-      if (name === "./ipc-helpers") return helpers;
+      if (name === "../../platform/ipc-helpers") return helpers;
       if (name === "@lumine-code/event-kit") return { Disposable, Emitter };
-      if (name === "./get-window-load-settings") return getWindowLoadSettings;
+      if (name === "../../platform/get-window-load-settings") return getWindowLoadSettings;
       throw new Error(`Unexpected dependency: ${name}`);
     },
   };

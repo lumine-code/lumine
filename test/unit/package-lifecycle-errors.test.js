@@ -6,7 +6,7 @@ const {
   captureLifecycleError,
   combineLifecycleErrors,
   throwLifecycleErrors,
-} = require("../../src/package-lifecycle-errors");
+} = require("../../src/base/lifecycle-errors");
 
 describe("package lifecycle cleanup errors", () => {
   it("retains the exact frozen primary error when cleanup succeeds", async () => {

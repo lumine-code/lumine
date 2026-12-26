@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { Disposable } = require("@lumine-code/event-kit");
-const CommandRegistry = require("../../src/command-registry");
-const MenuManager = require("../../src/menu-manager");
-const { createMenuItemReader } = require("../../src/menu-helpers");
+const CommandRegistry = require("../../src/commands/command-registry");
+const MenuManager = require("../../src/commands/menus/menu-manager");
+const { createMenuItemReader } = require("../../src/commands/menus/menu-helpers");
 
 describe("Command choice state", () => {
   let registry, root, child, target, menu;

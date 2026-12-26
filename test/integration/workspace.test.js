@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const { isEqual, constant } = require("@lumine-code/underscore-plus");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("node:path");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
 const fs = require("@lumine-code/fs-plus");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const {

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { permits, advance, capture } = require("../../src/syntax-typing-context");
-const Range = require("../../src/range");
+const { permits, advance, capture } = require("../../src/syntax/analysis/typing-context");
+const Range = require("../../src/text/range");
 const policyFile = require.resolve("../../spec/fixtures/syntax-content-edit-policy");
 const grammar = { contentEditPolicies: new Map([["words", policyFile]]) };
 const registry = { grammarForScopeName: () => grammar };
@@ -101,7 +101,7 @@ test("policy exceptions and asynchronous results cannot opt an edit into the fas
 });
 
 test("provisional metadata retains only same-revision ownership and exact metadata replaces it", () => {
-  const Mode = require("../../src/tree-sitter-worker-language-mode");
+  const Mode = require("../../src/syntax/tree-sitter/worker-language-mode");
   const context = snapshot();
   const mode = {
     typingContext: context,
@@ -180,7 +180,7 @@ test("a controlling child can reject indentation independently of opaque parent 
 });
 
 test("static queries validate policy identifiers without treating them as executable paths", () => {
-  const { compileInjectionQuery } = require("../../src/tree-sitter-injections");
+  const { compileInjectionQuery } = require("../../src/syntax/tree-sitter/injections");
   const properties = { "injection.language": "python", "injection.content-edit-policy": "words" };
   const query = {
     patternCount: () => 1,

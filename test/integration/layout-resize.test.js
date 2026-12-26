@@ -4,12 +4,12 @@ const {
   beginLayoutResize,
   isLayoutResizeActive,
   onDidEndLayoutResize,
-} = require("../../src/layout-resize");
+} = require("../../src/ui/layout-resize");
 const {
   beginLayoutDrag,
   isLayoutDragActive,
   onDidEndLayoutDrag,
-} = require("../../src/layout-drag");
+} = require("../../src/workspace/layout/layout-drag");
 
 describe("continuous layout resize sessions", () => {
   let resources;

@@ -1,8 +1,8 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { autoIndentRanges } = require("../../src/text-editor-auto-indent");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const { autoIndentRanges } = require("../../src/editor/operations/auto-indent");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 describe("Streamed editor grammar indentation", () => {
   beforeEach(async () => {

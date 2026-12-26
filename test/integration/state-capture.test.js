@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
-const Package = require("../../src/package");
+const Package = require("../../src/packages/package");
 
 describe("workspace state capture", () => {
   it("keeps public JSON exports portable while internal captures retain text roots", async (t) => {
@@ -11,7 +11,7 @@ describe("workspace state capture", () => {
     const buffer = editor.getBuffer();
     const publicState = JSON.parse(JSON.stringify(await lumine.captureState()));
     const state = publicState.project.buffers.find((item) => item.id === buffer.id);
-    const TextBuffer = require("../../src/text-buffer");
+    const TextBuffer = require("../../src/buffer/text-buffer");
     const restored = await TextBuffer.deserialize(state);
     try {
       assert.equal(restored.getText(), buffer.getText());

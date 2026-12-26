@@ -341,8 +341,8 @@ describe("Syntax system latency and resource benchmark", () => {
         if (!Number.isSafeInteger(configuration[key]) || configuration[key] < 1)
           throw new Error(`Invalid ${key}`);
       fs.mkdirSync(configuration.out, { recursive: true });
-      const Service = require("../src/syntax-worker-service");
-      const WorkerMode = require("../src/tree-sitter-worker-language-mode");
+      const Service = require("../src/syntax/worker/service");
+      const WorkerMode = require("../src/syntax/tree-sitter/worker-language-mode");
       await lumine.packages.activatePackage("language-javascript");
       const grammar = lumine.grammars.grammarForScopeName("source.js");
       const workspace = lumine.workspace.getElement();

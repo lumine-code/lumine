@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const windowZoom = require("../../src/window-zoom");
+const windowZoom = require("../../src/app/main/window-zoom");
 
 function contents(factor = 1) {
   return Object.assign(new EventEmitter(), {

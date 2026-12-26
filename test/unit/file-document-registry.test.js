@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-const FileDocumentRegistry = require("../../src/file-document-registry");
+const FileDocumentRegistry = require("../../src/workspace/items/file-document-registry");
 
 describe("FileDocumentRegistry", () => {
   let registry;

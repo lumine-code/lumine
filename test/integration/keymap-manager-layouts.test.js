@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const KeymapManager = require("../../src/keymap-manager");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
 const {
   buildElement,
   buildKeydownEvent,
@@ -93,7 +93,7 @@ describe("KeymapManager", () => {
         const target = buildElement('<div class="editor"></div>');
         const commands = [];
         keymapManager.onDidMatchBinding(({ binding }) => commands.push(binding.command));
-        currentKeymap = { ...require("../../src/us-keymap") };
+        currentKeymap = { ...require("../../src/commands/keymaps/us-keymap") };
         for (const [letter, character] of Object.entries({
           a: "ą",
           c: "ć",
@@ -137,7 +137,7 @@ describe("KeymapManager", () => {
       });
       it("keeps genuine Ctrl+Alt commands when AltGraph is absent or no variant is produced", () => {
         mockProcessPlatform("win32");
-        currentKeymap = require("../../src/us-keymap");
+        currentKeymap = require("../../src/commands/keymaps/us-keymap");
         const event = new KeyboardEvent("keydown", {
           key: "s",
           code: "KeyS",
@@ -170,7 +170,7 @@ describe("KeymapManager", () => {
       it("replays the original Windows AltGr text after an unmatched character chord", (t) => {
         t.mock.timers.enable({ apis: ["setTimeout"] });
         mockProcessPlatform("win32");
-        currentKeymap = { ...require("../../src/us-keymap") };
+        currentKeymap = { ...require("../../src/commands/keymaps/us-keymap") };
         currentKeymap.KeyZ = { ...currentKeymap.KeyZ, withAltGraph: "ż" };
         const target = buildElement('<div class="editor"></div>');
         const text = [];

@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const ActivationHooks = require("../../src/activation-hooks");
+const ActivationHooks = require("../../src/packages/activation-hooks");
 
 test("runs a hook once and reuses its readiness promise", async (t) => {
   const hooks = new ActivationHooks();

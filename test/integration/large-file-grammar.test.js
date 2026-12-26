@@ -3,8 +3,8 @@ afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const fs = require("@lumine-code/fs-plus");
-const Environment = require("../../src/environment");
-const TextBuffer = require("../../src/text-buffer");
+const Environment = require("../../src/app/renderer/environment");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 const mebibyte = 1048576;
 const limitForLength = (length) => (2 * length) / mebibyte;

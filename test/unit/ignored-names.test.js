@@ -2,7 +2,12 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 
-const { compile, merge, toRipgrepGlobArgs, toRipgrepGlobs } = require("../../src/ignored-names");
+const {
+  compile,
+  merge,
+  toRipgrepGlobArgs,
+  toRipgrepGlobs,
+} = require("../../src/project/ignored-names");
 
 describe("ignored names", () => {
   it("exposes cloneable background rules with the same matching semantics", () => {

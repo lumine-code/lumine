@@ -4,7 +4,7 @@ const { Readable } = require("stream");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("TextBuffer change origins", () => {

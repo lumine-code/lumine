@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const CommandRegistry = require("../../src/command-registry");
-const ScrollbarManager = require("../../src/scrollbar-manager");
+const CommandRegistry = require("../../src/commands/command-registry");
+const ScrollbarManager = require("../../src/ui/scroll/scrollbar-manager");
 
 describe("Scrollbar navigation commands", () => {
   let testMocks;

@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const ContextViewManager = require("../../src/context-view-manager");
-const { showMenuPopup } = require("../../src/menu-view");
+const ContextViewManager = require("../../src/commands/menus/context-view-manager");
+const { showMenuPopup } = require("../../src/commands/menus/menu-view");
 
 describe("shared native and popup choice presentation", () => {
   let fixture;

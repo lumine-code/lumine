@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { BrowserWindow, session } = require("electron");
-const LumineProtocolHandler = require("../../src/lumine-protocol-handler");
+const LumineProtocolHandler = require("../../src/app/main/lumine-protocol-handler");
 
 describe("Window package resources", () => {
   let directory, windows, handlers;

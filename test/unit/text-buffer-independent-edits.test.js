@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 describe("Independent edit batches", () => {
   const buffers = [];

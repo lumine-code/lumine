@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 describe("Bulk change event text", () => {
   it("derives inverse edits only when the old span is read, even after later edits", (t) => {
@@ -38,7 +38,7 @@ describe("Bulk change event text", () => {
   });
 
   it("shares the initial column patch while keeping saved-state and undo history independent", (t) => {
-    const { TextPatch } = require("../../src/text-model");
+    const { TextPatch } = require("../../src/text/model/text-model");
     const buffer = new TextBuffer({ text: "abc\n".repeat(80) });
     const insertions = t.mock.method(TextPatch, "fromColumnInsertions");
     const general = t.mock.method(TextPatch, "fromIndependentChanges");

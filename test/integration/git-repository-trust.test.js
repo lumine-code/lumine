@@ -4,13 +4,13 @@ const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const path = require("node:path");
 const ChildProcess = require("node:child_process");
-const GitHost = require("../../src/git-host");
-const GitRepositoryTrust = require("../../src/git-repository-trust");
-const { deferred } = require("../../src/file-watch-protocol");
+const GitHost = require("../../src/git/host/git-host");
+const GitRepositoryTrust = require("../../src/git/git-repository-trust");
+const { deferred } = require("../../src/platform/file-watch/protocol");
 const {
   assertRepositoryDescriptorAvailableAsync,
   discoverRepositoryDescriptorAsync,
-} = require("../../src/git-repository-descriptor");
+} = require("../../src/git/git-repository-descriptor");
 
 const globalConfigContents = [
   "[user]",

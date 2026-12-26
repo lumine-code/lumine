@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
 const { setTimeout: waitForTask } = require("node:timers/promises");
-const ViewRegistry = require("../../src/view-registry");
+const ViewRegistry = require("../../src/ui/view-registry");
 
 describe("ViewRegistry", () => {
   let registry = null;

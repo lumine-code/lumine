@@ -1,19 +1,19 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Query } = require("web-tree-sitter");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
 const {
   compileInjectionQuery,
   collectInjectionMatches,
-} = require("../../src/tree-sitter-injections");
-const { QueryBudgetExceeded } = require("../../src/tree-sitter-query-budget");
-const Point = require("../../src/point");
-const scopeRanges = require("../../src/syntax-scope-ranges");
+} = require("../../src/syntax/tree-sitter/injections");
+const { QueryBudgetExceeded } = require("../../src/syntax/tree-sitter/query/query-budget");
+const Point = require("../../src/text/point");
+const scopeRanges = require("../../src/syntax/analysis/scope-ranges");
 
 async function fixture(text = "[1,2,3]", language = "json") {
   const host = new Host();
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const file = require.resolve(`language-${language}/grammars/${language}.json`);
   const definition = require("@lumine-code/season").readFileSync(file);

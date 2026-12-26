@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const Environment = require("../../src/environment");
+const Environment = require("../../src/app/renderer/environment");
 const { calledWith, returns } = require("../helpers/environment");
 
 describe("Environment open project", () => {

@@ -1,7 +1,7 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const URIHandlerRegistry = require("../../src/uri-handler-registry");
+const URIHandlerRegistry = require("../../src/app/renderer/uri-handler-registry");
 
 // The object shape handlers receive is public API: it must stay compatible
 // with the output of Node's legacy `url.parse(uri, true)`.

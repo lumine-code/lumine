@@ -65,11 +65,14 @@ function parseArgs(argv) {
   return { packageRoots };
 }
 
-// The bundled set is defined by src/bundled-packages.js: every dependency
+// The bundled set is defined by src/packages/bundled-packages.js: every dependency
 // whose own manifest declares an engines.lumine range, resolved wherever the
 // copy lives.
 function bundledPackageDirs() {
-  const { scanBundledPackageNames, resolveBundledPackageDir } = require("../src/bundled-packages");
+  const {
+    scanBundledPackageNames,
+    resolveBundledPackageDir,
+  } = require("../src/packages/bundled-packages");
   return scanBundledPackageNames(ROOT)
     .map((name) => resolveBundledPackageDir(ROOT, name))
     .filter(Boolean);

@@ -3,9 +3,9 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const specClock = require("../../spec/helpers/test-clock")();
 const { ipcRenderer } = require("electron");
-const registerDefaultCommands = require("../../src/register-default-commands");
-const { SaveConflictedError } = require("../../src/pane");
-const Config = require("../../src/config");
+const registerDefaultCommands = require("../../src/commands/register-default-commands");
+const { SaveConflictedError } = require("../../src/workspace/panes/pane");
+const Config = require("../../src/config/config");
 
 describe("registerDefaultCommands", () => {
   const macOSOnlyCommands = [

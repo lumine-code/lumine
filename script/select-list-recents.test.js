@@ -5,8 +5,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { updateRecentItemIds } = require("../src/select-list-recents");
-const PackageStorage = require("../src/package-storage");
+const { updateRecentItemIds } = require("../src/ui/lists/select-list-recents");
+const PackageStorage = require("../src/packages/package-storage");
 
 test("record intent preserves newer stored entries and moves only its own ID", () => {
   const current = ["new", "old", "new"];

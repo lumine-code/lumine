@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
-const { Point } = require("../../src/text-buffer");
+const { Point } = require("../../src/buffer/text-buffer");
 const fs = require("node:fs");
 const path = require("node:path");
 const {

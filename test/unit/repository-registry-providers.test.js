@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 const temporaryDirectory = require("../helpers/temp-directory");
-const RepositoryRegistry = require("../../src/repository-registry");
-const ServiceHub = require("../../src/service-hub");
+const RepositoryRegistry = require("../../src/git/repository-registry");
+const ServiceHub = require("../../src/packages/service-hub");
 const {
   createRegistry,
   FakeRepository,

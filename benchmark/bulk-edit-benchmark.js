@@ -6,7 +6,7 @@ const args = process.argv.slice(2);
 const option = (key, fallback) =>
   args.includes(`--${key}`) ? args[args.indexOf(`--${key}`) + 1] : fallback;
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src/text-buffer"));
+const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
 const samples = Number(option("samples", 9)),
   warmups = Number(option("warmups", 3));
 const scenarios = [
@@ -117,14 +117,14 @@ for (const scenario of scenarios.filter(
     });
 }
 const files = [
-  "text-buffer.js",
-  "text-store.js",
-  "text-patch.js",
-  "marker-layer.js",
-  "helpers.js",
-  "piece-tree.js",
-  "marker-index.js",
-  "text-model.js",
+  "buffer/text-buffer.js",
+  "buffer/text-store.js",
+  "text/model/text-patch.js",
+  "buffer/markers/marker-layer.js",
+  "buffer/text-changes.js",
+  "text/model/piece-tree.js",
+  "text/model/marker-index.js",
+  "text/model/text-model.js",
 ].filter((file) => fs.existsSync(path.join(source, "src", file)));
 const report = {
   node: process.version,

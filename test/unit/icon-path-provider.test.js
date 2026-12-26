@@ -4,8 +4,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const createPathProvider = require("../../src/icon-path-provider");
-const { normalizeTarget } = require("../../src/icon-target");
+const createPathProvider = require("../../src/ui/icons/icon-path-provider");
+const { normalizeTarget } = require("../../src/ui/icons/icon-target");
 
 describe("the built-in path icon provider", () => {
   let provider;

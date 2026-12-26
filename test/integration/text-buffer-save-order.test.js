@@ -4,9 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Readable, Writable } = require("node:stream");
 const { Disposable } = require("@lumine-code/event-kit");
-const TextBuffer = require("../../src/text-buffer");
-const FileRecoveryService = require("../../src/file-recovery-service");
-const { SaveCancelledError } = require("../../src/save-errors");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const FileRecoveryService = require("../../src/app/main/file-recovery-service");
+const { SaveCancelledError } = require("../../src/buffer/save-errors");
 const temp = require("../../spec/text-buffer-helpers/temp");
 
 describe("TextBuffer save order", () => {

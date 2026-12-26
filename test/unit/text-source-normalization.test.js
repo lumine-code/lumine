@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
-const { normalizeLineEndings } = require("../../src/text-source-helpers");
+const { PieceTree } = require("../../src/text/model/text-model");
+const { normalizeLineEndings } = require("../../src/text/text-source");
 
 test("snapshot newline normalization agrees with native insertion semantics for every CR/LF seam", () => {
   const inputs = ["", "\r", "\n", "\r\n", "\r\r\n", "\n\r", "😀\r\nx\ry\n\r"];

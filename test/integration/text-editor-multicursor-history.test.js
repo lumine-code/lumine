@@ -1,6 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const MarkerLayer = require("../../src/marker-layer");
+const MarkerLayer = require("../../src/buffer/markers/marker-layer");
 
 describe("Multicursor history batching", () => {
   const editors = [];

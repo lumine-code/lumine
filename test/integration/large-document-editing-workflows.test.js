@@ -2,11 +2,11 @@ const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const Clipboard = require("../../src/clipboard");
-const clipboardBridge = require("../../src/clipboard-bridge");
-const { PieceTree } = require("../../src/text-model");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Clipboard = require("../../src/platform/os/clipboard");
+const clipboardBridge = require("../../src/platform/os/clipboard-bridge");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 function random(seed) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
@@ -527,7 +527,7 @@ describe("Large document editing workflow differentials", () => {
       { reversed: true },
     );
     const before = selections(editor),
-      finalizers = require("../../src/text-buffer-marker-finalizers");
+      finalizers = require("../../src/buffer/markers/marker-finalizers");
     const failure = new Error("Rejected marker finalization");
     const lease = finalizers.register(buffer, () => {
       assert.equal(editor.getSelections().length, 1);
@@ -577,7 +577,7 @@ describe("Large document editing workflow differentials", () => {
     let calls = 0;
     const update = testContext.mock.fn();
     const subscription = editor.selectionsMarkerLayer.onDidUpdate(update);
-    const lease = require("../../src/text-buffer-marker-finalizers").register(buffer, () => {
+    const lease = require("../../src/buffer/markers/marker-finalizers").register(buffer, () => {
       calls++;
       for (const mutation of [
         () => buffer.append("bad"),
@@ -643,7 +643,7 @@ describe("Large document editing workflow differentials", () => {
     ]);
     const before = selections(editor),
       failure = new Error("Finalizer stopped edit");
-    const lease = require("../../src/text-buffer-marker-finalizers").register(buffer, () => {
+    const lease = require("../../src/buffer/markers/marker-finalizers").register(buffer, () => {
       throw failure;
     });
     try {
@@ -758,7 +758,7 @@ describe("Large document editing workflow differentials", () => {
         states.map(({ buffer }) => buffer.prepareReplaceAllMatches(/^x/, "")),
       );
       const lease = failed
-        ? require("../../src/text-buffer-marker-finalizers").register(states[0].buffer, () => {
+        ? require("../../src/buffer/markers/marker-finalizers").register(states[0].buffer, () => {
             throw Error("Coordinated marker observer failed");
           })
         : null;

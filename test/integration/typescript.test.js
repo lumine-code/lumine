@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const CompileCache = require("../../src/compile-cache");
-const { requireModule } = require("../../src/module-utils");
+const CompileCache = require("../../src/platform/loader/compile-cache");
+const { requireModule } = require("../../src/platform/loader/require-module");
 
 describe("TypeScript transpiler support", function () {
   const fixtureDirectory = path.join(

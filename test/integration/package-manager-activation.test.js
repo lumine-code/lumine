@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Package = require("../../src/package");
+const Package = require("../../src/packages/package");
 const { Disposable } = require("lumine");
 
 describe("PackageManager", () => {

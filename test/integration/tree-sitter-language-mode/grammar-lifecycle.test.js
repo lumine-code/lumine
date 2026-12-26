@@ -1,6 +1,6 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const GrammarRegistry = require("../../../src/grammar-registry");
+const GrammarRegistry = require("../../../src/syntax/grammar-registry");
 const {
   useGrammars,
   attachLanguageMode,

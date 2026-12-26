@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
 const season = require("@lumine-code/season");
 
 async function setup(t, text, blocked, configure) {
@@ -12,7 +12,7 @@ async function setup(t, text, blocked, configure) {
     const file = require.resolve(`language-${language}/grammars/${language}.json`);
     return { file, definition: season.readFileSync(file) };
   });
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   await host.dispatch("environment", {
     version: 1,
@@ -68,7 +68,7 @@ async function pointQuery(host, data, kind, coordinates, { signal, full = false 
     full
       ? {
           ...data,
-          module: require.resolve("../../src/syntax-analysis-operations"),
+          module: require.resolve("../../src/syntax/analysis/operations"),
           method: "points",
           params,
         }

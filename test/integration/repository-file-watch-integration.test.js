@@ -7,9 +7,9 @@ const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { Emitter } = require("@lumine-code/event-kit");
-const FileWatchService = require("../../src/file-watch-service");
-const GitRepositoryProvider = require("../../src/git-repository-provider");
-const RepositoryRegistry = require("../../src/repository-registry");
+const FileWatchService = require("../../src/platform/file-watch/service");
+const GitRepositoryProvider = require("../../src/git/providers/repository-provider");
+const RepositoryRegistry = require("../../src/git/repository-registry");
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 

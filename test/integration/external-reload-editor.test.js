@@ -3,9 +3,9 @@ const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const { Readable } = require("stream");
 const { Disposable } = require("@lumine-code/event-kit");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
-const Pane = require("../../src/pane");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const Pane = require("../../src/workspace/panes/pane");
 
 describe("external reloads in text editors", () => {
   let source, buffer, editors, panes;

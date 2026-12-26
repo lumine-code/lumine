@@ -90,7 +90,7 @@ let options = {
       // .ico/.cmd/.sh via win.extraResources, and the .nsh files are compiled into
       // the NSIS installer. Nothing reads resources/win/ at runtime, so keep it
       // out of app.asar on every platform. resources/app-icons/ must stay -- that
-      // one IS read from inside the asar, by src/lumine-window.js.
+      // one IS read from inside the asar, by src/app/main/lumine-window.js.
       // Listing an icon in extraResources also excludes its source from app.asar,
       // so keep the runtime PNGs only in this files set.
       "!resources/win/",
@@ -103,7 +103,7 @@ let options = {
       // every shipped build. They live beside lumine.svg because that is where
       // script/generate-branding.js derives them from and where anyone looking
       // for the logo will look. lumine-safe.png/lumine-dev.png are NOT excluded
-      // here -- those are real runtime app art, read by src/lumine-window.js.
+      // here -- those are real runtime app art, read by src/app/main/lumine-window.js.
       "!resources/app-icons/lumine-raw.png",
       "!resources/app-icons/lumine-square*.*",
       // resources/brand/ is README/marketing art (wallpaper, banner, install
@@ -374,7 +374,7 @@ let options = {
     sign: false,
     fileOptions: {
       extraResources: [
-        // Unpacked so the Windows shell integration (src/win-shell.js) can point
+        // Unpacked so the Windows shell integration (src/platform/os/win-shell.js) can point
         // a registry DefaultIcon at a real path; files inside app.asar can't.
         { from: "resources/win/file.ico", to: "file.ico" },
         { from: "resources/win/lumine.cmd", to: `${baseName}.cmd` },

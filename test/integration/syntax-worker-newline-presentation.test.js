@@ -1,8 +1,8 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const InlineMode = require("../../src/tree-sitter-language-mode");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const InlineMode = require("../../src/syntax/tree-sitter/language-mode");
 
 describe("Worker newline presentation", () => {
   beforeEach(async () => {

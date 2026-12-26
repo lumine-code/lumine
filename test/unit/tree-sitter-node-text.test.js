@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Node, TreeCursor } = require("web-tree-sitter");
-const { textRangeReader } = require("../../src/tree-sitter-node-text");
-const { withPredicateTextBudget } = require("../../src/tree-sitter-query-budget");
+const { textRangeReader } = require("../../src/syntax/tree-sitter/node-text");
+const { withPredicateTextBudget } = require("../../src/syntax/tree-sitter/query/query-budget");
 const { constants } = require("node:buffer");
 
 for (const [prototype, name] of [

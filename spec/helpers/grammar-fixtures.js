@@ -1,10 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const completeCleanup = require("../../src/complete-cleanup");
-const GrammarRegistry = require("../../src/grammar-registry");
-const TextBuffer = require("../../src/text-buffer");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
+const completeCleanup = require("../../src/base/complete-cleanup");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 
 // A private inline registry exposes the real syntax tree and queries without
 // sharing the editor's grammar objects, injection registrations or query caches.

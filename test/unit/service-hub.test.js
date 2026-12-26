@@ -1,6 +1,6 @@
 const { describe, beforeEach, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const ServiceHub = require("../../src/service-hub");
+const ServiceHub = require("../../src/packages/service-hub");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 
 function returningInOrder(values) {

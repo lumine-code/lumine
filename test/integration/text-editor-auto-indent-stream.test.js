@@ -1,9 +1,9 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
-const { autoIndentRanges } = require("../../src/text-editor-auto-indent");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
+const { autoIndentRanges } = require("../../src/editor/operations/auto-indent");
 
 describe("Streamed editor indentation", () => {
   let editor;

@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const BoundedJsonLines = require("../../src/bounded-json-lines");
+const BoundedJsonLines = require("../../src/base/bounded-json-lines");
 
 test("JSON message budgets apply before joining split chunks", () => {
   const messages = [];

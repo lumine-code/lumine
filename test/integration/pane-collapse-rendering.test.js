@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const PaneContainer = require("../../src/pane-container");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const { roundToPhysicalPixelBoundary } = require("../../src/text-editor-component-helpers");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { roundToPhysicalPixelBoundary } = require("../../src/editor/view/component-helpers");
 const { conditionPromise, timeoutPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("text editor rendering after a split pane closes", () => {

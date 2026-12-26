@@ -3,7 +3,10 @@ const assert = require("node:assert/strict");
 const childProcess = require("node:child_process");
 const { EventEmitter, once } = require("node:events");
 const net = require("node:net");
-const { terminateOwnedProcess, terminateWindowsProcessTree } = require("../../src/process-tree");
+const {
+  terminateOwnedProcess,
+  terminateWindowsProcessTree,
+} = require("../../src/platform/process/process-tree");
 
 const windows = process.platform === "win32";
 

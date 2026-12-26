@@ -1,8 +1,8 @@
 const { describe, beforeEach, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Package = require("../../src/package");
-const PackageManager = require("../../src/package-manager");
+const Package = require("../../src/packages/package");
+const PackageManager = require("../../src/packages/package-manager");
 const fs = require("@lumine-code/fs-plus");
 const { Disposable } = require("lumine");
 

@@ -3,9 +3,9 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
-const { SaveCancelledError } = require("../../src/save-errors");
+const { SaveCancelledError } = require("../../src/buffer/save-errors");
 
 describe("file document moves", () => {
   let root;

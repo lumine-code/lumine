@@ -1,6 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const Environment = require("../../src/environment");
+const Environment = require("../../src/app/renderer/environment");
 const {
   calledWith,
   returns,

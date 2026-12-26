@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const DeserializerManager = require("../../src/deserializer-manager");
+const DeserializerManager = require("../../src/packages/deserializer-manager");
 
 describe("DeserializerManager", function () {
   let manager = null;

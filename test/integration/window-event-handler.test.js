@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
-const KeymapManager = require("../../src/keymap-manager");
-const WindowEventHandler = require("../../src/window-event-handler");
-const trackPaneFocus = require("../../src/pane-focus");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
+const WindowEventHandler = require("../../src/app/renderer/window-event-handler");
+const trackPaneFocus = require("../../src/workspace/panes/pane-focus");
 const { Emitter } = require("@lumine-code/event-kit");
 
 describe("WindowEventHandler", () => {

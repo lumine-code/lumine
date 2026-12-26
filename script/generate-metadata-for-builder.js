@@ -4,7 +4,7 @@ const CSON = require("@lumine-code/season");
 const fs = require("@lumine-code/fs-plus");
 const normalizePackageData = require("normalize-package-data");
 const path = require("path");
-const { scanBundledPackageNames } = require("../src/bundled-packages");
+const { scanBundledPackageNames } = require("../src/packages/bundled-packages");
 
 const objectFileExtensions = ["json", "jsonc"];
 

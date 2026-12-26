@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const ContextMenuManager = require("../../src/context-menu-manager");
+const ContextMenuManager = require("../../src/commands/menus/context-menu-manager");
 
 describe("ContextMenuManager", function () {
   let [contextMenu, menuManager, parent, child, grandchild] = [];

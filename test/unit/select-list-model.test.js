@@ -2,7 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
-const SelectListModel = require("../../src/select-list-model");
+const SelectListModel = require("../../src/ui/lists/select-list-model");
 
 describe("SelectListModel", () => {
   it("rejects preparation cancelled by the final identity callback", async () => {

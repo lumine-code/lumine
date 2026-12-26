@@ -2,9 +2,9 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const Project = require("../../src/project");
-const GitRepository = require("../../src/git-repository");
-const RepositoryRegistry = require("../../src/repository-registry");
+const Project = require("../../src/project/project");
+const GitRepository = require("../../src/git/git-repository");
+const RepositoryRegistry = require("../../src/git/repository-registry");
 
 function deferred() {
   let resolve;

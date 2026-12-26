@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const FindParentDir = require("../../src/find-parent-dir");
-const { resolveBundledPackageDir } = require("../../src/bundled-packages");
+const FindParentDir = require("../../src/platform/find-parent-dir");
+const { resolveBundledPackageDir } = require("../../src/packages/bundled-packages");
 
 function readManifest(directory) {
   try {

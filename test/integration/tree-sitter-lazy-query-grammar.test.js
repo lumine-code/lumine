@@ -5,7 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { Disposable } = require("@lumine-code/event-kit");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 
 function deferred() {
   let resolve;

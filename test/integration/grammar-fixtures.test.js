@@ -26,7 +26,7 @@ it("parses the same descriptor twice without replacing the editor's grammar", as
 });
 
 it("cleans up an isolated grammar when creating the language mode fails", async (t) => {
-  const Registry = require("../../src/grammar-registry");
+  const Registry = require("../../src/syntax/grammar-registry");
   let fixture;
   t.mock.method(Registry.prototype, "languageModeForGrammarAndBuffer", (grammar, buffer) => {
     fixture = { grammar, buffer };

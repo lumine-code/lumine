@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const MarkerLayer = require("../../src/marker-layer");
-const Point = require("../../src/point");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const MarkerLayer = require("../../src/buffer/markers/marker-layer");
+const Point = require("../../src/text/point");
 
 const Flags = { touch: 1, inside: 2, overlap: 4, surround: 8 };
 const Strategies = ["never", "surround", "overlap", "inside", "touch", "custom"];

@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const RowSequence = require("../../src/row-sequence");
-const ScreenLineCache = require("../../src/screen-line-cache");
+const RowSequence = require("../../src/buffer/display/row-sequence");
+const ScreenLineCache = require("../../src/buffer/display/screen-line-cache");
 
 function randomGenerator(seed) {
   return (maximum) => {

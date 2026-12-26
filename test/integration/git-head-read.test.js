@@ -2,10 +2,10 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const path = require("path");
-const GitRepository = require("../../src/git-repository");
-const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
-const GitRepositoryRefsProvider = require("../../src/git-repository-refs-provider");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
+const GitRepository = require("../../src/git/git-repository");
+const GitRepositoryOperationProvider = require("../../src/git/providers/operation-provider");
+const GitRepositoryRefsProvider = require("../../src/git/providers/refs-provider");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
 
 describe("fresh Git HEAD reads", () => {
   it("queries just the symbolic ref and resolved object ID", async (t) => {

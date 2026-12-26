@@ -2,8 +2,8 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../src/text-editor");
-const TextEditorComponent = require("../src/text-editor-component");
+const TextEditor = require("../src/editor/text-editor");
+const TextEditorComponent = require("../src/editor/view/text-editor-component");
 
 const frame = () => new Promise(requestAnimationFrame);
 

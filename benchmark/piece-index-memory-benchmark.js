@@ -18,7 +18,7 @@ const instrument = (Type) =>
     },
   });
 const isolated = { exports: {} };
-vm.runInNewContext(fs.readFileSync(require.resolve("../src/piece-tree"), "utf8"), {
+vm.runInNewContext(fs.readFileSync(require.resolve("../src/text/model/piece-tree"), "utf8"), {
   module: isolated,
   Uint16Array: instrument(Uint16Array),
   Uint32Array: instrument(Uint32Array),

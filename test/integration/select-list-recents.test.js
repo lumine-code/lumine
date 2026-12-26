@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const PackageStorage = require("../../src/package-storage");
+const PackageStorage = require("../../src/packages/package-storage");
 const { updateRecentItemIds } = require("lumine");
 
 describe("select-list recent intents across independent windows", () => {

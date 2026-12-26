@@ -6,7 +6,7 @@ Replaces the built-in project search for directories a package understands bette
 | ----------- | ------------------------------------------------------- |
 | Version     | `1.0.0`                                                 |
 | Provided by | `provideWorkspaceSearchProvider()` returning a searcher |
-| Consumed by | core, in `src/workspace.js`                             |
+| Consumed by | core, in `src/workspace/workspace.js`                   |
 | Owner       | the editor itself                                       |
 
 **Nothing provides this today.** It is an open extension point: a remote filesystem, a database-backed project, or an index a package maintains can answer `lumine.workspace.scan` for its own directories while ripgrep keeps handling the rest.

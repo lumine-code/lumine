@@ -12,7 +12,7 @@ const {
   assertKnownOperation,
   reviveError,
   serializeError,
-} = require("../../src/git-host-protocol");
+} = require("../../src/git/host/protocol");
 const {
   GIT_HOST_STREAM_MAX_BYTES,
   GIT_HOST_STREAM_MAX_RECORDS,
@@ -25,7 +25,7 @@ const {
   prepareSnapshotStream,
   streamManifest,
   validateRequestStreamManifest,
-} = require("../../src/git-host-stream");
+} = require("../../src/git/host/stream");
 
 function reassemble(plan) {
   const descriptors = plan.streams.map(streamManifest);

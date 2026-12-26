@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { usesSyntaxIndentation } = require("../../src/typing-indentation-rules");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const { usesSyntaxIndentation } = require("../../src/syntax/typing-indentation-rules");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 test("plain indentation requires proof across all possible injection grammars", () => {
   const plain = { queryPaths: {} };

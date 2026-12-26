@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
-const TextBuffer = require("../src/text-buffer");
-const TextEditor = require("../src/text-editor");
-const TextEditorComponent = require("../src/text-editor-component");
-const { isWrapBoundary } = require("../src/text-utils");
+const TextBuffer = require("../src/buffer/text-buffer");
+const TextEditor = require("../src/editor/text-editor");
+const TextEditorComponent = require("../src/editor/view/text-editor-component");
+const { isWrapBoundary } = require("../src/text/unicode");
 
 const LINE_LENGTHS = (process.env.LUMINE_LONG_LINE_BENCHMARK_LENGTHS || "10000,250000")
   .split(",")

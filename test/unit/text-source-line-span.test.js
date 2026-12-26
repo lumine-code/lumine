@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const PieceTree = require("../../src/piece-tree");
+const PieceTree = require("../../src/text/model/piece-tree");
 
 test("longest LF-delimited span follows shared joins, edits and CRLF boundaries", () => {
   let text = "a\r\nb\n" + "x".repeat(40000) + "\r\nend",

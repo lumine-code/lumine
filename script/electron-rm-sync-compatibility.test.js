@@ -14,7 +14,7 @@ const {
   createSafeRmSync,
   install,
   isApplicable,
-} = require("../src/electron-rm-sync-compatibility");
+} = require("../src/platform/electron-rm-sync-compatibility");
 const safeRmSync = createSafeRmSync();
 
 function fixture(t) {
@@ -216,7 +216,7 @@ test("keeps drive-relative recursion under the validated drive current directory
 test("accepts Node file URLs in a renderer realm with a different global URL constructor", (t) => {
   const target = path.join(fixture(t), "renderer-url.txt");
   fs.writeFileSync(target, "synthetic");
-  const filename = require.resolve("../src/electron-rm-sync-compatibility");
+  const filename = require.resolve("../src/platform/electron-rm-sync-compatibility");
   const context = { require, process, Buffer, module: { exports: {} }, URL: class RendererURL {} };
   vm.runInNewContext(fs.readFileSync(filename, "utf8"), context, { filename });
   context.module.exports.createSafeRmSync()(pathToFileURL(target));

@@ -27,7 +27,7 @@ XPStyle on
   WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "InstallLocation" "$INSTDIR"
 !macroend
 
-; Match the literal command written by src/win-shell.js before removing a key.
+; Match the literal command written by src/platform/os/win-shell.js before removing a key.
 ; An empty command is a broken registration; another installation's valid
 ; command must survive this uninstall. Never remove entries during an update.
 !macro RemoveLumineShellEntry ROOT_KEY COMMAND_SUBKEY ARG
@@ -49,7 +49,7 @@ XPStyle on
     ; install steps, ultimately removing Lumine from the PATH
     ${un.EnvVarUpdate} $0 "PATH" "R" "HKCU" "$INSTDIR\resources"
 
-    ; Key names and command placeholders must match src/win-shell.js.
+    ; Key names and command placeholders must match src/platform/os/win-shell.js.
     !insertmacro RemoveLumineShellEntry "Software\Classes\*\shell\${PRODUCT_NAME}" "command" "%1"
     !insertmacro RemoveLumineShellEntry "Software\Classes\Directory\shell\${PRODUCT_NAME}" "command" "%1"
     !insertmacro RemoveLumineShellEntry "Software\Classes\Directory\background\shell\${PRODUCT_NAME}" "command" "%V"

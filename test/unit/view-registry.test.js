@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { setTimeout: delay } = require("node:timers/promises");
-const ViewRegistry = require("../../src/view-registry");
+const ViewRegistry = require("../../src/ui/view-registry");
 
 function presentation(visibilityState = "visible") {
   const window = new EventTarget();

@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
-const { Range } = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const TextEditor = require("../../src/editor/text-editor");
+const { Range } = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 describe("Selection", () => {
   let buffer, editor, selection;

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const {
   isWindowStatePersistenceEnabled,
   windowStateOptions,
-} = require("../../src/window-state-persistence");
+} = require("../../src/app/main/window-state-persistence");
 
 test("only ordinary desktop windows persist native state", () => {
   assert.equal(isWindowStatePersistenceEnabled({}, {}), true);

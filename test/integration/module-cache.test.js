@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const Module = require("module");
 const fs = require("@lumine-code/fs-plus");
-const ModuleCache = require("../../src/module-cache");
+const ModuleCache = require("../../src/platform/loader/module-cache");
 
 describe("ModuleCache", function () {
   beforeEach((t) => {

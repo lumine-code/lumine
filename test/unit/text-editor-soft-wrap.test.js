@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { constants } = require("node:buffer");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const policy = require("../../src/document-cost-policy");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const policy = require("../../src/editor/document-cost-policy");
 
 function splitEditors(t) {
   const clipboard = TextEditor.clipboard;

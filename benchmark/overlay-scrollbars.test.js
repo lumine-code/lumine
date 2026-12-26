@@ -8,7 +8,7 @@ const { createHash } = require("node:crypto");
 
 const baselineDirectory = process.env.LUMINE_OVERLAY_BENCHMARK_BASELINE;
 const baseline = !!baselineDirectory;
-const sourceDirectory = path.join(__dirname, "..", "src");
+const sourceDirectory = path.join(__dirname, "..", "src", "ui", "scroll");
 const coreRequire = createRequire(path.join(sourceDirectory, "scrollbar-manager.js"));
 const sourceHashes = Object.fromEntries(
   ["overlay-scrollbar", "scrollbar-manager"].map((name) => [
@@ -40,10 +40,12 @@ function loadFrozen(name) {
   return exported.exports;
 }
 
-runtime = baseline ? loadFrozen("overlay-scrollbar") : require("../src/overlay-scrollbar");
+runtime = baseline
+  ? loadFrozen("overlay-scrollbar")
+  : require("../src/ui/scroll/overlay-scrollbar");
 const ScrollbarManager = baseline
   ? loadFrozen("scrollbar-manager")
-  : require("../src/scrollbar-manager");
+  : require("../src/ui/scroll/scrollbar-manager");
 const results = [];
 const chromeStyle = fs.readFileSync(
   path.join(__dirname, "..", "static", "core-ui", "scrollbars.css"),

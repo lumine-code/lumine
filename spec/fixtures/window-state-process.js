@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { app, BrowserWindow, screen } = require("electron");
-const WindowStateStore = require("../../src/window-state-store");
-const { windowStateOptions } = require("../../src/window-state-persistence");
+const WindowStateStore = require("../../src/app/main/window-state-store");
+const { windowStateOptions } = require("../../src/app/main/window-state-persistence");
 
 const name = "lumine-window-restart-spec";
 const stage = process.env.LUMINE_WINDOW_STATE_STAGE;

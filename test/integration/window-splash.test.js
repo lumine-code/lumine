@@ -5,7 +5,7 @@ const {
   readWindowSplash,
   showWindowSplash,
   removeWindowSplash,
-} = require("../../src/window-splash");
+} = require("../../src/app/renderer/window-splash");
 
 function presentation(value) {
   const entries = new Map([["lumine:window-splash", value]]);

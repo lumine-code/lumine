@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
-const WindowStateStore = require("../../src/window-state-store");
+const WindowStateStore = require("../../src/app/main/window-state-store");
 
 const INITIAL_BOUNDS = { x: 120, y: 80, width: 900, height: 700 };
 const snapshot = (overrides = {}) => ({

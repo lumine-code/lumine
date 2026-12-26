@@ -1,6 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeText, serializeMetadata, hashText } = require("../../src/clipboard-text");
+const {
+  normalizeText,
+  serializeMetadata,
+  hashText,
+} = require("../../src/platform/os/clipboard-text");
 const crypto = require("node:crypto");
 
 test("clipboard newline expansion is checked before replacement", () => {

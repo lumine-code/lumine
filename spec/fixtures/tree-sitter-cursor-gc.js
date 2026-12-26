@@ -35,7 +35,7 @@ async function main() {
     nativeDeletes++;
     return Reflect.apply(nativeDelete, this, args);
   };
-  require("../../src/tree-sitter-cursor");
+  require("../../src/syntax/tree-sitter/cursor");
   {
     const tree = parser.parse("const value = 1;");
     const cursor = tree.walk();
@@ -106,7 +106,7 @@ async function main() {
     const cursor = tree.walk();
     const move = cursor.gotoFirstChild;
     const copy = cursor.copy;
-    const runtime = require("../../src/tree-sitter-runtime");
+    const runtime = require("../../src/syntax/tree-sitter/runtime");
     const previous = runtime.failure;
     const before = nativeDeletes;
     runtime.failure = new Error("isolated fixture runtime failure");

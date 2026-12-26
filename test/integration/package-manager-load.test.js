@@ -1,9 +1,9 @@
 const { describe, beforeEach, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const Package = require("../../src/package");
+const Package = require("../../src/packages/package");
 const { Disposable } = require("lumine");
 const { mockLocalStorage } = require("../../spec/helpers/mock-local-storage");
-const ModuleCache = require("../../src/module-cache");
+const ModuleCache = require("../../src/platform/loader/module-cache");
 
 describe("PackageManager", () => {
   describe("::loadPackage(name)", () => {

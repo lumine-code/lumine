@@ -4,7 +4,7 @@ const {
   roundToPhysicalPixelBoundary,
   UPDATE_MODE_NORMAL,
   UPDATE_MODE_SCROLL_TILES,
-} = require("../../src/text-editor-component-helpers");
+} = require("../../src/editor/view/component-helpers");
 const {
   assertPixels,
   useEditorComponents,
@@ -919,7 +919,7 @@ describe("TextEditorComponent", () => {
     });
 
     it("keeps native disposal out of the wheel event and subsequent animation frames", (t) => {
-      const { idleDisposals } = require("../../src/idle-disposal-queue");
+      const { idleDisposals } = require("../../src/base/idle-disposal-queue");
       const { component } = buildSmoothComponent();
       const activity = t.mock.method(idleDisposals, "didInteract");
       component.didMouseWheel({ deltaY: 80, preventDefault() {} });

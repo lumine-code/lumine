@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const { isDeepStrictEqual } = require("node:util");
-const { HistoryManager, HistoryProject } = require("../../src/history-manager");
-const StateStore = require("../../src/state-store");
+const { HistoryManager, HistoryProject } = require("../../src/workspace/history-manager");
+const StateStore = require("../../src/session/state-store");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 // Capture the original before the global helper spies on the prototype. Only
 // these managers write to the isolated test table; real window history stays

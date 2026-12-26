@@ -4,10 +4,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
-const RipgrepFileCrawler = require("../src/ripgrep-file-crawler");
-const WorkspaceSearch = require("../src/workspace-search");
-const TextEditor = require("../src/text-editor");
-const TextEditorComponent = require("../src/text-editor-component");
+const RipgrepFileCrawler = require("../src/project/search/ripgrep-file-crawler");
+const WorkspaceSearch = require("../src/project/search/workspace-search");
+const TextEditor = require("../src/editor/text-editor");
+const TextEditorComponent = require("../src/editor/view/text-editor-component");
 
 const frame = () => new Promise(requestAnimationFrame);
 

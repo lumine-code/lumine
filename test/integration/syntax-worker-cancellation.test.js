@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const NullMode = require("../../src/null-language-mode");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const NullMode = require("../../src/syntax/null-language-mode");
 
 describe("Syntax worker cancellation boundaries", () => {
   let service, editor, mode;

@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
 const fs = require("@lumine-code/fs-plus");
-const Project = require("../../src/project");
-const RepositoryDiscovery = require("../../src/repository-discovery");
-const GitRepository = require("../../src/git-repository");
-const ProjectDirectory = require("../../src/project-directory");
+const Project = require("../../src/project/project");
+const RepositoryDiscovery = require("../../src/git/repository-discovery");
+const GitRepository = require("../../src/git/git-repository");
+const ProjectDirectory = require("../../src/project/project-directory");
 
 describe("Project repositories", () => {
   const specRoot = path.resolve(__dirname, "../../spec");

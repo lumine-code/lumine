@@ -4,9 +4,9 @@ const { promises: fs, utimesSync, writeFileSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const RipgrepDirectorySearcher = require("../../src/ripgrep-directory-searcher");
-const { fingerprint, plans } = require("../../src/project-search-replacements");
-const replace = require("../../src/replace-handler");
+const RipgrepDirectorySearcher = require("../../src/project/search/ripgrep-directory-searcher");
+const { fingerprint, plans } = require("../../src/project/search/project-search-replacements");
+const replace = require("../../src/project/search/replace-handler");
 
 const replacementSearchOptions = {
   inclusions: [],

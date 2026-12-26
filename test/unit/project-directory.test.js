@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const ProjectDirectory = require("../../src/project-directory");
+const ProjectDirectory = require("../../src/project/project-directory");
 
 describe("ProjectDirectory", () => {
   it("keeps the filesystem root as an absolute directory", () => {

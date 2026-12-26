@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const babelCompiler = require("../../src/babel");
-const CompileCache = require("../../src/compile-cache");
+const babelCompiler = require("../../src/platform/loader/babel");
+const CompileCache = require("../../src/platform/loader/compile-cache");
 const { compile } = babelCompiler;
 
 describe("CompileCache", () => {

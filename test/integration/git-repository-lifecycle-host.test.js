@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const GitHost = require("../../src/git-host");
-const GitRepository = require("../../src/git-repository");
+const GitHost = require("../../src/git/host/git-host");
+const GitRepository = require("../../src/git/git-repository");
 
 describe("Git repository lifecycle through the real worker", () => {
   let repositories;

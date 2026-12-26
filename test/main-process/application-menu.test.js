@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { Menu } = require("electron");
 const { EventEmitter } = require("events");
 
-const MacApplicationMenu = require("../../src/application-menu");
+const MacApplicationMenu = require("../../src/commands/menus/mac-application-menu");
 
 describe("MacApplicationMenu", () => {
   const humanized = (windows) => (process.platform === "darwin" ? windows.darwin : windows.other);

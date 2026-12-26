@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Broker = require("../../src/embedded-pane-keymap-broker");
+const Broker = require("../../src/app/main/embedded-pane-keymap-broker");
 
 describe("embedded pane native keymap broker", () => {
   let broker, dispatch, replay;

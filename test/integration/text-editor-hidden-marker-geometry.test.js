@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
 
 describe("Screen marker notifications in hidden editors", () => {
   let editor, buffer;

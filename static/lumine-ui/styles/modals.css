@@ -128,7 +128,7 @@ lumine-panel.modal {
  * Modal breadcrumbs
  * --------------------------------------------------
  * One strip per window, rendered by the workspace's modal flow (see
- * src/modal-flow.js) and anchored flush above the modal card; the flow sets
+ * src/ui/dialogs/modal-flow.js) and anchored flush above the modal card; the flow sets
  * left/top/max-width from the card's measured rect.
  */
 

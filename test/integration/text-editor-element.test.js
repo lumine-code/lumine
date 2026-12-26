@@ -1,7 +1,7 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
-const TextEditorElement = require("../../src/text-editor-element");
+const TextEditor = require("../../src/editor/text-editor");
+const TextEditorElement = require("../../src/editor/view/text-editor-element");
 
 describe("TextEditorElement", () => {
   let testContent;

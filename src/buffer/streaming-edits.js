@@ -1,0 +1,133 @@
+const { PieceTree } = require("../text/model/text-model");
+const TextStore = require("./text-store");
+const Range = require("../text/range");
+const { buildReplacement } = require("./search/document-search");
+const { normalizeLineEndings } = require("../text/text-source");
+
+function* synchronousBatches(edits) {
+  let batch = [];
+  for (const edit of edits) {
+    if (Array.isArray(edit)) {
+      if (batch.length) {
+        yield batch;
+        batch = [];
+      }
+      yield edit;
+    } else {
+      batch.push(edit);
+      if (batch.length === 64) {
+        yield batch;
+        batch = [];
+      }
+    }
+  }
+  if (batch.length) yield batch;
+}
+
+// Adapt ordered edits to the same bounded builder and marker geometry used by
+// replacement. Large inputs retain compressed geometry, not replacement objects.
+async function prepareTextEdits(buffer, source, edits, options, onReplacement, check) {
+  // Keep a bounded transport journal independently of the parser's smaller
+  // incremental-parse budget. Distant cursors must not retransmit untouched
+  // document spans merely because parsing elects to restart.
+  let journal = [],
+    store = new TextStore(source, { wordIndex: false }),
+    delta = 0,
+    firstChangedIndex,
+    lastChangedIndex;
+  let deadline;
+  const session = {
+    check,
+    async *batches() {
+      let previousStart = -1;
+      let previousEnd = 0;
+      let batch = [];
+      const input = edits[Symbol.asyncIterator] ? edits : synchronousBatches(edits);
+      for await (const entry of input) {
+        check();
+        const entries = Array.isArray(entry) ? entry : [entry];
+        if (entries.length > 1024)
+          throw new RangeError("Text edit batches are limited to 1024 entries");
+        for (const edit of entries) {
+          // Begin the budget when the producer supplies real work, not while
+          // its first asynchronous batch (for example indentation) is pending.
+          deadline ??= performance.now() + 4;
+          if (performance.now() >= deadline) {
+            await new Promise((resolve) => setImmediate(resolve));
+            deadline = performance.now() + 4;
+          }
+          check();
+          const requested = Range.fromObject(edit.range);
+          const range = buffer.clipRange(requested);
+          if (!range.isEqual(requested))
+            throw new RangeError("Text edit range is outside the source document");
+          const start = source.offsetAt(range.start);
+          const end = source.offsetAt(range.end);
+          if (start < previousEnd || start <= previousStart)
+            throw new RangeError("Streaming text edits must be ordered and disjoint");
+          let text = edit.text;
+          if (typeof text !== "string" && !(text instanceof PieceTree))
+            throw new TypeError("Text edits require a string or immutable snapshot");
+          if (options.normalizeLineEndings) {
+            const ending =
+              buffer.getPreferredLineEnding() ||
+              buffer.lineEndingForRow(range.start.row) ||
+              buffer.lineEndingForRow(range.start.row - 1);
+            if (ending) text = normalizeLineEndings(text, ending);
+          }
+          previousStart = start;
+          previousEnd = end;
+          const replacement = typeof text === "string" ? new PieceTree(text) : text;
+          if (source.subtext(start, end).equals(replacement)) continue;
+          firstChangedIndex ??= start;
+          lastChangedIndex = end;
+          if (journal) {
+            if (journal.length === 4096) {
+              journal = null;
+              store = null;
+            } else {
+              const current = store.getTextSnapshot();
+              const prepared = store.prepareEditFromChange({
+                newStart: current.positionAt(start + delta),
+                oldStart: current.positionAt(start + delta),
+                oldEnd: current.positionAt(end + delta),
+                oldTextSource: current.subtext(start + delta, end + delta),
+                newTextSource: replacement,
+              });
+              journal.push(buffer.changeEventForPreparedEdit(prepared.getChange(), "edit"));
+              prepared.commit();
+              prepared.dispose();
+            }
+          }
+          delta += text.length - (end - start);
+          batch.push({ start, end, match: [text] });
+          if (batch.length === 64) {
+            yield batch;
+            batch = [];
+          }
+        }
+      }
+      if (batch.length) yield batch;
+    },
+  };
+  const result = await buildReplacement(source, [session], "", {
+    literalReplacement: true,
+    transformReplacement: (_template, text) => text,
+    onReplacement,
+    identityFiltered: true,
+  });
+  return {
+    ...result,
+    syntaxChanges: journal,
+    range:
+      firstChangedIndex === undefined
+        ? null
+        : new Range(source.positionAt(firstChangedIndex), source.positionAt(lastChangedIndex)),
+    inserted:
+      firstChangedIndex === undefined
+        ? null
+        : result.snapshot.subtext(firstChangedIndex, lastChangedIndex + delta),
+  };
+}
+
+module.exports = { prepareTextEdits };

@@ -4,8 +4,8 @@ const path = require("path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { Disposable } = require("@lumine-code/event-kit");
-const PaneItemTransferService = require("../../src/pane-item-transfer-service");
-const WorkspaceDropManager = require("../../src/workspace-drop-manager");
+const PaneItemTransferService = require("../../src/workspace/panes/pane-item-transfer-service");
+const WorkspaceDropManager = require("../../src/workspace/drop/drop-manager");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("PaneItemTransferService", () => {

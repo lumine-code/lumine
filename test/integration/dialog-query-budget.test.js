@@ -1,6 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 describe("Dialog query input budgets", () => {
   let view, host;

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
-const Cache = require("../../src/tree-sitter-highlight-cache");
-const Point = require("../../src/point");
+const Cache = require("../../src/syntax/tree-sitter/highlighting/highlight-cache");
+const Point = require("../../src/text/point");
 const { test } = require("node:test");
 test("lazy scope translations and checkpoints match eager materialization through randomized edits and replacements", () => {
   let seed = 75611;

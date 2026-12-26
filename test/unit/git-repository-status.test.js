@@ -4,8 +4,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test } = require("node:test");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const GitRepository = require("../../src/git-repository");
-const { parseStatusSnapshot } = require("../../src/repository-status-snapshot");
+const GitRepository = require("../../src/git/git-repository");
+const { parseStatusSnapshot } = require("../../src/git/status-snapshot");
 
 const root = path.resolve("checkout");
 const tracked = (status, file) => "1 " + status + " N... 100644 100644 100644 head index " + file;

@@ -1,7 +1,7 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { Emitter } = require("@lumine-code/event-kit");
-const ScrollAnimator = require("../../src/scroll-animator");
+const ScrollAnimator = require("../../src/ui/scroll/scroll-animator");
 
 const FRAME = 1000 / 60;
 

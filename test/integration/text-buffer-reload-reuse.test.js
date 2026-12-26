@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 describe("TextBuffer saved-source reuse on reload", () => {
   let directory, buffers;

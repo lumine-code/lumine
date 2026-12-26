@@ -1,4 +1,4 @@
-const xorshift32 = require("../../src/xorshift32");
+const xorshift32 = require("../../src/base/xorshift32");
 
 function seed() {
   const value = process.env.LUMINE_TEST_SEED ?? process.env.LUMINE_SPEC_SEED;

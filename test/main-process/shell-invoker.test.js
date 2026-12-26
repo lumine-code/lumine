@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const ShellInvoker = require("../../src/shell-invoker");
+const ShellInvoker = require("../../src/platform/process/shell-invoker");
 
 describe("ShellInvoker", () => {
   it("delegates other shell actions directly", async () => {

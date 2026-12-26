@@ -1,13 +1,13 @@
 const startTime = Date.now();
-require("./electron-rm-sync-compatibility");
-const StartupTime = require("./startup-time");
+require("./platform/electron-rm-sync-compatibility");
+const StartupTime = require("./app/startup-time");
 StartupTime.setStartTime();
 
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const CSON = require("@lumine-code/season");
 const { app, Menu, protocol } = require("electron");
-const parseCommandLineOptions = require("./parse-command-line-options");
+const parseCommandLineOptions = require("./app/cli/options");
 const { getAppArguments } = parseCommandLineOptions;
 
 // The macOS application menu lives in the system menu bar and is installed by

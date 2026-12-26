@@ -30,7 +30,7 @@ describe("Syntax worker fleet latency", () => {
       lastBeat = now;
     }, 8);
     let rendererParses = 0;
-    const Parser = require("../src/tree-sitter-parser");
+    const Parser = require("../src/syntax/tree-sitter/parser");
     const begin = Parser.prototype.begin;
     Parser.prototype.begin = function (text, ...args) {
       if (text.length > 1000000) rendererParses++;

@@ -1,7 +1,7 @@
 const { describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { resolveGitPath, which } = require("../../src/git-binary");
-const { createGitExec } = require("../../src/git-executor");
+const { resolveGitPath, which } = require("../../src/git/host/git-binary");
+const { createGitExec } = require("../../src/git/host/git-executor");
 const childProcess = require("node:child_process");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");

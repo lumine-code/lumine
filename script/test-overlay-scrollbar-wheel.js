@@ -98,7 +98,7 @@ async function main(argv) {
     platform: process.platform,
     runtimeHash: crypto
       .createHash("sha256")
-      .update(fs.readFileSync(path.join(resource, "src", "overlay-scrollbar.js")))
+      .update(fs.readFileSync(path.join(resource, "src", "ui/scroll/overlay-scrollbar.js")))
       .digest("hex"),
     cases: [],
   };

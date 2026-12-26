@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
 
 describe("DisplayLayer sparse unwrapped projection", () => {

@@ -1,0 +1,160 @@
+const parseUri = require("../../platform/parse-uri");
+const { Emitter, Disposable } = require("@lumine-code/event-kit");
+
+const SerializationVersion = 1;
+
+/**
+ * @public
+ * @status extended
+ *
+ * Associates listener functions with URIs from outside the application.
+ *
+ * An instance of this class is always available as the `lumine.uriHandlers`
+ * global.
+ *
+ * The global URI handler registry maps URIs to listener functions. URIs are mapped
+ * based on the hostname of the URI; the format is lumine://package/command?args.
+ * The "core" package name is reserved for URIs handled by Lumine Core (it is not possible
+ * to register a package with the name "core").
+ *
+ * Because URI handling can be triggered from outside the application (e.g. from
+ * the user's browser), package authors should take great care to ensure that malicious
+ * activities cannot be performed by an attacker. A good rule to follow is that
+ * **URI handlers should not take action on behalf of the user**. For example, clicking
+ * a link to open a pane item that prompts the user to install a package is okay;
+ * automatically installing the package right away is not.
+ *
+ * Packages can register their desire to handle URIs via a special key in their
+ * `package.json` called "uriHandler". The value of this key should be an object
+ * that contains, at minimum, a key named "method". This is the name of the method
+ * on your package object that Lumine will call when it receives a URI your package
+ * is responsible for handling. It will pass the parsed URI as the first argument (an
+ * object with the same shape as the output of Node's legacy `url.parse(uri, true)`,
+ * including a `query` object) and the raw URI string as the second argument.
+ *
+ * URI handlers are registered by the package's synchronous bootstrap. The
+ * package is therefore already active when a URI is delivered; expensive
+ * handler work may still be loaded lazily by the package itself.
+ *
+ * If your package specifies a deprecated `urlMain` property, you cannot register URI handlers
+ * via the `uriHandler` key.
+ *
+ * ## Example
+ *
+ * Here is a sample package that will be activated and have its `handleURI` method called
+ * when a URI beginning with `lumine://my-package` is triggered:
+ *
+ * `package.json`:
+ *
+ * ```json
+ * {
+ *   "name": "my-package",
+ *   "main": "./lib/my-package.js",
+ *   "uriHandler": { "method": "handleURI" }
+ * }
+ * ```
+ *
+ * `lib/my-package.js`
+ *
+ * ```javascript
+ * module.exports = {
+ *   activate: function() {
+ *     // code to activate your package
+ *   },
+ *
+ *   handleURI(parsedUri, rawUri) {
+ *     // parse and handle uri
+ *   }
+ * }
+ * ```
+ */
+module.exports = class URIHandlerRegistry {
+  constructor(maxHistoryLength = 50) {
+    this.registrations = new Map();
+    this.history = [];
+    this.maxHistoryLength = maxHistoryLength;
+    this._id = 0;
+
+    this.emitter = new Emitter();
+  }
+
+  registerHostHandler(host, callback) {
+    if (typeof callback !== "function") {
+      throw new Error("Cannot register a URI host handler with a non-function callback");
+    }
+
+    if (this.registrations.has(host)) {
+      throw new Error(`There is already a URI host handler for the host ${host}`);
+    } else {
+      this.registrations.set(host, callback);
+    }
+
+    return new Disposable(() => {
+      this.registrations.delete(host);
+    });
+  }
+
+  async handleURI(uri) {
+    const parsed = parseUri(uri);
+    if (!parsed) {
+      throw new Error(`URIHandlerRegistry#handleURI asked to handle an invalid URI: ${uri}`);
+    }
+    const { protocol, slashes, auth, port, host } = parsed;
+    if (protocol !== "lumine:" || slashes !== true || auth || port) {
+      throw new Error(`URIHandlerRegistry#handleURI asked to handle an invalid URI: ${uri}`);
+    }
+
+    const registration = this.registrations.get(host);
+    const historyEntry = { id: ++this._id, uri: uri, handled: false, host };
+    try {
+      if (registration) {
+        historyEntry.handled = true;
+        await registration(parsed, uri);
+      }
+    } finally {
+      this.history.unshift(historyEntry);
+      if (this.history.length > this.maxHistoryLength) {
+        this.history.length = this.maxHistoryLength;
+      }
+      this.emitter.emit("history-change");
+    }
+  }
+
+  getRecentlyHandledURIs() {
+    return this.history;
+  }
+
+  serialize() {
+    return {
+      version: SerializationVersion,
+      history: this.history,
+      nextId: this._id,
+    };
+  }
+
+  deserialize(state) {
+    if (!state || state.version !== SerializationVersion || !Array.isArray(state.history)) {
+      return;
+    }
+
+    this.history = state.history.slice(0, this.maxHistoryLength);
+    // Ids have to keep climbing past whatever was restored: the settings panel
+    // keys its rows on them, so a repeat would collide with a row it already
+    // renders.
+    this._id = this.history.reduce(
+      (highest, entry) => Math.max(highest, entry.id || 0),
+      state.nextId || 0,
+    );
+  }
+
+  onHistoryChange(cb) {
+    return this.emitter.on("history-change", cb);
+  }
+
+  destroy() {
+    this.emitter.dispose();
+    this.registrations = new Map();
+    this.history = [];
+    this._id = 0;
+  }
+};

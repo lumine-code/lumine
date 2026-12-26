@@ -4,7 +4,7 @@ const {
   originForOffset,
   physicalExtent,
   MAX_DOM_EXTENT,
-} = require("../../src/scroll-coordinate-space");
+} = require("../../src/editor/view/scroll-coordinate-space");
 
 test("large document coordinates stay local across origin boundaries", () => {
   for (const top of [0, 499999.5, 500000, 33554432, 263140355.25, 1e12]) {

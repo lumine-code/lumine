@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const TextStore = require("../../src/text-store");
+const TextStore = require("../../src/buffer/text-store");
 const file = path.join(process.argv[2], "reload-source.txt");
 const print = (phase, extra = {}) => {
   global.gc();

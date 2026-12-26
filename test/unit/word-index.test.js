@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextStore = require("../../src/text-store");
-const WordIndex = require("../../src/word-index");
+const TextStore = require("../../src/buffer/text-store");
+const WordIndex = require("../../src/buffer/search/word-index");
 
 const fixture = (count = 700) =>
   Array.from(

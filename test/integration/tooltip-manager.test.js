@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const specClock = require("../../spec/helpers/test-clock")();
 const { CompositeDisposable } = require("lumine");
-const TooltipManager = require("../../src/tooltip-manager");
-const Tooltip = require("../../src/tooltip");
+const TooltipManager = require("../../src/ui/tooltip-manager");
+const Tooltip = require("../../src/ui/tooltip");
 const _ = require("@lumine-code/underscore-plus");
 
 describe("TooltipManager", () => {

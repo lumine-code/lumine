@@ -1,6 +1,6 @@
 const { describe, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
-const ProjectStateController = require("../../src/project-state-controller");
+const ProjectStateController = require("../../src/session/project-state-controller");
 
 describe("ProjectStateController", () => {
   const deferred = () => {
@@ -250,7 +250,7 @@ describe("ProjectStateController", () => {
   });
 
   it("persists a new immutable text root captured after the first outgoing write", async () => {
-    const { PieceTree } = require("../../src/text-model");
+    const { PieceTree } = require("../../src/text/model/text-model");
     const fixture = buildController();
     const outgoing = fixture.serialize();
     const first = { ...outgoing, text: new PieceTree("before") };

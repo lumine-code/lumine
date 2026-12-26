@@ -1,10 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Disposable } = require("@lumine-code/event-kit");
-const Project = require("../../src/project");
-const TextBuffer = require("../../src/text-buffer");
-const WorkspaceSearch = require("../../src/workspace-search");
-const Task = require("../../src/task");
+const Project = require("../../src/project/project");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const WorkspaceSearch = require("../../src/project/search/workspace-search");
+const Task = require("../../src/platform/process/task");
 const { EventEmitter } = require("node:events");
 
 function createProject(t) {

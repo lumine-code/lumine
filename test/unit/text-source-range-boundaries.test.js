@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
-const { rangeIsBlank, leadingIndentation, trimmedRange } = require("../../src/text-source-helpers");
+const { PieceTree } = require("../../src/text/model/text-model");
+const { rangeIsBlank, leadingIndentation, trimmedRange } = require("../../src/text/text-source");
 
 test("source helpers clip infinite, reversed and out-of-document ranges without stalled readers", () => {
   const source = new PieceTree(" \t x ");

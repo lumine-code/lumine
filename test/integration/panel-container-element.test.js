@@ -2,8 +2,8 @@ const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 ("use strict");
 
-const Panel = require("../../src/panel");
-const PanelContainer = require("../../src/panel-container");
+const Panel = require("../../src/workspace/layout/panel");
+const PanelContainer = require("../../src/workspace/layout/panel-container");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("PanelContainerElement", () => {
@@ -178,7 +178,7 @@ describe("PanelContainerElement", () => {
     });
 
     it("does not reactivate a focus trap destroyed by the outgoing modal", (t) => {
-      const FocusPolicy = require("../../src/modal-panel-focus-policy");
+      const FocusPolicy = require("../../src/ui/dialogs/modal-panel-focus-policy");
       const activate = t.mock.method(FocusPolicy.prototype, "activate");
       const current = container.addPanel(
         new Panel({ item: document.createElement("div") }, lumine.views),

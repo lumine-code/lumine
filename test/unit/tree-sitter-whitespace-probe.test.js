@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { constants } = require("node:buffer");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
-const LanguageMode = require("../../src/tree-sitter-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
+const LanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 
 function modeFor(buffer) {
   const mode = Object.create(LanguageMode.prototype);

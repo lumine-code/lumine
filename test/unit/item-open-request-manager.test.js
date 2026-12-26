@@ -2,7 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
-const ItemOpenRequestManager = require("../../src/item-open-request-manager");
+const ItemOpenRequestManager = require("../../src/workspace/items/item-open-request-manager");
 
 describe("ItemOpenRequestManager", () => {
   function makePane() {

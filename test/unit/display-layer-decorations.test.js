@@ -1,10 +1,10 @@
 const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { createBuffer } = require("../helpers/text-buffer");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
 const { Emitter } = require("@lumine-code/event-kit");
 const { expectTokenBoundaries } = require("../helpers/display-layer");

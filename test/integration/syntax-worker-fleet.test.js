@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Point = require("../../src/point");
-const TextBuffer = require("../../src/text-buffer");
+const Point = require("../../src/text/point");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 describe("Package syntax analyses with a worker owner", () => {
   const editors = [];

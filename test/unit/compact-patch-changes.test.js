@@ -1,8 +1,12 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { compactPatchChanges, patchFromChanges, extentForText } = require("../../src/helpers");
-const { traverse } = require("../../src/point-helpers");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const {
+  compactPatchChanges,
+  patchFromChanges,
+  extentForText,
+} = require("../../src/buffer/text-changes");
+const { traverse } = require("../../src/text/point-arithmetic");
 
 function plain(changes) {
   return changes.map((change) => ({

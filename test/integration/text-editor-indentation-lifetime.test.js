@@ -1,8 +1,8 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const NullLanguageMode = require("../../src/null-language-mode");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const NullLanguageMode = require("../../src/syntax/null-language-mode");
 
 describe("TextEditor", () => {
   describe("asynchronous indentation lifetime", () => {

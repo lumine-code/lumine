@@ -1,7 +1,7 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { Item, usePanes } = require("../../helpers/pane-fixture");
-const Pane = require("../../../src/pane");
+const Pane = require("../../../src/workspace/panes/pane");
 const fs = require("node:fs");
 const path = require("node:path");
 

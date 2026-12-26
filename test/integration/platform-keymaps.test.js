@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const CSON = require("@lumine-code/season");
 const KeyboardLayout = require("@lumine-code/keyboard-layout");
-const KeymapManager = require("../../src/keymap-manager");
-const { normalizeKeystrokes } = require("../../src/keymap-normalization");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
+const { normalizeKeystrokes } = require("../../src/commands/keymaps/normalization");
 const {
   buildKeydownEvent,
   installHooks,
@@ -235,7 +235,7 @@ describe("the core platform keymaps", () => {
     let keymaps, currentKeymap;
 
     beforeEach(() => {
-      currentKeymap = require("../../src/us-keymap");
+      currentKeymap = require("../../src/commands/keymaps/us-keymap");
       stub(KeyboardLayout, "getCurrentKeymap", () => currentKeymap);
     });
 

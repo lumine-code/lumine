@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
 const { Emitter } = require("@lumine-code/event-kit");
-const GitHost = require("../../src/git-host");
+const GitHost = require("../../src/git/host/git-host");
 const temporaryDirectory = require("../helpers/temp-directory");
 
 const { createRegistry, FakeRepository, directoryFor } = require("../helpers/repository-registry");

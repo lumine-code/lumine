@@ -1,9 +1,9 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
-const Range = require("../../src/range");
-const { isWrapBoundary } = require("../../src/text-utils");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const Range = require("../../src/text/range");
+const { isWrapBoundary } = require("../../src/text/unicode");
 
 describe("DisplayLayer geometry-preserving replacements", () => {
   const buffers = [];

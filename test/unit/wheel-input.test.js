@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const WheelInput = require("../../src/wheel-input");
+const WheelInput = require("../../src/ui/scroll/wheel-input");
 
 describe("Wheel input", () => {
   let input, owner;

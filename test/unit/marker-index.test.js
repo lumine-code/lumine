@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const MarkerIndex = require("../../src/marker-index");
+const MarkerIndex = require("../../src/text/model/marker-index");
 const point = (row, column = 0) => ({ row, column });
 const compare = (a, b) => a.row - b.row || a.column - b.column;
 

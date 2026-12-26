@@ -214,7 +214,10 @@ test("normal-mode demo processes skip every protocol-registration action without
       },
     };
     vm.runInNewContext(
-      fs.readFileSync(path.join(__dirname, "../src/protocol-handler-installer.js"), "utf8"),
+      fs.readFileSync(
+        path.join(__dirname, "../src/platform/os/protocol-handler-installer.js"),
+        "utf8",
+      ),
       sandbox,
     );
     const installer = new sandbox.module.exports();

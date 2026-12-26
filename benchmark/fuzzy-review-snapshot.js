@@ -28,7 +28,7 @@ module.exports = function loadSnapshot(directory, mock) {
     const localRequire = Module.createRequire(original);
     instance.require = (name) => {
       if (name === "@lumine-code/fuzzy-search") return library;
-      if (relative === "lumine/src/fuzzy-search-worker-client.js" && name === "node:fs") {
+      if (relative === "lumine/src/tools/fuzzy-search-worker-client.js" && name === "node:fs") {
         return {
           ...fs,
           readFileSync(filename, ...args) {
@@ -57,7 +57,7 @@ module.exports = function loadSnapshot(directory, mock) {
     instance._compile(bytes.toString(), file);
     return instance.exports;
   }
-  const SelectList = load("lumine/src/select-list.js");
+  const SelectList = load("lumine/src/ui/lists/select-list.js");
   const factory = lumine.workspace.modalDialogFactory;
   mock.method(factory, "buildSelectList", (options) => {
     const model = new SelectList(options, factory.services);

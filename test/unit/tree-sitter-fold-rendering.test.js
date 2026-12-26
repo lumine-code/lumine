@@ -1,13 +1,13 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
-const { QueryBudgetExceeded } = require("../../src/tree-sitter-query-budget");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
+const { QueryBudgetExceeded } = require("../../src/syntax/tree-sitter/query/query-budget");
 
 async function setup(t, text = "[\n  1,\n  2\n]\n") {
   const host = new Host();
   t.after(() => host.close());
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const file = require.resolve("language-json/grammars/json.json");
   const definition = require("@lumine-code/season").readFileSync(file);

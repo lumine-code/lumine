@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const fs = require("@lumine-code/fs-plus");
-const { buildKeydownEvent } = require("../../src/keymap-extensions");
+const { buildKeydownEvent } = require("../../src/commands/keymaps/keymap-extensions");
 
 describe("PackageManager", () => {
   function createTestElement(className) {

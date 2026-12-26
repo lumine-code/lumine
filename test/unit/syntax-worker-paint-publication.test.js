@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const TextBuffer = require("../../src/text-buffer");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 async function fixture() {
   const buffer = new TextBuffer("value # comment\n".repeat(10));

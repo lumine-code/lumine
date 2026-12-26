@@ -1,10 +1,10 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
-const ContextViewManager = require("../../src/context-view-manager");
-const ContextMenuManager = require("../../src/context-menu-manager");
-const MenuBarView = require("../../src/menu-bar-view");
-const { showMenuPopup } = require("../../src/menu-view");
+const ContextViewManager = require("../../src/commands/menus/context-view-manager");
+const ContextMenuManager = require("../../src/commands/menus/context-menu-manager");
+const MenuBarView = require("../../src/commands/menus/menu-bar-view");
+const { showMenuPopup } = require("../../src/commands/menus/menu-view");
 
 describe("application menu command targets", () => {
   let contextViews, menuBar, container, subscriptions, emitter;

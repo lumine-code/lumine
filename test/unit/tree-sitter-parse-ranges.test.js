@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { smallFragmentRegions, splitIncludedRanges } = require("../../src/tree-sitter-parse-ranges");
+const {
+  smallFragmentRegions,
+  splitIncludedRanges,
+} = require("../../src/syntax/tree-sitter/parse-ranges");
 
 const point = (column) => ({ row: 0, column });
 const range = (startIndex, endIndex) => ({

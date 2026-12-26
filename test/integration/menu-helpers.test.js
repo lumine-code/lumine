@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const MenuHelpers = require("../../src/menu-helpers");
-const MenuManager = require("../../src/menu-manager");
+const MenuHelpers = require("../../src/commands/menus/menu-helpers");
+const MenuManager = require("../../src/commands/menus/menu-manager");
 
 // The application-menu path normalizes nothing: `merge` only ever appends,
 // `unmerge` can never match a separator, and the template goes straight to

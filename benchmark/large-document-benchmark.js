@@ -1,7 +1,7 @@
 // Shared between the renderer smoke test and the normal application launcher.
 const { createHash } = require("node:crypto");
-const TextBuffer = require("../src/text-buffer");
-const { MAX_DOM_EXTENT } = require("../src/scroll-coordinate-space");
+const TextBuffer = require("../src/buffer/text-buffer");
+const { MAX_DOM_EXTENT } = require("../src/editor/view/scroll-coordinate-space");
 
 const SPARSE_TOKEN = "__LUMINE_LARGE_DOCUMENT_BENCHMARK__";
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -458,10 +458,7 @@ async function runBenchmark(options = {}) {
     let expectedCopy = original;
     if (buffer.getEndPosition().column !== 0) expectedCopy = expectedCopy.replace(0, 0, "\n");
     if (ending)
-      expectedCopy = require("../src/text-source-helpers").normalizeLineEndings(
-        expectedCopy,
-        ending,
-      );
+      expectedCopy = require("../src/text/text-source").normalizeLineEndings(expectedCopy, ending);
     const duplicateStarted = performance.now();
     const duplicateWork = lumine.commands.dispatch(element, "editor:duplicate-lines");
     invariant(duplicateWork, "DUPLICATE_NOT_DISPATCHED");

@@ -2,12 +2,12 @@
 
 Answers what icon a thing should have. The thing may be a file path, a semantic name, a symbol kind, or a pane item, and the descriptor may render glyph classes, an image, inline SVG, or a letter.
 
-|             |                                         |
-| ----------- | --------------------------------------- |
-| Version     | `1.0.0`                                 |
-| Provided by | `provideIcons()` returning one provider |
-| Consumed by | core, in `src/icon-registry.js`         |
-| Owner       | the editor itself                       |
+|             |                                          |
+| ----------- | ---------------------------------------- |
+| Version     | `1.0.0`                                  |
+| Provided by | `provideIcons()` returning one provider  |
+| Consumed by | core, in `src/ui/icons/icon-registry.js` |
+| Owner       | the editor itself                        |
 
 This is core's own icon extension point, consumed by `IconRegistry` and used by every view that shows an icon. It replaces the package-to-package `icons.class` and `icons.element` services, which answered only for file paths, only with CSS classes, and could not compose: whoever won the element service took every icon, so two icon packages could not divide the work between them.
 

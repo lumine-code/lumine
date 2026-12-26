@@ -1,11 +1,11 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextEditor = require("../../src/text-editor");
-const Range = require("../../src/range");
-const { foldOperationsFor } = require("../../src/text-editor-fold-operations");
+const TextEditor = require("../../src/editor/text-editor");
+const Range = require("../../src/text/range");
+const { foldOperationsFor } = require("../../src/editor/operations/folding");
 const { setTimeout, clearTimeout } = require("node:timers");
-const { QueryBudgetExceeded } = require("../../src/tree-sitter-query-budget");
+const { QueryBudgetExceeded } = require("../../src/syntax/tree-sitter/query/query-budget");
 
 describe("Pending fold cancellation", () => {
   let editor, mode;

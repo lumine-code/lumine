@@ -7,8 +7,8 @@ const args = process.argv.slice(2);
 const option = (name, fallback) =>
   args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback;
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src/text-buffer"));
-const MarkerLayer = require(path.join(source, "src/marker-layer"));
+const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
+const MarkerLayer = require(path.join(source, "src/buffer/markers/marker-layer"));
 const samples = Number(option("samples", 15));
 const warmups = Number(option("warmups", 4));
 const sha = (value) => crypto.createHash("sha256").update(value).digest("hex");

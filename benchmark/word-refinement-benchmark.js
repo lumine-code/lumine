@@ -2,7 +2,7 @@
 // frozen core. Fixtures are generated; no user file is read.
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const TextStore = require("../src/text-store");
+const TextStore = require("../src/buffer/text-store");
 const config = JSON.parse(process.env.WORD_REFINEMENT_CONFIG);
 const stats = (values) => {
   const sorted = values.slice().sort((a, b) => a - b);

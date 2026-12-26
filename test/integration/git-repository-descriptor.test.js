@@ -6,7 +6,7 @@ const {
   discoverRepositoryDescriptorAsync,
   inspectRepositoryDescriptorAsync,
   assertRepositoryDescriptorAvailableAsync,
-} = require("../../src/git-repository-descriptor");
+} = require("../../src/git/git-repository-descriptor");
 
 // Pin repository discovery and working-directory computation against the real
 // filesystem so identity and path routing cannot silently drift.

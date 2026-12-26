@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const SearchWorker = require("../../src/document-search-worker-client");
+const SearchWorker = require("../../src/buffer/search/search-worker-client");
 
 describe("Document search worker in the renderer", () => {
   it("releases the Blob URL when the worker constructor throws", (t) => {

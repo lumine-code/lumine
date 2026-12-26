@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditorFactory = require("../../src/text-editor-factory");
-const { LARGE_DOCUMENT_ROWS } = require("../../src/document-cost-policy");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditorFactory = require("../../src/editor/text-editor-factory");
+const { LARGE_DOCUMENT_ROWS } = require("../../src/editor/document-cost-policy");
 
 describe("Large document view policy", () => {
   let editors, factory;

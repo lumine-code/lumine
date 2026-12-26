@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const generateMetadata = require("./generate-metadata-for-builder");
-const { clearCache } = require("../src/bundled-packages");
+const { clearCache } = require("../src/packages/bundled-packages");
 
 test("baked metadata preserves bundled resources through the shipped manifest JSON", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-build-metadata-"));

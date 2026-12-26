@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
-const ModalActionService = require("../../src/modal-action-service");
+const ModalActionService = require("../../src/ui/dialogs/modal-action-service");
 
 describe("ModalActionService", () => {
   let service, picker, pickerHost, commandRegistry, keymapManager, workspace, createSelectListHost;

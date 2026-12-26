@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { GitError, LargeRepoError } = require("../../src/git-error");
-const { filterPatch, MAX_PATCH_CHARS } = require("../../src/patch-filter");
+const { GitError, LargeRepoError } = require("../../src/git/git-error");
+const { filterPatch, MAX_PATCH_CHARS } = require("../../src/git/diff/patch-filter");
 const lumineModule = require("../../exports/lumine");
 
 describe("shared git core", () => {

@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("events");
-const NativeFrameInput = require("../../src/native-frame-input");
+const NativeFrameInput = require("../../src/app/main/native-frame-input");
 
 function fixture() {
   const commands = [];

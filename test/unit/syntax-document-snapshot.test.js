@@ -2,16 +2,16 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const path = require("node:path");
-const Host = require("../../src/syntax-worker-host");
-const LanguageMode = require("../../src/tree-sitter-language-mode");
-const Parser = require("../../src/tree-sitter-parser");
-const SyntaxSnapshot = require("../../src/tree-sitter-syntax-snapshot");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Host = require("../../src/syntax/worker/host");
+const LanguageMode = require("../../src/syntax/tree-sitter/language-mode");
+const Parser = require("../../src/syntax/tree-sitter/parser");
+const SyntaxSnapshot = require("../../src/syntax/tree-sitter/syntax-snapshot");
+const { configuration } = require("../../src/syntax/worker/environment");
 
 async function setup(text, files) {
   const host = new Host();
   try {
-    for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+    for (const [key, schema] of Object.entries(require("../../src/config/schema")))
       host.config.setSchema(key, schema);
     const grammars = files.map((name) => {
       const file = require.resolve(name);

@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { Point } = require("../../src/text-buffer");
-const InlineMode = require("../../src/tree-sitter-language-mode");
+const { Point } = require("../../src/buffer/text-buffer");
+const InlineMode = require("../../src/syntax/tree-sitter/language-mode");
 
 describe("Tree-sitter scope ordering across seeks", () => {
   let editor;

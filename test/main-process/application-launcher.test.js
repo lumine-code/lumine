@@ -5,7 +5,7 @@ const { EventEmitter } = require("node:events");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { openApplication } = require("../../src/application-launcher");
+const { openApplication } = require("../../src/app/main/application-launcher");
 
 describe("Application launcher", () => {
   let child;

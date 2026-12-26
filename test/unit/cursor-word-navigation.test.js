@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { paragraphBoundary, currentWordRange } = require("../../src/cursor-word-navigation");
-const Point = require("../../src/point");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { paragraphBoundary, currentWordRange } = require("../../src/editor/cursor-word-navigation");
+const Point = require("../../src/text/point");
 
 test("paragraph source navigation preserves LF/CRLF native match sequence", () => {
   const examples = [
@@ -51,8 +51,8 @@ test("paragraph source navigation preserves LF/CRLF native match sequence", () =
 });
 
 test("source subword grammar agrees with native matches at every clipped range", () => {
-  const Cursor = require("../../src/cursor");
-  const { subwordRanges, lastSubwordRange } = require("../../src/cursor-word-navigation");
+  const Cursor = require("../../src/editor/cursor");
+  const { subwordRanges, lastSubwordRange } = require("../../src/editor/cursor-word-navigation");
   const texts = [
     "HTTPServer_foo2_bar __XML9 .. tail\n\tcamelCase  \r\nUPPER\n",
     "  ____ words123! \n\nAéABCdZ_Éà𐐀😀",
@@ -100,8 +100,8 @@ test("source subword grammar agrees with native matches at every clipped range",
 });
 
 test("default word runs and inclusive current-word edges agree with native matching", () => {
-  const Cursor = require("../../src/cursor");
-  const { wordRanges } = require("../../src/cursor-word-navigation");
+  const Cursor = require("../../src/editor/cursor");
+  const { wordRanges } = require("../../src/editor/cursor-word-navigation");
   const texts = ["one(two) a-b\n  \r\n😀é_2.. ", " word\n\n\t\nlast", "A.B  C-D"];
   for (const text of texts)
     for (const nonWord of [".()-", "", " _"])
@@ -148,8 +148,8 @@ test("default word runs and inclusive current-word edges agree with native match
               ])
               .find((r) => r.end.column >= column && r.start.column <= column);
             const expected = match
-              ? new (require("../../src/range"))(match.start, match.end)
-              : new (require("../../src/range"))([row, column], [row, column]);
+              ? new (require("../../src/text/range"))(match.start, match.end)
+              : new (require("../../src/text/range"))([row, column], [row, column]);
             assert.deepEqual(currentWordRange(cursor, options).serialize(), expected.serialize());
           }
         buffer.destroy();
@@ -157,8 +157,8 @@ test("default word runs and inclusive current-word edges agree with native match
 });
 
 test("backward subword restart is exact across randomized class and newline transitions", () => {
-  const Cursor = require("../../src/cursor");
-  const { lastSubwordRange } = require("../../src/cursor-word-navigation");
+  const Cursor = require("../../src/editor/cursor");
+  const { lastSubwordRange } = require("../../src/editor/cursor-word-navigation");
   let seed = 7613;
   const symbols = [
     "a",
@@ -191,7 +191,7 @@ test("backward subword restart is exact across randomized class and newline tran
       const range = [[0, 0], buffer.positionForCharacterIndex(end)];
       const clippedEnd = buffer.characterIndexForPosition(buffer.clipPosition(range[1]));
       const native = new RegExp(
-        require("../../src/document-search").searchPattern(
+        require("../../src/buffer/search/document-search").searchPattern(
           regex.source,
           clippedEnd === text.length ||
             text[clippedEnd] === "\n" ||

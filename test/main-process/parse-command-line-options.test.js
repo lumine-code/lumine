@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const parseCommandLineOptions = require("../../src/parse-command-line-options");
+const parseCommandLineOptions = require("../../src/app/cli/options");
 const { getAppArguments } = parseCommandLineOptions;
 
 describe("parseCommandLineOptions", () => {

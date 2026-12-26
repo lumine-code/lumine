@@ -25,7 +25,10 @@ const GEOMETRY =
   /^(line-height|vertical-align|height|width|top|bottom|left|right|font-size|position|translate|transform)$/;
 
 function themeDirs() {
-  const { scanBundledPackageNames, resolveBundledPackageDir } = require("../src/bundled-packages");
+  const {
+    scanBundledPackageNames,
+    resolveBundledPackageDir,
+  } = require("../src/packages/bundled-packages");
   return scanBundledPackageNames(ROOT)
     .map((name) => resolveBundledPackageDir(ROOT, name))
     .filter(Boolean)

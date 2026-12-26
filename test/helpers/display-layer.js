@@ -1,6 +1,6 @@
 const { isEqual } = require("@lumine-code/underscore-plus");
 const assert = require("node:assert/strict");
-const Point = require("../../src/point");
+const Point = require("../../src/text/point");
 
 const EOL_INVISIBLE = "¬";
 const CR_INVISIBLE = "¤";

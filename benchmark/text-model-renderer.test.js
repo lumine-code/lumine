@@ -2,9 +2,9 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const crypto = require("crypto");
-const TextBuffer = require("../src/text-buffer");
-const TextEditor = require("../src/text-editor");
-const TextEditorComponent = require("../src/text-editor-component");
+const TextBuffer = require("../src/buffer/text-buffer");
+const TextEditor = require("../src/editor/text-editor");
+const TextEditorComponent = require("../src/editor/view/text-editor-component");
 
 const ROW_COUNT = 16384;
 const LINE_LENGTH = 64;

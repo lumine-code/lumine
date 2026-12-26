@@ -4,10 +4,14 @@ const { getEventListeners, once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const PieceTree = require("../../src/piece-tree");
-const TextBuffer = require("../../src/text-buffer");
-const { DocumentSearch, searchPattern, buildReplacement } = require("../../src/document-search");
-const SearchWorker = require("../../src/document-search-worker-client");
+const PieceTree = require("../../src/text/model/piece-tree");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const {
+  DocumentSearch,
+  searchPattern,
+  buildReplacement,
+} = require("../../src/buffer/search/document-search");
+const SearchWorker = require("../../src/buffer/search/search-worker-client");
 
 function expected(text, regex) {
   const expression = new RegExp(

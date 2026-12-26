@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const Point = require("../../src/point");
-const HighlightCache = require("../../src/tree-sitter-highlight-cache");
-const Presentation = require("../../src/tree-sitter-presentation");
+const Point = require("../../src/text/point");
+const HighlightCache = require("../../src/syntax/tree-sitter/highlighting/highlight-cache");
+const Presentation = require("../../src/syntax/tree-sitter/highlighting/presentation");
 
 function fixture(lastRow = 1000) {
   let revision = 1;

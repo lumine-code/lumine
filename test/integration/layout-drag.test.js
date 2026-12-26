@@ -4,7 +4,7 @@ const {
   beginLayoutDrag,
   isLayoutDragActive,
   onDidEndLayoutDrag,
-} = require("../../src/layout-drag");
+} = require("../../src/workspace/layout/layout-drag");
 
 describe("layout drags", () => {
   let drags, subscription, elements;

@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { createStylesElement } = require("../../src/styles-element");
+const { createStylesElement } = require("../../src/ui/themes/styles-element");
 
 describe("StylesElement", function () {
   let [element, addedStyleElements, removedStyleElements, updatedStyleElements] = [];

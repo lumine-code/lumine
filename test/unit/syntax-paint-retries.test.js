@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const Retries = require("../../src/syntax-paint-retries");
-const Point = require("../../src/point");
+const Retries = require("../../src/syntax/syntax-paint-retries");
+const Point = require("../../src/text/point");
 const stamp = { revision: 1, generation: 0, presentation: 0 };
 const tile = {
   start: new Point(0, 0),

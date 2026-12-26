@@ -2,9 +2,9 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const createGitHostOps = require("../../src/git-host-ops");
-const GitRunner = require("../../src/git-runner");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
+const createGitHostOps = require("../../src/git/host/operations");
+const GitRunner = require("../../src/git/host/git-runner");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
 
 async function hostDescriptorForPath(filePath) {
   const descriptor = await discoverRepositoryDescriptorAsync(filePath);

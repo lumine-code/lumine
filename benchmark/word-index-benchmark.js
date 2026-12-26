@@ -9,7 +9,7 @@ const option = (key, fallback) =>
   args.includes(`--${key}`) ? args[args.indexOf(`--${key}`) + 1] : fallback;
 const mode = option("mode", "index");
 const core = path.resolve(option("core", path.join(__dirname, "..")));
-const TextStore = require(path.join(core, "src/text-store"));
+const TextStore = require(path.join(core, "src/buffer/text-store"));
 assert(["scan", "index"].includes(mode));
 const samples = Number(option("samples", 9)),
   warmups = Number(option("warmups", 3));
@@ -188,12 +188,12 @@ async function measure(id, setup, run, verify) {
     );
   }
   const files = [
-    "text-store.js",
-    "text-store-search.js",
-    "word-index.js",
-    "completion-matcher.js",
-    "piece-tree.js",
-    "text-model.js",
+    "buffer/text-store.js",
+    "buffer/search/text-store-search.js",
+    "buffer/search/word-index.js",
+    "tools/completion-matcher.js",
+    "text/model/piece-tree.js",
+    "text/model/text-model.js",
   ].filter((file) => fs.existsSync(path.join(core, "src", file)));
   const sourceHashes = Object.fromEntries(
     files.map((name) => [

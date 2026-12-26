@@ -5,7 +5,10 @@ const path = require("path");
 const childProcess = require("child_process");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
-const { updateProcessEnv, shouldGetEnvFromShell } = require("../../src/update-process-env");
+const {
+  updateProcessEnv,
+  shouldGetEnvFromShell,
+} = require("../../src/platform/process/update-process-env");
 
 function spawnLoginShell() {
   const child = new EventEmitter();

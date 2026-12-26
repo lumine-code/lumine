@@ -3,8 +3,8 @@ const useTestClock = require("../../spec/helpers/test-clock");
 const clock = useTestClock();
 const assert = require("node:assert/strict");
 const path = require("path");
-const CoreGitRepository = require("../../src/git-repository");
-const { parseStatusSnapshot } = require("../../src/repository-status-snapshot");
+const CoreGitRepository = require("../../src/git/git-repository");
+const { parseStatusSnapshot } = require("../../src/git/status-snapshot");
 
 async function flushMicrotasks() {
   for (let index = 0; index < 16; index++) await Promise.resolve();

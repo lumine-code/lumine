@@ -1,9 +1,9 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextBuffer = require("../../src/text-buffer");
-const Point = require("../../src/point");
-const { isWrapBoundary } = require("../../src/text-utils");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Point = require("../../src/text/point");
+const { isWrapBoundary } = require("../../src/text/unicode");
 
 describe("DisplayLayer long-line fast paths", () => {
   const buffers = [];

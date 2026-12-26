@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { ipcRenderer } = require("electron");
-const { isLayoutDragActive } = require("../../src/layout-drag");
+const { isLayoutDragActive } = require("../../src/workspace/layout/layout-drag");
 
 describe("layout resizing with focused embedded content", () => {
   let workspace, frame, sourcePane, handle;

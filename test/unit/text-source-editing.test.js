@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 test("a streamed local edit preserves its narrow publication and undo range", async () => {
   const buffer = new TextBuffer("header\n" + "body\n".repeat(20000));

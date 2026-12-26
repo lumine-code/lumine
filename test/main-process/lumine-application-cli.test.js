@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const crypto = require("crypto");
 const electron = require("electron");
-const LumineApplication = require("../../src/lumine-application");
-const parseCommandLine = require("../../src/parse-command-line");
+const LumineApplication = require("../../src/app/main/lumine-application");
+const parseCommandLine = require("../../src/app/cli/parse-arguments");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const LaunchScenario = require("../helpers/launch-scenario");
 
@@ -677,7 +677,7 @@ describe("LumineApplication", function () {
           assert.notStrictEqual(uw, w0);
           assert.strictEqual(
             uw.loadSettings.windowInitializationScript,
-            path.resolve(__dirname, "../../src/initialize-application-window.js"),
+            path.resolve(__dirname, "../../src/app/renderer/initialize-window.js"),
           );
 
           uw.emit("window:loaded");

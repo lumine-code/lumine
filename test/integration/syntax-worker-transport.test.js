@@ -1,12 +1,12 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Client = require("../../src/syntax-worker-client");
-const { environment } = require("../../src/syntax-worker-environment");
-const KeyboardScroll = require("../../src/keyboard-scroll");
-const Service = require("../../src/syntax-worker-service");
-const TextBuffer = require("../../src/text-buffer");
+const Client = require("../../src/syntax/worker/client");
+const { environment } = require("../../src/syntax/worker/environment");
+const KeyboardScroll = require("../../src/ui/scroll/keyboard-scroll");
+const Service = require("../../src/syntax/worker/service");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const path = require("node:path");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 describe("Syntax worker transport", () => {
   it("updates fold controls without discarding colors and rejects obsolete fold replies", (t) => {
@@ -111,7 +111,7 @@ describe("Syntax worker transport", () => {
 
   for (const orientation of ["vertical", "horizontal"])
     it(`paints every ${orientation} thumb destination immediately while syntax is cold`, (t) => {
-      const Component = require("../../src/text-editor-component");
+      const Component = require("../../src/editor/view/text-editor-component");
       const positions = [];
       const component = Object.assign(Object.create(Component.prototype), {
         scrollAnimator: { cancel: t.mock.fn() },
@@ -245,7 +245,7 @@ describe("Syntax worker transport", () => {
   });
 
   it("keeps measurements behind the viewport and bounds background preparation", () => {
-    const HighlightCache = require("../../src/tree-sitter-highlight-cache");
+    const HighlightCache = require("../../src/syntax/tree-sitter/highlighting/highlight-cache");
     const buffer = new TextBuffer({ text: "x\n".repeat(10000) });
     const owner = {},
       measurement = {};
@@ -315,7 +315,7 @@ describe("Syntax worker transport", () => {
   });
 
   it("does not repaint or revive motion for an unchanged scrollbar destination", (t) => {
-    const Component = require("../../src/text-editor-component");
+    const Component = require("../../src/editor/view/text-editor-component");
     const component = Object.assign(Object.create(Component.prototype), {
       scrollAnimator: { cancel: t.mock.fn() },
       scrollIntentVersion: 0,
@@ -436,7 +436,7 @@ describe("Syntax worker transport", () => {
   });
 
   it("invalidates prefetched colors without relaying them as offscreen geometry edits", (t) => {
-    const Component = require("../../src/text-editor-component");
+    const Component = require("../../src/editor/view/text-editor-component");
     const editor = lumine.workspace.buildTextEditor();
     editor.setText("line\n".repeat(500));
     const changes = [];

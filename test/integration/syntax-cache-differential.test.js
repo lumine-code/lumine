@@ -1,9 +1,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const InlineMode = require("../../src/tree-sitter-language-mode");
-const TextBuffer = require("../../src/text-buffer");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const InlineMode = require("../../src/syntax/tree-sitter/language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 const view = (display, first, last) => {
   const start = display.translateBufferPosition([first, 0]).row;

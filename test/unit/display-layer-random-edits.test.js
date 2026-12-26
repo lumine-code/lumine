@@ -2,9 +2,9 @@ const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const createRandom = require("../../spec/helpers/seeded-random");
-const TextBuffer = require("../../src/text-buffer");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
 const { buildRandomLines, getRandomBufferRange } = require("../../spec/text-buffer-helpers/random");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
 const {

@@ -2,15 +2,15 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Worker } = require("node:worker_threads");
-const Config = require("../../src/config");
-const GrammarRegistry = require("../../src/grammar-registry");
-const Grammar = require("../../src/tree-sitter-grammar");
-const Service = require("../../src/syntax-worker-service");
-const Client = require("../../src/syntax-worker-client");
-const Mode = require("../../src/tree-sitter-worker-language-mode");
-const TextBuffer = require("../../src/text-buffer");
-const UnavailableSyntaxLanguageMode = require("../../src/unavailable-syntax-language-mode");
-const analyze = require("../../src/buffer-syntax-analysis");
+const Config = require("../../src/config/config");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const Grammar = require("../../src/syntax/tree-sitter/grammar");
+const Service = require("../../src/syntax/worker/service");
+const Client = require("../../src/syntax/worker/client");
+const Mode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const UnavailableSyntaxLanguageMode = require("../../src/syntax/unavailable-syntax-language-mode");
+const analyze = require("../../src/syntax/buffer-syntax-analysis");
 const processor = path.resolve(__dirname, "../../spec/fixtures/syntax-worker-analysis.js");
 
 test("syntax failure notifications keep document paths out of authored Markdown", () => {
@@ -48,7 +48,7 @@ test("syntax failure notifications keep document paths out of authored Markdown"
 
 function setup() {
   const config = new Config();
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     config.setSchema(key, schema);
   const grammars = new GrammarRegistry({ config });
   const warnings = [],
@@ -84,10 +84,10 @@ function setup() {
       // without requiring gigabytes of RAM in CI. The production limit is unchanged.
       const source = `
         const {parentPort} = require('node:worker_threads');
-        const runtime = require(${JSON.stringify(require.resolve("../../src/tree-sitter-runtime"))});
+        const runtime = require(${JSON.stringify(require.resolve("../../src/syntax/tree-sitter/runtime"))});
         runtime.maximumPages = 512;
         const port = { postMessage: (data, transfer) => parentPort.postMessage(data, transfer) };
-        require(${JSON.stringify(require.resolve("../../src/syntax-worker-bootstrap"))}).connect(port);
+        require(${JSON.stringify(require.resolve("../../src/syntax/worker/bootstrap"))}).connect(port);
         parentPort.on('message', data => port.onmessage({data}));
       `;
       const worker = new Worker(source, { eval: true, stderr: true });

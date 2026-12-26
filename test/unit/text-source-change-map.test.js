@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree, TextChangeMap, TextPatch } = require("../../src/text-model");
-const TextBuffer = require("../../src/text-buffer");
+const { PieceTree, TextChangeMap, TextPatch } = require("../../src/text/model/text-model");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 test("transfer metadata composes, persists, reverses and distinguishes copied text", () => {
   const base = TextChangeMap.fromChanges([

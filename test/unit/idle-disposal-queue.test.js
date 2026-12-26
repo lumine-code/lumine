@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { IdleDisposalQueue } = require("../../src/idle-disposal-queue");
+const { IdleDisposalQueue } = require("../../src/base/idle-disposal-queue");
 
 function setup(options = {}) {
   let time = 0;

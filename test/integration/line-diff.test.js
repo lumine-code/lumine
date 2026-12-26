@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { simpleLineDiff } = require("../../src/line-diff");
-const GitRepositoryDiffProvider = require("../../src/git-repository-diff-provider");
+const { simpleLineDiff } = require("../../src/git/diff/line-diff");
+const GitRepositoryDiffProvider = require("../../src/git/providers/diff-provider");
 const provider = new GitRepositoryDiffProvider();
 function gitHunks(a, b, options = {}) {
   return provider.getBufferHunks(

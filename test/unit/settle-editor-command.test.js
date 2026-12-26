@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const settle = require("../../src/settle-editor-command");
+const settle = require("../../src/editor/settle-editor-command");
 test("editor command boundary reports sync, async and committed observer errors", async () => {
   const messages = [],
     notifications = { addError: (...args) => messages.push(args) };

@@ -3,7 +3,7 @@ const useTestClock = require("../../spec/helpers/test-clock");
 const clock = useTestClock();
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const DialogSource = require("../../src/dialog-source");
+const DialogSource = require("../../src/ui/dialogs/dialog-source");
 
 describe("DialogSource", () => {
   let applied, errors, loading, query, source;

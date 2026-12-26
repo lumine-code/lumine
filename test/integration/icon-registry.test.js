@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const fs = require("fs");
 const path = require("path");
-const IconRegistry = require("../../src/icon-registry");
-const { Icon } = require("../../src/icon-descriptor");
+const IconRegistry = require("../../src/ui/icons/icon-registry");
+const { Icon } = require("../../src/ui/icons/icon-descriptor");
 // The same object a package reaches for, which is the only way it can express
 // `Icon.none()` — the answer that stops the chain.
 const { Emitter, Icon: PublicIcon } = require("lumine");
@@ -1001,7 +1001,7 @@ describe("IconRegistry", () => {
   // off the service hub. Subscribing only in the constructor would keep that
   // subscription in name alone and no provider would reach the chain again.
   describe("consuming icons.provider from the hub", () => {
-    const ServiceHub = require("../../src/service-hub");
+    const ServiceHub = require("../../src/packages/service-hub");
 
     it("receives providers registered on the hub", () => {
       const serviceHub = new ServiceHub();

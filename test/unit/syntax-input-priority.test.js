@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Host = require("../../src/syntax-worker-host");
-const Parser = require("../../src/tree-sitter-parser");
-const scheduler = require("../../src/tree-sitter-scheduler");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Host = require("../../src/syntax/worker/host");
+const Parser = require("../../src/syntax/tree-sitter/parser");
+const scheduler = require("../../src/syntax/tree-sitter/scheduler");
+const { configuration } = require("../../src/syntax/worker/environment");
 
 function deferred() {
   let resolve;
@@ -17,7 +17,7 @@ async function setup(
 ) {
   const host = new Host();
   try {
-    for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+    for (const [key, schema] of Object.entries(require("../../src/config/schema")))
       host.config.setSchema(key, schema);
     const grammars = files.map((name) => {
       const file = require.resolve(name);

@@ -5,9 +5,9 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const { EventEmitter } = require("events");
-const FileWatchClient = require("../../src/file-watch-client");
-const FileWatchService = require("../../src/file-watch-service");
-const { deferred, VERSION } = require("../../src/file-watch-protocol");
+const FileWatchClient = require("../../src/platform/file-watch/client");
+const FileWatchService = require("../../src/platform/file-watch/service");
+const { deferred, VERSION } = require("../../src/platform/file-watch/protocol");
 
 async function settlePromises() {
   for (let index = 0; index < 8; index++) await Promise.resolve();

@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const retainContextMenuHover = require("../../src/context-menu-hover");
+const retainContextMenuHover = require("../../src/commands/menus/context-menu-hover");
 
 describe("context menu source hover", () => {
   let host;

@@ -5,7 +5,7 @@ const nativeClearTimeout = window.clearTimeout.bind(window);
 
 describe("The spec window renderer", () => {
   it("stays hidden after later native focus and presentation requests", async (t) => {
-    if (!require("../../src/get-window-load-settings")().offscreen)
+    if (!require("../../src/platform/get-window-load-settings")().offscreen)
       return t.skip("Requires an offscreen window");
     const { ipcRenderer } = require("electron");
 
@@ -22,7 +22,7 @@ describe("The spec window renderer", () => {
   });
 
   it("delivers animation frames promptly while running offscreen", async (t) => {
-    if (!require("../../src/get-window-load-settings")().offscreen)
+    if (!require("../../src/platform/get-window-load-settings")().offscreen)
       return t.skip("Requires an offscreen window");
 
     const frames = new Promise((resolve) => {

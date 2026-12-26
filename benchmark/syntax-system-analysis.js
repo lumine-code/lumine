@@ -1,7 +1,7 @@
 // The syntax worker reads scalar metadata and bounded source slices.
 exports.inspect = (context) => {
-  const runtime = require("../src/tree-sitter-runtime");
-  const scheduler = require("../src/tree-sitter-scheduler");
+  const runtime = require("../src/syntax/tree-sitter/runtime");
+  const scheduler = require("../src/syntax/tree-sitter/scheduler");
   const root = context.getRootSyntaxNode();
   return {
     revision: context.buffer.getTextRevision(),

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const FileWatchService = require("../../src/file-watch-service");
+const FileWatchService = require("../../src/platform/file-watch/service");
 
 async function until(condition, message = "filesystem event") {
   const deadline = Date.now() + 8000;

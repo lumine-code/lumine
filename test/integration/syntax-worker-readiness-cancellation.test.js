@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const Service = require("../../src/syntax-worker-service");
+const Service = require("../../src/syntax/worker/service");
 const { setTimeout, clearTimeout } = require("node:timers");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 const path = require("node:path");
 
 describe("Syntax requests waiting for readiness", () => {

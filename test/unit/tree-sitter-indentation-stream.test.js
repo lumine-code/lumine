@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const IndentResolver = require("../../src/tree-sitter-indent-resolver");
-const { IndentationLevels } = require("../../src/tree-sitter-indentation-stream");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const IndentResolver = require("../../src/syntax/tree-sitter/indent-resolver");
+const { IndentationLevels } = require("../../src/syntax/tree-sitter/indentation-stream");
 
 function fixture(count = 5000) {
   const buffer = new TextBuffer({
@@ -556,11 +556,11 @@ test("stream validation rejects unordered, overlapping and out-of-bounds ranges 
 });
 
 test("real JavaScript indentation gives the same plan through synchronous and streamed APIs", async () => {
-  const Host = require("../../src/syntax-worker-host");
-  const { configuration } = require("../../src/syntax-worker-environment");
+  const Host = require("../../src/syntax/worker/host");
+  const { configuration } = require("../../src/syntax/worker/environment");
   const host = new Host();
   try {
-    for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+    for (const [key, schema] of Object.entries(require("../../src/config/schema")))
       host.config.setSchema(key, schema);
     host.config.set("language-javascript.indentation.indentBraces", true);
     const file = require.resolve("language-javascript/grammars/javascript.json");

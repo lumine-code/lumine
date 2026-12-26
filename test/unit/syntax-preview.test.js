@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const SyntaxPreview = require("../../src/syntax-preview");
+const SyntaxPreview = require("../../src/syntax/worker/syntax-preview");
 const { selectPreviewWindow } = SyntaxPreview;
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 function fixture(text, { modeFactory, timeoutMs = 1000 } = {}) {
   const source = new TextBuffer({ text });
@@ -270,7 +270,7 @@ test("ordinary preview failures fall back while fatal WASM traps still reject", 
 
 for (const route of ["ready", "settlement", "lastTransaction"]) {
   test(`preview ${route} preserves shared memory-pressure and fatal recovery signals`, async () => {
-    const { SyntaxResourceLimitError } = require("../../src/syntax-resource-policy");
+    const { SyntaxResourceLimitError } = require("../../src/syntax/syntax-resource-policy");
     for (const error of [
       new SyntaxResourceLimitError({
         code: "memory-pressure",
@@ -328,11 +328,11 @@ test("ordinary preview settlement failures still fall back without disabling exa
 
 for (const context of ["code", "comment", "template"])
   test(`a bounded full-document preview preserves distant ${context} context`, async () => {
-    const Host = require("../../src/syntax-worker-host");
-    const { configuration } = require("../../src/syntax-worker-environment");
-    const LanguageMode = require("../../src/tree-sitter-language-mode");
+    const Host = require("../../src/syntax/worker/host");
+    const { configuration } = require("../../src/syntax/worker/environment");
+    const LanguageMode = require("../../src/syntax/tree-sitter/language-mode");
     const host = new Host();
-    for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+    for (const [key, schema] of Object.entries(require("../../src/config/schema")))
       host.config.setSchema(key, schema);
     const file = require.resolve("language-javascript/grammars/javascript.json");
     const definition = require("@lumine-code/season").readFileSync(file);
@@ -406,11 +406,11 @@ for (const context of ["code", "comment", "template"])
   });
 
 test("real HTML previews keep JavaScript injections inside their private local document", async () => {
-  const Host = require("../../src/syntax-worker-host");
-  const { configuration } = require("../../src/syntax-worker-environment");
-  const LanguageMode = require("../../src/tree-sitter-language-mode");
+  const Host = require("../../src/syntax/worker/host");
+  const { configuration } = require("../../src/syntax/worker/environment");
+  const LanguageMode = require("../../src/syntax/tree-sitter/language-mode");
   const host = new Host();
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const definitions = [
     "language-html/grammars/html.json",

@@ -2,9 +2,9 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant, isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 const electron = require("electron");
-const clipboardBridge = require("../../src/clipboard-bridge");
+const clipboardBridge = require("../../src/platform/os/clipboard-bridge");
 const {
   assertPixels,
   useEditorComponents,

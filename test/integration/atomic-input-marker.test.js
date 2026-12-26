@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const TextBuffer = require("../../src/text-buffer");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 describe("Atomic input marker publication", () => {
   let editor, service, buffers;

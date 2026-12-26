@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { KeyBinding, MATCH_TYPES } = require("../../src/key-binding");
+const { KeyBinding, MATCH_TYPES } = require("../../src/commands/keymaps/key-binding");
 
 describe("KeyBinding.matchesKeystrokes", () => {
   for (const [binding, input, expected] of [

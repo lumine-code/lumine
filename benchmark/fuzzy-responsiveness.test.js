@@ -85,7 +85,7 @@ describe("Fuzzy renderer responsiveness diagnostics", () => {
         await frames();
       }
       const workerEvents = [];
-      const Client = snapshot.load("lumine/src/fuzzy-search-worker-client.js");
+      const Client = snapshot.load("lumine/src/tools/fuzzy-search-worker-client.js");
       const request = Client.prototype.request;
       const close = Client.prototype.close;
       // A mock would retain every 1024-string message in its call history,

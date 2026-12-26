@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const NotificationManager = require("../../src/notification-manager");
+const NotificationManager = require("../../src/ui/notification-manager");
 
 describe("NotificationManager", () => {
   let manager;

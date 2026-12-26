@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const menuLayout = require("../../src/menu-layout");
-const { sortMenuItems } = require("../../src/menu-sort-helpers");
+const menuLayout = require("../../src/commands/menus/menu-layout");
+const { sortMenuItems } = require("../../src/commands/menus/menu-sort-helpers");
 
 describe("named menu groups", () => {
   const labels = (items) => items.map((item) => item.label ?? item.type);

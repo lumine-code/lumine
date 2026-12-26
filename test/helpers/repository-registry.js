@@ -1,7 +1,7 @@
 const path = require("node:path");
 const { Emitter } = require("@lumine-code/event-kit");
 const fs = require("node:fs");
-const RepositoryRegistry = require("../../src/repository-registry");
+const RepositoryRegistry = require("../../src/git/repository-registry");
 
 function identity(directory, optional = false) {
   if (!directory) return null;

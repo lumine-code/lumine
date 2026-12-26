@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const LineComponent = require("../../src/line-component");
-const NodePool = require("../../src/node-pool");
+const LineComponent = require("../../src/editor/view/line-component");
+const NodePool = require("../../src/editor/view/node-pool");
 
 describe("LineComponent token markup", () => {
   const components = [];

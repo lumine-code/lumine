@@ -1,10 +1,10 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const InlineMode = require("../../src/tree-sitter-language-mode");
-const { PREVIEW_DOCUMENT_UNITS } = require("../../src/syntax-worker-protocol");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const InlineMode = require("../../src/syntax/tree-sitter/language-mode");
+const { PREVIEW_DOCUMENT_UNITS } = require("../../src/syntax/worker/protocol");
 const fixtures = [
   [
     "source.js",

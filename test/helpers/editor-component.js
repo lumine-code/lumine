@@ -1,9 +1,9 @@
 const { beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditorComponent = require("../../src/text-editor-component");
-const TextEditor = require("../../src/text-editor");
-const ViewRegistry = require("../../src/view-registry");
-const TextBuffer = require("../../src/text-buffer");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
+const TextEditor = require("../../src/editor/text-editor");
+const ViewRegistry = require("../../src/ui/view-registry");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const fs = require("node:fs");
 const path = require("node:path");
 

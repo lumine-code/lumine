@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
-const EditorWindow = require("../../src/editor-window");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
-const { SaveCancelledError } = require("../../src/pane");
+const EditorWindow = require("../../src/workspace/editor-window");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const { SaveCancelledError } = require("../../src/workspace/panes/pane");
 
 describe("Save confirmation", () => {
   const confirmation = {

@@ -4,8 +4,8 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { setImmediate: nextTurn } = require("node:timers/promises");
 const temporaryDirectory = require("../helpers/temp-directory");
-const RipgrepFileCrawler = require("../../src/ripgrep-file-crawler");
-const RipgrepDirectorySearcher = require("../../src/ripgrep-directory-searcher");
+const RipgrepFileCrawler = require("../../src/project/search/ripgrep-file-crawler");
+const RipgrepDirectorySearcher = require("../../src/project/search/ripgrep-directory-searcher");
 
 function trackStarts(t, owner, method) {
   const starts = [];

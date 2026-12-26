@@ -13,8 +13,8 @@ function option(name, fallback) {
 }
 
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src/text-buffer"));
-const MarkerLayer = require(path.join(source, "src/marker-layer"));
+const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
+const MarkerLayer = require(path.join(source, "src/buffer/markers/marker-layer"));
 const samples = Number(option("samples", 20));
 const warmups = Number(option("warmups", 5));
 const counts = option("counts", "0,1000,10000").split(",").map(Number);
@@ -89,7 +89,7 @@ for (const count of counts) {
 }
 
 if (process.argv.includes("--models")) {
-  const TextEditor = require(path.join(source, "src/text-editor"));
+  const TextEditor = require(path.join(source, "src/editor/text-editor"));
   globalThis.requestIdleCallback = () => 1;
   globalThis.cancelIdleCallback = () => {};
   TextEditor.setClipboard({ readWithMetadata: () => ({ text: "" }) });
@@ -193,17 +193,17 @@ if (memoryEdits) {
 const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const sourceHashes = Object.fromEntries(
   [
-    "text-buffer.js",
-    "text-model.js",
-    "marker-index.js",
-    "text-patch.js",
-    "piece-tree.js",
-    "document-core.js",
-    "change-tree.js",
-    "marker-layer.js",
-    "marker.js",
-    "default-history-provider.js",
-    "marker-history-map.js",
+    "buffer/text-buffer.js",
+    "text/model/text-model.js",
+    "text/model/marker-index.js",
+    "text/model/text-patch.js",
+    "text/model/piece-tree.js",
+    "text/model/document-core.js",
+    "text/model/change-tree.js",
+    "buffer/markers/marker-layer.js",
+    "buffer/markers/marker.js",
+    "buffer/history-provider.js",
+    "buffer/markers/marker-history-map.js",
   ]
     .filter((name) => fs.existsSync(path.join(source, "src", name)))
     .map((name) => [name, hash(path.join(source, "src", name))]),

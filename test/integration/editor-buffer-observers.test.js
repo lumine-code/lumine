@@ -136,7 +136,7 @@ describe("Workspace.observeTextEditorBuffers", () => {
   });
 
   it("retires every consumer before a cleanup can add another editor", async () => {
-    const Observers = require("../../src/editor-buffer-observers");
+    const Observers = require("../../src/workspace/items/editor-buffer-observers");
     const group = new Observers(workspace);
     await workspace.open();
     const deliveries = [];

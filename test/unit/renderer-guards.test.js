@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const { waitForHeadlessTeardown } = require("../../src/initialize-test-window");
+const { waitForHeadlessTeardown } = require("../../src/app/testing/initialize-test-window");
 const runRenderer = require("../../spec/runners/renderer-test-runner");
 
 test("a valid directory cannot hide an empty or legacy-only renderer selection", async (t) => {

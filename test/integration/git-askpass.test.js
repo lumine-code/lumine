@@ -2,8 +2,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { fromUserAskpass } = require("../../src/askpass");
-const GitAuthBroker = require("../../src/git-auth-broker");
+const { fromUserAskpass } = require("../../src/git/auth/askpass");
+const GitAuthBroker = require("../../src/git/auth/auth-broker");
 
 describe("Git askpass delegation", () => {
   it("passes prompt and program punctuation as literal arguments", async () => {

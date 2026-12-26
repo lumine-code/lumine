@@ -2,8 +2,8 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const CSON = require("@lumine-code/season");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
-const ConfigFile = require("../../src/config-file");
-const FileWatchClient = require("../../src/file-watch-client");
+const ConfigFile = require("../../src/config/config-file");
+const FileWatchClient = require("../../src/platform/file-watch/client");
 const fs = require("@lumine-code/fs-plus");
 
 describe("ConfigFile updates", function () {

@@ -5,7 +5,7 @@ const path = require("node:path");
 const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { useProjectFactory, useFixtureDirectory } = require("../helpers/project");
 
 describe("Project serialization", () => {

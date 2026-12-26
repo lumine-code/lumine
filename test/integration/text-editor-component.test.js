@@ -4,9 +4,9 @@ const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const createRandom = require("../../spec/helpers/seeded-random");
 const { getRandomBufferRange, buildRandomLines } = require("../../spec/helpers/random");
-const TextEditorComponent = require("../../src/text-editor-component");
-const TextEditor = require("../../src/text-editor");
-const { Point } = require("../../src/text-buffer");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
+const TextEditor = require("../../src/editor/text-editor");
+const { Point } = require("../../src/buffer/text-buffer");
 const {
   assertPixels,
   assertCssPixels,

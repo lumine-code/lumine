@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Client = require("../../src/syntax-worker-client");
-const Service = require("../../src/syntax-worker-service");
-const Mode = require("../../src/tree-sitter-worker-language-mode");
+const Client = require("../../src/syntax/worker/client");
+const Service = require("../../src/syntax/worker/service");
+const Mode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 describe("Syntax failure containment in the editor", () => {
   let service, editors;
@@ -18,8 +18,8 @@ describe("Syntax failure containment in the editor", () => {
       clientFactory: () =>
         new Client({
           source: `
-          require(${JSON.stringify(require.resolve("../../src/tree-sitter-runtime"))}).maximumPages = 512;
-          require(${JSON.stringify(require.resolve("../../src/syntax-worker-bootstrap"))}).connect(self);
+          require(${JSON.stringify(require.resolve("../../src/syntax/tree-sitter/runtime"))}).maximumPages = 512;
+          require(${JSON.stringify(require.resolve("../../src/syntax/worker/bootstrap"))}).connect(self);
         `,
         }),
     });

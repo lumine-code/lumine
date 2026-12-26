@@ -1,11 +1,11 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const test = require("node:test");
-const PieceTree = require("../../src/piece-tree");
+const PieceTree = require("../../src/text/model/piece-tree");
 const {
   allowsInputProjection,
   normalizeInputEditPolicy,
-} = require("../../src/tree-sitter-input-policy");
+} = require("../../src/syntax/tree-sitter/input/policy");
 
 const policyPath = path.resolve(__dirname, "../../spec/fixtures/input-edit-policy.js");
 const grammar = (options = {}) => ({

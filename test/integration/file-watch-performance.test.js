@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const FileWatchWorker = require("../../src/file-watch-worker");
+const FileWatchWorker = require("../../src/platform/file-watch/worker");
 
 describe("File watch planning cost", () => {
   let fixture;

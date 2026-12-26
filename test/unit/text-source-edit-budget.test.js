@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { autoIndentRanges } = require("../../src/text-editor-auto-indent");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { autoIndentRanges } = require("../../src/editor/operations/auto-indent");
 
 function timing(context) {
   let now = 0,

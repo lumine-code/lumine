@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { CompositeDisposable, Disposable, ServiceSelection } = require("../../exports/lumine");
-const ServiceHub = require("../../src/service-hub");
+const ServiceHub = require("../../src/packages/service-hub");
 
 describe("ServiceSelection", () => {
   let hub, selection;

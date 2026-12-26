@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Pane = require("../../src/pane");
-const PaneContainer = require("../../src/pane-container");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
+const Pane = require("../../src/workspace/panes/pane");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("pane text editor sizing", () => {

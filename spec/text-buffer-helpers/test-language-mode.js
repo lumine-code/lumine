@@ -1,10 +1,10 @@
 const assert = require("node:assert/strict");
-const MarkerIndex = require("../../src/marker-index");
+const MarkerIndex = require("../../src/text/model/marker-index");
 const { Emitter } = require("@lumine-code/event-kit");
-const Point = require("../../src/point");
-const { compare } = require("../../src/point-helpers");
-const Range = require("../../src/range");
-const { MAX_BUILT_IN_SCOPE_ID } = require("../../src/constants");
+const Point = require("../../src/text/point");
+const { compare } = require("../../src/text/point-arithmetic");
+const Range = require("../../src/text/range");
+const { MAX_BUILT_IN_SCOPE_ID } = require("../../src/buffer/display/screen-line-constants");
 
 module.exports = class TestLanguageMode {
   constructor(decorations, buffer, random) {

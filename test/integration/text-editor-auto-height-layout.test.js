@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("TextEditor auto-height layout outside the viewport", () => {

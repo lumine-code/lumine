@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { IdleDisposalQueue } = require("../../src/idle-disposal-queue");
+const { IdleDisposalQueue } = require("../../src/base/idle-disposal-queue");
 
 describe("Idle disposal in the renderer", () => {
   it("calls the browser timer with its valid receiver", async () => {

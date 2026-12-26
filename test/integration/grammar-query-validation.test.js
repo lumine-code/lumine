@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const CSON = require("@lumine-code/season");
 const TreeSitter = require("web-tree-sitter");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 
 // Compiles every query of every bundled Tree-sitter grammar against its
 // committed wasm. This is the safety net for grammar bumps: a parser update
@@ -16,10 +16,13 @@ const EXPECTED_GRAMMAR_COUNT = 43;
 const legacyBundledGrammarConfigs = [];
 
 const repoRoot = path.resolve(__dirname, "../../spec", "..");
-// The bundled set is defined by src/bundled-packages.js — every dependency
+// The bundled set is defined by src/packages/bundled-packages.js — every dependency
 // whose own manifest declares an engines.lumine range — resolved wherever
 // each copy lives.
-const { scanBundledPackageNames, resolveBundledPackageDir } = require("../../src/bundled-packages");
+const {
+  scanBundledPackageNames,
+  resolveBundledPackageDir,
+} = require("../../src/packages/bundled-packages");
 const bundledPackageNames = scanBundledPackageNames(repoRoot);
 
 // Grammar packages under development live outside this repository entirely,

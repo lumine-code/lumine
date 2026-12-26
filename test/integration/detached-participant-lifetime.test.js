@@ -19,7 +19,7 @@ describe("Window participant registration lifetime", () => {
   });
 
   it("does not let a retired registration remove its replacement after registry reset", async (t) => {
-    const ViewRegistry = require("../../src/view-registry");
+    const ViewRegistry = require("../../src/ui/view-registry");
     localRegistry = new ViewRegistry(lumine);
     const prepare = t.mock.fn();
     const participant = { prepareWindowChange: prepare };

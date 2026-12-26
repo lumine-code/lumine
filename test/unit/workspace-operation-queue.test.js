@@ -1,7 +1,7 @@
 const { describe, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const WorkspaceOperationQueue = require("../../src/workspace-operation-queue");
+const WorkspaceOperationQueue = require("../../src/git/operations/workspace-queue");
 const { flushMicrotasks } = require("../../spec/helpers/async-spec-helpers");
 
 describe("WorkspaceOperationQueue", () => {

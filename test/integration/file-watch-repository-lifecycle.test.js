@@ -5,10 +5,10 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const FileWatchService = require("../../src/file-watch-service");
-const FileWatchWorker = require("../../src/file-watch-worker");
-const { deferred } = require("../../src/file-watch-protocol");
-const { containsPath } = require("../../src/file-watch-paths");
+const FileWatchService = require("../../src/platform/file-watch/service");
+const FileWatchWorker = require("../../src/platform/file-watch/worker");
+const { deferred } = require("../../src/platform/file-watch/protocol");
+const { containsPath } = require("../../src/platform/file-watch/paths");
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 

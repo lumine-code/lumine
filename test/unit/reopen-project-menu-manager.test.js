@@ -4,9 +4,9 @@ const { isDeepStrictEqual } = require("node:util");
 const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 
-const ReopenProjectMenuManager = require("../../src/reopen-project-menu-manager");
-const MenuHelpers = require("../../src/menu-helpers");
-const menuLayout = require("../../src/menu-layout");
+const ReopenProjectMenuManager = require("../../src/commands/menus/reopen-project-menu-manager");
+const MenuHelpers = require("../../src/commands/menus/menu-helpers");
+const menuLayout = require("../../src/commands/menus/menu-layout");
 
 function numberRange(low, high) {
   const size = high - low;

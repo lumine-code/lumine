@@ -2,7 +2,7 @@ const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createBuffer } = require("../helpers/text-buffer");
-const Point = require("../../src/point");
+const Point = require("../../src/text/point");
 const {
   verifyLineLengths,
   expectPositionTranslations,

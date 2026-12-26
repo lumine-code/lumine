@@ -2,7 +2,7 @@ const { describe, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const { constant } = require("@lumine-code/underscore-plus");
-const PackageManager = require("../../src/package-manager");
+const PackageManager = require("../../src/packages/package-manager");
 
 describe("PackageManager", () => {
   function createTestElement(className) {

@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const { promptForGitCredential } = require("../../src/git-credential-dialog");
+const { promptForGitCredential } = require("../../src/git/auth/credential-dialog");
 
 describe("Git credential dialog", () => {
   let workspaceElement;

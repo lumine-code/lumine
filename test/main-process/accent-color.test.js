@@ -6,7 +6,7 @@ const {
   getAccentColor,
   normalizeAccentColor,
   onDidChangeAccentColor,
-} = require("../../src/accent-color");
+} = require("../../src/platform/os/accent-color");
 
 describe("accent-color", () => {
   describe("normalizeAccentColor", () => {

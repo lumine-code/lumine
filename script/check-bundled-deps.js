@@ -20,7 +20,10 @@ const fs = require("fs");
 const path = require("path");
 const semver = require("semver");
 const { electronVersion, devDependencies } = require("../package.json");
-const { scanBundledPackageNames, resolveBundledPackageDir } = require("../src/bundled-packages");
+const {
+  scanBundledPackageNames,
+  resolveBundledPackageDir,
+} = require("../src/packages/bundled-packages");
 
 const ROOT = path.join(__dirname, "..");
 

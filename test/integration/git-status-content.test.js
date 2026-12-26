@@ -3,9 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const GitRunner = require("../../src/git-runner");
-const GitRepositoryStatusProvider = require("../../src/git-repository-status-provider");
-const { parseStatusSnapshot } = require("../../src/repository-status-snapshot");
+const GitRunner = require("../../src/git/host/git-runner");
+const GitRepositoryStatusProvider = require("../../src/git/providers/status-provider");
+const { parseStatusSnapshot } = require("../../src/git/status-snapshot");
 
 describe("Git status content verification", () => {
   async function fixture(names = ["LICENSE"], { attributes, autocrlf = "true" } = {}) {

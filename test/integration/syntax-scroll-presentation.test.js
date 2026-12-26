@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const { Point, Range } = require("../../src/text-buffer");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const { Point, Range } = require("../../src/buffer/text-buffer");
 
 describe("Scrolling while syntax is unavailable", () => {
   let service, editor, mode, element, component, snapshots, stamp;

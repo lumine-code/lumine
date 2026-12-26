@@ -1,11 +1,11 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 const CSON = require("@lumine-code/season");
 const WebTreeSitter = require("web-tree-sitter");
-const scheduler = require("../../src/tree-sitter-scheduler");
+const scheduler = require("../../src/syntax/tree-sitter/scheduler");
 const grammarPath = require.resolve("language-javascript/grammars/javascript.json");
 
 describe("WASM Tree-sitter document snapshots", () => {

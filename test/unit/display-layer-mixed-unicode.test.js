@@ -1,12 +1,12 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const {
   isWrapBoundary,
   isDoubleWidthCharacter,
   isHalfWidthCharacter,
   isKoreanCharacter,
-} = require("../../src/text-utils");
+} = require("../../src/text/unicode");
 
 describe("DisplayLayer mixed Unicode line fast paths", () => {
   const buffers = [];

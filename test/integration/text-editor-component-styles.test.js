@@ -2,13 +2,13 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
-const TextEditorComponent = require("../../src/text-editor-component");
-const TextEditorElement = require("../../src/text-editor-element");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
+const TextEditorElement = require("../../src/editor/view/text-editor-element");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { Point } = TextBuffer;
-const { beginLayoutDrag } = require("../../src/layout-drag");
-const { beginLayoutResize } = require("../../src/layout-resize");
+const { beginLayoutDrag } = require("../../src/workspace/layout/layout-drag");
+const { beginLayoutResize } = require("../../src/ui/layout-resize");
 const {
   assertPixels,
   widthForColumns,

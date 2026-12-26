@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const electron = require("electron");
-const parseCommandLine = require("../../src/parse-command-line");
+const parseCommandLine = require("../../src/app/cli/parse-arguments");
 const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {

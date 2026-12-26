@@ -5,9 +5,9 @@ const nodeFs = require("node:fs");
 const os = require("node:os");
 const url = require("node:url");
 const dedent = require("dedent");
-const LumineWindow = require("../../src/lumine-window");
-const LumineApplication = require("../../src/lumine-application");
-const { scanBundledPackageNames } = require("../../src/bundled-packages");
+const LumineWindow = require("../../src/app/main/lumine-window");
+const LumineApplication = require("../../src/app/main/lumine-application");
+const { scanBundledPackageNames } = require("../../src/packages/bundled-packages");
 const { emitterEventPromise, conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const {
   createWindowFixture,
@@ -40,7 +40,7 @@ describe("LumineWindow", () => {
       resourcePath = path.resolve(__dirname, "../..");
 
       windowInitializationScript = require.resolve(
-        path.join(resourcePath, "src/initialize-application-window"),
+        path.join(resourcePath, "src/app/renderer/initialize-window"),
       );
 
       lumineHome = await nodeFs.promises.mkdtemp(path.join(os.tmpdir(), "launch-"));

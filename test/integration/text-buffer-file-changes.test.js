@@ -1,9 +1,9 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const temp = require("../../spec/text-buffer-helpers/temp");
-const TextStore = require("../../src/text-store");
+const TextStore = require("../../src/buffer/text-store");
 
 describe("TextBuffer known file changes", () => {
   let buffer, filePath;

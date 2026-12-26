@@ -1,11 +1,11 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const GitRunner = require("../../src/git-runner");
+const GitRunner = require("../../src/git/host/git-runner");
 const { Semaphore } = GitRunner;
 const path = require("path");
 const fs = require("fs");
-const GitWorkspaceOperations = require("../../src/git-workspace-operations");
-const createGitHostOps = require("../../src/git-host-ops");
+const GitWorkspaceOperations = require("../../src/git/operations/workspace-operations");
+const createGitHostOps = require("../../src/git/host/operations");
 
 // Flush enough microtask turns for the semaphore's async acquire() handoffs to
 // settle before asserting on in-flight state.

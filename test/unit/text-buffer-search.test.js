@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
 const createRandom = require("../../spec/helpers/seeded-random");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
 const { buildRandomLines, getRandomBufferRange } = require("../../spec/text-buffer-helpers/random");
 const { createBuffer } = require("../helpers/text-buffer");
 

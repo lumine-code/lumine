@@ -3,12 +3,12 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const { parseDiffFileStatuses, parseDiffPatch } = require("../../src/repository-diff");
-const GitRepositoryDiffProvider = require("../../src/git-repository-diff-provider");
-const SystemGitService = require("../../src/system-git-service");
-const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
-const CoreGitRepository = require("../../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
+const { parseDiffFileStatuses, parseDiffPatch } = require("../../src/git/diff/repository-diff");
+const GitRepositoryDiffProvider = require("../../src/git/providers/diff-provider");
+const SystemGitService = require("../../src/git/host/system-git-service");
+const GitRepositoryOperationProvider = require("../../src/git/providers/operation-provider");
+const CoreGitRepository = require("../../src/git/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
 
 async function createGitRepository(filePath, options) {
   return new CoreGitRepository(await discoverRepositoryDescriptorAsync(filePath), options);

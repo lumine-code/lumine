@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const NullLanguageMode = require("../../src/null-language-mode");
-const TextBuffer = require("../../src/text-buffer");
+const NullLanguageMode = require("../../src/syntax/null-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 describe("NullLanguageMode", () => {
   it("tests blank rows from source metadata without materializing Unicode whitespace", (t) => {

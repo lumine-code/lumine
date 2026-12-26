@@ -1,10 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { TreeSitterRuntime } = require("../../src/tree-sitter-runtime");
+const { TreeSitterRuntime } = require("../../src/syntax/tree-sitter/runtime");
 const {
   SyntaxResourcePolicy,
   SyntaxResourceLimitError,
-} = require("../../src/syntax-resource-policy");
+} = require("../../src/syntax/syntax-resource-policy");
 
 test("a cooperative resource stop leaves real WASM memory usable and the runtime healthy", () => {
   const runtime = new TreeSitterRuntime({ maximumPages: 8 });

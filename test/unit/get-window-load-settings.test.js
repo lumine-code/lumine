@@ -1,6 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const getWindowLoadSettings = require("../../src/get-window-load-settings");
+const getWindowLoadSettings = require("../../src/platform/get-window-load-settings");
 
 describe("getWindowLoadSettings", () => {
   afterEach(() => getWindowLoadSettings.reset());

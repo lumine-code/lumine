@@ -1,7 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
-const { transformSnapshot, transformSnapshotSync } = require("../../src/text-snapshot-transforms");
+const { PieceTree } = require("../../src/text/model/text-model");
+const {
+  transformSnapshot,
+  transformSnapshotSync,
+} = require("../../src/editor/operations/text-snapshot-transforms");
 
 test("chunked case conversion agrees with native Unicode casing at every boundary", () => {
   const examples = [

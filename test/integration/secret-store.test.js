@@ -4,7 +4,7 @@ const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
 
-const SecretStore = require("../../src/secret-store");
+const SecretStore = require("../../src/platform/os/secret-store");
 
 // A stand-in for Electron's safeStorage that "encrypts" by prefixing, so the
 // spec never depends on the OS keyring (unavailable on headless CI) and never

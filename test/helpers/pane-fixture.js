@@ -1,7 +1,7 @@
 const { afterEach } = require("node:test");
 const { Emitter } = require("@lumine-code/event-kit");
-const Pane = require("../../src/pane");
-const PaneContainer = require("../../src/pane-container");
+const Pane = require("../../src/workspace/panes/pane");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
 
 class Item {
   static deserialize({ name, uri }) {

@@ -7,7 +7,7 @@ beforeEach((t) => {
 });
 const fs = require("node:fs");
 const path = require("node:path");
-const { createScrollbarRuntime } = require("../../src/overlay-scrollbar");
+const { createScrollbarRuntime } = require("../../src/ui/scroll/overlay-scrollbar");
 
 const hostDocument = document;
 const hostWindow = window;

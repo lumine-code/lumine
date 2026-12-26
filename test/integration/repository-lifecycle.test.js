@@ -5,9 +5,9 @@ const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { Emitter } = require("@lumine-code/event-kit");
-const RepositoryRegistry = require("../../src/repository-registry");
-const GitRepositoryProvider = require("../../src/git-repository-provider");
-const { deferred } = require("../../src/file-watch-protocol");
+const RepositoryRegistry = require("../../src/git/repository-registry");
+const GitRepositoryProvider = require("../../src/git/providers/repository-provider");
+const { deferred } = require("../../src/platform/file-watch/protocol");
 
 describe("Repository filesystem lifecycle", () => {
   let directory;

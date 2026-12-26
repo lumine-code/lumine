@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("fs");
-const Package = require("../../src/package");
-const GrammarRegistry = require("../../src/grammar-registry");
+const Package = require("../../src/packages/package");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
 
 describe("Package grammar loading during workspace restoration", () => {
   let pack;

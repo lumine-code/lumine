@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { isWrapBoundary } = require("../../src/text-utils");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { isWrapBoundary } = require("../../src/text/unicode");
 
 describe("DisplayLayer incremental wrapping", () => {
   const buffers = [];

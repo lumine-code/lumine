@@ -2,9 +2,9 @@ const { describe, afterEach, mock, it } = require("node:test");
 afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
-const TextEditorComponent = require("../../src/text-editor-component");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
 
 describe("Decoration screen-range batches", () => {
   let editor;

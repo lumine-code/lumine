@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual, constant } = require("@lumine-code/underscore-plus");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
-const Environment = require("../../src/environment");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const Environment = require("../../src/app/renderer/environment");
 const { useStoredLocations, temporaryFile } = require("../helpers/workspace");
 
 describe("Workspace", () => {

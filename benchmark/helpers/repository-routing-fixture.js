@@ -1,6 +1,6 @@
 const path = require("path");
 const { Emitter } = require("@lumine-code/event-kit");
-const RepositoryRegistry = require("../../src/repository-registry");
+const RepositoryRegistry = require("../../src/git/repository-registry");
 
 class RoutingRepository {
   constructor(workingDirectory, gitDirectory, commonDirectory = gitDirectory) {

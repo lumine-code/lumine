@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const textUtils = require("../../src/text-utils");
+const textUtils = require("../../src/text/unicode");
 
 describe("text utilities", () => {
   describe(".hasPairedCharacter(string)", () =>

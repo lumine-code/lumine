@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const CommandRegistry = require("../../src/command-registry");
-const KeymapManager = require("../../src/keymap-manager");
+const CommandRegistry = require("../../src/commands/command-registry");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
 const _ = require("@lumine-code/underscore-plus");
 
 describe("CommandRegistry", () => {
@@ -1059,7 +1059,7 @@ describe("CommandRegistry", () => {
 
 describe("command registry reset generations", () => {
   it("keeps a replacement command when a lease from the cleared generation is disposed", () => {
-    const CommandRegistry = require("../../src/command-registry");
+    const CommandRegistry = require("../../src/commands/command-registry");
     const commands = new CommandRegistry();
     const old = commands.add("lumine-workspace", { "test:reset-command": () => {} });
     commands.clear();

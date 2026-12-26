@@ -3,10 +3,10 @@ const { test, beforeEach, afterEach } = require("node:test");
 const { getEventListeners } = require("node:events");
 const path = require("node:path");
 const { Parser, Language, Query } = require("web-tree-sitter");
-const Point = require("../../src/point");
-const ScopeResolver = require("../../src/scope-resolver");
-const scanQueryCaptures = require("../../src/tree-sitter-capture-stream");
-const { checkPredicateTextLength } = require("../../src/tree-sitter-query-budget");
+const Point = require("../../src/text/point");
+const ScopeResolver = require("../../src/syntax/scope-resolver");
+const scanQueryCaptures = require("../../src/syntax/tree-sitter/highlighting/capture-stream");
+const { checkPredicateTextLength } = require("../../src/syntax/tree-sitter/query/query-budget");
 
 let originalLumine;
 beforeEach(() => {

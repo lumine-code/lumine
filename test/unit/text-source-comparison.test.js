@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
-const TextStore = require("../../src/text-store");
+const { PieceTree } = require("../../src/text/model/text-model");
+const TextStore = require("../../src/buffer/text-store");
 
 test("shared-tree common spans equal native UTF-16 comparisons across edits and slices", () => {
   let value = "ab😀\r\nc\tx".repeat(5000),

@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const AuxiliaryWindowHost = require("../../src/auxiliary-window-host");
+const AuxiliaryWindowHost = require("../../src/app/renderer/auxiliary-window-host");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("auxiliary presentation cleanup ownership", () => {

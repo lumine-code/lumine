@@ -5,15 +5,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const BufferedNodeProcess = require("../src/buffered-node-process");
+const BufferedNodeProcess = require("../src/platform/process/buffered-node-process");
 
 function controlledRuntime(applicable) {
-  const filename = path.resolve(__dirname, "../src/buffered-node-process.js");
-  const preload = path.resolve(__dirname, "../src/electron-rm-sync-compatibility.js");
+  const filename = path.resolve(__dirname, "../src/platform/process/buffered-node-process.js");
+  const preload = path.resolve(__dirname, "../src/platform/electron-rm-sync-compatibility.js");
   const module = { exports: {} };
   const environment = { PARENT_SETTING: "retained" };
   const require = (name) => {
-    if (name === "./electron-rm-sync-compatibility") return { isApplicable: () => applicable };
+    if (name === "../electron-rm-sync-compatibility") return { isApplicable: () => applicable };
     if (name === "./buffered-process")
       return class {
         constructor(options) {
@@ -23,7 +23,7 @@ function controlledRuntime(applicable) {
     throw new Error(`Unexpected dependency ${name}`);
   };
   require.resolve = (name) => {
-    assert.equal(name, "./electron-rm-sync-compatibility");
+    assert.equal(name, "../electron-rm-sync-compatibility");
     return preload;
   };
   const context = vm.createContext({

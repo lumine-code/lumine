@@ -12,14 +12,17 @@ const before = "a".repeat(40);
 
 test("native boundaries, dependencies and CI changes include macOS", () => {
   for (const name of [
-    "src/main-process/start.js",
+    "src/main.js",
+    "src/start.js",
+    "src/app/main/lumine-application.js",
+    "src/platform/loader/module-loader.js",
     "test/main-process/application.test.js",
     "test/system/restart.test.js",
     "spec/runners/node-test-runner.js",
-    "src/auxiliary-window-host.js",
+    "src/app/renderer/auxiliary-window-host.js",
     "test/integration/file-watch.test.js",
-    "src/menu-manager.js",
-    "src/buffered-node-process.js",
+    "src/commands/menus/menu-manager.js",
+    "src/platform/process/buffered-node-process.js",
     "keymaps/darwin.json",
     "menus/linux.json",
     "resources/mac/entitlements.plist",
@@ -32,7 +35,7 @@ test("native boundaries, dependencies and CI changes include macOS", () => {
     assert.equal(platformPath(name), true, name);
   for (const name of [
     "docs/install.md",
-    "src/text-buffer.js",
+    "src/buffer/text-buffer.js",
     "test/integration/scrollbar.test.js",
   ])
     assert.equal(platformPath(name), false, name);

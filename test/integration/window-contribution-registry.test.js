@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const WindowContributionRegistry = require("../../src/window-contribution-registry");
-const EditorWindow = require("../../src/editor-window");
+const WindowContributionRegistry = require("../../src/workspace/window-contribution-registry");
+const EditorWindow = require("../../src/workspace/editor-window");
 
 describe("WindowContributionRegistry", () => {
   let registry, windows;

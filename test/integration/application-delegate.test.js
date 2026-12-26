@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const ApplicationDelegate = require("../../src/application-delegate");
+const ApplicationDelegate = require("../../src/app/renderer/application-delegate");
 
 describe("ApplicationDelegate", function () {
   it("forwards applied zoom state and removes its IPC listener on disposal", (t) => {

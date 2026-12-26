@@ -5,30 +5,22 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 
-test("production consumers enter the model through its flat module entry", () => {
-  const members = new Set([
-    "text-model.js",
-    "document-core.js",
-    "piece-tree.js",
-    "text-patch.js",
-    "text-change-map.js",
-    "change-tree.js",
-    "marker-index.js",
-  ]);
-  assert.equal(fs.existsSync(path.join(root, "src/text-model")), false);
-  for (const file of fs.readdirSync(path.join(root, "src"))) {
-    if (!file.endsWith(".js") || members.has(file)) continue;
-    const source = fs.readFileSync(path.join(root, "src", file), "utf8");
-    assert.doesNotMatch(
-      source,
-      /require\(["']\.\/(?:document-core|piece-tree|text-patch|change-tree|marker-index)(?:\.js)?["']\)/,
-      `${file} imports an implementation file instead of text-model.js`,
-    );
+test("production consumers enter the text model through its public module", () => {
+  const entry = require.resolve("../../src/text/model/text-model");
+  const directory = path.dirname(entry) + path.sep;
+  for (const file of fs.globSync("src/**/*.js", { cwd: root })) {
+    const filename = path.resolve(root, file);
+    if (filename.startsWith(directory)) continue;
+    const source = fs.readFileSync(filename, "utf8");
+    for (const [, request] of source.matchAll(/require(?:\.resolve)?\(\s*["'](\.[^"']+)["']/g)) {
+      const target = path.resolve(path.dirname(filename), request);
+      if (target.startsWith(directory)) assert.equal(require.resolve(target), entry, file);
+    }
   }
 });
 
 test("the internal model shares constructor identity and imports no editor or external modules", () => {
-  const entry = require.resolve("../../src/text-model");
+  const entry = require.resolve("../../src/text/model/text-model");
   const env = { ...process.env };
   delete env.CI;
   const result = spawnSync(
@@ -39,8 +31,8 @@ test("the internal model shares constructor identity and imports no editor or ex
     const Module = require('node:module'), path = require('node:path');
     const entry = ${JSON.stringify(entry)}, directory = path.dirname(entry);
     const members = new Set(['text-model.js', 'document-core.js', 'piece-tree.js',
-      'text-patch.js', 'text-change-map.js', 'change-tree.js', 'marker-index.js',
-      'xorshift32.js'].map(file => path.join(directory, file)));
+      'text-patch.js', 'change-map.js', 'change-tree.js', 'marker-index.js',
+      '../../base/xorshift32.js'].map(file => path.join(directory, file)));
     const load = Module._load;
     Module._load = function(request, parent, ...args) {
       if (members.has(parent?.filename)) {
@@ -48,7 +40,7 @@ test("the internal model shares constructor identity and imports no editor or ex
         // string read. This one runtime constant adds no editor or addon API.
         if (request === 'node:buffer' && parent.filename === path.join(directory, 'piece-tree.js'))
           return load.call(this, request, parent, ...args);
-        if (!request.startsWith('./') || !members.has(Module._resolveFilename(request, parent)))
+        if (!request.startsWith('.') || !members.has(Module._resolveFilename(request, parent)))
           throw Error('Model dependency escapes the internal boundary: ' + request);
       }
       return load.call(this, request, parent, ...args);

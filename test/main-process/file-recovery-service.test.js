@@ -1,7 +1,7 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { dialog } = require("electron");
-const FileRecoveryService = require("../../src/file-recovery-service");
+const FileRecoveryService = require("../../src/app/main/file-recovery-service");
 const fs = require("@lumine-code/fs-plus");
 const { EventEmitter } = require("node:events");
 const { Readable } = require("node:stream");

@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const PaneContainer = require("../../src/pane-container");
-const transferPaneLayout = require("../../src/pane-window-transfer");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
+const transferPaneLayout = require("../../src/workspace/panes/pane-window-transfer");
 
 describe("Pane window transfer", () => {
   let workspace, center, source, target;

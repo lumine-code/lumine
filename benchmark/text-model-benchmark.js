@@ -33,7 +33,7 @@ function option(name, fallback) {
 
 const source = path.resolve(option("source", path.join(__dirname, "..")));
 assert(
-  fs.existsSync(path.join(source, "src", "text-model.js")),
+  fs.existsSync(path.join(source, "src", "text/model/text-model.js")),
   "The benchmark requires a JavaScript text-model source",
 );
 const samples = Number(option("samples", 9));
@@ -50,8 +50,8 @@ assert(
 
 const editorRequire = Module.createRequire(path.join(source, "package.json"));
 
-const TextBuffer = editorRequire(path.join(source, "src", "text-buffer"));
-const TextEditor = editorRequire(path.join(source, "src", "text-editor"));
+const TextBuffer = editorRequire(path.join(source, "src", "buffer/text-buffer"));
+const TextEditor = editorRequire(path.join(source, "src", "editor/text-editor"));
 const oldIdleCallback = globalThis.requestIdleCallback;
 const oldCancelIdleCallback = globalThis.cancelIdleCallback;
 // Standalone model measurements explicitly drive spatial indexing, while idle
@@ -518,19 +518,19 @@ async function main() {
     },
     sourceHashes: Object.fromEntries(
       [
-        "text-buffer.js",
-        "default-history-provider.js",
-        "helpers.js",
-        "text-editor.js",
-        "display-layer.js",
-        "document-core.js",
-        "piece-tree.js",
-        "change-tree.js",
-        "text-store.js",
-        "text-store-search.js",
-        "text-patch.js",
-        "marker-index.js",
-        "text-model.js",
+        "buffer/text-buffer.js",
+        "buffer/history-provider.js",
+        "buffer/text-changes.js",
+        "editor/text-editor.js",
+        "buffer/display/display-layer.js",
+        "text/model/document-core.js",
+        "text/model/piece-tree.js",
+        "text/model/change-tree.js",
+        "buffer/text-store.js",
+        "buffer/search/text-store-search.js",
+        "text/model/text-patch.js",
+        "text/model/marker-index.js",
+        "text/model/text-model.js",
       ]
         .filter((file) => fs.existsSync(path.join(source, "src", file)))
         .map((file) => [

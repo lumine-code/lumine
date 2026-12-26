@@ -1,9 +1,9 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { assertCalledWith } = require("../../spec/helpers/mock-assertions");
-const createGitHostOps = require("../../src/git-host-ops");
-const { GitHostOperations } = require("../../src/git-host-protocol");
-const { DEFER_REPOSITORY_READ_POSTFLIGHT } = require("../../src/system-git-service");
+const createGitHostOps = require("../../src/git/host/operations");
+const { GitHostOperations } = require("../../src/git/host/protocol");
+const { DEFER_REPOSITORY_READ_POSTFLIGHT } = require("../../src/git/host/system-git-service");
 
 describe("git-host ops", () => {
   const descriptor = { gitDirectory: "/repo/.git", workingDirectory: "/repo" };

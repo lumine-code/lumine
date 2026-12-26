@@ -1,9 +1,9 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const ScopeDescriptor = require("../../src/scope-descriptor");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const ScopeDescriptor = require("../../src/syntax/scope-descriptor");
 
 describe("Editor scroll modes", () => {
   let editor, requests;

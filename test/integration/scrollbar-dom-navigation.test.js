@@ -9,7 +9,7 @@ beforeEach((t) => {
 const path = require("node:path");
 const fs = require("node:fs");
 const { ipcRenderer } = require("electron");
-const { DOMScrollbarManager } = require("../../src/overlay-scrollbar");
+const { DOMScrollbarManager } = require("../../src/ui/scroll/overlay-scrollbar");
 
 describe("DOM scrollbar navigation", () => {
   let element, content, controller, binding, originalKeys;

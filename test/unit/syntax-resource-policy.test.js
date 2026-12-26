@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { SyntaxResourcePolicy } = require("../../src/syntax-resource-policy");
+const { SyntaxResourcePolicy } = require("../../src/syntax/syntax-resource-policy");
 
 function fixture(options = {}) {
   let time = 0;

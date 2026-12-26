@@ -1,10 +1,10 @@
 // Normal-application correctness scenarios. The host launcher owns the fresh
 // profile, source fingerprints, external-file hash and process lifetime.
-const TextBuffer = require("../src/text-buffer");
+const TextBuffer = require("../src/buffer/text-buffer");
 const fs = require("node:fs");
 const path = require("node:path");
 const v8 = require("node:v8");
-const clipboardBridge = require("../src/clipboard-bridge");
+const clipboardBridge = require("../src/platform/os/clipboard-bridge");
 const { nativeImage } = require("electron");
 const { MAX_STRING_LENGTH } = require("node:buffer").constants;
 const {

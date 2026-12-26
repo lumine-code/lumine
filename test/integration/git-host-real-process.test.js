@@ -5,12 +5,12 @@ const v8 = require("v8");
 const ChildProcess = require("child_process");
 const crypto = require("crypto");
 const fs = require("@lumine-code/fs-plus");
-const GitHost = require("../../src/git-host");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
+const GitHost = require("../../src/git/host/git-host");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
 const {
   GIT_HOST_STREAM_MAX_BYTES,
   GIT_HOST_STREAM_MAX_RECORDS,
-} = require("../../src/git-host-stream");
+} = require("../../src/git/host/stream");
 
 function waitForChildMessage(child, predicate) {
   return new Promise((resolve, reject) => {
@@ -223,7 +223,7 @@ describe("git-host real process", () => {
 
   it("rejects malformed request stream manifests and sequences in the worker", async () => {
     const child = ChildProcess.fork(
-      require.resolve("../../src/git-host-bootstrap"),
+      require.resolve("../../src/git/host/bootstrap"),
       ["--no-deprecation"],
       {
         env: host.childEnv(),
@@ -620,7 +620,7 @@ describe("git-host real process", () => {
     const descriptor = await copyRepository();
     const hook = installHeldCommitHook(descriptor);
     const child = ChildProcess.fork(
-      require.resolve("../../src/git-host-bootstrap"),
+      require.resolve("../../src/git/host/bootstrap"),
       ["--no-deprecation"],
       {
         env: host.childEnv(),

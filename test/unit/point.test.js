@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Point = require("../../src/point");
+const Point = require("../../src/text/point");
 
 describe("Point", function () {
   describe("::negate() sign handling", () => {

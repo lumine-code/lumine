@@ -4,9 +4,9 @@ const path = require("node:path");
 const nodeFs = require("node:fs");
 const os = require("node:os");
 const { BrowserWindow, ipcMain, screen } = require("electron");
-const LumineWindow = require("../../src/lumine-window");
-const LumineApplication = require("../../src/lumine-application");
-const WindowStateStore = require("../../src/window-state-store");
+const LumineWindow = require("../../src/app/main/lumine-window");
+const LumineApplication = require("../../src/app/main/lumine-application");
+const WindowStateStore = require("../../src/app/main/window-state-store");
 const { emitterEventPromise, conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const { createWindowFixture, StubBrowserWindow } = require("../helpers/window-stubs");
 
@@ -210,7 +210,7 @@ describe("LumineWindow", () => {
 
     it("restores and clears geometry through Electron after the named native window closes", async () => {
       const name = `lumine-state-spec-${require("node:crypto").randomUUID()}`;
-      const { windowStateOptions } = require("../../src/window-state-persistence");
+      const { windowStateOptions } = require("../../src/app/main/window-state-persistence");
       let nativeWindow;
       try {
         nativeWindow = new BrowserWindow({

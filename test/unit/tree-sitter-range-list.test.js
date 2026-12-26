@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { Range } = require("../../src/text-buffer");
-const TreeSitterRangeList = require("../../src/tree-sitter-range-list");
+const { Range } = require("../../src/buffer/text-buffer");
+const TreeSitterRangeList = require("../../src/syntax/tree-sitter/range-list");
 
 describe("TreeSitterRangeList", () => {
   it("keeps disjoint ranges in document order regardless of insertion order", () => {

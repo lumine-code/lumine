@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
 
 describe("TextBuffer range clipping", () => {
   let buffer;

@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../../src/text-buffer");
-const { Point } = require("../../../src/text-buffer");
+const TextBuffer = require("../../../src/buffer/text-buffer");
+const { Point } = require("../../../src/buffer/text-buffer");
 const {
   useGrammars,
   attachLanguageMode,

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { joinEdits } = require("../../src/text-editor-join-lines");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { joinEdits } = require("../../src/editor/operations/join-lines");
 
 function expected(text) {
   const rows = text.split(/\r?\n/);

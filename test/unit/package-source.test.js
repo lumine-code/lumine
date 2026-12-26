@@ -10,7 +10,7 @@ const {
   resolvePackageSource,
   selectLatestTag,
   sortRemoteTags,
-} = require("../../src/package-source");
+} = require("../../src/packages/install/source");
 
 describe("package source", function () {
   it("defaults to the latest release selector", function () {

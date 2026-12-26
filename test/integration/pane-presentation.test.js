@@ -307,8 +307,8 @@ describe("Pane presentations", () => {
   });
 
   it("releases the presentation while transferring the exact live pane to another container", async () => {
-    const PaneContainer = require("../../src/pane-container");
-    const transferPaneLayout = require("../../src/pane-window-transfer");
+    const PaneContainer = require("../../src/workspace/panes/pane-container");
+    const transferPaneLayout = require("../../src/workspace/panes/pane-window-transfer");
     const center = lumine.workspace.getCenter();
     const target = new PaneContainer(center.params);
     center.addPaneContainer(target);

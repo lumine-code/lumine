@@ -1,9 +1,9 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 describe("Snapshot-backed editor operations", () => {
   let editor;
@@ -73,7 +73,7 @@ describe("Snapshot-backed editor operations", () => {
     assert.equal(buffer.getText(), text + "\n" + text.replace(/\r/g, "\n"));
     assert.deepEqual(
       editor.getSelectedBufferRange(),
-      new (require("../../src/range"))([1, 1], [3, 3]),
+      new (require("../../src/text/range"))([1, 1], [3, 3]),
     );
     assert.equal(editor.getLastSelection().isReversed(), true);
     editor.undo();
@@ -82,7 +82,7 @@ describe("Snapshot-backed editor operations", () => {
     editor.redo();
     assert.deepEqual(
       editor.getSelectedBufferRange(),
-      new (require("../../src/range"))([1, 1], [3, 3]),
+      new (require("../../src/text/range"))([1, 1], [3, 3]),
     );
   });
   it("cancels large duplicate normalization when the selection moves", async () => {
@@ -120,8 +120,8 @@ describe("Snapshot-backed editor operations", () => {
       "prefix\nprefix\n" + line + "\n" + line.replace(/\r/g, "\n") + "\nend\n",
     );
     assert.deepEqual(editor.getSelectedBufferRanges(), [
-      new (require("../../src/range"))([1, 1], [1, 4]),
-      new (require("../../src/range"))([3, 0], [4, 1]),
+      new (require("../../src/text/range"))([1, 1], [1, 4]),
+      new (require("../../src/text/range"))([3, 0], [4, 1]),
     ]);
     editor.undo();
     assert.equal(buffer.getText(), text);
@@ -280,7 +280,7 @@ describe("Snapshot-backed editor operations", () => {
     assert.equal(marker.isValid(), expectedMarker.isValid());
     editor.undo();
     assert.equal(buffer.getText(), text);
-    assert.deepEqual(marker.getRange(), new (require("../../src/range"))(range[0], range[1]));
+    assert.deepEqual(marker.getRange(), new (require("../../src/text/range"))(range[0], range[1]));
     scalar.destroy();
   });
 
@@ -370,7 +370,7 @@ describe("Snapshot-backed editor operations", () => {
     assert.equal(buffer.lineForRow(0), "    word");
     assert.equal(buffer.lineForRow(5000), "  word");
     assert.equal(buffer.lineForRow(5500), "    word");
-    assert.deepEqual(after[1], new (require("../../src/range"))([5500, 4], [5500, 4]));
+    assert.deepEqual(after[1], new (require("../../src/text/range"))([5500, 4], [5500, 4]));
     editor.undo();
     assert.equal(buffer.getText(), text);
     assert.deepEqual(editor.getSelectedBufferRanges(), original);
@@ -392,7 +392,7 @@ describe("Snapshot-backed editor operations", () => {
     await editor.collapseBlankLines();
     assert.equal(buffer.getText(), expected);
     assert.equal(marker.isValid(), true);
-    assert.deepEqual(marker.getStartPosition(), new (require("../../src/point"))(1, 0));
+    assert.deepEqual(marker.getStartPosition(), new (require("../../src/text/point"))(1, 0));
     editor.undo();
     assert.equal(buffer.getText(), text);
   });
@@ -521,7 +521,7 @@ describe("Snapshot-backed editor operations", () => {
     assert.equal(buffer.getTextSnapshot().slice(buffer.getLength() - 7), "text */");
     assert.deepEqual(
       editor.getSelectedBufferRange(),
-      new (require("../../src/range"))([0, 3], [0, source.length + 3]),
+      new (require("../../src/text/range"))([0, 3], [0, source.length + 3]),
     );
     await editor.toggleLineCommentsForBufferRows(0, 0, options);
     assert.equal(buffer.getTextSnapshot().equals(source), true);
@@ -571,10 +571,10 @@ describe("Snapshot-backed editor operations", () => {
       commentStrings: { commentStartString: "/*", commentEndString: "*/" },
     });
     const selections = editor.getSelectedBufferRanges();
-    assert.deepEqual(selections[0], new (require("../../src/range"))([0, 3], [0, 7]));
+    assert.deepEqual(selections[0], new (require("../../src/text/range"))([0, 3], [0, 7]));
     assert.deepEqual(
       selections[1],
-      new (require("../../src/range"))([0, text.length + 3], [0, text.length + 3]),
+      new (require("../../src/text/range"))([0, text.length + 3], [0, text.length + 3]),
     );
     editor.undo();
     assert.equal(buffer.getText(), text);

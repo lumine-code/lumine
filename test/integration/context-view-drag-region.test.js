@@ -2,11 +2,11 @@ const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { ipcRenderer } = require("electron");
 const { Disposable } = require("@lumine-code/event-kit");
-const ContextViewManager = require("../../src/context-view-manager");
-const ContextMenuManager = require("../../src/context-menu-manager");
-const MenuBarView = require("../../src/menu-bar-view");
-const SelectBoxView = require("../../src/select-box-view");
-const { showMenuPopup } = require("../../src/menu-view");
+const ContextViewManager = require("../../src/commands/menus/context-view-manager");
+const ContextMenuManager = require("../../src/commands/menus/context-menu-manager");
+const MenuBarView = require("../../src/commands/menus/menu-bar-view");
+const SelectBoxView = require("../../src/ui/lists/select-box-view");
+const { showMenuPopup } = require("../../src/commands/menus/menu-view");
 
 describe("Context views above window drag regions", () => {
   let contextViews, dragStrip, target, commands;

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { getEventListeners } = require("node:events");
-const { TreeSitterScheduler } = require("../../src/tree-sitter-scheduler");
+const { TreeSitterScheduler } = require("../../src/syntax/tree-sitter/scheduler");
 
 function clock(options = {}) {
   let now = 0;

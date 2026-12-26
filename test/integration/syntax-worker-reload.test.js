@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
-const TextBuffer = require("../../src/text-buffer");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const InlineMode = require("../../src/tree-sitter-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const InlineMode = require("../../src/syntax/tree-sitter/language-mode");
 
 describe("Syntax after external file reloads", () => {
   beforeEach(async () => {

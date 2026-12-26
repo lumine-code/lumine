@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 
 const { getHeapStatistics } = require("node:v8");
 const { ListViewport } = require("lumine");
-const WheelInput = require("../src/wheel-input");
-const ScrollAnimator = require("../src/scroll-animator");
+const WheelInput = require("../src/ui/scroll/wheel-input");
+const ScrollAnimator = require("../src/ui/scroll/scroll-animator");
 
 function percentile(samples, p) {
   const values = samples.slice().sort((a, b) => a - b);

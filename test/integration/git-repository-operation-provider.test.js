@@ -4,9 +4,9 @@ const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const path = require("path");
 
-const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
-const GitRepository = require("../../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
+const GitRepositoryOperationProvider = require("../../src/git/providers/operation-provider");
+const GitRepository = require("../../src/git/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
 
 async function repositoryContext(workingDirectory, overrides = {}) {
   const gitDirectory = overrides.gitDirectory || path.join(workingDirectory, ".git");

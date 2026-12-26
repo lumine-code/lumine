@@ -5,9 +5,9 @@ const os = require("os");
 const path = require("path");
 const ChildProcess = require("child_process");
 
-const GitHost = require("../src/git-host");
-const CoreGitRepository = require("../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../src/git-repository-descriptor");
+const GitHost = require("../src/git/host/git-host");
+const CoreGitRepository = require("../src/git/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../src/git/git-repository-descriptor");
 
 async function createGitRepository(filePath, options) {
   return new CoreGitRepository(await discoverRepositoryDescriptorAsync(filePath), options);

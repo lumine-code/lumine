@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
-const { rangeIsBlank, leadingIndentation, trimmedRange } = require("../../src/text-source-helpers");
-const NullLanguageMode = require("../../src/null-language-mode");
-const IndentResolver = require("../../src/tree-sitter-indent-resolver");
+const { PieceTree } = require("../../src/text/model/text-model");
+const { rangeIsBlank, leadingIndentation, trimmedRange } = require("../../src/text/text-source");
+const NullLanguageMode = require("../../src/syntax/null-language-mode");
+const IndentResolver = require("../../src/syntax/tree-sitter/indent-resolver");
 
 test("source whitespace and indentation preserve Unicode, tab stops and range boundaries", () => {
   const source = new PieceTree(" \t".repeat(5000) + "\u2003😀 word \r\n");

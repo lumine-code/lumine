@@ -6,7 +6,7 @@ const path = require("path");
 const zlib = require("zlib");
 const CSON = require("@lumine-code/season");
 const tar = require("tar");
-const PackageInstallationService = require("../../src/package-installation-service");
+const PackageInstallationService = require("../../src/packages/install/installation-service");
 
 const SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

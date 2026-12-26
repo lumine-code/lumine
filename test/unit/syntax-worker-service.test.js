@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
-const Service = require("../../src/syntax-worker-service");
-const TextBuffer = require("../../src/text-buffer");
-const { PieceTree } = require("../../src/text-model");
+const Service = require("../../src/syntax/worker/service");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 function setup() {
   const subscribe = () => new Disposable();
@@ -554,7 +554,7 @@ function withoutLazyText(batch) {
 }
 
 async function mirrorSourceEdits(initial, edit) {
-  const Host = require("../../src/syntax-worker-host");
+  const Host = require("../../src/syntax/worker/host");
   const previous = globalThis.lumine;
   const host = new Host();
   const buffer = new TextBuffer({ text: initial });

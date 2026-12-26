@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { parseGitRemote } = require("../../src/git-remote");
+const { parseGitRemote } = require("../../src/git/remote");
 
 describe("Git remote addresses", () => {
   it("normalizes URL and scp transports without retaining credentials", () => {

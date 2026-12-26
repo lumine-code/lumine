@@ -1,9 +1,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const createRandom = require("../../spec/helpers/seeded-random");
-const TextBuffer = require("../../src/text-buffer");
-const Point = require("../../src/point");
-const { isWrapBoundary: standardWrapBoundary } = require("../../src/text-utils");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Point = require("../../src/text/point");
+const { isWrapBoundary: standardWrapBoundary } = require("../../src/text/unicode");
 
 const RANDOM_CASE_COUNT = 80;
 const ASCII_CHARACTERS = ["a", "b", "c", "d", " ", " ", "\t", "-", "/"];

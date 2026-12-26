@@ -1,11 +1,11 @@
 const { describe, before, after, it } = require("node:test");
 const assert = require("node:assert/strict");
 const CSON = require("@lumine-code/season");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 const {
   compileInjectionQuery,
   collectInjectionMatches,
-} = require("../../src/tree-sitter-injections");
+} = require("../../src/syntax/tree-sitter/injections");
 
 describe("Static Tree-sitter injection query contract", () => {
   let grammar;

@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { configureProfile } = require("../../src/lumine-paths");
+const { configureProfile } = require("../../src/platform/lumine-paths");
 
 describe("Lumine profile paths", () => {
   let root, appDirectory, legacyHome, portableHome, normalHome, defaultUserData, app, options;

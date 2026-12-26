@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
-const TreeSitterDocument = require("../../src/tree-sitter-document");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const TreeSitterDocument = require("../../src/syntax/tree-sitter/document");
 const fs = require("node:fs");
 const path = require("node:path");
 

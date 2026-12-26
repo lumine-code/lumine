@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 
 describe("Path openers", () => {
   const filePath = path.join(

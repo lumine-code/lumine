@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { TextPatch } = require("../../src/text-model");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { TextPatch } = require("../../src/text/model/text-model");
 
 test("constructs a consolidated change payload only when observers ask for it", (t) => {
   const buffer = new TextBuffer();

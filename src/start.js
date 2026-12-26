@@ -1,13 +1,13 @@
-require("./electron-rm-sync-compatibility");
+require("./platform/electron-rm-sync-compatibility");
 const { app, crashReporter } = require("electron");
 const path = require("path");
-const parseCommandLine = require("./parse-command-line");
-const { getAppArguments } = require("./parse-command-line-options");
-const { getReleaseChannel, getConfigFilePath } = require("./get-app-details.js");
-const luminePaths = require("./lumine-paths");
+const parseCommandLine = require("./app/cli/parse-arguments");
+const { getAppArguments } = require("./app/cli/options");
+const { getReleaseChannel, getConfigFilePath } = require("./platform/get-app-details.js");
+const luminePaths = require("./platform/lumine-paths");
 const CSON = require("@lumine-code/season");
-const Config = require("./config");
-const StartupTime = require("./startup-time");
+const Config = require("./config/config");
+const StartupTime = require("./app/startup-time");
 
 StartupTime.setStartTime();
 
@@ -112,7 +112,7 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
   // Headless package-management commands (--install, --uninstall, --list,
   // --link, --unlink). Run the command and exit without opening a window.
   if (args.packageCommand) {
-    const { runPackageCommand } = require("./package-cli");
+    const { runPackageCommand } = require("./app/cli/package-cli");
     runPackageCommand(args.packageCommand).then((code) => process.exit(code));
     return;
   }
@@ -246,7 +246,9 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     app.removeListener("open-file", addPathToOpen);
     app.removeListener("open-url", addUrlToOpen);
     StartupTime.addMarker("main-process:lumine-application:require:start");
-    const LumineApplication = require(path.join(args.resourcePath, "src", "lumine-application"));
+    const LumineApplication = require(
+      path.join(args.resourcePath, "src", "app/main/lumine-application"),
+    );
     StartupTime.addMarker("main-process:lumine-application:require:end");
     return LumineApplication.open(args);
   }
@@ -286,7 +288,7 @@ function getConfig() {
 
   if (configFilePath) {
     CSON.readFile(configFilePath, (error, data) => {
-      // Duplicated from `./src/config-file.js`.reload()
+      // Duplicated from `./src/config/config-file.js`.reload()
       if (error) {
         console.log(error.message);
       } else {

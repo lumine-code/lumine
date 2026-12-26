@@ -2,9 +2,12 @@ const { describe, it, beforeEach, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const Environment = require("../../src/environment");
-const Clipboard = require("../../src/clipboard");
-const { getProjectStateKey, getWindowProjectStateKey } = require("../../src/project-state-keys");
+const Environment = require("../../src/app/renderer/environment");
+const Clipboard = require("../../src/platform/os/clipboard");
+const {
+  getProjectStateKey,
+  getWindowProjectStateKey,
+} = require("../../src/session/project-state-keys");
 const { calledWith, returns, resolvesWith } = require("../helpers/environment");
 
 describe("Environment project switching", () => {

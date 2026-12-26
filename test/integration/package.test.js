@@ -4,8 +4,8 @@ const { constant } = require("@lumine-code/underscore-plus");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const { Disposable } = require("@lumine-code/event-kit");
-const Package = require("../../src/package");
-const ThemePackage = require("../../src/theme-package");
+const Package = require("../../src/packages/package");
+const ThemePackage = require("../../src/packages/theme-package");
 const { mockLocalStorage } = require("../../spec/helpers/mock-local-storage");
 
 describe("Package", function () {

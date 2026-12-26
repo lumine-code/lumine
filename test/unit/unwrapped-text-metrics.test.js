@@ -1,7 +1,10 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { PieceTree } = require("../../src/text-model");
-const { UnwrappedTextMetrics, UnwrappedPixelMetrics } = require("../../src/unwrapped-text-metrics");
+const { PieceTree } = require("../../src/text/model/text-model");
+const {
+  UnwrappedTextMetrics,
+  UnwrappedPixelMetrics,
+} = require("../../src/buffer/display/unwrapped-text-metrics");
 
 function measure(text, column, pixel, previous, targetColumn = Infinity, targetPixel = Infinity) {
   for (

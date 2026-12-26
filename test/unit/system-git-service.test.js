@@ -3,11 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const temporaryDirectory = require("../helpers/temp-directory");
-const SystemGitService = require("../../src/system-git-service");
+const SystemGitService = require("../../src/git/host/system-git-service");
 const {
   assertRepositoryDescriptorAvailableAsync,
   ERR_GIT_REPOSITORY_UNAVAILABLE,
-} = require("../../src/git-repository-descriptor");
+} = require("../../src/git/git-repository-descriptor");
 const { canonicalConfigKey, parseBatchObjects, DEFER_REPOSITORY_READ_POSTFLIGHT } =
   SystemGitService;
 

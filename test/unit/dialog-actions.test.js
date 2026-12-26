@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const DialogActions = require("../../src/dialog-actions");
+const DialogActions = require("../../src/ui/dialogs/dialog-actions");
 
 describe("DialogActions", () => {
   let actions, dispatch, hooks;

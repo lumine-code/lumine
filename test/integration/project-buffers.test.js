@@ -6,7 +6,7 @@ const path = require("node:path");
 const { constant } = require("@lumine-code/underscore-plus");
 const { Disposable } = require("@lumine-code/event-kit");
 
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { useProjectFactory, useFixtureDirectory } = require("../helpers/project");
 
 describe("Project buffers", () => {

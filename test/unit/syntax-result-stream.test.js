@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const stream = require("../../src/syntax-result-stream");
+const stream = require("../../src/syntax/worker/result-stream");
 
 test("syntax iterators acknowledge only consumed packets and preserve final result", async () => {
   const entered = [];

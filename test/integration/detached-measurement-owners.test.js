@@ -1,6 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const OverlayComponent = require("../../src/overlay-component");
+const OverlayComponent = require("../../src/editor/view/overlay-component");
 
 describe("Shared UI measurement in editor windows", () => {
   let overlay, list, host;

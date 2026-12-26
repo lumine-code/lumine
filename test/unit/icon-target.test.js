@@ -2,7 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 
-const { normalizeTarget, cacheKeyFor, defaultDataName } = require("../../src/icon-target");
+const { normalizeTarget, cacheKeyFor, defaultDataName } = require("../../src/ui/icons/icon-target");
 
 describe("icon targets", () => {
   describe("normalizeTarget", () => {

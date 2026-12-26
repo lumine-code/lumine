@@ -422,7 +422,7 @@ function assetList(art) {
 }
 
 // The two runtime assets a run-mode variant needs: the app icon (the window
-// and dock icon src/lumine-window.js swaps between at launch) and the square
+// and dock icon src/app/main/lumine-window.js swaps between at launch) and the square
 // badge (for any context that wants a square rather than a circle). Everything
 // else in assetList() is packaging-time art that exists once, gold, regardless
 // of which mode the running app happens to be in — a release is one build, not
@@ -495,7 +495,7 @@ async function openStage(width = STAGE, height = STAGE) {
   // The window has to be genuinely on screen: this Chromium serves a hidden or
   // occluded window's requestAnimationFrame from a ~1 Hz synthetic tick source
   // regardless of `backgroundThrottling: false`, which would stall the frame
-  // wait in capture(). Same trap, same fix as src/initialize-test-window.js.
+  // wait in capture(). Same trap, same fix as src/app/testing/initialize-test-window.js.
   win.showInactive();
   return win;
 }

@@ -1,6 +1,6 @@
 const WORDS = require("./words");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
 
 exports.getRandomBufferRange = function getRandomBufferRange(random, buffer) {
   const endRow = random(buffer.getLineCount());

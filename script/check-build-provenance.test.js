@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const asar = require("@electron/asar");
-const { clearCache, scanBundledPackageNames } = require("../src/bundled-packages");
+const { clearCache, scanBundledPackageNames } = require("../src/packages/bundled-packages");
 const {
   installedRuntimeLibraries,
   verifyBundleInputs,

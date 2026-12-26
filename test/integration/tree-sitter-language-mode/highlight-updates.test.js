@@ -1,7 +1,7 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const TreeSitterLanguageMode = require("../../../src/tree-sitter-language-mode");
-const ScopeResolver = require("../../../src/scope-resolver");
+const TreeSitterLanguageMode = require("../../../src/syntax/tree-sitter/language-mode");
+const ScopeResolver = require("../../../src/syntax/scope-resolver");
 const {
   useGrammars,
   attachLanguageMode,

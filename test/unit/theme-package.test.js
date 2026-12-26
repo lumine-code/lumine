@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test } = require("node:test");
-const ThemePackage = require("../../src/theme-package");
+const ThemePackage = require("../../src/packages/theme-package");
 
 test("plain styles load without the glob engine and extensions keep their cascade order", () => {
   const root = path.resolve(__dirname, "../../spec/fixtures/packages");

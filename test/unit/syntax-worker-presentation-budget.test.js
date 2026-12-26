@@ -1,13 +1,13 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Emitter } = require("@lumine-code/event-kit");
-const Mode = require("../../src/tree-sitter-worker-language-mode");
-const Service = require("../../src/syntax-worker-service");
-const Config = require("../../src/config");
-const GrammarRegistry = require("../../src/grammar-registry");
-const HighlightCache = require("../../src/tree-sitter-highlight-cache");
-const RangeList = require("../../src/tree-sitter-range-list");
-const TextBuffer = require("../../src/text-buffer");
+const Mode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const Service = require("../../src/syntax/worker/service");
+const Config = require("../../src/config/config");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const HighlightCache = require("../../src/syntax/tree-sitter/highlighting/highlight-cache");
+const RangeList = require("../../src/syntax/tree-sitter/range-list");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { Point, Range } = TextBuffer;
 
 function fixture({ maxBytes = 1600, events = () => 4, provisional = false } = {}) {
@@ -70,7 +70,7 @@ function fixture({ maxBytes = 1600, events = () => 4, provisional = false } = {}
   });
   // These fixtures isolate admission/eviction from the delayed retry policy,
   // whose visible-owner lifecycle is exercised by syntax-paint-retries tests.
-  mode.paintRetries = new (require("../../src/syntax-paint-retries"))({
+  mode.paintRetries = new (require("../../src/syntax/syntax-paint-retries"))({
     ready() {},
     wanted: () => false,
   });
@@ -639,7 +639,7 @@ test("focus changes mark interaction without retaining a strong buffer or resett
 });
 
 test("a transient cold query cannot strand a minimap's covered rows without their scopes", async () => {
-  const Host = require("../../src/syntax-worker-host");
+  const Host = require("../../src/syntax/worker/host");
   const state = fixture({ maxBytes: 8 * 1024 * 1024 });
   const host = new Host();
   let timedOut = false;
@@ -711,7 +711,7 @@ test("a transient cold query cannot strand a minimap's covered rows without thei
 });
 
 test("optimistic token extension reads bounded source slices and never lazy insertion strings", () => {
-  const { PieceTree } = require("../../src/text-model");
+  const { PieceTree } = require("../../src/text/model/text-model");
   const buffer = new TextBuffer({ text: "ab" });
   const mode = Object.assign(Object.create(Mode.prototype), {
     buffer,

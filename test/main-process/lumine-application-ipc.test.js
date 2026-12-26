@@ -4,9 +4,9 @@ const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const crypto = require("crypto");
 const electron = require("electron");
-const LumineApplication = require("../../src/lumine-application");
-const LumineWindow = require("../../src/lumine-window");
-const applicationLauncher = require("../../src/application-launcher");
+const LumineApplication = require("../../src/app/main/lumine-application");
+const LumineWindow = require("../../src/app/main/lumine-window");
+const applicationLauncher = require("../../src/app/main/application-launcher");
 const LaunchScenario = require("../helpers/launch-scenario");
 
 describe("LumineApplication", function () {
@@ -928,7 +928,7 @@ describe("LumineApplication", function () {
         assert.strictEqual(opened.loadSettings.resourcePath, app.devResourcePath);
         assert.strictEqual(
           opened.loadSettings.windowInitializationScript,
-          require.resolve("../../src/initialize-application-window"),
+          require.resolve("../../src/app/renderer/initialize-window"),
         );
         assert.notStrictEqual(opened.windowStateId, suppliedWindowStateId);
         assert.notStrictEqual(opened.windowGeometryId, w1.windowGeometryId);

@@ -1,9 +1,9 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const ChildProcess = require("child_process");
-const Registry = require("../../src/win-registry");
+const Registry = require("../../src/platform/os/win-registry");
 const path = require("path");
-const winShell = require("../../src/win-shell");
+const winShell = require("../../src/platform/os/win-shell");
 
 // Regression coverage for the winreg replacement. The whole point of this module
 // is to talk to reg.exe *without* `shell: true`, which Node deprecates (DEP0190)

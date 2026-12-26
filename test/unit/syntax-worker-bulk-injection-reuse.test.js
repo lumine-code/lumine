@@ -2,11 +2,11 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const season = require("@lumine-code/season");
-const Host = require("../../src/syntax-worker-host");
-const Service = require("../../src/syntax-worker-service");
-const Parser = require("../../src/tree-sitter-parser");
-const TextBuffer = require("../../src/text-buffer");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Host = require("../../src/syntax/worker/host");
+const Service = require("../../src/syntax/worker/service");
+const Parser = require("../../src/syntax/tree-sitter/parser");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { configuration } = require("../../src/syntax/worker/environment");
 
 const ROOT = "source.python.ipy";
 const PYTHON = "source.python";
@@ -56,7 +56,7 @@ test("bulk child seed preserves fresh IPython topology and gives way to new comb
     renderer.destroy();
     host.close();
   });
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const grammars = [
     "language-ipython/grammars/ipython.json",

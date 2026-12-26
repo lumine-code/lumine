@@ -1,6 +1,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { getProjectStateKey, getWindowProjectStateKey } = require("../../src/project-state-keys");
+const {
+  getProjectStateKey,
+  getWindowProjectStateKey,
+} = require("../../src/session/project-state-keys");
 
 describe("project state keys", () => {
   it("identifies a project independently of root order", () => {

@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Range = require("../../src/range");
+const Range = require("../../src/text/range");
 
 describe("Range", function () {
   describe("range-compatible arrays", function () {

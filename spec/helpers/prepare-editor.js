@@ -1,10 +1,10 @@
-const FindParentDir = require("../../src/find-parent-dir");
+const FindParentDir = require("../../src/platform/find-parent-dir");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const TextEditorElement = require("../../src/text-editor-element");
-const TextEditor = require("../../src/text-editor");
-const clipboardBridge = require("../../src/clipboard-bridge");
-const getWindowLoadSettings = require("../../src/get-window-load-settings");
+const TextEditorElement = require("../../src/editor/view/text-editor-element");
+const TextEditor = require("../../src/editor/text-editor");
+const clipboardBridge = require("../../src/platform/os/clipboard-bridge");
+const getWindowLoadSettings = require("../../src/platform/get-window-load-settings");
 
 const { testPaths } = getWindowLoadSettings();
 const { specPackages } = require("./build-environment");

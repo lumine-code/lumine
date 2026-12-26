@@ -4,9 +4,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { PassThrough, Readable } = require("stream");
-const TextBuffer = require("../../src/text-buffer");
-const FileDocumentRegistry = require("../../src/file-document-registry");
-const Workspace = require("../../src/workspace");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const FileDocumentRegistry = require("../../src/workspace/items/file-document-registry");
+const Workspace = require("../../src/workspace/workspace");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 describe("TextBuffer deferred file observation", () => {

@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const SyntaxPaintRetries = require("../../src/syntax-paint-retries");
-const Point = require("../../src/point");
+const SyntaxPaintRetries = require("../../src/syntax/syntax-paint-retries");
+const Point = require("../../src/text/point");
 
 describe("Syntax paint retries with renderer timers", () => {
   let retries;

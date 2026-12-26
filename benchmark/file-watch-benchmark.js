@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const FileWatchService = require("../src/file-watch-service");
+const FileWatchService = require("../src/platform/file-watch/service");
 
 // Run with `node benchmark/file-watch-benchmark.js`. Each run observes a tree
 // of 100 directories/1000 files, 1000 files sharing one parent directory, and

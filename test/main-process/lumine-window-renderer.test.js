@@ -2,7 +2,7 @@ const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { BrowserWindow, dialog, webContents } = require("electron");
-const LumineWindow = require("../../src/lumine-window");
+const LumineWindow = require("../../src/app/main/lumine-window");
 const { createWindowFixture, StubBrowserWindow } = require("../helpers/window-stubs");
 
 describe("LumineWindow", () => {

@@ -25,16 +25,16 @@
   // window:start marker.
   const startWindowTime = Date.now();
 
-  require("../src/electron-rm-sync-compatibility");
+  require("../src/platform/electron-rm-sync-compatibility");
   const electron = require("electron");
   const path = require("path");
-  const getWindowLoadSettings = require("../src/get-window-load-settings");
+  const getWindowLoadSettings = require("../src/platform/get-window-load-settings");
   const {
     readWindowSplash,
     showWindowSplash,
     removeWindowSplash,
-  } = require("../src/window-splash");
-  const StartupTime = require("../src/startup-time");
+  } = require("../src/app/renderer/window-splash");
+  const StartupTime = require("../src/app/startup-time");
   const entryPointDirPath = __dirname;
   let blobStore = null;
 
@@ -78,7 +78,7 @@
         path.join(process.env.LUMINE_HOME, "compile-cache", "v8"),
       );
 
-      const FileSystemBlobStore = require("../src/file-system-blob-store");
+      const FileSystemBlobStore = require("../src/platform/loader/file-system-blob-store");
       blobStore = FileSystemBlobStore.load(path.join(process.env.LUMINE_HOME, "blob-store"));
 
       if (getWindowLoadSettings().profileStartup) {
@@ -113,11 +113,11 @@
   }
 
   function setupWindow() {
-    const CompileCache = require("../src/compile-cache");
+    const CompileCache = require("../src/platform/loader/compile-cache");
     CompileCache.setLumineHomeDirectory(process.env.LUMINE_HOME);
     CompileCache.install(process.resourcesPath, require);
 
-    const ModuleCache = require("../src/module-cache");
+    const ModuleCache = require("../src/platform/loader/module-cache");
     ModuleCache.register(getWindowLoadSettings());
 
     const initScriptPath = path.relative(

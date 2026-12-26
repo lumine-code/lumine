@@ -3,11 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Parser, Language } = require("web-tree-sitter");
-const DocumentParser = require("../../src/tree-sitter-parser");
-const PieceTree = require("../../src/piece-tree");
-const { DocumentCore } = require("../../src/document-core");
-const TreeSitterDocument = require("../../src/tree-sitter-document");
-const scheduler = require("../../src/tree-sitter-scheduler");
+const DocumentParser = require("../../src/syntax/tree-sitter/parser");
+const PieceTree = require("../../src/text/model/piece-tree");
+const { DocumentCore } = require("../../src/text/model/document-core");
+const TreeSitterDocument = require("../../src/syntax/tree-sitter/document");
+const scheduler = require("../../src/syntax/tree-sitter/scheduler");
 let language;
 before(async () => {
   await Parser.init();

@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Config = require("../../src/config");
+const Config = require("../../src/config/config");
 
 describe("configuration snapshot changes", () => {
   let config;

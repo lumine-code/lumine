@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const KeymapManager = require("../../src/keymap-extensions");
+const KeymapManager = require("../../src/commands/keymaps/keymap-extensions");
 
 describe("keymap-extensions", function () {
   let userKeymapLoaded;

@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const crypto = require("crypto");
 const path = require("path");
-const TextBuffer = require("../src/text-buffer");
-const TextEditor = require("../src/text-editor");
-const TextEditorComponent = require("../src/text-editor-component");
-const { isWrapBoundary } = require("../src/text-utils");
+const TextBuffer = require("../src/buffer/text-buffer");
+const TextEditor = require("../src/editor/text-editor");
+const TextEditorComponent = require("../src/editor/view/text-editor-component");
+const { isWrapBoundary } = require("../src/text/unicode");
 
 const CONFIG = JSON.parse(process.env.LUMINE_DISPLAY_BENCHMARK_CONFIG || "{}");
 const SAMPLES = CONFIG.samples || 3;

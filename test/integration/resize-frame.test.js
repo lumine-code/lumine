@@ -1,9 +1,14 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const etch = require("@lumine-code/etch");
-const Dock = require("../../src/dock");
-const { createPaneResizeHandleElement } = require("../../src/pane-resize-handle-element");
-const { isLayoutDragActive, onDidEndLayoutDrag } = require("../../src/layout-drag");
+const Dock = require("../../src/workspace/layout/dock");
+const {
+  createPaneResizeHandleElement,
+} = require("../../src/workspace/panes/pane-resize-handle-element");
+const {
+  isLayoutDragActive,
+  onDidEndLayoutDrag,
+} = require("../../src/workspace/layout/layout-drag");
 
 describe("frame-bound layout resizing", () => {
   let frames, nextFrameId, docks, dividers, fixtures, subscriptions;

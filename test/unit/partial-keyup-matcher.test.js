@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const PartialKeyupMatcher = require("../../src/partial-keyup-matcher.js");
-const { KeyBinding } = require("../../src/key-binding");
+const PartialKeyupMatcher = require("../../src/commands/keymaps/partial-keyup-matcher.js");
+const { KeyBinding } = require("../../src/commands/keymaps/key-binding");
 
 describe("PartialKeyupMatcher", () => {
   it("queries the next keyup and exact owner without consuming the pending match", () => {

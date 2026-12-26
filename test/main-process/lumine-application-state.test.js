@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const crypto = require("crypto");
-const parseCommandLine = require("../../src/parse-command-line");
+const parseCommandLine = require("../../src/app/cli/parse-arguments");
 const { emitterEventPromise } = require("../../spec/helpers/async-spec-helpers");
 const LaunchScenario = require("../helpers/launch-scenario");
 

@@ -2,8 +2,8 @@ const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
 const path = require("node:path");
-const TextBuffer = require("../../src/text-buffer");
-const Task = require("../../src/task");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Task = require("../../src/platform/process/task");
 const fs = require("@lumine-code/fs-plus");
 const { temporaryDirectory } = require("../helpers/workspace");
 
@@ -406,7 +406,7 @@ describe("Workspace", () => {
         const taskOnce = Task.once;
         t.mock.method(Task, "once", (...args) => {
           const task = taskOnce(...args);
-          if (args[0] === require.resolve("../../src/replace-handler")) {
+          if (args[0] === require.resolve("../../src/project/search/replace-handler")) {
             editor.buffer.insert([0, 0], "items inserted during replace\n");
           }
           return task;
@@ -432,7 +432,7 @@ describe("Workspace", () => {
         const taskOnce = Task.once;
         t.mock.method(Task, "once", (...args) => {
           const task = taskOnce(...args);
-          if (args[0] === require.resolve("../../src/replace-handler")) {
+          if (args[0] === require.resolve("../../src/project/search/replace-handler")) {
             editor.buffer.setPath(newPath);
           }
           return task;
@@ -452,7 +452,8 @@ describe("Workspace", () => {
         const taskOnce = Task.once;
         t.mock.method(Task, "once", (...args) => {
           const task = taskOnce(...args);
-          if (args[0] === require.resolve("../../src/replace-handler")) buffer.destroy();
+          if (args[0] === require.resolve("../../src/project/search/replace-handler"))
+            buffer.destroy();
           return task;
         });
         const results = [];

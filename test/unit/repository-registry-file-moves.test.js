@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const temporaryDirectory = require("../helpers/temp-directory");
 const fs = require("node:fs");
-const RepositoryRegistry = require("../../src/repository-registry");
+const RepositoryRegistry = require("../../src/git/repository-registry");
 const {
   createRegistry,
   FakeRepository,

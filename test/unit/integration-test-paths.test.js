@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
-const integrationTestPath = require("../../src/integration-test-paths");
+const integrationTestPath = require("../../src/app/testing/integration-test-paths");
 const { suiteCounts } = require("../../script/test-file-watch-packages");
 
 test("package discovery requires shipped integration tests and ignores standalone tests", (t) => {

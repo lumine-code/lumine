@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
+const { PieceTree } = require("../../src/text/model/text-model");
 
 const jsonChunk = (text) =>
   JSON.stringify(text)

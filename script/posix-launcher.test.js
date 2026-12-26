@@ -8,7 +8,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const test = require("node:test");
 const { runNativeFixture } = require("./native-process-fixture");
-const parseOptions = require("../src/parse-command-line-options");
+const parseOptions = require("../src/app/cli/options");
 
 const root = path.resolve(__dirname, "..");
 const bash =
@@ -241,8 +241,8 @@ function fixture(t, platform = "Linux") {
   fs.copyFileSync(path.join(root, "lumine.sh"), script);
   fs.copyFileSync(path.join(root, "resources", "lumine.js"), path.join(resources, "lumine.js"));
   const sourceDirectory = path.join(resources, "app.asar", "src");
-  fs.mkdirSync(sourceDirectory, { recursive: true });
-  for (const name of ["parse-command-line-options.js", "electron-rm-sync-compatibility.js"]) {
+  for (const name of ["app/cli/options.js", "platform/electron-rm-sync-compatibility.js"]) {
+    fs.mkdirSync(path.dirname(path.join(sourceDirectory, name)), { recursive: true });
     fs.copyFileSync(path.join(root, "src", name), path.join(sourceDirectory, name));
   }
   const probe = path.join(directory, "probe.js");
@@ -304,8 +304,8 @@ process.exitCode = Number(process.env.LUMINE_TEST_EXIT || 0);
     LUMINE_TEST_PROBE: probe,
     LUMINE_TEST_BOOTSTRAP: path.join(directory, "bootstrap.json"),
     LUMINE_TEST_REPORT: path.join(directory, "report.json"),
-    LUMINE_TEST_PARSER: path.join(root, "src", "parse-command-line-options.js"),
-    LUMINE_TEST_PATHS: path.join(root, "src", "lumine-paths.js"),
+    LUMINE_TEST_PARSER: path.join(root, "src", "app/cli/options.js"),
+    LUMINE_TEST_PATHS: path.join(root, "src", "platform/lumine-paths.js"),
     LUMINE_TEST_RESOURCES: defaults,
     TMPDIR: shellPath(directory),
     MSYS2_ARG_CONV_EXCL: "*",

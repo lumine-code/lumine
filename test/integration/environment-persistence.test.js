@@ -2,8 +2,11 @@ const { describe, it, beforeEach, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const Environment = require("../../src/environment");
-const { getProjectStateKey, getWindowProjectStateKey } = require("../../src/project-state-keys");
+const Environment = require("../../src/app/renderer/environment");
+const {
+  getProjectStateKey,
+  getWindowProjectStateKey,
+} = require("../../src/session/project-state-keys");
 const { timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const { calledWith, returns, resolvesWith, rejectsWith } = require("../helpers/environment");
 

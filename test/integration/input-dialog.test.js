@@ -8,8 +8,8 @@ function isCloseTo(actual, expected, precision = 2) {
   const scale = 10 ** (precision + 1);
   return Math.round(Math.abs(expected - actual) * scale) <= (10 ** -precision / 2) * scale;
 }
-const InputDialog = require("../../src/input-dialog");
-const SelectList = require("../../src/select-list");
+const InputDialog = require("../../src/ui/dialogs/input-dialog");
+const SelectList = require("../../src/ui/lists/select-list");
 const { buildKeydownEvent } = require("../../spec/keymap-spec-helpers/helpers");
 
 describe("InputDialog", () => {

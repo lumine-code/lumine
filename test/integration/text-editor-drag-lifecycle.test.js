@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditorComponent = require("../../src/text-editor-component");
+const TextEditorComponent = require("../../src/editor/view/text-editor-component");
 
 describe("Editor drag frame ownership", () => {
   let owner, component, frames, didDrag, didStopDragging;

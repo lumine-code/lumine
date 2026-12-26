@@ -1,12 +1,12 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const dedent = require("dedent");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { Point, Range } = TextBuffer;
 const CSON = require("@lumine-code/season");
-const ScopeResolver = require("../../src/scope-resolver.js");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const ScopeResolver = require("../../src/syntax/scope-resolver.js");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 
 // Language packages live in their own repositories and arrive through
 // node_modules, so resolve them by name rather than by a path into packages/.

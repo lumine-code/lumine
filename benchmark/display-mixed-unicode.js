@@ -11,8 +11,8 @@ function option(name, fallback) {
   return index < 0 ? fallback : args[index + 1];
 }
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src/text-buffer"));
-const utils = require(path.join(source, "src/text-utils"));
+const TextBuffer = require(path.join(source, "src/buffer/text-buffer"));
+const utils = require(path.join(source, "src/text/unicode"));
 const samples = Number(option("samples", 12));
 const warmups = Number(option("warmups", 4));
 const hash = (value) => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");

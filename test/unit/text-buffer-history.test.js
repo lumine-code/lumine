@@ -1,8 +1,8 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
-const Point = require("../../src/point");
-const DefaultHistoryProvider = require("../../src/default-history-provider");
+const Point = require("../../src/text/point");
+const DefaultHistoryProvider = require("../../src/buffer/history-provider");
 const { createBuffer, assertChangesEqual } = require("../helpers/text-buffer");
 
 describe("TextBuffer", () => {

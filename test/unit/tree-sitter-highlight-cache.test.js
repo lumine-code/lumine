@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const Point = require("../../src/point");
-const HighlightCache = require("../../src/tree-sitter-highlight-cache");
-const { PieceTree, TextChangeMap } = require("../../src/text-model");
+const Point = require("../../src/text/point");
+const HighlightCache = require("../../src/syntax/tree-sitter/highlighting/highlight-cache");
+const { PieceTree, TextChangeMap } = require("../../src/text/model/text-model");
 
 const point = (row, column = 0) => new Point(row, column);
 
@@ -520,7 +520,7 @@ test("source transfers retain their paint without materializing unrelated scalar
 });
 
 test("a real prepared newline and bulk indentation chain leaves distant paint lazy", async () => {
-  const TextBuffer = require("../../src/text-buffer");
+  const TextBuffer = require("../../src/buffer/text-buffer");
   const buffer = new TextBuffer("class Record:\n" + "    value = 1\n".repeat(200));
   try {
     const checkpoint = buffer.createCheckpoint();

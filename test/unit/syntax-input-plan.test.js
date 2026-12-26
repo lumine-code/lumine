@@ -1,15 +1,15 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Disposable } = require("@lumine-code/event-kit");
-const Client = require("../../src/syntax-worker-client");
-const Endpoint = require("../../src/syntax-worker-endpoint");
-const Host = require("../../src/syntax-worker-host");
-const Service = require("../../src/syntax-worker-service");
-const Config = require("../../src/config");
-const GrammarRegistry = require("../../src/grammar-registry");
-const TextBuffer = require("../../src/text-buffer");
-const scheduler = require("../../src/tree-sitter-scheduler");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Client = require("../../src/syntax/worker/client");
+const Endpoint = require("../../src/syntax/worker/endpoint");
+const Host = require("../../src/syntax/worker/host");
+const Service = require("../../src/syntax/worker/service");
+const Config = require("../../src/config/config");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const scheduler = require("../../src/syntax/tree-sitter/scheduler");
+const { configuration } = require("../../src/syntax/worker/environment");
 
 function deferred() {
   let resolve;
@@ -42,7 +42,7 @@ async function setup(text = "class Record:") {
   const host = new Host();
   let buffer, service, endpoint;
   try {
-    for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+    for (const [key, schema] of Object.entries(require("../../src/config/schema")))
       host.config.setSchema(key, schema);
     const file = require.resolve("language-python/grammars/python.json");
     const definition = require("@lumine-code/season").readFileSync(file);

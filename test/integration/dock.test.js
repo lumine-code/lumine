@@ -340,7 +340,7 @@ describe("Dock", () => {
 
   describe("hover-area hit testing", () => {
     it("reports no hover area before the dock has rendered", () => {
-      const Dock = require("../../src/dock");
+      const Dock = require("../../src/workspace/layout/dock");
       const dock = new Dock({
         ...lumine.workspace.getLeftDock(),
         workspace: lumine.workspace,

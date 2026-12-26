@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const { isWrapBoundary } = require("../../src/text-utils");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { isWrapBoundary } = require("../../src/text/unicode");
 
 const MIN_FAST_PATH_LENGTH = 4096;
 const SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE = 1 << 0;

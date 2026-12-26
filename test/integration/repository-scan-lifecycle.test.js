@@ -4,9 +4,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { Emitter } = require("@lumine-code/event-kit");
-const RepositoryDiscovery = require("../../src/repository-discovery");
-const RepositoryRegistry = require("../../src/repository-registry");
-const { deferred } = require("../../src/file-watch-protocol");
+const RepositoryDiscovery = require("../../src/git/repository-discovery");
+const RepositoryRegistry = require("../../src/git/repository-registry");
+const { deferred } = require("../../src/platform/file-watch/protocol");
 
 describe("Repository scan discovery ownership", () => {
   let directory, rootPath, emitter, project, registry, discovery, provider, notifications;

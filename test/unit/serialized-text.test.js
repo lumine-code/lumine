@@ -1,12 +1,12 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
+const { PieceTree } = require("../../src/text/model/text-model");
 const {
   cloneSessionSnapshot,
   isSegmentedText,
   portableSessionSnapshot,
   sessionSnapshotsEqual,
-} = require("../../src/serialized-text");
+} = require("../../src/buffer/serialized-text");
 
 test("a package's one-shot getter is read once while capturing its immutable document", () => {
   const tree = new PieceTree("unsaved text");

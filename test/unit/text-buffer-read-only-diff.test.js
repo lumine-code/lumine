@@ -1,6 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { Range } = TextBuffer;
 
 describe("TextBuffer read-only native diff", () => {
@@ -78,7 +78,7 @@ describe("TextBuffer read-only native diff", () => {
     assert.equal(buffer.undo(), false);
   });
   it("returns source ranges without materializing a huge inserted patch", () => {
-    const { PieceTree } = require("../../src/text-model");
+    const { PieceTree } = require("../../src/text/model/text-model");
     let source = new PieceTree("test".repeat(1024));
     while (source.canMaterialize()) source = source.replace(source.length, source.length, source);
     buffer = new TextBuffer("before");
@@ -90,7 +90,7 @@ describe("TextBuffer read-only native diff", () => {
     assert.equal(buffer.getText(), "before");
   });
   it("preflights string search context before reading huge surrounding lines", (t) => {
-    const { PieceTree } = require("../../src/text-model");
+    const { PieceTree } = require("../../src/text/model/text-model");
     let source = new PieceTree(" ".repeat(32768));
     while (source.canMaterialize()) source = source.replace(source.length, source.length, source);
     buffer = new TextBuffer();

@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { spawnOptions } = require("../../src/package-cli");
+const { spawnOptions } = require("../../src/app/cli/package-cli");
 
 describe("package-cli spawnOptions", function () {
   it("spawns .cmd/.bat through a shell on Windows so npm.cmd does not throw EINVAL", function () {

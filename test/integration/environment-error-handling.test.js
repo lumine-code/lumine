@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { Emitter } = require("@lumine-code/event-kit");
-const Environment = require("../../src/environment");
+const Environment = require("../../src/app/renderer/environment");
 const { timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const { calledWith, returns, matchesError } = require("../helpers/environment");
 

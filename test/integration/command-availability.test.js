@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const CommandRegistry = require("../../src/command-registry");
-const KeymapManager = require("../../src/keymap-manager");
+const CommandRegistry = require("../../src/commands/command-registry");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
 
 describe("Command availability predicates", () => {
   let registry, root, child, target, keymaps;

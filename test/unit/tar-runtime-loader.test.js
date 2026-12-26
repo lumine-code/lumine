@@ -2,12 +2,12 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
-const TarRuntimeLoader = require("../../src/tar-runtime-loader");
+const TarRuntimeLoader = require("../../src/packages/install/tar-runtime-loader");
 
 describe("Native archive runtime loading", () => {
   it("loads the installation service without loading tar", () => {
     const source = `
-      require("./src/package-installation-service");
+      require("./src/packages/install/installation-service");
       console.log(JSON.stringify(Object.keys(require.cache).filter(filename =>
         filename.replaceAll("\\\\", "/").includes("/node_modules/tar/"))));
     `;

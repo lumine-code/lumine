@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { Range } = require("../../src/text-buffer");
+const { Range } = require("../../src/buffer/text-buffer");
 
 describe("Fold command scroll ownership", () => {
   let editor, mode, release, epoch;

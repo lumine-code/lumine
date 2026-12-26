@@ -2,10 +2,10 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
 const CSON = require("@lumine-code/season");
-const GrammarRegistry = require("../src/grammar-registry");
-const TextBuffer = require("../src/text-buffer");
-const TreeSitterGrammar = require("../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../src/tree-sitter-language-mode");
+const GrammarRegistry = require("../src/syntax/grammar-registry");
+const TextBuffer = require("../src/buffer/text-buffer");
+const TreeSitterGrammar = require("../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../src/syntax/tree-sitter/language-mode");
 
 // Manual diagnostic: identical parsers, highlighting and source are compared
 // with warm languages/queries. Timings include complete injection settlement;

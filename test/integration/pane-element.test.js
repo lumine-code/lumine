@@ -1,7 +1,7 @@
 const { describe, beforeEach, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
-const PaneContainer = require("../../src/pane-container");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
 
 describe("PaneElement", function () {
   let [paneElement, container, containerElement, pane] = [];

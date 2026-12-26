@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const createRandom = require("../../spec/helpers/seeded-random");
-const TextBuffer = require("../../src/text-buffer");
-const { isWrapBoundary } = require("../../src/text-utils");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { isWrapBoundary } = require("../../src/text/unicode");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
 
 const CASE_COUNT = 500;

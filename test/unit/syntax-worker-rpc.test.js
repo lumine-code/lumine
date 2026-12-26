@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Client = require("../../src/syntax-worker-client");
-const Endpoint = require("../../src/syntax-worker-endpoint");
+const Client = require("../../src/syntax/worker/client");
+const Endpoint = require("../../src/syntax/worker/endpoint");
 const tick = () => new Promise(setImmediate);
 
 function connection(dispatch) {

@@ -12,13 +12,13 @@ function option(name) {
 }
 const baselinePath = option("baseline");
 const sourcePath = path.resolve(option("source") || path.join(__dirname, ".."));
-const TextBuffer = require(path.join(sourcePath, "src/text-buffer"));
-const { isWrapBoundary } = require(path.join(sourcePath, "src/text-utils"));
+const TextBuffer = require(path.join(sourcePath, "src/buffer/text-buffer"));
+const { isWrapBoundary } = require(path.join(sourcePath, "src/text/unicode"));
 const BaselineBuffer = baselinePath
-  ? require(path.resolve(baselinePath, "src/text-buffer"))
+  ? require(path.resolve(baselinePath, "src/buffer/text-buffer"))
   : TextBuffer;
 const baselineWrapBoundary = baselinePath
-  ? require(path.resolve(baselinePath, "src/text-utils")).isWrapBoundary
+  ? require(path.resolve(baselinePath, "src/text/unicode")).isWrapBoundary
   : isWrapBoundary;
 const samples = 12;
 const repetitions = 16;

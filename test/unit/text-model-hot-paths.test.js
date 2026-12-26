@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { spliceArray } = require("../../src/helpers");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
-const Range = require("../../src/range");
+const { spliceArray } = require("../../src/buffer/text-changes");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
+const Range = require("../../src/text/range");
 
 describe("Text model hot paths", () => {
   function scalarSplice(array, start, removedCount, insertedItems = []) {

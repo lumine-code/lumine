@@ -1,10 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const matchPattern = require("../../src/scope-regex-match");
+const matchPattern = require("../../src/syntax/scope-regex-match");
 const {
   withPredicateTextBudget,
   checkPredicateTextLength,
-} = require("../../src/tree-sitter-query-budget");
+} = require("../../src/syntax/tree-sitter/query/query-budget");
 
 function fixture(text) {
   const reads = [];

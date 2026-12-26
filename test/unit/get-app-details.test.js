@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const temporaryDirectory = require("../helpers/temp-directory");
-const { getConfigFilePath } = require("../../src/get-app-details");
+const { getConfigFilePath } = require("../../src/platform/get-app-details");
 
 describe("get-app-details", () => {
   beforeEach((t) => {

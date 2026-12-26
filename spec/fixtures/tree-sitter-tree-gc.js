@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Parser, Language, Tree, Query } = require("web-tree-sitter");
-const DocumentParser = require("../../src/tree-sitter-parser");
+const DocumentParser = require("../../src/syntax/tree-sitter/parser");
 
 async function main() {
   await Parser.init();

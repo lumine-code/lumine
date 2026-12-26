@@ -11,7 +11,7 @@ const {
   OverlayScrollbar,
   ScrollbarActivity,
   scrollbarPresentation,
-} = require("../../src/overlay-scrollbar");
+} = require("../../src/ui/scroll/overlay-scrollbar");
 
 describe("Scrollbar activity deadline", () => {
   function clock() {

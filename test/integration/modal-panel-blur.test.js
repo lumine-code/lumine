@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Panel = require("../../src/panel");
+const Panel = require("../../src/workspace/layout/panel");
 
 describe("Modal panel departure policy", () => {
   let panels, hosts, outside, contextViews;

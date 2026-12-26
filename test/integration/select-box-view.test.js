@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { ipcRenderer } = require("electron");
-const ContextViewManager = require("../../src/context-view-manager");
-const SelectBoxView = require("../../src/select-box-view");
+const ContextViewManager = require("../../src/commands/menus/context-view-manager");
+const SelectBoxView = require("../../src/ui/lists/select-box-view");
 
 describe("SelectBox choice state", () => {
   let testMocks;

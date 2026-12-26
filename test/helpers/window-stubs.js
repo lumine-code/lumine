@@ -1,8 +1,8 @@
 const nodeFs = require("node:fs");
 const { EventEmitter } = require("node:events");
-const LumineApplication = require("../../src/lumine-application");
-const FileWatchService = require("../../src/file-watch-service");
-const TaskProgressManager = require("../../src/task-progress-manager");
+const LumineApplication = require("../../src/app/main/lumine-application");
+const FileWatchService = require("../../src/platform/file-watch/service");
+const TaskProgressManager = require("../../src/platform/process/task-progress-manager");
 
 function createWindowFixture(t) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "lumineApplication");

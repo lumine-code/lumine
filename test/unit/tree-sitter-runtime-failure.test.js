@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { TreeSitterRuntime } = require("../../src/tree-sitter-runtime");
+const { TreeSitterRuntime } = require("../../src/syntax/tree-sitter/runtime");
 
 test("a yielded fatal operation keeps its owner without inheriting another pending document", async () => {
   const runtime = new TreeSitterRuntime();

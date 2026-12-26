@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const ContextViewManager = require("../../src/context-view-manager");
-const { showMenuPopup } = require("../../src/menu-view");
-const SelectBoxView = require("../../src/select-box-view");
+const ContextViewManager = require("../../src/commands/menus/context-view-manager");
+const { showMenuPopup } = require("../../src/commands/menus/menu-view");
+const SelectBoxView = require("../../src/ui/lists/select-box-view");
 
 describe("Context view ownership", () => {
   let manager, owner, trigger, other, selectBox;

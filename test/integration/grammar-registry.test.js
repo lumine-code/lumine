@@ -5,9 +5,9 @@ const dedent = require("dedent");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const CSON = require("@lumine-code/season");
-const TextBuffer = require("../../src/text-buffer");
-const GrammarRegistry = require("../../src/grammar-registry");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 
 describe("GrammarRegistry", () => {
   let grammarRegistry;

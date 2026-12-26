@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("events");
-const attach = require("../../src/embedded-keyboard-ipc");
+const attach = require("../../src/app/main/embedded-keyboard-ipc");
 
 function fixtures(id = 1) {
   const ipcMain = new EventEmitter();

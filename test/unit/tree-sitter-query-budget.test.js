@@ -2,14 +2,14 @@ const { test, before } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Parser, Language, Query } = require("web-tree-sitter");
-require("../../src/tree-sitter-node-text");
+require("../../src/syntax/tree-sitter/node-text");
 const {
   runQuery,
   boundedQueryRange,
   withPredicateTextBudget,
   withoutPredicateTextBudget,
   checkPredicateTextLength,
-} = require("../../src/tree-sitter-query-budget");
+} = require("../../src/syntax/tree-sitter/query/query-budget");
 
 let language;
 // Semantic and structural-limit tests do not measure host scheduling. Tests

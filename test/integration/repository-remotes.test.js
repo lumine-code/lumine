@@ -2,7 +2,7 @@ const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("@lumine-code/fs-plus");
-const GitRepository = require("../../src/git-repository");
+const GitRepository = require("../../src/git/git-repository");
 
 describe("repository remote reads", () => {
   let repository;

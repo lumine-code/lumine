@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { confirmItemsClose } = require("../../src/pane-item-close-batch");
-const TextBuffer = require("../../src/text-buffer");
-const TextEditor = require("../../src/text-editor");
+const { confirmItemsClose } = require("../../src/workspace/panes/pane-item-close-batch");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
 
 function view(document = {}) {
   return {

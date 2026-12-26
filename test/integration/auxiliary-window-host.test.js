@@ -295,7 +295,7 @@ describe("Auxiliary editor windows", () => {
     assert.equal(editor.getElement(), element);
     assert.equal(copy.getBuffer(), editor.getBuffer());
     assert.equal(element.ownerDocument, document);
-    if (require("../../src/get-window-load-settings")().offscreen) {
+    if (require("../../src/platform/get-window-load-settings")().offscreen) {
       assert.equal(await lumine.window.isVisible(), false);
     }
   });
@@ -1113,7 +1113,7 @@ describe("Auxiliary editor windows", () => {
       // A click in the main window first transfers native focus. DOM focus
       // alone leaves the detached window's asynchronous focus request pending.
       await workspace.getMainWindow().focus();
-      await require("../../src/focus-test-window")();
+      await require("../../src/app/testing/focus-test-window")();
     }
     const emptyPane = main.getActivePane();
     emptyPane.getElement().focus();

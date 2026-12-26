@@ -1,21 +1,24 @@
-const TextBuffer = require("../src/text-buffer");
+const TextBuffer = require("../src/buffer/text-buffer");
 const { Point, Range } = TextBuffer;
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
-const BufferedNodeProcess = require("../src/buffered-node-process");
-const BufferedProcess = require("../src/buffered-process");
-const GitRepository = require("../src/git-repository");
-const GitOperationError = require("../src/git-operation-error");
-const { GitError, LargeRepoError } = require("../src/git-error");
-const { parseGitRemote } = require("../src/git-remote");
-const { filterPatch } = require("../src/patch-filter");
-const Notification = require("../src/notification");
-const { watchDirectory, watchFile } = require("../src/file-watch");
-const { Icon } = require("../src/icon-descriptor");
-const { isSaveCancellationError } = require("../src/save-errors");
-const { updateRecentItemIds } = require("../src/select-list-recents");
-const { terminateOwnedProcess, terminateWindowsProcessTree } = require("../src/process-tree");
-const ServiceSelection = require("../src/service-selection");
-const waitWithSignal = require("../src/wait-with-signal");
+const BufferedNodeProcess = require("../src/platform/process/buffered-node-process");
+const BufferedProcess = require("../src/platform/process/buffered-process");
+const GitRepository = require("../src/git/git-repository");
+const GitOperationError = require("../src/git/operations/operation-error");
+const { GitError, LargeRepoError } = require("../src/git/git-error");
+const { parseGitRemote } = require("../src/git/remote");
+const { filterPatch } = require("../src/git/diff/patch-filter");
+const Notification = require("../src/ui/notification");
+const { watchDirectory, watchFile } = require("../src/platform/file-watch/file-watch");
+const { Icon } = require("../src/ui/icons/icon-descriptor");
+const { isSaveCancellationError } = require("../src/buffer/save-errors");
+const { updateRecentItemIds } = require("../src/ui/lists/select-list-recents");
+const {
+  terminateOwnedProcess,
+  terminateWindowsProcessTree,
+} = require("../src/platform/process/process-tree");
+const ServiceSelection = require("../src/packages/service-selection");
+const waitWithSignal = require("../src/base/wait-with-signal");
 
 const lumineExport = {
   BufferedNodeProcess,
@@ -52,7 +55,7 @@ const lumineExport = {
 Object.defineProperty(lumineExport, "ripgrepPath", {
   enumerable: true,
   get() {
-    return require("../src/ripgrep").rgPath;
+    return require("../src/project/search/ripgrep").rgPath;
   },
 });
 
@@ -61,7 +64,7 @@ if (process.platform === "win32") {
   Object.defineProperty(lumineExport, "WinShell", {
     enumerable: true,
     get() {
-      return require("../src/win-shell");
+      return require("../src/platform/os/win-shell");
     },
   });
 }
@@ -69,14 +72,14 @@ if (process.platform === "win32") {
 // The following classes can't be used from a Task handler and should therefore
 // only be exported when not running as a child node process
 if (process.type === "renderer") {
-  lumineExport.AnimationFrame = require("../src/animation-frame");
-  lumineExport.ListGeometry = require("../src/list-geometry");
-  lumineExport.ListViewport = require("../src/list-viewport");
-  lumineExport.EditorViewport = require("../src/editor-viewport");
-  lumineExport.SourceRequest = require("../src/source-request");
-  lumineExport.Task = require("../src/task");
-  lumineExport.TextEditor = require("../src/text-editor");
-  lumineExport.WindowContributionRegistry = require("../src/window-contribution-registry");
+  lumineExport.AnimationFrame = require("../src/ui/animation-frame");
+  lumineExport.ListGeometry = require("../src/ui/lists/list-geometry");
+  lumineExport.ListViewport = require("../src/ui/lists/list-viewport");
+  lumineExport.EditorViewport = require("../src/editor/view/editor-viewport");
+  lumineExport.SourceRequest = require("../src/ui/source-request");
+  lumineExport.Task = require("../src/platform/process/task");
+  lumineExport.TextEditor = require("../src/editor/text-editor");
+  lumineExport.WindowContributionRegistry = require("../src/workspace/window-contribution-registry");
 }
 
 module.exports = lumineExport;

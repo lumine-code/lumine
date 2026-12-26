@@ -173,7 +173,7 @@ function confidence(before, after) {
 }
 
 async function run(source, label, index) {
-  if (!fs.existsSync(path.join(source, "src", "tree-sitter-language-mode.js")))
+  if (!fs.existsSync(path.join(source, "src", "syntax/tree-sitter/language-mode.js")))
     throw new Error(`No source at ${source}`);
   const file = path.join(output, `${label}-${index}.json`);
   if (fs.existsSync(file))

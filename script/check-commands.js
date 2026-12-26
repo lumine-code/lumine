@@ -6,7 +6,7 @@
 //   node script/check-commands.js --root ..           every repository here
 //   node script/check-commands.js --root .. --uncovered
 //
-// A command's label is derived: `extractDescriptor` (src/command-registry.js)
+// A command's label is derived: `extractDescriptor` (src/commands/command-registry.js)
 // falls back to `_.humanizeEventName`, which spells the words with a casing of
 // their own from the `ACRONYMS` map in underscore-plus. A `displayName` is the
 // escape hatch for a label that vocabulary still cannot reach, so it may
@@ -421,7 +421,10 @@ function literalCommandDisplayNames(model) {
 }
 
 function bundledPackages() {
-  const { scanBundledPackageNames, resolveBundledPackageDir } = require("../src/bundled-packages");
+  const {
+    scanBundledPackageNames,
+    resolveBundledPackageDir,
+  } = require("../src/packages/bundled-packages");
   return scanBundledPackageNames(ROOT)
     .map((name) => ({ name, dir: resolveBundledPackageDir(ROOT, name) }))
     .filter(({ dir }) => dir);
@@ -639,7 +642,7 @@ function packagesUnderRoot(root) {
         return null;
       }
       const isPackage = parsed?.engines?.lumine != null;
-      const isEditor = fs.existsSync(path.join(dir, "src", "register-default-commands.js"));
+      const isEditor = parsed?.name === "lumine" && parsed?.main === "./src/main.js";
       if (!isPackage && !isEditor) return null;
       return { name: parsed?.name ?? name, dir };
     })

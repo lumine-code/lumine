@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const Environment = require("../../src/environment");
-const { PieceTree } = require("../../src/text-model");
+const Environment = require("../../src/app/renderer/environment");
+const { PieceTree } = require("../../src/text/model/text-model");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 const deferred = () => {

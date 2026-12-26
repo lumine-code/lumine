@@ -1,9 +1,9 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { Disposable } = require("@lumine-code/event-kit");
-const Environment = require("../../src/environment");
-const Clipboard = require("../../src/clipboard");
-const { combineLifecycleErrors } = require("../../src/package-lifecycle-errors");
+const Environment = require("../../src/app/renderer/environment");
+const Clipboard = require("../../src/platform/os/clipboard");
+const { combineLifecycleErrors } = require("../../src/base/lifecycle-errors");
 const { calledWith, returns, rejectsWith, matchesError } = require("../helpers/environment");
 
 describe("Environment lifecycle", () => {

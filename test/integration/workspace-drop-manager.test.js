@@ -5,8 +5,8 @@ const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("path");
 const { webUtils } = require("electron");
 const { Disposable } = require("@lumine-code/event-kit");
-const { MIME_PREFIX } = require("../../src/workspace-drop-manager");
-const WorkspaceDropManager = require("../../src/workspace-drop-manager");
+const { MIME_PREFIX } = require("../../src/workspace/drop/drop-manager");
+const WorkspaceDropManager = require("../../src/workspace/drop/drop-manager");
 
 class TestDataTransfer {
   constructor() {

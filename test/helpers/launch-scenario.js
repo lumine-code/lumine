@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const { EventEmitter } = require("events");
 const temporaryDirectory = require("./temp-directory");
 const electron = require("electron");
-const LumineApplication = require("../../src/lumine-application");
+const LumineApplication = require("../../src/app/main/lumine-application");
 const { mkdir, writeFile } = require("node:fs/promises");
 
 // These tests use LaunchScenario to manipulate LumineApplication instances that

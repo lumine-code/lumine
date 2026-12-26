@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const asar = require("@electron/asar");
-const { scanBundledPackageNames } = require("../src/bundled-packages");
+const { scanBundledPackageNames } = require("../src/packages/bundled-packages");
 const { findArchives, platformForArchive } = require("./check-built-app");
 
 const PIN = /^github:lumine-code\/([a-z0-9][a-z0-9-]*)#([a-f0-9]{40})$/;

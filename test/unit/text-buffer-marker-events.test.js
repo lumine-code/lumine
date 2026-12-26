@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const markerEvents = require("../../src/text-buffer-marker-events");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const markerEvents = require("../../src/buffer/markers/marker-events");
 
 test("prepared marker events observe final text and coalesce final marker coordinates", () => {
   const buffer = new TextBuffer("first\nsecond");

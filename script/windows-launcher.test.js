@@ -9,7 +9,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { runNativeFixture } = require("./native-process-fixture");
 const { launch } = require("../resources/lumine");
-const parseOptions = require("../src/parse-command-line-options");
+const parseOptions = require("../src/app/cli/options");
 
 const root = path.resolve(__dirname, "..");
 const helper = path.join(root, "resources", "lumine.js");
@@ -432,8 +432,8 @@ function fixture(t) {
   }
   fs.copyFileSync(helper, path.join(resources, "lumine.js"));
   const sourceDirectory = path.join(resources, "app.asar", "src");
-  fs.mkdirSync(sourceDirectory, { recursive: true });
-  for (const name of ["parse-command-line-options.js", "electron-rm-sync-compatibility.js"]) {
+  for (const name of ["app/cli/options.js", "platform/electron-rm-sync-compatibility.js"]) {
+    fs.mkdirSync(path.dirname(path.join(sourceDirectory, name)), { recursive: true });
     fs.copyFileSync(path.join(root, "src", name), path.join(sourceDirectory, name));
   }
   assert.ok(windowsProbe, "The bounded Windows probe preparation must complete first.");
@@ -494,10 +494,8 @@ test(
     fs.renameSync(archive, unpacked);
     await asar.createPackage(unpacked, archive);
     t.after(() => asar.uncacheAll());
-    assert.deepEqual(
-      asar.extractFile(archive, "src/electron-rm-sync-compatibility.js"),
-      fs.readFileSync(path.join(root, "src", "electron-rm-sync-compatibility.js")),
-    );
+    const preload = path.join("src", "platform", "electron-rm-sync-compatibility.js");
+    assert.deepEqual(asar.extractFile(archive, preload), fs.readFileSync(path.join(root, preload)));
     const args = ["--foreground", "--wait=false", "C:\\Project with spaces\\", "123"];
     const { result, report } = f.invocation(args, { env: { LUMINE_TEST_NODE: electron } });
     assert.equal(result.status, 0, result.stderr);

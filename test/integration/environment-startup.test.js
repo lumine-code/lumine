@@ -1,8 +1,8 @@
 const { describe, it, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Environment = require("../../src/environment");
-const { showWindowSplash } = require("../../src/window-splash");
+const Environment = require("../../src/app/renderer/environment");
+const { showWindowSplash } = require("../../src/app/renderer/window-splash");
 const { timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
 const { calledWith, returns } = require("../helpers/environment");
 

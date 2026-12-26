@@ -1,7 +1,7 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
-const { LARGE_DOCUMENT_ROWS } = require("../../src/document-cost-policy");
+const { LARGE_DOCUMENT_ROWS } = require("../../src/editor/document-cost-policy");
 const { openSampleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {

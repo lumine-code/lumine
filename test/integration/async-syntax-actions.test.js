@@ -1,11 +1,11 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const TextEditor = require("../../src/text-editor");
-const Range = require("../../src/range");
+const TextEditor = require("../../src/editor/text-editor");
+const Range = require("../../src/text/range");
 const { setTimeout } = require("node:timers");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 
 describe("Asynchronous syntax actions", () => {
   let editor, mode, gate, release;

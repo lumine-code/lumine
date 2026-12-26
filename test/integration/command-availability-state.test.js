@@ -247,11 +247,11 @@ describe("command availability follows model state", () => {
       }),
     );
     assert.equal(lumine.commands.canDispatch(target, "state-spec:grammar"), false);
-    const NullLanguageMode = require("../../src/null-language-mode");
+    const NullLanguageMode = require("../../src/syntax/null-language-mode");
     editor.getBuffer().setLanguageMode(
       new NullLanguageMode({
         buffer: editor.getBuffer(),
-        grammar: { ...require("../../src/null-grammar"), scopeName: "source.availability" },
+        grammar: { ...require("../../src/syntax/null-grammar"), scopeName: "source.availability" },
       }),
     );
     assert.equal(lumine.commands.canDispatch(target, "state-spec:grammar"), true);

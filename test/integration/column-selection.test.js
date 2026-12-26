@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 
 describe("Column selection sessions", () => {
   let editor;

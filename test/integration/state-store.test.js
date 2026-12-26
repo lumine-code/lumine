@@ -5,7 +5,7 @@ const path = require("path");
 // Electron 43 ships the synchronous Node SQLite API used by the state store.
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
-const StateStore = require("../../src/state-store.js");
+const StateStore = require("../../src/session/state-store.js");
 
 describe("StateStore", () => {
   let openedStores;
@@ -40,7 +40,7 @@ describe("StateStore", () => {
     });
 
     it("persists text snapshots through the background writer without flattening renderer state", async (t) => {
-      const PieceTree = require("../../src/piece-tree");
+      const PieceTree = require("../../src/text/model/piece-tree");
       const store = createStore(`${databaseName}-text`, version);
       store.initialize({ configDirPath: lumine.getConfigDirPath() });
       const text = new PieceTree("row 😀\r\n\ud800".repeat(200000));

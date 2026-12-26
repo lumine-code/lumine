@@ -1,9 +1,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Service = require("../../src/syntax-worker-service");
-const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
-const InlineMode = require("../../src/tree-sitter-language-mode");
-const TextBuffer = require("../../src/text-buffer");
+const Service = require("../../src/syntax/worker/service");
+const WorkerMode = require("../../src/syntax/tree-sitter/worker-language-mode");
+const InlineMode = require("../../src/syntax/tree-sitter/language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 describe("Worker paint cache after row edits", () => {
   for (const newline of ["\n", "\r\n"]) {

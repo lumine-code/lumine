@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createBuffer } = require("../helpers/text-buffer");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 test("the real stopped-changing event still reaches a late subscriber", async (t) => {
   const buffer = createBuffer(t, "a");

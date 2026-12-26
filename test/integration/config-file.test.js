@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const dedent = require("dedent");
-const ConfigFile = require("../../src/config-file");
+const ConfigFile = require("../../src/config/config-file");
 const CSON = require("@lumine-code/season");
 
 describe("ConfigFile", () => {

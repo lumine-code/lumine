@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
-const canProveBlankPrefix = require("../../src/text-source-blank-prefix");
+const { PieceTree } = require("../../src/text/model/text-model");
+const canProveBlankPrefix = require("../../src/text/text-source-blank-prefix");
 
 test("blank-prefix proof follows immutable edits and never mistakes prior code for whitespace", () => {
   const original = new PieceTree("\r\n\t \n# header\ncode");

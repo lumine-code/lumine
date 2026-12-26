@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Notification = require("../../src/notification");
+const Notification = require("../../src/ui/notification");
 
 describe("Notification", () => {
   it("throws an error when created with a non-string message", () => {

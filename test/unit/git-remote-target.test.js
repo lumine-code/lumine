@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const resolveRemoteTarget = require("../../src/git-remote-target");
+const resolveRemoteTarget = require("../../src/git/remote-target");
 
 function snapshot({ upstream = null, push = null, remotes = ["origin"], head = true } = {}) {
   return {

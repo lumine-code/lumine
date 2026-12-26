@@ -1,9 +1,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
-const Environment = require("../../src/environment");
-const EditorWindow = require("../../src/editor-window");
-const PaneContainer = require("../../src/pane-container");
+const Environment = require("../../src/app/renderer/environment");
+const EditorWindow = require("../../src/workspace/editor-window");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
 
 describe("workspace destruction after presentation failures", () => {
   it("finishes every other window and the workspace models before reporting the failure", (t) => {

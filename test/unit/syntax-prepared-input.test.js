@@ -1,17 +1,17 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
-const rules = require("../../src/typing-indentation-rules");
-const Endpoint = require("../../src/syntax-worker-endpoint");
-const Service = require("../../src/syntax-worker-service");
-const Config = require("../../src/config");
-const GrammarRegistry = require("../../src/grammar-registry");
-const Range = require("../../src/range");
-const LanguageMode = require("../../src/tree-sitter-language-mode");
-const PieceTree = require("../../src/piece-tree");
-const Parser = require("../../src/tree-sitter-parser");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
+const rules = require("../../src/syntax/typing-indentation-rules");
+const Endpoint = require("../../src/syntax/worker/endpoint");
+const Service = require("../../src/syntax/worker/service");
+const Config = require("../../src/config/config");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const Range = require("../../src/text/range");
+const LanguageMode = require("../../src/syntax/tree-sitter/language-mode");
+const PieceTree = require("../../src/text/model/piece-tree");
+const Parser = require("../../src/syntax/tree-sitter/parser");
 
 function parseCandidate(indentationOnly, parser) {
   return Object.assign(Object.create(LanguageMode.prototype), {
@@ -108,7 +108,7 @@ async function setup({
   text = "class Record:",
 } = {}) {
   const host = new Host();
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const grammars = files.map((name) => {
     const file = require.resolve(name);
@@ -388,8 +388,8 @@ test("thousands of disjoint indentation contexts are merged in linear work", asy
     await host.dispatch("fork", { ...data, target: 2 });
     let comparisons = 0,
       contexts;
-    const compare = require("../../src/point").prototype.compare;
-    t.mock.method(require("../../src/point").prototype, "compare", function (...args) {
+    const compare = require("../../src/text/point").prototype.compare;
+    t.mock.method(require("../../src/text/point").prototype, "compare", function (...args) {
       comparisons++;
       return compare.apply(this, args);
     });

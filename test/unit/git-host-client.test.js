@@ -1,8 +1,8 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
-const GitHost = require("../../src/git-host");
-const GitHostClient = require("../../src/git-host-client");
+const GitHost = require("../../src/git/host/git-host");
+const GitHostClient = require("../../src/git/host/client");
 
 describe("GitHostClient", () => {
   it("preserves line-diff missing-baseline policy across the worker boundary", async (t) => {

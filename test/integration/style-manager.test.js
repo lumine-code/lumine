@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
-const StyleManager = require("../../src/style-manager");
+const StyleManager = require("../../src/ui/themes/style-manager");
 
 describe("StyleManager", () => {
   let [styleManager, addEvents, removeEvents, updateEvents] = [];

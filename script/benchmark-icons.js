@@ -2,7 +2,7 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const { performance } = require("perf_hooks");
-const IconRegistry = require("../src/icon-registry");
+const IconRegistry = require("../src/ui/icons/icon-registry");
 
 const COUNT = Number.parseInt(process.env.LUMINE_ICON_BENCHMARK_COUNT ?? "5000", 10);
 const LIVE_COUNT = Math.min(

@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Host = require("../../src/syntax-worker-host");
-const TextBuffer = require("../../src/text-buffer");
+const Host = require("../../src/syntax/worker/host");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const { Point } = TextBuffer;
 
 function fixture(reasons, { onSeek, text = "const value = 1;", optional = false } = {}) {

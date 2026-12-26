@@ -1,11 +1,11 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const _ = require("@lumine-code/underscore-plus");
-const KeymapManager = require("../../src/keymap-manager");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
 const {
   keyBindingsForTarget,
   keyBindingLabelForCommand,
-} = require("../../src/key-binding-helpers");
+} = require("../../src/commands/keymaps/key-binding-helpers");
 
 describe("targeted key binding hints", () => {
   let keymaps, workspace, editor;

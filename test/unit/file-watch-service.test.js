@@ -2,8 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
-const FileWatchService = require("../../src/file-watch-service");
-const { deferred, VERSION } = require("../../src/file-watch-protocol");
+const FileWatchService = require("../../src/platform/file-watch/service");
+const { deferred, VERSION } = require("../../src/platform/file-watch/protocol");
 
 test("forced close immediately escalates a pending native release and waits for confirmed worker exit", async () => {
   let worker,

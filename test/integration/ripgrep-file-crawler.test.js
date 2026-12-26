@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const RipgrepFileCrawler = require("../../src/ripgrep-file-crawler");
+const RipgrepFileCrawler = require("../../src/project/search/ripgrep-file-crawler");
 
 const UNICODE_NAME = "café-δ.txt";
 

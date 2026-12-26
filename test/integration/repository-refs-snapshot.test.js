@@ -3,11 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const { EMPTY_REFS_SNAPSHOT, parseRefsSnapshot } = require("../../src/repository-refs-snapshot");
-const GitRepositoryRefsProvider = require("../../src/git-repository-refs-provider");
-const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
-const GitRepository = require("../../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
+const { EMPTY_REFS_SNAPSHOT, parseRefsSnapshot } = require("../../src/git/refs-snapshot");
+const GitRepositoryRefsProvider = require("../../src/git/providers/refs-provider");
+const GitRepositoryOperationProvider = require("../../src/git/providers/operation-provider");
+const GitRepository = require("../../src/git/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
 
 function refRecord({
   ref,

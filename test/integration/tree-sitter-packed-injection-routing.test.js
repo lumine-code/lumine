@@ -1,10 +1,10 @@
 const { mock, describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const CSON = require("@lumine-code/season");
-const GrammarRegistry = require("../../src/grammar-registry");
-const TextBuffer = require("../../src/text-buffer");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 const { Point, Range } = TextBuffer;
 
 // Compare packed reads with a test-only adapter built from scalar reads.
@@ -58,7 +58,7 @@ describe("Packed Tree-sitter injection change routing", () => {
     }
     const mode = Object.assign(Object.create(TreeSitterLanguageMode.prototype), {
       buffer,
-      highlightCache: new (require("../../src/tree-sitter-highlight-cache"))(),
+      highlightCache: new (require("../../src/syntax/tree-sitter/highlighting/highlight-cache"))(),
       presentation: { edit() {} },
       injectionsMarkerLayer: markerLayer,
       rootLanguageLayer: { handleTextChange: mock.fn() },

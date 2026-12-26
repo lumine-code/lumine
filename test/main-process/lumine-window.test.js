@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { ipcMain } = require("electron");
-const LumineWindow = require("../../src/lumine-window");
-const windowZoom = require("../../src/window-zoom");
+const LumineWindow = require("../../src/app/main/lumine-window");
+const windowZoom = require("../../src/app/main/window-zoom");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const { createWindowFixture, StubBrowserWindow } = require("../helpers/window-stubs");
 

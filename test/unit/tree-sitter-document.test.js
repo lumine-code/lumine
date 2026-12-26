@@ -1,9 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { DocumentCore, PieceTree } = require("../../src/text-model");
-const TreeSitterDocument = require("../../src/tree-sitter-document");
-const { TreeSitterScheduler } = require("../../src/tree-sitter-scheduler");
-const TextBuffer = require("../../src/text-buffer");
+const { DocumentCore, PieceTree } = require("../../src/text/model/text-model");
+const TreeSitterDocument = require("../../src/syntax/tree-sitter/document");
+const { TreeSitterScheduler } = require("../../src/syntax/tree-sitter/scheduler");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 function source(initial = "") {
   let text = initial,
@@ -128,7 +128,7 @@ test("an insertion beyond the string limit evicts parser history without flatten
 });
 
 test("parser change notifications derive absent offsets from sources without reading lazy text", () => {
-  const Mode = require("../../src/tree-sitter-language-mode");
+  const Mode = require("../../src/syntax/tree-sitter/language-mode");
   const reachedLayer = new Error("captured native edit");
   let edit;
   const mode = Object.assign(Object.create(Mode.prototype), {

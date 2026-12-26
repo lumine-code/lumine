@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildThemeVariablesStylesheet } = require("../src/theme-variables");
+const { buildThemeVariablesStylesheet } = require("../src/ui/themes/theme-variables");
 const prettier = require("prettier");
 const options = require("../prettier.config");
 

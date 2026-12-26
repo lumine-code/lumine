@@ -1,6 +1,6 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const Gutter = require("../../src/gutter");
+const Gutter = require("../../src/editor/gutter");
 
 describe("Gutter", () => {
   const fakeGutterContainer = {

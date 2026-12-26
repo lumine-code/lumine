@@ -2,14 +2,14 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Tree } = require("web-tree-sitter");
-const Host = require("../../src/syntax-worker-host");
-const Client = require("../../src/syntax-worker-client");
-const Endpoint = require("../../src/syntax-worker-endpoint");
-const Parser = require("../../src/tree-sitter-parser");
-const IndentResolver = require("../../src/tree-sitter-indent-resolver");
-const captureQuery = require("../../src/tree-sitter-query-cache");
-const { SyntaxResourceLimitError } = require("../../src/syntax-resource-policy");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Host = require("../../src/syntax/worker/host");
+const Client = require("../../src/syntax/worker/client");
+const Endpoint = require("../../src/syntax/worker/endpoint");
+const Parser = require("../../src/syntax/tree-sitter/parser");
+const IndentResolver = require("../../src/syntax/tree-sitter/indent-resolver");
+const captureQuery = require("../../src/syntax/tree-sitter/query/query-cache");
+const { SyntaxResourceLimitError } = require("../../src/syntax/syntax-resource-policy");
+const { configuration } = require("../../src/syntax/worker/environment");
 
 const counts = [1, 2, 8, 32, 128, 129];
 
@@ -61,7 +61,7 @@ function fixture(kind, count, { ipython = false, fallback = false, quoted = fals
 async function setup(text, ipython) {
   const host = new Host();
   try {
-    for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+    for (const [key, schema] of Object.entries(require("../../src/config/schema")))
       host.config.setSchema(key, schema);
     const files = ipython
       ? ["language-ipython/grammars/ipython.json", "language-python/grammars/python.json"]

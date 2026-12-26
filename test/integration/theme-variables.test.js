@@ -3,8 +3,14 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("fs");
 
-const { THEME_VARIABLES, buildThemeVariablesStylesheet } = require("../../src/theme-variables");
-const { resolveBundledPackageDir, scanBundledPackageNames } = require("../../src/bundled-packages");
+const {
+  THEME_VARIABLES,
+  buildThemeVariablesStylesheet,
+} = require("../../src/ui/themes/theme-variables");
+const {
+  resolveBundledPackageDir,
+  scanBundledPackageNames,
+} = require("../../src/packages/bundled-packages");
 
 // The public manifest owns defaults; the checked-in stylesheet is generated
 // from it so normal startup does not need development tooling.

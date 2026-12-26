@@ -11,7 +11,7 @@ function option(name, fallback) {
 }
 
 const source = path.resolve(option("source", path.join(__dirname, "..")));
-const TextBuffer = require(path.join(source, "src", "text-buffer"));
+const TextBuffer = require(path.join(source, "src", "buffer/text-buffer"));
 const samples = Number(option("samples", 15));
 const warmups = Number(option("warmups", 5));
 const denseText = "alpha beta gamma delta\n";

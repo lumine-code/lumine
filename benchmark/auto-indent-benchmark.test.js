@@ -25,7 +25,7 @@ describe("Auto-indent integration performance", () => {
     { timeout: 600000 },
     async (t) => {
       if (config.scalar) {
-        const TextEditor = require("../src/text-editor");
+        const TextEditor = require("../src/editor/text-editor");
         // Same corrected plan and grammar in both variants. This control keeps
         // the previous per-row application strategy, including unchanged rows.
         t.mock.method(TextEditor.prototype, "applyIndentationLevels", function (indents, options) {

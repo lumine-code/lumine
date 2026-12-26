@@ -1,8 +1,8 @@
 const { afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const CSON = require("@lumine-code/season");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 
 function scm(strings) {
   return strings.join("");

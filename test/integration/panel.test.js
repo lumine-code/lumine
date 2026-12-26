@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const Panel = require("../../src/panel");
+const Panel = require("../../src/workspace/layout/panel");
 
 describe("Panel", () => {
   class TestPanelItem {

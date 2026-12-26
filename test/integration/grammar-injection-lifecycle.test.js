@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const CSON = require("@lumine-code/season");
-const GrammarRegistry = require("../../src/grammar-registry");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
+const GrammarRegistry = require("../../src/syntax/grammar-registry");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
 
 describe("Injection registration lifecycle", () => {
   let registry, grammars;

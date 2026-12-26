@@ -5,8 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { PassThrough, Writable, Readable } = require("node:stream");
 const { spawnSync } = require("node:child_process");
-const TextStore = require("../../src/text-store");
-const Patch = require("../../src/text-patch");
+const TextStore = require("../../src/buffer/text-store");
+const Patch = require("../../src/text/model/text-patch");
 
 test("synchronous loading decodes bounded chunks with BOM and split multibyte sequences intact", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-stream-sync-"));
@@ -54,8 +54,8 @@ test("synchronous load closes its descriptor and leaves prior text intact on rea
 
 test("initial buffer reads digest decoded UTF-16 units without a second snapshot walk", async (t) => {
   const { createHash } = require("node:crypto");
-  const { PieceTree } = require("../../src/text-model");
-  const TextBuffer = require("../../src/text-buffer");
+  const { PieceTree } = require("../../src/text/model/text-model");
+  const TextBuffer = require("../../src/buffer/text-buffer");
   const iconv = require("iconv-lite");
   const chunks = t.mock.method(PieceTree.prototype, "chunks");
   for (const [encoding, bytes] of [
@@ -662,7 +662,7 @@ test("invalid encodings reject before opening or truncating the file", async () 
 });
 
 test("the real TextBuffer edit, marker and undo path never loads Superstring", () => {
-  const entry = require.resolve("../../src/text-buffer");
+  const entry = require.resolve("../../src/buffer/text-buffer");
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   delete env.CI;
   const result = spawnSync(

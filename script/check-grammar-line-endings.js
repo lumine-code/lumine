@@ -34,7 +34,10 @@ function parseArgs(argv) {
 }
 
 function bundledPackageDirs() {
-  const { scanBundledPackageNames, resolveBundledPackageDir } = require("../src/bundled-packages");
+  const {
+    scanBundledPackageNames,
+    resolveBundledPackageDir,
+  } = require("../src/packages/bundled-packages");
   return scanBundledPackageNames(ROOT)
     .map((name) => resolveBundledPackageDir(ROOT, name))
     .filter(Boolean);

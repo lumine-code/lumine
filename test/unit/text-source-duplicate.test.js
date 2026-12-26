@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { PieceTree } = require("../../src/text-model");
-const { normalize } = require("../../src/text-editor-duplicate-lines");
+const { PieceTree } = require("../../src/text/model/text-model");
+const { normalize } = require("../../src/editor/operations/duplicate-lines");
 
 test("cooperative duplicate normalization maps CR, LF and split CRLF anchors exactly", async () => {
   const text = "x".repeat(32767) + "\r\ny\rz\n😀\r";

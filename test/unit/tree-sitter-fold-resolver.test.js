@@ -1,13 +1,13 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const FoldResolver = require("../../src/tree-sitter-fold-resolver");
-const Host = require("../../src/syntax-worker-host");
-const { configuration } = require("../../src/syntax-worker-environment");
+const FoldResolver = require("../../src/syntax/tree-sitter/fold-resolver");
+const Host = require("../../src/syntax/worker/host");
+const { configuration } = require("../../src/syntax/worker/environment");
 
 async function openJson(t, text, notify) {
   const host = new Host({ notify });
   t.after(() => host.close());
-  for (const [key, schema] of Object.entries(require("../../src/config-schema"))) {
+  for (const [key, schema] of Object.entries(require("../../src/config/schema"))) {
     host.config.setSchema(key, schema);
   }
   const file = require.resolve("language-json/grammars/json.json");
@@ -67,7 +67,7 @@ test("fold rendering waits for a current tree without forcing a synchronous pars
 test("nested divided folds reuse local pairs and stop scanning after distant ends", async (t) => {
   const host = new Host();
   try {
-    for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+    for (const [key, schema] of Object.entries(require("../../src/config/schema")))
       host.config.setSchema(key, schema);
     const file = require.resolve("language-python/grammars/python.json");
     const definition = require("@lumine-code/season").readFileSync(file);

@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("events");
-const attachNativeWindowInput = require("../../src/native-window-input");
+const attachNativeWindowInput = require("../../src/app/main/native-window-input");
 
 function fixture() {
   const window = new EventEmitter();

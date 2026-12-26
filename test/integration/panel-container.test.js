@@ -2,8 +2,8 @@ const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 ("use strict");
 
-const Panel = require("../../src/panel");
-const PanelContainer = require("../../src/panel-container");
+const Panel = require("../../src/workspace/layout/panel");
+const PanelContainer = require("../../src/workspace/layout/panel-container");
 
 describe("PanelContainer", () => {
   let container;

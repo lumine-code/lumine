@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const parseCommandLine = require("../../src/parse-command-line");
+const parseCommandLine = require("../../src/app/cli/parse-arguments");
 
 describe("parseCommandLine", () => {
   // `LUMINE_DEV_MODE` forces dev mode regardless of arguments, so a developer

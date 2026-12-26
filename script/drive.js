@@ -25,7 +25,7 @@
 //
 // `launch` runs an ISOLATED instance: it points `LUMINE_HOME` at a scratch
 // directory, and since the single-instance socket secret lives under
-// `$LUMINE_HOME/storage` (see src/lumine-application.js), a scratch home can
+// `$LUMINE_HOME/storage` (see src/app/main/lumine-application.js), a scratch home can
 // never hand its paths to the editor you are working in. `--link` symlinks a
 // package checkout into that home so the instance loads the code you are
 // editing.
@@ -34,7 +34,7 @@
 // and `fetch` are used deliberately: this must stay dependency-free so it works
 // in a checkout whose `node_modules` is mid-rebuild.
 
-require("../src/electron-rm-sync-compatibility");
+require("../src/platform/electron-rm-sync-compatibility");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const net = require("net");

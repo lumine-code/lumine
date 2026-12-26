@@ -213,7 +213,7 @@ describe("MarkerLayer", function () {
     // referee is `LUMINE_VERIFY_MARKER_SNAPSHOTS=1`, which compares the two on
     // every snapshot the whole suite takes.
     describe("history snapshot shadow", () => {
-      const MarkerLayer = require("../../src/marker-layer");
+      const MarkerLayer = require("../../src/buffer/markers/marker-layer");
 
       const expectShadowAgreesWithIndex = (layer) => {
         const lazy = MarkerLayer.materializeSnapshot(layer.createSnapshot());

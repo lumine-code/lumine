@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 async function collect() {
   for (let attempt = 0; attempt < 20; attempt++) {

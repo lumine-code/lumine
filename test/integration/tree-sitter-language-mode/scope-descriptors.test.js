@@ -1,8 +1,8 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const dedent = require("dedent");
-const TreeSitterLanguageMode = require("../../../src/tree-sitter-language-mode");
-const { Point } = require("../../../src/text-buffer");
+const TreeSitterLanguageMode = require("../../../src/syntax/tree-sitter/language-mode");
+const { Point } = require("../../../src/buffer/text-buffer");
 const {
   useGrammars,
   attachLanguageMode,

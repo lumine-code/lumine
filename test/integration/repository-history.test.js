@@ -8,11 +8,11 @@ const {
   parseCommitRecords,
   parseNameStatusTokens,
   parseBlamePorcelain,
-} = require("../../src/repository-history");
-const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
-const GitRepositoryHistoryProvider = require("../../src/git-repository-history-provider");
-const CoreGitRepository = require("../../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
+} = require("../../src/git/repository-history");
+const GitRepositoryOperationProvider = require("../../src/git/providers/operation-provider");
+const GitRepositoryHistoryProvider = require("../../src/git/providers/history-provider");
+const CoreGitRepository = require("../../src/git/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git/git-repository-descriptor");
 
 async function createGitRepository(filePath, options) {
   return new CoreGitRepository(await discoverRepositoryDescriptorAsync(filePath), options);

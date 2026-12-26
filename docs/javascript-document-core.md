@@ -1,6 +1,6 @@
 # JavaScript document core
 
-The running editor owns its text entirely in JavaScript. `TextBuffer` uses `TextStore` and the internal `src/text-model` module: persistent `PieceTree` snapshots, document drafts, spatial patches and a marker index. Native Superstring is absent from normal dependencies, installation and tests. Tree-sitter continues to run through the existing WASM adapter.
+The running editor owns its text entirely in JavaScript. `TextBuffer` uses `TextStore` and the internal `src/text/model/text-model` module: persistent `PieceTree` snapshots, document drafts, spatial patches and a marker index. Native Superstring is absent from normal dependencies, installation and tests. Tree-sitter continues to run through the existing WASM adapter.
 
 ## Ownership
 
@@ -16,7 +16,7 @@ The running editor owns its text entirely in JavaScript. `TextBuffer` uses `Text
 
 `TextStore` disables `DocumentCore`'s standalone history: the editor history provider is the single owner of user-visible undo and redo. This avoids retaining a second undo stack. The public TextBuffer transaction and notification contract remains intact for package compatibility. Kernel drafts publish atomically; an outer editor transaction can still publish sequential internal edits before its consolidated change event. See [Document edit contract](document-edit-contract.md).
 
-The source directory stays flat. Production consumers import `src/text-model.js`, which exports `PieceTree`, `DocumentCore`, `ChangeSet`, `TextPatch` and `MarkerIndex`; `ChangeTree` is an implementation detail. The module imports only its own files. Patch byte serialization retains the host `Buffer` API, so this is a Node/Electron module, not a claim of browser portability. `TextStore` remains a core adapter for saved-base state, I/O and search. User history, display policy and parser ownership stay outside the module. Tests and benchmarks may address implementation files for white-box instrumentation.
+Production consumers import `src/text/model/text-model.js`, which exports `PieceTree`, `DocumentCore`, `ChangeSet`, `TextPatch`, `TextChangeMap` and `MarkerIndex`. `ChangeTree` is an implementation detail. The model shares the deterministic generator in `src/base/xorshift32.js` with the editor's line index. PieceTree reads the string size limit from `node:buffer`, and patch byte serialization uses the host `Buffer` API. `TextStore` adapts the model for saved-base state, I/O and search. User history, display policy and parser ownership stay outside the model. Tests and benchmarks may address implementation files for white-box instrumentation.
 
 This is an internal module, not a separately versioned library. Snapshot and patch objects cross the boundary by reference without text conversion, cloning or a second constructor identity. Packages continue to use the public `TextBuffer` APIs; they do not depend on internal file paths.
 

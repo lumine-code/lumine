@@ -1,8 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
-const TextEditor = require("../../src/text-editor");
-const PaneContainer = require("../../src/pane-container");
+const TextEditor = require("../../src/editor/text-editor");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
 
 describe("WorkspaceCenter", () => {
   describe("multiple document containers", () => {

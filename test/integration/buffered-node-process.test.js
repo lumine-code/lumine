@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const BufferedNodeProcess = require("../../src/buffered-node-process");
+const BufferedNodeProcess = require("../../src/platform/process/buffered-node-process");
 
 describe("BufferedNodeProcess", function () {
   it("executes the script in a new process", async function () {

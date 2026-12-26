@@ -1,7 +1,7 @@
 const { afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 function createBuffer(t, options) {
   const buffer = new TextBuffer(options);

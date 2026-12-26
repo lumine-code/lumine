@@ -1,7 +1,7 @@
 const { describe, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const GitLineDiffWorker = require("../../src/git-line-diff-worker-client");
+const GitLineDiffWorker = require("../../src/git/diff/line-diff-worker-client");
 
 describe("Git line diff worker", () => {
   let client;

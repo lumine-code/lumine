@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const TaskProgressManager = require("../../src/task-progress-manager");
-const TaskProgress = require("../../src/task-progress");
+const TaskProgressManager = require("../../src/platform/process/task-progress-manager");
+const TaskProgress = require("../../src/platform/process/task-progress");
 
 function createWindow() {
   return {

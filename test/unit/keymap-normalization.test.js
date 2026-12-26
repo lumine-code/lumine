@@ -5,7 +5,7 @@ const {
   normalizeKeystrokes,
   isModifierKeyup,
   isKeyup,
-} = require("../../src/keymap-normalization");
+} = require("../../src/commands/keymaps/normalization");
 
 describe("platform-independent keystroke normalization", () => {
   it("resolves portable modifiers for an explicit platform without changing the process", () => {

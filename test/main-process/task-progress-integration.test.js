@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const crypto = require("node:crypto");
 const { BrowserWindow } = require("electron");
-const TaskProgressManager = require("../../src/task-progress-manager");
-const AuxiliaryWindowBroker = require("../../src/auxiliary-window-broker");
+const TaskProgressManager = require("../../src/platform/process/task-progress-manager");
+const AuxiliaryWindowBroker = require("../../src/app/main/auxiliary-window-broker");
 
 describe("Native task progress lifecycle", () => {
   let owner, manager, badges, mainProgress, generation;

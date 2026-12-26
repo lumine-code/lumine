@@ -97,7 +97,7 @@ function freeze(label, refs) {
       repo === "lumine"
         ? sources.map((name) => `src/${name}`)
         : git(repo, "ls-tree", "-r", "--name-only", ref, "lib").toString().trim().split("\n");
-    const matching = "src/select-list-matching.js";
+    const matching = "src/ui/lists/select-list-matching.js";
     if (repo === "lumine" && git(repo, "ls-tree", "--name-only", ref, matching).length > 0) {
       files.push(matching);
     }
@@ -136,7 +136,7 @@ function prepare() {
   }
   const project = path.join(directory, "project");
   fs.mkdirSync(project, { recursive: true });
-  const activeFile = path.join(project, "copy-000/lumine/src/select-list.js");
+  const activeFile = path.join(project, "copy-000/lumine/src/ui/lists/select-list.js");
   fs.mkdirSync(path.dirname(activeFile), { recursive: true });
   fs.writeFileSync(activeFile, "// Fixed active document for fuzzy performance comparisons.\n");
   const workloads = [];

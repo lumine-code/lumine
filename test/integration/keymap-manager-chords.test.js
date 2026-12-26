@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const KeymapManager = require("../../src/keymap-manager");
+const KeymapManager = require("../../src/commands/keymaps/keymap-manager");
 const {
   appendContent,
   buildElement,

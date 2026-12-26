@@ -4,7 +4,7 @@ const {
   defaultLocationForItem,
   allowedLocationsForItem,
   isItemAllowedInLocation,
-} = require("../../src/pane-item-locations");
+} = require("../../src/workspace/panes/pane-item-locations");
 
 describe("pane item locations", () => {
   it("keeps an item without location hooks in the workspace center", () => {

@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const captureQuery = require("../../src/tree-sitter-query-cache");
+const captureQuery = require("../../src/syntax/tree-sitter/query/query-cache");
 
 test("raw capture caching keeps range, query and tree identity separate", () => {
   let calls = 0;

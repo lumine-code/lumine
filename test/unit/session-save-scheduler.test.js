@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const SessionSaveScheduler = require("../../src/session-save-scheduler");
+const SessionSaveScheduler = require("../../src/session/save-scheduler");
 
 function fakeWindow() {
   const idle = [];

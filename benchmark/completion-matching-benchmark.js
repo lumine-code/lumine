@@ -16,10 +16,10 @@ const pack = path.resolve(option("package", path.join(core, "../autocomplete")))
 const out = path.resolve(option("output", "completion-matching-results.json"));
 const variant = option("label", "current");
 const hasModel = fs.existsSync(path.join(pack, "lib/completion-matches.js"));
-const matcher = fs.existsSync(path.join(core, "src/completion-matcher.js"))
-  ? require(path.join(core, "src/completion-matcher"))
+const matcher = fs.existsSync(path.join(core, "src/tools/completion-matcher.js"))
+  ? require(path.join(core, "src/tools/completion-matcher"))
   : null;
-const native = require(path.join(core, "src/fuzzy-matcher"));
+const native = require(path.join(core, "src/tools/fuzzy-matcher"));
 let nativeCalls = 0;
 const counted = {};
 for (const method of ["setCandidates", "match"])
@@ -124,7 +124,7 @@ const results = [];
     }
     results.push({ id: `highlight/${mode}/20`, ...summary(elapsed), nativeCalls: calls });
   }
-  const TextBuffer = require(path.join(core, "src/text-buffer"));
+  const TextBuffer = require(path.join(core, "src/buffer/text-buffer"));
   for (const fixture of [
     {
       id: "repeated",

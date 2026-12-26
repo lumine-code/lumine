@@ -4,7 +4,7 @@ const { constant } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
 const path = require("path");
 const { pathToFileURL } = require("url");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 
 describe("Renders Markdown", () => {
   describe("properly when given no opts", () => {

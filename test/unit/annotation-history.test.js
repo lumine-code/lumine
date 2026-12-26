@@ -1,8 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const TextChangeMap = require("../../src/text-change-map");
-const publishPreparedInput = require("../../src/prepared-input-publication");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const TextChangeMap = require("../../src/text/model/change-map");
+const publishPreparedInput = require("../../src/buffer/prepared-input-publication");
 
 const source = "one gap\nunchanged middle\none tail\n";
 const replacement = "OTHER\n";
@@ -297,7 +297,7 @@ for (const serialization of ["live", "current", "legacy"]) {
           if (serialization === "legacy") stripScalarSources(data);
           const restored = TextChangeMap.deserialize(data);
           assert.equal(
-            require("../../src/text-change-map-edits").canReplay(restored),
+            require("../../src/text/text-change-map-edits").canReplay(restored),
             serialization !== "legacy",
           );
           actual.historyProvider.undoStack.at(-1).patch.coordinateMap = restored;

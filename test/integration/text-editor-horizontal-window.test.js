@@ -1,8 +1,8 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
-const { MAX_DOM_EXTENT } = require("../../src/scroll-coordinate-space");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const { MAX_DOM_EXTENT } = require("../../src/editor/view/scroll-coordinate-space");
 
 describe("TextEditor horizontal windows", () => {
   let editor;

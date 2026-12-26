@@ -1,7 +1,7 @@
 // PIECE_LOCALITY_CONFIG: {out}. Run from the chosen core in Electron Node mode.
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
-const PieceTree = require("../src/piece-tree");
+const PieceTree = require("../src/text/model/piece-tree");
 const config = JSON.parse(process.env.PIECE_LOCALITY_CONFIG);
 const offsets = [];
 let length = 0;

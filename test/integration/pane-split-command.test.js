@@ -105,7 +105,7 @@ describe("pane split command availability", () => {
     menuRegistration = lumine.menu.loadPlatformItems();
     contextRegistration = lumine.contextMenu.loadPlatformItems();
     const template = lumine.menu.prepareNativeTemplate(pane.getElement());
-    const { normalizeLabel } = require("../../src/menu-helpers");
+    const { normalizeLabel } = require("../../src/commands/menus/menu-helpers");
     const panes = template
       .find((row) => normalizeLabel(row.label) === "View")
       .submenu.find((row) => normalizeLabel(row.label) === "Panes");

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { PassThrough, Readable } = require("node:stream");
-const TextBuffer = require("../../src/text-buffer");
+const TextBuffer = require("../../src/buffer/text-buffer");
 
 describe("Text file decoding safety", () => {
   const legacyBytes = Buffer.from("Price: \x80\n", "latin1");

@@ -4,7 +4,7 @@
 // says so on the element: `lumine-text-editor[input]`, which `[mini]` implies.
 // Themes used to guess instead, with `lumine-panel-container lumine-text-editor`
 // — a selector that matches every dock (PanelContainerElement appends the
-// dock element, src/panel-container-element.js) but no centre pane and no
+// dock element, src/workspace/layout/panel-container-element.js) but no centre pane and no
 // overlay. Two identical expression editors therefore looked different purely
 // because one panel docked right and the other opened in the centre, while
 // read-only diff viewers picked up an input ring for no reason but position.
@@ -22,7 +22,10 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..");
 
 function themeDirs() {
-  const { scanBundledPackageNames, resolveBundledPackageDir } = require("../src/bundled-packages");
+  const {
+    scanBundledPackageNames,
+    resolveBundledPackageDir,
+  } = require("../src/packages/bundled-packages");
   return scanBundledPackageNames(ROOT)
     .map((name) => resolveBundledPackageDir(ROOT, name))
     .filter(Boolean)

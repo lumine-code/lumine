@@ -1,5 +1,5 @@
 // Real application screenshots. No dependency on the local ecosystem manager.
-require("../src/electron-rm-sync-compatibility");
+require("../src/platform/electron-rm-sync-compatibility");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -10,7 +10,7 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const exec = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
-const { scanBundledPackageNames } = require("../src/bundled-packages");
+const { scanBundledPackageNames } = require("../src/packages/bundled-packages");
 const hash = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const readJSON = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const writeJSON = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n");

@@ -3,9 +3,9 @@ const assert = require("node:assert/strict");
 const { constant } = require("@lumine-code/underscore-plus");
 const specClock = require("../../spec/helpers/test-clock")();
 const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
-const PaneContainer = require("../../src/pane-container");
-const Pane = require("../../src/pane");
-const ItemRegistry = require("../../src/item-registry");
+const PaneContainer = require("../../src/workspace/panes/pane-container");
+const Pane = require("../../src/workspace/panes/pane");
+const ItemRegistry = require("../../src/workspace/items/item-registry");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 
 describe("PaneContainer", () => {

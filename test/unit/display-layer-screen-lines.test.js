@@ -2,8 +2,8 @@ const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createBuffer } = require("../helpers/text-buffer");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
 const SAMPLE_TEXT = require("../../spec/text-buffer-helpers/sample-text");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
 

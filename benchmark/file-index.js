@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
 const { Disposable } = require("@lumine-code/event-kit");
-const FileIndex = require("../src/file-index");
+const FileIndex = require("../src/project/file-index");
 
 const files = 120000;
 const burst = 32000;

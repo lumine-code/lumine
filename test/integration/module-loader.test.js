@@ -4,9 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { spawnSync } = require("node:child_process");
-const ModuleLoader = require("../../src/module-loader");
-const Package = require("../../src/package");
-const { requireModule } = require("../../src/module-utils");
+const ModuleLoader = require("../../src/platform/loader/module-loader");
+const Package = require("../../src/packages/package");
+const { requireModule } = require("../../src/platform/loader/require-module");
 
 describe("native package module loading", () => {
   let directory;
@@ -879,10 +879,10 @@ describe("native package module loading", () => {
     );
     const cacheDirectory = globalThis.createTempDirectory("cold-native-module-compile-cache");
     const script = `
-const CompileCache = require(${JSON.stringify(require.resolve("../../src/compile-cache"))});
+const CompileCache = require(${JSON.stringify(require.resolve("../../src/platform/loader/compile-cache"))});
 CompileCache.setCacheDirectory(${JSON.stringify(cacheDirectory)});
 CompileCache.install(process.resourcesPath, require);
-require(${JSON.stringify(require.resolve("../../src/module-loader"))}).registerPackage(${JSON.stringify(directory)});
+require(${JSON.stringify(require.resolve("../../src/platform/loader/module-loader"))}).registerPackage(${JSON.stringify(directory)});
 process.stdout.write(JSON.stringify(require(${JSON.stringify(main)})));
 `;
     const result = spawnSync(process.execPath, ["-e", script], {
@@ -945,7 +945,7 @@ process.stdout.write(JSON.stringify(require(${JSON.stringify(main)})));
     const cacheDirectory = globalThis.createTempDirectory("native-module-analysis-cache");
     const script = `
 const Module = require("node:module");
-const loader = require(${JSON.stringify(require.resolve("../../src/module-loader"))});
+const loader = require(${JSON.stringify(require.resolve("../../src/platform/loader/module-loader"))});
 const originalLoad = Module._load;
 let parses = 0;
 Module._load = function (specifier, ...args) {

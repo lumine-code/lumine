@@ -6,12 +6,12 @@ Supplies a custom `Directory` for a project path, so a project folder can be bac
 | ----------- | -------------------------------------------------------- |
 | Version     | `1.0.0`                                                  |
 | Provided by | `provideProjectDirectoryProvider()` returning a provider |
-| Consumed by | core, in `src/project.js`                                |
+| Consumed by | core, in `src/project/project.js`                        |
 | Owner       | the editor itself                                        |
 
 **Nothing provides this today.** It is the entry point for a remote or virtual filesystem: claim a URI scheme, hand back a `Directory`-shaped object, and the tree view, the fuzzy finders, and everything else that walks project folders work against it unchanged.
 
-Core also special-cases this name in `src/package.js`, so a package providing it is wired before the rest of its services.
+Core also special-cases this name in `src/packages/package.js`, so a package providing it is wired before the rest of its services.
 
 ## Registration
 

@@ -1,10 +1,10 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const HighlightCache = require("../../src/tree-sitter-highlight-cache");
-const NullLanguageMode = require("../../src/null-language-mode");
-const Point = require("../../src/point");
-const TreeSitterWorkerLanguageMode = require("../../src/tree-sitter-worker-language-mode");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const HighlightCache = require("../../src/syntax/tree-sitter/highlighting/highlight-cache");
+const NullLanguageMode = require("../../src/syntax/null-language-mode");
+const Point = require("../../src/text/point");
+const TreeSitterWorkerLanguageMode = require("../../src/syntax/tree-sitter/worker-language-mode");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
 
 describe("ScreenLineBuilder", () => {

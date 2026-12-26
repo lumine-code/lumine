@@ -9,8 +9,8 @@ const crypto = require("node:crypto");
 // Electron and its Node-mode cleanup child both support SQLite.
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
-const SessionStateMaintenance = require("../../src/session-state-maintenance");
-const LumineApplication = require("../../src/lumine-application");
+const SessionStateMaintenance = require("../../src/session/state-maintenance");
+const LumineApplication = require("../../src/app/main/lumine-application");
 
 class FakeWorker extends EventEmitter {
   constructor() {
@@ -237,7 +237,7 @@ describe("SessionStateMaintenance", function () {
     services.push(service);
     const job = service.run();
     const [bootstrap, args, options] = fork.mock.calls[0].arguments;
-    assert.equal(bootstrap, require.resolve("../../src/session-state-worker-bootstrap"));
+    assert.equal(bootstrap, require.resolve("../../src/session/state-worker-bootstrap"));
     assert.deepEqual(args, []);
     assert.deepEqual(options.execArgv, []);
     assert.equal(options.env.ELECTRON_RUN_AS_NODE, "1");

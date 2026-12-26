@@ -1,8 +1,8 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const Range = require("../../src/range");
-const positionMapper = require("../../src/buffer-position-after-change");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Range = require("../../src/text/range");
+const positionMapper = require("../../src/buffer/buffer-position-after-change");
 
 describe("Sparse independent edits with display geometry", () => {
   const buffers = [];

@@ -8,8 +8,8 @@ const WebTreeSitter = require("web-tree-sitter");
 const { createPackage } = require("@electron/asar");
 const { Disposable } = require("@lumine-code/event-kit");
 const { runNativeFixture } = require("../../script/native-process-fixture");
-const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const TreeSitterGrammar = require("../../src/syntax/tree-sitter/grammar");
+const TreeSitterLanguageMode = require("../../src/syntax/tree-sitter/language-mode");
 
 // Language packages live in their own repositories and arrive through
 // node_modules, so resolve by name rather than by a path into packages/.
@@ -140,7 +140,7 @@ describe("TreeSitterGrammar", () => {
           [
             "-e",
             `(${checkArchivedQuery})(...process.argv.slice(1)).catch(error => { console.error(error); process.exitCode = 1; });`,
-            require.resolve("../../src/tree-sitter-grammar"),
+            require.resolve("../../src/syntax/tree-sitter/grammar"),
             archive,
             editableQuery,
           ],

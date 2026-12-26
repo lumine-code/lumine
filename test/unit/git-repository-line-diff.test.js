@@ -2,8 +2,8 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../spec/helpers/mock-results");
 const path = require("path");
-const GitRepository = require("../../src/git-repository");
-const { parseStatusSnapshot } = require("../../src/repository-status-snapshot");
+const GitRepository = require("../../src/git/git-repository");
+const { parseStatusSnapshot } = require("../../src/git/status-snapshot");
 
 describe("GitRepository buffer line-diff baselines", () => {
   const head = "a".repeat(40);

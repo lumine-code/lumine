@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
 
-const GitRepository = require("../../src/git-repository");
-const GitRepositoryProvider = require("../../src/git-repository-provider");
+const GitRepository = require("../../src/git/git-repository");
+const GitRepositoryProvider = require("../../src/git/providers/repository-provider");
 const {
   createRegistry,
   FakeRepository,

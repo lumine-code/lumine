@@ -7,7 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
-const integrationTestPath = require("../src/integration-test-paths");
+const integrationTestPath = require("../src/app/testing/integration-test-paths");
 
 const coreDirectory = path.resolve(__dirname, "..");
 const packages = require("./file-watch-packages.json");

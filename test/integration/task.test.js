@@ -12,7 +12,7 @@ beforeEach((t) => {
 const ChildProcess = require("node:child_process");
 const { EventEmitter, once } = require("node:events");
 const { setImmediate } = require("node:timers/promises");
-const Task = require("../../src/task");
+const Task = require("../../src/platform/process/task");
 const Grim = require("@lumine-code/grim");
 
 describe("Task", function () {

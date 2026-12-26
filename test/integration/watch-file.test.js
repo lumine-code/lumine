@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { watchFile, watchDirectory } = require("../../src/file-watch");
+const { watchFile, watchDirectory } = require("../../src/platform/file-watch/file-watch");
 const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 // Exercise public handles through renderer IPC and the application-owned native worker.

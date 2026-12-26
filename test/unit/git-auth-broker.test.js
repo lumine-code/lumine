@@ -4,7 +4,7 @@ const { isDeepStrictEqual } = require("node:util");
 const net = require("net");
 const fs = require("fs");
 
-const GitAuthBroker = require("../../src/git-auth-broker");
+const GitAuthBroker = require("../../src/git/auth/auth-broker");
 
 // Connect to the broker's prompt socket the way a helper script does, send a
 // JSON query, and resolve with the JSON reply (or reject if the socket closes

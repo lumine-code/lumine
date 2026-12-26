@@ -2,8 +2,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
 const { conditionPromise, timeoutPromise: wait } = require("../../spec/helpers/async-spec-helpers");
-const TextEditor = require("../../src/text-editor");
-const { Point } = require("../../src/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const { Point } = require("../../src/buffer/text-buffer");
 const {
   assertPixels,
   useEditorComponents,

@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const specClock = require("../../spec/helpers/test-clock")();
 const path = require("path");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
-const MenuManager = require("../../src/menu-manager");
-const WindowEventHandler = require("../../src/window-event-handler");
+const MenuManager = require("../../src/commands/menus/menu-manager");
+const WindowEventHandler = require("../../src/app/renderer/window-event-handler");
 
 describe("MenuManager", function () {
   let menu = null;

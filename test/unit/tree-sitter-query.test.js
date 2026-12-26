@@ -2,9 +2,9 @@ const { test, before } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Parser, Language, Query } = require("web-tree-sitter");
-const SourceParser = require("../../src/tree-sitter-parser");
-const createQuery = require("../../src/tree-sitter-query");
-const { runQuery } = require("../../src/tree-sitter-query-budget");
+const SourceParser = require("../../src/syntax/tree-sitter/parser");
+const createQuery = require("../../src/syntax/tree-sitter/query/query");
+const { runQuery } = require("../../src/syntax/tree-sitter/query/query-budget");
 let language;
 before(async () => {
   await Parser.init();

@@ -55,7 +55,7 @@ async function runBenchmark(config) {
     snapshotDigest,
     invariant,
   } = require("./large-document-benchmark");
-  const WorkerMode = require("../src/tree-sitter-worker-language-mode");
+  const WorkerMode = require("../src/syntax/tree-sitter/worker-language-mode");
   const report = {
     version: 1,
     status: "running",

@@ -1,9 +1,9 @@
 const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
-const Point = require("../../src/point");
-const Range = require("../../src/range");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const Point = require("../../src/text/point");
+const Range = require("../../src/text/range");
 const SAMPLE_TEXT = require("../../spec/text-buffer-helpers/sample-text");
 const { expectPositionTranslations, expectTokenBoundaries } = require("../helpers/display-layer");
 
@@ -110,7 +110,7 @@ describe("DisplayLayer", () => {
     }
 
     it("does not destroy editor-owned layers twice when the last editor releases its buffer", (t) => {
-      const TextEditor = require("../../src/text-editor");
+      const TextEditor = require("../../src/editor/text-editor");
       const clipboard = TextEditor.clipboard;
       TextEditor.setClipboard({});
       t.after(() => TextEditor.setClipboard(clipboard));

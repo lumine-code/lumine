@@ -1,7 +1,7 @@
 const { app, protocol, BrowserWindow, session } = require("electron");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const LumineProtocolHandler = require("../../src/lumine-protocol-handler");
+const LumineProtocolHandler = require("../../src/app/main/lumine-protocol-handler");
 
 protocol.registerSchemesAsPrivileged(["lumine", "lumine-assets"].map(scheme => ({ scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } })));
 app.on("window-all-closed", () => {});

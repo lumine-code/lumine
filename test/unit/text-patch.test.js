@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Patch = require("../../src/text-patch");
+const Patch = require("../../src/text/model/text-patch");
 // Ignore zero-width identity records when comparing text and coordinates;
 // they have no effect on either.
 const clean = (value) => {
@@ -156,7 +156,7 @@ test("geometry lookup snapshots are reused until their persistent change record 
 });
 
 test("lazy ChangeTree suffix translations replace records without modifying retained identities", () => {
-  const ChangeTree = require("../../src/change-tree");
+  const ChangeTree = require("../../src/text/model/change-tree");
   const records = [10, 20, 30].map((row) => ({
     oldStart: { row, column: 1 },
     oldEnd: { row, column: 2 },

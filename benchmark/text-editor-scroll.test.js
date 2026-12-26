@@ -3,14 +3,14 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const { createHash } = require("crypto");
 
-const TextBuffer = require("../src/text-buffer");
-const TextEditor = require("../src/text-editor");
-const TextEditorComponent = require("../src/text-editor-component");
-const ScrollAnimator = require("../src/scroll-animator");
-const { UPDATE_MODE_SCROLL_TILES } = require("../src/text-editor-component-helpers");
+const TextBuffer = require("../src/buffer/text-buffer");
+const TextEditor = require("../src/editor/text-editor");
+const TextEditorComponent = require("../src/editor/view/text-editor-component");
+const ScrollAnimator = require("../src/ui/scroll/scroll-animator");
+const { UPDATE_MODE_SCROLL_TILES } = require("../src/editor/view/component-helpers");
 
 const animatorSourceSha256 = createHash("sha256")
-  .update(fs.readFileSync(require.resolve("../src/scroll-animator")))
+  .update(fs.readFileSync(require.resolve("../src/ui/scroll/scroll-animator")))
   .digest("hex");
 
 const FRAME_DURATION = 1000 / 120;

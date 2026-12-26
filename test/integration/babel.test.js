@@ -9,8 +9,8 @@ const fs = require("fs");
 const path = require("path");
 const nodeModule = require("node:module");
 const vm = require("node:vm");
-const Babel = require("../../src/babel");
-const CompileCache = require("../../src/compile-cache");
+const Babel = require("../../src/platform/loader/babel");
+const CompileCache = require("../../src/platform/loader/compile-cache");
 
 describe("Babel transpiler support", function () {
   let originalCacheDir = null;
@@ -37,7 +37,7 @@ describe("Babel transpiler support", function () {
   });
 
   it("invalidates cached output when the TypeScript transformer updates without Babel core", function (t) {
-    const babelModulePath = require.resolve("../../src/babel");
+    const babelModulePath = require.resolve("../../src/platform/loader/babel");
     const originalBabelModule = require.cache[babelModulePath];
     const transformerManifestPath = fs.realpathSync.native(
       require.resolve("@babel/plugin-transform-typescript/package.json"),
@@ -80,7 +80,7 @@ describe("Babel transpiler support", function () {
 
   it("fingerprints private manifests and the nested scoped transformer selected by each owner", (t) => {
     const directory = globalThis.createTempDirectory("babel-fingerprint-graph");
-    const babelPath = require.resolve("../../src/babel");
+    const babelPath = require.resolve("../../src/platform/loader/babel");
     const configPath = path.join(directory, "babel.config.js");
     fs.writeFileSync(
       configPath,

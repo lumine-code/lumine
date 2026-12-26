@@ -2,7 +2,7 @@ const fs = require("@lumine-code/fs-plus");
 const os = require("node:os");
 const path = require("path");
 const resolveSpecPackagePaths = require("./spec-package-paths");
-const getWindowLoadSettings = require("../../src/get-window-load-settings");
+const getWindowLoadSettings = require("../../src/platform/get-window-load-settings");
 
 const userHome = process.env.LUMINE_HOME || path.join(fs.getHomeDirectory(), ".lumine");
 // Shared package links outlive the individual test directories in this profile.
@@ -27,7 +27,7 @@ if (specPackages.packages.size) {
   }
 }
 
-const ApplicationDelegate = require("../../src/application-delegate");
+const ApplicationDelegate = require("../../src/app/renderer/application-delegate");
 const applicationDelegate = new ApplicationDelegate();
 applicationDelegate.setRepresentedFilename = function () {};
 applicationDelegate.setWindowDocumentEdited = function () {};

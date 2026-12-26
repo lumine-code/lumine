@@ -1,23 +1,23 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Host = require("../../src/syntax-worker-host");
-const Parser = require("../../src/tree-sitter-parser");
-const TextBuffer = require("../../src/text-buffer");
-const SyntaxSnapshot = require("../../src/tree-sitter-syntax-snapshot");
-const captureQuery = require("../../src/tree-sitter-query-cache");
-const TextChangeMap = require("../../src/text-change-map");
-const matchInputOwnership = require("../../src/tree-sitter-input-ownership");
-const { configuration } = require("../../src/syntax-worker-environment");
+const Host = require("../../src/syntax/worker/host");
+const Parser = require("../../src/syntax/tree-sitter/parser");
+const TextBuffer = require("../../src/buffer/text-buffer");
+const SyntaxSnapshot = require("../../src/syntax/tree-sitter/syntax-snapshot");
+const captureQuery = require("../../src/syntax/tree-sitter/query/query-cache");
+const TextChangeMap = require("../../src/text/model/change-map");
+const matchInputOwnership = require("../../src/syntax/tree-sitter/input/ownership");
+const { configuration } = require("../../src/syntax/worker/environment");
 const {
   createInputSnapshot,
   isWhitespaceInsertion,
-} = require("../../src/tree-sitter-input-snapshot");
+} = require("../../src/syntax/tree-sitter/input/snapshot");
 
 async function setup(t, text, files = ["language-python/grammars/python.json"]) {
   const host = new Host();
   t.after(() => host.close());
-  for (const [key, schema] of Object.entries(require("../../src/config-schema")))
+  for (const [key, schema] of Object.entries(require("../../src/config/schema")))
     host.config.setSchema(key, schema);
   const grammars = files.map((name) => {
     const file = require.resolve(name);

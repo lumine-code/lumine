@@ -2,7 +2,7 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isEqual } = require("@lumine-code/underscore-plus");
 const dedent = require("dedent");
-const TextEditor = require("../../src/text-editor");
+const TextEditor = require("../../src/editor/text-editor");
 const { openSampleEditor, enableJavaScript, settleEditor } = require("../helpers/text-editor");
 
 describe("TextEditor", () => {

@@ -6,8 +6,8 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
-const GitRepository = require("../src/git-repository");
-const { parseStatusSnapshot } = require("../src/repository-status-snapshot");
+const GitRepository = require("../src/git/git-repository");
+const { parseStatusSnapshot } = require("../src/git/status-snapshot");
 
 function fixture(count, filesPerDirectory) {
   const oid = "a".repeat(40);

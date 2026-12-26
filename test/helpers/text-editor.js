@@ -1,6 +1,6 @@
 const fs = require("node:fs");
-const TextEditor = require("../../src/text-editor");
-const TextBuffer = require("../../src/text-buffer");
+const TextEditor = require("../../src/editor/text-editor");
+const TextBuffer = require("../../src/buffer/text-buffer");
 const sample = fs.readFileSync(require.resolve("../../spec/fixtures/sample.js"), "utf8");
 
 function createSampleEditor(t) {

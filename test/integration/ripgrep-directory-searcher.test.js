@@ -35,7 +35,7 @@ describe("RipgrepDirectorySearcher", () => {
       globalThis.createTempDirectory("ripgrep-large-line-"),
     );
     fs.writeFileSync(path.join(projectDirectory, "large.txt"), "x".repeat(8 * 1024 * 1024 + 1));
-    const Searcher = require("../../src/ripgrep-directory-searcher");
+    const Searcher = require("../../src/project/search/ripgrep-directory-searcher");
     const didMatch = t.mock.fn();
     await assert.rejects(
       new Searcher().searchInDirectory(
@@ -59,7 +59,7 @@ describe("RipgrepDirectorySearcher", () => {
       globalThis.createTempDirectory("ripgrep-dense-line-"),
     );
     fs.writeFileSync(path.join(projectDirectory, "dense.txt"), "x ".repeat(100001));
-    const Searcher = require("../../src/ripgrep-directory-searcher");
+    const Searcher = require("../../src/project/search/ripgrep-directory-searcher");
     const didMatch = t.mock.fn();
     await assert.rejects(
       new Searcher().searchInDirectory(
