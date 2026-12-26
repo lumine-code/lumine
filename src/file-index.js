@@ -324,44 +324,45 @@ module.exports = class FileIndex {
   startCrawl(entry) {
     if (this.destroyed || !this.project) return;
 
-    if (entry.crawl) entry.crawl.cancel();
     const generation = ++entry.generation;
+    if (entry.crawl) entry.crawl.cancel();
 
     this.resolveEntryPaths(entry);
-    entry.staging = new Set();
-    entry.stagingTree = new FileIndexDirectoryTree(entry.rootPath);
-    entry.suppressed = new Map();
-    entry.revived = new Map();
+    // The first enumeration streams directly into the live set. If another
+    // crawl supersedes it midway, keep the partial results visible but track
+    // the new generation separately so it can retire obsolete paths.
+    const streaming = !entry.seeded;
+    entry.staging = streaming && entry.paths.size === 0 ? entry.paths : new Set();
+    entry.stagingTree = null;
+    entry.suppressed = null;
+    entry.revived = null;
     entry.pendingAdmissions.clear();
     entry.pendingTree = new FileIndexDirectoryTree(entry.rootPath);
     entry.dirty = false;
     entry.truncated = false;
 
-    // A first crawl streams into the index so a consumer can render as results
-    // arrive. A re-crawl of a seeded root stages instead and swaps at the end,
-    // so a list the user is looking at does not empty and refill.
-    const streaming = !entry.seeded;
-
-    // One crawl per root, never one call with several `directoryPaths`:
-    // `RipgrepFileCrawler` dedupes across directories, so a file under two
-    // nested roots would land in exactly one root's set, arbitrarily. It already
-    // spawns a child per directory, so this costs nothing and buys per-root
-    // cancellation.
+    // The crawler schedules child processes across calls. Keep one request
+    // per root for independent cancellation and membership under nested roots.
     const crawl = this.project.crawl({
       directoryPaths: [entry.rootPath],
       didFindPaths: (paths) => {
-        // A cancelled crawl still flushes its partial batch, so every handler
-        // here has to be generation-guarded. This is a live path, not caution.
+        // A callback queued by a previous provider must not mutate this crawl.
         if (entry.generation !== generation || !entry.staging || entry.truncated) return;
         for (const filePath of paths) {
-          if (this.isSuppressed(entry, filePath)) continue;
+          if (entry.suppressed && this.isSuppressed(entry, filePath)) continue;
           if (entry.staging.size >= PathLimitPerRoot) {
             this.truncate(entry);
             return;
           }
-          entry.staging.add(filePath);
-          entry.stagingTree.add(filePath);
-          if (streaming) this.addToRoot(entry, filePath);
+          if (entry.staging !== entry.paths) entry.staging.add(filePath);
+          if (streaming) {
+            this.addToRoot(entry, filePath);
+          } else if (!entry.paths.has(filePath)) {
+            // Deletions can reach existing files through the live tree. Only
+            // paths waiting to become visible need a second directory index.
+            entry.stagingTree ??= new FileIndexDirectoryTree(entry.rootPath);
+            entry.stagingTree.add(filePath);
+          }
         }
         if (streaming) this.scheduleEmit();
       },
@@ -377,15 +378,20 @@ module.exports = class FileIndex {
   *finishCrawl(entry, generation) {
     const staging = entry.staging ?? new Set();
 
-    for (const filePath of entry.paths) {
-      if (this.destroyed || entry.generation !== generation) return;
-      if (!staging.has(filePath)) this.removeFromRoot(entry, filePath);
-      yield;
+    if (staging !== entry.paths) {
+      for (const filePath of entry.paths) {
+        if (this.destroyed || entry.generation !== generation) return;
+        if (!staging.has(filePath)) this.removeFromRoot(entry, filePath);
+        yield;
+      }
     }
-    for (const filePath of staging) {
-      if (this.destroyed || entry.generation !== generation) return;
-      this.addToRoot(entry, filePath);
-      yield;
+    if (entry.stagingTree) {
+      // Iterate the set in discovery order, regardless of directory layout.
+      for (const filePath of staging) {
+        if (this.destroyed || entry.generation !== generation) return;
+        this.addToRoot(entry, filePath);
+        yield;
+      }
     }
 
     if (this.destroyed || entry.generation !== generation) return;
@@ -478,6 +484,7 @@ module.exports = class FileIndex {
   *processFileEvents(events, generations) {
     let clearedRepositoryCache = false;
     for (const event of events) {
+      if (this.destroyed) return;
       // A sibling in this same watcher batch must not reuse the enclosing
       // repository cached before a nested repository appeared (or vanished).
       // Clearing is memory-only; each affected root is also reconciled by its
@@ -488,7 +495,7 @@ module.exports = class FileIndex {
           this.project?.clearRepositoryPathCache?.();
           clearedRepositoryCache = true;
         }
-        this.markRootsContainingPathDirty(eventPath);
+        this.markRootsContainingPathDirty(eventPath, generations);
       }
       yield;
     }
@@ -500,6 +507,7 @@ module.exports = class FileIndex {
     // through one rejected directory.
     const directoryCache = new Map();
     const created = new Map();
+    let rootsByPath;
 
     for (const event of events) {
       if (this.destroyed) return;
@@ -507,36 +515,33 @@ module.exports = class FileIndex {
       if (!eventPath) continue;
 
       if (this.isIgnoreRuleFile(eventPath)) {
-        this.markRootsContainingPathDirty(eventPath);
+        this.markRootsContainingPathDirty(eventPath, generations);
       }
 
-      switch (event.action) {
-        case "created":
-          this.collectCreated(eventPath, directoryCache, created, generations);
-          break;
-        case "deleted":
-          yield* this.handleDeleted(eventPath, directoryCache, generations);
-          break;
-        case "renamed":
-          // Never emitted for a recursive project root — a move arrives as a
-          // delete and a create. A custom directory provider may still send one.
-          if (event.oldPath) yield* this.handleDeleted(event.oldPath, directoryCache, generations);
-          this.collectCreated(eventPath, directoryCache, created, generations);
-          break;
-        default:
-          // "updated" changes contents, never membership.
-          break;
+      // Custom providers can send a rename as one event. Apply its deletion first.
+      const renamed = event.action === "renamed";
+      const removed = event.action === "deleted" ? eventPath : renamed && event.oldPath;
+      if (removed) {
+        rootsByPath ??= this.indexRootAliases(generations);
+        yield* this.handleDeleted(removed, directoryCache, generations, rootsByPath);
       }
+      if (renamed || event.action === "created")
+        this.collectCreated(eventPath, directoryCache, created, generations);
       yield;
     }
 
-    this.admitCreated(created);
+    this.admitCreated(created, generations);
     this.scheduleEmit();
   }
 
-  markRootsContainingPathDirty(eventPath) {
-    for (const entry of this.entries.values()) {
-      if (this.toIndexPath(entry, eventPath) != null) this.markDirty(entry);
+  markRootsContainingPathDirty(eventPath, generations) {
+    const folded = fold(eventPath);
+    for (const entry of generations.keys()) {
+      if (
+        this.isCurrentEventEntry(entry, generations) &&
+        this.toIndexPath(entry, eventPath, folded) != null
+      )
+        this.markDirty(entry);
     }
   }
 
@@ -555,8 +560,9 @@ module.exports = class FileIndex {
 
   attributeDirectory(directoryPath) {
     const matches = [];
+    const folded = fold(directoryPath);
     for (const entry of this.entries.values()) {
-      const indexDirectory = this.toIndexPath(entry, directoryPath);
+      const indexDirectory = this.toIndexPath(entry, directoryPath, folded);
       if (indexDirectory == null) continue;
 
       const relativeDirectory =
@@ -579,8 +585,7 @@ module.exports = class FileIndex {
   // custom directory provider's `onDidChangeFiles` reports whatever it likes.
   // Slice by the folded prefix rather than rejoining: folding preserves length,
   // so the tail keeps the case the filesystem gave it.
-  toIndexPath(entry, absolutePath) {
-    const folded = fold(absolutePath);
+  toIndexPath(entry, absolutePath, folded = fold(absolutePath)) {
     if (folded === entry.foldedRoot || folded === entry.foldedReal) return entry.rootPath;
     if (folded.startsWith(entry.foldedRootPrefix)) {
       return entry.rootPath + path.sep + absolutePath.slice(entry.foldedRootPrefix.length);
@@ -600,13 +605,20 @@ module.exports = class FileIndex {
     const basename = path.basename(eventPath);
     for (const match of matches) {
       if (!this.isCurrentEventEntry(match.entry, generations)) continue;
-      if (this.isIgnoredLeaf(basename, match.relativeDirectory)) continue;
       let batch = created.get(match.entry);
+      const indexPath = match.prefix + basename;
+      if (batch?.length > CreatedBurstLimit) {
+        // This root is already headed for a crawl. Supersede an earlier
+        // admission for this path without retaining the rest of the burst.
+        if (match.entry.pendingAdmissions.delete(indexPath))
+          match.entry.pendingTree.delete(indexPath);
+        continue;
+      }
+      if (this.isIgnoredLeaf(basename, match.relativeDirectory)) continue;
       if (!batch) {
         batch = [];
         created.set(match.entry, batch);
       }
-      const indexPath = match.prefix + basename;
       const token = { sequence: ++match.entry.changeSequence };
       match.entry.pendingAdmissions.set(indexPath, token);
       match.entry.pendingTree.add(indexPath);
@@ -616,8 +628,9 @@ module.exports = class FileIndex {
 
   // Small batches are checked against the repository asynchronously before
   // admission. Large bursts are cheaper and more exact as one ripgrep crawl.
-  admitCreated(created) {
+  admitCreated(created, generations) {
     for (const [entry, batch] of created) {
+      if (!this.isCurrentEventEntry(entry, generations)) continue;
       if (batch.length > CreatedBurstLimit) {
         for (const candidate of batch) this.clearPendingAdmission(entry, candidate);
         this.markDirty(entry);
@@ -814,25 +827,38 @@ module.exports = class FileIndex {
 
     this.addToRoot(entry, indexPath);
     if (entry.staging) {
-      entry.staging.add(indexPath);
-      entry.stagingTree.add(indexPath);
-      entry.revived.set(indexPath, token.sequence);
+      if (entry.staging !== entry.paths) entry.staging.add(indexPath);
+      if (entry.suppressed) {
+        entry.revived ??= new Map();
+        entry.revived.set(indexPath, token.sequence);
+      }
     }
     this.scheduleEmit();
   }
 
-  *handleDeleted(eventPath, directoryCache, generations) {
-    const matches = [...(this.attribute(eventPath, directoryCache) ?? [])];
-    // The deleted path can itself be a registered (including nested) root. Its
-    // parent lies outside that root, so directory attribution cannot find it.
-    for (const entry of this.entries.values()) {
-      if (this.toIndexPath(entry, eventPath) === entry.rootPath) {
-        matches.push({ entry, indexPath: entry.rootPath });
-      }
+  // A deleted directory can be a root itself. Its parent won't be attributed
+  // to that root, so index both spellings once per batch, including aliases
+  // where several registered roots point to one real directory.
+  indexRootAliases(generations) {
+    const roots = new Map();
+    const add = (name, entry) => {
+      let owners = roots.get(name);
+      if (!owners) roots.set(name, (owners = []));
+      owners.push({ entry, indexPath: entry.rootPath });
+    };
+    for (const entry of generations.keys()) {
+      add(entry.foldedRoot, entry);
+      if (entry.foldedReal !== entry.foldedRoot) add(entry.foldedReal, entry);
     }
+    return roots;
+  }
+
+  *handleDeleted(eventPath, directoryCache, generations, rootsByPath) {
+    const matches = this.attribute(eventPath, directoryCache) ?? [];
+    const direct = rootsByPath.get(fold(eventPath));
     const basename = path.basename(eventPath);
 
-    for (const match of matches) {
+    for (const match of direct ? matches.concat(direct) : matches) {
       if (!this.isCurrentEventEntry(match.entry, generations)) continue;
       const indexPath = match.indexPath ?? match.prefix + basename;
       if (
@@ -857,14 +883,14 @@ module.exports = class FileIndex {
   }
 
   *removeSubtree(entry, indexPath, generation) {
-    for (const tree of [entry.pathTree, entry.stagingTree, entry.pendingTree]) {
+    const pending = entry.pendingAdmissions.size ? entry.pendingTree : null;
+    for (const tree of [entry.pathTree, entry.stagingTree, pending]) {
       if (!tree) continue;
       for (const filePath of tree.pathsUnder(indexPath)) {
         if (this.destroyed || entry.generation !== generation) return;
-        entry.pendingAdmissions.delete(filePath);
-        entry.pendingTree.delete(filePath);
+        if (entry.pendingAdmissions.delete(filePath)) entry.pendingTree.delete(filePath);
         this.removeFromRoot(entry, filePath);
-        entry.staging?.delete(filePath);
+        if (entry.staging !== entry.paths) entry.staging?.delete(filePath);
         entry.stagingTree?.delete(filePath);
         yield;
       }
@@ -888,9 +914,12 @@ module.exports = class FileIndex {
   deletionSequence(entry, filePath) {
     let sequence = 0;
     if (!entry.suppressed) return sequence;
-    for (let ancestor = filePath; ; ancestor = path.dirname(ancestor)) {
+    for (let ancestor = filePath; ;) {
       sequence = Math.max(sequence, entry.suppressed.get(ancestor) ?? 0);
-      if (ancestor === entry.rootPath || path.dirname(ancestor) === ancestor) break;
+      if (ancestor === entry.rootPath) break;
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
     }
     return sequence;
   }

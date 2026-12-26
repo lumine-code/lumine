@@ -59,9 +59,8 @@ class FakeProject {
     let resolve;
     let cancelled = false;
     const promise = new Promise((r) => (resolve = r));
-    // `RipgrepFileCrawler` flushes its partial batch on close even after
-    // `cancel()`, so the fake has to be able to as well — it is the only way to
-    // prove the generation guard actually holds.
+    // Deliberately allow a late callback after cancellation to verify the
+    // index's generation guard independently of ripgrep's cancellation policy.
     promise.cancel = () => {
       cancelled = true;
     };
