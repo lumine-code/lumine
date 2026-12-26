@@ -36,6 +36,11 @@ describe("PackageManager", () => {
     let directory, packs, originalFlags;
     beforeEach((t) => {
       directory = globalThis.createTempDirectory("native-bootstrap-isolation");
+      assert.equal(
+        fs.realpathSync(path.dirname(directory)),
+        fs.realpathSync(lumine.getConfigDirPath()),
+      );
+      assert.ok(path.basename(directory).startsWith("native-bootstrap-isolation"));
       packs = [];
       originalFlags = {
         initialPackagesLoaded: lumine.packages.initialPackagesLoaded,
@@ -52,13 +57,6 @@ describe("PackageManager", () => {
       } finally {
         Object.assign(lumine.packages, originalFlags);
       }
-      const temporaryRoot = fs.realpathSync(require("node:os").tmpdir());
-      if (
-        fs.realpathSync(path.dirname(directory)) !== temporaryRoot ||
-        !path.basename(directory).startsWith("native-bootstrap-isolation")
-      )
-        throw new Error("Unexpected native bootstrap fixture directory");
-      fs.removeSync(directory);
     });
     function createPackage(name, source, metadata = {}) {
       const root = path.join(directory, name);

@@ -160,18 +160,23 @@ describe("frame-bound layout resizing", () => {
         dock.handleResizeHandleDragStart();
         advanceFrame();
         const update = t.mock.method(etch, "updateSync");
+        const resize = t.mock.method(dock, "writeAfterUpdate");
         moveDock(dock, 220);
         moveDock(dock, 240);
         moveDock(dock, 260);
         assert.equal(dockSize(dock), 200);
         assert.equal(update.mock.callCount(), 0);
+        assert.equal(resize.mock.callCount(), 0);
 
         advanceFrame();
 
         assert.equal(dockSize(dock), 260);
+        assert.equal(resize.mock.callCount(), 1);
+        assert.equal(dock.refs.maskElement.style[dock.widthOrHeight], "260px");
+        assert.equal(dock.refs.wrapperElement.style[dock.widthOrHeight], "260px");
         assert.equal(
           globalThis.callArgs(update).filter(([component]) => component === dock).length,
-          1,
+          0,
         );
       });
 
