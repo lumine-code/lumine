@@ -1,6 +1,5 @@
 const Point = require("../text/point");
 const Range = require("../text/range");
-const { pick } = require("@lumine-code/underscore-plus");
 const { Emitter } = require("@lumine-code/event-kit");
 
 const { rangeIsBlank, leadingIndentation } = require("../text/text-source");
@@ -819,11 +818,10 @@ module.exports = class Selection {
       text = firstInsertedLine + "\n" + remainingLines.join("\n");
     }
 
-    const newBufferRange = this.editor.buffer.setTextInRange(
-      oldBufferRange,
-      text,
-      pick(options, "undo", "normalizeLineEndings"),
-    );
+    const newBufferRange = this.editor.buffer.setTextInRange(oldBufferRange, text, {
+      undo: options.undo,
+      normalizeLineEndings: options.normalizeLineEndings,
+    });
 
     if (options.select) {
       this.setBufferRange(newBufferRange, { reversed: wasReversed });

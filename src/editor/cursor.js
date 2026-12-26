@@ -1,7 +1,6 @@
 const Point = require("../text/point");
 const Range = require("../text/range");
 const { Emitter } = require("@lumine-code/event-kit");
-const _ = require("@lumine-code/underscore-plus");
 const Model = require("../base/model");
 
 /**
@@ -1042,10 +1041,10 @@ module.exports = class Cursor extends Model {
    * @returns {RegExp}
    */
   wordRegExp(options) {
-    const nonWordCharacters = _.escapeRegExp(this.getNonWordCharacters());
+    const nonWordCharacters = RegExp.escape(this.getNonWordCharacters() ?? "");
     let source = `^[\t ]*$|[^\\s${nonWordCharacters}]+`;
     if (!options || options.includeNonWordCharacters !== false) {
-      source += `|${`[${nonWordCharacters}]+`}`;
+      source += `|[${nonWordCharacters}]+`;
     }
     return new RegExp(source, "g");
   }
@@ -1073,10 +1072,10 @@ module.exports = class Cursor extends Model {
     ];
     if (options.backwards) {
       segments.push(`${snakeCamelSegment}_*`);
-      segments.push(`[${_.escapeRegExp(nonWordCharacters)}]+\\s*`);
+      segments.push(`[${RegExp.escape(nonWordCharacters ?? "")}]+\\s*`);
     } else {
       segments.push(`_*${snakeCamelSegment}`);
-      segments.push(`\\s*[${_.escapeRegExp(nonWordCharacters)}]+`);
+      segments.push(`\\s*[${RegExp.escape(nonWordCharacters ?? "")}]+`);
     }
     segments.push("_+");
     return require("./cursor-word-navigation").markSubwordRegex(

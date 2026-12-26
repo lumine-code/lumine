@@ -1,4 +1,5 @@
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+const debounce = require("../../base/debounce");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const LineTopIndex = require("./line-top-index");
@@ -6486,28 +6487,4 @@ function constrainRangeToRows(range, startRow, endRow) {
     }
   }
   return range;
-}
-
-function debounce(fn, wait) {
-  let timestamp, timeout;
-
-  function later() {
-    const last = Date.now() - timestamp;
-    if (last < wait && last >= 0) {
-      timeout = setTimeout(later, wait - last);
-    } else {
-      timeout = null;
-      fn();
-    }
-  }
-
-  const debounced = function () {
-    timestamp = Date.now();
-    if (!timeout) timeout = setTimeout(later, wait);
-  };
-  debounced.cancel = function () {
-    clearTimeout(timeout);
-    timeout = null;
-  };
-  return debounced;
 }

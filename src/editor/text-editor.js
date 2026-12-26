@@ -1,4 +1,4 @@
-const _ = require("@lumine-code/underscore-plus");
+const valuesEqual = require("../base/values-equal");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
@@ -875,7 +875,7 @@ module.exports = class TextEditor {
   }
 
   updateInvisibles(value, finish, displayLayerParams = {}) {
-    if (!_.isEqual(value, this.invisibles)) {
+    if (!valuesEqual(value, this.invisibles)) {
       this.invisibles = value;
       displayLayerParams.invisibles = this.getInvisibles();
     }
@@ -5337,7 +5337,7 @@ module.exports = class TextEditor {
    */
   getLastCursor() {
     this.createLastSelectionIfNeeded();
-    return _.last(this.cursors);
+    return this.cursors.at(-1);
   }
 
   /**
@@ -6265,7 +6265,7 @@ module.exports = class TextEditor {
    */
   getLastSelection() {
     this.createLastSelectionIfNeeded();
-    return _.last(this.selections);
+    return this.selections.at(-1);
   }
 
   getSelectionAtScreenPosition(position) {
@@ -6615,8 +6615,10 @@ module.exports = class TextEditor {
     // flag is what lets a selection destroyed re-entrantly from one of those
     // events still remove itself the ordinary way.
     if (!this.batchedSelectionRemovals || !this.batchedSelectionRemovals.delete(selection)) {
-      _.remove(this.cursors, selection.cursor);
-      _.remove(this.selections, selection);
+      const cursorIndex = this.cursors.indexOf(selection.cursor);
+      if (cursorIndex >= 0) this.cursors.splice(cursorIndex, 1);
+      const selectionIndex = this.selections.indexOf(selection);
+      if (selectionIndex >= 0) this.selections.splice(selectionIndex, 1);
       this.selectionListGeneration++;
       this.cursorsByMarkerId.delete(selection.cursor.marker.id);
     }
@@ -6709,7 +6711,7 @@ module.exports = class TextEditor {
    * @param {Function} iterator.result.replace - Call this `Function` with a `String` to replace the match.
    */
   scan(regex, options = {}, iterator) {
-    if (_.isFunction(options)) {
+    if (typeof options === "function") {
       iterator = options;
       options = {};
     }
@@ -7459,16 +7461,14 @@ module.exports = class TextEditor {
 
   // Constructs the string used for indents.
   buildIndentString(level, column = 0) {
+    const tabLength = this.getTabLength();
     if (this.getSoftTabs()) {
-      const tabStopViolation = column % this.getTabLength();
-      return _.multiplyString(" ", Math.floor(level * this.getTabLength()) - tabStopViolation);
-    } else {
-      const excessWhitespace = _.multiplyString(
-        " ",
-        Math.round((level - Math.floor(level)) * this.getTabLength()),
-      );
-      return _.multiplyString("\t", Math.floor(level)) + excessWhitespace;
+      const spaces = Math.floor(level * tabLength) - (column % tabLength);
+      return " ".repeat(Math.max(0, Math.ceil(spaces)));
     }
+    const tabs = Math.floor(level);
+    const spaces = Math.round((level - tabs) * tabLength);
+    return "\t".repeat(Math.max(0, tabs)) + " ".repeat(spaces);
   }
 
   /**

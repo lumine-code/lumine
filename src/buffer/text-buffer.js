@@ -2,7 +2,6 @@ const { Emitter, CompositeDisposable, Disposable } = require("@lumine-code/event
 const File = require("./buffer-file");
 const { watchFile } = require("../platform/file-watch/file-watch");
 const diff = require("diff");
-const _ = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -3324,7 +3323,7 @@ class TextBuffer {
    * @param {Array<String>} iterator.result.trailingContextLines - An `Array` with `trailingContextLineCount` lines after the match.
    */
   scan(regex, options = {}, iterator) {
-    if (_.isFunction(options)) {
+    if (typeof options === "function") {
       iterator = options;
       options = {};
     }
@@ -3356,7 +3355,7 @@ class TextBuffer {
    * @param {Array<String>} iterator.result.trailingContextLines - An `Array` with `trailingContextLineCount` lines after the match.
    */
   backwardsScan(regex, options = {}, iterator) {
-    if (_.isFunction(options)) {
+    if (typeof options === "function") {
       iterator = options;
       options = {};
     }
@@ -3391,7 +3390,7 @@ class TextBuffer {
    * @param {Boolean} [reverse] - Visit matches in reverse order. Defaults to false.
    */
   scanInRange(regex, range, options = {}, callback, reverse = false) {
-    if (_.isFunction(options)) {
+    if (typeof options === "function") {
       reverse = callback;
       callback = options;
       options = {};
@@ -3424,7 +3423,7 @@ class TextBuffer {
    * @param {Function} iterator.result.replace - Call this `Function` with a `String` to replace the match.
    */
   backwardsScanInRange(regex, range, options = {}, iterator) {
-    if (_.isFunction(options)) {
+    if (typeof options === "function") {
       iterator = options;
       options = {};
     }
