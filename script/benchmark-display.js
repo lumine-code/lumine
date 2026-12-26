@@ -2,8 +2,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { spawn, execFileSync } = require("child_process");
-const { rendererStatus } = require("./test-renderer");
+const { execFileSync } = require("child_process");
+const { spawnRenderer } = require("./test-renderer");
 
 const ROOT = path.resolve(__dirname, "..");
 const WORKSPACE = path.dirname(ROOT);
@@ -77,7 +77,7 @@ async function run(source, label, index) {
   delete env.CI;
   delete env.ELECTRON_RUN_AS_NODE;
   console.log(`${label} process ${index}: ${config.samples} samples, ${config.warmups} warmups`);
-  const child = spawn(
+  const { child, status } = spawnRenderer(
     electron,
     [
       "--no-sandbox",
@@ -104,7 +104,7 @@ async function run(source, label, index) {
   );
   child.stdout.pipe(log, { end: false });
   child.stderr.pipe(log, { end: false });
-  const code = await rendererStatus(child);
+  const code = await status;
   log.end();
   if (code !== 0 || !fs.existsSync(output))
     throw new Error(

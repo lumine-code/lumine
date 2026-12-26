@@ -4,8 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
-const { spawn } = require("node:child_process");
-const { rendererStatus } = require("../script/test-renderer");
+const { spawnRenderer } = require("../script/test-renderer");
 const { setTimeout: delay } = require("node:timers/promises");
 const root = path.resolve(__dirname, "../..");
 const core = path.join(root, "lumine");
@@ -72,7 +71,7 @@ async function run() {
   delete env.ELECTRON_RUN_AS_NODE;
   fs.mkdirSync(env.LUMINE_HOME, { recursive: true });
   const log = fs.openSync(stem + ".log", "w");
-  const child = spawn(
+  const { child, status } = spawnRenderer(
     require("electron"),
     [
       "--no-sandbox",
@@ -90,7 +89,7 @@ async function run() {
   let exited = false;
   let exitCode;
   child.stderr.on("data", (chunk) => fs.writeSync(log, chunk));
-  const exit = rendererStatus(child).then((code) => {
+  const exit = status.then((code) => {
     exited = true;
     exitCode = code;
     return code;

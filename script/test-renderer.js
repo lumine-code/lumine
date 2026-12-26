@@ -1,6 +1,9 @@
 "use strict";
 
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { createInterface } = require("node:readline");
 
 // Benchmarks need to retain their Electron PID and control their own logging.
@@ -20,13 +23,15 @@ function rendererStatus(child) {
     drain.unref();
   });
   return new Promise((resolve) => {
+    let failed = false;
     child.once("error", (error) => {
       console.error(error);
-      resolve(1);
+      failed = true;
     });
     child.once("close", (code, signal) => {
       const valid = statuses.length === 1 && statuses[0] <= 255;
-      const status = code === 0 ? (valid ? statuses[0] : 125) : (code ?? 1);
+      let status = code ?? 1;
+      if (status === 0) status = failed ? 1 : valid ? statuses[0] : 125;
       if (status !== 0) {
         console.error("Renderer specs failed", { pid: child.pid, code, signal, statuses });
       }
@@ -35,11 +40,34 @@ function rendererStatus(child) {
   });
 }
 
+// Chromium can hold locks until Electron exits. Only the parent that created
+// a temporary profile may remove it, after the child's streams have closed.
+function spawnRenderer(command, args, options) {
+  const index = args.indexOf("--test");
+  const supplied = args.some(
+    (arg) => arg === "--user-data-dir" || arg.startsWith("--user-data-dir="),
+  );
+  const profile =
+    index >= 0 && !supplied ? fs.mkdtempSync(path.join(os.tmpdir(), "lumine-test-data-")) : null;
+  const cleanup = () => {
+    if (profile) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 6 });
+  };
+  let child;
+  try {
+    const argv = profile ? args.toSpliced(index, 0, "--user-data-dir", profile) : args;
+    child = spawn(command, argv, options);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  return { child, status: rendererStatus(child).finally(cleanup) };
+}
+
 async function run(command, args) {
-  const child = spawn(command, args, { stdio: ["ignore", "inherit", "pipe"] });
+  const { child, status } = spawnRenderer(command, args, { stdio: ["ignore", "inherit", "pipe"] });
   child.stderr.pipe(process.stderr, { end: false });
-  const status = await rendererStatus(child);
-  if (status !== 0) process.exitCode = status;
+  const code = await status;
+  if (code !== 0) process.exitCode = code;
 }
 
 if (require.main === module) {
@@ -54,4 +82,4 @@ if (require.main === module) {
   ]);
 }
 
-module.exports = { run, rendererStatus };
+module.exports = { run, rendererStatus, spawnRenderer };

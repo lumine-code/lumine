@@ -4,9 +4,10 @@ const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { parse } = require("yaml");
-const { readFileSync } = require("node:fs");
+const { readFileSync, mkdtempSync, rmSync, existsSync } = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
-const { rendererStatus } = require("./test-renderer");
+const { rendererStatus, spawnRenderer } = require("./test-renderer");
 
 function launch(source) {
   const command = 'require("./test-renderer").run(process.execPath, ["-e", process.argv[1]])';
@@ -55,6 +56,46 @@ test("benchmark callers retain their child and receive a checked exit status", a
   }
   assert.throws(() => rendererStatus({ stderr: null }), /stderr pipe/);
   assert.equal(errors.mock.callCount(), 4);
+});
+
+test("the launcher owns only its generated profiles, through both successful and failed exits", async (t) => {
+  const explicit = mkdtempSync(path.join(os.tmpdir(), "lumine-supplied-profile-"));
+  t.after(() => rmSync(explicit, { recursive: true, force: true }));
+  const errors = t.mock.method(console, "error", () => {});
+  const childSource = `
+    const args = process.argv.slice(1);
+    const flags = args.filter(arg => /^--user-data-dir(?:=|$)/.test(arg));
+    if (flags.length !== 1) process.exit(41);
+    const dir = flags[0] === "--user-data-dir" ? args[args.indexOf(flags[0])+1] : flags[0].slice("--user-data-dir=".length);
+    require("node:fs").writeFileSync(require("node:path").join(dir, "owned"), "child");
+    console.log(dir);
+    console.error("LUMINE_TEST_EXIT_STATUS=" + (args.includes("--fail") ? 1 : 0));
+  `;
+  for (const flags of [
+    [],
+    ["--fail"],
+    ["--user-data-dir", explicit],
+    ["--user-data-dir=" + explicit],
+  ]) {
+    const { child, status } = spawnRenderer(
+      process.execPath,
+      ["-e", childSource, "--", "--test", ...flags],
+      { windowsHide: true },
+    );
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    assert.equal(await status, flags.includes("--fail") ? 1 : 0);
+    const dir = output.trim();
+    if (flags[0]?.startsWith("--user-data-dir")) {
+      assert.equal(dir, explicit);
+      assert.equal(readFileSync(path.join(explicit, "owned"), "utf8"), "child");
+    } else {
+      assert.equal(path.dirname(dir), path.resolve(os.tmpdir()));
+      assert.match(path.basename(dir), /^lumine-test-data-/);
+      assert.equal(existsSync(dir), false);
+    }
+  }
+  assert.equal(errors.mock.callCount(), 1);
 });
 
 test("renderer benchmark shortcuts use the checked launcher", () => {

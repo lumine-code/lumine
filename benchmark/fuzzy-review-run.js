@@ -5,7 +5,7 @@ const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { execFileSync, spawn } = require("node:child_process");
-const { rendererStatus } = require("../script/test-renderer");
+const { spawnRenderer } = require("../script/test-renderer");
 
 const workspace = path.resolve(__dirname, "../..");
 const core = path.join(workspace, "lumine");
@@ -239,7 +239,7 @@ async function run(smoke) {
       const startedAt = new Date().toISOString();
       let exitCode;
       try {
-        const child = spawn(
+        const { child, status } = spawnRenderer(
           electron,
           [
             "--no-sandbox",
@@ -253,7 +253,7 @@ async function run(smoke) {
           { cwd: core, env, windowsHide: true, stdio: ["ignore", descriptor, "pipe"] },
         );
         child.stderr.on("data", (chunk) => fs.writeSync(descriptor, chunk));
-        exitCode = await rendererStatus(child);
+        exitCode = await status;
       } finally {
         fs.closeSync(descriptor);
       }
