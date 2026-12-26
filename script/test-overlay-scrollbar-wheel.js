@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
 const crypto = require("node:crypto");
+const scrollbarSources = require("../benchmark/helpers/scrollbar-sources");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const exec = promisify(execFile);
@@ -93,13 +94,16 @@ async function main(argv) {
       windowsHide: true,
       timeout: 120000,
     });
+  const sourceDirectory = path.join(resource, "src", "ui", "scroll");
+  const runtimeHash = crypto.createHash("sha256");
+  for (const name of scrollbarSources(sourceDirectory)) {
+    if (name !== "overlay-scrollbar") runtimeHash.update("\0" + name + "\0");
+    runtimeHash.update(fs.readFileSync(path.join(sourceDirectory, name + ".js")));
+  }
   const report = {
     normalWindow: true,
     platform: process.platform,
-    runtimeHash: crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(path.join(resource, "src", "ui/scroll/overlay-scrollbar.js")))
-      .digest("hex"),
+    runtimeHash: runtimeHash.digest("hex"),
     cases: [],
   };
   let client;

@@ -10,8 +10,9 @@ const baselineDirectory = process.env.LUMINE_OVERLAY_BENCHMARK_BASELINE;
 const baseline = !!baselineDirectory;
 const sourceDirectory = path.join(__dirname, "..", "src", "ui", "scroll");
 const coreRequire = createRequire(path.join(sourceDirectory, "scrollbar-manager.js"));
+const scrollbarSources = require("./helpers/scrollbar-sources");
 const sourceHashes = Object.fromEntries(
-  ["overlay-scrollbar", "scrollbar-manager"].map((name) => [
+  [...scrollbarSources(baselineDirectory || sourceDirectory), "scrollbar-manager"].map((name) => [
     name,
     createHash("sha256")
       .update(fs.readFileSync(path.join(baselineDirectory || sourceDirectory, `${name}.js`)))
@@ -32,7 +33,11 @@ function loadFrozen(name) {
   );
   compile(
     exported.exports,
-    (request) => (request === "./overlay-scrollbar" ? runtime : coreRequire(request)),
+    (request) => {
+      if (request === "./overlay-scrollbar") return runtime;
+      if (request.startsWith("./overlay/")) return loadFrozen(request.slice(2));
+      return coreRequire(request);
+    },
     exported,
     filename,
     sourceDirectory,

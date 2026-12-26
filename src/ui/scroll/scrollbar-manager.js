@@ -6,7 +6,7 @@ const {
   DOMScrollbarManager,
   ScrollbarActivity,
   scrollbarSize,
-  createScrollbarRuntime,
+  scrollbarRuntimeSource,
   scrollbarPresentation,
 } = require("./overlay-scrollbar");
 
@@ -432,7 +432,7 @@ module.exports = class ScrollbarManager {
       path.join(resourceRoot, "static", "core-ui", "scrollbars.css"),
       "utf8",
     );
-    return `window.LumineScrollbars = (${createScrollbarRuntime.toString()})();\n{const style=document.createElement('style');style.dataset.scrollbarChrome='';style.textContent=${JSON.stringify(css)};document.head.appendChild(style);}`;
+    return `window.LumineScrollbars = ${scrollbarRuntimeSource()};\n{const style=document.createElement('style');style.dataset.scrollbarChrome='';style.textContent=${JSON.stringify(css)};document.head.appendChild(style);}`;
   }
 
   refresh() {
