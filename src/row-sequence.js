@@ -105,6 +105,32 @@ class RowSequence {
   get storedCount() {
     return this.root?.storedCount ?? 0;
   }
+
+  // Traverse the immutable root captured at the start of the walk. The
+  // caller can fill each gap in place without rescanning populated blocks.
+  *missingRanges() {
+    yield* missingRanges(this.root, 0);
+  }
+}
+
+function* missingRanges(node, offset) {
+  if (!node || node.storedCount === node.count) return;
+  if (!node.storedCount) {
+    yield [offset, offset + node.count];
+  } else if (node.left) {
+    yield* missingRanges(node.left, offset);
+    yield* missingRanges(node.right, offset + node.left.count);
+  } else {
+    for (let i = 0; i < node.count;) {
+      if (node.values[i] !== undefined) {
+        i++;
+        continue;
+      }
+      const start = i;
+      while (i < node.count && node.values[i] === undefined) i++;
+      yield [offset + start, offset + i];
+    }
+  }
 }
 
 function copyRows(node, start, end, result, offset) {

@@ -99,6 +99,36 @@ test("empty rows remain implicit across distant reads, edits, and copies", () =>
   assertBalanced(sequence.root);
 });
 
+test("missing ranges skip stored values and stay stable during in-place fills", () => {
+  const rows = new RowSequence(1_000_000);
+  rows.spliceRows(400_000, 5, [0, undefined, 7, undefined, 0]);
+  rows.set(999_999, 9);
+  const before = rows.copy();
+  const expected = [
+    [0, 400_000],
+    [400_001, 400_002],
+    [400_003, 400_004],
+    [400_005, 999_999],
+  ];
+  const ranges = [];
+  for (const [start, end] of rows.missingRanges()) {
+    ranges.push([start, end]);
+    rows.set(start, 1);
+    rows.set(end - 1, 2);
+  }
+  assert.deepEqual(ranges, expected);
+  assert.deepEqual([...before.missingRanges()], expected);
+  assert.deepEqual(
+    [...rows.missingRanges()],
+    [
+      [1, 399_999],
+      [400_006, 999_998],
+    ],
+  );
+  assert.deepEqual([...new RowSequence().missingRanges()], []);
+  assert.deepEqual([...new RowSequence([0, 0, 1]).missingRanges()], []);
+});
+
 test("screen line cache bounds presentation memory and shifts retained row keys", () => {
   const cache = new ScreenLineCache(3);
   cache.length = 12_530_436;

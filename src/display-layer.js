@@ -903,7 +903,22 @@ class DisplayLayer {
     // Exact width is deliberately distinct from the viewport's approximate
     // query. Row positions and counts never require measuring unseen lines.
     if (this.layoutState.unwrapped) {
-      for (let row = 0; row < this.screenLineLengths.length; row++) this.screenLineLengths.get(row);
+      for (const [first, end] of this.screenLineLengths.missingRanges()) {
+        let start = first;
+        if (this.spatialIndex.getChangeCount()) {
+          for (const fold of this.spatialIndex.getChangesInNewRange(
+            Point(first, 0),
+            Point(end, 0),
+          )) {
+            const row = fold.newStart.row;
+            if (row < start || row >= end) continue;
+            measureUnfoldedRows(this, start, row);
+            this.screenLineLengths.get(row);
+            start = row + 1;
+          }
+        }
+        measureUnfoldedRows(this, start, end);
+      }
     }
     return this.rightmostScreenPosition;
   }
@@ -2713,6 +2728,63 @@ function configureUnwrappedMetrics(state, buffer, tabLength) {
   state.screenLineLengths.resolve = (row) => measureUnwrappedRow(state, row).length;
   state.tabCounts.resolve = (row) => measureUnwrappedRow(state, row).tabs;
   state.screenLineStartFlags.resolve = () => SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE;
+}
+
+// Exact queries need widths and tab counts, not a projection tree per row.
+// Stream consecutive unfolded rows in bounded batches. Only LF ends a row,
+// and its preceding CR may belong to a different piece.
+function measureUnfoldedRows(layer, start, end) {
+  // Isolated edits need only the changed rows. Keep their navigation
+  // checkpoints, and preserve the scalar path's fractional tab arithmetic.
+  if (end - start < 16 || !Number.isInteger(layer.tabLength)) {
+    for (let row = start; row < end; row++) layer.screenLineLengths.get(row);
+    return;
+  }
+  const source = layer.buffer.getTextSnapshot();
+  const first = layer.translateScreenPositionWithSpatialIndex(
+    Point(start, 0),
+    "backward",
+    false,
+  ).row;
+  const stop = first + end - start;
+  const finish = stop === source.lineCount ? source.length : source.lineStart(stop);
+  const widths = [],
+    counts = [];
+  let column = 0,
+    tabs = 0,
+    previousCR = false;
+  function flush() {
+    layer.screenLineLengths.spliceRows(start, widths.length, widths);
+    layer.tabCounts.spliceRows(start, counts.length, counts);
+    start += widths.length;
+    widths.length = counts.length = 0;
+  }
+  const events = /[\t\n]/g;
+  for (const chunk of source.subtext(source.lineStart(first), finish).chunks()) {
+    let offset = 0;
+    for (let event; (event = events.exec(chunk));) {
+      const index = event.index;
+      column += index - offset;
+      if (event[0] === "\t") {
+        column += layer.tabLength - (column % layer.tabLength);
+        tabs++;
+      } else {
+        if (index === 0 ? previousCR : chunk.charCodeAt(index - 1) === 13) column--;
+        widths.push(column);
+        counts.push(tabs);
+        column = tabs = 0;
+        if (widths.length === 4096) flush();
+      }
+      offset = index + 1;
+    }
+    column += chunk.length - offset;
+    previousCR = chunk.endsWith("\r");
+  }
+  if (stop === source.lineCount) {
+    widths.push(column);
+    counts.push(tabs);
+  }
+  if (widths.length) flush();
 }
 
 function measureUnwrappedRow(state, screenRow) {
