@@ -1,7 +1,11 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const specClock = require("../../spec/helpers/test-clock")();
 const { ipcRenderer } = require("electron");
-const registerDefaultCommands = require("../src/register-default-commands");
-const { SaveConflictedError } = require("../src/pane");
-const Config = require("../src/config");
+const registerDefaultCommands = require("../../src/register-default-commands");
+const { SaveConflictedError } = require("../../src/pane");
+const Config = require("../../src/config");
 
 describe("registerDefaultCommands", () => {
   const macOSOnlyCommands = [
@@ -21,8 +25,8 @@ describe("registerDefaultCommands", () => {
   });
 
   for (const rejected of [false, true]) {
-    it(`settles the ${rejected ? "failure" : "completion"} of an asynchronous editing command`, async () => {
-      const notificationManager = { addError: jasmine.createSpy("addError") };
+    it(`settles the ${rejected ? "failure" : "completion"} of an asynchronous editing command`, async (t) => {
+      const notificationManager = { addError: t.mock.fn() };
       const commands = commandsRegisteredOn("win32", { notificationManager });
       const [listener] = commands.get("editor:indent");
       const result = rejected
@@ -36,14 +40,18 @@ describe("registerDefaultCommands", () => {
       };
       const actual = listener.didDispatch.call({ getModel: () => model }, { stopPropagation() {} });
       if (rejected) {
-        await expectAsync(actual).toBeResolvedTo(false);
-        expect(notificationManager.addError).toHaveBeenCalledWith(
-          "Unable to complete the editor command.",
-          { detail: "editor:indent: Indent failed", dismissable: true },
+        await Promise.resolve(actual).then((result) => assert.deepEqual(result, false));
+        assert.ok(
+          notificationManager.addError.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [
+              "Unable to complete the editor command.",
+              { detail: "editor:indent: Indent failed", dismissable: true },
+            ]),
+          ),
         );
       } else {
-        await expectAsync(actual).toBeResolvedTo("indented");
-        expect(notificationManager.addError).not.toHaveBeenCalled();
+        await Promise.resolve(actual).then((result) => assert.deepEqual(result, "indented"));
+        assert.equal(notificationManager.addError.mock.callCount(), 0);
       }
     });
   }
@@ -52,8 +60,8 @@ describe("registerDefaultCommands", () => {
     ["editor:log-cursor-scope", "Scopes at Cursor", "getCursorScope"],
     ["editor:log-cursor-syntax-tree-scope", "Syntax tree at Cursor", "getCursorSyntaxTreeScope"],
   ]) {
-    it(`keeps ${command} output below its summary`, async () => {
-      const notificationManager = { addInfo: jasmine.createSpy("addInfo") };
+    it(`keeps ${command} output below its summary`, async (t) => {
+      const notificationManager = { addInfo: t.mock.fn() };
       const [listener] = commandsRegisteredOn("win32", { notificationManager }).get(command);
       const model = {
         getUndoGroupingInterval: () => 100,
@@ -64,10 +72,18 @@ describe("registerDefaultCommands", () => {
 
       await listener.didDispatch.call({ getModel: () => model }, { stopPropagation() {} });
 
-      expect(notificationManager.addInfo).toHaveBeenCalledOnceWith(message, {
-        detail: "source.python\nmeta[tuple]\nraw`scope",
-        dismissable: true,
-      });
+      assert.deepEqual(
+        notificationManager.addInfo.mock.calls.map((call) => call.arguments),
+        [
+          [
+            message,
+            {
+              detail: "source.python\nmeta[tuple]\nraw`scope",
+              dismissable: true,
+            },
+          ],
+        ],
+      );
     });
   }
 
@@ -124,16 +140,16 @@ describe("registerDefaultCommands", () => {
         `pane:split-${direction}-and-move-active-item`,
         `pane:split-${direction}-and-copy-active-item`,
       ]) {
-        expect(commands.get(command).length).toBe(1);
+        assert.equal(commands.get(command).length, 1);
         if (command.startsWith("pane:split-"))
-          expect(commands.get(command)[0].description).toBeUndefined();
-        else expect(commands.get(command)[0].description).toMatch(/\.$/);
+          assert.equal(commands.get(command)[0].description, undefined);
+        else assert.match(commands.get(command)[0].description, /\.$/);
       }
     }
     for (const oldDirection of ["above", "below", "on-left", "on-right"]) {
-      expect(commands.has(`window:focus-pane-${oldDirection}`)).toBe(false);
-      expect(commands.has(`window:move-active-item-to-pane-${oldDirection}`)).toBe(false);
-      expect(commands.has(`window:copy-active-item-to-pane-${oldDirection}`)).toBe(false);
+      assert.equal(commands.has(`window:focus-pane-${oldDirection}`), false);
+      assert.equal(commands.has(`window:move-active-item-to-pane-${oldDirection}`), false);
+      assert.equal(commands.has(`window:copy-active-item-to-pane-${oldDirection}`), false);
     }
   });
 
@@ -147,40 +163,50 @@ describe("registerDefaultCommands", () => {
     it("registers each zoom action once on every platform without font-size aliases", () => {
       for (const platform of ["win32", "linux", "darwin"]) {
         const commands = commandsRegisteredOn(platform);
-        for (const [command] of actions) expect(commands.get(command).length).toBe(1);
+        for (const [command] of actions) assert.equal(commands.get(command).length, 1);
         for (const command of [
           "window:increase-font-size",
           "window:decrease-font-size",
           "window:reset-font-size",
         ]) {
-          expect(commands.has(command)).toBe(false);
+          assert.equal(commands.has(command), false);
         }
       }
     });
 
     for (const [command, method] of actions) {
-      it(`dispatches ${command} to the saved window after focus changes`, async () => {
-        const main = { [method]: jasmine.createSpy("main zoom").and.resolveTo(1.2) };
-        const detached = { [method]: jasmine.createSpy("detached zoom").and.resolveTo(1.5) };
+      it(`dispatches ${command} to the saved window after focus changes`, async (t) => {
+        const main = { [method]: t.mock.fn(async () => 1.2) };
+        const detached = { [method]: t.mock.fn(async () => 1.5) };
         const workspace = {
-          getFocusedWindow: jasmine.createSpy("getFocusedWindow").and.returnValue(detached),
+          getFocusedWindow: t.mock.fn(() => detached),
         };
         const [listener] = commandsRegisteredOn("win32").get(command);
 
         const mainEvent = { context: { window: main } };
-        expect(await listener.didDispatch.call({ getModel: () => workspace }, mainEvent)).toBe(1.2);
-        expect(main[method]).toHaveBeenCalledOnceWith();
-        expect(detached[method]).not.toHaveBeenCalled();
+        assert.equal(
+          await listener.didDispatch.call({ getModel: () => workspace }, mainEvent),
+          1.2,
+        );
+        assert.deepEqual(
+          main[method].mock.calls.map((call) => call.arguments),
+          [[]],
+        );
+        assert.equal(detached[method].mock.callCount(), 0);
 
-        main[method].calls.reset();
-        workspace.getFocusedWindow.and.returnValue(main);
+        main[method].mock.resetCalls();
+        workspace.getFocusedWindow.mock.mockImplementation(() => main);
         const detachedEvent = { context: { window: detached } };
-        expect(await listener.didDispatch.call({ getModel: () => workspace }, detachedEvent)).toBe(
+        assert.equal(
+          await listener.didDispatch.call({ getModel: () => workspace }, detachedEvent),
           1.5,
         );
-        expect(detached[method]).toHaveBeenCalledOnceWith();
-        expect(main[method]).not.toHaveBeenCalled();
-        expect(workspace.getFocusedWindow).not.toHaveBeenCalled();
+        assert.deepEqual(
+          detached[method].mock.calls.map((call) => call.arguments),
+          [[]],
+        );
+        assert.equal(main[method].mock.callCount(), 0);
+        assert.equal(workspace.getFocusedWindow.mock.callCount(), 0);
       });
     }
 
@@ -188,14 +214,14 @@ describe("registerDefaultCommands", () => {
       const commands = commandsRegisteredOn("win32");
       for (const [command] of actions) {
         const [listener] = commands.get(command);
-        expect(listener.didDispatch({ context: { window: null } })).toBeUndefined();
+        assert.equal(listener.didDispatch({ context: { window: null } }), undefined);
       }
     });
   });
 
   for (const rejection of [null, "Copy provider failed"]) {
-    it(`reports a ${rejection === null ? "null" : "string"} provider rejection at the pane command boundary`, async () => {
-      const addError = jasmine.createSpy("addError");
+    it(`reports a ${rejection === null ? "null" : "string"} provider rejection at the pane command boundary`, async (t) => {
+      const addError = t.mock.fn();
       const commands = commandsRegisteredOn("win32", { notificationManager: { addError } });
       const [listener] = commands.get("pane:split-right-and-copy-active-item");
       const sourcePane = { getActiveItem: () => ({}) };
@@ -203,11 +229,18 @@ describe("registerDefaultCommands", () => {
         getActivePane: () => sourcePane,
         copyPaneItem: () => Promise.reject(rejection),
       };
-      await expectAsync(listener.didDispatch.call({ getModel: () => workspace })).toBeResolved();
-      expect(addError).toHaveBeenCalledWith("Unable to complete the pane operation.", {
-        detail: String(rejection),
-        dismissable: true,
-      });
+      await assert.doesNotReject(listener.didDispatch.call({ getModel: () => workspace }));
+      assert.ok(
+        addError.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "Unable to complete the pane operation.",
+            {
+              detail: String(rejection),
+              dismissable: true,
+            },
+          ]),
+        ),
+      );
     });
   }
 
@@ -217,58 +250,61 @@ describe("registerDefaultCommands", () => {
     const linuxCommands = commandNamesRegisteredOn("linux");
 
     for (const commandName of macOSOnlyCommands) {
-      expect(macOSCommands.has(commandName)).toBe(true);
-      expect(windowsCommands.has(commandName)).toBe(false);
-      expect(linuxCommands.has(commandName)).toBe(false);
+      assert.equal(macOSCommands.has(commandName), true);
+      assert.equal(windowsCommands.has(commandName), false);
+      assert.equal(linuxCommands.has(commandName), false);
     }
   });
 
-  it("registers Reload All Windows exactly once on every platform and forwards it to the main process", () => {
-    const send = spyOn(ipcRenderer, "send");
+  it("registers Reload All Windows exactly once on every platform and forwards it to the main process", (t) => {
+    const send = t.mock.method(ipcRenderer, "send", () => {});
 
     for (const platform of ["win32", "linux", "darwin"]) {
       const commands = commandsRegisteredOn(platform);
       const listeners = commands.get("application:reload-all-windows");
-      expect(listeners.length).toBe(1);
+      assert.equal(listeners.length, 1);
       const [listener] = listeners;
       const didDispatch = typeof listener === "function" ? listener : listener.didDispatch;
 
       didDispatch();
 
-      expect(send).toHaveBeenCalledOnceWith("command", "application:reload-all-windows");
-      send.calls.reset();
+      assert.deepEqual(
+        send.mock.calls.map((call) => call.arguments),
+        [["command", "application:reload-all-windows"]],
+      );
+      send.mock.resetCalls();
     }
   });
 
-  it("forwards Restart Window in Developer Mode once on every platform without the old command alias", () => {
-    const send = spyOn(ipcRenderer, "send");
+  it("forwards Restart Window in Developer Mode once on every platform without the old command alias", (t) => {
+    const send = t.mock.method(ipcRenderer, "send", () => {});
 
     for (const platform of ["win32", "linux", "darwin"]) {
       const commands = commandsRegisteredOn(platform);
       const listeners = commands.get("application:restart-window-in-developer-mode");
-      expect(listeners.length).toBe(1);
-      expect(commands.has("application:reopen-window-in-dev-mode")).toBe(false);
+      assert.equal(listeners.length, 1);
+      assert.equal(commands.has("application:reopen-window-in-dev-mode"), false);
       const [listener] = listeners;
-      expect(listener.description).toBe("Restart the current window in developer mode.");
+      assert.equal(listener.description, "Restart the current window in developer mode.");
 
       listener.didDispatch();
 
-      expect(send).toHaveBeenCalledOnceWith(
-        "command",
-        "application:restart-window-in-developer-mode",
+      assert.deepEqual(
+        send.mock.calls.map((call) => call.arguments),
+        [["command", "application:restart-window-in-developer-mode"]],
       );
-      send.calls.reset();
+      send.mock.resetCalls();
     }
   });
 
   it("registers the core commands migrated from Bacadra Tools", () => {
     const commands = commandNamesRegisteredOn("win32");
 
-    expect(commands.has("application:restart-window-in-developer-mode")).toBe(true);
-    expect(commands.has("git:update-repositories")).toBe(true);
-    expect(commands.has("editor:collapse-blank-lines")).toBe(true);
-    expect(commands.has("editor:collapse-content-spaces")).toBe(true);
-    expect(commands.has("editor:delete-to-next-line-content")).toBe(true);
+    assert.equal(commands.has("application:restart-window-in-developer-mode"), true);
+    assert.equal(commands.has("git:update-repositories"), true);
+    assert.equal(commands.has("editor:collapse-blank-lines"), true);
+    assert.equal(commands.has("editor:collapse-content-spaces"), true);
+    assert.equal(commands.has("editor:delete-to-next-line-content"), true);
   });
 
   describe("save command outcomes", () => {
@@ -284,13 +320,13 @@ describe("registerDefaultCommands", () => {
     it("settles an expected save cancellation at the native command boundary", async () => {
       const cancellation = new SaveConflictedError("Save cancelled due to conflict");
 
-      await expectAsync(dispatchSaveWith(Promise.reject(cancellation))).toBeResolved();
+      await assert.doesNotReject(dispatchSaveWith(Promise.reject(cancellation)));
     });
 
     it("keeps unexpected save failures observable", async () => {
       const error = new Error("disk failed");
 
-      await expectAsync(dispatchSaveWith(Promise.reject(error))).toBeRejectedWith(error);
+      await assert.rejects(dispatchSaveWith(Promise.reject(error)), (thrown) => thrown === error);
     });
   });
 
@@ -301,39 +337,43 @@ describe("registerDefaultCommands", () => {
       return didDispatch();
     }
 
-    it("toggles the shared VCS-ignore policy without refreshing explicitly", () => {
+    it("toggles the shared VCS-ignore policy without refreshing explicitly", (t) => {
       let excludeVcsIgnoredPaths = true;
       const config = {
-        get: jasmine.createSpy("get").and.callFake(() => excludeVcsIgnoredPaths),
-        set: jasmine.createSpy("set").and.callFake((_keyPath, value) => {
+        get: t.mock.fn(() => excludeVcsIgnoredPaths),
+        set: t.mock.fn((_keyPath, value) => {
           excludeVcsIgnoredPaths = value;
           return true;
         }),
       };
-      const project = { refreshFilePaths: jasmine.createSpy("refreshFilePaths") };
+      const project = { refreshFilePaths: t.mock.fn() };
       const commands = commandsRegisteredOn("win32", { config, project });
       const [listener] = commands.get("core:toggle-vcs-ignored-paths");
 
-      expect(listener.displayName).toBe("Core: Toggle VCS Ignored Paths");
-      expect(listener.description).toBe(
+      assert.equal(listener.displayName, "Core: Toggle VCS Ignored Paths");
+      assert.equal(
+        listener.description,
         "Include VCS-ignored paths in project discovery, or exclude them again.",
       );
-      expect(dispatch(commands, "core:toggle-vcs-ignored-paths")).toBe(true);
-      expect(dispatch(commands, "core:toggle-vcs-ignored-paths")).toBe(true);
-      expect(config.get.calls.allArgs()).toEqual([
-        ["core.excludeVcsIgnoredPaths"],
-        ["core.excludeVcsIgnoredPaths"],
-      ]);
-      expect(config.set.calls.allArgs()).toEqual([
-        ["core.excludeVcsIgnoredPaths", false],
-        ["core.excludeVcsIgnoredPaths", true],
-      ]);
-      expect(project.refreshFilePaths).not.toHaveBeenCalled();
+      assert.equal(dispatch(commands, "core:toggle-vcs-ignored-paths"), true);
+      assert.equal(dispatch(commands, "core:toggle-vcs-ignored-paths"), true);
+      assert.deepEqual(
+        config.get.mock.calls.map((call) => call.arguments),
+        [["core.excludeVcsIgnoredPaths"], ["core.excludeVcsIgnoredPaths"]],
+      );
+      assert.deepEqual(
+        config.set.mock.calls.map((call) => call.arguments),
+        [
+          ["core.excludeVcsIgnoredPaths", false],
+          ["core.excludeVcsIgnoredPaths", true],
+        ],
+      );
+      assert.equal(project.refreshFilePaths.mock.callCount(), 0);
     });
 
-    it("toggles the window-local VCS-ignore policy through ordinary config observers", () => {
+    it("toggles the window-local VCS-ignore policy through ordinary config observers", (t) => {
       const keyPath = "core.excludeVcsIgnoredPaths";
-      const save = jasmine.createSpy("save configuration");
+      const save = t.mock.fn();
       const config = new Config({ mainSource: "config.json", saveCallback: save });
       config.setSchema("core", {
         type: "object",
@@ -342,43 +382,48 @@ describe("registerDefaultCommands", () => {
       config.resetUserSettings({});
       const observed = [];
       config.observe(keyPath, (value) => observed.push(value));
-      const project = { refreshFilePaths: jasmine.createSpy("refreshFilePaths") };
+      const project = { refreshFilePaths: t.mock.fn() };
       const commands = commandsRegisteredOn("win32", { config, project });
       const commandName = "core:toggle-local-vcs-ignored-paths";
       const [listener] = commands.get(commandName);
 
-      expect(listener.displayName).toBe("Core: Toggle Local VCS Ignored Paths");
-      expect(listener.description).toBe(
+      assert.equal(listener.displayName, "Core: Toggle Local VCS Ignored Paths");
+      assert.equal(
+        listener.description,
         "Include VCS-ignored paths in this window, or exclude them again.",
       );
-      expect(dispatch(commands, commandName)).toBe(true);
-      expect(config.get(keyPath)).toBe(false);
-      expect(config.get(keyPath, { includeLocal: false })).toBe(true);
-      expect(observed).toEqual([true, false]);
+      assert.equal(dispatch(commands, commandName), true);
+      assert.equal(config.get(keyPath), false);
+      assert.equal(config.get(keyPath, { includeLocal: false }), true);
+      assert.deepEqual(observed, [true, false]);
 
-      expect(dispatch(commands, commandName)).toBe(true);
-      expect(config.get(keyPath)).toBe(true);
-      expect(config.get(keyPath, { includeLocal: false })).toBe(true);
-      expect(observed).toEqual([true, false, true]);
-      expect(config.inspect(keyPath).hasLocalOverride).toBe(true);
-      advanceClock(10);
-      expect(save).not.toHaveBeenCalled();
-      expect(project.refreshFilePaths).not.toHaveBeenCalled();
+      assert.equal(dispatch(commands, commandName), true);
+      assert.equal(config.get(keyPath), true);
+      assert.equal(config.get(keyPath, { includeLocal: false }), true);
+      assert.deepEqual(observed, [true, false, true]);
+      assert.equal(config.inspect(keyPath).hasLocalOverride, true);
+      specClock.tick(10);
+      assert.equal(save.mock.callCount(), 0);
+      assert.equal(project.refreshFilePaths.mock.callCount(), 0);
     });
 
-    it("refreshes the shared file index on demand", () => {
+    it("refreshes the shared file index on demand", (t) => {
       const refresh = Promise.resolve();
       const project = {
-        refreshFilePaths: jasmine.createSpy("refreshFilePaths").and.returnValue(refresh),
+        refreshFilePaths: t.mock.fn(() => refresh),
       };
       const commands = commandsRegisteredOn("win32", { project });
       const [listener] = commands.get("core:refresh-file-index");
 
-      expect(listener.description).toBe(
+      assert.equal(
+        listener.description,
         "Crawl the project again and update the shared file index.",
       );
-      expect(dispatch(commands, "core:refresh-file-index")).toBe(refresh);
-      expect(project.refreshFilePaths).toHaveBeenCalledOnceWith();
+      assert.equal(dispatch(commands, "core:refresh-file-index"), refresh);
+      assert.deepEqual(
+        project.refreshFilePaths.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
     });
   });
 
@@ -417,28 +462,30 @@ describe("registerDefaultCommands", () => {
     it("leaves a bare handler bare, still stopping propagation on the model", () => {
       const listener = listenerFor("core:move-left");
 
-      expect(typeof listener).toBe("function");
-      expect(dispatch(listener)).toEqual(["stopPropagation", "moveLeft"]);
+      assert.equal(typeof listener, "function");
+      assert.deepEqual(dispatch(listener), ["stopPropagation", "moveLeft"]);
     });
 
     it("carries a descriptor's metadata through stopEventPropagation", () => {
       const listener = listenerFor("editor:split-selections-into-lines");
 
-      expect(listener.description).toBe(
+      assert.equal(
+        listener.description,
         "Break each multi-line selection into one selection per line.",
       );
-      expect(typeof listener.didDispatch).toBe("function");
-      expect(dispatch(listener)).toEqual(["stopPropagation", "splitSelectionsIntoLines"]);
+      assert.equal(typeof listener.didDispatch, "function");
+      assert.deepEqual(dispatch(listener), ["stopPropagation", "splitSelectionsIntoLines"]);
     });
 
     it("carries a descriptor's metadata through stopEventPropagationAndGroupUndo", () => {
       const listener = listenerFor("editor:copy-selection");
 
-      expect(listener.description).toBe(
+      assert.equal(
+        listener.description,
         "Copy the selection alone, never the whole line when nothing is selected.",
       );
-      expect(typeof listener.didDispatch).toBe("function");
-      expect(dispatch(listener)).toEqual(["stopPropagation", "transact", "copyOnlySelectedText"]);
+      assert.equal(typeof listener.didDispatch, "function");
+      assert.deepEqual(dispatch(listener), ["stopPropagation", "transact", "copyOnlySelectedText"]);
     });
   });
 });

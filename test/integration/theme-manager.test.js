@@ -1,8 +1,15 @@
+const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const {
+  snapshotDeprecations,
+  restoreDeprecationsSnapshot,
+} = require("../../spec/helpers/deprecation-snapshots");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const temp = require("@lumine-code/fs-temp").track();
 
-const { conditionPromise: waitForCondition } = require("./helpers/async-spec-helpers");
+const { conditionPromise: waitForCondition } = require("../../spec/helpers/async-spec-helpers");
 
 // The active theme pair is derived from `theme.mode` + `theme.light`/
 // `theme.dark`. Set both pairs so the active pair is the given list regardless
@@ -13,10 +20,9 @@ function setActiveThemes(names) {
 }
 
 describe("lumine.themes", () => {
-  beforeEach(() => {
-    jasmine.useRealClock();
-    spyOn(lumine.window, "isSpecMode").and.returnValue(false);
-    spyOn(console, "warn");
+  beforeEach((t) => {
+    t.mock.method(lumine.window, "isSpecMode", () => false);
+    t.mock.method(console, "warn", () => {});
   });
 
   afterEach(async () => {
@@ -30,43 +36,51 @@ describe("lumine.themes", () => {
 
   describe("theme getters and setters", () => {
     beforeEach(() => {
-      jasmine.snapshotDeprecations();
+      snapshotDeprecations();
       lumine.packages.loadPackages();
     });
 
-    afterEach(() => jasmine.restoreDeprecationsSnapshot());
+    afterEach(() => {
+      return restoreDeprecationsSnapshot();
+    });
 
-    describe("getLoadedThemes", () =>
+    describe("getLoadedThemes", () => {
       it("gets all the loaded themes", () => {
         const themes = lumine.themes.getLoadedThemes();
-        expect(themes.length).toBeGreaterThan(2);
-      }));
+        assert.ok(themes.length > 2);
+      });
+    });
 
-    describe("getActiveThemes", () =>
+    describe("getActiveThemes", () => {
       it("gets all the active themes", async function () {
         await lumine.themes.activateThemes();
 
         const names = lumine.config.get(lumine.themes.getActiveThemesKeyPath());
-        expect(names.length).toBeGreaterThan(0);
+        assert.ok(names.length > 0);
         const themes = lumine.themes.getActiveThemes();
-        expect(themes).toHaveLength(names.length);
-        expect(themes.every((theme) => Number.isFinite(theme.activateTime))).toBe(true);
-      }));
+        assert.equal(themes.length, names.length);
+        assert.equal(
+          themes.every((theme) => Number.isFinite(theme.activateTime)),
+          true,
+        );
+      });
+    });
   });
 
-  it("installs theme and accent observers only once across repeated activation", async () => {
-    spyOn(lumine.config, "onDidChange").and.callThrough();
-    spyOn(lumine.themes.applicationDelegate, "onDidChangeAccentColor").and.callThrough();
+  it("installs theme and accent observers only once across repeated activation", async (t) => {
+    t.mock.method(lumine.config, "onDidChange");
+    t.mock.method(lumine.themes.applicationDelegate, "onDidChangeAccentColor");
 
     await lumine.themes.activateThemes();
-    const configObserverCount = lumine.config.onDidChange.calls.count();
+    const configObserverCount = lumine.config.onDidChange.mock.callCount();
     const accentObserverCount =
-      lumine.themes.applicationDelegate.onDidChangeAccentColor.calls.count();
+      lumine.themes.applicationDelegate.onDidChangeAccentColor.mock.callCount();
 
     await lumine.themes.activateThemes();
 
-    expect(lumine.config.onDidChange.calls.count()).toBe(configObserverCount);
-    expect(lumine.themes.applicationDelegate.onDidChangeAccentColor.calls.count()).toBe(
+    assert.equal(lumine.config.onDidChange.mock.callCount(), configObserverCount);
+    assert.equal(
+      lumine.themes.applicationDelegate.onDidChangeAccentColor.mock.callCount(),
       accentObserverCount,
     );
   });
@@ -74,10 +88,12 @@ describe("lumine.themes", () => {
   describe("theme packs", () => {
     let registration;
 
-    afterEach(() => registration?.dispose());
+    afterEach(() => {
+      return registration?.dispose();
+    });
 
-    it("registers immutable light/dark pairs and notifies observers", () => {
-      const didChangeThemePacks = jasmine.createSpy();
+    it("registers immutable light/dark pairs and notifies observers", (t) => {
+      const didChangeThemePacks = t.mock.fn();
       lumine.themes.onDidChangeThemePacks(didChangeThemePacks);
       const light = ["day-ui", "day-syntax"];
       const dark = ["night-ui", "night-syntax"];
@@ -85,19 +101,19 @@ describe("lumine.themes", () => {
       registration = lumine.themes.registerThemePack({ name: "Example", light, dark });
       light[0] = "changed-ui";
 
-      expect(lumine.themes.getThemePacks()).toEqual([
+      assert.deepEqual(lumine.themes.getThemePacks(), [
         {
           name: "Example",
           light: ["day-ui", "day-syntax"],
           dark: ["night-ui", "night-syntax"],
         },
       ]);
-      expect(didChangeThemePacks).toHaveBeenCalled();
+      assert.notEqual(didChangeThemePacks.mock.callCount(), 0);
 
       registration.dispose();
       registration = null;
-      expect(lumine.themes.getThemePacks()).toEqual([]);
-      expect(didChangeThemePacks.calls.count()).toBe(2);
+      assert.deepEqual(lumine.themes.getThemePacks(), []);
+      assert.equal(didChangeThemePacks.mock.callCount(), 2);
     });
 
     it("sets and identifies the active pack", () => {
@@ -110,17 +126,17 @@ describe("lumine.themes", () => {
 
       lumine.themes.setThemePack(themePack);
 
-      expect(lumine.config.get("theme.light")).toEqual(["day-ui", "day-syntax"]);
-      expect(lumine.config.get("theme.dark")).toEqual(["night-ui", "night-syntax"]);
-      expect(lumine.themes.isThemePackActive(themePack)).toBe(true);
-      expect(lumine.themes.getActiveThemePack()).toBe(themePack);
+      assert.deepEqual(lumine.config.get("theme.light"), ["day-ui", "day-syntax"]);
+      assert.deepEqual(lumine.config.get("theme.dark"), ["night-ui", "night-syntax"]);
+      assert.equal(lumine.themes.isThemePackActive(themePack), true);
+      assert.equal(lumine.themes.getActiveThemePack(), themePack);
     });
 
     it("rejects incomplete registrations", () => {
-      expect(() => lumine.themes.registerThemePack()).toThrow();
-      expect(() =>
+      assert.throws(() => lumine.themes.registerThemePack());
+      assert.throws(() =>
         lumine.themes.registerThemePack({ name: "Example", light: [], dark: ["night-ui"] }),
-      ).toThrow();
+      );
     });
   });
 
@@ -138,7 +154,7 @@ describe("lumine.themes", () => {
         "theme-with-syntax-variables",
       ]);
 
-      expect(lumine.themes.getEnabledThemeNames()).toEqual([
+      assert.deepEqual(lumine.themes.getEnabledThemeNames(), [
         "theme-with-syntax-variables",
         "theme-with-ui-variables",
       ]);
@@ -148,105 +164,107 @@ describe("lumine.themes", () => {
   describe("when the active theme pair contains only one theme", () => {
     it("runs the configured half alone without auto-completing the pair", () => {
       setActiveThemes(["theme-modern-ui"]);
-      expect(lumine.themes.getEnabledThemeNames()).toEqual(["theme-modern-ui"]);
+      assert.deepEqual(lumine.themes.getEnabledThemeNames(), ["theme-modern-ui"]);
     });
   });
 
   describe("when the active theme pair changes", () => {
-    it("add/removes stylesheets to reflect the new config value", async () => {
-      jasmine.useRealClock();
-      let didChangeActiveThemesHandler = jasmine.createSpy();
+    it("add/removes stylesheets to reflect the new config value", async (t) => {
+      let didChangeActiveThemesHandler = t.mock.fn();
       lumine.themes.onDidChangeActiveThemes(didChangeActiveThemesHandler);
-      spyOn(lumine.styles, "getUserStyleSheetPath").and.callFake(() => null);
+      t.mock.method(lumine.styles, "getUserStyleSheetPath", () => null);
 
       await lumine.themes.activateThemes();
-      didChangeActiveThemesHandler.calls.reset();
+      didChangeActiveThemesHandler.mock.resetCalls();
       setActiveThemes([]);
 
       await waitForCondition(() => {
-        return didChangeActiveThemesHandler.calls.count() === 1;
+        return didChangeActiveThemesHandler.mock.callCount() === 1;
       });
 
-      didChangeActiveThemesHandler.calls.reset();
-      expect(document.querySelectorAll("style.theme")).toHaveLength(0);
-      expect(document.querySelectorAll('style[priority="1"]')).toHaveLength(0);
+      didChangeActiveThemesHandler.mock.resetCalls();
+      assert.equal(document.querySelectorAll("style.theme").length, 0);
+      assert.equal(document.querySelectorAll('style[priority="1"]').length, 0);
       setActiveThemes(["theme-with-ui-variables"]);
 
       await waitForCondition(() => {
-        return didChangeActiveThemesHandler.calls.count() === 1;
+        return didChangeActiveThemesHandler.mock.callCount() === 1;
       });
 
-      didChangeActiveThemesHandler.calls.reset();
+      didChangeActiveThemesHandler.mock.resetCalls();
       // The theme's two stylesheets.
-      expect(document.querySelectorAll('style[priority="1"]')).toHaveLength(2);
-      expect(
+      assert.equal(document.querySelectorAll('style[priority="1"]').length, 2);
+      assert.match(
         document.querySelectorAll('style[priority="1"]')[0].getAttribute("source-path"),
-      ).toMatch(/theme-with-ui-variables/);
+        /theme-with-ui-variables/,
+      );
       setActiveThemes(["theme-with-syntax-variables", "theme-with-ui-variables"]);
 
       await waitForCondition(() => {
-        return didChangeActiveThemesHandler.calls.count() === 1;
+        return didChangeActiveThemesHandler.mock.callCount() === 1;
       });
 
-      didChangeActiveThemesHandler.calls.reset();
+      didChangeActiveThemesHandler.mock.resetCalls();
       // The ui theme's two stylesheets and the syntax theme's one; the first
       // configured theme is attached last so that it wins.
-      expect(document.querySelectorAll('style[priority="1"]')).toHaveLength(3);
-      expect(
+      assert.equal(document.querySelectorAll('style[priority="1"]').length, 3);
+      assert.match(
         document.querySelectorAll('style[priority="1"]')[0].getAttribute("source-path"),
-      ).toMatch(/theme-with-ui-variables/);
-      expect(
+        /theme-with-ui-variables/,
+      );
+      assert.match(
         document.querySelectorAll('style[priority="1"]')[2].getAttribute("source-path"),
-      ).toMatch(/theme-with-syntax-variables/);
+        /theme-with-syntax-variables/,
+      );
       setActiveThemes([]);
 
       await waitForCondition(() => {
-        return didChangeActiveThemesHandler.calls.count() === 1;
+        return didChangeActiveThemesHandler.mock.callCount() === 1;
       });
 
-      didChangeActiveThemesHandler.calls.reset();
-      expect(document.querySelectorAll('style[priority="1"]')).toHaveLength(0);
+      didChangeActiveThemesHandler.mock.resetCalls();
+      assert.equal(document.querySelectorAll('style[priority="1"]').length, 0);
 
       // theme-with-ui-variables has a styles directory, theme-with-index-at-root doesn't
       setActiveThemes(["theme-with-index-at-root", "theme-with-ui-variables"]);
 
       await waitForCondition(() => {
-        return didChangeActiveThemesHandler.calls.count() === 1;
+        return didChangeActiveThemesHandler.mock.callCount() === 1;
       });
 
       // One root stylesheet plus the ui theme's two.
-      expect(document.querySelectorAll('style[priority="1"]')).toHaveLength(3);
+      assert.equal(document.querySelectorAll('style[priority="1"]').length, 3);
     });
 
-    it("adds theme-* classes to the workspace for each active theme", async () => {
+    it("adds theme-* classes to the workspace for each active theme", async (t) => {
       setActiveThemes(["theme-modern-ui", "theme-modern-syntax"]);
 
-      let didChangeActiveThemesHandler = jasmine.createSpy();
+      let didChangeActiveThemesHandler = t.mock.fn();
       lumine.themes.onDidChangeActiveThemes(didChangeActiveThemesHandler);
 
       await lumine.themes.activateThemes();
 
       const workspaceElement = lumine.workspace.getElement();
-      expect(workspaceElement).toHaveClass("theme-theme-modern-ui");
+      assert.ok(workspaceElement.classList.contains("theme-theme-modern-ui"));
 
-      lumine.themes.onDidChangeActiveThemes((didChangeActiveThemesHandler = jasmine.createSpy()));
+      lumine.themes.onDidChangeActiveThemes((didChangeActiveThemesHandler = t.mock.fn()));
       setActiveThemes(["theme-with-ui-variables", "theme-with-syntax-variables"]);
 
       await waitForCondition(() => {
-        return didChangeActiveThemesHandler.calls.count() > 0;
+        return didChangeActiveThemesHandler.mock.callCount() > 0;
       });
 
       // `theme-` twice as it prefixes the name with `theme-`
-      expect(workspaceElement).toHaveClass("theme-theme-with-ui-variables");
-      expect(workspaceElement).toHaveClass("theme-theme-with-syntax-variables");
-      expect(workspaceElement).not.toHaveClass("theme-theme-modern-ui");
-      expect(workspaceElement).not.toHaveClass("theme-theme-modern-syntax");
+      assert.ok(workspaceElement.classList.contains("theme-theme-with-ui-variables"));
+      assert.ok(workspaceElement.classList.contains("theme-theme-with-syntax-variables"));
+      assert.ok(!workspaceElement.classList.contains("theme-theme-modern-ui"));
+      assert.ok(!workspaceElement.classList.contains("theme-theme-modern-syntax"));
     });
   });
 
   describe("::updateAppearance(mutate)", () => {
-    it("applies the mutation and notifies theme consumers", async () => {
-      let didChangeActiveThemesHandler = jasmine.createSpy();
+    it("applies the mutation and notifies theme consumers", async (t) => {
+      let didChangeActiveThemesHandler = t.mock.fn();
       lumine.themes.onDidChangeActiveThemes(didChangeActiveThemesHandler);
 
       let mutated = false;
@@ -254,11 +272,11 @@ describe("lumine.themes", () => {
         // The notification has to come *after* the document is mutated, or
         // consumers re-read the palette they already had.
         mutated = true;
-        expect(didChangeActiveThemesHandler).not.toHaveBeenCalled();
+        assert.equal(didChangeActiveThemesHandler.mock.callCount(), 0);
       });
 
-      expect(mutated).toBe(true);
-      expect(didChangeActiveThemesHandler.calls.count()).toBe(1);
+      assert.equal(mutated, true);
+      assert.equal(didChangeActiveThemesHandler.mock.callCount(), 1);
     });
 
     it("leaves the active themes alone", async () => {
@@ -268,7 +286,7 @@ describe("lumine.themes", () => {
 
       await lumine.themes.updateAppearance(() => {});
 
-      expect(lumine.themes.getActiveThemeNames()).toEqual(["theme-with-ui-variables"]);
+      assert.deepEqual(lumine.themes.getActiveThemeNames(), ["theme-with-ui-variables"]);
     });
   });
 
@@ -276,7 +294,6 @@ describe("lumine.themes", () => {
     let systemThemeQuery, systemThemeListeners;
 
     beforeEach(() => {
-      jasmine.useRealClock();
       systemThemeListeners = [];
       systemThemeQuery = {
         matches: true,
@@ -290,10 +307,10 @@ describe("lumine.themes", () => {
     });
 
     async function waitForThemeChange(fn) {
-      let didChangeActiveThemesHandler = jasmine.createSpy();
+      let didChangeActiveThemesHandler = mock.fn();
       lumine.themes.onDidChangeActiveThemes(didChangeActiveThemesHandler);
       fn();
-      await waitForCondition(() => didChangeActiveThemesHandler.calls.count() === 1);
+      await waitForCondition(() => didChangeActiveThemesHandler.mock.callCount() === 1);
     }
 
     it("applies the pair matching the mode and follows the system preference", async () => {
@@ -301,181 +318,198 @@ describe("lumine.themes", () => {
       await lumine.themes.activateThemes();
 
       // system + matches:true -> dark pair
-      expect(lumine.themes.getActiveThemeNames()).toContain("theme-with-ui-variables");
+      assert.ok(lumine.themes.getActiveThemeNames().includes("theme-with-ui-variables"));
 
       await waitForThemeChange(() => lumine.config.set("theme.mode", "light"));
-      expect(lumine.themes.getActiveThemeNames()).toContain("theme-modern-ui");
+      assert.ok(lumine.themes.getActiveThemeNames().includes("theme-modern-ui"));
 
       await waitForThemeChange(() => lumine.config.set("theme.mode", "dark"));
-      expect(lumine.themes.getActiveThemeNames()).toContain("theme-with-ui-variables");
+      assert.ok(lumine.themes.getActiveThemeNames().includes("theme-with-ui-variables"));
 
       // In system mode, an OS preference change switches the pair.
       systemThemeQuery.matches = false;
       await waitForThemeChange(() => lumine.config.set("theme.mode", "system"));
-      expect(lumine.themes.getActiveThemeNames()).toContain("theme-modern-ui");
+      assert.ok(lumine.themes.getActiveThemeNames().includes("theme-modern-ui"));
 
       await waitForThemeChange(() => {
         systemThemeQuery.matches = true;
         for (const listener of systemThemeListeners) listener();
       });
-      expect(lumine.themes.getActiveThemeNames()).toContain("theme-with-ui-variables");
+      assert.ok(lumine.themes.getActiveThemeNames().includes("theme-with-ui-variables"));
     });
 
     it("switches when the pair for the active mode changes", async () => {
       lumine.config.set("theme.mode", "dark");
       await lumine.themes.activateThemes();
-      expect(lumine.themes.getActiveThemeNames()).toContain("theme-with-ui-variables");
+      assert.ok(lumine.themes.getActiveThemeNames().includes("theme-with-ui-variables"));
 
       await waitForThemeChange(() =>
         lumine.config.set("theme.dark", ["theme-modern-ui", "theme-modern-syntax"]),
       );
-      expect(lumine.themes.getActiveThemeNames()).toContain("theme-modern-ui");
+      assert.ok(lumine.themes.getActiveThemeNames().includes("theme-modern-ui"));
     });
 
-    it("ignores changes to the pair for the inactive mode", async () => {
+    it("ignores changes to the pair for the inactive mode", async (t) => {
       lumine.config.set("theme.mode", "dark");
       await lumine.themes.activateThemes();
 
-      const handler = jasmine.createSpy();
+      const handler = t.mock.fn();
       lumine.themes.onDidChangeActiveThemes(handler);
       // Changing the light pair while in dark mode does not switch.
       lumine.config.set("theme.light", ["theme-modern-ui", "theme-modern-syntax"]);
       await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(handler).not.toHaveBeenCalled();
+      assert.equal(handler.mock.callCount(), 0);
     });
   });
 
-  describe("when a theme fails to load", () =>
+  describe("when a theme fails to load", () => {
     it("logs a warning", () => {
-      console.warn.calls.reset();
+      console.warn.mock.resetCalls();
       lumine.packages.activatePackage("a-theme-that-will-not-be-found").then(
         () => {},
         () => {},
       );
-      expect(console.warn.calls.count()).toBe(1);
-      expect(console.warn.calls.argsFor(0)[0]).toContain(
-        "Could not resolve 'a-theme-that-will-not-be-found'",
+      assert.equal(console.warn.mock.callCount(), 1);
+      assert.ok(
+        console.warn.mock.calls[0].arguments[0].includes(
+          "Could not resolve 'a-theme-that-will-not-be-found'",
+        ),
       );
-    }));
+    });
+  });
 
   describe("::requireStylesheet(path)", () => {
-    beforeEach(() => jasmine.snapshotDeprecations());
+    beforeEach(() => {
+      return snapshotDeprecations();
+    });
 
-    afterEach(() => jasmine.restoreDeprecationsSnapshot());
+    afterEach(() => {
+      return restoreDeprecationsSnapshot();
+    });
 
-    it("synchronously loads css at the given path and installs a style tag for it in the head", () => {
+    it("synchronously loads css at the given path and installs a style tag for it in the head", (t) => {
       let styleElementAddedHandler;
-      lumine.styles.onDidAddStyleElement(
-        (styleElementAddedHandler = jasmine.createSpy("styleElementAddedHandler")),
-      );
+      lumine.styles.onDidAddStyleElement((styleElementAddedHandler = t.mock.fn()));
 
       const cssPath = getAbsolutePath(lumine.project.getDirectories()[0], "css.css");
       const lengthBefore = document.querySelectorAll("head style").length;
 
       lumine.themes.requireStylesheet(cssPath);
-      expect(document.querySelectorAll("head style").length).toBe(lengthBefore + 1);
+      assert.equal(document.querySelectorAll("head style").length, lengthBefore + 1);
 
-      expect(styleElementAddedHandler).toHaveBeenCalled();
+      assert.notEqual(styleElementAddedHandler.mock.callCount(), 0);
 
       const element = document.querySelector('head style[source-path*="css.css"]');
-      expect(element.getAttribute("source-path")).toEqualPath(cssPath);
-      expect(element.textContent).toBe(fs.readFileSync(cssPath, "utf8"));
+      assert.equal(
+        require("node:path").normalize(element.getAttribute("source-path")),
+        require("node:path").normalize(cssPath),
+      );
+      assert.equal(element.textContent, fs.readFileSync(cssPath, "utf8"));
 
       // doesn't append twice
-      styleElementAddedHandler.calls.reset();
+      styleElementAddedHandler.mock.resetCalls();
       lumine.themes.requireStylesheet(cssPath);
-      expect(document.querySelectorAll("head style").length).toBe(lengthBefore + 1);
-      expect(styleElementAddedHandler).not.toHaveBeenCalled();
+      assert.equal(document.querySelectorAll("head style").length, lengthBefore + 1);
+      assert.equal(styleElementAddedHandler.mock.callCount(), 0);
 
       document.querySelectorAll('head style[id*="css.css"]').forEach((styleElement) => {
         styleElement.remove();
       });
     });
     it("supports requiring a stylesheet without an explicit extension", () => {
-      lumine.themes.requireStylesheet(path.join(__dirname, "fixtures", "css"));
-      expect(
-        document.querySelector('head style[source-path*="css.css"]').getAttribute("source-path"),
-      ).toEqualPath(getAbsolutePath(lumine.project.getDirectories()[0], "css.css"));
+      lumine.themes.requireStylesheet(
+        path.join(require("node:path").resolve(__dirname, "../../spec"), "fixtures", "css"),
+      );
+      assert.equal(
+        require("node:path").normalize(
+          document.querySelector('head style[source-path*="css.css"]').getAttribute("source-path"),
+        ),
+        require("node:path").normalize(
+          getAbsolutePath(lumine.project.getDirectories()[0], "css.css"),
+        ),
+      );
 
       document.querySelector('head style[source-path*="css.css"]').remove();
     });
 
-    it("returns a disposable allowing styles applied by the given path to be removed", () => {
-      const cssPath = require.resolve("./fixtures/css.css");
+    it("returns a disposable allowing styles applied by the given path to be removed", (t) => {
+      const cssPath = require.resolve("../../spec/fixtures/css.css");
 
-      expect(getComputedStyle(document.body).fontWeight).not.toBe("700");
+      assert.notEqual(getComputedStyle(document.body).fontWeight, "700");
       const disposable = lumine.themes.requireStylesheet(cssPath);
-      expect(getComputedStyle(document.body).fontWeight).toBe("700");
+      assert.equal(getComputedStyle(document.body).fontWeight, "700");
 
       let styleElementRemovedHandler;
-      lumine.styles.onDidRemoveStyleElement(
-        (styleElementRemovedHandler = jasmine.createSpy("styleElementRemovedHandler")),
-      );
+      lumine.styles.onDidRemoveStyleElement((styleElementRemovedHandler = t.mock.fn()));
 
       disposable.dispose();
 
-      expect(getComputedStyle(document.body).fontWeight).not.toBe("bold");
+      assert.notEqual(getComputedStyle(document.body).fontWeight, "bold");
 
-      expect(styleElementRemovedHandler).toHaveBeenCalled();
+      assert.notEqual(styleElementRemovedHandler.mock.callCount(), 0);
     });
   });
 
   describe("base style sheet loading", () => {
     beforeEach(async () => {
-      jasmine.useRealClock();
       const workspaceElement = lumine.workspace.getElement();
-      jasmine.attachToDOM(lumine.workspace.getElement());
+      globalThis.attachToDOM(lumine.workspace.getElement());
       workspaceElement.appendChild(document.createElement("lumine-text-editor"));
       await lumine.themes.activateThemes();
     });
 
-    it("loads the correct values from the theme's variables file", async () => {
-      let didChangeActiveThemesHandler = jasmine.createSpy();
+    it("loads the correct values from the theme's variables file", async (t) => {
+      let didChangeActiveThemesHandler = t.mock.fn();
       lumine.themes.onDidChangeActiveThemes(didChangeActiveThemesHandler);
       setActiveThemes(["theme-with-ui-variables", "theme-with-syntax-variables"]);
 
       await waitForCondition(() => {
-        return didChangeActiveThemesHandler.calls.count() > 0;
+        return didChangeActiveThemesHandler.mock.callCount() > 0;
       });
 
       // an override loaded in the base css
-      expect(getComputedStyle(lumine.workspace.getElement())["background-color"]).toBe(
+      assert.equal(
+        getComputedStyle(lumine.workspace.getElement())["background-color"],
         "rgb(0, 0, 255)",
       );
 
       // from within the theme itself
-      expect(getComputedStyle(document.querySelector("lumine-text-editor")).paddingTop).toBe(
+      assert.equal(
+        getComputedStyle(document.querySelector("lumine-text-editor")).paddingTop,
         "10px",
       );
-      expect(getComputedStyle(document.querySelector("lumine-text-editor")).color).toBe(
+      assert.equal(
+        getComputedStyle(document.querySelector("lumine-text-editor")).color,
         "rgb(255, 0, 0)",
       );
     });
 
     let userStylesheetPath;
-    beforeEach(async () => {
+    beforeEach(async (t) => {
       userStylesheetPath = path.join(temp.mkdirSync("lumine"), "styles.css");
       fs.writeFileSync(userStylesheetPath, "body {border-style: dotted !important;}");
-      spyOn(lumine.styles, "getUserStyleSheetPath").and.returnValue(userStylesheetPath);
+      t.mock.method(lumine.styles, "getUserStyleSheetPath", () => userStylesheetPath);
     });
 
     describe("when the user stylesheet changes", () => {
-      beforeEach(() => jasmine.snapshotDeprecations());
+      beforeEach(() => {
+        return snapshotDeprecations();
+      });
 
-      afterEach(() => jasmine.restoreDeprecationsSnapshot());
+      afterEach(() => {
+        return restoreDeprecationsSnapshot();
+      });
 
-      it("reloads it", async () => {
-        jasmine.useRealClock();
-
+      it("reloads it", async (t) => {
         await lumine.themes.activateThemes();
-        let styleElementRemovedHandler = jasmine.createSpy("styleElementRemovedHandler");
-        let styleElementUpdatedHandler = jasmine.createSpy("styleElementUpdatedHandler");
+        let styleElementRemovedHandler = t.mock.fn();
+        let styleElementUpdatedHandler = t.mock.fn();
         lumine.styles.onDidRemoveStyleElement(styleElementRemovedHandler);
         lumine.styles.onDidUpdateStyleElement(styleElementUpdatedHandler);
 
-        spyOn(lumine.themes, "loadUserStylesheet").and.callThrough();
+        t.mock.method(lumine.themes, "loadUserStylesheet");
 
-        expect(getComputedStyle(document.body).borderStyle).toBe("dotted");
+        assert.equal(getComputedStyle(document.body).borderStyle, "dotted");
 
         fs.writeFileSync(userStylesheetPath, "body {border-style: dashed}");
 
@@ -485,9 +519,11 @@ describe("lumine.themes", () => {
 
         // The style element is updated in place rather than removed and
         // re-added, so the user styles never leave the DOM.
-        expect(styleElementRemovedHandler).not.toHaveBeenCalled();
-        expect(styleElementUpdatedHandler).toHaveBeenCalled();
-        expect(styleElementUpdatedHandler.calls.argsFor(0)[0].textContent).toContain("dashed");
+        assert.equal(styleElementRemovedHandler.mock.callCount(), 0);
+        assert.notEqual(styleElementUpdatedHandler.mock.callCount(), 0);
+        assert.ok(
+          styleElementUpdatedHandler.mock.calls[0].arguments[0].textContent.includes("dashed"),
+        );
 
         fs.removeSync(userStylesheetPath);
 
@@ -495,26 +531,25 @@ describe("lumine.themes", () => {
           return getComputedStyle(document.body).borderStyle === "none";
         });
 
-        expect(styleElementRemovedHandler).toHaveBeenCalled();
+        assert.notEqual(styleElementRemovedHandler.mock.callCount(), 0);
       });
 
       it("retires the previous stylesheet when the resolved path changes", async () => {
         await lumine.themes.loadUserStylesheet();
         const replacementPath = path.join(path.dirname(userStylesheetPath), "other.css");
         fs.writeFileSync(replacementPath, "body { border-style: dashed; }");
-        lumine.styles.getUserStyleSheetPath.and.returnValue(replacementPath);
+        lumine.styles.getUserStyleSheetPath.mock.mockImplementation(() => replacementPath);
 
         await lumine.themes.loadUserStylesheet();
 
         const styles = lumine.styles.styleElementsBySourcePath;
-        expect(styles[userStylesheetPath]).toBeUndefined();
-        expect(styles[replacementPath].textContent).toContain("dashed");
+        assert.equal(styles[userStylesheetPath], undefined);
+        assert.ok(styles[replacementPath].textContent.includes("dashed"));
       });
 
-      it("reloads an edit received while a theme switch applies an older stylesheet", async () => {
-        jasmine.useRealClock();
+      it("reloads an edit received while a theme switch applies an older stylesheet", async (t) => {
         let notifyChange;
-        spyOn(lumine.fileWatchClient, "watchFile").and.callFake(() => ({
+        t.mock.method(lumine.fileWatchClient, "watchFile", () => ({
           ready: Promise.resolve(),
           closed: Promise.resolve(),
           onDidChange(callback) {
@@ -525,7 +560,7 @@ describe("lumine.themes", () => {
           dispose() {},
         }));
         await lumine.themes.loadUserStylesheet();
-        spyOn(lumine.themes, "applyWithCrossFade").and.callFake(async (apply) => {
+        t.mock.method(lumine.themes, "applyWithCrossFade", async (apply) => {
           fs.writeFileSync(userStylesheetPath, "body { border-style: dashed; }");
           notifyChange();
           apply();
@@ -537,14 +572,14 @@ describe("lumine.themes", () => {
       });
     });
 
-    it("ignores a pending stylesheet load after its watch has stopped", async () => {
+    it("ignores a pending stylesheet load after its watch has stopped", async (t) => {
       await lumine.themes.unwatchUserStylesheet();
       const started = Promise.withResolvers();
       const ready = Promise.withResolvers();
-      const dispose = jasmine.createSpy("dispose stylesheet watch");
-      const addError = spyOn(lumine.notifications, "addError").and.callThrough();
-      const read = spyOn(lumine.themes, "loadStylesheet").and.callThrough();
-      spyOn(lumine.fileWatchClient, "watchFile").and.callFake(() => {
+      const dispose = t.mock.fn();
+      const addError = t.mock.method(lumine.notifications, "addError");
+      const read = t.mock.method(lumine.themes, "loadStylesheet");
+      t.mock.method(lumine.fileWatchClient, "watchFile", () => {
         started.resolve();
         return {
           ready: ready.promise,
@@ -562,17 +597,19 @@ describe("lumine.themes", () => {
       ready.reject(Object.assign(new Error("Stylesheet watch stopped"), { code: "ABORT_ERR" }));
       await loading;
 
-      expect(dispose).toHaveBeenCalledTimes(1);
-      expect(read).not.toHaveBeenCalledWith(userStylesheetPath);
-      expect(addError).not.toHaveBeenCalled();
+      assert.equal(dispose.mock.callCount(), 1);
+      assert.ok(
+        !read.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [userStylesheetPath])),
+      );
+      assert.equal(addError.mock.callCount(), 0);
     });
 
     describe("when there is an error reading the stylesheet", () => {
       let addErrorHandler = null;
-      beforeEach(async () => {
-        addErrorHandler = jasmine.createSpy();
+      beforeEach(async (t) => {
+        addErrorHandler = t.mock.fn();
         await lumine.themes.loadUserStylesheet();
-        spyOn(lumine.themes, "loadStylesheet").and.callFake(() => {
+        t.mock.method(lumine.themes, "loadStylesheet", () => {
           throw new Error('EACCES permission denied "styles.css"');
         });
         lumine.notifications.onDidAddNotification(addErrorHandler);
@@ -580,70 +617,74 @@ describe("lumine.themes", () => {
 
       it("creates an error notification and keeps the previous stylesheet", async () => {
         await lumine.themes.loadUserStylesheet();
-        expect(addErrorHandler).toHaveBeenCalled();
-        const note = addErrorHandler.calls.mostRecent().args[0];
-        expect(note.getType()).toBe("error");
-        expect(note.getMessage()).toBe("Unable to load the user stylesheet");
-        expect(note.getDetail()).toBe(
+        assert.notEqual(addErrorHandler.mock.callCount(), 0);
+        const note = addErrorHandler.mock.calls.at(-1).arguments[0];
+        assert.equal(note.getType(), "error");
+        assert.equal(note.getMessage(), "Unable to load the user stylesheet");
+        assert.equal(
+          note.getDetail(),
           `Path: ${lumine.styles.getUserStyleSheetPath()}\nEACCES permission denied "styles.css"`,
         );
         const styleElement =
           lumine.styles.styleElementsBySourcePath[lumine.styles.getUserStyleSheetPath()];
-        expect(styleElement).not.toBeUndefined();
-        expect(styleElement.textContent).toContain("dotted");
+        assert.notEqual(styleElement, undefined);
+        assert.ok(styleElement.textContent.includes("dotted"));
       });
     });
 
     describe("when there is an error watching the user stylesheet", () => {
       let addErrorHandler = null;
 
-      beforeEach(() => {
-        addErrorHandler = jasmine.createSpy();
-        spyOn(lumine.fileWatchClient, "watchFile").and.callFake(() => {
+      beforeEach((t) => {
+        addErrorHandler = t.mock.fn();
+        t.mock.method(lumine.fileWatchClient, "watchFile", () => {
           throw new Error("Unable to watch path");
         });
-        spyOn(lumine.themes, "loadStylesheet").and.returnValue("");
+        t.mock.method(lumine.themes, "loadStylesheet", () => "");
         lumine.notifications.onDidAddNotification(addErrorHandler);
       });
 
       it("creates an error notification", async () => {
         await lumine.themes.loadUserStylesheet();
-        expect(addErrorHandler).toHaveBeenCalled();
-        const note = addErrorHandler.calls.mostRecent()?.args[0];
-        expect(note?.getType()).toBe("error");
-        expect(note?.getMessage()).toBe("Unable to watch the user stylesheet");
-        expect(note?.getDetail()).toBe(
+        assert.notEqual(addErrorHandler.mock.callCount(), 0);
+        const note = addErrorHandler.mock.calls.at(-1)?.arguments[0];
+        assert.equal(note?.getType(), "error");
+        assert.equal(note?.getMessage(), "Unable to watch the user stylesheet");
+        assert.equal(
+          note?.getDetail(),
           `Path: ${lumine.styles.getUserStyleSheetPath()}\nUnable to watch path`,
         );
       });
     });
 
-    it("adds a notification when a theme's stylesheet cannot be read", async () => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
-      const addErrorHandler = jasmine.createSpy();
+    it("adds a notification when a theme's stylesheet cannot be read", async (t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
+      const addErrorHandler = t.mock.fn();
       lumine.notifications.onDidAddNotification(addErrorHandler);
       await lumine.packages.activatePackage("theme-with-invalid-styles").catch(() => {});
-      expect(addErrorHandler.calls.count()).toBe(1);
-      expect(addErrorHandler.calls.argsFor(0)[0].message).toContain(
-        "Failed to activate the theme-with-invalid-styles theme",
+      assert.equal(addErrorHandler.mock.callCount(), 1);
+      assert.ok(
+        addErrorHandler.mock.calls[0].arguments[0].message.includes(
+          "Failed to activate the theme-with-invalid-styles theme",
+        ),
       );
     });
 
-    it("reloads a theme's stylesheets when its package is reactivated", async () => {
+    it("reloads a theme's stylesheets when its package is reactivated", async (t) => {
       const pack = lumine.packages.loadPackage("theme-with-ui-variables");
-      spyOn(pack, "loadStylesheets").and.callThrough();
+      t.mock.method(pack, "loadStylesheets");
 
       await lumine.packages.activatePackage(pack.name);
       await lumine.packages.deactivatePackage(pack.name);
       await lumine.packages.activatePackage(pack.name);
 
-      expect(pack.loadStylesheets.calls.count()).toBe(2);
+      assert.equal(pack.loadStylesheets.mock.callCount(), 2);
     });
   });
 
   describe("when a non-existent theme is present in the config", () => {
     beforeEach(async () => {
-      console.warn.calls.reset();
+      console.warn.mock.resetCalls();
       lumine.packages.loadPackage("one-theme");
       lumine.themes.systemThemeQuery = { matches: true, addEventListener() {} };
       setActiveThemes(["non-existent-dark-ui", "non-existent-dark-syntax"]);
@@ -653,10 +694,10 @@ describe("lumine.themes", () => {
 
     it("uses the bundled night UI and syntax themes and logs a warning", () => {
       const activeThemeNames = lumine.themes.getActiveThemeNames();
-      expect(console.warn.calls.count()).toBe(2);
-      expect(activeThemeNames.length).toBe(2);
-      expect(activeThemeNames).toContain("one-night-ui");
-      expect(activeThemeNames).toContain("one-night-syntax");
+      assert.equal(console.warn.mock.callCount(), 2);
+      assert.equal(activeThemeNames.length, 2);
+      assert.ok(activeThemeNames.includes("one-night-ui"));
+      assert.ok(activeThemeNames.includes("one-night-syntax"));
     });
   });
 
@@ -675,9 +716,9 @@ describe("lumine.themes", () => {
 
       it("uses the enabled themes", () => {
         const activeThemeNames = lumine.themes.getActiveThemeNames();
-        expect(activeThemeNames.length).toBe(2);
-        expect(activeThemeNames).toContain("one-day-ui");
-        expect(activeThemeNames).toContain("one-night-syntax");
+        assert.equal(activeThemeNames.length, 2);
+        assert.ok(activeThemeNames.includes("one-day-ui"));
+        assert.ok(activeThemeNames.includes("one-night-syntax"));
       });
     });
 
@@ -690,9 +731,9 @@ describe("lumine.themes", () => {
 
       it("falls back to the bundled pair for the current mode", () => {
         const activeThemeNames = lumine.themes.getActiveThemeNames();
-        expect(activeThemeNames.length).toBe(2);
-        expect(activeThemeNames).toContain("one-night-ui");
-        expect(activeThemeNames).toContain("one-night-syntax");
+        assert.equal(activeThemeNames.length, 2);
+        assert.ok(activeThemeNames.includes("one-night-ui"));
+        assert.ok(activeThemeNames.includes("one-night-syntax"));
       });
     });
 
@@ -705,7 +746,7 @@ describe("lumine.themes", () => {
 
       it("runs the syntax theme alone without auto-completing the pair", () => {
         const activeThemeNames = lumine.themes.getActiveThemeNames();
-        expect(activeThemeNames).toEqual(["one-day-syntax"]);
+        assert.deepEqual(activeThemeNames, ["one-day-syntax"]);
       });
     });
 
@@ -718,7 +759,7 @@ describe("lumine.themes", () => {
 
       it("runs the UI theme alone without auto-completing the pair", () => {
         const activeThemeNames = lumine.themes.getActiveThemeNames();
-        expect(activeThemeNames).toEqual(["one-day-ui"]);
+        assert.deepEqual(activeThemeNames, ["one-day-ui"]);
       });
     });
   });
@@ -728,26 +769,29 @@ describe("lumine.themes", () => {
       lumine.packages.loadPackage("multi-theme-package");
 
       let themePack = lumine.themes.getThemePacks().find(({ name }) => name === "Multi Alpha");
-      expect(themePack.light).toEqual(["multi-alpha-ui", "multi-alpha-syntax"]);
-      expect(themePack.dark).toEqual(["multi-alpha-ui", "multi-alpha-syntax"]);
-      expect(
+      assert.deepEqual(themePack.light, ["multi-alpha-ui", "multi-alpha-syntax"]);
+      assert.deepEqual(themePack.dark, ["multi-alpha-ui", "multi-alpha-syntax"]);
+      assert.equal(
         lumine.packages.getLoadedPackage("multi-alpha-ui").metadata.themePacks,
-      ).toBeUndefined();
+        undefined,
+      );
 
       await lumine.packages.deactivatePackage("multi-theme-package");
-      expect(
+      assert.notEqual(
         lumine.themes.getThemePacks().find(({ name }) => name === "Multi Alpha"),
-      ).toBeDefined();
+        undefined,
+      );
 
       await lumine.packages.unloadPackage("multi-theme-package");
-      expect(
+      assert.equal(
         lumine.themes.getThemePacks().find(({ name }) => name === "Multi Alpha"),
-      ).toBeUndefined();
+        undefined,
+      );
 
       lumine.packages.loadPackage("multi-theme-package");
       await lumine.packages.activatePackage("multi-theme-package");
       themePack = lumine.themes.getThemePacks().find(({ name }) => name === "Multi Alpha");
-      expect(themePack).toBeDefined();
+      assert.notEqual(themePack, undefined);
     });
 
     it("registers each entry of the themes array as a loaded theme package", () => {
@@ -756,19 +800,19 @@ describe("lumine.themes", () => {
       // The containing package loads as a normal package (so its main and
       // configSchema apply); the entries load as virtual theme packages.
       const container = lumine.packages.getLoadedPackage("multi-theme-package");
-      expect(container).toBeDefined();
-      expect(container.isTheme()).toBeFalsy();
+      assert.notEqual(container, undefined);
+      assert.ok(!container.isTheme());
 
       const uiTheme = lumine.packages.getLoadedPackage("multi-alpha-ui");
       const syntaxTheme = lumine.packages.getLoadedPackage("multi-alpha-syntax");
-      expect(uiTheme).toBeDefined();
-      expect(syntaxTheme).toBeDefined();
-      expect(uiTheme.isTheme()).toBeTruthy();
-      expect(syntaxTheme.isTheme()).toBeTruthy();
-      expect(uiTheme.getType()).toBe("theme");
-      expect(syntaxTheme.getType()).toBe("theme");
-      expect(uiTheme.metadata.theme).toBe("ui");
-      expect(syntaxTheme.metadata.theme).toBe("syntax");
+      assert.notEqual(uiTheme, undefined);
+      assert.notEqual(syntaxTheme, undefined);
+      assert.ok(uiTheme.isTheme());
+      assert.ok(syntaxTheme.isTheme());
+      assert.equal(uiTheme.getType(), "theme");
+      assert.equal(syntaxTheme.getType(), "theme");
+      assert.equal(uiTheme.metadata.theme, "ui");
+      assert.equal(syntaxTheme.metadata.theme, "syntax");
     });
 
     it("unloads virtual themes with their owning package", async () => {
@@ -778,10 +822,10 @@ describe("lumine.themes", () => {
 
       await lumine.packages.unloadPackage("multi-theme-package");
 
-      expect(lumine.packages.getLoadedPackage("multi-alpha-ui")).toBeUndefined();
-      expect(lumine.packages.getLoadedPackage("multi-alpha-syntax")).toBeUndefined();
-      expect(oldUiTheme.lifecycleState).toBe("unloaded");
-      expect(oldSyntaxTheme.lifecycleState).toBe("unloaded");
+      assert.equal(lumine.packages.getLoadedPackage("multi-alpha-ui"), undefined);
+      assert.equal(lumine.packages.getLoadedPackage("multi-alpha-syntax"), undefined);
+      assert.equal(oldUiTheme.lifecycleState, "unloaded");
+      assert.equal(oldSyntaxTheme.lifecycleState, "unloaded");
     });
 
     it("recreates and reactivates configured virtual themes after replacement", async () => {
@@ -798,13 +842,13 @@ describe("lumine.themes", () => {
 
       const newUiTheme = lumine.packages.getLoadedPackage("multi-alpha-ui");
       const newSyntaxTheme = lumine.packages.getLoadedPackage("multi-alpha-syntax");
-      expect(newUiTheme).not.toBe(oldUiTheme);
-      expect(newSyntaxTheme).not.toBe(oldSyntaxTheme);
-      expect(lumine.packages.isPackageActive("multi-alpha-ui")).toBe(true);
-      expect(lumine.packages.isPackageActive("multi-alpha-syntax")).toBe(true);
-      expect(Number.isFinite(newUiTheme.activateTime)).toBe(true);
-      expect(Number.isFinite(newSyntaxTheme.activateTime)).toBe(true);
-      expect(document.querySelectorAll('style[priority="1"]')).not.toHaveLength(0);
+      assert.notEqual(newUiTheme, oldUiTheme);
+      assert.notEqual(newSyntaxTheme, oldSyntaxTheme);
+      assert.equal(lumine.packages.isPackageActive("multi-alpha-ui"), true);
+      assert.equal(lumine.packages.isPackageActive("multi-alpha-syntax"), true);
+      assert.equal(Number.isFinite(newUiTheme.activateTime), true);
+      assert.equal(Number.isFinite(newSyntaxTheme.activateTime), true);
+      assert.notEqual(document.querySelectorAll('style[priority="1"]').length, 0);
     });
 
     it("loads extended styles before the theme's own override styles", () => {
@@ -813,25 +857,23 @@ describe("lumine.themes", () => {
       const uiTheme = lumine.packages.getLoadedPackage("multi-alpha-ui");
       const stylesheetPaths = uiTheme.getStylesheetPaths();
 
-      expect(stylesheetPaths.map((stylesheetPath) => path.basename(stylesheetPath))).toEqual([
-        "base.css",
-        "inherited.css",
-        "variables.css",
-        "base.css",
-        "variables.css",
-      ]);
-      expect(stylesheetPaths[0]).toContain("multi-theme-base-package");
-      expect(stylesheetPaths[3]).toContain("multi-theme-package");
+      assert.deepEqual(
+        stylesheetPaths.map((stylesheetPath) => path.basename(stylesheetPath)),
+        ["base.css", "inherited.css", "variables.css", "base.css", "variables.css"],
+      );
+      assert.ok(stylesheetPaths[0].includes("multi-theme-base-package"));
+      assert.ok(stylesheetPaths[3].includes("multi-theme-package"));
 
       const variablesPaths = lumine.themes.getThemeVariablesPaths("multi-alpha-ui");
-      expect(variablesPaths).toHaveLength(2);
-      expect(variablesPaths[0]).toContain("multi-theme-base-package");
-      expect(variablesPaths[1]).toContain("multi-theme-package");
+      assert.equal(variablesPaths.length, 2);
+      assert.ok(variablesPaths[0].includes("multi-theme-base-package"));
+      assert.ok(variablesPaths[1].includes("multi-theme-package"));
 
       const syntaxTheme = lumine.packages.getLoadedPackage("multi-alpha-syntax");
-      expect(
+      assert.deepEqual(
         syntaxTheme.getStylesheetPaths().map((stylesheetPath) => path.basename(stylesheetPath)),
-      ).toEqual(["inherited.css", "index.css"]);
+        ["inherited.css", "index.css"],
+      );
     });
 
     it("activates the provided themes like any other theme", async () => {
@@ -841,12 +883,12 @@ describe("lumine.themes", () => {
       await lumine.themes.activateThemes();
 
       const activeThemeNames = lumine.themes.getActiveThemeNames();
-      expect(activeThemeNames).toContain("multi-alpha-ui");
-      expect(activeThemeNames).toContain("multi-alpha-syntax");
+      assert.ok(activeThemeNames.includes("multi-alpha-ui"));
+      assert.ok(activeThemeNames.includes("multi-alpha-syntax"));
 
       const workspaceElement = lumine.workspace.getElement();
-      expect(workspaceElement).toHaveClass("theme-multi-alpha-ui");
-      expect(workspaceElement).toHaveClass("theme-multi-alpha-syntax");
+      assert.ok(workspaceElement.classList.contains("theme-multi-alpha-ui"));
+      assert.ok(workspaceElement.classList.contains("theme-multi-alpha-syntax"));
     });
   });
 
@@ -862,23 +904,23 @@ describe("lumine.themes", () => {
       setActiveThemes(["theme-with-package-file", "theme-modern-syntax"]);
       await lumine.themes.activateThemes();
 
-      const warnings = console.warn.calls
-        .allArgs()
+      const warnings = console.warn.mock.calls
+        .map((call) => call.arguments)
         .map(([message]) => String(message))
         .filter((message) => message.includes("theme-with-package-file"));
-      expect(warnings.length).toBe(1);
-      expect(warnings[0]).toContain("variables.css");
+      assert.equal(warnings.length, 1);
+      assert.ok(warnings[0].includes("variables.css"));
     });
 
     it("says nothing about a theme that ships one", async () => {
       setActiveThemes(["theme-modern-ui", "theme-modern-syntax"]);
       await lumine.themes.activateThemes();
 
-      const warnings = console.warn.calls
-        .allArgs()
+      const warnings = console.warn.mock.calls
+        .map((call) => call.arguments)
         .map(([message]) => String(message))
         .filter((message) => message.includes("variables.css"));
-      expect(warnings).toEqual([]);
+      assert.deepEqual(warnings, []);
     });
   });
 });

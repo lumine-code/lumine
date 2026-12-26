@@ -1,9 +1,14 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant } = require("@lumine-code/underscore-plus");
+const specClock = require("../../spec/helpers/test-clock")();
 const { Emitter } = require("@lumine-code/event-kit");
-const ContextViewManager = require("../src/context-view-manager");
-const { showMenuPopup } = require("../src/menu-view");
-const MenuBarView = require("../src/menu-bar-view");
-const SelectBoxView = require("../src/select-box-view");
-const ContextMenuManager = require("../src/context-menu-manager");
+const ContextViewManager = require("../../src/context-view-manager");
+const { showMenuPopup } = require("../../src/menu-view");
+const MenuBarView = require("../../src/menu-bar-view");
+const SelectBoxView = require("../../src/select-box-view");
+const ContextMenuManager = require("../../src/context-menu-manager");
 
 describe("HTML menu UI", () => {
   let contextViews, target;
@@ -19,47 +24,55 @@ describe("HTML menu UI", () => {
     target.remove();
   });
 
-  it("anchors and clamps a context view inside the viewport", () => {
-    spyOn(target, "getBoundingClientRect").and.returnValue({
-      left: window.innerWidth - 5,
-      right: window.innerWidth - 1,
-      top: window.innerHeight - 5,
-      bottom: window.innerHeight - 1,
-      width: 4,
-      height: 4,
-    });
+  it("anchors and clamps a context view inside the viewport", (t) => {
+    t.mock.method(
+      target,
+      "getBoundingClientRect",
+      constant({
+        left: window.innerWidth - 5,
+        right: window.innerWidth - 1,
+        top: window.innerHeight - 5,
+        bottom: window.innerHeight - 1,
+        width: 4,
+        height: 4,
+      }),
+    );
     const handle = contextViews.show({
       anchor: target,
       render(surface) {
-        spyOn(surface, "getBoundingClientRect").and.returnValue({ width: 120, height: 80 });
+        t.mock.method(surface, "getBoundingClientRect", constant({ width: 120, height: 80 }));
       },
     });
-    expect(parseFloat(handle.surface.style.left)).toBeLessThan(window.innerWidth - 120);
-    expect(parseFloat(handle.surface.style.top)).toBeLessThan(window.innerHeight - 80);
-    expect(handle.surface.dataset.placement).toBe("above");
+    assert.ok(parseFloat(handle.surface.style.left) < window.innerWidth - 120);
+    assert.ok(parseFloat(handle.surface.style.top) < window.innerHeight - 80);
+    assert.equal(handle.surface.dataset.placement, "above");
   });
 
-  it("keeps a fixed popup below its anchor and scrolls in the remaining space", () => {
+  it("keeps a fixed popup below its anchor and scrolls in the remaining space", (t) => {
     const bottom = window.innerHeight - 40;
-    spyOn(target, "getBoundingClientRect").and.returnValue({
-      left: 20,
-      right: 220,
-      top: bottom - 28,
-      bottom,
-      width: 200,
-      height: 28,
-    });
+    t.mock.method(
+      target,
+      "getBoundingClientRect",
+      constant({
+        left: 20,
+        right: 220,
+        top: bottom - 28,
+        bottom,
+        width: 200,
+        height: 28,
+      }),
+    );
     const handle = contextViews.show({
       anchor: target,
       placement: "below",
       fixedPlacement: true,
       render(surface) {
-        spyOn(surface, "getBoundingClientRect").and.returnValue({ width: 200, height: 300 });
+        t.mock.method(surface, "getBoundingClientRect", constant({ width: 200, height: 300 }));
       },
     });
-    expect(handle.surface.dataset.placement).toBe("below");
-    expect(handle.surface.style.top).toBe(`${bottom + 2}px`);
-    expect(handle.surface.style.maxHeight).toBe("30px");
+    assert.equal(handle.surface.dataset.placement, "below");
+    assert.equal(handle.surface.style.top, `${bottom + 2}px`);
+    assert.equal(handle.surface.style.maxHeight, "30px");
   });
 
   it("renders a command menu and dispatches against its explicit target", async () => {
@@ -74,8 +87,8 @@ describe("HTML menu UI", () => {
     });
     popup.element.querySelector(".menu-item").click();
     await Promise.resolve();
-    expect(dispatchCount).toBe(1);
-    expect(popup.element.isConnected).toBe(false);
+    assert.equal(dispatchCount, 1);
+    assert.equal(popup.element.isConnected, false);
     commands.dispose();
   });
 
@@ -119,7 +132,7 @@ describe("HTML menu UI", () => {
             label: "Editor",
             command: "menu-ui-spec:editor-action",
             created(event) {
-              expect(event.target).toBe(target);
+              assert.equal(event.target, target);
             },
           },
           { label: "Workspace", command: "menu-ui-spec:workspace-action" },
@@ -143,13 +156,14 @@ describe("HTML menu UI", () => {
         target.focus();
         const popup = contextMenu.showForEvent({ target });
         const [local, global, narrowed, contextual] = popup.rootList.items;
-        expect(popup.element.contains(document.activeElement)).toBe(true);
-        expect(local.enabled).toBe(origin === editor);
-        expect(local.element.getAttribute("aria-disabled")).toBe(origin === tree ? "true" : null);
-        expect(global.enabled).toBe(true);
-        expect(narrowed.enabled).toBe(origin === editor);
-        expect(contextual.enabled).toBe(true);
-        expect(local.keystrokeElement.textContent).toBe(
+        assert.equal(popup.element.contains(document.activeElement), true);
+        assert.equal(local.enabled, origin === editor);
+        assert.equal(local.element.getAttribute("aria-disabled"), origin === tree ? "true" : null);
+        assert.equal(global.enabled, true);
+        assert.equal(narrowed.enabled, origin === editor);
+        assert.equal(contextual.enabled, true);
+        assert.equal(
+          local.keystrokeElement.textContent,
           origin === tree ? "" : process.platform === "darwin" ? "⌃K" : "Ctrl+K",
         );
         if (origin === editor) {
@@ -158,9 +172,9 @@ describe("HTML menu UI", () => {
         } else {
           popup.close({ cancelled: true });
         }
-        expect(document.activeElement).toBe(origin);
+        assert.equal(document.activeElement, origin);
       }
-      expect(calls).toEqual([editor]);
+      assert.deepEqual(calls, [editor]);
     } finally {
       menu.dispose();
       bindings.dispose();
@@ -196,10 +210,10 @@ describe("HTML menu UI", () => {
     });
     try {
       const popup = contextMenu.showForEvent({ target: content });
-      expect(popup.rootList.items[0].enabled).toBe(true);
+      assert.equal(popup.rootList.items[0].enabled, true);
       popup.rootList.items[0].element.click();
       await Promise.resolve();
-      expect(calls).toEqual([content]);
+      assert.deepEqual(calls, [content]);
     } finally {
       commands.dispose();
       menu.dispose();
@@ -207,9 +221,9 @@ describe("HTML menu UI", () => {
     }
   });
 
-  it("rechecks the same command target when its handler or surface disappears", async () => {
+  it("rechecks the same command target when its handler or surface disappears", async (t) => {
     for (const removeTarget of [false, true]) {
-      const action = jasmine.createSpy("action");
+      const action = t.mock.fn();
       const commands = lumine.commands.add(target, { "menu-ui-spec:removed": action });
       const popup = showMenuPopup(contextViews, {
         target,
@@ -217,22 +231,22 @@ describe("HTML menu UI", () => {
         template: [{ label: "Removed", command: "menu-ui-spec:removed" }],
       });
       const item = popup.rootList.items[0];
-      expect(item.enabled).toBe(true);
+      assert.equal(item.enabled, true);
       if (removeTarget) target.remove();
       else commands.dispose();
       item.element.click();
       await Promise.resolve();
-      expect(action).not.toHaveBeenCalled();
+      assert.equal(action.mock.callCount(), 0);
       commands.dispose();
       document.body.appendChild(target);
     }
   });
 
-  it("cancels a context menu on native caption input without synthesizing mouse input", () => {
+  it("cancels a context menu on native caption input without synthesizing mouse input", (t) => {
     target.focus();
-    const action = jasmine.createSpy("action");
+    const action = t.mock.fn();
     const commands = lumine.commands.add(target, { "menu-ui-spec:caption-action": action });
-    const mouseDown = jasmine.createSpy("mouseDown");
+    const mouseDown = t.mock.fn();
     window.addEventListener("mousedown", mouseDown);
     let closeEvent;
     try {
@@ -243,18 +257,18 @@ describe("HTML menu UI", () => {
         template: [{ label: "Run", command: "menu-ui-spec:caption-action" }],
       });
       popup.onDidClose((event) => (closeEvent = event));
-      expect(popup.element.contains(document.activeElement)).toBe(true);
+      assert.equal(popup.element.contains(document.activeElement), true);
       const event = new Event("lumine:native-caption-mousedown", { cancelable: true });
 
-      expect(window.dispatchEvent(event)).toBe(true);
+      assert.equal(window.dispatchEvent(event), true);
 
-      expect(popup.element.isConnected).toBe(false);
-      expect(contextViews.activeHandle).toBeNull();
-      expect(closeEvent).toEqual({ cancelled: true, restoreFocus: true });
-      expect(document.activeElement).toBe(target);
-      expect(action).not.toHaveBeenCalled();
-      expect(mouseDown).not.toHaveBeenCalled();
-      expect(event.defaultPrevented).toBe(false);
+      assert.equal(popup.element.isConnected, false);
+      assert.equal(contextViews.activeHandle, null);
+      assert.deepEqual(closeEvent, { cancelled: true, restoreFocus: true });
+      assert.equal(document.activeElement, target);
+      assert.equal(action.mock.callCount(), 0);
+      assert.equal(mouseDown.mock.callCount(), 0);
+      assert.equal(event.defaultPrevented, false);
     } finally {
       window.removeEventListener("mousedown", mouseDown);
       commands.dispose();
@@ -274,7 +288,7 @@ describe("HTML menu UI", () => {
         },
       ],
     });
-    expect(popup.element.querySelector(".menu-item-keystroke").textContent).toBe("Ctrl+K");
+    assert.equal(popup.element.querySelector(".menu-item-keystroke").textContent, "Ctrl+K");
   });
 
   it("infers shortcuts only for plain commands and preserves variant dispatch details", async () => {
@@ -312,31 +326,32 @@ describe("HTML menu UI", () => {
           },
         ],
       });
-      expect(popup.rootList.items[0].keystrokeElement.textContent).toBe(
+      assert.equal(
+        popup.rootList.items[0].keystrokeElement.textContent,
         process.platform === "darwin" ? "⌃K" : "Ctrl+K",
       );
-      expect(popup.rootList.items[1].keystrokeElement.textContent).toBe("");
+      assert.equal(popup.rootList.items[1].keystrokeElement.textContent, "");
       const submenu = popup.openSubmenu(popup.rootList.items[2]);
-      expect(submenu.items.map((item) => item.keystrokeElement.textContent)).toEqual([
-        "",
-        "Custom",
-      ]);
+      assert.deepEqual(
+        submenu.items.map((item) => item.keystrokeElement.textContent),
+        ["", "Custom"],
+      );
       popup.rootList.items[1].element.click();
       await Promise.resolve();
-      expect(details).toEqual([detail]);
+      assert.deepEqual(details, [detail]);
     } finally {
       commands.dispose();
       bindings.dispose();
     }
   });
 
-  it("resolves shortcut mappings once per target and refreshes them for the next popup", () => {
+  it("resolves shortcut mappings once per target and refreshes them for the next popup", (t) => {
     target.className = "menu-ui-binding-cache";
     const commands = lumine.commands.add(target, { "menu-ui-spec:cached-action": () => {} });
     const original = lumine.keymaps.add("menu-ui-binding-cache-default", {
       ".menu-ui-binding-cache": { "ctrl-j": "menu-ui-spec:cached-action" },
     });
-    const lookup = spyOn(lumine.keymaps, "findKeyBindings").and.callThrough();
+    const lookup = t.mock.method(lumine.keymaps, "findKeyBindings");
     const options = {
       target,
       anchor: target,
@@ -353,14 +368,15 @@ describe("HTML menu UI", () => {
     try {
       const popup = showMenuPopup(contextViews, options);
       popup.openSubmenu(popup.rootList.items[2]);
-      expect(lookup).toHaveBeenCalledTimes(1);
+      assert.equal(lookup.mock.callCount(), 1);
       popup.close();
       override = lumine.keymaps.add("menu-ui-binding-cache-user", {
         ".menu-ui-binding-cache": { "ctrl-u": "menu-ui-spec:cached-action" },
       });
       const next = showMenuPopup(contextViews, options);
-      expect(lookup).toHaveBeenCalledTimes(2);
-      expect(next.rootList.items[0].keystrokeElement.textContent).toBe(
+      assert.equal(lookup.mock.callCount(), 2);
+      assert.equal(
+        next.rootList.items[0].keystrokeElement.textContent,
         process.platform === "darwin" ? "⌃U" : "Ctrl+U",
       );
       next.close();
@@ -410,14 +426,13 @@ describe("HTML menu UI", () => {
           },
         ],
       });
-      expect(popup.rootList.items.map((item) => item.keystrokeElement.textContent)).toEqual([
-        process.platform === "darwin" ? "⌃R" : "Ctrl+R",
-        "",
-        "",
-      ]);
+      assert.deepEqual(
+        popup.rootList.items.map((item) => item.keystrokeElement.textContent),
+        [process.platform === "darwin" ? "⌃R" : "Ctrl+R", "", ""],
+      );
       popup.rootList.items[0].element.click();
       await Promise.resolve();
-      expect(dispatched).toEqual([{ target, detail }]);
+      assert.deepEqual(dispatched, [{ target, detail }]);
     } finally {
       commands.dispose();
       bindings.dispose();
@@ -439,7 +454,7 @@ describe("HTML menu UI", () => {
     const options = {
       keyBindingCommand: "menu-ui-spec:shared-action",
       keyBindingTarget(invokingElement) {
-        expect(invokingElement).toBe(this);
+        assert.equal(invokingElement, this);
         return this.ownerDocument.getElementById("menu-tooltip-shared-editor");
       },
     };
@@ -449,13 +464,13 @@ describe("HTML menu UI", () => {
       const title = document.createElement("div");
       title.innerHTML = tip.getTitle();
       const label = title.querySelector(".keystroke").textContent;
-      expect(label).toBe(process.platform === "darwin" ? "⌃U" : "Ctrl+U");
+      assert.equal(label, process.platform === "darwin" ? "⌃U" : "Ctrl+U");
       const popup = showMenuPopup(contextViews, {
         target,
         anchor: target,
         template: [{ label: "Action", command: "menu-ui-spec:shared-action", ...options }],
       });
-      expect(popup.rootList.items[0].keystrokeElement.textContent).toBe(label);
+      assert.equal(popup.rootList.items[0].keystrokeElement.textContent, label);
       popup.close();
       const unscoped = lumine.tooltips.add(target, {
         title: "Action",
@@ -471,7 +486,7 @@ describe("HTML menu UI", () => {
         });
         // An unscoped tooltip can describe any binding. A command menu keeps
         // the real focus target and cannot advertise a different surface's key.
-        expect(withoutTarget.rootList.items[0].keystrokeElement.textContent).toBe("");
+        assert.equal(withoutTarget.rootList.items[0].keystrokeElement.textContent, "");
         withoutTarget.close();
       } finally {
         unscoped.dispose();
@@ -485,13 +500,13 @@ describe("HTML menu UI", () => {
         });
         try {
           title.innerHTML = lumine.tooltips.findTooltips(target).at(-1).getTitle();
-          expect(title.querySelector(".keystroke")).toBeNull();
+          assert.equal(title.querySelector(".keystroke"), null);
           const withoutEditor = showMenuPopup(contextViews, {
             target,
             anchor: target,
             template: [{ label: "Action", command: options.keyBindingCommand, keyBindingTarget }],
           });
-          expect(withoutEditor.rootList.items[0].keystrokeElement.textContent).toBe("");
+          assert.equal(withoutEditor.rootList.items[0].keystrokeElement.textContent, "");
           withoutEditor.close();
         } finally {
           suppressed.dispose();
@@ -514,31 +529,31 @@ describe("HTML menu UI", () => {
         // A fresh pointer action also clears follow-through from earlier tooltips.
         target.click();
         target.dispatchEvent(new MouseEvent("mouseenter"));
-        advanceClock(visible ? delay : delay - 1);
-        if (visible) expect(document.querySelector(".tooltip")).toHaveText("Toolbar action");
-        else expect(document.querySelector(".tooltip")).toBeNull();
+        specClock.tick(visible ? delay : delay - 1);
+        if (visible) assert.equal(document.querySelector(".tooltip").textContent, "Toolbar action");
+        else assert.equal(document.querySelector(".tooltip"), null);
 
         popup = showMenuPopup(contextViews, {
           target,
           anchor: target,
           template: [{ label: "Action", command: "spec:action" }],
         });
-        expect(document.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.querySelector(".tooltip"), null);
 
         target.dispatchEvent(new MouseEvent("mouseleave"));
         target.dispatchEvent(new MouseEvent("mouseenter"));
-        advanceClock(delay);
-        expect(document.querySelector(".tooltip")).toBeNull();
+        specClock.tick(delay);
+        assert.equal(document.querySelector(".tooltip"), null);
 
         popup.close();
-        advanceClock(delay);
-        expect(document.querySelector(".tooltip")).toBeNull();
+        specClock.tick(delay);
+        assert.equal(document.querySelector(".tooltip"), null);
         target.dispatchEvent(new MouseEvent("mouseleave"));
         target.dispatchEvent(new MouseEvent("mouseenter"));
-        advanceClock(delay - 1);
-        expect(document.querySelector(".tooltip")).toBeNull();
-        advanceClock(1);
-        expect(document.querySelector(".tooltip")).toHaveText("Toolbar action");
+        specClock.tick(delay - 1);
+        assert.equal(document.querySelector(".tooltip"), null);
+        specClock.tick(1);
+        assert.equal(document.querySelector(".tooltip").textContent, "Toolbar action");
       } finally {
         popup?.close();
         tooltip.dispose();
@@ -562,32 +577,32 @@ describe("HTML menu UI", () => {
     try {
       target.click();
       target.dispatchEvent(new MouseEvent("mouseenter"));
-      advanceClock(delay);
-      expect(document.querySelector(".tooltip")).toHaveText("Toolbar action");
+      specClock.tick(delay);
+      assert.equal(document.querySelector(".tooltip").textContent, "Toolbar action");
 
       const [fileButton, editButton] = menuBar.visibleButtons();
       menuBar.openButton(fileButton);
-      expect(document.querySelector(".tooltip")).toBeNull();
+      assert.equal(document.querySelector(".tooltip"), null);
       target.dispatchEvent(new MouseEvent("mouseleave"));
       target.dispatchEvent(new MouseEvent("mouseenter"));
-      advanceClock(delay);
-      expect(document.querySelector(".tooltip")).toBeNull();
+      specClock.tick(delay);
+      assert.equal(document.querySelector(".tooltip"), null);
 
       editButton.element.dispatchEvent(new MouseEvent("mouseenter"));
-      expect(menuBar.activeButton).toBe(editButton);
-      expect(menuBar.popup).not.toBeNull();
+      assert.equal(menuBar.activeButton, editButton);
+      assert.notEqual(menuBar.popup, null);
       target.dispatchEvent(new MouseEvent("mouseleave"));
       target.dispatchEvent(new MouseEvent("mouseenter"));
-      advanceClock(delay);
-      expect(document.querySelector(".tooltip")).toBeNull();
+      specClock.tick(delay);
+      assert.equal(document.querySelector(".tooltip"), null);
 
       menuBar.blur();
       target.dispatchEvent(new MouseEvent("mouseleave"));
       target.dispatchEvent(new MouseEvent("mouseenter"));
-      advanceClock(delay - 1);
-      expect(document.querySelector(".tooltip")).toBeNull();
-      advanceClock(1);
-      expect(document.querySelector(".tooltip")).toHaveText("Toolbar action");
+      specClock.tick(delay - 1);
+      assert.equal(document.querySelector(".tooltip"), null);
+      specClock.tick(1);
+      assert.equal(document.querySelector(".tooltip").textContent, "Toolbar action");
     } finally {
       menuBar.destroy();
       tooltip.dispose();
@@ -598,7 +613,10 @@ describe("HTML menu UI", () => {
   it("reserves an indicator column only for checkbox and radio rows", () => {
     const style = document.createElement("style");
     style.textContent = require("node:fs").readFileSync(
-      require("node:path").join(__dirname, "../static/lumine-ui/styles/menus.css"),
+      require("node:path").join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "../static/lumine-ui/styles/menus.css",
+      ),
       "utf8",
     );
     document.head.appendChild(style);
@@ -615,14 +633,14 @@ describe("HTML menu UI", () => {
       const positions = rows.map(
         (row) => row.querySelector(".menu-item-name").getBoundingClientRect().left,
       );
-      expect(positions[1]).toBe(positions[2]);
-      expect(positions[1] - positions[0]).toBe(26);
-      expect(parseFloat(getComputedStyle(rows[0]).paddingLeft)).toBe(14);
+      assert.equal(positions[1], positions[2]);
+      assert.equal(positions[1] - positions[0], 26);
+      assert.equal(parseFloat(getComputedStyle(rows[0]).paddingLeft), 14);
       const marker = rows[1].querySelector(".menu-item-indicator");
-      expect(marker.getBoundingClientRect().right).toBeLessThan(positions[1]);
-      expect(marker.getAttribute("aria-hidden")).toBe("true");
-      expect(rows[1].getAttribute("role")).toBe("menuitemcheckbox");
-      expect(rows[2].getAttribute("role")).toBe("menuitemradio");
+      assert.ok(marker.getBoundingClientRect().right < positions[1]);
+      assert.equal(marker.getAttribute("aria-hidden"), "true");
+      assert.equal(rows[1].getAttribute("role"), "menuitemcheckbox");
+      assert.equal(rows[2].getAttribute("role"), "menuitemradio");
     } finally {
       style.remove();
     }
@@ -640,18 +658,18 @@ describe("HTML menu UI", () => {
       ],
     });
     const [off, on, mixed, first, second] = popup.rootList.items;
-    expect(off.element.getAttribute("aria-checked")).toBe("false");
-    expect(off.indicatorElement.dataset.checked).toBe("false");
-    expect(off.indicatorElement.getBoundingClientRect().width).toBeGreaterThanOrEqual(16);
-    expect(mixed.indicatorElement.dataset.checked).toBe("mixed");
-    expect(first.indicatorElement.classList.contains("choice-control-radio")).toBe(true);
-    expect(second.indicatorElement.dataset.checked).toBe("true");
-    expect(second.indicatorElement.dataset.disabled).toBe("true");
+    assert.equal(off.element.getAttribute("aria-checked"), "false");
+    assert.equal(off.indicatorElement.dataset.checked, "false");
+    assert.ok(off.indicatorElement.getBoundingClientRect().width >= 16);
+    assert.equal(mixed.indicatorElement.dataset.checked, "mixed");
+    assert.equal(first.indicatorElement.classList.contains("choice-control-radio"), true);
+    assert.equal(second.indicatorElement.dataset.checked, "true");
+    assert.equal(second.indicatorElement.dataset.disabled, "true");
     popup.rootList.selectItem(off, { focus: true });
-    expect(off.element.classList.contains("selected")).toBe(true);
-    expect(off.element.getAttribute("aria-checked")).toBe("false");
-    expect(on.element.getAttribute("aria-checked")).toBe("true");
-    expect(popup.element.querySelector("input")).toBeNull();
+    assert.equal(off.element.classList.contains("selected"), true);
+    assert.equal(off.element.getAttribute("aria-checked"), "false");
+    assert.equal(on.element.getAttribute("aria-checked"), "true");
+    assert.equal(popup.element.querySelector("input"), null);
   });
 
   it("refreshes checked command aliases in an open menu and removes retired state", async () => {
@@ -666,26 +684,26 @@ describe("HTML menu UI", () => {
     });
     try {
       const item = popup.rootList.items[0];
-      expect(item.element.getAttribute("aria-checked")).toBe("false");
+      assert.equal(item.element.getAttribute("aria-checked"), "false");
       checked = true;
       lumine.commands.invalidateAvailability({ target });
       await Promise.resolve();
-      expect(item.element.getAttribute("aria-checked")).toBe("true");
-      expect(item.indicatorElement.dataset.checked).toBe("true");
+      assert.equal(item.element.getAttribute("aria-checked"), "true");
+      assert.equal(item.indicatorElement.dataset.checked, "true");
       registration.dispose();
       await Promise.resolve();
-      expect(item.element.getAttribute("role")).toBe("menuitem");
-      expect(item.element.hasAttribute("aria-checked")).toBe(false);
-      expect(item.indicatorElement).toBeNull();
+      assert.equal(item.element.getAttribute("role"), "menuitem");
+      assert.equal(item.element.hasAttribute("aria-checked"), false);
+      assert.equal(item.indicatorElement, null);
     } finally {
       registration.dispose();
     }
   });
 
-  it("refreshes an open recent-project menu after removing an entry with RMB", async () => {
+  it("refreshes an open recent-project menu after removing an entry with RMB", async (t) => {
     const paths = ["C:\\projects\\one"];
     const remainingPaths = ["C:\\projects\\two"];
-    const removeProject = spyOn(lumine.history, "removeProject").and.resolveTo();
+    const removeProject = t.mock.method(lumine.history, "removeProject", async () => undefined);
     const popup = showMenuPopup(contextViews, {
       anchor: target,
       template: [
@@ -709,17 +727,17 @@ describe("HTML menu UI", () => {
     item.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await popup.rootList.items[0].removalPromise;
 
-    expect(event.defaultPrevented).toBe(true);
-    expect(removeProject).toHaveBeenCalledWith(paths);
-    expect(removeProject).toHaveBeenCalledTimes(1);
-    expect(popup.element.isConnected).toBe(true);
-    expect(contextViews.activeHandle).toBe(popup.handle);
-    expect(popup.rootList.items.length).toBe(1);
-    expect(popup.rootList.items[0].template.commandDetail.paths).toBe(remainingPaths);
-    expect(popup.rootList.selectedItem).toBeNull();
-    expect(document.activeElement).toBe(popup.rootList.element);
-    expect(popup.element.textContent).not.toContain(paths[0]);
-    expect(popup.element.textContent).toContain(remainingPaths[0]);
+    assert.equal(event.defaultPrevented, true);
+    assert.ok(removeProject.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [paths])));
+    assert.equal(removeProject.mock.callCount(), 1);
+    assert.equal(popup.element.isConnected, true);
+    assert.equal(contextViews.activeHandle, popup.handle);
+    assert.equal(popup.rootList.items.length, 1);
+    assert.equal(popup.rootList.items[0].template.commandDetail.paths, remainingPaths);
+    assert.equal(popup.rootList.selectedItem, null);
+    assert.equal(document.activeElement, popup.rootList.element);
+    assert.ok(!popup.element.textContent.includes(paths[0]));
+    assert.ok(popup.element.textContent.includes(remainingPaths[0]));
   });
 
   it("opens nested submenus with the keyboard", () => {
@@ -731,33 +749,41 @@ describe("HTML menu UI", () => {
     });
     const parent = popup.element.querySelector(".menu-item");
     parent.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    expect(popup.element.querySelectorAll(".menu-popup-panel").length).toBe(2);
-    expect(popup.element.querySelectorAll(".menu-item")[1].classList).toContain("selected");
+    assert.equal(popup.element.querySelectorAll(".menu-popup-panel").length, 2);
+    assert.ok(popup.element.querySelectorAll(".menu-item")[1].classList.contains("selected"));
   });
 
-  it("places a right-opening submenu against the parent menu edge", () => {
+  it("places a right-opening submenu against the parent menu edge", (t) => {
     const popup = showMenuPopup(contextViews, {
       anchor: target,
       template: [{ label: "Parent", submenu: [{ label: "Child" }] }],
     });
     const parent = popup.rootList.items[0];
     const submenu = popup.openSubmenu(parent);
-    spyOn(popup.rootList.element, "getBoundingClientRect").and.returnValue({
-      left: 100,
-      right: 300,
-    });
-    spyOn(parent.element, "getBoundingClientRect").and.returnValue({ top: 100 });
-    spyOn(submenu.element, "getBoundingClientRect").and.returnValue({
-      width: 120,
-      height: 80,
-    });
+    t.mock.method(
+      popup.rootList.element,
+      "getBoundingClientRect",
+      constant({
+        left: 100,
+        right: 300,
+      }),
+    );
+    t.mock.method(parent.element, "getBoundingClientRect", constant({ top: 100 }));
+    t.mock.method(
+      submenu.element,
+      "getBoundingClientRect",
+      constant({
+        width: 120,
+        height: 80,
+      }),
+    );
 
     popup.positionSubmenu(submenu, parent);
 
-    expect(submenu.element.style.left).toBe("299px");
+    assert.equal(submenu.element.style.left, "299px");
   });
 
-  it("places a left-opening submenu against the parent menu edge", () => {
+  it("places a left-opening submenu against the parent menu edge", (t) => {
     const popup = showMenuPopup(contextViews, {
       anchor: target,
       template: [{ label: "Parent", submenu: [{ label: "Child" }] }],
@@ -765,19 +791,27 @@ describe("HTML menu UI", () => {
     const parent = popup.rootList.items[0];
     const submenu = popup.openSubmenu(parent);
     const parentLeft = window.innerWidth - 208;
-    spyOn(popup.rootList.element, "getBoundingClientRect").and.returnValue({
-      left: parentLeft,
-      right: window.innerWidth - 8,
-    });
-    spyOn(parent.element, "getBoundingClientRect").and.returnValue({ top: 100 });
-    spyOn(submenu.element, "getBoundingClientRect").and.returnValue({
-      width: 120,
-      height: 80,
-    });
+    t.mock.method(
+      popup.rootList.element,
+      "getBoundingClientRect",
+      constant({
+        left: parentLeft,
+        right: window.innerWidth - 8,
+      }),
+    );
+    t.mock.method(parent.element, "getBoundingClientRect", constant({ top: 100 }));
+    t.mock.method(
+      submenu.element,
+      "getBoundingClientRect",
+      constant({
+        width: 120,
+        height: 80,
+      }),
+    );
 
     popup.positionSubmenu(submenu, parent);
 
-    expect(submenu.element.style.left).toBe(`${parentLeft - 119}px`);
+    assert.equal(submenu.element.style.left, `${parentLeft - 119}px`);
   });
 
   it("waits for mouse movement before opening a submenu scrolled under the pointer", () => {
@@ -788,15 +822,15 @@ describe("HTML menu UI", () => {
     });
     const row = popup.element.querySelector(".menu-item");
     const list = row.closest(".menu-box");
-    expect(list.hasAttribute("data-scroll-wheel")).toBeTrue();
+    assert.equal(list.hasAttribute("data-scroll-wheel"), true);
     list.setAttribute("data-scroll-hover-muted", "");
     row.dispatchEvent(new MouseEvent("mouseenter"));
-    advanceClock(300);
-    expect(row.classList).not.toContain("open");
+    specClock.tick(300);
+    assert.ok(!row.classList.contains("open"));
     list.removeAttribute("data-scroll-hover-muted");
     row.dispatchEvent(new MouseEvent("mousemove", { clientX: 40, clientY: 50 }));
-    advanceClock(300);
-    expect(row.classList).toContain("open");
+    specClock.tick(300);
+    assert.ok(row.classList.contains("open"));
   });
 
   it("delays pointer selection while crossing toward an open submenu", () => {
@@ -807,22 +841,22 @@ describe("HTML menu UI", () => {
     });
     const parent = popup.element.querySelector(".menu-item");
     parent.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-    advanceClock(100);
+    specClock.tick(100);
     parent.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
-    advanceClock(200);
-    expect(parent.classList).not.toContain("selected");
-    expect(popup.element.querySelectorAll(".menu-popup-panel").length).toBe(1);
+    specClock.tick(200);
+    assert.ok(!parent.classList.contains("selected"));
+    assert.equal(popup.element.querySelectorAll(".menu-popup-panel").length, 1);
 
     parent.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-    advanceClock(249);
-    expect(parent.classList).not.toContain("selected");
-    expect(popup.element.querySelectorAll(".menu-popup-panel").length).toBe(1);
-    advanceClock(1);
-    expect(parent.classList).not.toContain("selected");
-    expect(parent.classList).toContain("open");
-    expect(popup.element.querySelectorAll(".menu-popup-panel").length).toBe(2);
+    specClock.tick(249);
+    assert.ok(!parent.classList.contains("selected"));
+    assert.equal(popup.element.querySelectorAll(".menu-popup-panel").length, 1);
+    specClock.tick(1);
+    assert.ok(!parent.classList.contains("selected"));
+    assert.ok(parent.classList.contains("open"));
+    assert.equal(popup.element.querySelectorAll(".menu-popup-panel").length, 2);
     parent.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
-    expect(parent.classList).toContain("open");
+    assert.ok(parent.classList.contains("open"));
   });
 
   it("does not apply pointer selection to an item without a submenu", () => {
@@ -833,8 +867,8 @@ describe("HTML menu UI", () => {
     });
     const action = popup.element.querySelector(".menu-item");
     action.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-    advanceClock(250);
-    expect(action.classList).not.toContain("selected");
+    specClock.tick(250);
+    assert.ok(!action.classList.contains("selected"));
   });
 
   it("keeps keyboard selection on an item without a submenu", () => {
@@ -845,11 +879,11 @@ describe("HTML menu UI", () => {
       template: [{ label: "Action" }],
     });
     const action = popup.element.querySelector(".menu-item");
-    expect(action.classList).toContain("selected");
+    assert.ok(action.classList.contains("selected"));
 
     action.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
 
-    expect(action.classList).toContain("selected");
+    assert.ok(action.classList.contains("selected"));
   });
 
   it("creates a menu bar from the canonical template", () => {
@@ -861,19 +895,20 @@ describe("HTML menu UI", () => {
     };
     const menuBar = new MenuBarView(fakeManager);
     document.body.appendChild(menuBar.element);
-    expect(menuBar.element.querySelectorAll(".menu-label:not(.overflow-menu-label)").length).toBe(
+    assert.equal(
+      menuBar.element.querySelectorAll(".menu-label:not(.overflow-menu-label)").length,
       1,
     );
     menuBar.focus();
     menuBar.element
       .querySelector(".menu-label")
       .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(document.querySelector("lumine-context-view.application-menu-popup")).not.toBeNull();
+    assert.notEqual(document.querySelector("lumine-context-view.application-menu-popup"), null);
     menuBar.destroy();
     emitter.dispose();
   });
 
-  it("keeps a tall application menu below the MenuBar", () => {
+  it("keeps a tall application menu below the MenuBar", (t) => {
     const emitter = new Emitter();
     const fakeManager = {
       getTemplate: () => [
@@ -891,24 +926,28 @@ describe("HTML menu UI", () => {
     const menuBar = new MenuBarView(fakeManager);
     document.body.appendChild(menuBar.element);
     const label = menuBar.element.querySelector(".menu-label:not(.overflow-menu-label)");
-    spyOn(label, "getBoundingClientRect").and.returnValue({
-      left: 20,
-      right: 120,
-      top: 0,
-      bottom: 32,
-      width: 100,
-      height: 32,
-    });
+    t.mock.method(
+      label,
+      "getBoundingClientRect",
+      constant({
+        left: 20,
+        right: 120,
+        top: 0,
+        bottom: 32,
+        width: 100,
+        height: 32,
+      }),
+    );
 
     label.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    expect(document.querySelector("lumine-context-view.application-menu-popup")).toBeNull();
+    assert.equal(document.querySelector("lumine-context-view.application-menu-popup"), null);
     label.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
     label.click();
     const surface = document.querySelector("lumine-context-view.application-menu-popup .menu-box");
 
-    expect(surface.dataset.placement).toBe("below");
-    expect(surface.style.top).toBe("34px");
-    expect(surface.style.maxHeight).toBe(`${window.innerHeight - 42}px`);
+    assert.equal(surface.dataset.placement, "below");
+    assert.equal(surface.style.top, "34px");
+    assert.equal(surface.style.maxHeight, `${window.innerHeight - 42}px`);
     menuBar.destroy();
     emitter.dispose();
   });
@@ -937,14 +976,15 @@ describe("HTML menu UI", () => {
       .querySelector("lumine-context-view.application-menu-popup .menu-box")
       .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
 
-    expect(menuBar.activeButton.element).toBe(labels[2]);
-    expect(
+    assert.equal(menuBar.activeButton.element, labels[2]);
+    assert.deepEqual(
       Array.from(labels).filter(
         (label) => label.classList.contains("focused") || label.classList.contains("open"),
       ),
-    ).toEqual([labels[2]]);
-    expect(labels[2].classList).toContain("open");
-    expect(labels[2].classList).not.toContain("focused");
+      [labels[2]],
+    );
+    assert.ok(labels[2].classList.contains("open"));
+    assert.ok(!labels[2].classList.contains("focused"));
     menuBar.destroy();
     emitter.dispose();
   });
@@ -970,16 +1010,16 @@ describe("HTML menu UI", () => {
     const firstItem = document.querySelector(
       "lumine-context-view.application-menu-popup .menu-item",
     );
-    expect(firstItem.classList).toContain("selected");
-    expect(document.activeElement).toBe(firstItem);
+    assert.ok(firstItem.classList.contains("selected"));
+    assert.equal(document.activeElement, firstItem);
 
     firstItem.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
 
-    expect(document.querySelector(".application-menu-popup .menu-item.selected")).toBeNull();
-    expect(document.activeElement).toBe(label);
-    expect(label.classList).toContain("focused");
-    expect(label.classList).toContain("open");
-    expect(menuBar.element.classList).toContain("focused");
+    assert.equal(document.querySelector(".application-menu-popup .menu-item.selected"), null);
+    assert.equal(document.activeElement, label);
+    assert.ok(label.classList.contains("focused"));
+    assert.ok(label.classList.contains("open"));
+    assert.ok(menuBar.element.classList.contains("focused"));
     menuBar.destroy();
     emitter.dispose();
   });
@@ -997,7 +1037,7 @@ describe("HTML menu UI", () => {
     document.body.dispatchEvent(
       new KeyboardEvent("keydown", { key: "f", altKey: true, bubbles: true }),
     );
-    expect(document.querySelector("lumine-context-view.application-menu-popup")).toBeNull();
+    assert.equal(document.querySelector("lumine-context-view.application-menu-popup"), null);
     menuBar.destroy();
     emitter.dispose();
   });
@@ -1021,7 +1061,7 @@ describe("HTML menu UI", () => {
     document.body.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Alt", altKey: true, bubbles: true }),
     );
-    expect(menuBar.element.classList).toContain("no-menu-bar");
+    assert.ok(menuBar.element.classList.contains("no-menu-bar"));
     document.body.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "Alt",
@@ -1035,14 +1075,14 @@ describe("HTML menu UI", () => {
     const labels = menuBar.element.querySelectorAll(
       ".menu-label:not(.overflow-menu-label):not(.overflowed)",
     );
-    expect(document.activeElement).toBe(labels[0]);
-    expect(menuBar.element.classList).toContain("focused");
-    expect(menuBar.element.classList).not.toContain("no-menu-bar");
+    assert.equal(document.activeElement, labels[0]);
+    assert.ok(menuBar.element.classList.contains("focused"));
+    assert.ok(!menuBar.element.classList.contains("no-menu-bar"));
 
     document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
 
-    expect(menuBar.activeButton.element).toBe(labels[1]);
-    expect(menuBar.popup).not.toBeNull();
+    assert.equal(menuBar.activeButton.element, labels[1]);
+    assert.notEqual(menuBar.popup, null);
     menuBar.destroy();
     emitter.dispose();
   });
@@ -1073,18 +1113,20 @@ describe("HTML menu UI", () => {
     );
     document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", bubbles: true }));
 
-    expect(document.activeElement).not.toBe(
+    assert.notEqual(
+      document.activeElement,
       menuBar.element.querySelector(".menu-label:not(.overflow-menu-label)"),
     );
-    expect(menuBar.element.classList).not.toContain("focused");
-    expect(menuBar.element.classList).toContain("no-menu-bar");
+    assert.ok(!menuBar.element.classList.contains("focused"));
+    assert.ok(menuBar.element.classList.contains("no-menu-bar"));
     wheelTarget.remove();
 
     document.body.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Alt", altKey: true, bubbles: true }),
     );
     document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", bubbles: true }));
-    expect(document.activeElement).toBe(
+    assert.equal(
+      document.activeElement,
       menuBar.element.querySelector(".menu-label:not(.overflow-menu-label)"),
     );
     menuBar.destroy();
@@ -1135,10 +1177,10 @@ describe("HTML menu UI", () => {
     }
 
     function expectConsumedTap() {
-      expect(document.activeElement).toBe(target);
-      expect(menuBar.element.classList).not.toContain("focused");
-      expect(menuBar.element.classList).toContain("no-menu-bar");
-      expect(menuBar.popup).toBeNull();
+      assert.equal(document.activeElement, target);
+      assert.ok(!menuBar.element.classList.contains("focused"));
+      assert.ok(menuBar.element.classList.contains("no-menu-bar"));
+      assert.equal(menuBar.popup, null);
     }
 
     function expectFreshTapWorks() {
@@ -1146,8 +1188,8 @@ describe("HTML menu UI", () => {
       target.focus();
       key("keydown", "Alt", { altKey: true });
       key("keyup", "Alt");
-      expect(document.activeElement).toBe(menuBar.visibleButtons()[0].element);
-      expect(menuBar.element.classList).toContain("focused");
+      assert.equal(document.activeElement, menuBar.visibleButtons()[0].element);
+      assert.ok(menuBar.element.classList.contains("focused"));
     }
 
     it("keeps plain Alt, an unmodified mnemonic and Escape focus restoration available", () => {
@@ -1155,8 +1197,8 @@ describe("HTML menu UI", () => {
       document.activeElement.dispatchEvent(
         new KeyboardEvent("keydown", { key: "h", bubbles: true, cancelable: true }),
       );
-      expect(menuBar.activeButton).toBe(menuBar.visibleButtons()[1]);
-      expect(menuBar.popup).not.toBeNull();
+      assert.equal(menuBar.activeButton, menuBar.visibleButtons()[1]);
+      assert.notEqual(menuBar.popup, null);
       document.activeElement.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
@@ -1190,23 +1232,23 @@ describe("HTML menu UI", () => {
       });
     }
 
-    it("removes its global Alt observers when destroyed", () => {
-      const keydown = spyOn(menuBar, "onKeyDown").and.callThrough();
-      const keyup = spyOn(menuBar, "onKeyUp").and.callThrough();
-      const wheel = spyOn(menuBar, "onWheel").and.callThrough();
-      const mousedown = spyOn(menuBar, "onMouseDown").and.callThrough();
+    it("removes its global Alt observers when destroyed", (t) => {
+      const keydown = t.mock.method(menuBar, "onKeyDown");
+      const keyup = t.mock.method(menuBar, "onKeyUp");
+      const wheel = t.mock.method(menuBar, "onWheel");
+      const mousedown = t.mock.method(menuBar, "onMouseDown");
       menuBar.destroy();
       key("keydown", "Alt", { altKey: true });
       key("keyup", "Alt");
       target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, altKey: true }));
       target.dispatchEvent(new WheelEvent("wheel", { bubbles: true, altKey: true }));
 
-      expect(keydown).not.toHaveBeenCalled();
-      expect(keyup).not.toHaveBeenCalled();
-      expect(wheel).not.toHaveBeenCalled();
-      expect(mousedown).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(target);
-      expect(menuBar.element.isConnected).toBe(false);
+      assert.equal(keydown.mock.callCount(), 0);
+      assert.equal(keyup.mock.callCount(), 0);
+      assert.equal(wheel.mock.callCount(), 0);
+      assert.equal(mousedown.mock.callCount(), 0);
+      assert.equal(document.activeElement, target);
+      assert.equal(menuBar.element.isConnected, false);
     });
   });
 
@@ -1219,13 +1261,13 @@ describe("HTML menu UI", () => {
     };
     const menuBar = new MenuBarView(fakeManager, { autoHide: true });
     document.body.appendChild(menuBar.element);
-    expect(menuBar.element.classList).toContain("no-menu-bar");
+    assert.ok(menuBar.element.classList.contains("no-menu-bar"));
 
     menuBar.reveal();
-    expect(menuBar.element.classList).not.toContain("no-menu-bar");
+    assert.ok(!menuBar.element.classList.contains("no-menu-bar"));
     target.click();
 
-    expect(menuBar.element.classList).toContain("no-menu-bar");
+    assert.ok(menuBar.element.classList.contains("no-menu-bar"));
     menuBar.destroy();
     emitter.dispose();
   });
@@ -1249,20 +1291,20 @@ describe("HTML menu UI", () => {
         menuBar.focus();
         menuBar.openButton(menuBar.visibleButtons()[0], { selectFirst: true });
         const popup = menuBar.popup;
-        expect(popup.element.contains(document.activeElement)).toBe(true);
-        expect(menuBar.element.classList).not.toContain("no-menu-bar");
+        assert.equal(popup.element.contains(document.activeElement), true);
+        assert.ok(!menuBar.element.classList.contains("no-menu-bar"));
 
         const event = new Event("lumine:native-caption-mousedown", { cancelable: true });
-        expect(window.dispatchEvent(event)).toBe(true);
+        assert.equal(window.dispatchEvent(event), true);
 
-        expect(popup.element.isConnected).toBe(false);
-        expect(menuBar.popup).toBeNull();
-        expect(menuBar.activeButton).toBeNull();
-        expect(menuBar.element.querySelector(".open, .focused")).toBeNull();
-        expect(menuBar.element.classList.contains("no-menu-bar")).toBe(autoHide);
-        expect(menuBar.element.classList).not.toContain("focused");
-        expect(document.activeElement).toBe(target);
-        expect(event.defaultPrevented).toBe(false);
+        assert.equal(popup.element.isConnected, false);
+        assert.equal(menuBar.popup, null);
+        assert.equal(menuBar.activeButton, null);
+        assert.equal(menuBar.element.querySelector(".open, .focused"), null);
+        assert.equal(menuBar.element.classList.contains("no-menu-bar"), autoHide);
+        assert.ok(!menuBar.element.classList.contains("focused"));
+        assert.equal(document.activeElement, target);
+        assert.equal(event.defaultPrevented, false);
       } finally {
         menuBar.destroy();
         emitter.dispose();
@@ -1284,40 +1326,40 @@ describe("HTML menu UI", () => {
     try {
       target.focus();
       menuBar.focus();
-      expect(menuBar.popup).toBeNull();
-      expect(menuBar.element.contains(document.activeElement)).toBe(true);
-      expect(menuBar.element.classList).not.toContain("no-menu-bar");
+      assert.equal(menuBar.popup, null);
+      assert.equal(menuBar.element.contains(document.activeElement), true);
+      assert.ok(!menuBar.element.classList.contains("no-menu-bar"));
 
       window.dispatchEvent(new Event("lumine:native-caption-mousedown"));
 
-      expect(menuBar.element.classList).toContain("no-menu-bar");
-      expect(menuBar.element.classList).not.toContain("focused");
-      expect(menuBar.element.querySelector(".focused")).toBeNull();
-      expect(document.activeElement).toBe(target);
+      assert.ok(menuBar.element.classList.contains("no-menu-bar"));
+      assert.ok(!menuBar.element.classList.contains("focused"));
+      assert.equal(menuBar.element.querySelector(".focused"), null);
+      assert.equal(document.activeElement, target);
     } finally {
       menuBar.destroy();
       emitter.dispose();
     }
   });
 
-  it("removes native caption listeners when a context view and MenuBar are destroyed", () => {
+  it("removes native caption listeners when a context view and MenuBar are destroyed", (t) => {
     const handle = contextViews.show({ anchor: target, render() {} });
-    const close = spyOn(handle, "close").and.callThrough();
+    const close = t.mock.method(handle, "close");
     handle.destroy();
-    close.calls.reset();
+    close.mock.resetCalls();
     const emitter = new Emitter();
     const menuBar = new MenuBarView({
       getTemplate: () => [],
       onDidChange: (callback) => emitter.on("change", callback),
     });
-    const blur = spyOn(menuBar, "blur").and.callThrough();
+    const blur = t.mock.method(menuBar, "blur");
     menuBar.destroy();
-    blur.calls.reset();
+    blur.mock.resetCalls();
     try {
       window.dispatchEvent(new Event("lumine:native-caption-mousedown"));
 
-      expect(close).not.toHaveBeenCalled();
-      expect(blur).not.toHaveBeenCalled();
+      assert.equal(close.mock.callCount(), 0);
+      assert.equal(blur.mock.callCount(), 0);
     } finally {
       emitter.dispose();
     }
@@ -1335,20 +1377,20 @@ describe("HTML menu UI", () => {
     const label = menuBar.element.querySelector(".menu-label:not(.overflow-menu-label)");
 
     label.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    expect(menuBar.popup).toBeNull();
+    assert.equal(menuBar.popup, null);
     label.click();
-    expect(menuBar.popup).not.toBeNull();
+    assert.notEqual(menuBar.popup, null);
     label.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    expect(menuBar.popup).not.toBeNull();
+    assert.notEqual(menuBar.popup, null);
     label.click();
 
-    expect(menuBar.popup).toBeNull();
-    expect(document.querySelector("lumine-context-view.application-menu-popup")).toBeNull();
+    assert.equal(menuBar.popup, null);
+    assert.equal(document.querySelector("lumine-context-view.application-menu-popup"), null);
     menuBar.destroy();
     emitter.dispose();
   });
 
-  it("loads and commits options through SelectBox", async () => {
+  it("loads and commits options through SelectBox", async (t) => {
     const fakeManager = { contextViewManager: contextViews };
     const selectBox = new SelectBoxView(fakeManager, {
       items: [{ value: "old", label: "Old" }],
@@ -1363,25 +1405,29 @@ describe("HTML menu UI", () => {
     });
     document.body.appendChild(selectBox.element);
     selectBox.element.style.fontSize = "19px";
-    spyOn(selectBox.element, "getBoundingClientRect").and.returnValue({
-      left: 20,
-      right: 340,
-      top: 20,
-      bottom: 48,
-      width: 320,
-      height: 28,
-    });
+    t.mock.method(
+      selectBox.element,
+      "getBoundingClientRect",
+      constant({
+        left: 20,
+        right: 340,
+        top: 20,
+        bottom: 48,
+        width: 320,
+        height: 28,
+      }),
+    );
     let change;
     selectBox.onDidChange((event) => (change = event));
     await selectBox.open();
     const list = document.querySelector(".select-box-list");
-    expect(list.getBoundingClientRect().width).toBe(320);
-    expect(list.style.fontSize).toBe("19px");
-    expect(getComputedStyle(list.querySelector(".select-box-option")).fontSize).toBe("19px");
+    assert.equal(list.getBoundingClientRect().width, 320);
+    assert.equal(list.style.fontSize, "19px");
+    assert.equal(getComputedStyle(list.querySelector(".select-box-option")).fontSize, "19px");
     document.querySelectorAll(".select-box-option")[1].click();
-    expect(selectBox.value).toBe("new");
-    expect(change).toEqual(jasmine.objectContaining({ value: "new", index: 1 }));
-    expect(selectBox.element.getAttribute("aria-expanded")).toBe("false");
+    assert.equal(selectBox.value, "new");
+    assert.partialDeepStrictEqual(change, { value: "new", index: 1 });
+    assert.equal(selectBox.element.getAttribute("aria-expanded"), "false");
     selectBox.destroy();
   });
 
@@ -1398,11 +1444,11 @@ describe("HTML menu UI", () => {
     selectBox.element.dispatchEvent(
       new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
     );
-    expect(selectBox.popup).toBe(popup);
+    assert.equal(selectBox.popup, popup);
 
     selectBox.element.click();
-    expect(selectBox.popup).toBeNull();
-    expect(document.querySelector(".select-box-list")).toBeNull();
+    assert.equal(selectBox.popup, null);
+    assert.equal(document.querySelector(".select-box-list"), null);
     selectBox.destroy();
   });
 });

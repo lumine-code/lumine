@@ -1,8 +1,17 @@
+const { describe, mock, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant } = require("@lumine-code/underscore-plus");
+const specClock = require("../../spec/helpers/test-clock")();
+let testMocks;
+beforeEach((t) => {
+  testMocks = t.mock;
+});
 const {
   OverlayScrollbar,
   ScrollbarActivity,
   scrollbarPresentation,
-} = require("../src/overlay-scrollbar");
+} = require("../../src/overlay-scrollbar");
 
 describe("Scrollbar activity deadline", () => {
   function clock() {
@@ -11,14 +20,12 @@ describe("Scrollbar activity deadline", () => {
     const timers = new Map();
     const window = {
       performance: { now: () => now },
-      setTimeout: jasmine.createSpy("setTimeout").and.callFake((callback, delay) => {
+      setTimeout: mock.fn((callback, delay) => {
         const handle = id++;
         timers.set(handle, { at: now + delay, callback });
         return handle;
       }),
-      clearTimeout: jasmine
-        .createSpy("clearTimeout")
-        .and.callFake((handle) => timers.delete(handle)),
+      clearTimeout: mock.fn((handle) => timers.delete(handle)),
     };
     return {
       window,
@@ -37,39 +44,50 @@ describe("Scrollbar activity deadline", () => {
     };
   }
 
-  it("extends one deadline without replacing a timer for repeated activity", () => {
+  it("extends one deadline without replacing a timer for repeated activity", (t) => {
     const time = clock();
-    const onChange = jasmine.createSpy("visibility");
+    const onChange = t.mock.fn();
     const activity = new ScrollbarActivity({ window: time.window, onChange });
     activity.reveal();
     time.tick(600);
     for (let index = 0; index < 100; index++) activity.reveal();
-    expect(time.window.setTimeout).toHaveBeenCalledTimes(1);
-    expect(time.window.clearTimeout).not.toHaveBeenCalled();
+    assert.equal(time.window.setTimeout.mock.callCount(), 1);
+    assert.equal(time.window.clearTimeout.mock.callCount(), 0);
     time.tick(699);
-    expect(activity.active).toBeTrue();
-    expect(time.timers.size).toBe(1);
+    assert.equal(activity.active, true);
+    assert.equal(time.timers.size, 1);
     time.tick(1);
-    expect(activity.active).toBeFalse();
-    expect(onChange.calls.allArgs()).toEqual([[true], [false]]);
-    expect(time.timers.size).toBe(0);
+    assert.equal(activity.active, false);
+    assert.deepEqual(
+      onChange.mock.calls.map((call) => call.arguments),
+      [[true], [false]],
+    );
+    assert.equal(time.timers.size, 0);
   });
 
-  it("clears handle zero and retires a disposed controller without callbacks", () => {
+  it("clears handle zero and retires a disposed controller without callbacks", (t) => {
     const time = clock();
-    const onChange = jasmine.createSpy("visibility");
+    const onChange = t.mock.fn();
     const activity = new ScrollbarActivity({ window: time.window, onChange });
     activity.reveal();
     activity.clear();
-    expect(time.window.clearTimeout).toHaveBeenCalledWith(0);
-    expect(onChange.calls.allArgs()).toEqual([[true], [false]]);
+    assert.ok(
+      time.window.clearTimeout.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [0])),
+    );
+    assert.deepEqual(
+      onChange.mock.calls.map((call) => call.arguments),
+      [[true], [false]],
+    );
     activity.reveal();
     activity.dispose();
     activity.reveal();
     time.tick(2000);
-    expect(activity.active).toBeFalse();
-    expect(onChange.calls.allArgs()).toEqual([[true], [false], [true]]);
-    expect(time.timers.size).toBe(0);
+    assert.equal(activity.active, false);
+    assert.deepEqual(
+      onChange.mock.calls.map((call) => call.arguments),
+      [[true], [false], [true]],
+    );
+    assert.equal(time.timers.size, 0);
   });
 });
 
@@ -85,8 +103,8 @@ describe("Shared overlay scrollbars", () => {
   });
 
   function bar(orientation = "vertical", metrics = {}) {
-    const onScroll = jasmine.createSpy("scroll");
-    const onDragChange = jasmine.createSpy("drag");
+    const onScroll = mock.fn();
+    const onDragChange = mock.fn();
     const component = new OverlayScrollbar({ document, orientation, onScroll, onDragChange });
     components.push(component);
     component.update({
@@ -97,7 +115,7 @@ describe("Shared overlay scrollbars", () => {
       thickness: 10,
       ...metrics,
     });
-    spyOn(component.element, "getBoundingClientRect").and.returnValue({ top: 10, left: 10 });
+    testMocks.method(component.element, "getBoundingClientRect", constant({ top: 10, left: 10 }));
     return { component, onScroll, onDragChange };
   }
 
@@ -117,35 +135,53 @@ describe("Shared overlay scrollbars", () => {
     it(`jumps immediately to the ${orientation} track click with a minimum-size thumb`, () => {
       const { component, onScroll, onDragChange } = bar(orientation);
       pointer(component, component.element, 50);
-      expect(component.thumbSize).toBe(20);
-      expect(onScroll).toHaveBeenCalledOnceWith(450, { jump: true });
-      expect(component.metrics.position).toBe(450);
-      expect(onDragChange).toHaveBeenCalledWith(true, 0);
+      assert.equal(component.thumbSize, 20);
+      assert.deepEqual(
+        onScroll.mock.calls.map((call) => call.arguments),
+        [[450, { jump: true }]],
+      );
+      assert.equal(component.metrics.position, 450);
+      assert.ok(
+        onDragChange.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [true, 0])),
+      );
       pointer(component, component.element, 100, "pointermove");
-      expect(onScroll).toHaveBeenCalledWith(900, { jump: false });
+      assert.ok(
+        onScroll.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [900, { jump: false }]),
+        ),
+      );
       pointer(component, component.element, 0, "pointermove");
-      expect(onScroll).toHaveBeenCalledWith(0, { jump: false });
-      expect(component.element.getBoundingClientRect).toHaveBeenCalledTimes(1);
+      assert.ok(
+        onScroll.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [0, { jump: false }])),
+      );
+      assert.equal(component.element.getBoundingClientRect.mock.callCount(), 1);
     });
 
     it(`claims the ${orientation} thumb without changing its grab offset`, () => {
       const { component, onScroll } = bar(orientation, { position: 450 });
       pointer(component, component.thumb, 45);
-      expect(onScroll).toHaveBeenCalledOnceWith(450, { jump: false });
+      assert.deepEqual(
+        onScroll.mock.calls.map((call) => call.arguments),
+        [[450, { jump: false }]],
+      );
       pointer(component, component.element, 53, "pointermove");
-      expect(onScroll).toHaveBeenCalledWith(540, { jump: false });
+      assert.ok(
+        onScroll.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [540, { jump: false }]),
+        ),
+      );
     });
   }
 
   it("keeps fractional huge-document offsets out of native scroll dimensions", () => {
     const { component } = bar("vertical", { extent: 1e12, position: 10498244.805 });
-    expect(component.metrics.position).toBe(10498244.805);
-    expect(component.element.scrollHeight).toBeLessThan(1000);
+    assert.equal(component.metrics.position, 10498244.805);
+    assert.ok(component.element.scrollHeight < 1000);
     const bounds = component.element.getBoundingClientRect;
     component.updatePosition(10498244.825);
-    expect(bounds).not.toHaveBeenCalled();
-    expect(component.metrics.position).toBe(10498244.825);
-    expect(component.element.tabIndex).toBe(-1);
+    assert.equal(bounds.mock.callCount(), 0);
+    assert.equal(component.metrics.position, 10498244.825);
+    assert.equal(component.element.tabIndex, -1);
   });
 
   it("releases an active gesture exactly once on destruction", () => {
@@ -154,11 +190,14 @@ describe("Shared overlay scrollbars", () => {
     component.destroy();
     component.destroy();
     pointer(component, component.element, 80, "pointermove");
-    expect(onDragChange.calls.allArgs()).toEqual([
-      [true, 0],
-      [false, 450],
-    ]);
-    expect(onScroll).toHaveBeenCalledTimes(1);
+    assert.deepEqual(
+      onDragChange.mock.calls.map((call) => call.arguments),
+      [
+        [true, 0],
+        [false, 450],
+      ],
+    );
+    assert.equal(onScroll.mock.callCount(), 1);
   });
 
   it("ignores release and cancellation from unrelated or retired pointers", () => {
@@ -166,11 +205,11 @@ describe("Shared overlay scrollbars", () => {
     pointer(component, component.element, 50);
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
       component.element.dispatchEvent(new PointerEvent(type, { pointerId: 2 }));
-    expect(component.drag.id).toBe(1);
-    expect(onDragChange).toHaveBeenCalledTimes(1);
+    assert.equal(component.drag.id, 1);
+    assert.equal(onDragChange.mock.callCount(), 1);
     component.element.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 }));
-    expect(component.drag).toBeNull();
-    expect(onDragChange).toHaveBeenCalledTimes(2);
+    assert.equal(component.drag, null);
+    assert.equal(onDragChange.mock.callCount(), 2);
   });
 
   function measure(controller) {
@@ -189,7 +228,7 @@ describe("Shared overlay scrollbars", () => {
     content.style.cssText = "width:900px;height:1000px";
     element.appendChild(content);
     fixture.appendChild(element);
-    jasmine.attachToDOM(fixture);
+    globalThis.attachToDOM(fixture);
     fixtures.push(fixture);
     const controller = lumine.scrollbars.attach(element, { layout: "overlay", ...options });
     components.push(controller);
@@ -202,22 +241,25 @@ describe("Shared overlay scrollbars", () => {
     for (const width of [180, 400, 300]) {
       fixture.style.width = width + "px";
       controller.manager.resizePort(controller);
-      expect(controller.horizontal.metrics.viewport).toBe(width);
-      expect(controller.horizontal.thumbSize).toBeCloseTo(((width - 10) * width) / 900, 1);
+      assert.equal(controller.horizontal.metrics.viewport, width);
+      assert.ok(
+        Math.abs(controller.horizontal.thumbSize - ((width - 10) * width) / 900) < 0.5 * 10 ** -1,
+      );
     }
   });
 
   it("overlays a DOM scrollport without wrapping content or reserving a native gutter", () => {
     const { fixture, element, content, controller } = scrollport();
-    expect(element.parentElement).toBe(fixture);
-    expect(element.firstElementChild).toBe(content);
-    expect(element.offsetWidth).toBe(element.clientWidth);
-    expect(controller.layer.parentElement).toBe(fixture);
-    expect(controller.layer.getBoundingClientRect().width).toBe(300);
-    expect(controller.vertical.element.getBoundingClientRect().right).toBe(
+    assert.equal(element.parentElement, fixture);
+    assert.equal(element.firstElementChild, content);
+    assert.equal(element.offsetWidth, element.clientWidth);
+    assert.equal(controller.layer.parentElement, fixture);
+    assert.equal(controller.layer.getBoundingClientRect().width, 300);
+    assert.equal(
+      controller.vertical.element.getBoundingClientRect().right,
       element.getBoundingClientRect().right,
     );
-    expect(controller.horizontal.metrics.trackSize).toBe(290);
+    assert.equal(controller.horizontal.metrics.trackSize, 290);
   });
 
   for (const [direction, nested] of [
@@ -259,20 +301,20 @@ describe("Shared overlay scrollbars", () => {
         const horizontal = controller.horizontal.element.getBoundingClientRect();
 
         // Check the paint geometry before delivering observers or a document update.
-        expect(port.width).not.toBe(initial.width);
-        expect(port.height).not.toBe(initial.height);
-        expect(controller.geometry).toBe(published);
-        expect(vertical.top).toBe(top);
-        expect(vertical.bottom).toBe(bottom);
-        expect(horizontal.bottom).toBe(bottom);
+        assert.notEqual(port.width, initial.width);
+        assert.notEqual(port.height, initial.height);
+        assert.equal(controller.geometry, published);
+        assert.equal(vertical.top, top);
+        assert.equal(vertical.bottom, bottom);
+        assert.equal(horizontal.bottom, bottom);
         if (direction === "rtl") {
-          expect(vertical.left).toBe(left);
-          expect(horizontal.left).toBe(vertical.right);
-          expect(horizontal.right).toBe(right);
+          assert.equal(vertical.left, left);
+          assert.equal(horizontal.left, vertical.right);
+          assert.equal(horizontal.right, right);
         } else {
-          expect(vertical.right).toBe(right);
-          expect(horizontal.left).toBe(left);
-          expect(horizontal.right).toBe(vertical.left);
+          assert.equal(vertical.right, right);
+          assert.equal(horizontal.left, left);
+          assert.equal(horizontal.right, vertical.left);
         }
       }
     });
@@ -290,17 +332,17 @@ describe("Shared overlay scrollbars", () => {
     fixture.appendChild(dependent);
     measure(controller);
 
-    expect(getComputedStyle(element).anchorName).toBe("--authored-scrollport");
-    expect(element.style.anchorName).toBe("");
-    expect(dependent.getBoundingClientRect().left).toBe(element.getBoundingClientRect().right);
-    expect(dependent.getBoundingClientRect().top).toBe(element.getBoundingClientRect().bottom);
+    assert.equal(getComputedStyle(element).anchorName, "--authored-scrollport");
+    assert.equal(element.style.anchorName, "");
+    assert.equal(dependent.getBoundingClientRect().left, element.getBoundingClientRect().right);
+    assert.equal(dependent.getBoundingClientRect().top, element.getBoundingClientRect().bottom);
 
     controller.destroy();
     fixture.style.width = "240px";
-    expect(controller.layer.isConnected).toBeFalse();
-    expect(getComputedStyle(element).anchorName).toBe("--authored-scrollport");
-    expect(dependent.getBoundingClientRect().left).toBe(element.getBoundingClientRect().right);
-    expect(dependent.getBoundingClientRect().top).toBe(element.getBoundingClientRect().bottom);
+    assert.equal(controller.layer.isConnected, false);
+    assert.equal(getComputedStyle(element).anchorName, "--authored-scrollport");
+    assert.equal(dependent.getBoundingClientRect().left, element.getBoundingClientRect().right);
+    assert.equal(dependent.getBoundingClientRect().top, element.getBoundingClientRect().bottom);
   });
 
   for (const direction of ["ltr", "rtl"]) {
@@ -312,20 +354,21 @@ describe("Shared overlay scrollbars", () => {
         const bounds = element.getBoundingClientRect();
         const vertical = controller.vertical.element.getBoundingClientRect();
         const horizontal = controller.horizontal.element.getBoundingClientRect();
-        expect(vertical.height).toBe(bounds.height);
-        expect(vertical.bottom).toBe(bounds.bottom);
-        expect(horizontal.width).toBe(element.clientWidth - (layout === "overlay" ? 10 : 0));
-        expect(direction === "rtl" ? horizontal.left : horizontal.right).toBe(
+        assert.equal(vertical.height, bounds.height);
+        assert.equal(vertical.bottom, bounds.bottom);
+        assert.equal(horizontal.width, element.clientWidth - (layout === "overlay" ? 10 : 0));
+        assert.equal(
+          direction === "rtl" ? horizontal.left : horizontal.right,
           direction === "rtl" ? vertical.right : vertical.left,
         );
         const geometry = lumine.scrollbars.getGeometry(element);
-        expect(geometry.verticalTrackSize).toBe(vertical.height);
-        expect(geometry.horizontalTrackSize).toBe(horizontal.width);
-        expect(geometry.viewportHeight).toBe(bounds.height - (layout === "gutter" ? 10 : 0));
+        assert.equal(geometry.verticalTrackSize, vertical.height);
+        assert.equal(geometry.horizontalTrackSize, horizontal.width);
+        assert.equal(geometry.viewportHeight, bounds.height - (layout === "gutter" ? 10 : 0));
         const x = vertical.left + vertical.width / 2;
         const y = bounds.bottom - 2;
         const cornerTarget = document.elementFromPoint(x, y);
-        expect(cornerTarget).toBe(controller.vertical.element);
+        assert.equal(cornerTarget, controller.vertical.element);
         for (const type of ["pointerdown", "pointerup"])
           cornerTarget.dispatchEvent(
             new PointerEvent(type, {
@@ -336,18 +379,18 @@ describe("Shared overlay scrollbars", () => {
               clientY: y,
             }),
           );
-        expect(element.scrollTop).toBe(element.scrollHeight - element.clientHeight);
-        expect(element.scrollLeft).toBe(0);
+        assert.equal(element.scrollTop, element.scrollHeight - element.clientHeight);
+        assert.equal(element.scrollLeft, 0);
         element.scrollTo({ top: element.scrollHeight, left: direction === "rtl" ? -10000 : 10000 });
         controller.syncPosition();
         const thumb = controller.vertical.thumb.getBoundingClientRect();
-        expect(thumb.bottom).toBeCloseTo(bounds.bottom, 0);
+        assert.ok(Math.abs(thumb.bottom - bounds.bottom) < 0.5 * 10 ** -0);
         const target = document.elementFromPoint(
           vertical.left + vertical.width / 2,
           bounds.bottom - 2,
         );
-        expect(target).toBe(controller.vertical.thumb);
-        expect(controller.horizontal.element.contains(target)).toBeFalse();
+        assert.equal(target, controller.vertical.thumb);
+        assert.equal(controller.horizontal.element.contains(target), false);
       });
     }
 
@@ -359,17 +402,17 @@ describe("Shared overlay scrollbars", () => {
         const bounds = element.getBoundingClientRect();
         const vertical = controller.vertical.element.getBoundingClientRect();
         const horizontal = controller.horizontal.element.getBoundingClientRect();
-        expect(vertical.left).toBe(edge === "left" ? bounds.left : bounds.right - 10);
-        expect(horizontal.left).toBe(bounds.left + (edge === "left" ? 10 : 0));
-        expect(horizontal.right).toBe(bounds.right - (edge === "right" ? 10 : 0));
+        assert.equal(vertical.left, edge === "left" ? bounds.left : bounds.right - 10);
+        assert.equal(horizontal.left, bounds.left + (edge === "left" ? 10 : 0));
+        assert.equal(horizontal.right, bounds.right - (edge === "right" ? 10 : 0));
         element.scrollTop = element.scrollHeight;
         controller.syncPosition();
         const target = document.elementFromPoint(
           vertical.left + vertical.width / 2,
           vertical.bottom - 2,
         );
-        expect(target).toBe(controller.vertical.thumb);
-        expect(controller.horizontal.element.contains(target)).toBeFalse();
+        assert.equal(target, controller.vertical.thumb);
+        assert.equal(controller.horizontal.element.contains(target), false);
       });
     }
 
@@ -379,29 +422,30 @@ describe("Shared overlay scrollbars", () => {
         element.style.direction = direction;
         content.style.height = "20px";
         measure(controller);
-        expect(controller.geometry.canScrollVertically).toBeFalse();
-        expect(controller.geometry.canScrollHorizontally).toBeTrue();
+        assert.equal(controller.geometry.canScrollVertically, false);
+        assert.equal(controller.geometry.canScrollHorizontally, true);
         const bounds = element.getBoundingClientRect();
         const horizontal = controller.horizontal.element.getBoundingClientRect();
         const size = kind === "document" ? 10 : 0;
-        expect(horizontal.width).toBe(element.clientWidth - size);
-        expect(horizontal.left).toBe(bounds.left + (direction === "rtl" ? size : 0));
-        expect(getComputedStyle(controller.vertical.element).visibility).toBe(
+        assert.equal(horizontal.width, element.clientWidth - size);
+        assert.equal(horizontal.left, bounds.left + (direction === "rtl" ? size : 0));
+        assert.equal(
+          getComputedStyle(controller.vertical.element).visibility,
           kind === "document" ? "visible" : "hidden",
         );
-        expect(lumine.scrollbars.getGeometry(element).horizontalTrackSize).toBe(horizontal.width);
+        assert.equal(lumine.scrollbars.getGeometry(element).horizontalTrackSize, horizontal.width);
       });
     }
   }
 
-  it("updates only the thumb during ordinary DOM scrolling", () => {
+  it("updates only the thumb during ordinary DOM scrolling", (t) => {
     const { element, controller } = scrollport();
-    const measure = spyOn(controller, "read").and.callThrough();
+    const measure = t.mock.method(controller, "read");
     element.scrollTop = 100;
     element.dispatchEvent(new Event("scroll"));
-    expect(controller.vertical.metrics.position).toBe(100);
-    expect(measure).not.toHaveBeenCalled();
-    expect(controller.vertical.thumb.style.transform).not.toBe("translateY(0px)");
+    assert.equal(controller.vertical.metrics.position, 100);
+    assert.equal(measure.mock.callCount(), 0);
+    assert.notEqual(controller.vertical.thumb.style.transform, "translateY(0px)");
   });
 
   function wheel(target, options = {}) {
@@ -415,72 +459,72 @@ describe("Shared overlay scrollbars", () => {
     return event;
   }
 
-  it("routes rail wheels through authored scrollport handlers and preserves cancellation", () => {
+  it("routes rail wheels through authored scrollport handlers and preserves cancellation", (t) => {
     const { fixture, element, controller } = scrollport();
-    const owner = jasmine.createSpy("owned wheel").and.callFake((event) => {
-      expect(event.target).toBe(element);
+    const owner = t.mock.fn((event) => {
+      assert.equal(event.target, element);
       event.preventDefault();
     });
-    const ancestor = jasmine.createSpy("ancestor wheel");
+    const ancestor = t.mock.fn();
     element.addEventListener("wheel", owner);
     fixture.addEventListener("wheel", ancestor);
     const event = wheel(controller.vertical.thumb);
-    expect(owner).toHaveBeenCalledTimes(1);
-    expect(ancestor).toHaveBeenCalledTimes(1);
-    expect(event.defaultPrevented).toBeTrue();
-    expect(element.scrollTop).toBe(0);
+    assert.equal(owner.mock.callCount(), 1);
+    assert.equal(ancestor.mock.callCount(), 1);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(element.scrollTop, 0);
   });
 
-  it("respects authored wheel ownership without applying a host's scroll twice", () => {
+  it("respects authored wheel ownership without applying a host's scroll twice", (t) => {
     const { fixture, element, controller } = scrollport();
-    const host = jasmine.createSpy("custom wheel host").and.callFake((event) => {
+    const host = t.mock.fn((event) => {
       element.scrollTop += 15;
       event.preventDefault();
     });
     fixture.addEventListener("wheel", host);
     wheel(controller.vertical.element);
-    expect(host).toHaveBeenCalledTimes(1);
-    expect(element.scrollTop).toBe(15);
+    assert.equal(host.mock.callCount(), 1);
+    assert.equal(element.scrollTop, 15);
   });
 
-  it("respects ancestor capture ownership before forwarding a rail wheel", () => {
+  it("respects ancestor capture ownership before forwarding a rail wheel", (t) => {
     const { fixture, element, controller } = scrollport();
-    const owner = jasmine.createSpy("owned wheel");
-    const capture = jasmine.createSpy("capture host").and.callFake((event) => {
+    const owner = t.mock.fn();
+    const capture = t.mock.fn((event) => {
       element.scrollTop += 15;
       event.preventDefault();
     });
     element.addEventListener("wheel", owner);
     fixture.addEventListener("wheel", capture, { capture: true });
     wheel(controller.vertical.thumb);
-    expect(capture).toHaveBeenCalledTimes(1);
-    expect(owner).not.toHaveBeenCalled();
-    expect(element.scrollTop).toBe(15);
+    assert.equal(capture.mock.callCount(), 1);
+    assert.equal(owner.mock.callCount(), 0);
+    assert.equal(element.scrollTop, 15);
   });
 
   it("ignores a rail whose owner was adopted into an inert document before cleanup", () => {
     const { element, controller } = scrollport();
     const retiredDocument = document.implementation.createHTMLDocument("");
     retiredDocument.body.appendChild(element);
-    expect(() => wheel(controller.vertical.thumb)).not.toThrow();
-    expect(element.scrollTop).toBe(0);
+    assert.doesNotThrow(() => wheel(controller.vertical.thumb));
+    assert.equal(element.scrollTop, 0);
   });
 
   it("does not apply a native default after an authored handler retires its controller", () => {
     const { element, controller } = scrollport();
     element.addEventListener("wheel", () => controller.destroy());
     wheel(controller.vertical.thumb);
-    expect(element.scrollTop).toBe(0);
+    assert.equal(element.scrollTop, 0);
   });
 
-  it("preserves a nested scrollport's propagation stop before an ancestor editor", () => {
+  it("preserves a nested scrollport's propagation stop before an ancestor editor", (t) => {
     const { fixture, element, controller } = scrollport();
-    const ancestor = jasmine.createSpy("ancestor editor");
+    const ancestor = t.mock.fn();
     element.addEventListener("wheel", (event) => event.stopPropagation());
     fixture.addEventListener("wheel", ancestor);
     wheel(controller.vertical.thumb);
-    expect(element.scrollTop).toBe(40);
-    expect(ancestor).not.toHaveBeenCalled();
+    assert.equal(element.scrollTop, 40);
+    assert.equal(ancestor.mock.callCount(), 0);
   });
 
   for (const [mode, expected] of [
@@ -488,27 +532,27 @@ describe("Shared overlay scrollbars", () => {
     [1, 40],
     [2, 360],
   ]) {
-    it(`normalizes native rail wheel mode ${mode} without reading layout`, () => {
+    it(`normalizes native rail wheel mode ${mode} without reading layout`, (t) => {
       const { element, controller } = scrollport();
       element.style.lineHeight = "20px";
       measure(controller);
-      const style = spyOn(window, "getComputedStyle").and.callThrough();
-      const read = spyOn(controller, "read").and.callThrough();
+      const style = t.mock.method(window, "getComputedStyle");
+      const read = t.mock.method(controller, "read");
       wheel(controller.vertical.thumb, { deltaY: 2, deltaMode: mode });
-      expect(element.scrollTop).toBe(expected);
-      expect(style).not.toHaveBeenCalled();
-      expect(read).not.toHaveBeenCalled();
+      assert.equal(element.scrollTop, expected);
+      assert.equal(style.mock.callCount(), 0);
+      assert.equal(read.mock.callCount(), 0);
     });
   }
 
   it("preserves horizontal and Shift wheel motion on native rails", () => {
     const { element, controller } = scrollport();
     wheel(controller.horizontal.element, { deltaX: 30, deltaY: 0 });
-    expect(element.scrollLeft).toBe(30);
+    assert.equal(element.scrollLeft, 30);
     wheel(controller.vertical.thumb, { deltaY: 25, shiftKey: true });
     const mac = /Mac/i.test(navigator.platform);
-    expect(element.scrollLeft).toBe(mac ? 30 : 55);
-    expect(element.scrollTop).toBe(mac ? 25 : 0);
+    assert.equal(element.scrollLeft, mac ? 30 : 55);
+    assert.equal(element.scrollTop, mac ? 25 : 0);
   });
 
   it("removes the wheel bridge with a retired controller", () => {
@@ -516,7 +560,7 @@ describe("Shared overlay scrollbars", () => {
     const thumb = controller.vertical.thumb;
     controller.destroy();
     wheel(thumb);
-    expect(element.scrollTop).toBe(0);
+    assert.equal(element.scrollTop, 0);
   });
 
   it("reserves space only for overflowing inline axes and detaches an empty gutter", () => {
@@ -524,39 +568,40 @@ describe("Shared overlay scrollbars", () => {
     content.style.cssText = "width:100%;height:20px";
     measure(controller);
     const visibility = (bar) => getComputedStyle(bar.element).visibility;
-    expect(element.clientWidth).toBe(300);
-    expect(element.clientHeight).toBe(180);
-    expect(controller.layer.parentNode).toBeNull();
-    expect(controller.vertical.element.isConnected).toBeFalse();
-    expect(controller.horizontal.element.isConnected).toBeFalse();
+    assert.equal(element.clientWidth, 300);
+    assert.equal(element.clientHeight, 180);
+    assert.equal(controller.layer.parentNode, null);
+    assert.equal(controller.vertical.element.isConnected, false);
+    assert.equal(controller.horizontal.element.isConnected, false);
     content.style.height = "1000px";
     measure(controller);
-    expect(element.clientWidth).toBe(290);
-    expect(element.clientHeight).toBe(180);
-    expect(controller.geometry.viewportWidth).toBe(290);
-    expect(controller.vertical.metrics.trackSize).toBe(180);
-    expect(controller.layer.classList.contains("is-persistent")).toBeTrue();
-    expect(visibility(controller.vertical)).toBe("visible");
-    expect(visibility(controller.horizontal)).toBe("hidden");
-    expect(controller.vertical.element.getBoundingClientRect().left).toBe(
+    assert.equal(element.clientWidth, 290);
+    assert.equal(element.clientHeight, 180);
+    assert.equal(controller.geometry.viewportWidth, 290);
+    assert.equal(controller.vertical.metrics.trackSize, 180);
+    assert.equal(controller.layer.classList.contains("is-persistent"), true);
+    assert.equal(visibility(controller.vertical), "visible");
+    assert.equal(visibility(controller.horizontal), "hidden");
+    assert.equal(
+      controller.vertical.element.getBoundingClientRect().left,
       element.getBoundingClientRect().left + element.clientWidth,
     );
     content.style.width = "900px";
     measure(controller);
-    expect(element.clientHeight).toBe(170);
-    expect(controller.horizontal.metrics.trackSize).toBe(290);
-    expect(controller.vertical.metrics.trackSize).toBe(180);
+    assert.equal(element.clientHeight, 170);
+    assert.equal(controller.horizontal.metrics.trackSize, 290);
+    assert.equal(controller.vertical.metrics.trackSize, 180);
     const bounds = element.getBoundingClientRect();
     const corner = document.elementFromPoint(bounds.right - 2, bounds.bottom - 2);
-    expect(controller.vertical.element.contains(corner)).toBeTrue();
-    expect(controller.horizontal.element.contains(corner)).toBeFalse();
+    assert.equal(controller.vertical.element.contains(corner), true);
+    assert.equal(controller.horizontal.element.contains(corner), false);
     content.style.cssText = "width:100%;height:20px";
     measure(controller);
-    expect(element.clientWidth).toBe(300);
-    expect(element.clientHeight).toBe(180);
-    expect(controller.layer.parentNode).toBeNull();
-    expect(controller.vertical.element.isConnected).toBeFalse();
-    expect(controller.horizontal.element.isConnected).toBeFalse();
+    assert.equal(element.clientWidth, 300);
+    assert.equal(element.clientHeight, 180);
+    assert.equal(controller.layer.parentNode, null);
+    assert.equal(controller.vertical.element.isConnected, false);
+    assert.equal(controller.horizontal.element.isConnected, false);
   });
 
   it("reports the same full-height gutter track before and after attaching bordered content", () => {
@@ -566,13 +611,14 @@ describe("Shared overlay scrollbars", () => {
     element.style.border = "3px solid transparent";
     element.style.padding = "4px";
     const before = lumine.scrollbars.getGeometry(element);
-    expect(before.verticalTrackSize).toBe(element.clientHeight + 10);
-    expect(before.verticalTrackSize).toBe(element.offsetHeight - 6);
+    assert.equal(before.verticalTrackSize, element.clientHeight + 10);
+    assert.equal(before.verticalTrackSize, element.offsetHeight - 6);
     const replacement = lumine.scrollbars.attach(element);
     components.push(replacement);
     replacement.write(replacement.read());
-    expect(lumine.scrollbars.getGeometry(element)).toEqual(before);
-    expect(replacement.vertical.element.getBoundingClientRect().bottom).toBe(
+    assert.deepEqual(lumine.scrollbars.getGeometry(element), before);
+    assert.equal(
+      replacement.vertical.element.getBoundingClientRect().bottom,
       element.getBoundingClientRect().bottom - 3,
     );
   });
@@ -580,18 +626,18 @@ describe("Shared overlay scrollbars", () => {
   it("uses overlay only for primary ports and keeps nested or modal content in gutters", () => {
     const { fixture, element, content } = scrollport();
     fixture.className = "item-views";
-    expect(scrollbarPresentation(element).layout).toBe("overlay");
-    expect(scrollbarPresentation(element).policy).toBe("always");
+    assert.equal(scrollbarPresentation(element).layout, "overlay");
+    assert.equal(scrollbarPresentation(element).policy, "always");
     const nested = document.createElement("div");
     nested.style.overflow = "auto";
     content.appendChild(nested);
-    expect(scrollbarPresentation(nested).layout).toBe("gutter");
+    assert.equal(scrollbarPresentation(nested).layout, "gutter");
     element.dataset.scrollbarLayout = "overlay";
-    expect(scrollbarPresentation(nested).layout).toBe("gutter");
+    assert.equal(scrollbarPresentation(nested).layout, "gutter");
     delete element.dataset.scrollbarLayout;
     fixture.classList.add("panel", "modal");
-    expect(scrollbarPresentation(element).layout).toBe("gutter");
-    expect(scrollbarPresentation(element).policy).toBe("always");
+    assert.equal(scrollbarPresentation(element).layout, "gutter");
+    assert.equal(scrollbarPresentation(element).policy, "always");
   });
 
   it("puts the RTL horizontal rail after the left gutter and reaches the right edge", () => {
@@ -600,116 +646,116 @@ describe("Shared overlay scrollbars", () => {
     measure(controller);
     const rect = controller.horizontal.element.getBoundingClientRect();
     const outer = element.getBoundingClientRect();
-    expect(rect.left).toBe(outer.left + 10);
-    expect(rect.right).toBe(outer.right);
+    assert.equal(rect.left, outer.left + 10);
+    assert.equal(rect.right, outer.right);
     const target = document.elementFromPoint(rect.right - 2, rect.top + 5);
-    expect(controller.horizontal.element.contains(target)).toBeTrue();
+    assert.equal(controller.horizontal.element.contains(target), true);
   });
 
   it("uses a utility panel preset in the center without leaking it into nested ports", () => {
     const { fixture, element, content, controller } = scrollport();
     fixture.className = "item-views";
     fixture.dataset.scrollbarKind = "panel";
-    expect(scrollbarPresentation(element).kind).toBe("panel");
-    expect(scrollbarPresentation(element).layout).toBe("overlay");
-    expect(scrollbarPresentation(element).policy).toBe("hover");
+    assert.equal(scrollbarPresentation(element).kind, "panel");
+    assert.equal(scrollbarPresentation(element).layout, "overlay");
+    assert.equal(scrollbarPresentation(element).policy, "hover");
     measure(controller);
-    expect(controller.layer.classList.contains("is-document")).toBeFalse();
-    expect(controller.layer.classList.contains("is-persistent")).toBeFalse();
+    assert.equal(controller.layer.classList.contains("is-document"), false);
+    assert.equal(controller.layer.classList.contains("is-persistent"), false);
     const nested = document.createElement("div");
     nested.style.cssText = "width:100px;height:40px;overflow:auto";
     content.appendChild(nested);
-    expect(scrollbarPresentation(nested).kind).toBe("inline");
-    expect(scrollbarPresentation(nested).layout).toBe("gutter");
-    expect(scrollbarPresentation(nested).policy).toBe("always");
+    assert.equal(scrollbarPresentation(nested).kind, "inline");
+    assert.equal(scrollbarPresentation(nested).layout, "gutter");
+    assert.equal(scrollbarPresentation(nested).policy, "always");
     element.dataset.scrollbarKind = "document";
     measure(controller);
-    expect(controller.layer.classList.contains("is-document")).toBeTrue();
-    expect(controller.layer.classList.contains("is-persistent")).toBeTrue();
+    assert.equal(controller.layer.classList.contains("is-document"), true);
+    assert.equal(controller.layer.classList.contains("is-persistent"), true);
   });
 
-  it("reveals a panel for navigation rather than static focus without changing viewport dimensions", () => {
+  it("reveals a panel for navigation rather than static focus without changing viewport dimensions", (t) => {
     const { element, content, controller } = scrollport({ kind: "panel" });
     const input = document.createElement("input");
     content.appendChild(input);
     const before = [element.clientWidth, element.clientHeight];
     input.focus();
-    spyOn(controller.owner, "matches").and.returnValue(false);
-    spyOn(controller.layer, "matches").and.returnValue(false);
+    t.mock.method(controller.owner, "matches", () => false);
+    t.mock.method(controller.layer, "matches", () => false);
     controller.syncVisibility();
-    expect(controller.layer.classList.contains("is-revealed")).toBeFalse();
-    expect(lumine.scrollbars.reveal(element)).toBeTrue();
-    expect(controller.layer.classList.contains("is-revealed")).toBeTrue();
-    expect([element.clientWidth, element.clientHeight]).toEqual(before);
+    assert.equal(controller.layer.classList.contains("is-revealed"), false);
+    assert.equal(lumine.scrollbars.reveal(element), true);
+    assert.equal(controller.layer.classList.contains("is-revealed"), true);
+    assert.deepEqual([element.clientWidth, element.clientHeight], before);
   });
 
-  it("retains hover and dragging after activity expires without measuring or publishing geometry", () => {
+  it("retains hover and dragging after activity expires without measuring or publishing geometry", (t) => {
     const { element, controller } = scrollport({ kind: "panel" });
     let hover = true;
     const matches = controller.owner.matches;
-    spyOn(controller.owner, "matches").and.callFake((selector) =>
+    t.mock.method(controller.owner, "matches", (selector) =>
       selector === ":hover" ? hover : matches.call(controller.owner, selector),
     );
-    spyOn(controller.layer, "matches").and.returnValue(false);
-    spyOn(controller, "read").and.callThrough();
-    const callback = jasmine.createSpy("geometry");
+    t.mock.method(controller.layer, "matches", () => false);
+    t.mock.method(controller, "read");
+    const callback = t.mock.fn();
     controller.callbacks.add(callback);
     const geometry = controller.publicGeometry;
     for (let index = 0; index < 100; index++) lumine.scrollbars.reveal(element);
     controller.activity.clear();
-    expect(controller.layer.classList.contains("is-revealed")).toBeTrue();
+    assert.equal(controller.layer.classList.contains("is-revealed"), true);
     hover = false;
     controller.vertical.drag = { id: 1 };
     controller.syncVisibility();
-    expect(controller.layer.classList.contains("is-revealed")).toBeTrue();
+    assert.equal(controller.layer.classList.contains("is-revealed"), true);
     controller.vertical.drag = null;
     controller.syncVisibility();
-    expect(controller.layer.classList.contains("is-revealed")).toBeFalse();
-    expect(controller.publicGeometry).toBe(geometry);
-    expect(controller.read).not.toHaveBeenCalled();
-    expect(callback).not.toHaveBeenCalled();
+    assert.equal(controller.layer.classList.contains("is-revealed"), false);
+    assert.equal(controller.publicGeometry, geometry);
+    assert.equal(controller.read.mock.callCount(), 0);
+    assert.equal(callback.mock.callCount(), 0);
   });
 
-  it("projects native scrolling without starting navigation activity", () => {
+  it("projects native scrolling without starting navigation activity", (t) => {
     const { element, controller } = scrollport({ kind: "panel" });
-    spyOn(controller.activity, "reveal").and.callThrough();
+    t.mock.method(controller.activity, "reveal");
     element.scrollTop = 100;
     element.dispatchEvent(new Event("scroll"));
-    expect(controller.vertical.metrics.position).toBe(100);
+    assert.equal(controller.vertical.metrics.position, 100);
     element.dispatchEvent(new Event("scroll"));
     element.scrollLeft = 100;
     element.dispatchEvent(new Event("scroll"));
-    expect(controller.horizontal.metrics.position).toBe(100);
-    expect(controller.activity.reveal).not.toHaveBeenCalled();
-    expect(controller.activity.active).toBeFalse();
+    assert.equal(controller.horizontal.metrics.position, 100);
+    assert.equal(controller.activity.reveal.mock.callCount(), 0);
+    assert.equal(controller.activity.active, false);
   });
 
-  it("does not renew or cancel navigation activity when either axis scrolls", () => {
+  it("does not renew or cancel navigation activity when either axis scrolls", (t) => {
     const { element, controller } = scrollport({ kind: "panel" });
-    spyOn(window.performance, "now").and.callFake(() => Date.now());
+    t.mock.method(window.performance, "now", () => Date.now());
     lumine.scrollbars.reveal(element);
-    advanceClock(600);
+    specClock.tick(600);
     element.scrollTop = 100;
     element.scrollLeft = 100;
     element.dispatchEvent(new Event("scroll"));
-    expect(controller.activity.active).toBeTrue();
-    advanceClock(100);
-    expect(controller.activity.active).toBeFalse();
-    expect(controller.vertical.metrics.position).toBe(100);
-    expect(controller.horizontal.metrics.position).toBe(100);
+    assert.equal(controller.activity.active, true);
+    specClock.tick(100);
+    assert.equal(controller.activity.active, false);
+    assert.equal(controller.vertical.metrics.position, 100);
+    assert.equal(controller.horizontal.metrics.position, 100);
   });
 
-  it("routes common select-list navigation to its actual list scrollport", async () => {
+  it("routes common select-list navigation to its actual list scrollport", async (t) => {
     const list = lumine.workspace.buildSelectList({
       items: ["one", "two"],
       renderItem: (item) => ({ primary: item }),
     });
     const element = list.getElement();
-    jasmine.attachToDOM(element);
+    globalThis.attachToDOM(element);
     fixtures.push(element);
     components.push({ destroy: () => list.destroy() });
     await list.setQuery("");
-    spyOn(lumine.scrollbars, "reveal").and.callThrough();
+    t.mock.method(lumine.scrollbars, "reveal");
     for (const command of [
       "core:move-up",
       "core:move-down",
@@ -717,11 +763,11 @@ describe("Shared overlay scrollbars", () => {
       "core:move-to-bottom",
     ])
       lumine.commands.dispatch(element, command);
-    expect(lumine.scrollbars.reveal).toHaveBeenCalledTimes(4);
-    for (const call of lumine.scrollbars.reveal.calls.allArgs())
-      expect(call).toEqual([list.component.refs.items]);
+    assert.equal(lumine.scrollbars.reveal.mock.callCount(), 4);
+    for (const call of lumine.scrollbars.reveal.mock.calls.map((call) => call.arguments))
+      assert.deepEqual(call, [list.component.refs.items]);
     lumine.commands.dispatch(element, "unknown:navigation");
-    expect(lumine.scrollbars.reveal).toHaveBeenCalledTimes(4);
+    assert.equal(lumine.scrollbars.reveal.mock.callCount(), 4);
   });
 
   it("allocates no activity timer for persistent, gutter or nonoverflowing surfaces", () => {
@@ -731,8 +777,8 @@ describe("Shared overlay scrollbars", () => {
         content.style.cssText = "width:10px;height:10px";
         measure(controller);
       }
-      expect(lumine.scrollbars.reveal(element)).toBeFalse();
-      expect(controller.activity).toBeFalsy();
+      assert.equal(lumine.scrollbars.reveal(element), false);
+      assert.ok(!controller.activity);
     }
   });
 
@@ -740,32 +786,32 @@ describe("Shared overlay scrollbars", () => {
     const { element, content, controller } = scrollport({ kind: "panel" });
     content.style.cssText = "width:10px;height:10px";
     measure(controller);
-    expect(lumine.scrollbars.reveal(element)).toBeFalse();
-    expect(controller.activity).toBeFalsy();
+    assert.equal(lumine.scrollbars.reveal(element), false);
+    assert.ok(!controller.activity);
     content.style.height = "1000px";
     measure(controller);
-    expect(controller.activity.active).toBeTrue();
-    expect(controller.layer.classList.contains("is-revealed")).toBeTrue();
+    assert.equal(controller.activity.active, true);
+    assert.equal(controller.layer.classList.contains("is-revealed"), true);
   });
 
-  it("retains accepted navigation when a hidden panel becomes visible before its next measurement", () => {
+  it("retains accepted navigation when a hidden panel becomes visible before its next measurement", (t) => {
     const { element, controller } = scrollport({ kind: "panel" });
     element.hidden = true;
     measure(controller);
-    expect(controller.geometry.visible).toBeFalse();
-    expect(controller.activity).toBeFalsy();
+    assert.equal(controller.geometry.visible, false);
+    assert.ok(!controller.activity);
     const commands = lumine.scrollbars.navigationCommands(element, {
       "test:show-panel": () => {
         element.hidden = false;
       },
     });
-    const read = spyOn(controller, "read").and.callThrough();
+    const read = t.mock.method(controller, "read");
     commands["test:show-panel"]();
-    expect(read).not.toHaveBeenCalled();
-    expect(controller.activity).toBeFalsy();
+    assert.equal(read.mock.callCount(), 0);
+    assert.ok(!controller.activity);
     measure(controller);
-    expect(controller.geometry.visible).toBeTrue();
-    expect(controller.activity.active).toBeTrue();
+    assert.equal(controller.geometry.visible, true);
+    assert.equal(controller.activity.active, true);
   });
 
   it("disposes activity when hidden, made persistent or detached", () => {
@@ -774,34 +820,34 @@ describe("Shared overlay scrollbars", () => {
     const activity = controller.activity;
     element.hidden = true;
     measure(controller);
-    expect(activity.disposed).toBeTrue();
-    expect(activity.timer).toBeNull();
+    assert.equal(activity.disposed, true);
+    assert.equal(activity.timer, null);
     element.hidden = false;
     measure(controller);
     lumine.scrollbars.reveal(element);
     const next = controller.activity;
     controller.options.policy = "always";
     measure(controller);
-    expect(next.disposed).toBeTrue();
-    expect(lumine.scrollbars.reveal(element)).toBeFalse();
+    assert.equal(next.disposed, true);
+    assert.equal(lumine.scrollbars.reveal(element), false);
     controller.options.policy = "hover";
     measure(controller);
     const last = controller.activity;
     lumine.scrollbars.reveal(element);
     controller.destroy();
-    expect(last.disposed).toBeTrue();
-    expect(last.timer).toBeNull();
+    assert.equal(last.disposed, true);
+    assert.equal(last.timer, null);
   });
 
   it("places RTL menu tracks on the left and maps negative native horizontal offsets", () => {
     const { element, controller } = scrollport();
     element.style.direction = "rtl";
     measure(controller);
-    expect(controller.layer.classList.contains("is-left")).toBeTrue();
-    expect(controller.horizontal.metrics.position).toBe(600);
+    assert.equal(controller.layer.classList.contains("is-left"), true);
+    assert.equal(controller.horizontal.metrics.position, 600);
     element.scrollLeft = -300;
     element.dispatchEvent(new Event("scroll"));
-    expect(controller.horizontal.metrics.position).toBe(300);
+    assert.equal(controller.horizontal.metrics.position, 300);
   });
 
   it("keeps fixed popup tracks in their own stacking context and actual hit region", () => {
@@ -812,11 +858,11 @@ describe("Shared overlay scrollbars", () => {
       "position:fixed;left:40px;top:40px;width:200px;height:100px;overflow:auto";
     measure(controller);
     controller.layer.classList.add("is-revealed");
-    expect(controller.layer.parentElement).toBe(fixture);
-    expect(element.nextSibling).toBe(controller.layer);
+    assert.equal(controller.layer.parentElement, fixture);
+    assert.equal(element.nextSibling, controller.layer);
     const rect = controller.vertical.element.getBoundingClientRect();
     const target = document.elementFromPoint(rect.left + 5, rect.top + 60);
-    expect(controller.vertical.element.contains(target)).toBeTrue();
+    assert.equal(controller.vertical.element.contains(target), true);
   });
 
   it("keeps a panel rail above sticky content without changing its viewport range", () => {
@@ -828,10 +874,10 @@ describe("Shared overlay scrollbars", () => {
     controller.layer.classList.add("is-revealed");
     const track = controller.vertical.element;
     const rect = track.getBoundingClientRect();
-    expect(rect.top).toBe(element.getBoundingClientRect().top);
-    expect(rect.height).toBe(180);
+    assert.equal(rect.top, element.getBoundingClientRect().top);
+    assert.equal(rect.height, 180);
     const target = document.elementFromPoint(rect.right - 3, rect.top + 40);
-    expect(track.contains(target)).toBeTrue();
+    assert.equal(track.contains(target), true);
     target.dispatchEvent(
       new PointerEvent("pointerdown", {
         button: 0,
@@ -843,7 +889,7 @@ describe("Shared overlay scrollbars", () => {
         cancelable: true,
       }),
     );
-    expect(element.scrollTop).toBe(element.scrollHeight - element.clientHeight);
+    assert.equal(element.scrollTop, element.scrollHeight - element.clientHeight);
   });
 
   it("scrolls an actual popup track without dismissing the popup or choosing an option", async () => {
@@ -865,7 +911,7 @@ describe("Shared overlay scrollbars", () => {
     const x = rect.left + rect.width / 2,
       y = rect.top + rect.height * 0.75;
     const target = document.elementFromPoint(x, y);
-    expect(controller.vertical.element.contains(target)).toBeTrue();
+    assert.equal(controller.vertical.element.contains(target), true);
     target.dispatchEvent(
       new PointerEvent("pointerdown", {
         button: 0,
@@ -880,18 +926,18 @@ describe("Shared overlay scrollbars", () => {
     target.dispatchEvent(
       new MouseEvent("mousedown", { button: 0, buttons: 1, clientX: x, clientY: y, bubbles: true }),
     );
-    expect(list.isConnected).toBeTrue();
-    expect(list.scrollTop).toBeGreaterThan(0);
-    expect(select.value).toBe("0");
+    assert.equal(list.isConnected, true);
+    assert.ok(list.scrollTop > 0);
+    assert.equal(select.value, "0");
   });
 
   it("keeps marker geometry independent of the active editor", () => {
     const { element } = scrollport();
     const geometry = lumine.scrollbars.getGeometry(element);
-    expect(geometry.viewportWidth).toBe(300);
-    expect(geometry.viewportHeight).toBe(180);
-    expect(geometry.scrollHeight).toBe(1010);
-    expect(geometry.verticalSize).toBe(10);
+    assert.equal(geometry.viewportWidth, 300);
+    assert.equal(geometry.viewportHeight, 180);
+    assert.equal(geometry.scrollHeight, 1010);
+    assert.equal(geometry.verticalSize, 10);
   });
 
   it("resolves relative theme thickness before computing layout and hit areas", () => {
@@ -899,12 +945,12 @@ describe("Shared overlay scrollbars", () => {
     element.style.fontSize = "20px";
     element.style.setProperty("--scrollbar-size", "1em");
     measure(controller);
-    expect(lumine.scrollbars.getGeometry(element).verticalSize).toBe(20);
-    expect(controller.vertical.element.style.width).toBe("20px");
-    expect(controller.horizontal.metrics.trackSize).toBe(280);
+    assert.equal(lumine.scrollbars.getGeometry(element).verticalSize, 20);
+    assert.equal(controller.vertical.element.style.width, "20px");
+    assert.equal(controller.horizontal.metrics.trackSize, 280);
   });
 
-  it("keeps inert documents free of presentation state and binds after adoption", async () => {
+  it("keeps inert documents free of presentation state and binds after adoption", async (t) => {
     const inert = document.implementation.createHTMLDocument("Detached output");
     const element = inert.createElement("div");
     element.style.cssText = "width:300px;height:180px;overflow:auto";
@@ -912,18 +958,18 @@ describe("Shared overlay scrollbars", () => {
     content.style.cssText = "width:900px;height:1000px";
     element.appendChild(content);
     inert.body.appendChild(element);
-    expect(lumine.scrollbars.attach(element)).toBeNull();
-    expect(lumine.scrollbars.getVerticalTrack(element)).toBeNull();
-    expect(lumine.scrollbars.getGeometry(element).verticalSize).toBe(10);
-    const callback = jasmine.createSpy("inert output geometry");
+    assert.equal(lumine.scrollbars.attach(element), null);
+    assert.equal(lumine.scrollbars.getVerticalTrack(element), null);
+    assert.equal(lumine.scrollbars.getGeometry(element).verticalSize, 10);
+    const callback = t.mock.fn();
     const subscription = lumine.scrollbars.observe(element, callback);
     components.push({ destroy: () => subscription.dispose() });
-    jasmine.attachToDOM(document.adoptNode(element));
+    globalThis.attachToDOM(document.adoptNode(element));
     fixtures.push(element);
     await flush();
     await flush();
-    expect(lumine.scrollbars.getVerticalTrack(element).ownerDocument).toBe(document);
-    expect(callback.calls.mostRecent().args[0].scrollHeight).toBe(1000);
+    assert.equal(lumine.scrollbars.getVerticalTrack(element).ownerDocument, document);
+    assert.equal(callback.mock.calls.at(-1).arguments[0].scrollHeight, 1000);
   });
 
   const flush = async () => {
@@ -942,18 +988,18 @@ describe("Shared overlay scrollbars", () => {
     const cell = row.insertCell();
     cell.textContent = "short";
     host.append(table);
-    jasmine.attachToDOM(host);
+    globalThis.attachToDOM(host);
     fixtures.push(host);
     await flush();
-    expect(host.lastElementChild).toBe(table);
+    assert.equal(host.lastElementChild, table);
     cell.textContent = "documentation".repeat(60);
     await flush();
-    expect(table.scrollWidth).toBeGreaterThan(table.clientWidth);
-    expect(table.classList.contains("lumine-scrollport-gutter")).toBeTrue();
+    assert.ok(table.scrollWidth > table.clientWidth);
+    assert.equal(table.classList.contains("lumine-scrollport-gutter"), true);
     const thumb = host.querySelector(".horizontal.is-scrollable > .scrollbar-thumb");
-    expect(thumb).not.toBeNull();
-    expect(table.rows[0]).toBe(row);
-    expect(table.querySelector("[data-scrollbar-chrome]")).toBeNull();
+    assert.notEqual(thumb, null);
+    assert.equal(table.rows[0], row);
+    assert.equal(table.querySelector("[data-scrollbar-chrome]"), null);
     // A renderer can retain the table while syncing its attributes and
     // siblings with pristine Markdown output.
     table.removeAttribute("class");
@@ -961,17 +1007,17 @@ describe("Shared overlay scrollbars", () => {
     table.style.cssText = "display:block;width:max-content;max-width:100%;overflow:auto";
     host.replaceChildren(table);
     await flush();
-    expect(table.classList.contains("lumine-scrollport-gutter")).toBeTrue();
-    expect(host.querySelectorAll(".horizontal.is-scrollable")).toHaveSize(1);
+    assert.equal(table.classList.contains("lumine-scrollport-gutter"), true);
+    assert.equal(host.querySelectorAll(".horizontal.is-scrollable").length, 1);
     cell.textContent = "short";
     await flush();
-    expect(host.lastElementChild).toBe(table);
+    assert.equal(host.lastElementChild, table);
     table.remove();
     await flush();
-    expect(host.querySelector("[data-scrollbar-chrome]")).toBeNull();
+    assert.equal(host.querySelector("[data-scrollbar-chrome]"), null);
   });
 
-  it("skips detached icon cleanup but discovers the row when mounted again", async () => {
+  it("skips detached icon cleanup but discovers the row when mounted again", async (t) => {
     const { content, controller } = scrollport();
     const row = document.createElement("div");
     const icon = document.createElement("span");
@@ -979,7 +1025,7 @@ describe("Shared overlay scrollbars", () => {
     row.appendChild(icon);
     content.appendChild(row);
     await flush();
-    const addRoot = spyOn(controller.manager, "addRoot").and.callThrough();
+    const addRoot = t.mock.method(controller.manager, "addRoot");
     row.remove();
     icon.classList.remove("icon-file");
     icon.style.color = "red";
@@ -987,15 +1033,15 @@ describe("Shared overlay scrollbars", () => {
     content.appendChild(temporary);
     temporary.remove();
     await flush();
-    expect(addRoot).not.toHaveBeenCalledWith(icon);
-    expect(addRoot).not.toHaveBeenCalledWith(temporary);
+    assert.ok(!addRoot.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [icon])));
+    assert.ok(!addRoot.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [temporary])));
     row.style.cssText = "height:20px;overflow:auto";
     content.appendChild(row);
     await flush();
-    expect(controller.manager.controllers.has(row)).toBeTrue();
+    assert.equal(controller.manager.controllers.has(row), true);
     row.remove();
     await flush();
-    expect(controller.manager.controllers.has(row)).toBeFalse();
+    assert.equal(controller.manager.controllers.has(row), false);
   });
 
   it("retains authored stacking when a disconnected scrollport gets new chrome", async () => {
@@ -1003,21 +1049,21 @@ describe("Shared overlay scrollbars", () => {
     element.dataset.scrollbarKind = "panel";
     element.dataset.scrollbarZIndex = "101";
     measure(controller);
-    expect(controller.layer.style.zIndex).toBe("101");
+    assert.equal(controller.layer.style.zIndex, "101");
     fixture.remove();
     await flush();
     await flush();
-    expect(controller.destroyed).toBeTrue();
-    jasmine.attachToDOM(fixture);
+    assert.equal(controller.destroyed, true);
+    globalThis.attachToDOM(fixture);
     await flush();
     await flush();
     const restored = lumine.scrollbars.documents.get(document)?.controllers.get(element);
-    expect(restored).toBeDefined();
-    expect(restored).not.toBe(controller);
+    assert.notEqual(restored, undefined);
+    assert.notEqual(restored, controller);
     components.push(restored);
-    expect(restored.layer.style.zIndex).toBe("101");
-    expect(restored.geometry.layout).toBe("overlay");
-    expect(restored.layer.classList.contains("is-persistent")).toBeFalse();
+    assert.equal(restored.layer.style.zIndex, "101");
+    assert.equal(restored.geometry.layout, "overlay");
+    assert.equal(restored.layer.classList.contains("is-persistent"), false);
   });
 
   for (const [attribute, value, layout] of [
@@ -1031,22 +1077,22 @@ describe("Shared overlay scrollbars", () => {
       const content = document.createElement("div");
       content.style.height = "1000px";
       element.appendChild(content);
-      jasmine.attachToDOM(element);
+      globalThis.attachToDOM(element);
       fixtures.push(element);
       await flush();
       await flush();
       const controller = lumine.scrollbars.documents.get(document)?.controllers.get(element);
-      expect(controller).toBeDefined();
+      assert.notEqual(controller, undefined);
       components.push(controller);
-      expect(controller.geometry.layout).toBe(layout);
-      expect(controller.geometry.canScrollVertically).toBeTrue();
+      assert.equal(controller.geometry.layout, layout);
+      assert.equal(controller.geometry.canScrollVertically, true);
     });
   }
 
-  it("publishes geometry changes independently of scroll position and supports multiple consumers", async () => {
+  it("publishes geometry changes independently of scroll position and supports multiple consumers", async (t) => {
     const { element, content, controller } = scrollport();
-    const first = jasmine.createSpy("first geometry consumer");
-    const second = jasmine.createSpy("second geometry consumer");
+    const first = t.mock.fn();
+    const second = t.mock.fn();
     const subscriptions = [
       lumine.scrollbars.observe(element, first),
       lumine.scrollbars.observe(element, second),
@@ -1054,34 +1100,34 @@ describe("Shared overlay scrollbars", () => {
     components.push({
       destroy: () => subscriptions.forEach((subscription) => subscription.dispose()),
     });
-    expect(first).toHaveBeenCalledTimes(1);
+    assert.equal(first.mock.callCount(), 1);
     element.scrollTop = 200;
     element.dispatchEvent(new Event("scroll"));
     await flush();
-    expect(first).toHaveBeenCalledTimes(1);
+    assert.equal(first.mock.callCount(), 1);
     content.style.height = "1400px";
     controller.refresh();
     await flush();
     await flush();
-    expect(first.calls.mostRecent().args[0].scrollHeight).toBe(1410);
-    expect(second.calls.mostRecent().args[0].scrollHeight).toBe(1410);
+    assert.equal(first.mock.calls.at(-1).arguments[0].scrollHeight, 1410);
+    assert.equal(second.mock.calls.at(-1).arguments[0].scrollHeight, 1410);
     subscriptions[0].dispose();
     content.style.height = "1600px";
     controller.refresh();
     await flush();
     await flush();
-    expect(first.calls.mostRecent().args[0].scrollHeight).toBe(1410);
-    expect(second.calls.mostRecent().args[0].scrollHeight).toBe(1610);
+    assert.equal(first.mock.calls.at(-1).arguments[0].scrollHeight, 1410);
+    assert.equal(second.mock.calls.at(-1).arguments[0].scrollHeight, 1610);
   });
 
-  it("rebinds identical geometry to an adopted document without restoring native chrome", async () => {
+  it("rebinds identical geometry to an adopted document without restoring native chrome", async (t) => {
     const { element, controller } = scrollport();
     element.style.width = "300px";
     element.style.height = "180px";
-    const callback = jasmine.createSpy("adopted geometry");
+    const callback = t.mock.fn();
     const subscription = lumine.scrollbars.observe(element, callback);
     const frame = document.createElement("iframe");
-    jasmine.attachToDOM(frame);
+    globalThis.attachToDOM(frame);
     fixtures.push(frame);
     const targetDocument = frame.contentDocument;
     targetDocument.body.appendChild(targetDocument.adoptNode(element));
@@ -1089,11 +1135,11 @@ describe("Shared overlay scrollbars", () => {
       await flush();
       await flush();
       const track = lumine.scrollbars.getVerticalTrack(element);
-      expect(track.ownerDocument).toBe(targetDocument);
-      expect(controller.destroyed).toBeTrue();
-      expect(element.style.scrollbarWidth).toBe("none");
-      expect(callback.calls.count()).toBeGreaterThan(1);
-      expect(callback.calls.mostRecent().args[0].viewportWidth).toBe(300);
+      assert.equal(track.ownerDocument, targetDocument);
+      assert.equal(controller.destroyed, true);
+      assert.equal(element.style.scrollbarWidth, "none");
+      assert.ok(callback.mock.callCount() > 1);
+      assert.equal(callback.mock.calls.at(-1).arguments[0].viewportWidth, 300);
     } finally {
       subscription.dispose();
       lumine.scrollbars.releaseDocument(targetDocument);

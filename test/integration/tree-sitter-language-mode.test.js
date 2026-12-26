@@ -1,16 +1,20 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant, isEqual } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
 const dedent = require("dedent");
-const TextBuffer = require("../src/text-buffer");
+const TextBuffer = require("../../src/text-buffer");
 const { Point, Range } = TextBuffer;
 const CSON = require("@lumine-code/season");
-const TextEditor = require("../src/text-editor");
-const TreeSitterGrammar = require("../src/tree-sitter-grammar");
-const TreeSitterLanguageMode = require("../src/tree-sitter-language-mode");
-const GrammarRegistry = require("../src/grammar-registry");
-const ScopeResolver = require("../src/scope-resolver");
-const createRandom = require("./helpers/seeded-random");
-const { getRandomBufferRange, buildRandomLines } = require("./helpers/random");
+const TextEditor = require("../../src/text-editor");
+const TreeSitterGrammar = require("../../src/tree-sitter-grammar");
+const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const GrammarRegistry = require("../../src/grammar-registry");
+const ScopeResolver = require("../../src/scope-resolver");
+const createRandom = require("../../spec/helpers/seeded-random");
+const { getRandomBufferRange, buildRandomLines } = require("../../spec/helpers/random");
 
 // Language packages live in their own repositories and arrive through
 // node_modules, so resolve them by name rather than by a path into packages/.
@@ -24,8 +28,8 @@ function scm(strings) {
 }
 
 function describeBudgetedQueryCalls(query) {
-  return query.captures.calls
-    .allArgs()
+  return query.captures.mock.calls
+    .map((call) => call.arguments)
     .map(([node, options]) => [
       node.id,
       options.maxStartDepth,
@@ -101,7 +105,6 @@ describe("TreeSitterLanguageMode", () => {
   // — including the early one taken before the mode has tokenized.
   describe("atTransactionEnd", () => {
     it("describes a transaction even before the mode has tokenized", async () => {
-      jasmine.useRealClock();
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       buffer.setLanguageMode(
         new TreeSitterLanguageMode({
@@ -112,12 +115,12 @@ describe("TreeSitterLanguageMode", () => {
         }),
       );
       const languageMode = buffer.getLanguageMode();
-      expect(languageMode.tokenized).toBe(false);
+      assert.equal(languageMode.tokenized, false);
 
       const { range, changeCount, autoIndentRequests } = await languageMode.atTransactionEnd();
-      expect(range).toBeNull();
-      expect(changeCount).toBe(0);
-      expect(autoIndentRequests).toBe(0);
+      assert.equal(range, null);
+      assert.equal(changeCount, 0);
+      assert.equal(autoIndentRequests, 0);
     });
   });
 
@@ -141,23 +144,23 @@ describe("TreeSitterLanguageMode", () => {
       return languageMode;
     }
 
-    it("loads the opt-in query and preserves whole-document ownership after an edit", async () => {
+    it("loads the opt-in query and preserves whole-document ownership after an edit", async (t) => {
       const source = "// " + "x".repeat(2048) + "\nconst value = 1;\n";
       const languageMode = await setUp(source);
       const layer = languageMode.rootLanguageLayer;
-      expect(layer.queries.parseBoundariesQuery).toBeDefined();
-      spyOn(languageMode, "parse").and.callThrough();
+      assert.notEqual(layer.queries.parseBoundariesQuery, undefined);
+      t.mock.method(languageMode, "parse");
       buffer.insert([0, 0], "\n");
       await languageMode.atTransactionEnd();
-      const calls = languageMode.parse.calls.allArgs();
+      const calls = languageMode.parse.mock.calls.map((call) => call.arguments);
       const ranges = calls.find((args) => args[2]?.length > 1)?.[2];
-      expect(ranges).toBeDefined();
-      expect(ranges[0].startIndex).toBe(0);
-      expect(ranges[0].endIndex).toBe(ranges[1].startIndex);
-      expect(ranges.at(-1).endIndex).toBe(buffer.getLength());
-      expect(layer.getCurrentRanges()).toBeNull();
-      expect(layer.tree.rootNode.hasError).toBe(false);
-      expect(layer.tree.rootNode.endIndex).toBe(buffer.getLength());
+      assert.notEqual(ranges, undefined);
+      assert.equal(ranges[0].startIndex, 0);
+      assert.equal(ranges[0].endIndex, ranges[1].startIndex);
+      assert.equal(ranges.at(-1).endIndex, buffer.getLength());
+      assert.equal(layer.getCurrentRanges(), null);
+      assert.equal(layer.tree.rootNode.hasError, false);
+      assert.equal(layer.tree.rootNode.endIndex, buffer.getLength());
     });
 
     it("does not split UTF-16 pairs or CRLF and does not apply hints to an injected layer", async () => {
@@ -174,15 +177,17 @@ describe("TreeSitterLanguageMode", () => {
           })),
       };
       try {
-        expect(layer.getParseRanges(null).map(({ endIndex }) => endIndex)).toEqual([
-          1024,
-          source.length,
-        ]);
+        assert.ok(
+          isEqual(
+            layer.getParseRanges(null).map(({ endIndex }) => endIndex),
+            [1024, source.length],
+          ),
+        );
         const originalDepth = layer.depth;
         layer.depth = 1;
         try {
           const included = [{ startIndex: 0, endIndex: source.length }];
-          expect(layer.getParseRanges(included)).toBe(included);
+          assert.equal(layer.getParseRanges(included), included);
         } finally {
           layer.depth = originalDepth;
         }
@@ -221,18 +226,23 @@ describe("TreeSitterLanguageMode", () => {
       layer.depth = 1;
       try {
         grammar.queryPaths.parseBoundariesInjections = "true";
-        expect(layer.getParseRanges(included)).toBe(included);
+        assert.equal(layer.getParseRanges(included), included);
         grammar.queryPaths.parseBoundariesInjections = true;
-        expect(
-          layer.getParseRanges(included).map(({ startIndex, endIndex }) => [startIndex, endIndex]),
-        ).toEqual([
-          [0, 1024],
-          [1024, 1500],
-          [2500, 3600],
-          [3600, source.length],
-        ]);
-        expect(JSON.stringify(included)).toBe(before);
-        expect(layer.getCurrentRanges()).toBeNull();
+        assert.ok(
+          isEqual(
+            layer
+              .getParseRanges(included)
+              .map(({ startIndex, endIndex }) => [startIndex, endIndex]),
+            [
+              [0, 1024],
+              [1024, 1500],
+              [2500, 3600],
+              [3600, source.length],
+            ],
+          ),
+        );
+        assert.equal(JSON.stringify(included), before);
+        assert.equal(layer.getCurrentRanges(), null);
       } finally {
         layer.depth = originalDepth;
         layer.queries.parseBoundariesQuery = originalQuery;
@@ -256,11 +266,11 @@ describe("TreeSitterLanguageMode", () => {
       }));
       const previousTree = layer.tree;
       try {
-        expect(layer.getParseRanges(included)).toBe(included);
-        expect(layer.tree).toBe(previousTree);
-        expect(previousTree.rootNode.hasChanges).toBe(false);
-        expect(layer.parseCompactionEdits).toEqual([]);
-        expect(layer.treeIsDirty).toBe(false);
+        assert.equal(layer.getParseRanges(included), included);
+        assert.equal(layer.tree, previousTree);
+        assert.equal(previousTree.rootNode.hasChanges, false);
+        assert.ok(isEqual(layer.parseCompactionEdits, []));
+        assert.equal(layer.treeIsDirty, false);
       } finally {
         layer.depth = originalDepth;
       }
@@ -288,10 +298,10 @@ describe("TreeSitterLanguageMode", () => {
           const layer = languageMode
             .getAllInjectionLayers()
             .find((item) => item.grammar === injectedGrammar);
-          expect(layer).toBeDefined();
-          expect(layer.depth).toBe(1);
-          expect(Boolean(layer.queries.parseBoundariesQuery)).toBe(enabled);
-          expect(layer.requestedQueryTypes.has("parseBoundariesQuery")).toBe(enabled);
+          assert.notEqual(layer, undefined);
+          assert.equal(layer.depth, 1);
+          assert.equal(Boolean(layer.queries.parseBoundariesQuery), enabled);
+          assert.equal(layer.requestedQueryTypes.has("parseBoundariesQuery"), enabled);
         } finally {
           buffer.setLanguageMode(null);
           registration.dispose();
@@ -301,41 +311,44 @@ describe("TreeSitterLanguageMode", () => {
       }
     });
 
-    it("forces a reparse after metadata-only fragment consolidation", async () => {
+    it("forces a reparse after metadata-only fragment consolidation", async (t) => {
       const source = "/*x*/".repeat(64);
       const languageMode = await setUp(source);
       const layer = languageMode.rootLanguageLayer;
       const oldTree = layer.tree;
-      expect(layer.treeIsDirty).toBe(false);
+      assert.equal(layer.treeIsDirty, false);
       grammar.queryPaths.parseBoundariesMaxStartDepth = 1;
       const changedRoots = [];
       const query = layer.queries.parseBoundariesQuery;
       const capture = query.captures.bind(query);
-      spyOn(query, "captures").and.callFake((node, options) => {
+      t.mock.method(query, "captures", (node, options) => {
         changedRoots.push(node.hasChanges);
         return capture(node, options);
       });
       layer.getParseRanges(null);
-      expect(changedRoots).toEqual([false, true]);
+      assert.ok(isEqual(changedRoots, [false, true]));
       for (const edit of layer.parseCompactionEdits) {
-        expect(edit.startPosition).toEqual(buffer.positionForCharacterIndex(edit.startIndex));
-        expect(edit.oldEndPosition).toEqual(buffer.positionForCharacterIndex(edit.oldEndIndex));
-        expect(edit.newEndPosition).toEqual(edit.oldEndPosition);
+        assert.ok(isEqual(edit.startPosition, buffer.positionForCharacterIndex(edit.startIndex)));
+        assert.ok(isEqual(edit.oldEndPosition, buffer.positionForCharacterIndex(edit.oldEndIndex)));
+        assert.ok(isEqual(edit.newEndPosition, edit.oldEndPosition));
       }
-      expect(query.captures.calls.allArgs().every((args) => args[1]?.maxStartDepth === 1)).toBe(
+      assert.equal(
+        query.captures.mock.calls
+          .map((call) => call.arguments)
+          .every((args) => args[1]?.maxStartDepth === 1),
         true,
       );
-      expect(layer.treeIsDirty).toBe(true);
-      expect(oldTree.rootNode.hasChanges).toBe(false);
-      spyOn(languageMode, "parse").and.callThrough();
+      assert.equal(layer.treeIsDirty, true);
+      assert.equal(oldTree.rootNode.hasChanges, false);
+      t.mock.method(languageMode, "parse");
       const tree = layer.getOrParseTree();
-      expect(languageMode.parse).toHaveBeenCalled();
-      expect(tree).not.toBe(oldTree);
-      expect(tree.rootNode.hasError).toBe(false);
-      expect(tree.rootNode.descendantsOfType("comment").length).toBe(64);
+      assert.notEqual(languageMode.parse.mock.callCount(), 0);
+      assert.notEqual(tree, oldTree);
+      assert.equal(tree.rootNode.hasError, false);
+      assert.equal(tree.rootNode.descendantsOfType("comment").length, 64);
     });
 
-    it("expands dirty shallow groups and deduplicates their nested boundaries", async () => {
+    it("expands dirty shallow groups and deduplicates their nested boundaries", async (t) => {
       const languageMode = await setUp("const value = 1;\n");
       const layer = languageMode.rootLanguageLayer;
       grammar.queryPaths.parseBoundariesMaxStartDepth = 2;
@@ -347,7 +360,7 @@ describe("TreeSitterLanguageMode", () => {
       const boundary = (node) => ({ name: "parse.boundary", node });
       const original = layer.queries.parseBoundariesQuery;
       const query = {
-        captures: jasmine.createSpy("captures").and.callFake((node) => {
+        captures: t.mock.fn((node) => {
           if (node === dirty) return [boundary(dirty), boundary(nested), boundary(nested)];
           if (node === nested) return [boundary(nested), boundary(fragment)];
           return [boundary(dirty), boundary(clean), boundary(leaf), boundary(dirty)];
@@ -355,20 +368,25 @@ describe("TreeSitterLanguageMode", () => {
       };
       layer.queries.parseBoundariesQuery = query;
       try {
-        expect(layer.getParseBoundaryCaptures().map(({ node }) => node.id)).toEqual([
-          1, 2, 3, 4, 5,
-        ]);
-        expect(describeBudgetedQueryCalls(query)).toEqual([
-          [layer.tree.rootNode.id, 2, "function", 4096],
-          [dirty.id, 3, "function", 4096],
-          [nested.id, 3, "function", 4096],
-        ]);
+        assert.ok(
+          isEqual(
+            layer.getParseBoundaryCaptures().map(({ node }) => node.id),
+            [1, 2, 3, 4, 5],
+          ),
+        );
+        assert.ok(
+          isEqual(describeBudgetedQueryCalls(query), [
+            [layer.tree.rootNode.id, 2, "function", 4096],
+            [dirty.id, 3, "function", 4096],
+            [nested.id, 3, "function", 4096],
+          ]),
+        );
       } finally {
         layer.queries.parseBoundariesQuery = original;
       }
     });
 
-    it("keeps dirty containers and only enough successors to realign their boundaries", async () => {
+    it("keeps dirty containers and only enough successors to realign their boundaries", async (t) => {
       const languageMode = await setUp("const value = 1;\n");
       const layer = languageMode.rootLanguageLayer;
       grammar.queryPaths.parseBoundariesMaxStartDepth = 1;
@@ -394,7 +412,7 @@ describe("TreeSitterLanguageMode", () => {
       const boundary = (node) => ({ name: "parse.boundary", node });
       const original = layer.queries.parseBoundariesQuery;
       const query = {
-        captures: jasmine.createSpy("captures").and.callFake((node) => {
+        captures: t.mock.fn((node) => {
           if (node === dirtyDocument)
             return [dirtyDocument, beforeRow, dirtyRow, nextRow, marginRow, farRow].map(boundary);
           if (node === dirtyRow)
@@ -408,15 +426,20 @@ describe("TreeSitterLanguageMode", () => {
       layer.queries.parseBoundariesQuery = query;
       try {
         const captures = layer.getParseBoundaryCaptures();
-        expect(
-          captures.filter(({ name }) => name === "parse.boundary").map(({ node }) => node.id),
-        ).toEqual([1, 2, 3, 5, 6, 7, 8, 10, 11]);
-        expect(captures.find(({ name }) => name === "other").node).toBe(farDocument);
-        expect(describeBudgetedQueryCalls(query)).toEqual([
-          [layer.tree.rootNode.id, 1, "function", 4096],
-          [dirtyDocument.id, 2, "function", 4096],
-          [dirtyRow.id, 2, "function", 4096],
-        ]);
+        assert.ok(
+          isEqual(
+            captures.filter(({ name }) => name === "parse.boundary").map(({ node }) => node.id),
+            [1, 2, 3, 5, 6, 7, 8, 10, 11],
+          ),
+        );
+        assert.equal(captures.find(({ name }) => name === "other").node, farDocument);
+        assert.ok(
+          isEqual(describeBudgetedQueryCalls(query), [
+            [layer.tree.rootNode.id, 1, "function", 4096],
+            [dirtyDocument.id, 2, "function", 4096],
+            [dirtyRow.id, 2, "function", 4096],
+          ]),
+        );
       } finally {
         layer.queries.parseBoundariesQuery = original;
       }
@@ -461,13 +484,18 @@ describe("TreeSitterLanguageMode", () => {
         },
       };
       try {
-        expect(layer.getParseBoundaryCaptures().map(({ node }) => node.id)).toEqual([0, 1, 2, 3]);
+        assert.ok(
+          isEqual(
+            layer.getParseBoundaryCaptures().map(({ node }) => node.id),
+            [0, 1, 2, 3],
+          ),
+        );
       } finally {
         layer.queries.parseBoundariesQuery = original;
       }
     });
 
-    it("keeps initial anchors when an edit outside captured groups leaves them unchanged", async () => {
+    it("keeps initial anchors when an edit outside captured groups leaves them unchanged", async (t) => {
       const languageMode = await setUp("const value = 1;\n");
       const layer = languageMode.rootLanguageLayer;
       grammar.queryPaths.parseBoundariesMaxStartDepth = 1;
@@ -483,26 +511,31 @@ describe("TreeSitterLanguageMode", () => {
         },
       }));
       const query = layer.queries.parseBoundariesQuery;
-      spyOn(query, "captures").and.returnValue(groups);
-      expect(layer.getParseBoundaryCaptures().map(({ node }) => node.endIndex)).toEqual([
-        390, 780, 1170,
-      ]);
-      expect(query.captures.calls.count()).toBe(1);
+      t.mock.method(query, "captures", () => groups);
+      assert.ok(
+        isEqual(
+          layer.getParseBoundaryCaptures().map(({ node }) => node.endIndex),
+          [390, 780, 1170],
+        ),
+      );
+      assert.equal(query.captures.mock.callCount(), 1);
     });
 
-    it("keeps one budgeted query without a depth limit when the option is absent or invalid", async () => {
+    it("keeps one budgeted query without a depth limit when the option is absent or invalid", async (t) => {
       const languageMode = await setUp("const value = 1;\n");
       const layer = languageMode.rootLanguageLayer;
       const query = layer.queries.parseBoundariesQuery;
-      spyOn(query, "captures").and.returnValue([]);
+      t.mock.method(query, "captures", constant([]));
       for (const option of [undefined, -1, 33, 1.5, Infinity, "2"]) {
         grammar.queryPaths.parseBoundariesMaxStartDepth = option;
-        query.captures.calls.reset();
-        expect(layer.getParseBoundaryCaptures()).toEqual([]);
-        expect(describeBudgetedQueryCalls(query)).toEqual([
-          [layer.tree.rootNode.id, undefined, "function", 4096],
-        ]);
-        expect(query.captures.calls.mostRecent().args[1].maxStartDepth).toBeUndefined();
+        query.captures.mock.resetCalls();
+        assert.ok(isEqual(layer.getParseBoundaryCaptures(), []));
+        assert.ok(
+          isEqual(describeBudgetedQueryCalls(query), [
+            [layer.tree.rootNode.id, undefined, "function", 4096],
+          ]),
+        );
+        assert.equal(query.captures.mock.calls.at(-1).arguments[1].maxStartDepth, undefined);
       }
     });
   });
@@ -530,8 +563,7 @@ describe("TreeSitterLanguageMode", () => {
       return { promise, resolve, reject };
     }
 
-    it("rescans new layers and work created while an earlier batch settles", async () => {
-      jasmine.useRealClock();
+    it("rescans new layers and work created while an earlier batch settles", async (t) => {
       const languageMode = await buildLanguageMode();
       const rootLayer = languageMode.rootLanguageLayer;
       const rootQuery = defer();
@@ -547,23 +579,23 @@ describe("TreeSitterLanguageMode", () => {
       const layers = [rootLayer];
       rootLayer.queryReloadPromise = rootQuery.promise;
       rootLayer.injectionPopulationDrainPromise = rootDrain.promise;
-      const getLayers = spyOn(languageMode, "getAllLanguageLayers").and.callFake(() => layers);
+      const getLayers = t.mock.method(languageMode, "getAllLanguageLayers", () => layers);
       let settled = false;
 
       const settlement = languageMode.atGrammarSettlement().then((transaction) => {
         settled = true;
         return transaction;
       });
-      await waitForCondition(() => getLayers.calls.count() >= 1);
-      expect(settled).toBe(false);
+      await waitForCondition(() => getLayers.mock.callCount() >= 1);
+      assert.equal(settled, false);
 
       rootLayer.queryReloadPromise = null;
       rootLayer.injectionPopulationDrainPromise = null;
       layers.push(lateLayer);
       rootQuery.resolve();
       rootDrain.resolve();
-      await waitForCondition(() => getLayers.calls.count() >= 2);
-      expect(settled).toBe(false);
+      await waitForCondition(() => getLayers.mock.callCount() >= 2);
+      assert.equal(settled, false);
 
       lateLayer.queryReloadPromise = null;
       lateLayer.injectionPopulationDrainPromise = null;
@@ -571,12 +603,11 @@ describe("TreeSitterLanguageMode", () => {
       lateDrain.resolve();
 
       const transaction = await settlement;
-      expect(transaction.parseError).toBeNull();
-      expect(languageMode.hasQuery("tagsQuery")).toBe(true);
+      assert.equal(transaction.parseError, null);
+      assert.equal(languageMode.hasQuery("tagsQuery"), true);
     });
 
     it("publishes late injections synchronously when their grammar is already loaded", async () => {
-      jasmine.useRealClock();
       const rootConfig = {
         ...jsConfig,
         treeSitter: { ...jsConfig.treeSitter },
@@ -606,17 +637,18 @@ describe("TreeSitterLanguageMode", () => {
       });
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
-      expect(languageMode.hasQuery("tagsQuery")).toBe(false);
+      assert.equal(languageMode.hasQuery("tagsQuery"), false);
       languageMode.syncTimeoutMicros = 1000000;
       await new Promise((resolve) => setImmediate(resolve));
 
       const registration = lumine.grammars.addGrammar(injectedGrammar);
 
       try {
-        expect(languageMode.publicationPending).toBe(false);
-        expect(languageMode.hasQuery("tagsQuery")).toBe(true);
+        assert.equal(languageMode.publicationPending, false);
+        assert.equal(languageMode.hasQuery("tagsQuery"), true);
         const groups = await editor.getGrammarQueryCaptureGroups("tagsQuery");
-        expect(groups.some(({ grammar: groupGrammar }) => groupGrammar === injectedGrammar)).toBe(
+        assert.equal(
+          groups.some(({ grammar: groupGrammar }) => groupGrammar === injectedGrammar),
           true,
         );
       } finally {
@@ -632,16 +664,13 @@ describe("TreeSitterLanguageMode", () => {
         new Error("query reload failed"),
       );
 
-      await expectAsync(languageMode.atGrammarSettlement()).toBeRejectedWithError(
-        "query reload failed",
-      );
+      await assert.rejects(languageMode.atGrammarSettlement(), { message: "query reload failed" });
       languageMode.rootLanguageLayer.queryReloadPromise = null;
     });
   });
 
   describe("grammar removal lifecycle", () => {
-    it("abandons yielded and queued injection discovery when window unload begins", async () => {
-      jasmine.useRealClock();
+    it("abandons yielded and queued injection discovery when window unload begins", async (t) => {
       const registry = new GrammarRegistry({ config: lumine.config });
       grammar = new TreeSitterGrammar(registry, jsGrammarPath, jsConfig);
       const rootRegistration = registry.addGrammar(grammar);
@@ -664,7 +693,9 @@ describe("TreeSitterLanguageMode", () => {
         mode.injectionCandidateChunkRows = 1;
         let yielded;
         const waiting = new Promise((resolve) => (yielded = resolve));
-        spyOn(mode, "_yieldForInjectionCandidateScan").and.callFake(
+        t.mock.method(
+          mode,
+          "_yieldForInjectionCandidateScan",
           () =>
             new Promise((resolve) => {
               resume = resolve;
@@ -672,8 +703,8 @@ describe("TreeSitterLanguageMode", () => {
             }),
         );
         const layer = mode.rootLanguageLayer;
-        const reconcile = spyOn(layer, "_reconcileInjections").and.callThrough();
-        const parse = spyOn(mode, "parse").and.callThrough();
+        const reconcile = t.mock.method(layer, "_reconcileInjections");
+        const parse = t.mock.method(mode, "parse");
         const population = layer._populateInjections(buffer.getRange(), null);
         await waiting;
         layer._populateInjections(buffer.getRange(), null);
@@ -682,10 +713,10 @@ describe("TreeSitterLanguageMode", () => {
         resume();
         await population;
 
-        expect(reconcile).not.toHaveBeenCalled();
-        expect(parse).not.toHaveBeenCalled();
-        expect(layer.pendingInjectionPopulationRequests).toEqual([]);
-        expect(layer.injectionPopulationDrainPromise).toBeNull();
+        assert.equal(reconcile.mock.callCount(), 0);
+        assert.equal(parse.mock.callCount(), 0);
+        assert.ok(isEqual(layer.pendingInjectionPopulationRequests, []));
+        assert.equal(layer.injectionPopulationDrainPromise, null);
       } finally {
         resume?.();
         buffer.setLanguageMode(null);
@@ -697,7 +728,7 @@ describe("TreeSitterLanguageMode", () => {
       }
     });
 
-    it("releases injection and root-range registrations during window unload without parsing", async () => {
+    it("releases injection and root-range registrations during window unload without parsing", async (t) => {
       const registry = new GrammarRegistry({ config: lumine.config });
       grammar = new TreeSitterGrammar(registry, jsGrammarPath, jsConfig);
       const rootRegistration = registry.addGrammar(grammar);
@@ -718,16 +749,13 @@ describe("TreeSitterLanguageMode", () => {
         await mode.ready;
         await mode.atGrammarSettlement();
         const [child] = mode.getAllInjectionLayers();
-        expect(child.grammar).toBe(injectedGrammar);
+        assert.equal(child.grammar, injectedGrammar);
         const rootTree = mode.tree;
         const childTree = child.tree;
-        const populate = spyOn(
-          mode.rootLanguageLayer,
-          "_performPopulateInjections",
-        ).and.callThrough();
-        const parse = spyOn(mode, "parse").and.callThrough();
-        const updateChild = spyOn(child, "update").and.callThrough();
-        const removed = jasmine.createSpy("removed injection");
+        const populate = t.mock.method(mode.rootLanguageLayer, "_performPopulateInjections");
+        const parse = t.mock.method(mode, "parse");
+        const updateChild = t.mock.method(child, "update");
+        const removed = t.mock.fn();
         const subscription = grammar.onDidRemoveInjectionPoint(removed);
 
         registry.beginWindowUnload();
@@ -737,18 +765,18 @@ describe("TreeSitterLanguageMode", () => {
         grammar.addInjectionPoint(injectionPoint);
         grammar.removeInjectionPoint(injectionPoint);
 
-        expect(grammar.injectionPointsByType.regex_pattern).toBeUndefined();
-        expect(registry.rootLanguageRangesByBuffer.has(buffer)).toBe(false);
-        expect(registry.grammarForId(injectedGrammar.scopeName)).toBeUndefined();
-        expect(removed).toHaveBeenCalledTimes(2);
-        expect(mode.tree).toBe(rootTree);
-        expect(child.tree).toBe(childTree);
-        expect(populate).not.toHaveBeenCalled();
-        expect(parse).not.toHaveBeenCalled();
-        expect(updateChild).not.toHaveBeenCalled();
+        assert.equal(grammar.injectionPointsByType.regex_pattern, undefined);
+        assert.equal(registry.rootLanguageRangesByBuffer.has(buffer), false);
+        assert.equal(registry.grammarForId(injectedGrammar.scopeName), undefined);
+        assert.equal(removed.mock.callCount(), 2);
+        assert.equal(mode.tree, rootTree);
+        assert.equal(child.tree, childTree);
+        assert.equal(populate.mock.callCount(), 0);
+        assert.equal(parse.mock.callCount(), 0);
+        assert.equal(updateChild.mock.callCount(), 0);
         buffer.setLanguageMode(null);
-        expect(child.destroyed).toBe(true);
-        expect(mode.rootLanguageLayer).toBeNull();
+        assert.equal(child.destroyed, true);
+        assert.equal(mode.rootLanguageLayer, null);
         subscription.dispose();
       } finally {
         buffer.setLanguageMode(null);
@@ -788,11 +816,11 @@ describe("TreeSitterLanguageMode", () => {
       const injected = registerInjectionGrammar();
       try {
         const languageMode = buildLanguageMode();
-        expect(languageMode.rootLanguageLayer).toBeNull();
+        assert.equal(languageMode.rootLanguageLayer, null);
 
-        expect(() => injected.registration.dispose()).not.toThrow();
+        assert.doesNotThrow(() => injected.registration.dispose());
         await languageMode.ready;
-        expect(languageMode.rootLanguageLayer).not.toBeNull();
+        assert.notEqual(languageMode.rootLanguageLayer, null);
       } finally {
         injected.registration.dispose();
         injected.grammar.subscriptions.dispose();
@@ -805,11 +833,11 @@ describe("TreeSitterLanguageMode", () => {
         const languageMode = buildLanguageMode();
         await languageMode.ready;
         languageMode.destroy();
-        expect(buffer.getLanguageMode()).toBe(languageMode);
-        expect(languageMode.rootLanguageLayer).toBeNull();
+        assert.equal(buffer.getLanguageMode(), languageMode);
+        assert.equal(languageMode.rootLanguageLayer, null);
 
-        expect(() => injected.registration.dispose()).not.toThrow();
-        expect(lumine.grammars.grammarForId(injected.grammar.scopeName)).toBeUndefined();
+        assert.doesNotThrow(() => injected.registration.dispose());
+        assert.equal(lumine.grammars.grammarForId(injected.grammar.scopeName), undefined);
       } finally {
         injected.registration.dispose();
         injected.grammar.subscriptions.dispose();
@@ -830,20 +858,20 @@ describe("TreeSitterLanguageMode", () => {
       return languageMode.rootLanguageLayer;
     }
 
-    it("unsubscribes a destroyed layer from grammar query changes", async () => {
+    it("unsubscribes a destroyed layer from grammar query changes", async (t) => {
       const layer = await buildLanguageLayer();
-      spyOn(layer, "reloadGrammarQuery").and.resolveTo();
+      t.mock.method(layer, "reloadGrammarQuery", async () => undefined);
 
       layer.destroy();
       grammar.emitter.emit("did-change-query", { queryType: "highlightsQuery" });
 
-      expect(layer.reloadGrammarQuery).not.toHaveBeenCalled();
+      assert.equal(layer.reloadGrammarQuery.mock.callCount(), 0);
     });
 
-    it("serializes distinct query reloads without dropping either one", async () => {
+    it("serializes distinct query reloads without dropping either one", async (t) => {
       const layer = await buildLanguageLayer();
       let releaseFirstReload;
-      spyOn(layer, "reloadGrammarQuery").and.callFake((queryType) => {
+      t.mock.method(layer, "reloadGrammarQuery", (queryType) => {
         if (queryType === "highlightsQuery") {
           return new Promise((resolve) => {
             releaseFirstReload = resolve;
@@ -854,15 +882,22 @@ describe("TreeSitterLanguageMode", () => {
 
       grammar.emitter.emit("did-change-query", { queryType: "highlightsQuery" });
       grammar.emitter.emit("did-change-query", { queryType: "foldsQuery" });
-      expect(layer.reloadGrammarQuery.calls.allArgs()).toEqual([["highlightsQuery"]]);
+      assert.ok(
+        isEqual(
+          layer.reloadGrammarQuery.mock.calls.map((call) => call.arguments),
+          [["highlightsQuery"]],
+        ),
+      );
 
       releaseFirstReload();
       await layer.queryReloadPromise;
 
-      expect(layer.reloadGrammarQuery.calls.allArgs()).toEqual([
-        ["highlightsQuery"],
-        ["foldsQuery"],
-      ]);
+      assert.ok(
+        isEqual(
+          layer.reloadGrammarQuery.mock.calls.map((call) => call.arguments),
+          [["highlightsQuery"], ["foldsQuery"]],
+        ),
+      );
     });
 
     it("recovers a query that was unavailable when the layer loaded", async () => {
@@ -872,7 +907,7 @@ describe("TreeSitterLanguageMode", () => {
       await grammar.setQueryForTest("foldsQuery", "(statement_block) @fold");
       await layer.queryReloadPromise;
 
-      expect(layer.queries.foldsQuery).toBeDefined();
+      assert.notEqual(layer.queries.foldsQuery, undefined);
     });
 
     it("replaces the cached query while retained native query handles stay usable", async () => {
@@ -884,14 +919,16 @@ describe("TreeSitterLanguageMode", () => {
       await grammar.setQueryForTest("highlightsQuery", "(identifier) @constant");
       await layer.queryReloadPromise;
 
-      expect(layer.queries.highlightsQuery).not.toBe(oldQuery);
-      expect(oldQuery.captures(root).map((capture) => capture.name)).toEqual(captures);
+      assert.notEqual(layer.queries.highlightsQuery, oldQuery);
+      assert.deepEqual(
+        oldQuery.captures(root).map((capture) => capture.name),
+        captures,
+      );
     });
   });
 
   describe("query capture groups", () => {
     async function buildChunkedMode(source, query) {
-      jasmine.useRealClock();
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest("tagsQuery", query);
       buffer.setText(source);
@@ -907,7 +944,7 @@ describe("TreeSitterLanguageMode", () => {
       return languageMode;
     }
 
-    it("returns resolved captures without exposing language layers", async () => {
+    it("returns resolved captures without exposing language layers", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest("tagsQuery", "(identifier) @name");
       buffer.setText("const alpha = beta;");
@@ -918,18 +955,23 @@ describe("TreeSitterLanguageMode", () => {
       });
       buffer.setLanguageMode(languageMode);
 
-      expect(languageMode.hasQuery("tagsQuery")).toBe(true);
+      assert.equal(languageMode.hasQuery("tagsQuery"), true);
       await languageMode.atGrammarSettlement();
       const paintResolver = languageMode.rootLanguageLayer.scopeResolver;
       const paintBoundaries = [...paintResolver.boundaries];
-      spyOn(paintResolver, "reset").and.callThrough();
+      t.mock.method(paintResolver, "reset");
       const groups = await languageMode.getQueryCaptureGroups("tagsQuery");
 
-      expect(groups.length).toBe(1);
-      expect(groups[0].grammar).toBe(grammar);
-      expect(groups[0].captures.map((capture) => capture.node.text)).toEqual(["alpha", "beta"]);
-      expect([...paintResolver.boundaries]).toEqual(paintBoundaries);
-      expect(paintResolver.reset).not.toHaveBeenCalled();
+      assert.equal(groups.length, 1);
+      assert.equal(groups[0].grammar, grammar);
+      assert.ok(
+        isEqual(
+          groups[0].captures.map((capture) => capture.node.text),
+          ["alpha", "beta"],
+        ),
+      );
+      assert.deepEqual([...paintResolver.boundaries], paintBoundaries);
+      assert.equal(paintResolver.reset.mock.callCount(), 0);
     });
 
     it("returns separate capture groups for root and injected grammars", async () => {
@@ -964,11 +1006,19 @@ describe("TreeSitterLanguageMode", () => {
         const injectedGroups = groups.filter(
           ({ grammar: groupGrammar }) => groupGrammar === injectedGrammar,
         );
-        expect(rootGroup.captures.map(({ node }) => node.text)).toEqual(["alpha", "beta"]);
-        expect(injectedGroups.length).toBe(2);
-        expect(
-          injectedGroups.flatMap(({ captures }) => captures.map(({ node }) => node.text)),
-        ).toEqual(["alpha", "beta"]);
+        assert.ok(
+          isEqual(
+            rootGroup.captures.map(({ node }) => node.text),
+            ["alpha", "beta"],
+          ),
+        );
+        assert.equal(injectedGroups.length, 2);
+        assert.ok(
+          isEqual(
+            injectedGroups.flatMap(({ captures }) => captures.map(({ node }) => node.text)),
+            ["alpha", "beta"],
+          ),
+        );
       } finally {
         buffer.setLanguageMode(null);
         registration.dispose();
@@ -976,7 +1026,7 @@ describe("TreeSitterLanguageMode", () => {
       }
     });
 
-    it("yields without changing capture order, duplicates, predicates, or enclosing captures", async () => {
+    it("yields without changing capture order, duplicates, predicates, or enclosing captures", async (t) => {
       const languageMode = await buildChunkedMode(
         'function alpha() {\r\n  const beta = "zażółć🙂";\r\n  return gamma;\r\n}\r\nconst delta = epsilon;',
         scm`
@@ -999,7 +1049,7 @@ describe("TreeSitterLanguageMode", () => {
         .filter((capture) => resolver.store(capture, { boundaries: false }));
       resolver.destroy();
       const yieldScan = languageMode._yieldForQueryCaptureScan.bind(languageMode);
-      spyOn(languageMode, "_yieldForQueryCaptureScan").and.callFake(() => {
+      t.mock.method(languageMode, "_yieldForQueryCaptureScan", () => {
         layer.scopeResolver.reset();
         return yieldScan();
       });
@@ -1013,34 +1063,31 @@ describe("TreeSitterLanguageMode", () => {
 
       const groups = await languageMode.getQueryCaptureGroups("tagsQuery");
 
-      expect(languageMode._yieldForQueryCaptureScan).toHaveBeenCalled();
-      expect(groups[0].captures.map(describeCapture)).toEqual(expected.map(describeCapture));
-      expect(groups[0].captures.filter(({ name }) => name === "container").length).toBe(1);
-      expect(groups[0].captures.filter(({ name }) => name === "name").length).toBeGreaterThan(5);
+      assert.notEqual(languageMode._yieldForQueryCaptureScan.mock.callCount(), 0);
+      assert.deepEqual(groups[0].captures.map(describeCapture), expected.map(describeCapture));
+      assert.equal(groups[0].captures.filter(({ name }) => name === "container").length, 1);
+      assert.ok(groups[0].captures.filter(({ name }) => name === "name").length > 5);
     });
 
-    it("stops a yielded query when its cancellation signal is aborted", async () => {
+    it("stops a yielded query when its cancellation signal is aborted", async (t) => {
       const languageMode = await buildChunkedMode(
         "const alpha = beta;\nconst gamma = delta;",
         "(identifier) @name",
       );
       const controller = new AbortController();
       await languageMode.rootLanguageLayer.ensureQuery("tagsQuery");
-      spyOn(languageMode, "_yieldForQueryCaptureScan").and.callFake(() => {
+      t.mock.method(languageMode, "_yieldForQueryCaptureScan", () => {
         controller.abort();
         return Promise.resolve();
       });
-      const captures = spyOn(
-        languageMode.rootLanguageLayer.queries.tagsQuery,
-        "captures",
-      ).and.callThrough();
+      const captures = t.mock.method(languageMode.rootLanguageLayer.queries.tagsQuery, "captures");
 
       const groups = await languageMode.getQueryCaptureGroups("tagsQuery", {
         signal: controller.signal,
       });
 
-      expect(groups).toEqual([]);
-      expect(captures).toHaveBeenCalledTimes(1);
+      assert.ok(isEqual(groups, []));
+      assert.equal(captures.mock.callCount(), 1);
     });
 
     it("keeps a later name capture in its own window when its enclosing definition spans the header", async () => {
@@ -1056,31 +1103,32 @@ describe("TreeSitterLanguageMode", () => {
 
       const groups = await languageMode.getQueryCaptureGroups("tagsQuery");
 
-      expect(
+      assert.deepEqual(
         groups[0].captures.map((capture) => [
           capture.name,
           capture.node.startIndex,
           capture.node.endIndex,
         ]),
-      ).toEqual(expected);
-      expect(groups[0].captures.filter(({ name }) => name === "name").length).toBe(1);
+        expected,
+      );
+      assert.equal(groups[0].captures.filter(({ name }) => name === "name").length, 1);
     });
 
-    it("abandons captures from a tree edited between batches", async () => {
+    it("abandons captures from a tree edited between batches", async (t) => {
       const languageMode = await buildChunkedMode(
         "const alpha = beta;\nconst gamma = delta;",
         "(identifier) @name",
       );
-      spyOn(languageMode, "_yieldForQueryCaptureScan").and.callFake(() => {
+      t.mock.method(languageMode, "_yieldForQueryCaptureScan", () => {
         buffer.insert(buffer.getEndPosition(), " x");
         return Promise.resolve();
       });
 
-      expect(await languageMode.getQueryCaptureGroups("tagsQuery")).toEqual([]);
+      assert.ok(isEqual(await languageMode.getQueryCaptureGroups("tagsQuery"), []));
       await languageMode.atTransactionEnd();
     });
 
-    it("abandons a replaced query before calling its released Wasm handle", async () => {
+    it("abandons a replaced query before calling its released Wasm handle", async (t) => {
       const languageMode = await buildChunkedMode(
         "const alpha = beta;\nconst gamma = delta;",
         "(identifier) @name",
@@ -1088,33 +1136,32 @@ describe("TreeSitterLanguageMode", () => {
       const layer = languageMode.rootLanguageLayer;
       await layer.ensureQuery("tagsQuery");
       const oldQuery = layer.queries.tagsQuery;
-      const captures = spyOn(oldQuery, "captures").and.callThrough();
-      spyOn(languageMode, "_yieldForQueryCaptureScan").and.callFake(async () => {
+      const captures = t.mock.method(oldQuery, "captures");
+      t.mock.method(languageMode, "_yieldForQueryCaptureScan", async () => {
         await grammar.setQueryForTest("tagsQuery", "(identifier) @replacement");
         await layer.queryReloadPromise;
       });
 
-      expect(await languageMode.getQueryCaptureGroups("tagsQuery")).toEqual([]);
-      expect(captures).toHaveBeenCalledTimes(1);
+      assert.ok(isEqual(await languageMode.getQueryCaptureGroups("tagsQuery"), []));
+      assert.equal(captures.mock.callCount(), 1);
     });
 
-    it("stops safely when its language mode is destroyed between batches", async () => {
+    it("stops safely when its language mode is destroyed between batches", async (t) => {
       const languageMode = await buildChunkedMode(
         "const alpha = beta;\nconst gamma = delta;",
         "(identifier) @name",
       );
-      spyOn(languageMode, "_yieldForQueryCaptureScan").and.callFake(() => {
+      t.mock.method(languageMode, "_yieldForQueryCaptureScan", () => {
         languageMode.destroy();
         return Promise.resolve();
       });
 
-      expect(await languageMode.getQueryCaptureGroups("tagsQuery")).toEqual([]);
+      assert.ok(isEqual(await languageMode.getQueryCaptureGroups("tagsQuery"), []));
     });
   });
 
   describe("update scheduling", () => {
-    it("skips injection work for a grammar with no injection points or layers", async () => {
-      jasmine.useRealClock();
+    it("skips injection work for a grammar with no injection points or layers", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       buffer.setText("const value = 1;");
       const languageMode = new TreeSitterLanguageMode({
@@ -1125,15 +1172,15 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
       const rootLayer = languageMode.rootLanguageLayer;
-      spyOn(rootLayer, "_collectInjectionCandidateNodes").and.callThrough();
+      t.mock.method(rootLayer, "_collectInjectionCandidateNodes");
 
       buffer.append("\nvalue++;");
       await languageMode.atTransactionEnd();
 
-      expect(rootLayer._collectInjectionCandidateNodes).not.toHaveBeenCalled();
+      assert.equal(rootLayer._collectInjectionCandidateNodes.mock.callCount(), 0);
     });
 
-    it("coalesces dirty-tree highlight requests until the transaction settles", async () => {
+    it("coalesces dirty-tree highlight requests until the transaction settles", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       const languageMode = new TreeSitterLanguageMode({
         grammars: lumine.grammars,
@@ -1146,21 +1193,24 @@ describe("TreeSitterLanguageMode", () => {
       languageMode.nextTransaction = new Promise((resolve) => {
         settleTransaction = resolve;
       });
-      spyOn(languageMode, "emitRangeUpdate");
+      t.mock.method(languageMode, "emitRangeUpdate", () => {});
 
       languageMode.scheduleDirtyHighlightUpdate(new Range([1, 0], [3, 0]));
       languageMode.scheduleDirtyHighlightUpdate(new Range([2, 0], [4, 0]));
-      expect(languageMode.emitRangeUpdate).not.toHaveBeenCalled();
+      assert.equal(languageMode.emitRangeUpdate.mock.callCount(), 0);
 
       settleTransaction();
       await languageMode.dirtyHighlightPromise;
 
-      expect(languageMode.emitRangeUpdate).toHaveBeenCalledOnceWith(new Range([1, 0], [4, 0]));
+      assert.deepEqual(
+        languageMode.emitRangeUpdate.mock.calls.map((call) => call.arguments),
+        [[new Range([1, 0], [4, 0])]],
+      );
     });
   });
 
   describe("highlighting", () => {
-    it("honors an explicit highlight query end row of zero", async () => {
+    it("honors an explicit highlight query end row of zero", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       buffer.setText("first\nsecond");
       const languageMode = new TreeSitterLanguageMode({
@@ -1174,7 +1224,7 @@ describe("TreeSitterLanguageMode", () => {
       const rootLayer = languageMode.rootLanguageLayer;
       const buildLayerHighlightIterator = rootLayer.buildHighlightIterator.bind(rootLayer);
       const endRows = [];
-      spyOn(rootLayer, "buildHighlightIterator").and.callFake(() => {
+      t.mock.method(rootLayer, "buildHighlightIterator", () => {
         const iterator = buildLayerHighlightIterator();
         const seek = iterator.seek.bind(iterator);
         iterator.seek = (start, endRow) => {
@@ -1185,10 +1235,10 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       languageMode.buildHighlightIterator().seek(Point(0, 0), 0);
-      expect(endRows).toEqual([0]);
+      assert.ok(isEqual(endRows, [0]));
     });
 
-    it("queries a comment-heavy CRLF viewport once", async () => {
+    it("queries a comment-heavy CRLF viewport once", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, pythonGrammarPath, pythonConfig);
       await grammar.setQueryForTest("highlightsQuery", "(comment) @comment");
       buffer.setText(
@@ -1205,7 +1255,7 @@ describe("TreeSitterLanguageMode", () => {
       const buildHighlightIterator =
         languageMode.buildPresentationHighlightIterator.bind(languageMode);
       const seekCalls = [];
-      spyOn(languageMode, "buildPresentationHighlightIterator").and.callFake(() => {
+      t.mock.method(languageMode, "buildPresentationHighlightIterator", () => {
         const iterator = buildHighlightIterator();
         const seek = iterator.seek.bind(iterator);
         iterator.seek = (start, endRow) => {
@@ -1215,11 +1265,11 @@ describe("TreeSitterLanguageMode", () => {
         return iterator;
       });
 
-      expect(editor.displayLayer.getScreenLines(0, 72).length).toBe(72);
-      expect(seekCalls).toEqual([{ start: Point(0, 0), endRow: 71 }]);
+      assert.equal(editor.displayLayer.getScreenLines(0, 72).length, 72);
+      assert.ok(isEqual(seekCalls, [{ start: Point(0, 0), endRow: 71 }]));
     });
 
-    it("reuses a scope descriptor at the same point until highlighting changes", async () => {
+    it("reuses a scope descriptor at the same point until highlighting changes", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       buffer.setText("const value = 1;");
       const languageMode = new TreeSitterLanguageMode({
@@ -1229,12 +1279,12 @@ describe("TreeSitterLanguageMode", () => {
       });
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
-      spyOn(languageMode, "buildHighlightIterator").and.callThrough();
+      t.mock.method(languageMode, "buildHighlightIterator");
 
       const first = languageMode.scopeDescriptorForPosition([0, 7]);
       const second = languageMode.scopeDescriptorForPosition([0, 7]);
-      expect(second).toBe(first);
-      expect(languageMode.buildHighlightIterator).toHaveBeenCalledTimes(1);
+      assert.equal(second, first);
+      assert.equal(languageMode.buildHighlightIterator.mock.callCount(), 1);
 
       buffer.setTextInRange(
         [
@@ -1245,11 +1295,10 @@ describe("TreeSitterLanguageMode", () => {
       );
       await languageMode.atTransactionEnd();
       languageMode.scopeDescriptorForPosition([0, 7]);
-      expect(languageMode.buildHighlightIterator).toHaveBeenCalledTimes(2);
+      assert.equal(languageMode.buildHighlightIterator.mock.callCount(), 2);
     });
 
     it("applies the most specific scope mapping to each node in the syntax tree", async () => {
-      jasmine.useRealClock();
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1304,7 +1353,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("can start or end multiple scopes at the same position", async () => {
-      jasmine.useRealClock();
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1358,7 +1406,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("can resume highlighting on a line that starts with whitespace", async () => {
-      jasmine.useRealClock();
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1394,7 +1441,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("correctly skips over tokens with zero size", async () => {
-      jasmine.useRealClock();
       grammar = new TreeSitterGrammar(lumine.grammars, cGrammarPath, cConfig);
 
       await grammar.setQueryForTest(
@@ -1417,9 +1463,10 @@ describe("TreeSitterLanguageMode", () => {
       await wait(0);
       // editor.displayLayer.getScreenLines(0, Infinity);
 
-      expect(
+      assert.equal(
         languageMode.tree.rootNode.descendantForPosition(Point(1, 2), Point(1, 6)).toString(),
-      ).toBe("(declaration type: (primitive_type)" + ' declarator: (identifier) (MISSING ";"))');
+        "(declaration type: (primitive_type)" + ' declarator: (identifier) (MISSING ";"))',
+      );
 
       languageMode.emitRangeUpdate(buffer.getRange());
 
@@ -1448,7 +1495,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("updates lines' highlighting when they are affected by distant changes", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1495,7 +1541,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("updates the range of the current node in the tree when highlight.invalidateOnChange is set", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1561,8 +1606,7 @@ describe("TreeSitterLanguageMode", () => {
       ]);
     });
 
-    it("rebases invalidateOnChange coverage when one transaction moves and edits a captured node", async () => {
-      jasmine.useRealClock();
+    it("rebases invalidateOnChange coverage when one transaction moves and edits a captured node", async (t) => {
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest(
         "highlightsQuery",
@@ -1576,19 +1620,21 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(mode);
       await mode.atGrammarSettlement();
       editor.displayLayer.getScreenLines(0, 10);
-      const updates = spyOn(mode, "emitRangeUpdate").and.callThrough();
+      const updates = t.mock.method(mode, "emitRangeUpdate");
       buffer.transact(() => {
         buffer.insert([0, 0], "\n".repeat(80));
         buffer.insert([181, 4], "m");
       });
       await mode.atGrammarSettlement();
-      expect(
-        updates.calls.allArgs().some(([range]) => range.start.row <= 80 && range.end.row >= 282),
-      ).toBe(true);
+      assert.equal(
+        updates.mock.calls
+          .map((call) => call.arguments)
+          .some(([range]) => range.start.row <= 80 && range.end.row >= 282),
+        true,
+      );
     });
 
     it("handles edits after tokens that end between CR and LF characters (regression)", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1640,7 +1686,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("handles multi-line nodes with children on different lines (regression)", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1684,7 +1729,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("handles folds inside of highlighted tokens", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1732,7 +1776,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("applies regex match rules when specified", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -1778,7 +1821,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("handles nodes that start before their first child and end after their last child", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, pythonGrammarPath, pythonConfig);
 
       await grammar.setQueryForTest(
@@ -1817,7 +1859,6 @@ describe("TreeSitterLanguageMode", () => {
 
     describe("when a highlighting query changes after load", () => {
       it("updates the highlighting to reflect the new content", async () => {
-        jasmine.useRealClock();
         const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
         await grammar.setQueryForTest(
@@ -1875,7 +1916,6 @@ describe("TreeSitterLanguageMode", () => {
 
     describe("initial parsing budgets and immutable snapshots", () => {
       async function buildMode(source, options = {}) {
-        jasmine.useRealClock();
         grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
         buffer.setText(source);
         const mode = new TreeSitterLanguageMode({
@@ -1889,18 +1929,18 @@ describe("TreeSitterLanguageMode", () => {
         return mode;
       }
 
-      it("passes an immutable piece snapshot and retains text for large nodes", async () => {
+      it("passes an immutable piece snapshot and retains text for large nodes", async (t) => {
         const contents = "x".repeat(20000);
         const source = "const value = \u0060" + contents + "\u0060;";
         const mode = await buildMode(source);
         const parser = mode.getRootParser();
-        spyOn(parser, "parseSync").and.callThrough();
+        t.mock.method(parser, "parseSync");
         const tree = mode.parse(mode.rootLanguage, null, null);
-        expect(parser.parseSync.calls.mostRecent().args[0]).toBe(buffer.getTextSnapshot());
+        assert.equal(parser.parseSync.mock.calls.at(-1).arguments[0], buffer.getTextSnapshot());
         const template = tree.rootNode.descendantsOfType("template_string")[0];
-        spyOn(buffer, "getText").and.callThrough();
-        expect(template.text).toBe("\u0060" + contents + "\u0060");
-        expect(buffer.getText).not.toHaveBeenCalled();
+        t.mock.method(buffer, "getText");
+        assert.equal(template.text, "\u0060" + contents + "\u0060");
+        assert.equal(buffer.getText.mock.callCount(), 0);
       });
 
       it("keeps the preceding tree, nodes and cursors valid after incremental parsing", async () => {
@@ -1909,11 +1949,11 @@ describe("TreeSitterLanguageMode", () => {
         const root = before.rootNode;
         const cursor = root.walk();
         buffer.append("\nvalue++;");
-        expect(mode.tree).not.toBe(before);
-        expect(root.text).toBe("const value = 1;");
-        expect(cursor.nodeText).toBe(root.text);
-        expect(before.rootNode.hasChanges).toBe(false);
-        expect(mode.tree.rootNode.text).toBe("const value = 1;\nvalue++;");
+        assert.notEqual(mode.tree, before);
+        assert.equal(root.text, "const value = 1;");
+        assert.equal(cursor.nodeText, root.text);
+        assert.equal(before.rootNode.hasChanges, false);
+        assert.equal(mode.tree.rootNode.text, "const value = 1;\nvalue++;");
       });
 
       it("publishes the newest revision after a reentrant edit during highlighting publication", async () => {
@@ -1929,19 +1969,21 @@ describe("TreeSitterLanguageMode", () => {
         try {
           buffer.append("\nconst beta = 1;");
           await mode.atGrammarSettlement();
-          expect(mode.tree.revision).toBe(buffer.getTextRevision());
-          expect(mode.tree.rootNode.hasError).toBe(false);
-          expect(
-            mode.tree.rootNode.descendantsOfType("identifier").map((node) => node.text),
-          ).toEqual(["payload", "beta", "gamma"]);
-          expect(before.rootNode.text).toBe(source);
+          assert.equal(mode.tree.revision, buffer.getTextRevision());
+          assert.equal(mode.tree.rootNode.hasError, false);
+          assert.ok(
+            isEqual(
+              mode.tree.rootNode.descendantsOfType("identifier").map((node) => node.text),
+              ["payload", "beta", "gamma"],
+            ),
+          );
+          assert.equal(before.rootNode.text, source);
         } finally {
           subscription.dispose();
         }
       });
 
-      it("uses asynchronous slices for initial loading but synchronous edits with a zero load budget", async () => {
-        jasmine.useRealClock();
+      it("uses asynchronous slices for initial loading but synchronous edits with a zero load budget", async (t) => {
         grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
         buffer.setText("function f(a, b) { return a + b; }\n".repeat(100));
         const mode = new TreeSitterLanguageMode({
@@ -1950,30 +1992,29 @@ describe("TreeSitterLanguageMode", () => {
           buffer,
           syncTimeoutMicros: 0,
         });
-        spyOn(mode, "parseAsync").and.callThrough();
+        t.mock.method(mode, "parseAsync");
         buffer.setLanguageMode(mode);
         await mode.ready;
-        expect(mode.parseAsync).toHaveBeenCalled();
-        expect(typeof mode.parseAsync.calls.mostRecent().returnValue.then).toBe("function");
-        mode.parseAsync.calls.reset();
-        spyOn(mode, "parse").and.callThrough();
+        assert.notEqual(mode.parseAsync.mock.callCount(), 0);
+        assert.equal(typeof mode.parseAsync.mock.calls.at(-1).result.then, "function");
+        mode.parseAsync.mock.resetCalls();
+        t.mock.method(mode, "parse");
         buffer.insert([0, 0], ";");
-        expect(mode.parseAsync).not.toHaveBeenCalled();
-        expect(mode.parse).toHaveBeenCalled();
-        expect(mode.publicationPending).toBe(false);
-        expect(mode.tree.revision).toBe(buffer.getTextRevision());
-        expect(mode.tree.rootNode.hasError).toBe(false);
+        assert.equal(mode.parseAsync.mock.callCount(), 0);
+        assert.notEqual(mode.parse.mock.callCount(), 0);
+        assert.equal(mode.publicationPending, false);
+        assert.equal(mode.tree.revision, buffer.getTextRevision());
+        assert.equal(mode.tree.rootNode.hasError, false);
       });
     });
 
     describe("predicate robustness", () => {
       let languageMode;
 
-      beforeEach(() => {
-        jasmine.useRealClock();
+      beforeEach((t) => {
         ScopeResolver._clearPredicateWarnings();
-        spyOn(lumine.window, "isDevMode").and.returnValue(true);
-        spyOn(console, "warn");
+        t.mock.method(lumine.window, "isDevMode", () => true);
+        t.mock.method(console, "warn", () => {});
         grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       });
 
@@ -1985,8 +2026,8 @@ describe("TreeSitterLanguageMode", () => {
       }
 
       function resolverWarnings() {
-        return console.warn.calls
-          .allArgs()
+        return console.warn.mock.calls
+          .map((call) => call.arguments)
           .filter((args) => String(args[0]).includes("ScopeResolver"));
       }
 
@@ -2003,13 +2044,13 @@ describe("TreeSitterLanguageMode", () => {
             { text: ";", scopes: [] },
           ],
         ]);
-        expect(resolverWarnings().length).toBe(1);
-        expect(resolverWarnings()[0][0]).toContain('unknown scope test "test.bogusThing"');
+        assert.equal(resolverWarnings().length, 1);
+        assert.ok(resolverWarnings()[0][0].includes('unknown scope test "test.bogusThing"'));
 
         // A re-highlight does not warn again.
         buffer.append(" def;");
         await languageMode.atTransactionEnd();
-        expect(resolverWarnings().length).toBe(1);
+        assert.equal(resolverWarnings().length, 1);
       });
 
       it("warns about unknown un-namespaced #is? tests and keeps the capture", async () => {
@@ -2025,8 +2066,8 @@ describe("TreeSitterLanguageMode", () => {
             { text: ";", scopes: [] },
           ],
         ]);
-        expect(resolverWarnings().length).toBe(1);
-        expect(resolverWarnings()[0][0]).toContain("#is? predicate");
+        assert.equal(resolverWarnings().length, 1);
+        assert.ok(resolverWarnings()[0][0].includes("#is? predicate"));
       });
 
       it("drops only the captures of an invalid adjustment regex", async () => {
@@ -2044,8 +2085,8 @@ describe("TreeSitterLanguageMode", () => {
             { text: ";", scopes: [] },
           ],
         ]);
-        expect(resolverWarnings().length).toBe(1);
-        expect(resolverWarnings()[0][0]).toContain("invalid regular expression");
+        assert.equal(resolverWarnings().length, 1);
+        assert.ok(resolverWarnings()[0][0].includes("invalid regular expression"));
       });
 
       it("treats a valueless test predicate as a failed test instead of crashing", async () => {
@@ -2056,8 +2097,8 @@ describe("TreeSitterLanguageMode", () => {
         `);
 
         expectTokensToEqual(editor, [[{ text: "abc;", scopes: [] }]]);
-        expect(resolverWarnings().length).toBe(1);
-        expect(resolverWarnings()[0][0]).toContain('scope test "test.type" threw');
+        assert.equal(resolverWarnings().length, 1);
+        assert.ok(resolverWarnings()[0][0].includes('scope test "test.type" threw'));
       });
 
       it("drops the capture of a valueless adjustment instead of crashing", async () => {
@@ -2068,8 +2109,8 @@ describe("TreeSitterLanguageMode", () => {
         `);
 
         expectTokensToEqual(editor, [[{ text: "abc;", scopes: [] }]]);
-        expect(resolverWarnings().length).toBe(1);
-        expect(resolverWarnings()[0][0]).toContain('adjustment "adjust.startAt" threw');
+        assert.equal(resolverWarnings().length, 1);
+        assert.ok(resolverWarnings()[0][0].includes('adjustment "adjust.startAt" threw'));
       });
 
       it("warns about (and honors) a range that exceeds its capture, even in dev mode", async () => {
@@ -2082,10 +2123,10 @@ describe("TreeSitterLanguageMode", () => {
         // Dev mode used to throw from inside the highlight pass here; now it
         // warns and proceeds exactly like production.
         expectTokensToEqual(editor, [[{ text: "abc;", scopes: ["variable"] }]]);
-        let exceededWarnings = console.warn.calls
-          .allArgs()
+        let exceededWarnings = console.warn.mock.calls
+          .map((call) => call.arguments)
           .filter((args) => String(args[0]).includes("Cannot extend past original range"));
-        expect(exceededWarnings.length).toBeGreaterThan(0);
+        assert.ok(exceededWarnings.length > 0);
       });
 
       it("drops captures whose adjusted range degenerates to invalid", async () => {
@@ -2105,7 +2146,6 @@ describe("TreeSitterLanguageMode", () => {
       // still in flight. What has to hold is that the layer re-parses once that
       // parse completes rather than settling on the text it was parsing.
       it("re-parses against the final text when an edit lands mid-parse", async () => {
-        jasmine.useRealClock();
         const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
         await grammar.setQueryForTest(
@@ -2152,7 +2192,7 @@ describe("TreeSitterLanguageMode", () => {
 
         await languageMode.atTransactionEnd();
 
-        expect(buffer.getText()).toBe("new abc();");
+        assert.equal(buffer.getText(), "new abc();");
         expectTokensToEqual(editor, [
           [
             { text: "new ", scopes: [] },
@@ -2165,7 +2205,6 @@ describe("TreeSitterLanguageMode", () => {
 
     describe("when changes are small enough to be re-parsed synchronously", () => {
       it("can incorporate multiple consecutive synchronous updates", async () => {
-        jasmine.useRealClock();
         const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
         await grammar.setQueryForTest(
@@ -2279,7 +2318,6 @@ describe("TreeSitterLanguageMode", () => {
         let failingIdentifierText;
 
         beforeEach(async () => {
-          jasmine.useRealClock();
           failingIdentifierText = null;
           jsGrammar.addInjectionPoint({
             type: "identifier",
@@ -2312,9 +2350,11 @@ describe("TreeSitterLanguageMode", () => {
           return languageMode;
         }
 
-        it("commits every layer before yielding and budgets their first updates together", async () => {
+        it("commits every layer before yielding and budgets their first updates together", async (t) => {
           const yieldResolvers = [];
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             () =>
               new Promise((resolve) => {
                 yieldResolvers.push(resolve);
@@ -2330,46 +2370,54 @@ describe("TreeSitterLanguageMode", () => {
           await waitForCondition(() => yieldResolvers.length === 1);
 
           const layers = languageMode.getAllInjectionLayers();
-          expect(layers.length).toBe(3);
-          expect(layers.every((layer) => layer.tree === null)).toBe(true);
-          expect(readySettled).toBe(false);
+          assert.equal(layers.length, 3);
+          assert.equal(
+            layers.every((layer) => layer.tree === null),
+            true,
+          );
+          assert.equal(readySettled, false);
 
           const updateStarts = [];
           for (const layer of layers) {
             const performUpdate = layer._performUpdate.bind(layer);
-            spyOn(layer, "_performUpdate").and.callFake((...args) => {
+            t.mock.method(layer, "_performUpdate", (...args) => {
               updateStarts.push(layer);
               return performUpdate(...args);
             });
           }
           const initialDepths = [];
           const parseAsync = languageMode.parseAsync.bind(languageMode);
-          spyOn(languageMode, "parseAsync").and.callFake((...args) => {
+          t.mock.method(languageMode, "parseAsync", (...args) => {
             initialDepths.push(args[3]?.depth);
             return parseAsync(...args);
           });
 
           yieldResolvers.shift()();
           await waitForCondition(() => updateStarts.length === 1 && yieldResolvers.length === 1);
-          expect(readySettled).toBe(false);
+          assert.equal(readySettled, false);
 
           yieldResolvers.shift()();
           await waitForCondition(() => updateStarts.length === 2 && yieldResolvers.length === 1);
-          expect(readySettled).toBe(false);
+          assert.equal(readySettled, false);
 
           yieldResolvers.shift()();
           await languageMode.ready;
 
-          expect(updateStarts.length).toBe(3);
-          expect(initialDepths).toEqual([1, 1, 1]);
-          expect(layers.every((layer) => layer.tree !== null)).toBe(true);
-          expect(languageMode.pendingInitialInjectionUpdates.length).toBe(0);
-          expect(languageMode.initialInjectionUpdateDrainPromise).toBeNull();
+          assert.equal(updateStarts.length, 3);
+          assert.ok(isEqual(initialDepths, [1, 1, 1]));
+          assert.equal(
+            layers.every((layer) => layer.tree !== null),
+            true,
+          );
+          assert.equal(languageMode.pendingInitialInjectionUpdates.length, 0);
+          assert.equal(languageMode.initialInjectionUpdateDrainPromise, null);
         });
 
-        it("cancels first updates that are still queued when destroyed", async () => {
+        it("cancels first updates that are still queued when destroyed", async (t) => {
           const yieldResolvers = [];
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             () =>
               new Promise((resolve) => {
                 yieldResolvers.push(resolve);
@@ -2383,7 +2431,7 @@ describe("TreeSitterLanguageMode", () => {
           const layers = languageMode.getAllInjectionLayers();
           const updateStarts = [];
           for (const layer of layers) {
-            spyOn(layer, "_performUpdate").and.callFake(() => {
+            t.mock.method(layer, "_performUpdate", () => {
               updateStarts.push(layer);
             });
           }
@@ -2393,15 +2441,17 @@ describe("TreeSitterLanguageMode", () => {
           yieldResolvers.shift()();
           await Promise.all([languageMode.ready, drainPromise]);
 
-          expect(updateStarts.length).toBe(0);
-          expect(languageMode.pendingInitialInjectionUpdates.length).toBe(0);
-          expect(languageMode.initialInjectionUpdateDrainPromise).toBeNull();
-          expect(languageMode.parsersByLanguage.size).toBe(0);
+          assert.equal(updateStarts.length, 0);
+          assert.equal(languageMode.pendingInitialInjectionUpdates.length, 0);
+          assert.equal(languageMode.initialInjectionUpdateDrainPromise, null);
+          assert.equal(languageMode.parsersByLanguage.size, 0);
         });
 
-        it("settles an edited transaction when destroyed with first updates queued", async () => {
+        it("settles an edited transaction when destroyed with first updates queued", async (t) => {
           let resumeFirstYield;
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             () =>
               new Promise((resolve) => {
                 resumeFirstYield = resolve;
@@ -2414,23 +2464,25 @@ describe("TreeSitterLanguageMode", () => {
 
           buffer.setText("final;");
           const transactionPromise = languageMode.nextTransaction;
-          expect(languageMode.resolveNextTransaction).not.toBeNull();
+          assert.notEqual(languageMode.resolveNextTransaction, null);
 
           languageMode.destroy();
           resumeFirstYield();
           await Promise.all([languageMode.ready, transactionPromise]);
           await languageMode.atTransactionEnd();
 
-          expect(languageMode.pendingTransactionRanges.ranges.length).toBe(0);
-          expect(languageMode.resolveNextTransaction).toBeNull();
-          expect(languageMode.transactionChangeCount).toBe(0);
-          expect(languageMode.autoIndentRequests).toBe(0);
+          assert.equal(languageMode.pendingTransactionRanges.ranges.length, 0);
+          assert.equal(languageMode.resolveNextTransaction, null);
+          assert.equal(languageMode.transactionChangeCount, 0);
+          assert.equal(languageMode.autoIndentRequests, 0);
         });
 
-        it("adopts edits made while first injection updates are queued", async () => {
+        it("adopts edits made while first injection updates are queued", async (t) => {
           let resumeFirstYield;
           const realYield = TreeSitterLanguageMode.prototype._yieldForInitialInjectionUpdates;
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             function () {
               if (!resumeFirstYield) {
                 return new Promise((resolve) => {
@@ -2444,7 +2496,7 @@ describe("TreeSitterLanguageMode", () => {
             initialInjectionUpdateBudgetMs: 0,
           });
           await waitForCondition(() => Boolean(resumeFirstYield));
-          expect(languageMode.getAllInjectionLayers().length).toBe(3);
+          assert.equal(languageMode.getAllInjectionLayers().length, 3);
 
           buffer.setText("final;");
           resumeFirstYield();
@@ -2452,17 +2504,19 @@ describe("TreeSitterLanguageMode", () => {
           const transaction = await languageMode.atTransactionEnd();
 
           const finalLayers = languageMode.getAllInjectionLayers();
-          expect(transaction.parseError).toBeNull();
-          expect(finalLayers.length).toBe(1);
-          expect(buffer.getTextInRange(finalLayers[0].getExtent())).toBe("final");
-          expect(finalLayers[0].tree).not.toBeNull();
+          assert.equal(transaction.parseError, null);
+          assert.equal(finalLayers.length, 1);
+          assert.equal(buffer.getTextInRange(finalLayers[0].getExtent()), "final");
+          assert.notEqual(finalLayers[0].tree, null);
         });
 
-        it("keeps a completed child dirty until the owning update finishes an adopted edit", async () => {
+        it("keeps a completed child dirty until the owning update finishes an adopted edit", async (t) => {
           let yieldCount = 0;
           let resumeAfterFirstUpdate;
           const realYield = TreeSitterLanguageMode.prototype._yieldForInitialInjectionUpdates;
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             function () {
               yieldCount++;
               if (yieldCount === 1) return Promise.resolve();
@@ -2495,22 +2549,24 @@ describe("TreeSitterLanguageMode", () => {
           );
           await wait(0);
 
-          expect(completedLayer.treeIsDirty).toBe(true);
-          expect(completedLayer.editedRange).not.toBeNull();
+          assert.equal(completedLayer.treeIsDirty, true);
+          assert.notEqual(completedLayer.editedRange, null);
 
           resumeAfterFirstUpdate();
           await languageMode.ready;
           await languageMode.atTransactionEnd();
 
-          expect(languageMode.getAllInjectionLayers()).toContain(completedLayer);
-          expect(completedLayer.treeIsDirty).toBe(false);
-          expect(completedLayer.editedRange).toBeNull();
+          assert.ok(languageMode.getAllInjectionLayers().includes(completedLayer));
+          assert.equal(completedLayer.treeIsDirty, false);
+          assert.equal(completedLayer.editedRange, null);
         });
 
-        it("reconciles the replacement parent tree after queued children abort", async () => {
+        it("reconciles the replacement parent tree after queued children abort", async (t) => {
           let resumeFirstYield;
           const realYield = TreeSitterLanguageMode.prototype._yieldForInitialInjectionUpdates;
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             function () {
               if (!resumeFirstYield) {
                 return new Promise((resolve) => {
@@ -2528,25 +2584,27 @@ describe("TreeSitterLanguageMode", () => {
           buffer.setText("final;");
           const rootLayer = languageMode.rootLanguageLayer;
           const replacementTree = rootLayer.getOrParseTree();
-          expect(rootLayer.tree).not.toBe(replacementTree);
-          expect(replacementTree.revision).toBe(buffer.getTextRevision());
-          expect(replacementTree.rootNode.hasChanges).toBe(false);
+          assert.notEqual(rootLayer.tree, replacementTree);
+          assert.equal(replacementTree.revision, buffer.getTextRevision());
+          assert.equal(replacementTree.rootNode.hasChanges, false);
 
           resumeFirstYield();
           await languageMode.ready;
           await languageMode.atTransactionEnd();
 
           const finalLayers = languageMode.getAllInjectionLayers();
-          expect(finalLayers.length).toBe(1);
-          expect(buffer.getTextInRange(finalLayers[0].getExtent())).toBe("final");
-          expect(finalLayers[0].tree).not.toBeNull();
+          assert.equal(finalLayers.length, 1);
+          assert.equal(buffer.getTextInRange(finalLayers[0].getExtent()), "final");
+          assert.notEqual(finalLayers[0].tree, null);
         });
 
-        it("reconciles a replacement parent tree after a child update has started", async () => {
+        it("reconciles a replacement parent tree after a child update has started", async (t) => {
           const yieldResolvers = [];
           let useRealYields = false;
           const realYield = TreeSitterLanguageMode.prototype._yieldForInitialInjectionUpdates;
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             function () {
               if (useRealYields) return realYield.call(this);
               return new Promise((resolve) => {
@@ -2564,7 +2622,7 @@ describe("TreeSitterLanguageMode", () => {
           let staleChildTree;
           let holdFirstChildParse = true;
           const parseAsync = languageMode.parseAsync.bind(languageMode);
-          spyOn(languageMode, "parseAsync").and.callFake((...args) => {
+          t.mock.method(languageMode, "parseAsync", (...args) => {
             const result = parseAsync(...args);
             if (!holdFirstChildParse) return result;
             holdFirstChildParse = false;
@@ -2572,18 +2630,20 @@ describe("TreeSitterLanguageMode", () => {
               (tree) =>
                 new Promise((resolve) => {
                   staleChildTree = tree;
-                  expect(staleChildTree.rootNode.text).toBe("first");
+                  assert.equal(staleChildTree.rootNode.text, "first");
                   finishParsedChild = () => resolve(tree);
                 }),
             );
           });
-          spyOn(firstLayer, "setCurrentRanges").and.callThrough();
-          spyOn(languageMode, "emitRangeUpdate").and.callThrough();
-          spyOn(languageMode, "emitFoldUpdate").and.callThrough();
+          t.mock.method(firstLayer, "setCurrentRanges");
+          t.mock.method(languageMode, "emitRangeUpdate");
+          t.mock.method(languageMode, "emitFoldUpdate");
 
           let resumeParentRetry;
           const performRootUpdate = rootLayer._performUpdate.bind(rootLayer);
-          spyOn(rootLayer, "_performUpdate").and.callFake(
+          t.mock.method(
+            rootLayer,
+            "_performUpdate",
             (...args) =>
               new Promise((resolve, reject) => {
                 resumeParentRetry = () => {
@@ -2594,13 +2654,13 @@ describe("TreeSitterLanguageMode", () => {
 
           yieldResolvers.shift()();
           await waitForCondition(() => Boolean(finishParsedChild) && yieldResolvers.length === 1);
-          expect(firstLayer.tree).toBeNull();
+          assert.equal(firstLayer.tree, null);
 
           buffer.setText("final;");
           const replacementTree = rootLayer.getOrParseTree();
-          expect(rootLayer.tree).not.toBe(replacementTree);
-          expect(replacementTree.revision).toBe(buffer.getTextRevision());
-          expect(replacementTree.rootNode.hasChanges).toBe(false);
+          assert.notEqual(rootLayer.tree, replacementTree);
+          assert.equal(replacementTree.revision, buffer.getTextRevision());
+          assert.equal(replacementTree.rootNode.hasChanges, false);
 
           finishParsedChild();
           yieldResolvers.shift()();
@@ -2608,13 +2668,13 @@ describe("TreeSitterLanguageMode", () => {
           yieldResolvers.shift()();
           await waitForCondition(() => Boolean(resumeParentRetry));
 
-          expect(staleChildTree.rootNode.text).toBe("first");
-          expect(staleChildTree.rootNode.hasChanges).toBe(false);
-          expect(firstLayer.tree).toBeNull();
-          expect(firstLayer.currentRangesLayer.getMarkerCount()).toBe(0);
-          expect(firstLayer.setCurrentRanges).not.toHaveBeenCalled();
-          expect(languageMode.emitRangeUpdate).not.toHaveBeenCalled();
-          expect(languageMode.emitFoldUpdate).not.toHaveBeenCalled();
+          assert.equal(staleChildTree.rootNode.text, "first");
+          assert.equal(staleChildTree.rootNode.hasChanges, false);
+          assert.equal(firstLayer.tree, null);
+          assert.equal(firstLayer.currentRangesLayer.getMarkerCount(), 0);
+          assert.equal(firstLayer.setCurrentRanges.mock.callCount(), 0);
+          assert.equal(languageMode.emitRangeUpdate.mock.callCount(), 0);
+          assert.equal(languageMode.emitFoldUpdate.mock.callCount(), 0);
 
           useRealYields = true;
           resumeParentRetry();
@@ -2622,15 +2682,17 @@ describe("TreeSitterLanguageMode", () => {
           await languageMode.atTransactionEnd();
 
           const finalLayers = languageMode.getAllInjectionLayers();
-          expect(finalLayers.length).toBe(1);
-          expect(buffer.getTextInRange(finalLayers[0].getExtent())).toBe("final");
-          expect(finalLayers[0].tree).not.toBeNull();
+          assert.equal(finalLayers.length, 1);
+          assert.equal(buffer.getTextInRange(finalLayers[0].getExtent()), "final");
+          assert.notEqual(finalLayers[0].tree, null);
         });
 
-        it("settles an adopted transaction when a queued update ultimately fails", async () => {
+        it("settles an adopted transaction when a queued update ultimately fails", async (t) => {
           let resumeFirstYield;
           const realYield = TreeSitterLanguageMode.prototype._yieldForInitialInjectionUpdates;
-          spyOn(TreeSitterLanguageMode.prototype, "_yieldForInitialInjectionUpdates").and.callFake(
+          t.mock.method(
+            TreeSitterLanguageMode.prototype,
+            "_yieldForInitialInjectionUpdates",
             function () {
               if (!resumeFirstYield) {
                 return new Promise((resolve) => {
@@ -2640,7 +2702,7 @@ describe("TreeSitterLanguageMode", () => {
               return realYield.call(this);
             },
           );
-          spyOn(console, "error");
+          t.mock.method(console, "error", () => {});
           const languageMode = startLanguageMode("first; second;", {
             initialInjectionUpdateBudgetMs: 0,
           });
@@ -2651,22 +2713,25 @@ describe("TreeSitterLanguageMode", () => {
           const transactionPromise = languageMode.nextTransaction;
           resumeFirstYield();
 
-          await expectAsync(languageMode.ready).toBeRejectedWithError(
-            /broken adopted injection update/,
-          );
-          await expectAsync(transactionPromise).toBeResolved();
+          await assert.rejects(languageMode.ready, { message: /broken adopted injection update/ });
+          await assert.doesNotReject(transactionPromise);
 
-          expect(languageMode.lastTransactionParseError).toEqual(
-            jasmine.objectContaining({ message: "broken adopted injection update" }),
+          assert.equal(
+            languageMode.lastTransactionParseError.message,
+            "broken adopted injection update",
           );
-          expect(languageMode.lastTransactionChangeCount).toBe(1);
-          expect(languageMode.resolveNextTransaction).toBeNull();
-          expect(languageMode.transactionChangeCount).toBe(0);
-          expect(languageMode.autoIndentRequests).toBe(0);
-          expect(languageMode.pendingTransactionRanges.ranges.length).toBe(0);
-          expect(console.error).toHaveBeenCalledWith(
-            "Tree-sitter update failed",
-            languageMode.lastTransactionParseError,
+          assert.equal(languageMode.lastTransactionChangeCount, 1);
+          assert.equal(languageMode.resolveNextTransaction, null);
+          assert.equal(languageMode.transactionChangeCount, 0);
+          assert.equal(languageMode.autoIndentRequests, 0);
+          assert.equal(languageMode.pendingTransactionRanges.ranges.length, 0);
+          assert.ok(
+            console.error.mock.calls.some((call) =>
+              isDeepStrictEqual(call.arguments, [
+                "Tree-sitter update failed",
+                languageMode.lastTransactionParseError,
+              ]),
+            ),
           );
         });
 
@@ -2685,25 +2750,27 @@ describe("TreeSitterLanguageMode", () => {
             return "complete";
           });
 
-          await expectAsync(firstPromise).toBeRejectedWithError(/broken scheduled update/);
-          await expectAsync(secondPromise).toBeResolvedTo("complete");
+          await assert.rejects(firstPromise, { message: /broken scheduled update/ });
+          await Promise.resolve(secondPromise).then((result) =>
+            assert.deepEqual(result, "complete"),
+          );
 
-          expect(calls).toEqual(["first", "second"]);
-          expect(languageMode.pendingInitialInjectionUpdates.length).toBe(0);
-          expect(languageMode.initialInjectionUpdateDrainPromise).toBeNull();
+          assert.ok(isEqual(calls, ["first", "second"]));
+          assert.equal(languageMode.pendingInitialInjectionUpdates.length, 0);
+          assert.equal(languageMode.initialInjectionUpdateDrainPromise, null);
         });
 
-        it("bypasses the initial-injection scheduler for the root and reused layers", async () => {
-          const scheduleUpdate = spyOn(
+        it("bypasses the initial-injection scheduler for the root and reused layers", async (t) => {
+          const scheduleUpdate = t.mock.method(
             TreeSitterLanguageMode.prototype,
             "scheduleInitialInjectionUpdate",
-          ).and.callThrough();
+          );
           const languageMode = startLanguageMode("first;");
           await languageMode.ready;
 
-          expect(scheduleUpdate).toHaveBeenCalledTimes(1);
+          assert.equal(scheduleUpdate.mock.callCount(), 1);
           const originalLayer = languageMode.getAllInjectionLayers()[0];
-          scheduleUpdate.calls.reset();
+          scheduleUpdate.mock.resetCalls();
 
           buffer.setTextInRange(
             [
@@ -2714,8 +2781,8 @@ describe("TreeSitterLanguageMode", () => {
           );
           await languageMode.atTransactionEnd();
 
-          expect(scheduleUpdate).not.toHaveBeenCalled();
-          expect(languageMode.getAllInjectionLayers()).toEqual([originalLayer]);
+          assert.equal(scheduleUpdate.mock.callCount(), 0);
+          assert.ok(isEqual(languageMode.getAllInjectionLayers(), [originalLayer]));
         });
       });
 
@@ -2730,18 +2797,16 @@ describe("TreeSitterLanguageMode", () => {
             node.endPosition,
           ];
           return () => {
-            expect([
-              node.text,
-              node.startIndex,
-              node.endIndex,
-              node.startPosition,
-              node.endPosition,
-            ]).toEqual(expected);
-            expect(node.hasChanges).toBe(false);
+            assert.ok(
+              isEqual(
+                [node.text, node.startIndex, node.endIndex, node.startPosition, node.endPosition],
+                expected,
+              ),
+            );
+            assert.equal(node.hasChanges, false);
           };
         }
         async function startTemplateLanguageMode(text) {
-          jasmine.useRealClock();
           lumine.grammars.addGrammar(jsGrammar);
           lumine.grammars.addGrammar(htmlGrammar);
           grammar = jsGrammar;
@@ -2777,7 +2842,7 @@ describe("TreeSitterLanguageMode", () => {
             .sort((a, b) => a.getRange().compare(b.getRange()));
         }
 
-        it("skips syntax updates but invalidates folds when a suffix edit starts after its outer marker", async () => {
+        it("skips syntax updates but invalidates folds when a suffix edit starts after its outer marker", async (t) => {
           const languageMode = await startTemplateLanguageMode(
             "const value = html `<div>text</div>`; const suffix = tailValue;",
           );
@@ -2790,24 +2855,24 @@ describe("TreeSitterLanguageMode", () => {
           htmlLayer.foldResolver.boundariesRange = cachedBoundaryRange;
           htmlLayer.foldResolver.dividedFoldEndsByStartNodeId.set(7, [new Point(0, 0)]);
 
-          spyOn(htmlLayer, "handleTextChange").and.callThrough();
+          t.mock.method(htmlLayer, "handleTextChange");
           const originalTreeRetained = retainTree(originalTree);
-          spyOn(htmlLayer.foldResolver, "reset").and.callThrough();
+          t.mock.method(htmlLayer.foldResolver, "reset");
 
           buffer.setTextInRange(buffer.findSync("tailValue"), "tailValues");
           await languageMode.atTransactionEnd();
 
-          expect(htmlLayer.handleTextChange).not.toHaveBeenCalled();
+          assert.equal(htmlLayer.handleTextChange.mock.callCount(), 0);
           originalTreeRetained();
-          expect(htmlLayer.foldResolver.reset).toHaveBeenCalledTimes(1);
-          expect(htmlLayer.tree).not.toBe(originalTree);
-          expect(htmlLayer.getCurrentRanges()).toBe(originalRanges);
-          expect(htmlLayer.foldResolver.boundaries).toBeNull();
-          expect(htmlLayer.foldResolver.boundariesRange).toBeNull();
-          expect(htmlLayer.foldResolver.dividedFoldEndsByStartNodeId.size).toBe(0);
+          assert.equal(htmlLayer.foldResolver.reset.mock.callCount(), 1);
+          assert.notEqual(htmlLayer.tree, originalTree);
+          assert.equal(htmlLayer.getCurrentRanges(), originalRanges);
+          assert.equal(htmlLayer.foldResolver.boundaries, null);
+          assert.equal(htmlLayer.foldResolver.boundariesRange, null);
+          assert.equal(htmlLayer.foldResolver.dividedFoldEndsByStartNodeId.size, 0);
         });
 
-        it("skips an earlier sibling but translates a later sibling", async () => {
+        it("skips an earlier sibling but translates a later sibling", async (t) => {
           const languageMode = await startTemplateLanguageMode(
             "const first = html `<a></a>`; const middle = between; const second = html `<b></b>`;",
           );
@@ -2821,25 +2886,26 @@ describe("TreeSitterLanguageMode", () => {
           const replacement = "betweenValue";
           const delta = replacement.length - "between".length;
 
-          spyOn(firstLayer, "handleTextChange").and.callThrough();
-          spyOn(secondLayer, "handleTextChange").and.callThrough();
+          t.mock.method(firstLayer, "handleTextChange");
+          t.mock.method(secondLayer, "handleTextChange");
           const firstTreeRetained = retainTree(firstTree);
           const secondTreeRetained = retainTree(secondTree);
 
           buffer.setTextInRange(buffer.findSync("between"), replacement);
           await languageMode.atTransactionEnd();
 
-          expect(firstLayer.handleTextChange).not.toHaveBeenCalled();
+          assert.equal(firstLayer.handleTextChange.mock.callCount(), 0);
           firstTreeRetained();
-          expect(firstLayer.tree).not.toBe(firstTree);
-          expect(firstTree.rootNode.startIndex).toBe(firstRootStartIndex);
-          expect(firstLayer.getCurrentRanges()).toBe(firstRanges);
+          assert.notEqual(firstLayer.tree, firstTree);
+          assert.equal(firstTree.rootNode.startIndex, firstRootStartIndex);
+          assert.equal(firstLayer.getCurrentRanges(), firstRanges);
 
-          expect(secondLayer.handleTextChange).toHaveBeenCalledTimes(1);
+          assert.equal(secondLayer.handleTextChange.mock.callCount(), 1);
           secondTreeRetained();
-          expect(secondLayer.tree).not.toBe(secondTree);
-          expect(secondLayer.tree.rootNode.startIndex).toBe(secondRootStartIndex + delta);
-          expect(rangeSnapshot(secondLayer)).toEqual(
+          assert.notEqual(secondLayer.tree, secondTree);
+          assert.equal(secondLayer.tree.rootNode.startIndex, secondRootStartIndex + delta);
+          assert.deepEqual(
+            rangeSnapshot(secondLayer),
             secondRangesBefore.map((range) => ({
               start: [range.start[0], range.start[1] + delta],
               end: [range.end[0], range.end[1] + delta],
@@ -2847,7 +2913,7 @@ describe("TreeSitterLanguageMode", () => {
           );
         });
 
-        it("translates an injection when text is inserted before it", async () => {
+        it("translates an injection when text is inserted before it", async (t) => {
           const languageMode = await startTemplateLanguageMode("const value = html `<a></a>`;");
           const [htmlLayer] = htmlLayers(languageMode);
           const originalTree = htmlLayer.tree;
@@ -2855,21 +2921,24 @@ describe("TreeSitterLanguageMode", () => {
           const rootStartPosition = originalTree.rootNode.startPosition;
           const rangesBefore = rangeSnapshot(htmlLayer);
 
-          spyOn(htmlLayer, "handleTextChange").and.callThrough();
+          t.mock.method(htmlLayer, "handleTextChange");
           const originalTreeRetained = retainTree(originalTree);
 
           buffer.insert([0, 0], "\n");
           await languageMode.atTransactionEnd();
 
-          expect(htmlLayer.handleTextChange).toHaveBeenCalledTimes(1);
+          assert.equal(htmlLayer.handleTextChange.mock.callCount(), 1);
           originalTreeRetained();
-          expect(htmlLayer.tree).not.toBe(originalTree);
-          expect(htmlLayer.tree.rootNode.startIndex).toBe(rootStartIndex + 1);
-          expect(htmlLayer.tree.rootNode.startPosition).toEqual({
-            row: rootStartPosition.row + 1,
-            column: rootStartPosition.column,
-          });
-          expect(rangeSnapshot(htmlLayer)).toEqual(
+          assert.notEqual(htmlLayer.tree, originalTree);
+          assert.equal(htmlLayer.tree.rootNode.startIndex, rootStartIndex + 1);
+          assert.ok(
+            isEqual(htmlLayer.tree.rootNode.startPosition, {
+              row: rootStartPosition.row + 1,
+              column: rootStartPosition.column,
+            }),
+          );
+          assert.deepEqual(
+            rangeSnapshot(htmlLayer),
             rangesBefore.map((range) => ({
               start: [range.start[0] + 1, range.start[1]],
               end: [range.end[0] + 1, range.end[1]],
@@ -2877,33 +2946,34 @@ describe("TreeSitterLanguageMode", () => {
           );
         });
 
-        it("keeps the full update path for an edit inside an injection", async () => {
+        it("keeps the full update path for an edit inside an injection", async (t) => {
           const languageMode = await startTemplateLanguageMode("const value = html `<a>text</a>`;");
           const [htmlLayer] = htmlLayers(languageMode);
           const originalTree = htmlLayer.tree;
 
-          spyOn(htmlLayer, "handleTextChange").and.callThrough();
+          t.mock.method(htmlLayer, "handleTextChange");
           const originalTreeRetained = retainTree(originalTree);
-          spyOn(htmlLayer.foldResolver, "reset").and.callThrough();
-          spyOn(htmlLayer, "update").and.callThrough();
+          t.mock.method(htmlLayer.foldResolver, "reset");
+          t.mock.method(htmlLayer, "update");
 
           buffer.setTextInRange(buffer.findSync("<a>"), "<i>");
           await languageMode.atTransactionEnd();
 
-          expect(htmlLayer.handleTextChange).toHaveBeenCalledTimes(1);
+          assert.equal(htmlLayer.handleTextChange.mock.callCount(), 1);
           originalTreeRetained();
-          expect(htmlLayer.foldResolver.reset).toHaveBeenCalled();
-          expect(htmlLayer.update).toHaveBeenCalledTimes(1);
-          expect(htmlLayers(languageMode)).toContain(htmlLayer);
-          expect(
+          assert.notEqual(htmlLayer.foldResolver.reset.mock.callCount(), 0);
+          assert.equal(htmlLayer.update.mock.callCount(), 1);
+          assert.ok(htmlLayers(languageMode).includes(htmlLayer));
+          assert.ok(
             htmlLayer
               .getCurrentRanges()
               .map((range) => buffer.getTextInRange(range))
-              .join(""),
-          ).toContain("<i>");
+              .join("")
+              .includes("<i>"),
+          );
         });
 
-        it("updates disjoint included ranges when an edit lands in their gap", async () => {
+        it("updates disjoint included ranges when an edit lands in their gap", async (t) => {
           const languageMode = await startTemplateLanguageMode(
             "const value = html `<b>${name}</b>`;",
           );
@@ -2913,29 +2983,31 @@ describe("TreeSitterLanguageMode", () => {
           const rangesBefore = rangeSnapshot(htmlLayer);
           const replacement = "longName";
           const delta = replacement.length - "name".length;
-          expect(originalMarkers.length).toBe(2);
+          assert.equal(originalMarkers.length, 2);
 
-          spyOn(htmlLayer, "handleTextChange").and.callThrough();
+          t.mock.method(htmlLayer, "handleTextChange");
           const originalTreeRetained = retainTree(originalTree);
-          spyOn(htmlLayer, "update").and.callThrough();
+          t.mock.method(htmlLayer, "update");
 
           buffer.setTextInRange(buffer.findSync("name"), replacement);
           await languageMode.atTransactionEnd();
 
-          expect(htmlLayer.handleTextChange).toHaveBeenCalledTimes(1);
+          assert.equal(htmlLayer.handleTextChange.mock.callCount(), 1);
           originalTreeRetained();
-          expect(htmlLayer.update).toHaveBeenCalledTimes(1);
-          expect(sortedRangeMarkers(htmlLayer)).toEqual(originalMarkers);
-          expect(rangeSnapshot(htmlLayer)).toEqual([
-            rangesBefore[0],
-            {
-              start: [rangesBefore[1].start[0], rangesBefore[1].start[1] + delta],
-              end: [rangesBefore[1].end[0], rangesBefore[1].end[1] + delta],
-            },
-          ]);
+          assert.equal(htmlLayer.update.mock.callCount(), 1);
+          assert.ok(isEqual(sortedRangeMarkers(htmlLayer), originalMarkers));
+          assert.ok(
+            isEqual(rangeSnapshot(htmlLayer), [
+              rangesBefore[0],
+              {
+                start: [rangesBefore[1].start[0], rangesBefore[1].start[1] + delta],
+                end: [rangesBefore[1].end[0], rangesBefore[1].end[1] + delta],
+              },
+            ]),
+          );
         });
 
-        it("does not skip insertions that touch injection boundaries", async () => {
+        it("does not skip insertions that touch injection boundaries", async (t) => {
           const languageMode = await startTemplateLanguageMode(
             "const first = html `<a></a>`; const second = html `<b></b>`;",
           );
@@ -2943,8 +3015,8 @@ describe("TreeSitterLanguageMode", () => {
           const firstTree = firstLayer.tree;
           const secondTree = secondLayer.tree;
 
-          spyOn(firstLayer, "handleTextChange").and.callThrough();
-          spyOn(secondLayer, "handleTextChange").and.callThrough();
+          t.mock.method(firstLayer, "handleTextChange");
+          t.mock.method(secondLayer, "handleTextChange");
           const firstTreeRetained = retainTree(firstTree);
           const secondTreeRetained = retainTree(secondTree);
 
@@ -2953,45 +3025,46 @@ describe("TreeSitterLanguageMode", () => {
             buffer.insert(secondLayer.getExtent().end, " ");
           });
 
-          expect(firstLayer.handleTextChange).toHaveBeenCalledTimes(1);
+          assert.equal(firstLayer.handleTextChange.mock.callCount(), 1);
           firstTreeRetained();
-          expect(secondLayer.handleTextChange).toHaveBeenCalledTimes(2);
+          assert.equal(secondLayer.handleTextChange.mock.callCount(), 2);
           secondTreeRetained();
           await languageMode.atTransactionEnd();
         });
 
-        it("keeps an earlier dirty edit when a later suffix edit is skipped", async () => {
+        it("keeps an earlier dirty edit when a later suffix edit is skipped", async (t) => {
           const languageMode = await startTemplateLanguageMode(
             "const value = html `<a>text</a>`; const suffix = tailValue;",
           );
           const [htmlLayer] = htmlLayers(languageMode);
           const originalTree = htmlLayer.tree;
 
-          spyOn(htmlLayer, "handleTextChange").and.callThrough();
+          t.mock.method(htmlLayer, "handleTextChange");
           const originalTreeRetained = retainTree(originalTree);
-          spyOn(htmlLayer.foldResolver, "reset").and.callThrough();
-          spyOn(htmlLayer, "update").and.callThrough();
+          t.mock.method(htmlLayer.foldResolver, "reset");
+          t.mock.method(htmlLayer, "update");
 
           buffer.transact(() => {
             buffer.setTextInRange(buffer.findSync("<a>"), "<b>");
             buffer.setTextInRange(buffer.findSync("tailValue"), "tailValues");
           });
 
-          expect(htmlLayer.handleTextChange).toHaveBeenCalledTimes(1);
+          assert.equal(htmlLayer.handleTextChange.mock.callCount(), 1);
           originalTreeRetained();
-          expect(htmlLayer.foldResolver.reset).toHaveBeenCalled();
+          assert.notEqual(htmlLayer.foldResolver.reset.mock.callCount(), 0);
           await languageMode.atTransactionEnd();
 
-          expect(htmlLayer.update).toHaveBeenCalledTimes(1);
-          expect(htmlLayers(languageMode)).toContain(htmlLayer);
-          expect(htmlLayer.treeIsDirty).toBe(false);
-          expect(htmlLayer.editedRange).toBeNull();
-          expect(
+          assert.equal(htmlLayer.update.mock.callCount(), 1);
+          assert.ok(htmlLayers(languageMode).includes(htmlLayer));
+          assert.equal(htmlLayer.treeIsDirty, false);
+          assert.equal(htmlLayer.editedRange, null);
+          assert.ok(
             htmlLayer
               .getCurrentRanges()
               .map((range) => buffer.getTextInRange(range))
-              .join(""),
-          ).toContain("<b>");
+              .join("")
+              .includes("<b>"),
+          );
         });
       });
 
@@ -3019,11 +3092,10 @@ describe("TreeSitterLanguageMode", () => {
         shallowMarker.languageLayer = shallowLayer;
         deepMarker.languageLayer = deepLayer;
 
-        expect(languageMode.injectionLayersAtPoint([0, 1])).toEqual([deepLayer, shallowLayer]);
+        assert.ok(isEqual(languageMode.injectionLayersAtPoint([0, 1]), [deepLayer, shallowLayer]));
       });
 
-      it("yields while collecting injection candidates without losing or duplicating nodes", async () => {
-        jasmine.useRealClock();
+      it("yields while collecting injection candidates without losing or duplicating nodes", async (t) => {
         const seen = [];
         for (const type of ["identifier", "template_string"]) {
           jsGrammar.addInjectionPoint({
@@ -3038,10 +3110,7 @@ describe("TreeSitterLanguageMode", () => {
         }
 
         buffer.setText("a;\nconst value = `\nb\nc\n`;\nd;");
-        spyOn(
-          TreeSitterLanguageMode.prototype,
-          "_yieldForInjectionCandidateScan",
-        ).and.callThrough();
+        t.mock.method(TreeSitterLanguageMode.prototype, "_yieldForInjectionCandidateScan");
         const languageMode = new TreeSitterLanguageMode({
           grammar: jsGrammar,
           buffer,
@@ -3052,12 +3121,13 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        expect(languageMode._yieldForInjectionCandidateScan).toHaveBeenCalled();
-        expect(seen).toEqual(["identifier:0", "identifier:1", "template_string:1", "identifier:5"]);
+        assert.notEqual(languageMode._yieldForInjectionCandidateScan.mock.callCount(), 0);
+        assert.ok(
+          isEqual(seen, ["identifier:0", "identifier:1", "template_string:1", "identifier:5"]),
+        );
       });
 
-      it("yields while collecting candidates from one very long row", async () => {
-        jasmine.useRealClock();
+      it("yields while collecting candidates from one very long row", async (t) => {
         const identifiers = Array.from({ length: 80 }, (_, index) => `value${index}`);
         const seen = [];
         jsGrammar.addInjectionPoint({
@@ -3070,11 +3140,8 @@ describe("TreeSitterLanguageMode", () => {
           },
         });
         buffer.setText(identifiers.map((identifier) => `${identifier};`).join(""));
-        spyOn(
-          TreeSitterLanguageMode.prototype,
-          "_yieldForInjectionCandidateScan",
-        ).and.callThrough();
-        spyOn(TreeSitterLanguageMode.prototype, "_yieldForInjectionReconcile").and.callThrough();
+        t.mock.method(TreeSitterLanguageMode.prototype, "_yieldForInjectionCandidateScan");
+        t.mock.method(TreeSitterLanguageMode.prototype, "_yieldForInjectionReconcile");
         const languageMode = new TreeSitterLanguageMode({
           grammar: jsGrammar,
           buffer,
@@ -3086,13 +3153,12 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        expect(languageMode._yieldForInjectionCandidateScan).toHaveBeenCalled();
-        expect(languageMode._yieldForInjectionReconcile).toHaveBeenCalled();
-        expect(seen).toEqual(identifiers);
+        assert.notEqual(languageMode._yieldForInjectionCandidateScan.mock.callCount(), 0);
+        assert.notEqual(languageMode._yieldForInjectionReconcile.mock.callCount(), 0);
+        assert.deepEqual(seen, identifiers);
       });
 
       it("deduplicates a Unicode node spanning several column chunks", async () => {
-        jasmine.useRealClock();
         const seen = [];
         for (const type of ["identifier", "string"]) {
           jsGrammar.addInjectionPoint({
@@ -3117,16 +3183,17 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        expect(seen).toEqual([
-          "identifier:first",
-          `string:"${stringContents}"`,
-          "identifier:after",
-          "identifier:value",
-        ]);
+        assert.ok(
+          isEqual(seen, [
+            "identifier:first",
+            `string:"${stringContents}"`,
+            "identifier:after",
+            "identifier:value",
+          ]),
+        );
       });
 
-      it("uses a candidate query for anonymous node types on long rows", async () => {
-        jasmine.useRealClock();
+      it("uses a candidate query for anonymous node types on long rows", async (t) => {
         const seen = [];
         jsGrammar.addInjectionPoint({
           type: "+",
@@ -3137,7 +3204,7 @@ describe("TreeSitterLanguageMode", () => {
             return node;
           },
         });
-        spyOn(jsGrammar, "_getOrCreateInternalQuerySync").and.callThrough();
+        t.mock.method(jsGrammar, "_getOrCreateInternalQuerySync");
         buffer.setText(Array.from({ length: 60 }, () => "value").join("+"));
         const languageMode = new TreeSitterLanguageMode({
           grammar: jsGrammar,
@@ -3149,16 +3216,19 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        expect(seen).toEqual(Array.from({ length: 59 }, () => "+"));
-        expect(
-          jsGrammar._getOrCreateInternalQuerySync.calls
-            .allArgs()
+        assert.deepEqual(
+          seen,
+          Array.from({ length: 59 }, () => "+"),
+        );
+        assert.equal(
+          jsGrammar._getOrCreateInternalQuerySync.mock.calls
+            .map((call) => call.arguments)
             .some(([source]) => source.includes('"+"')),
-        ).toBe(true);
+          true,
+        );
       });
 
-      it("abandons a stale reconcile plan before mutating injection layers", async () => {
-        jasmine.useRealClock();
+      it("abandons a stale reconcile plan before mutating injection layers", async (t) => {
         jsGrammar.addInjectionPoint({
           type: "identifier",
           language() {},
@@ -3169,16 +3239,14 @@ describe("TreeSitterLanguageMode", () => {
 
         let resumePlan;
         const realYield = TreeSitterLanguageMode.prototype._yieldForInjectionReconcile;
-        spyOn(TreeSitterLanguageMode.prototype, "_yieldForInjectionReconcile").and.callFake(
-          function () {
-            if (!resumePlan) {
-              return new Promise((resolve) => {
-                resumePlan = resolve;
-              });
-            }
-            return realYield.call(this);
-          },
-        );
+        t.mock.method(TreeSitterLanguageMode.prototype, "_yieldForInjectionReconcile", function () {
+          if (!resumePlan) {
+            return new Promise((resolve) => {
+              resumePlan = resolve;
+            });
+          }
+          return realYield.call(this);
+        });
 
         buffer.setText("a;b;c;");
         const languageMode = new TreeSitterLanguageMode({
@@ -3191,18 +3259,17 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await waitForCondition(() => resumePlan);
         const rootLayer = languageMode.rootLanguageLayer;
-        spyOn(rootLayer, "_commitInjectionPlan").and.callThrough();
+        t.mock.method(rootLayer, "_commitInjectionPlan");
 
         buffer.setText("w;x;y;z;");
         resumePlan();
         await languageMode.ready;
 
-        expect(rootLayer._commitInjectionPlan).toHaveBeenCalledTimes(1);
-        expect(rootLayer.childLayerMarkers.size).toBe(0);
+        assert.equal(rootLayer._commitInjectionPlan.mock.callCount(), 1);
+        assert.equal(rootLayer.childLayerMarkers.size, 0);
       });
 
       it("does not partially commit a reconcile plan when a callback throws", async () => {
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(htmlGrammar);
         let contentCalls = 0;
         jsGrammar.addInjectionPoint({
@@ -3225,14 +3292,13 @@ describe("TreeSitterLanguageMode", () => {
         });
         buffer.setLanguageMode(languageMode);
 
-        await expectAsync(languageMode.ready).toBeRejectedWithError(/broken injection content/);
-        expect(languageMode.rootLanguageLayer.childLayerMarkers.size).toBe(0);
-        expect(languageMode.injectionsMarkerLayer.getMarkerCount()).toBe(0);
-        expect(languageMode.rootLanguageLayer.unrecognizedLanguageStrings.size).toBe(0);
+        await assert.rejects(languageMode.ready, { message: /broken injection content/ });
+        assert.equal(languageMode.rootLanguageLayer.childLayerMarkers.size, 0);
+        assert.equal(languageMode.injectionsMarkerLayer.getMarkerCount(), 0);
+        assert.equal(languageMode.rootLanguageLayer.unrecognizedLanguageStrings.size, 0);
       });
 
-      it("compiles a large-file injection candidate query only once per grammar", async () => {
-        jasmine.useRealClock();
+      it("compiles a large-file injection candidate query only once per grammar", async (t) => {
         jsGrammar.addInjectionPoint({
           type: "identifier",
           language() {},
@@ -3240,7 +3306,7 @@ describe("TreeSitterLanguageMode", () => {
             return node;
           },
         });
-        spyOn(jsGrammar, "createQuerySync").and.callThrough();
+        t.mock.method(jsGrammar, "createQuerySync");
 
         buffer.setText("a;\nb;\nc;");
         const languageMode = new TreeSitterLanguageMode({
@@ -3255,11 +3321,10 @@ describe("TreeSitterLanguageMode", () => {
 
         await languageMode.rootLanguageLayer._populateInjections(buffer.getRange(), null);
 
-        expect(jsGrammar.createQuerySync).toHaveBeenCalledTimes(1);
+        assert.equal(jsGrammar.createQuerySync.mock.callCount(), 1);
       });
 
-      it("coalesces injection requests that arrive while the drain is busy", async () => {
-        jasmine.useRealClock();
+      it("coalesces injection requests that arrive while the drain is busy", async (t) => {
         buffer.setText("a;b;c;");
         const languageMode = new TreeSitterLanguageMode({
           grammar: jsGrammar,
@@ -3272,7 +3337,7 @@ describe("TreeSitterLanguageMode", () => {
         const rootLayer = languageMode.rootLanguageLayer;
         let releaseFirstRequest;
         const seenRanges = [];
-        spyOn(rootLayer, "_performPopulateInjections").and.callFake((range) => {
+        t.mock.method(rootLayer, "_performPopulateInjections", (range) => {
           seenRanges.push(range);
           if (seenRanges.length === 1) {
             return new Promise((resolve) => {
@@ -3284,18 +3349,17 @@ describe("TreeSitterLanguageMode", () => {
         const firstPromise = rootLayer._populateInjections(new Range([0, 0], [0, 1]), null);
         const secondPromise = rootLayer._populateInjections(new Range([0, 2], [0, 3]), null);
         const thirdPromise = rootLayer._populateInjections(new Range([0, 4], [0, 5]), null);
-        expect(secondPromise).toBe(firstPromise);
-        expect(thirdPromise).toBe(firstPromise);
+        assert.equal(secondPromise, firstPromise);
+        assert.equal(thirdPromise, firstPromise);
 
         releaseFirstRequest();
         await firstPromise;
 
-        expect(seenRanges).toEqual([new Range([0, 0], [0, 1]), new Range([0, 2], [0, 5])]);
-        expect(rootLayer.injectionPopulationDrainPromise).toBeNull();
+        assert.ok(isEqual(seenRanges, [new Range([0, 0], [0, 1]), new Range([0, 2], [0, 5])]));
+        assert.equal(rootLayer.injectionPopulationDrainPromise, null);
       });
 
-      it("abandons a stale candidate scan and retries against the final tree", async () => {
-        jasmine.useRealClock();
+      it("abandons a stale candidate scan and retries against the final tree", async (t) => {
         const seen = [];
         jsGrammar.addInjectionPoint({
           type: "identifier",
@@ -3309,7 +3373,9 @@ describe("TreeSitterLanguageMode", () => {
 
         let resumeFirstScan;
         const realYield = TreeSitterLanguageMode.prototype._yieldForInjectionCandidateScan;
-        spyOn(TreeSitterLanguageMode.prototype, "_yieldForInjectionCandidateScan").and.callFake(
+        t.mock.method(
+          TreeSitterLanguageMode.prototype,
+          "_yieldForInjectionCandidateScan",
           function () {
             if (!resumeFirstScan) {
               return new Promise((resolve) => {
@@ -3335,12 +3401,11 @@ describe("TreeSitterLanguageMode", () => {
         resumeFirstScan();
         await languageMode.ready;
 
-        expect(seen).toEqual(["w", "x", "y", "z"]);
+        assert.ok(isEqual(seen, ["w", "x", "y", "z"]));
       });
 
-      it("stops a yielded candidate scan safely when destroyed", async () => {
-        jasmine.useRealClock();
-        const language = jasmine.createSpy("injection language");
+      it("stops a yielded candidate scan safely when destroyed", async (t) => {
+        const language = t.mock.fn();
         jsGrammar.addInjectionPoint({
           type: "identifier",
           language,
@@ -3350,7 +3415,9 @@ describe("TreeSitterLanguageMode", () => {
         });
 
         let resumeScan;
-        spyOn(TreeSitterLanguageMode.prototype, "_yieldForInjectionCandidateScan").and.callFake(
+        t.mock.method(
+          TreeSitterLanguageMode.prototype,
+          "_yieldForInjectionCandidateScan",
           () =>
             new Promise((resolve) => {
               resumeScan = resolve;
@@ -3373,13 +3440,12 @@ describe("TreeSitterLanguageMode", () => {
         resumeScan();
         await languageMode.ready;
 
-        expect(language).not.toHaveBeenCalled();
-        expect(rootLanguageLayer.destroyed).toBe(true);
-        expect(rootLanguageLayer.childLayerMarkers.size).toBe(0);
+        assert.equal(language.mock.callCount(), 0);
+        assert.equal(rootLanguageLayer.destroyed, true);
+        assert.equal(rootLanguageLayer.childLayerMarkers.size, 0);
       });
 
       it("keeps coterminous injection points distinct while reusing their layers", async () => {
-        jasmine.useRealClock();
         const firstInjectionPoint = {
           type: "template_string",
           language: () => "html",
@@ -3419,30 +3485,29 @@ describe("TreeSitterLanguageMode", () => {
               [firstInjectionPoint, secondInjectionPoint].includes(layer.injectionPoint),
             );
         const originalLayers = layersForInjectionPoints();
-        expect(originalLayers.length).toBe(2);
+        assert.equal(originalLayers.length, 2);
         const firstLayer = originalLayers.find(
           (layer) => layer.injectionPoint === firstInjectionPoint,
         );
         const secondLayer = originalLayers.find(
           (layer) => layer.injectionPoint === secondInjectionPoint,
         );
-        expect(firstLayer.grammar).toBe(htmlGrammar);
-        expect(secondLayer.grammar).toBe(htmlGrammar);
-        expect(firstLayer.getExtent()).toEqual(secondLayer.getExtent());
-        expect(firstLayer.languageScope).toBeNull();
-        expect(secondLayer.languageScope).toBe("source.html.secondary");
+        assert.equal(firstLayer.grammar, htmlGrammar);
+        assert.equal(secondLayer.grammar, htmlGrammar);
+        assert.deepEqual(firstLayer.getExtent(), secondLayer.getExtent());
+        assert.equal(firstLayer.languageScope, null);
+        assert.equal(secondLayer.languageScope, "source.html.secondary");
 
         buffer.setTextInRange(buffer.findSync("x"), "xy");
         await languageMode.atTransactionEnd();
 
         const updatedLayers = layersForInjectionPoints();
-        expect(updatedLayers.length).toBe(2);
-        expect(updatedLayers).toContain(firstLayer);
-        expect(updatedLayers).toContain(secondLayer);
+        assert.equal(updatedLayers.length, 2);
+        assert.ok(updatedLayers.includes(firstLayer));
+        assert.ok(updatedLayers.includes(secondLayer));
       });
 
       it("reuses included-range markers when their adapted ranges still match", async () => {
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(jsGrammar);
         lumine.grammars.addGrammar(htmlGrammar);
         buffer.setText("const value = html `<b>${name}</b>`;");
@@ -3459,19 +3524,18 @@ describe("TreeSitterLanguageMode", () => {
           .getAllInjectionLayers()
           .find((layer) => layer.grammar === htmlGrammar);
         const originalMarkers = htmlLayer.currentRangesLayer.getMarkers();
-        expect(originalMarkers.length).toBe(2);
+        assert.equal(originalMarkers.length, 2);
 
         buffer.setTextInRange(buffer.findSync("<b>"), "<i>");
         await languageMode.atTransactionEnd();
 
         const updatedMarkers = htmlLayer.currentRangesLayer.getMarkers();
-        expect(updatedMarkers.length).toBe(2);
-        expect(updatedMarkers).toContain(originalMarkers[0]);
-        expect(updatedMarkers).toContain(originalMarkers[1]);
+        assert.equal(updatedMarkers.length, 2);
+        assert.ok(updatedMarkers.includes(originalMarkers[0]));
+        assert.ok(updatedMarkers.includes(originalMarkers[1]));
       });
 
       it("highlights code inside of injection points", async () => {
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(jsGrammar);
         lumine.grammars.addGrammar(htmlGrammar);
         buffer.setText('node.x = html `\na ${b}<img src="d">\n`;');
@@ -3542,8 +3606,7 @@ describe("TreeSitterLanguageMode", () => {
         ]);
       });
 
-      it("preserves injection scopes when rebuilding one uncached row", async () => {
-        jasmine.useRealClock();
+      it("preserves injection scopes when rebuilding one uncached row", async (t) => {
         lumine.grammars.addGrammar(jsGrammar);
         lumine.grammars.addGrammar(htmlGrammar);
         buffer.setText('node.x = html `\na ${b}<img src="d">\n`;');
@@ -3565,7 +3628,7 @@ describe("TreeSitterLanguageMode", () => {
         const buildHighlightIterator =
           languageMode.buildPresentationHighlightIterator.bind(languageMode);
         const seekCalls = [];
-        spyOn(languageMode, "buildPresentationHighlightIterator").and.callFake(() => {
+        t.mock.method(languageMode, "buildPresentationHighlightIterator", () => {
           const iterator = buildHighlightIterator();
           const seek = iterator.seek.bind(iterator);
           iterator.seek = (start, endRow) => {
@@ -3576,13 +3639,12 @@ describe("TreeSitterLanguageMode", () => {
         });
 
         const rebuiltScreenLines = editor.displayLayer.getScreenLines(0, 3);
-        expect(rebuiltScreenLines[1].lineText).toBe('a ${b}<img src="d">');
-        expect(rebuiltScreenLines[1].tags).toEqual(expectedTags);
-        expect(seekCalls).toEqual([{ start: Point(1, 0), endRow: 1 }]);
+        assert.equal(rebuiltScreenLines[1].lineText, 'a ${b}<img src="d">');
+        assert.deepEqual(rebuiltScreenLines[1].tags, expectedTags);
+        assert.ok(isEqual(seekCalls, [{ start: Point(1, 0), endRow: 1 }]));
       });
 
       it("highlights the content after injections", async () => {
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(jsGrammar);
         lumine.grammars.addGrammar(htmlGrammar);
         buffer.setText("<script>\nhello();\n</script>\n<div>\n</div>");
@@ -3625,7 +3687,6 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       it("updates a buffer's highlighting when a grammar with an injection alias is added", async () => {
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(jsGrammar);
 
         buffer.setText('node.innerHTML = `\na ${b}<img src="d">\n`;');
@@ -3686,8 +3747,7 @@ describe("TreeSitterLanguageMode", () => {
         ]);
       });
 
-      it("retries when an injection grammar is added during a yielded reconciliation", async () => {
-        jasmine.useRealClock();
+      it("retries when an injection grammar is added during a yielded reconciliation", async (t) => {
         const injectionName = "late-reconciliation-html";
         htmlGrammar.injectionNames = [injectionName];
         jsGrammar.addInjectionPoint({
@@ -3699,16 +3759,14 @@ describe("TreeSitterLanguageMode", () => {
 
         let resumePlan;
         const realYield = TreeSitterLanguageMode.prototype._yieldForInjectionReconcile;
-        spyOn(TreeSitterLanguageMode.prototype, "_yieldForInjectionReconcile").and.callFake(
-          function () {
-            if (!resumePlan) {
-              return new Promise((resolve) => {
-                resumePlan = resolve;
-              });
-            }
-            return realYield.call(this);
-          },
-        );
+        t.mock.method(TreeSitterLanguageMode.prototype, "_yieldForInjectionReconcile", function () {
+          if (!resumePlan) {
+            return new Promise((resolve) => {
+              resumePlan = resolve;
+            });
+          }
+          return realYield.call(this);
+        });
 
         lumine.grammars.addGrammar(jsGrammar);
         buffer.setText("first; second;");
@@ -3727,37 +3785,43 @@ describe("TreeSitterLanguageMode", () => {
         await languageMode.ready;
         await languageMode.atGrammarSettlement();
 
-        expect(languageMode.rootLanguageLayer.unrecognizedLanguageStrings).not.toContain(
-          injectionName,
-        );
-        expect(languageMode.getAllInjectionLayers().map((layer) => layer.grammar)).toContain(
-          htmlGrammar,
+        assert.ok(!languageMode.rootLanguageLayer.unrecognizedLanguageStrings.has(injectionName));
+        assert.ok(
+          languageMode
+            .getAllInjectionLayers()
+            .map((layer) => layer.grammar)
+            .includes(htmlGrammar),
         );
       });
 
       it("removes active injection layers when their target grammar is removed", async () => {
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(jsGrammar);
         const htmlRegistration = lumine.grammars.addGrammar(htmlGrammar);
         buffer.setText('node.innerHTML = `<img src="d">`;');
-        expect(lumine.grammars.assignLanguageMode(buffer, "source.js")).toBe(true);
+        assert.equal(lumine.grammars.assignLanguageMode(buffer, "source.js"), true);
 
         const languageMode = buffer.getLanguageMode();
         await languageMode.ready;
         await wait(0);
-        expect(languageMode.getAllInjectionLayers().map((layer) => layer.grammar)).toContain(
-          htmlGrammar,
+        assert.ok(
+          languageMode
+            .getAllInjectionLayers()
+            .map((layer) => layer.grammar)
+            .includes(htmlGrammar),
         );
 
         htmlRegistration.dispose();
         await languageMode.nextTransaction;
         await wait(0);
-        expect(languageMode.getAllInjectionLayers().map((layer) => layer.grammar)).not.toContain(
-          htmlGrammar,
+        assert.ok(
+          !languageMode
+            .getAllInjectionLayers()
+            .map((layer) => layer.grammar)
+            .includes(htmlGrammar),
         );
       });
 
-      it("updates a buffer’s highlighting when a new injection point is added to its grammar", async () => {
+      it("updates a buffer’s highlighting when a new injection point is added to its grammar", async (t) => {
         const ejsGrammar = new TreeSitterGrammar(
           lumine.grammars,
           ejsGrammarPath,
@@ -3790,7 +3854,7 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        spyOn(languageMode.rootLanguageLayer, "_populateInjections").and.callThrough();
+        t.mock.method(languageMode.rootLanguageLayer, "_populateInjections");
 
         ejsGrammar.addInjectionPoint({
           type: "template",
@@ -3798,11 +3862,10 @@ describe("TreeSitterLanguageMode", () => {
           content: (node) => node.descendantsOfType("code"),
         });
 
-        expect(languageMode.rootLanguageLayer._populateInjections).toHaveBeenCalled();
+        assert.notEqual(languageMode.rootLanguageLayer._populateInjections.mock.callCount(), 0);
       });
 
-      it("does not update a specific layer’s injections if a newly added grammar is irrelevant to them", async () => {
-        jasmine.useRealClock();
+      it("does not update a specific layer’s injections if a newly added grammar is irrelevant to them", async (t) => {
         lumine.grammars.addGrammar(jsGrammar);
 
         buffer.setText('node.innerHTML = `\na ${b}<img src="d">\n`;');
@@ -3815,7 +3878,7 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        spyOn(languageMode.rootLanguageLayer, "_populateInjections").and.callThrough();
+        t.mock.method(languageMode.rootLanguageLayer, "_populateInjections");
 
         const ejsGrammar = new TreeSitterGrammar(
           lumine.grammars,
@@ -3833,7 +3896,7 @@ describe("TreeSitterLanguageMode", () => {
         lumine.grammars.addGrammar(ejsGrammar);
         await languageMode.atGrammarSettlement();
 
-        expect(languageMode.rootLanguageLayer._populateInjections).not.toHaveBeenCalled();
+        assert.equal(languageMode.rootLanguageLayer._populateInjections.mock.callCount(), 0);
       });
 
       it("handles injections that intersect", async () => {
@@ -3910,7 +3973,6 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       it("handles injections that are empty", async () => {
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(jsGrammar);
         lumine.grammars.addGrammar(htmlGrammar);
         buffer.setText("text = html");
@@ -3941,7 +4003,7 @@ describe("TreeSitterLanguageMode", () => {
 
         buffer.insert({ row: 0, column: buffer.getText().lastIndexOf("`") }, "<div>");
         await languageMode.nextTransaction;
-        expect(buffer.getText()).toEqual(`text = html \`<div>\`;`);
+        assert.deepEqual(buffer.getText(), `text = html \`<div>\`;`);
         await wait(100);
         expectTokensToEqual(editor, [
           [
@@ -3970,13 +4032,12 @@ describe("TreeSitterLanguageMode", () => {
         ]);
       });
 
-      it("handles injections with no highlights query", async () => {
-        jasmine.useRealClock();
+      it("handles injections with no highlights query", async (t) => {
         lumine.grammars.addGrammar(jsGrammar);
         lumine.grammars.addGrammar(htmlGrammar);
         htmlGrammar.highlightsQuery = false;
         // Pretend this grammar doesn't have a highlights query.
-        spyOn(htmlGrammar, "getQuery").and.returnValue(Promise.resolve(null));
+        t.mock.method(htmlGrammar, "getQuery", constant(Promise.resolve(null)));
         const languageMode = new TreeSitterLanguageMode({
           grammar: jsGrammar,
           buffer,
@@ -3993,11 +4054,10 @@ describe("TreeSitterLanguageMode", () => {
         // its grammar has no `highlightsQuery`.
         let descriptor = editor.scopeDescriptorForBufferPosition([0, 15]);
 
-        expect(descriptor.getScopesArray()).toContain("text.html.basic");
+        assert.ok(descriptor.getScopesArray().includes("text.html.basic"));
       });
 
       it("terminates comment token at the end of an injection, so that the next injection is NOT a continuation of the comment", async () => {
-        jasmine.useRealClock();
         const ejsGrammar = new TreeSitterGrammar(
           lumine.grammars,
           ejsGrammarPath,
@@ -4088,7 +4148,6 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       it("reports scopes from shallower layers when they are at the start or end of an injection", async () => {
-        jasmine.useRealClock();
         const jsdocGrammar = new TreeSitterGrammar(lumine.grammars, jsdocGrammarPath, {
           ...readGrammarConfig(jsdocGrammarPath),
           injectionNames: ["jsdoc"],
@@ -4265,7 +4324,6 @@ describe("TreeSitterLanguageMode", () => {
           languageScope: null,
         });
 
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(customJsGrammar);
         lumine.grammars.addGrammar(customHtmlGrammar);
         buffer.setText("<script>\nhello();\n</script>\n<div>\n</div>");
@@ -4280,7 +4338,7 @@ describe("TreeSitterLanguageMode", () => {
         await languageMode.ready;
 
         let descriptor = languageMode.scopeDescriptorForPosition([1, 1]);
-        expect(descriptor.getScopesArray().includes("source.js")).toBe(false);
+        assert.equal(descriptor.getScopesArray().includes("source.js"), false);
       });
 
       it("uses a custom base scope on the injected layer when `languageScope` is a string", async () => {
@@ -4320,7 +4378,6 @@ describe("TreeSitterLanguageMode", () => {
           languageScope: "source.js.embedded",
         });
 
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(customJsGrammar);
         lumine.grammars.addGrammar(customHtmlGrammar);
         buffer.setText("<script>\nhello();\n</script>\n<div>\n</div>");
@@ -4335,8 +4392,8 @@ describe("TreeSitterLanguageMode", () => {
         await languageMode.ready;
 
         let descriptor = languageMode.scopeDescriptorForPosition([1, 1]);
-        expect(descriptor.getScopesArray().includes("source.js")).toBe(false);
-        expect(descriptor.getScopesArray().includes("source.js.embedded")).toBe(true);
+        assert.equal(descriptor.getScopesArray().includes("source.js"), false);
+        assert.equal(descriptor.getScopesArray().includes("source.js.embedded"), true);
       });
 
       it("uses a custom base scope on the injected layer when `languageScope` is a function", async () => {
@@ -4378,7 +4435,6 @@ describe("TreeSitterLanguageMode", () => {
           languageScope: (grammar) => `${grammar.scopeName}.custom-${timestamp}`,
         });
 
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(customJsGrammar);
         lumine.grammars.addGrammar(customHtmlGrammar);
         buffer.setText("<script>\nhello();\n</script>\n<div>\n</div>");
@@ -4393,8 +4449,8 @@ describe("TreeSitterLanguageMode", () => {
         await languageMode.ready;
 
         let descriptor = languageMode.scopeDescriptorForPosition([1, 1]);
-        expect(descriptor.getScopesArray().includes("source.js")).toBe(false);
-        expect(descriptor.getScopesArray().includes(`source.js.custom-${timestamp}`)).toBe(true);
+        assert.equal(descriptor.getScopesArray().includes("source.js"), false);
+        assert.equal(descriptor.getScopesArray().includes(`source.js.custom-${timestamp}`), true);
       });
 
       it("allows multiple base scopes on the injected layer when `languageScope` is a function", async () => {
@@ -4436,7 +4492,6 @@ describe("TreeSitterLanguageMode", () => {
           },
         });
 
-        jasmine.useRealClock();
         lumine.grammars.addGrammar(customJsGrammar);
         lumine.grammars.addGrammar(customHtmlGrammar);
         buffer.setText(
@@ -4453,14 +4508,14 @@ describe("TreeSitterLanguageMode", () => {
         await languageMode.ready;
 
         let descriptor = languageMode.scopeDescriptorForPosition([1, 1]);
-        expect(descriptor.getScopesArray().includes("source.js")).toBe(true);
-        expect(descriptor.getScopesArray().includes(`meta.line0`)).toBe(true);
-        expect(descriptor.getScopesArray().includes(`meta.line5`)).toBe(false);
+        assert.equal(descriptor.getScopesArray().includes("source.js"), true);
+        assert.equal(descriptor.getScopesArray().includes(`meta.line0`), true);
+        assert.equal(descriptor.getScopesArray().includes(`meta.line5`), false);
 
         descriptor = languageMode.scopeDescriptorForPosition([6, 1]);
-        expect(descriptor.getScopesArray().includes("source.js")).toBe(true);
-        expect(descriptor.getScopesArray().includes(`meta.line5`)).toBe(true);
-        expect(descriptor.getScopesArray().includes(`meta.line0`)).toBe(false);
+        assert.equal(descriptor.getScopesArray().includes("source.js"), true);
+        assert.equal(descriptor.getScopesArray().includes(`meta.line5`), true);
+        assert.equal(descriptor.getScopesArray().includes(`meta.line0`), false);
       });
 
       it("notifies onDidTokenize listeners the first time all syntax highlighting is done", async () => {
@@ -4503,21 +4558,11 @@ describe("TreeSitterLanguageMode", () => {
   });
 
   describe("highlighting after random changes", () => {
-    let originalTimeout;
-
-    beforeEach(() => {
-      originalTimeout = jasmine.DEFAULT_TIMEOUT_INTERVAL;
-      jasmine.DEFAULT_TIMEOUT_INTERVAL = 60 * 1000;
-    });
-
-    afterEach(() => {
-      jasmine.DEFAULT_TIMEOUT_INTERVAL = originalTimeout;
-    });
-
-    it("matches the highlighting of a freshly-opened editor", async () => {
-      jasmine.useRealClock();
-
-      const text = fs.readFileSync(path.join(__dirname, "fixtures", "sample.js"), "utf8");
+    it("matches the highlighting of a freshly-opened editor", { timeout: 60000 }, async () => {
+      const text = fs.readFileSync(
+        path.join(require("node:path").resolve(__dirname, "../../spec"), "fixtures", "sample.js"),
+        "utf8",
+      );
       lumine.grammars.loadGrammarSync(jsGrammarPath);
       lumine.grammars.assignLanguageMode(buffer, "source.js");
       // buffer.getLanguageMode().syncTimeoutMicros = 0;
@@ -4534,7 +4579,7 @@ describe("TreeSitterLanguageMode", () => {
         buffer.clearUndoStack();
         let languageModeA = buffer.getLanguageMode();
         // await buffer.getLanguageMode().atTransactionEnd();
-        expect(languageModeA instanceof TreeSitterLanguageMode).toBe(true);
+        assert.equal(languageModeA instanceof TreeSitterLanguageMode, true);
         await languageModeA.ready;
         editor.displayLayer.getScreenLines();
 
@@ -4583,12 +4628,14 @@ describe("TreeSitterLanguageMode", () => {
 
         // Verify that the two buffers have the same syntax highlighting.
         let languageModeB = buffer2.getLanguageMode();
-        expect(languageModeB instanceof TreeSitterLanguageMode).toBe(true);
+        assert.equal(languageModeB instanceof TreeSitterLanguageMode, true);
         await languageModeB.ready;
         await languageModeB.atTransactionEnd();
-        expect(languageModeA.tree.rootNode.toString())
-          .withContext(`Seed: ${seed}`)
-          .toEqual(languageModeB.tree.rootNode.toString());
+        assert.deepEqual(
+          languageModeA.tree.rootNode.toString(),
+          languageModeB.tree.rootNode.toString(),
+          `Seed: ${seed}`,
+        );
 
         await Promise.all([
           languageModeA.atGrammarSettlement(),
@@ -4598,7 +4645,7 @@ describe("TreeSitterLanguageMode", () => {
         for (let j = 0, n = editor.getScreenLineCount(); j < n; j++) {
           const tokens1 = editor.tokensForScreenRow(j);
           const tokens2 = editor2.tokensForScreenRow(j);
-          expect(tokens1).withContext(`Seed: ${seed}, screen line: ${j}`).toEqual(tokens2);
+          assert.deepEqual(tokens1, tokens2, `Seed: ${seed}, screen line: ${j}`);
         }
       }
     });
@@ -4615,24 +4662,24 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       it("bases indentation off of the previous non-blank line", () => {
-        expect(editor.suggestedIndentForBufferRow(0)).toBe(0);
-        expect(editor.suggestedIndentForBufferRow(1)).toBe(1);
-        expect(editor.suggestedIndentForBufferRow(2)).toBe(2);
-        expect(editor.suggestedIndentForBufferRow(5)).toBe(3);
-        expect(editor.suggestedIndentForBufferRow(7)).toBe(2);
-        expect(editor.suggestedIndentForBufferRow(9)).toBe(1);
-        expect(editor.suggestedIndentForBufferRow(11)).toBe(1);
+        assert.equal(editor.suggestedIndentForBufferRow(0), 0);
+        assert.equal(editor.suggestedIndentForBufferRow(1), 1);
+        assert.equal(editor.suggestedIndentForBufferRow(2), 2);
+        assert.equal(editor.suggestedIndentForBufferRow(5), 3);
+        assert.equal(editor.suggestedIndentForBufferRow(7), 2);
+        assert.equal(editor.suggestedIndentForBufferRow(9), 1);
+        assert.equal(editor.suggestedIndentForBufferRow(11), 1);
       });
 
       it("does not take invisibles into account", () => {
         editor.update({ showInvisibles: true });
-        expect(editor.suggestedIndentForBufferRow(0)).toBe(0);
-        expect(editor.suggestedIndentForBufferRow(1)).toBe(1);
-        expect(editor.suggestedIndentForBufferRow(2)).toBe(2);
-        expect(editor.suggestedIndentForBufferRow(5)).toBe(3);
-        expect(editor.suggestedIndentForBufferRow(7)).toBe(2);
-        expect(editor.suggestedIndentForBufferRow(9)).toBe(1);
-        expect(editor.suggestedIndentForBufferRow(11)).toBe(1);
+        assert.equal(editor.suggestedIndentForBufferRow(0), 0);
+        assert.equal(editor.suggestedIndentForBufferRow(1), 1);
+        assert.equal(editor.suggestedIndentForBufferRow(2), 2);
+        assert.equal(editor.suggestedIndentForBufferRow(5), 3);
+        assert.equal(editor.suggestedIndentForBufferRow(7), 2);
+        assert.equal(editor.suggestedIndentForBufferRow(9), 1);
+        assert.equal(editor.suggestedIndentForBufferRow(11), 1);
       });
     });
 
@@ -4645,14 +4692,13 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       it("does not return negative values (regression)", async () => {
-        jasmine.useRealClock();
         editor.setText(".test {\npadding: 0;\n}");
         await wait(0);
-        expect(editor.suggestedIndentForBufferRow(2)).toBe(0);
+        assert.equal(editor.suggestedIndentForBufferRow(2), 0);
 
         editor.setText("@media screen {\n  .test {\n    padding: 0;\n  }\n}");
         await wait(0);
-        expect(editor.suggestedIndentForBufferRow(3)).toBe(1);
+        assert.equal(editor.suggestedIndentForBufferRow(3), 1);
       });
     });
   });
@@ -4701,7 +4747,7 @@ describe("TreeSitterLanguageMode", () => {
 
       let map = languageMode.suggestedIndentForBufferRows(0, 5, editor.getTabLength());
 
-      expect(Array.from(map.values())).toEqual([0, 1, 1, 2, 1, 0]);
+      assert.ok(isEqual(Array.from(map.values()), [0, 1, 1, 2, 1, 0]));
     });
 
     it("works correctly when straddling an injection boundary, even in the presence of whitespace", async () => {
@@ -4744,12 +4790,12 @@ describe("TreeSitterLanguageMode", () => {
 
       let map = languageMode.suggestedIndentForBufferRows(0, 9, editor.getTabLength());
 
-      expect(Array.from(map.values())).toEqual([0, 1, 2, 3, 3, 4, 3, 2, 1, 0]);
+      assert.ok(isEqual(Array.from(map.values()), [0, 1, 2, 3, 3, 4, 3, 2, 1, 0]));
     });
   });
 
   describe("folding", () => {
-    it("bounds eager fold queries after a whole replacement and refreshes distant folds on demand", async () => {
+    it("bounds eager fold queries after a whole replacement and refreshes distant folds on demand", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest("foldsQuery", "(statement_block) @fold");
       const prefix = Array.from({ length: 1200 }, (_, index) => `const x${index} = ${index};`).join(
@@ -4763,34 +4809,31 @@ describe("TreeSitterLanguageMode", () => {
       });
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
-      expect(languageMode.getFoldRangeForRow(1200)).not.toBeNull();
-      expect(languageMode.isFoldableAtRow(1200)).toBe(true);
+      assert.notEqual(languageMode.getFoldRangeForRow(1200), null);
+      assert.equal(languageMode.isFoldableAtRow(1200), true);
 
-      const captures = spyOn(
-        languageMode.rootLanguageLayer.queries.foldsQuery,
-        "captures",
-      ).and.callThrough();
+      const captures = t.mock.method(languageMode.rootLanguageLayer.queries.foldsQuery, "captures");
       buffer.setText(`${prefix}\nconst ready = false;\nrun();\n// done\n`);
       await languageMode.atTransactionEnd();
       // Eager warming may yield its budget to visible highlighting. A gutter
       // request still resolves a bounded local fold window immediately.
       languageMode.isFoldableAtRowForRendering(0);
-      expect(captures).toHaveBeenCalled();
-      for (const [, options] of captures.calls.allArgs()) {
-        expect(options.endPosition.row - options.startPosition.row).toBeLessThanOrEqual(400);
+      assert.notEqual(captures.mock.callCount(), 0);
+      for (const [, options] of captures.mock.calls.map((call) => call.arguments)) {
+        assert.ok(options.endPosition.row - options.startPosition.row <= 400);
       }
-      expect(languageMode.getFoldRangeForRow(1200)).toBeNull();
-      expect(languageMode.isFoldableAtRow(1200)).toBe(false);
+      assert.equal(languageMode.getFoldRangeForRow(1200), null);
+      assert.equal(languageMode.isFoldableAtRow(1200), false);
 
       buffer.setText(`${prefix}\nif (next) {\n  run();\n}\n`);
       await languageMode.atTransactionEnd();
       const distant = languageMode.getFoldRangeForRow(1200);
-      expect(distant).not.toBeNull();
-      expect(distant.start.row).toBe(1200);
-      expect(languageMode.isFoldableAtRow(1200)).toBe(true);
+      assert.notEqual(distant, null);
+      assert.equal(distant.start.row, 1200);
+      assert.equal(languageMode.isFoldableAtRow(1200), true);
     });
 
-    it("reuses an empty fold boundary cache until the syntax tree is replaced", async () => {
+    it("reuses an empty fold boundary cache until the syntax tree is replaced", async (t) => {
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest("foldsQuery", "(statement_block) @fold");
       buffer.setText("const first = 1;\nconst second = 2;");
@@ -4804,16 +4847,16 @@ describe("TreeSitterLanguageMode", () => {
 
       const layer = languageMode.rootLanguageLayer;
       const foldResolver = layer.foldResolver;
-      const captures = spyOn(layer.queries.foldsQuery, "captures").and.callThrough();
+      const captures = t.mock.method(layer.queries.foldsQuery, "captures");
       const range = new Range([0, 0], [1, 0]);
       foldResolver.reset();
 
       foldResolver.prefillFoldCache(range);
       foldResolver.prefillFoldCache(range);
 
-      expect(captures).toHaveBeenCalledTimes(1);
-      expect(foldResolver.boundaries.begin.key).toBeUndefined();
-      expect(foldResolver.boundariesTree).toBe(layer.tree);
+      assert.equal(captures.mock.callCount(), 1);
+      assert.equal(foldResolver.boundaries.begin.key, undefined);
+      assert.equal(foldResolver.boundariesTree, layer.tree);
 
       const originalTree = layer.tree;
       const replacementTree = languageMode.parse(languageMode.rootLanguage, null, null);
@@ -4821,16 +4864,16 @@ describe("TreeSitterLanguageMode", () => {
         layer.tree = replacementTree;
         foldResolver.prefillFoldCache(range);
 
-        expect(captures).toHaveBeenCalledTimes(2);
-        expect(foldResolver.boundariesTree).toBe(replacementTree);
+        assert.equal(captures.mock.callCount(), 2);
+        assert.equal(foldResolver.boundariesTree, replacementTree);
       } finally {
         foldResolver.reset();
         layer.tree = originalTree;
-        expect(replacementTree.rootNode.text).toBe(originalTree.rootNode.text);
+        assert.equal(replacementTree.rootNode.text, originalTree.rootNode.text);
       }
     });
 
-    it("continues reusing a nonempty fold boundary cache for the same tree", async () => {
+    it("continues reusing a nonempty fold boundary cache for the same tree", async (t) => {
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest("foldsQuery", "(statement_block) @fold");
       buffer.setText("if (ready) {\n  run();\n}");
@@ -4844,19 +4887,19 @@ describe("TreeSitterLanguageMode", () => {
 
       const layer = languageMode.rootLanguageLayer;
       const foldResolver = layer.foldResolver;
-      const captures = spyOn(layer.queries.foldsQuery, "captures").and.callThrough();
+      const captures = t.mock.method(layer.queries.foldsQuery, "captures");
       const range = new Range([0, 0], [1, 0]);
       foldResolver.reset();
 
       foldResolver.prefillFoldCache(range);
       foldResolver.prefillFoldCache(range);
 
-      expect(captures).toHaveBeenCalledTimes(1);
-      expect(foldResolver.boundaries.begin.key).toBeDefined();
-      expect(foldResolver.boundariesTree).toBe(layer.tree);
+      assert.equal(captures.mock.callCount(), 1);
+      assert.notEqual(foldResolver.boundaries.begin.key, undefined);
+      assert.equal(foldResolver.boundariesTree, layer.tree);
     });
 
-    it("finds a containing fold without querying every preceding row", async () => {
+    it("finds a containing fold without querying every preceding row", async (t) => {
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest("foldsQuery", "(statement_block) @fold");
       buffer.setText(
@@ -4869,10 +4912,10 @@ describe("TreeSitterLanguageMode", () => {
       });
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
-      spyOn(languageMode, "getFoldRangeForRow").and.callThrough();
+      t.mock.method(languageMode, "getFoldRangeForRow");
 
-      expect(languageMode.getFoldableRangeContainingPoint(new Point(1999, 0))).toBeNull();
-      expect(languageMode.getFoldRangeForRow).not.toHaveBeenCalled();
+      assert.equal(languageMode.getFoldableRangeContainingPoint(new Point(1999, 0)), null);
+      assert.equal(languageMode.getFoldRangeForRow.mock.callCount(), 0);
     });
 
     it("can fold nodes that start and end with specified tokens", async () => {
@@ -4910,30 +4953,36 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(1)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(2)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(3)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(4)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(5)).toBe(false);
+      assert.equal(editor.isFoldableAtBufferRow(0), false);
+      assert.equal(editor.isFoldableAtBufferRow(1), true);
+      assert.equal(editor.isFoldableAtBufferRow(2), true);
+      assert.equal(editor.isFoldableAtBufferRow(3), false);
+      assert.equal(editor.isFoldableAtBufferRow(4), true);
+      assert.equal(editor.isFoldableAtBufferRow(5), false);
 
       editor.foldBufferRow(2);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         module.exports =
         class A {
           getB (c,…) {
             return this.f(g)
           }
         }
-      `);
+      `,
+      );
 
       editor.foldBufferRow(4);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         module.exports =
         class A {
           getB (c,…) {…}
         }
-      `);
+      `,
+      );
     });
 
     it("folds entire buffer rows when necessary to keep words on separate lines", async () => {
@@ -4986,22 +5035,28 @@ describe("TreeSitterLanguageMode", () => {
       // preceding `if`.
       editor.foldBufferRow(0);
       editor.foldBufferRow(2);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         if (a) {…
         } else if (c) {…
         } else {
           e
         }
-      `);
+      `,
+      );
 
       // It's ok to bring the final `}` onto the same screen line as the
       // preceding `else`.
       editor.foldBufferRow(4);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         if (a) {…
         } else if (c) {…
         } else {…}
-      `);
+      `,
+      );
     });
 
     it("can fold nodes of specified types", async () => {
@@ -5044,30 +5099,36 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(1)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(2)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(3)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(4)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(5)).toBe(false);
+      assert.equal(editor.isFoldableAtBufferRow(0), true);
+      assert.equal(editor.isFoldableAtBufferRow(1), false);
+      assert.equal(editor.isFoldableAtBufferRow(2), false);
+      assert.equal(editor.isFoldableAtBufferRow(3), false);
+      assert.equal(editor.isFoldableAtBufferRow(4), true);
+      assert.equal(editor.isFoldableAtBufferRow(5), false);
 
       editor.foldBufferRow(0);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         const element1 = <Element…/>
 
         const element2 = <Element>
           <span>hello</span>
           <span>world</span>
         </Element>
-      `);
+      `,
+      );
 
       editor.foldBufferRow(4);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         const element1 = <Element…/>
 
         const element2 = <Element>…
         </Element>
-      `);
+      `,
+      );
     });
 
     it("updates its fold cache properly when `fold.invalidateOnChange` is specified", async () => {
@@ -5112,11 +5173,11 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(1)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(2)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(3)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(4)).toBe(false);
+      assert.equal(editor.isFoldableAtBufferRow(0), false);
+      assert.equal(editor.isFoldableAtBufferRow(1), true);
+      assert.equal(editor.isFoldableAtBufferRow(2), false);
+      assert.equal(editor.isFoldableAtBufferRow(3), false);
+      assert.equal(editor.isFoldableAtBufferRow(4), false);
 
       editor.setCursorBufferPosition([1, 11]);
       editor.insertText("\n");
@@ -5127,20 +5188,23 @@ describe("TreeSitterLanguageMode", () => {
       // range will start at row 0 and end at row 1. But without
       // `fold.invalidateOnChange`, we wouldn't know that the change on line 1
       // could have any effect on whether row 0 was foldable.
-      expect(editor.getText()).toBe(dedent`
+      assert.equal(
+        editor.getText(),
+        dedent`
         <div
           foo="bar"
         >
           <span>hello</span>
           <span>world</span>
         </div>
-      `);
+      `,
+      );
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(1)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(2)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(3)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(4)).toBe(false);
+      assert.equal(editor.isFoldableAtBufferRow(0), true);
+      assert.equal(editor.isFoldableAtBufferRow(1), false);
+      assert.equal(editor.isFoldableAtBufferRow(2), true);
+      assert.equal(editor.isFoldableAtBufferRow(3), false);
+      assert.equal(editor.isFoldableAtBufferRow(4), false);
     });
 
     it("understands custom predicates", async () => {
@@ -5192,8 +5256,8 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(7)).toBe(true);
+      assert.equal(editor.isFoldableAtBufferRow(0), false);
+      assert.equal(editor.isFoldableAtBufferRow(7), true);
     });
 
     it("can fold entire nodes when no start or end parameters are specified", async () => {
@@ -5225,25 +5289,31 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(1)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(2)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(3)).toBe(true);
-      expect(editor.isFoldableAtBufferRow(4)).toBe(false);
+      assert.equal(editor.isFoldableAtBufferRow(0), true);
+      assert.equal(editor.isFoldableAtBufferRow(1), false);
+      assert.equal(editor.isFoldableAtBufferRow(2), false);
+      assert.equal(editor.isFoldableAtBufferRow(3), true);
+      assert.equal(editor.isFoldableAtBufferRow(4), false);
 
       editor.foldBufferRow(0);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         /**… */
         const x = 1 /*
           Also important
         */
-      `);
+      `,
+      );
 
       editor.foldBufferRow(3);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         /**… */
         const x = 1 /*…*/
-      `);
+      `,
+      );
     });
 
     it("folds between arbitrary points in the buffer with @fold.start and @fold.end markers", async () => {
@@ -5289,10 +5359,12 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(true);
+      assert.equal(editor.isFoldableAtBufferRow(0), true);
 
       editor.foldBufferRow(3);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         #ifndef FOO_H_
         #define FOO_H_
 
@@ -5310,10 +5382,13 @@ describe("TreeSitterLanguageMode", () => {
         #endif
 
         #endif
-      `);
+      `,
+      );
 
       editor.foldBufferRow(8);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         #ifndef FOO_H_
         #define FOO_H_
 
@@ -5327,18 +5402,24 @@ describe("TreeSitterLanguageMode", () => {
         #endif
 
         #endif
-      `);
+      `,
+      );
 
       editor.foldBufferRow(0);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         #ifndef FOO_H_…
         #endif
-      `);
+      `,
+      );
 
       console.time("folding all");
       editor.foldAllAtIndentLevel(1);
       console.timeEnd("folding all");
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         #ifndef FOO_H_
         #define FOO_H_
 
@@ -5348,7 +5429,8 @@ describe("TreeSitterLanguageMode", () => {
         #endif
 
         #endif
-      `);
+      `,
+      );
     });
 
     it("allows fold adjustments to be applied to @fold.end markers", async () => {
@@ -5398,10 +5480,12 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.isFoldableAtBufferRow(0)).toBe(true);
+      assert.equal(editor.isFoldableAtBufferRow(0), true);
 
       editor.foldBufferRow(3);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         #ifndef FOO_H_
         #define FOO_H_
 
@@ -5418,7 +5502,8 @@ describe("TreeSitterLanguageMode", () => {
         #endif
 
         #endif
-      `);
+      `,
+      );
     });
 
     it("does not fold when the start and end parameters match the same child", async () => {
@@ -5447,13 +5532,16 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
 
       // Void elements have only one child
-      expect(editor.isFoldableAtBufferRow(1)).toBe(false);
-      expect(editor.isFoldableAtBufferRow(2)).toBe(false);
+      assert.equal(editor.isFoldableAtBufferRow(1), false);
+      assert.equal(editor.isFoldableAtBufferRow(2), false);
 
       editor.foldBufferRow(0);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         <head>…</head>
-      `);
+      `,
+      );
     });
 
     it("does not enumerate redundant folds", async () => {
@@ -5486,7 +5574,7 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
 
       let ranges = languageMode.getFoldableRanges();
-      expect(ranges.length).toBe(1);
+      assert.equal(ranges.length, 1);
     });
 
     it("is not flummoxed by redundant folds when performing foldAllAtIndentLevel", async () => {
@@ -5525,7 +5613,9 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
 
       editor.foldAllAtIndentLevel(1);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         function foo() {
           if (true) {…}
         }
@@ -5533,7 +5623,8 @@ describe("TreeSitterLanguageMode", () => {
         function bar() {
           if (false) {…}
         }
-      `);
+      `,
+      );
 
       buffer.setText(dedent`
         function foo() {
@@ -5554,7 +5645,9 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.atTransactionEnd();
 
       editor.foldAllAtIndentLevel(1);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         function foo() {
           if (true) {…}
         }
@@ -5562,7 +5655,8 @@ describe("TreeSitterLanguageMode", () => {
         function bar() {
           if (false) {…}
         }
-      `);
+      `,
+      );
     });
 
     it("can handle folds that share boundaries with other folds", async () => {
@@ -5591,12 +5685,15 @@ describe("TreeSitterLanguageMode", () => {
 
       editor.foldAllAtIndentLevel(1);
 
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         class Example:
             def get_dimension_values(self):…
 
             def wont_fold(self):…
-      `);
+      `,
+      );
     });
 
     it("can target named vs anonymous nodes as fold boundaries", async () => {
@@ -5638,7 +5735,8 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(languageMode.tree.rootNode.toString()).toBe(
+      assert.equal(
+        languageMode.tree.rootNode.toString(),
         "(module (if_statement condition: (identifier) consequence: (block " +
           "(identifier)) " +
           "alternative: (elif_clause condition: (identifier) consequence: (block " +
@@ -5648,24 +5746,30 @@ describe("TreeSitterLanguageMode", () => {
       );
 
       editor.foldBufferRow(2);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         if a:
           b
         elif c:…
         else:
           e
-      `);
+      `,
+      );
 
       editor.foldBufferRow(4);
-      expect(getDisplayText(editor)).toBe(dedent`
+      assert.equal(
+        getDisplayText(editor),
+        dedent`
         if a:
           b
         elif c:…
         else:…
-      `);
+      `,
+      );
     });
 
-    it("invalidates the fold cache for an edit confined to one row", async () => {
+    it("invalidates the fold cache for an edit confined to one row", async (t) => {
       grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       const languageMode = new TreeSitterLanguageMode({
         grammars: lumine.grammars,
@@ -5677,10 +5781,10 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setText("const value = 1;\n");
       await languageMode.atTransactionEnd();
       languageMode.isFoldableCache.set(0, true);
-      spyOn(languageMode, "prefillFoldCache").and.stub();
+      t.mock.method(languageMode, "prefillFoldCache", () => {});
       languageMode.emitFoldUpdate(new Range([0, 2], [0, 3]));
-      expect(languageMode.isFoldableCache.get(0)).toBeUndefined();
-      expect(languageMode.isFoldableAtRow(0)).toBe(false);
+      assert.equal(languageMode.isFoldableCache.get(0), undefined);
+      assert.equal(languageMode.isFoldableAtRow(0), false);
     });
 
     it("updates fold locations when the buffer changes", async () => {
@@ -5717,19 +5821,19 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
       languageMode.isFoldableCache = new Map();
 
-      expect(languageMode.isFoldableAtRow(0)).toBe(true);
-      expect(languageMode.isFoldableAtRow(1)).toBe(false);
-      expect(languageMode.isFoldableAtRow(2)).toBe(true);
-      expect(languageMode.isFoldableAtRow(3)).toBe(false);
-      expect(languageMode.isFoldableAtRow(4)).toBe(false);
+      assert.equal(languageMode.isFoldableAtRow(0), true);
+      assert.equal(languageMode.isFoldableAtRow(1), false);
+      assert.equal(languageMode.isFoldableAtRow(2), true);
+      assert.equal(languageMode.isFoldableAtRow(3), false);
+      assert.equal(languageMode.isFoldableAtRow(4), false);
 
       buffer.insert([0, 0], "\n");
 
-      expect(languageMode.isFoldableAtRow(0)).toBe(false);
-      expect(languageMode.isFoldableAtRow(1)).toBe(true);
-      expect(languageMode.isFoldableAtRow(2)).toBe(false);
-      expect(languageMode.isFoldableAtRow(3)).toBe(true);
-      expect(languageMode.isFoldableAtRow(4)).toBe(false);
+      assert.equal(languageMode.isFoldableAtRow(0), false);
+      assert.equal(languageMode.isFoldableAtRow(1), true);
+      assert.equal(languageMode.isFoldableAtRow(2), false);
+      assert.equal(languageMode.isFoldableAtRow(3), true);
+      assert.equal(languageMode.isFoldableAtRow(4), false);
     });
 
     describe("when folding a node that ends with a line break", () => {
@@ -5798,18 +5902,20 @@ describe("TreeSitterLanguageMode", () => {
 
         editor.foldBufferRow(0);
 
-        expect(getDisplayText(editor)).toBe(dedent`
+        assert.equal(
+          getDisplayText(editor),
+          dedent`
           def ab():…
 
           def cd():
             print 'c'
             print 'd'
-        `);
+        `,
+        );
       });
     });
 
     it("folds code in injected languages", async () => {
-      jasmine.useRealClock();
       const htmlGrammar = new TreeSitterGrammar(lumine.grammars, htmlGrammarPath, htmlConfig);
 
       await htmlGrammar.setQueryForTest(
@@ -5858,7 +5964,8 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
 
       editor.foldBufferRow(2);
-      expect(getDisplayText(editor)).toBe(
+      assert.equal(
+        getDisplayText(editor),
         `a = html \`
             <div>
               c\${def(…
@@ -5869,7 +5976,8 @@ describe("TreeSitterLanguageMode", () => {
       );
 
       editor.foldBufferRow(1);
-      expect(getDisplayText(editor)).toBe(
+      assert.equal(
+        getDisplayText(editor),
         `a = html \`
             <div>…</div>
           \`
@@ -5877,7 +5985,8 @@ describe("TreeSitterLanguageMode", () => {
       );
 
       editor.foldBufferRow(0);
-      expect(getDisplayText(editor)).toBe(
+      assert.equal(
+        getDisplayText(editor),
         `a = html \`…\`
         `,
       );
@@ -5886,7 +5995,6 @@ describe("TreeSitterLanguageMode", () => {
 
   describe(".scopeDescriptorForPosition", () => {
     it("preserves a parent scope opening exactly where a covering injection ends", async () => {
-      jasmine.useRealClock();
       const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       grammar = new TreeSitterGrammar(lumine.grammars, htmlGrammarPath, htmlConfig);
       await grammar.setQueryForTest("highlightsQuery", "(end_tag) @meta.closing.tag");
@@ -5910,11 +6018,14 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.atGrammarSettlement();
       const closingStart = source.indexOf("</script>");
       const injected = languageMode.getAllInjectionLayers()[0];
-      expect(injected.getCurrentRanges().at(-1).end).toEqual(new Point(0, closingStart));
+      assert.ok(isEqual(injected.getCurrentRanges().at(-1).end, new Point(0, closingStart)));
       for (const column of [closingStart, closingStart + 2, closingStart + 5]) {
-        expect(
-          languageMode.scopeDescriptorForPosition(new Point(0, column)).getScopesArray(),
-        ).toContain("meta.closing.tag");
+        assert.ok(
+          languageMode
+            .scopeDescriptorForPosition(new Point(0, column))
+            .getScopesArray()
+            .includes("meta.closing.tag"),
+        );
       }
     });
 
@@ -5935,17 +6046,23 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(
-        editor.scopeDescriptorForBufferPosition([0, "foo({b".length]).getScopesArray(),
-      ).toEqual(["source.js", "property.name"]);
-      expect(editor.scopeDescriptorForBufferPosition([0, "foo({".length]).getScopesArray()).toEqual(
-        ["source.js", "property.name"],
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([0, "foo({b".length]).getScopesArray(), [
+          "source.js",
+          "property.name",
+        ]),
+      );
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([0, "foo({".length]).getScopesArray(), [
+          "source.js",
+          "property.name",
+        ]),
       );
 
       // Drive-by test for .tokenForPosition()
       const token = editor.tokenForBufferPosition([0, "foo({b".length]);
-      expect(token.value).toBe("bar");
-      expect(token.scopes).toEqual(["source.js", "property.name"]);
+      assert.equal(token.value, "bar");
+      assert.ok(isEqual(token.scopes, ["source.js", "property.name"]));
 
       buffer.setText("// baz\n");
 
@@ -5955,9 +6072,12 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(
-        editor.scopeDescriptorForBufferPosition([0, "// baz".length]).getScopesArray(),
-      ).toEqual(["source.js", "comment.block"]);
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([0, "// baz".length]).getScopesArray(), [
+          "source.js",
+          "comment.block",
+        ]),
+      );
     });
 
     it("includes nodes in injected syntax trees", async () => {
@@ -6006,13 +6126,15 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
 
       const position = buffer.findSync("name").start;
-      expect(languageMode.scopeDescriptorForPosition(position).getScopesArray()).toEqual([
-        "text.html.basic",
-        "script.tag",
-        "source.js",
-        "string.quoted",
-        "property.name",
-      ]);
+      assert.ok(
+        isEqual(languageMode.scopeDescriptorForPosition(position).getScopesArray(), [
+          "text.html.basic",
+          "script.tag",
+          "source.js",
+          "string.quoted",
+          "property.name",
+        ]),
+      );
     });
 
     it("reports scopes correctly at boundaries where more than one layer adds a scope", async () => {
@@ -6059,13 +6181,15 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
 
       const position = buffer.findSync("html`").end;
-      expect(languageMode.scopeDescriptorForPosition(position).getScopesArray()).toEqual([
-        "source.js",
-        "string.quoted",
-        "string-insides",
-        "text.html.basic",
-        "tag",
-      ]);
+      assert.ok(
+        isEqual(languageMode.scopeDescriptorForPosition(position).getScopesArray(), [
+          "source.js",
+          "string.quoted",
+          "string-insides",
+          "text.html.basic",
+          "tag",
+        ]),
+      );
     });
 
     it("includes the root scope name even when the given position is in trailing whitespace at EOF", async () => {
@@ -6084,9 +6208,9 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.scopeDescriptorForBufferPosition([0, 3]).getScopesArray()).toEqual([
-        "source.js",
-      ]);
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([0, 3]).getScopesArray(), ["source.js"]),
+      );
     });
 
     it("works when the given position is between tokens", async () => {
@@ -6105,13 +6229,15 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.scopeDescriptorForBufferPosition([0, 2]).getScopesArray()).toEqual([
-        "source.js",
-      ]);
-      expect(editor.scopeDescriptorForBufferPosition([0, 3]).getScopesArray()).toEqual([
-        "source.js",
-        "comment.block",
-      ]);
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([0, 2]).getScopesArray(), ["source.js"]),
+      );
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([0, 3]).getScopesArray(), [
+          "source.js",
+          "comment.block",
+        ]),
+      );
     });
 
     it("works when a scope range has been adjusted", async () => {
@@ -6132,24 +6258,29 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.scopeDescriptorForBufferPosition([1, 0]).getScopesArray()).toEqual([
-        "source.js",
-        "comment.block",
-        "punctuation.definition.comment.begin",
-      ]);
-      expect(editor.scopeDescriptorForBufferPosition([1, 1]).getScopesArray()).toEqual([
-        "source.js",
-        "comment.block",
-        "punctuation.definition.comment.begin",
-      ]);
-      expect(editor.scopeDescriptorForBufferPosition([1, 2]).getScopesArray()).toEqual([
-        "source.js",
-        "comment.block",
-      ]);
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([1, 0]).getScopesArray(), [
+          "source.js",
+          "comment.block",
+          "punctuation.definition.comment.begin",
+        ]),
+      );
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([1, 1]).getScopesArray(), [
+          "source.js",
+          "comment.block",
+          "punctuation.definition.comment.begin",
+        ]),
+      );
+      assert.ok(
+        isEqual(editor.scopeDescriptorForBufferPosition([1, 2]).getScopesArray(), [
+          "source.js",
+          "comment.block",
+        ]),
+      );
     });
 
     it("ignores a parent's scopes if an injection layer sets `coverShallowerScopes`", async () => {
-      jasmine.useRealClock();
       const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       let tempJsRegexConfig = {
@@ -6213,7 +6344,7 @@ describe("TreeSitterLanguageMode", () => {
       await wait(100);
 
       let injectionLayers = languageMode.getAllInjectionLayers();
-      expect(injectionLayers.length).toBe(1);
+      assert.equal(injectionLayers.length, 1);
 
       const rootLayer = languageMode.rootLanguageLayer;
       const rootTree = rootLayer.tree;
@@ -6221,13 +6352,16 @@ describe("TreeSitterLanguageMode", () => {
         rootLayer.tree = null;
         languageMode.scopeDescriptorCache = null;
         const pendingRoot = rootLayer.buildHighlightIterator();
-        expect(pendingRoot.languageLayer).toBe(rootLayer);
-        expect(pendingRoot.depth).toBe(0);
-        expect(pendingRoot.coverShallowerScopes).toBe(false);
-        expect(() => languageMode.scopeDescriptorForPosition(new Point(0, 19))).not.toThrow();
-        expect(
-          languageMode.scopeDescriptorForPosition(new Point(0, 19)).getScopesArray(),
-        ).toContain("string.regexp");
+        assert.equal(pendingRoot.languageLayer, rootLayer);
+        assert.equal(pendingRoot.depth, 0);
+        assert.equal(pendingRoot.coverShallowerScopes, false);
+        assert.doesNotThrow(() => languageMode.scopeDescriptorForPosition(new Point(0, 19)));
+        assert.ok(
+          languageMode
+            .scopeDescriptorForPosition(new Point(0, 19))
+            .getScopesArray()
+            .includes("string.regexp"),
+        );
       } finally {
         rootLayer.tree = rootTree;
         languageMode.scopeDescriptorCache = null;
@@ -6239,12 +6373,15 @@ describe("TreeSitterLanguageMode", () => {
         injectedLayer.tree = null;
         languageMode.scopeDescriptorCache = null;
         const pendingChild = injectedLayer.buildHighlightIterator();
-        expect(pendingChild.languageLayer).toBe(injectedLayer);
-        expect(pendingChild.depth).toBe(1);
-        expect(pendingChild.coverShallowerScopes).toBe(false);
-        expect(
-          languageMode.scopeDescriptorForPosition(new Point(0, 19)).getScopesArray(),
-        ).toContain("regex-inner");
+        assert.equal(pendingChild.languageLayer, injectedLayer);
+        assert.equal(pendingChild.depth, 1);
+        assert.equal(pendingChild.coverShallowerScopes, false);
+        assert.ok(
+          languageMode
+            .scopeDescriptorForPosition(new Point(0, 19))
+            .getScopesArray()
+            .includes("regex-inner"),
+        );
       } finally {
         injectedLayer.tree = injectedTree;
         languageMode.scopeDescriptorCache = null;
@@ -6252,13 +6389,12 @@ describe("TreeSitterLanguageMode", () => {
 
       let descriptor = languageMode.scopeDescriptorForPosition(new Point(0, 19));
       let scopes = descriptor.getScopesArray();
-      expect(scopes.includes("gadfly")).toBe(false);
-      expect(scopes.includes("regex-outer")).toBe(true);
-      expect(scopes.includes("regex-inner")).toBe(false);
+      assert.equal(scopes.includes("gadfly"), false);
+      assert.equal(scopes.includes("regex-outer"), true);
+      assert.equal(scopes.includes("regex-inner"), false);
     });
 
     it("arranges scopes in the proper order when scopes from several layers were already open at a given point", async () => {
-      jasmine.useRealClock();
       const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       let tempJsRegexConfig = {
@@ -6320,23 +6456,18 @@ describe("TreeSitterLanguageMode", () => {
       await wait(100);
 
       let injectionLayers = languageMode.getAllInjectionLayers();
-      expect(injectionLayers.length).toBe(1);
+      assert.equal(injectionLayers.length, 1);
 
       let descriptor = languageMode.scopeDescriptorForPosition(new Point(0, 19));
       let scopes = descriptor.getScopesArray();
-      expect(scopes).toEqual([
-        "source.js",
-        "regex-outer",
-        "regex-inner",
-        "string.regexp",
-        "gadfly",
-      ]);
+      assert.ok(
+        isEqual(scopes, ["source.js", "regex-outer", "regex-inner", "string.regexp", "gadfly"]),
+      );
     });
   });
 
   describe(".syntaxTreeScopeDescriptorForPosition", () => {
     it("returns a scope descriptor representing the given position in the syntax tree", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       buffer.setText("foo({bar: baz});");
@@ -6345,16 +6476,18 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(editor.syntaxTreeScopeDescriptorForBufferPosition([0, 6]).getScopesArray()).toEqual([
-        "source.js",
-        "program",
-        "expression_statement",
-        "call_expression",
-        "arguments",
-        "object",
-        "pair",
-        "property_identifier",
-      ]);
+      assert.ok(
+        isEqual(editor.syntaxTreeScopeDescriptorForBufferPosition([0, 6]).getScopesArray(), [
+          "source.js",
+          "program",
+          "expression_statement",
+          "call_expression",
+          "arguments",
+          "object",
+          "pair",
+          "property_identifier",
+        ]),
+      );
 
       languageMode = new TreeSitterLanguageMode({ grammars: lumine.grammars, grammar, buffer });
       buffer.setText("//bar\n");
@@ -6362,11 +6495,13 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
       await languageMode.nextTransaction;
 
-      expect(editor.syntaxTreeScopeDescriptorForBufferPosition([0, 5]).getScopesArray()).toEqual([
-        "source.js",
-        "program",
-        "comment",
-      ]);
+      assert.ok(
+        isEqual(editor.syntaxTreeScopeDescriptorForBufferPosition([0, 5]).getScopesArray(), [
+          "source.js",
+          "program",
+          "comment",
+        ]),
+      );
     });
 
     it("includes nodes in injected syntax trees", async () => {
@@ -6401,22 +6536,24 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
 
       const position = buffer.findSync("name").start;
-      expect(editor.syntaxTreeScopeDescriptorForBufferPosition(position).getScopesArray()).toEqual([
-        "text.html.basic",
-        "document",
-        "element",
-        "script_element",
-        "raw_text",
-        "program",
-        "expression_statement",
-        "call_expression",
-        "template_string",
-        "document",
-        "element",
-        "template_substitution",
-        "member_expression",
-        "property_identifier",
-      ]);
+      assert.ok(
+        isEqual(editor.syntaxTreeScopeDescriptorForBufferPosition(position).getScopesArray(), [
+          "text.html.basic",
+          "document",
+          "element",
+          "script_element",
+          "raw_text",
+          "program",
+          "expression_statement",
+          "call_expression",
+          "template_string",
+          "document",
+          "element",
+          "template_substitution",
+          "member_expression",
+          "property_identifier",
+        ]),
+      );
     });
   });
 
@@ -6435,14 +6572,18 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        expect(editor.bufferRangeForScopeAtPosition(null, [0, 6])).toEqual([
-          [0, 5],
-          [0, 8],
-        ]);
-        expect(editor.bufferRangeForScopeAtPosition(null, [0, 8])).toEqual([
-          [0, 8],
-          [0, 9],
-        ]);
+        assert.ok(
+          isEqual(editor.bufferRangeForScopeAtPosition(null, [0, 6]), [
+            [0, 5],
+            [0, 8],
+          ]),
+        );
+        assert.ok(
+          isEqual(editor.bufferRangeForScopeAtPosition(null, [0, 8]), [
+            [0, 8],
+            [0, 9],
+          ]),
+        );
       });
 
       it("includes nodes in injected syntax trees", async () => {
@@ -6489,7 +6630,9 @@ describe("TreeSitterLanguageMode", () => {
           ...start,
           column: start.column + 2,
         };
-        expect(languageMode.bufferRangeForScopeAtPosition(null, position)).toEqual(nameProperty);
+        assert.ok(
+          isEqual(languageMode.bufferRangeForScopeAtPosition(null, position), nameProperty),
+        );
       });
     });
 
@@ -6515,14 +6658,18 @@ describe("TreeSitterLanguageMode", () => {
         buffer.setLanguageMode(languageMode);
         await languageMode.ready;
 
-        expect(editor.bufferRangeForScopeAtPosition(".variable.property", [0, 9])).toEqual([
-          [0, 8],
-          [0, 11],
-        ]);
-        expect(editor.bufferRangeForScopeAtPosition(".string.quoted", [0, 6])).toEqual([
-          [0, 2],
-          [0, 24],
-        ]);
+        assert.ok(
+          isEqual(editor.bufferRangeForScopeAtPosition(".variable.property", [0, 9]), [
+            [0, 8],
+            [0, 11],
+          ]),
+        );
+        assert.ok(
+          isEqual(editor.bufferRangeForScopeAtPosition(".string.quoted", [0, 6]), [
+            [0, 2],
+            [0, 24],
+          ]),
+        );
       });
 
       it("includes nodes in injected syntax trees", async () => {
@@ -6570,16 +6717,21 @@ describe("TreeSitterLanguageMode", () => {
         const nameProperty = buffer.findSync("name");
         const { start } = nameProperty;
         const position = Object.assign({}, start, { column: start.column + 2 });
-        expect(languageMode.bufferRangeForScopeAtPosition(".object.property", position)).toEqual(
-          nameProperty,
+        assert.ok(
+          isEqual(
+            languageMode.bufferRangeForScopeAtPosition(".object.property", position),
+            nameProperty,
+          ),
         );
-        expect(languageMode.bufferRangeForScopeAtPosition(".meta.element.html", position)).toEqual(
-          buffer.findSync("<span>\\${person\\.name}</span>"),
+        assert.ok(
+          isEqual(
+            languageMode.bufferRangeForScopeAtPosition(".meta.element.html", position),
+            buffer.findSync("<span>\\${person\\.name}</span>"),
+          ),
         );
       });
 
       it("reports results correctly when scope ranges have been adjusted", async () => {
-        jasmine.useRealClock();
         const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
         await jsGrammar.setQueryForTest(
@@ -6611,19 +6763,19 @@ describe("TreeSitterLanguageMode", () => {
         await languageMode.ready;
 
         let range = languageMode.bufferRangeForScopeAtPosition("keyword", new Point(0, 15));
-        expect(range.toString()).toBe(`[(0, 15) - (0, 16)]`);
+        assert.equal(range.toString(), `[(0, 15) - (0, 16)]`);
 
         range = languageMode.bufferRangeForScopeAtPosition("punctuation", new Point(1, 0));
-        expect(range.toString()).toBe(`[(1, 0) - (1, 2)]`);
+        assert.equal(range.toString(), `[(1, 0) - (1, 2)]`);
 
         range = languageMode.bufferRangeForScopeAtPosition("comment.block", new Point(1, 0));
-        expect(range.toString()).toBe(`[(1, 0) - (1, 29)]`);
+        assert.equal(range.toString(), `[(1, 0) - (1, 29)]`);
       });
 
       it("ignores scopes that are not present because they are covered by a deeper layer", async () => {
         // A similar test to the one above, except now we expect not to see the
         // scope because it's being covered by the injection layer.
-        jasmine.useRealClock();
+
         const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
         let tempJsRegexConfig = {
@@ -6685,7 +6837,7 @@ describe("TreeSitterLanguageMode", () => {
 
         let point = new Point(0, 15);
         let range = languageMode.bufferRangeForScopeAtPosition("keyword", point);
-        expect(range).toBe(undefined);
+        assert.equal(range, undefined);
       });
 
       it("accepts node-matching functions as selectors", async () => {
@@ -6727,12 +6879,15 @@ describe("TreeSitterLanguageMode", () => {
         const position = Object.assign({}, start, { column: start.column + 2 });
         const templateStringInCallExpression = (node) =>
           node.type === "template_string" && node.parent.type === "call_expression";
-        expect(
-          languageMode.bufferRangeForScopeAtPosition(templateStringInCallExpression, position),
-        ).toEqual([
-          [3, 19],
-          [5, 15],
-        ]);
+        assert.ok(
+          isEqual(
+            languageMode.bufferRangeForScopeAtPosition(templateStringInCallExpression, position),
+            [
+              [3, 19],
+              [5, 15],
+            ],
+          ),
+        );
       });
     });
   });
@@ -6750,14 +6905,18 @@ describe("TreeSitterLanguageMode", () => {
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
-      expect(languageMode.getSyntaxNodeAtPosition([0, 6]).range).toEqual(buffer.findSync("bar"));
+      assert.ok(
+        isEqual(languageMode.getSyntaxNodeAtPosition([0, 6]).range, buffer.findSync("bar")),
+      );
 
       const findFoo = (node) => node.type === "call_expression" && node.firstChild.text === "foo";
 
-      expect(languageMode.getSyntaxNodeAtPosition([0, 6], findFoo).range).toEqual([
-        [0, 0],
-        [0, buffer.getText().length - 1],
-      ]);
+      assert.ok(
+        isEqual(languageMode.getSyntaxNodeAtPosition([0, 6], findFoo).range, [
+          [0, 0],
+          [0, buffer.getText().length - 1],
+        ]),
+      );
     });
   });
 
@@ -6772,7 +6931,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("returns the correct comment strings for nested languages", async () => {
-      jasmine.useRealClock();
       const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       jsGrammar.addInjectionPoint(HTML_TEMPLATE_LITERAL_INJECTION_POINT);
@@ -6848,28 +7006,37 @@ describe("TreeSitterLanguageMode", () => {
       // Needs a short delay to allow injection grammars to be loaded.
       await languageMode.nextTransaction;
 
-      expect(languageMode.commentStringsForPosition(new Point(0, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(1, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(2, 0))).toEqual(jsCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(3, 0))).toEqual(jsCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(4, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(5, 0))).toEqual({
-        // This is the curveball. Original position is inside the HTML, so
-        // that's what the delimiters will be. But `commentStartString` will be
-        // `// ` because it looks up the scope of the first non-whitespace
-        // content on the row.
-        commentStartString: "//",
-        commentEndString: undefined,
-        commentDelimiters: {
-          line: undefined,
-          block: ["<!--", "-->"],
-        },
-      });
-      expect(languageMode.commentStringsForPosition(new Point(6, 0))).toEqual(htmlCommentStrings);
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(0, 0)), htmlCommentStrings),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(1, 0)), htmlCommentStrings),
+      );
+      assert.ok(isEqual(languageMode.commentStringsForPosition(new Point(2, 0)), jsCommentStrings));
+      assert.ok(isEqual(languageMode.commentStringsForPosition(new Point(3, 0)), jsCommentStrings));
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(4, 0)), htmlCommentStrings),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(5, 0)), {
+          // This is the curveball. Original position is inside the HTML, so
+          // that's what the delimiters will be. But `commentStartString` will be
+          // `// ` because it looks up the scope of the first non-whitespace
+          // content on the row.
+          commentStartString: "//",
+          commentEndString: undefined,
+          commentDelimiters: {
+            line: undefined,
+            block: ["<!--", "-->"],
+          },
+        }),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(6, 0)), htmlCommentStrings),
+      );
     });
 
     it("uses grammar comment settings when config data is missing", async () => {
-      jasmine.useRealClock();
       const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       jsGrammar.addInjectionPoint(HTML_TEMPLATE_LITERAL_INJECTION_POINT);
@@ -6922,42 +7089,59 @@ describe("TreeSitterLanguageMode", () => {
       // Needs a short delay to allow injection grammars to be loaded.
       await languageMode.nextTransaction;
 
-      expect(languageMode.commentStringsForPosition(new Point(0, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(1, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(2, 0))).toEqual(jsCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(3, 0))).toEqual(jsCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(4, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(5, 0))).toEqual({
-        // This is the curveball. Original position is inside the HTML, so
-        // that's what the delimiters will be. But `commentStartString` will be
-        // `// ` because it looks up the scope of the first non-whitespace
-        // content on the row.
-        commentStartString: "//",
-        commentEndString: undefined,
-        commentDelimiters: {
-          line: undefined,
-          block: ["<!--", "-->"],
-        },
-      });
-      expect(languageMode.commentStringsForPosition(new Point(6, 0))).toEqual(htmlCommentStrings);
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(0, 0)), htmlCommentStrings),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(1, 0)), htmlCommentStrings),
+      );
+      assert.ok(isEqual(languageMode.commentStringsForPosition(new Point(2, 0)), jsCommentStrings));
+      assert.ok(isEqual(languageMode.commentStringsForPosition(new Point(3, 0)), jsCommentStrings));
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(4, 0)), htmlCommentStrings),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(5, 0)), {
+          // This is the curveball. Original position is inside the HTML, so
+          // that's what the delimiters will be. But `commentStartString` will be
+          // `// ` because it looks up the scope of the first non-whitespace
+          // content on the row.
+          commentStartString: "//",
+          commentEndString: undefined,
+          commentDelimiters: {
+            line: undefined,
+            block: ["<!--", "-->"],
+          },
+        }),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(6, 0)), htmlCommentStrings),
+      );
     });
 
-    it("constructs the right comment settings when grammar data is missing", async () => {
-      jasmine.useRealClock();
+    it("constructs the right comment settings when grammar data is missing", async (t) => {
       const jsGrammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       jsGrammar.addInjectionPoint(HTML_TEMPLATE_LITERAL_INJECTION_POINT);
 
       const htmlGrammar = new TreeSitterGrammar(lumine.grammars, htmlGrammarPath, htmlConfig);
 
-      spyOn(jsGrammar, "getCommentDelimiters").and.returnValue({
-        line: undefined,
-        block: undefined,
-      });
-      spyOn(htmlGrammar, "getCommentDelimiters").and.returnValue({
-        line: undefined,
-        block: undefined,
-      });
+      t.mock.method(
+        jsGrammar,
+        "getCommentDelimiters",
+        constant({
+          line: undefined,
+          block: undefined,
+        }),
+      );
+      t.mock.method(
+        htmlGrammar,
+        "getCommentDelimiters",
+        constant({
+          line: undefined,
+          block: undefined,
+        }),
+      );
 
       lumine.config.set(
         "editor.commentDelimiters",
@@ -7022,24 +7206,34 @@ describe("TreeSitterLanguageMode", () => {
       // Needs a short delay to allow injection grammars to be loaded.
       await languageMode.nextTransaction;
 
-      expect(languageMode.commentStringsForPosition(new Point(0, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(1, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(2, 0))).toEqual(jsCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(3, 0))).toEqual(jsCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(4, 0))).toEqual(htmlCommentStrings);
-      expect(languageMode.commentStringsForPosition(new Point(5, 0))).toEqual({
-        // This is the curveball. Original position is inside the HTML, so
-        // that's what the delimiters will be. But `commentStartString` will be
-        // `// ` because it looks up the scope of the first non-whitespace
-        // content on the row.
-        commentStartString: "//",
-        commentEndString: undefined,
-        commentDelimiters: {
-          line: undefined,
-          block: ["<!--", "-->"],
-        },
-      });
-      expect(languageMode.commentStringsForPosition(new Point(6, 0))).toEqual(htmlCommentStrings);
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(0, 0)), htmlCommentStrings),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(1, 0)), htmlCommentStrings),
+      );
+      assert.ok(isEqual(languageMode.commentStringsForPosition(new Point(2, 0)), jsCommentStrings));
+      assert.ok(isEqual(languageMode.commentStringsForPosition(new Point(3, 0)), jsCommentStrings));
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(4, 0)), htmlCommentStrings),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(5, 0)), {
+          // This is the curveball. Original position is inside the HTML, so
+          // that's what the delimiters will be. But `commentStartString` will be
+          // `// ` because it looks up the scope of the first non-whitespace
+          // content on the row.
+          commentStartString: "//",
+          commentEndString: undefined,
+          commentDelimiters: {
+            line: undefined,
+            block: ["<!--", "-->"],
+          },
+        }),
+      );
+      assert.ok(
+        isEqual(languageMode.commentStringsForPosition(new Point(6, 0)), htmlCommentStrings),
+      );
     });
   });
 
@@ -7067,29 +7261,31 @@ describe("TreeSitterLanguageMode", () => {
 
       editor.setCursorBufferPosition([1, 3]);
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("eee");
+      assert.equal(editor.getSelectedText(), "eee");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("eee.f");
+      assert.equal(editor.getSelectedText(), "eee.f");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("eee.f()");
+      assert.equal(editor.getSelectedText(), "eee.f()");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("{\n  eee.f()\n  g()\n}");
+      assert.equal(editor.getSelectedText(), "{\n  eee.f()\n  g()\n}");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("function a (b, c, d) {\n  eee.f()\n  g()\n}");
+      assert.equal(editor.getSelectedText(), "function a (b, c, d) {\n  eee.f()\n  g()\n}");
 
       editor.selectSmallerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("{\n  eee.f()\n  g()\n}");
+      assert.equal(editor.getSelectedText(), "{\n  eee.f()\n  g()\n}");
       editor.selectSmallerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("eee.f()");
+      assert.equal(editor.getSelectedText(), "eee.f()");
       editor.selectSmallerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("eee.f");
+      assert.equal(editor.getSelectedText(), "eee.f");
       editor.selectSmallerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("eee");
+      assert.equal(editor.getSelectedText(), "eee");
       editor.selectSmallerSyntaxNode();
-      expect(editor.getSelectedBufferRange()).toEqual([
-        [1, 3],
-        [1, 3],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRange(), [
+          [1, 3],
+          [1, 3],
+        ]),
+      );
     });
 
     it("handles injected languages", async () => {
@@ -7135,27 +7331,32 @@ describe("TreeSitterLanguageMode", () => {
         column: buffer.getText().indexOf("ef()"),
       });
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("def");
+      assert.equal(editor.getSelectedText(), "def");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("def()");
+      assert.equal(editor.getSelectedText(), "def()");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("${def()}");
+      assert.equal(editor.getSelectedText(), "${def()}");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("c${def()}e${f}g");
+      assert.equal(editor.getSelectedText(), "c${def()}e${f}g");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("<b>c${def()}e${f}g</b>");
+      assert.equal(editor.getSelectedText(), "<b>c${def()}e${f}g</b>");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("<b>c${def()}e${f}g</b> ");
+      assert.equal(editor.getSelectedText(), "<b>c${def()}e${f}g</b> ");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("` <b>c${def()}e${f}g</b> `");
+      assert.equal(editor.getSelectedText(), "` <b>c${def()}e${f}g</b> `");
       editor.selectLargerSyntaxNode();
-      expect(editor.getSelectedText()).toBe("html ` <b>c${def()}e${f}g</b> `");
+      assert.equal(editor.getSelectedText(), "html ` <b>c${def()}e${f}g</b> `");
     });
   });
 
   describe("indentation", () => {
     beforeEach(async () => {
-      const workspaceWhitespace = path.resolve(__dirname, "..", "..", "whitespace");
+      const workspaceWhitespace = path.resolve(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "..",
+        "..",
+        "whitespace",
+      );
       await lumine.packages.activatePackage(
         fs.existsSync(workspaceWhitespace) ? workspaceWhitespace : "whitespace",
       );
@@ -7163,7 +7364,6 @@ describe("TreeSitterLanguageMode", () => {
     });
 
     it("interprets @indent and @dedent captures", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -7189,24 +7389,23 @@ describe("TreeSitterLanguageMode", () => {
       editor.insertText("\n", { autoIndent: true, autoIndentNewline: true });
       await new Promise(process.nextTick);
 
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(1, 2)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(1, 2)"));
 
       editor.insertText('console.log("bar");\n', { autoIndent: true, autoIndentNewline: true });
 
       editor.insertText("else", { autoIndent: true });
       await new Promise(process.nextTick);
 
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(2, 4)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(2, 4)"));
 
       editor.undo();
       editor.undo();
       editor.undo();
 
-      expect(buffer.getText()).toEqual(originalText);
+      assert.deepEqual(buffer.getText(), originalText);
     });
 
     it("honors refuted indentation predicates", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest(
         "indentsQuery",
@@ -7228,11 +7427,10 @@ describe("TreeSitterLanguageMode", () => {
       editor.insertText("\n", { autoIndent: true, autoIndentNewline: true });
       await languageMode.atTransactionEnd();
 
-      expect(editor.getLastCursor().getBufferPosition()).toEqual([1, 0]);
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition(), [1, 0]));
     });
 
     it("allows @dedents to cancel out @indents when appropriate", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -7257,7 +7455,7 @@ describe("TreeSitterLanguageMode", () => {
       editor.setCursorBufferPosition([0, 19]);
       editor.insertText("\n", { autoIndentNewline: true });
       await wait(0);
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(1, 0)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(1, 0)"));
 
       // a } that comes before a { should not cancel it out.
       buffer.setText("} else if (foo) {");
@@ -7266,7 +7464,7 @@ describe("TreeSitterLanguageMode", () => {
       editor.insertText("\n", { autoIndent: true, autoIndentNewline: true });
       await wait(0);
 
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(1, 2)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(1, 2)"));
     });
 
     it("allows @dedent.next to decrease the indent of the next line before any typing takes place", async () => {
@@ -7293,7 +7491,7 @@ describe("TreeSitterLanguageMode", () => {
 
       editor.setCursorBufferPosition([0, 14]);
       editor.insertText("\n", { autoIndentNewline: true });
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(1, 0)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(1, 0)"));
     });
 
     it("allows @match.next to decrease the indent of the next line before any typing takes place", async () => {
@@ -7332,11 +7530,10 @@ describe("TreeSitterLanguageMode", () => {
 
       editor.setCursorBufferPosition([1, 21]);
       editor.insertText("\n", { autoIndentNewline: true });
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(2, 2)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(2, 2)"));
     });
 
     it("resolves @match captures", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -7367,15 +7564,14 @@ describe("TreeSitterLanguageMode", () => {
       editor.getLastCursor().moveToEndOfLine();
       editor.insertText("\n", { autoDecreaseIndent: true, autoIndentNewline: true });
       await wait(0);
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(2, 10)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(2, 10)"));
 
       editor.insertText("`", { autoIndent: true, autoDecreaseIndent: true });
       await wait(0);
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(2, 1)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(2, 1)"));
     });
 
     it("prefers a @match capture even if a @dedent matches first", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       await grammar.setQueryForTest(
@@ -7406,18 +7602,17 @@ describe("TreeSitterLanguageMode", () => {
       editor.getLastCursor().moveToEndOfLine();
       editor.insertText("\n", { autoDecreaseIndent: true, autoIndentNewline: true });
       await wait(0);
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(2, 10)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(2, 10)"));
 
       editor.insertText("`", { autoIndent: true, autoDecreaseIndent: true });
       await wait(0);
-      expect(editor.getLastCursor().getBufferPosition().toString()).toEqual("(2, 1)");
+      assert.ok(isEqual(editor.getLastCursor().getBufferPosition().toString(), "(2, 1)"));
     });
 
-    it("adjusts correctly when text is pasted", async () => {
-      jasmine.useRealClock();
+    it("adjusts correctly when text is pasted", async (t) => {
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
-      expect(editor.getUndoGroupingInterval()).toBe(300);
+      assert.equal(editor.getUndoGroupingInterval(), 300);
 
       await grammar.setQueryForTest(
         "indentsQuery",
@@ -7437,7 +7632,7 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       // Don't rely on this method to give us an accurate answer.
-      spyOn(languageMode, "suggestedIndentForLineAtBufferRow").and.returnValue(9);
+      t.mock.method(languageMode, "suggestedIndentForLineAtBufferRow", () => 9);
 
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
@@ -7459,21 +7654,20 @@ describe("TreeSitterLanguageMode", () => {
       editor.pasteText({ autoIndent: true });
       await wait(0);
 
-      expect(editor.lineTextForBufferRow(1)).toEqual(`  // this is a comment`);
+      assert.deepEqual(editor.lineTextForBufferRow(1), `  // this is a comment`);
 
-      expect(editor.lineTextForBufferRow(2)).toEqual(`  // and this is another`);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `  // and this is another`);
 
       editor.undo();
       await wait(0);
 
-      expect(editor.getText()).toEqual(emptyClassText);
+      assert.deepEqual(editor.getText(), emptyClassText);
     });
 
     it('skips trying to insert at the correct indentation level when "paste without formatting" is invoked', async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
-      expect(editor.getUndoGroupingInterval()).toBe(300);
+      assert.equal(editor.getUndoGroupingInterval(), 300);
 
       await grammar.setQueryForTest(
         "indentsQuery",
@@ -7518,21 +7712,20 @@ describe("TreeSitterLanguageMode", () => {
       });
       await wait(0);
 
-      expect(editor.lineTextForBufferRow(1)).toEqual(`// this is a comment`);
+      assert.deepEqual(editor.lineTextForBufferRow(1), `// this is a comment`);
 
-      expect(editor.lineTextForBufferRow(2)).toEqual(`  // and this is another`);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `  // and this is another`);
 
       editor.undo();
       await wait(0);
 
-      expect(editor.getText()).toEqual(emptyClassText);
+      assert.deepEqual(editor.getText(), emptyClassText);
     });
 
     it("preserves relative indentation across pasted text", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
-      expect(editor.getUndoGroupingInterval()).toBe(300);
+      assert.equal(editor.getUndoGroupingInterval(), 300);
 
       await grammar.setQueryForTest(
         "indentsQuery",
@@ -7571,23 +7764,22 @@ describe("TreeSitterLanguageMode", () => {
       editor.pasteText({ autoIndent: true });
       await wait(0);
 
-      expect(editor.lineTextForBufferRow(1)).toEqual(`  // this is a comment`);
+      assert.deepEqual(editor.lineTextForBufferRow(1), `  // this is a comment`);
 
-      expect(editor.lineTextForBufferRow(2)).toEqual(`    // and this is another`);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `    // and this is another`);
 
-      expect(editor.lineTextForBufferRow(3)).toEqual(`}`);
+      assert.deepEqual(editor.lineTextForBufferRow(3), `}`);
 
       editor.undo();
       await wait(0);
 
-      expect(editor.getText()).toEqual(emptyClassText);
+      assert.deepEqual(editor.getText(), emptyClassText);
     });
 
     it("preserves relative indentation across pasted text (when the pasted text ends in a newline)", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
-      expect(editor.getUndoGroupingInterval()).toBe(300);
+      assert.equal(editor.getUndoGroupingInterval(), 300);
 
       await grammar.setQueryForTest(
         "indentsQuery",
@@ -7625,20 +7817,19 @@ describe("TreeSitterLanguageMode", () => {
       editor.pasteText({ autoIndent: true });
       await wait(0);
 
-      expect(editor.lineTextForBufferRow(1)).toEqual(`  // this is a comment`);
+      assert.deepEqual(editor.lineTextForBufferRow(1), `  // this is a comment`);
 
-      expect(editor.lineTextForBufferRow(2)).toEqual(`    // and this is another`);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `    // and this is another`);
 
-      expect(editor.lineTextForBufferRow(3)).toEqual(`}`);
+      assert.deepEqual(editor.lineTextForBufferRow(3), `}`);
 
       editor.undo();
       await wait(0);
 
-      expect(editor.getText()).toEqual(emptyClassText);
+      assert.deepEqual(editor.getText(), emptyClassText);
     });
 
-    it("auto-indents correctly if any change in a transaction wants auto-indentation", async () => {
-      jasmine.useRealClock();
+    it("auto-indents correctly if any change in a transaction wants auto-indentation", async (t) => {
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       editor.updateAutoIndent(true);
 
@@ -7671,7 +7862,7 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.ready;
       await wait(0);
 
-      spyOn(languageMode, "suggestedIndentForBufferRow").and.callThrough();
+      t.mock.method(languageMode, "suggestedIndentForBufferRow");
 
       editor.setCursorBufferPosition([0, 15]);
       editor.transact(() => {
@@ -7683,21 +7874,20 @@ describe("TreeSitterLanguageMode", () => {
         editor.insertNewline();
       });
 
-      expect(languageMode.publicationPending).toBe(false);
-      expect(languageMode.suggestedIndentForBufferRow).toHaveBeenCalled();
+      assert.equal(languageMode.publicationPending, false);
+      assert.notEqual(languageMode.suggestedIndentForBufferRow.mock.callCount(), 0);
 
-      expect(editor.lineTextForBufferRow(1)).toEqual(`  // this is a comment`);
+      assert.deepEqual(editor.lineTextForBufferRow(1), `  // this is a comment`);
 
-      expect(editor.lineTextForBufferRow(2)).toEqual(`    // and this is another`);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `    // and this is another`);
 
       editor.undo();
       await wait(0);
 
-      expect(editor.getText()).toEqual(emptyClassText);
+      assert.deepEqual(editor.getText(), emptyClassText);
     });
 
     it("does not auto-indent if no change in a transaction wants auto-indentation", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
       // Pretend we're in a universe where a line comment should cause the next
@@ -7738,18 +7928,17 @@ describe("TreeSitterLanguageMode", () => {
       });
       await wait(0);
 
-      expect(editor.lineTextForBufferRow(1)).toEqual(`// this is a comment`);
+      assert.deepEqual(editor.lineTextForBufferRow(1), `// this is a comment`);
 
-      expect(editor.lineTextForBufferRow(2)).toEqual(`// and this is another`);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `// and this is another`);
 
       editor.undo();
       await wait(0);
 
-      expect(editor.getText()).toEqual(emptyClassText);
+      assert.deepEqual(editor.getText(), emptyClassText);
     });
 
     it("auto-dedents exactly once and not after each new insertion on a line", async () => {
-      jasmine.useRealClock();
       editor.updateAutoIndent(true);
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
       await grammar.setQueryForTest(
@@ -7784,16 +7973,15 @@ describe("TreeSitterLanguageMode", () => {
 
       await languageMode.atTransactionEnd();
       await wait(0);
-      expect(editor.lineTextForBufferRow(2)).toEqual(`  }`);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `  }`);
 
       editor.indentSelectedRows();
       editor.insertText(" ", { autoIndent: true });
       await languageMode.atTransactionEnd();
-      expect(editor.lineTextForBufferRow(2)).toEqual(`    } `);
+      assert.deepEqual(editor.lineTextForBufferRow(2), `    } `);
     });
 
     it("maintains indent level through multiple newlines (removeTrailingWhitespace: true)", async () => {
-      jasmine.useRealClock();
       editor.updateAutoIndent(true);
       lumine.config.set("whitespace.removeTrailingWhitespace", true);
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
@@ -7827,29 +8015,28 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.atTransactionEnd();
       editor.insertText("// this is a comment", { autoIndent: true });
       await languageMode.atTransactionEnd();
-      expect(editor.lineTextForBufferRow(1)).toEqual("  // this is a comment");
+      assert.deepEqual(editor.lineTextForBufferRow(1), "  // this is a comment");
 
       editor.insertNewline();
       await languageMode.atTransactionEnd();
       await wait(0);
-      expect(editor.lineTextForBufferRow(2)).toEqual("  ");
+      assert.deepEqual(editor.lineTextForBufferRow(2), "  ");
 
       editor.insertNewline();
       await languageMode.atTransactionEnd();
       await wait(0);
-      expect(editor.lineTextForBufferRow(3)).toEqual("  ");
+      assert.deepEqual(editor.lineTextForBufferRow(3), "  ");
 
       editor.insertNewline();
       await languageMode.atTransactionEnd();
       await wait(0);
-      expect(editor.lineTextForBufferRow(4)).toEqual("  ");
+      assert.deepEqual(editor.lineTextForBufferRow(4), "  ");
     });
 
     it("does not attempt to adjust indent on pasted text without a newline", async () => {
-      jasmine.useRealClock();
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
-      expect(editor.getUndoGroupingInterval()).toBe(300);
+      assert.equal(editor.getUndoGroupingInterval(), 300);
 
       await grammar.setQueryForTest(
         "indentsQuery",
@@ -7888,16 +8075,15 @@ describe("TreeSitterLanguageMode", () => {
       editor.pasteText({ autoIndent: true });
       await wait(0);
 
-      expect(editor.lineTextForBufferRow(1)).toEqual(`      // this is…a comment`);
+      assert.deepEqual(editor.lineTextForBufferRow(1), `      // this is…a comment`);
 
       editor.undo();
       await wait(0);
 
-      expect(editor.getText()).toEqual(emptyClassText);
+      assert.deepEqual(editor.getText(), emptyClassText);
     });
 
     it("maintains indent level through multiple newlines (removeTrailingWhitespace: false)", async () => {
-      jasmine.useRealClock();
       editor.updateAutoIndent(true);
       lumine.config.set("whitespace.removeTrailingWhitespace", false);
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
@@ -7931,29 +8117,28 @@ describe("TreeSitterLanguageMode", () => {
       await languageMode.atTransactionEnd();
       editor.insertText("// this is a comment", { autoIndent: true });
       await languageMode.atTransactionEnd();
-      expect(editor.lineTextForBufferRow(1)).toEqual("  // this is a comment");
+      assert.deepEqual(editor.lineTextForBufferRow(1), "  // this is a comment");
 
       editor.insertNewline();
       await languageMode.atTransactionEnd();
       await wait(0);
-      expect(editor.lineTextForBufferRow(2)).toEqual("  ");
+      assert.deepEqual(editor.lineTextForBufferRow(2), "  ");
 
       editor.insertNewline();
       await languageMode.atTransactionEnd();
       await wait(0);
-      expect(editor.lineTextForBufferRow(3)).toEqual("  ");
+      assert.deepEqual(editor.lineTextForBufferRow(3), "  ");
 
       editor.insertNewline();
       await languageMode.atTransactionEnd();
       await wait(0);
-      expect(editor.lineTextForBufferRow(4)).toEqual("  ");
+      assert.deepEqual(editor.lineTextForBufferRow(4), "  ");
     });
 
-    it(`can indent properly in a multi-cursor environment without auto-indenting large ranges of the buffer`, async () => {
-      jasmine.useRealClock();
+    it(`can indent properly in a multi-cursor environment without auto-indenting large ranges of the buffer`, async (t) => {
       const grammar = new TreeSitterGrammar(lumine.grammars, jsGrammarPath, jsConfig);
 
-      expect(editor.getUndoGroupingInterval()).toBe(300);
+      assert.equal(editor.getUndoGroupingInterval(), 300);
 
       await grammar.setQueryForTest(
         "indentsQuery",
@@ -7968,7 +8153,7 @@ describe("TreeSitterLanguageMode", () => {
         grammar,
         buffer,
       });
-      spyOn(languageMode, "suggestedIndentForBufferRows").and.callThrough();
+      t.mock.method(languageMode, "suggestedIndentForBufferRows");
       buffer.setLanguageMode(languageMode);
       await languageMode.ready;
 
@@ -7982,7 +8167,7 @@ describe("TreeSitterLanguageMode", () => {
         function test () {return }
       `);
 
-      expect(languageMode.suggestedIndentForBufferRows).not.toHaveBeenCalled();
+      assert.equal(languageMode.suggestedIndentForBufferRows.mock.callCount(), 0);
 
       editor.setCursorBufferPosition([0, 18]);
       editor.addCursorAtBufferPosition([2, 18]);
@@ -7996,7 +8181,9 @@ describe("TreeSitterLanguageMode", () => {
 
       await editor.whenGrammarSettled();
 
-      expect(buffer.getText()).toBe(dedent`
+      assert.equal(
+        buffer.getText(),
+        dedent`
         function test () {
           return }
 
@@ -8005,7 +8192,8 @@ describe("TreeSitterLanguageMode", () => {
 
         function test () {
           return }
-      `);
+      `,
+      );
     });
   });
 });
@@ -8078,7 +8266,8 @@ function expectTokensToEqual(editor, expectedTokenLines) {
       const expectedTokenLine = expectedTokenLines[row];
 
       for (let i = 0; i < tokenLine.length; i++) {
-        expect(tokenLine[i]).toEqual(
+        assert.deepEqual(
+          tokenLine[i],
           expectedTokenLine[i],
           `Token ${i}, row: ${row}, startRow: ${startRow}`,
         );

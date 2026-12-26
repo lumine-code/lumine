@@ -1,9 +1,12 @@
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { constant } = require("@lumine-code/underscore-plus");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const { Disposable } = require("@lumine-code/event-kit");
-const Package = require("../src/package");
-const ThemePackage = require("../src/theme-package");
-const { mockLocalStorage } = require("./helpers/mock-local-storage");
+const Package = require("../../src/package");
+const ThemePackage = require("../../src/theme-package");
+const { mockLocalStorage } = require("../../spec/helpers/mock-local-storage");
 
 describe("Package", function () {
   const build = (constructor, packagePath) =>
@@ -37,41 +40,44 @@ describe("Package", function () {
     return pack;
   };
 
-  it("records synchronous timing when a callback returns or throws", () => {
+  it("records synchronous timing when a callback returns or throws", (t) => {
     let now = 0;
-    spyOn(window.performance, "now").and.callFake(() => now);
+    t.mock.method(window.performance, "now", () => now);
     const measured = { measure: Package.prototype.measure };
     const value = {};
-    expect(
+    assert.equal(
       measured.measure("successTime", () => {
         now += 3;
         return value;
       }),
-    ).toBe(value);
+      value,
+    );
     const failure = new Error("Measured failure");
-    expect(() =>
-      measured.measure("failureTime", () => {
-        now += 7;
-        throw failure;
-      }),
-    ).toThrow(failure);
-    expect(measured.successTime).toBe(3);
-    expect(measured.failureTime).toBe(7);
+    assert.throws(
+      () =>
+        measured.measure("failureTime", () => {
+          now += 7;
+          throw failure;
+        }),
+      (thrown) => thrown === failure,
+    );
+    assert.equal(measured.successTime, 3);
+    assert.equal(measured.failureTime, 7);
   });
 
-  it("refreshes menu bindings only when package keymaps change", () => {
+  it("refreshes menu bindings only when package keymaps change", (t) => {
     const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-main");
     const pack = buildPackage(packagePath);
-    spyOn(lumine.menu, "update");
+    t.mock.method(lumine.menu, "update", () => {});
     pack.activateKeymaps();
     pack.deactivateKeymaps();
-    expect(lumine.menu.update).not.toHaveBeenCalled();
+    assert.equal(lumine.menu.update.mock.callCount(), 0);
 
     pack.keymaps = [["startup-keymap-spec", { "lumine-workspace": { "ctrl-alt-q": "spec:noop" } }]];
     pack.activateKeymaps();
-    expect(lumine.menu.update).toHaveBeenCalledTimes(1);
+    assert.equal(lumine.menu.update.mock.callCount(), 1);
     pack.deactivateKeymaps();
-    expect(lumine.menu.update).toHaveBeenCalledTimes(2);
+    assert.equal(lumine.menu.update.mock.callCount(), 2);
   });
 
   describe("::getCachedResourcePaths()", function () {
@@ -84,10 +90,10 @@ describe("Package", function () {
         settingsPaths: [],
       };
 
-      expect(pack.getCachedResourcePaths("grammarPaths")).toEqual([
+      assert.deepEqual(pack.getCachedResourcePaths("grammarPaths"), [
         path.join(packagePath, "grammars", "language.json"),
       ]);
-      expect(pack.getCachedResourcePaths("settingsPaths")).toEqual([]);
+      assert.deepEqual(pack.getCachedResourcePaths("settingsPaths"), []);
 
       delete lumine.packages.packagesCache[pack.name];
     });
@@ -96,20 +102,20 @@ describe("Package", function () {
       const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");
       const pack = buildPackage(packagePath);
 
-      expect(pack.getCachedResourcePaths("grammarPaths")).toBeNull();
-      expect(pack.getCachedResourcePaths("settingsPaths")).toBeNull();
+      assert.equal(pack.getCachedResourcePaths("grammarPaths"), null);
+      assert.equal(pack.getCachedResourcePaths("settingsPaths"), null);
     });
   });
 
   describe("a package root index", function () {
-    it("skips resolving the implicit entrypoint when the root lists no index", function () {
+    it("skips resolving the implicit entrypoint when the root lists no index", function (t) {
       const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");
       const pack = buildPackage(packagePath);
       pack.packageRootEntries = new Set(["README.md", "package.json"]);
-      const resolve = spyOn(fs, "resolveExtension").and.callThrough();
+      const resolve = t.mock.method(fs, "resolveExtension");
 
-      expect(pack.getMainModulePath()).toBeUndefined();
-      expect(resolve).not.toHaveBeenCalled();
+      assert.equal(pack.getMainModulePath(), undefined);
+      assert.equal(resolve.mock.callCount(), 0);
     });
 
     it("leaves entrypoint resolution to the filesystem for a possible index or unknown root", function () {
@@ -119,38 +125,41 @@ describe("Package", function () {
       indexed.packageRootEntries = new Set(["INDEX.JS"]);
       const unknown = buildPackage(packagePath);
 
-      expect(indexed.getMainModulePath()).toBe(expected);
-      expect(unknown.getMainModulePath()).toBe(expected);
+      assert.equal(indexed.getMainModulePath(), expected);
+      assert.equal(unknown.getMainModulePath(), expected);
     });
 
-    it("skips asynchronous probes for resource directories known to be absent", async function () {
+    it("skips asynchronous probes for resource directories known to be absent", async function (t) {
       const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");
       const pack = buildPackage(packagePath);
       pack.packageRootEntries = new Set();
-      spyOn(fs, "exists");
+      t.mock.method(fs, "exists", () => {});
 
       await Promise.all([pack.loadGrammars(), pack.loadSettings()]);
 
-      expect(fs.exists).not.toHaveBeenCalled();
+      assert.equal(fs.exists.mock.callCount(), 0);
     });
   });
 
   describe("when the package contains incompatible native modules", function () {
-    beforeEach(function () {
+    beforeEach(function (t) {
       lumine.packages.inventory.devMode = false;
-      mockLocalStorage();
+      mockLocalStorage(t.mock);
     });
 
-    afterEach(() => (lumine.packages.inventory.devMode = true));
+    afterEach(() => {
+      return (lumine.packages.inventory.devMode = true);
+    });
 
     it("reports incompatible bindings when explicitly inspected", function () {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-incompatible-native-module");
       const pack = buildPackage(packagePath);
-      expect(pack.isCompatible()).toBe(false);
-      expect(pack.incompatibleModules[0].name).toBe("native-module");
-      expect(pack.incompatibleModules[0].path).toBe(
+      assert.equal(pack.isCompatible(), false);
+      assert.equal(pack.incompatibleModules[0].name, "native-module");
+      assert.equal(
+        pack.incompatibleModules[0].path,
         path.join(packagePath, "node_modules", "native-module"),
       );
     });
@@ -160,9 +169,10 @@ describe("Package", function () {
         .getDirectories()[0]
         .resolve("packages/package-with-incompatible-native-module-loaded-conditionally");
       const pack = buildPackage(packagePath);
-      expect(pack.isCompatible()).toBe(false);
-      expect(pack.incompatibleModules[0].name).toBe("native-module");
-      expect(pack.incompatibleModules[0].path).toBe(
+      assert.equal(pack.isCompatible(), false);
+      assert.equal(pack.incompatibleModules[0].name, "native-module");
+      assert.equal(
+        pack.incompatibleModules[0].path,
         path.join(packagePath, "node_modules", "native-module"),
       );
     });
@@ -172,57 +182,59 @@ describe("Package", function () {
         .getDirectories()[0]
         .resolve("packages/package-with-ignored-incompatible-native-module");
       let pack = buildPackage(packagePath);
-      expect(pack.getNativeModuleDependencyPaths().length).toBe(1); // doesn't see the incompatible module
-      expect(pack.isCompatible()).toBe(true);
+      assert.equal(pack.getNativeModuleDependencyPaths().length, 1); // doesn't see the incompatible module
+      assert.equal(pack.isCompatible(), true);
 
       packagePath = lumine.project
         .getDirectories()?.[0]
         ?.resolve("packages/package-with-cached-incompatible-native-module");
 
       pack = buildPackage(packagePath);
-      expect(pack.isCompatible()).toBe(false);
+      assert.equal(pack.isCompatible(), false);
     });
 
-    it("does not scan unused native bindings during JavaScript activation", async function () {
+    it("does not scan unused native bindings during JavaScript activation", async function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-incompatible-native-module-loaded-conditionally");
       const pack = buildPackage(packagePath);
-      const scan = spyOn(pack, "getNativeModuleDependencyPathsMap").and.callThrough();
+      const scan = t.mock.method(pack, "getNativeModuleDependencyPathsMap");
       await activatePackageObject(pack);
-      expect(pack.mainActivated).toBeTrue();
-      expect(scan).not.toHaveBeenCalled();
-      expect(pack.isCompatible()).toBeFalse();
-      expect(scan).toHaveBeenCalledTimes(1);
+      assert.equal(pack.mainActivated, true);
+      assert.equal(scan.mock.callCount(), 0);
+      assert.equal(pack.isCompatible(), false);
+      assert.equal(scan.mock.callCount(), 1);
     });
 
-    it("allows JavaScript activation after an explicit diagnostic found an unused bad binding", async function () {
+    it("allows JavaScript activation after an explicit diagnostic found an unused bad binding", async function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-incompatible-native-module");
 
-      spyOn(console, "warn");
-      spyOn(lumine.notifications, "addFatalError");
+      t.mock.method(console, "warn", () => {});
+      t.mock.method(lumine.notifications, "addFatalError", () => {});
 
       const pack = buildPackage(packagePath);
-      expect(pack.isCompatible()).toBeFalse();
+      assert.equal(pack.isCompatible(), false);
       await activatePackageObject(pack);
 
-      expect(pack.mainActivated).toBeTrue();
-      expect(lumine.notifications.addFatalError).not.toHaveBeenCalled();
-      expect(console.warn).not.toHaveBeenCalled();
+      assert.equal(pack.mainActivated, true);
+      assert.equal(lumine.notifications.addFatalError.mock.callCount(), 0);
+      assert.equal(console.warn.mock.callCount(), 0);
     });
   });
 
   describe("::activateMain()", function () {
-    it("does not count asynchronous resource loading as activation time", async function () {
+    it("does not count asynchronous resource loading as activation time", async function (t) {
       const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-main");
       const pack = buildPackage(packagePath);
       pack.load();
 
       let resolveGrammar;
-      spyOn(pack, "loadGrammars").and.returnValue(
-        new Promise((resolve) => (resolveGrammar = resolve)),
+      t.mock.method(
+        pack,
+        "loadGrammars",
+        constant(new Promise((resolve) => (resolveGrammar = resolve))),
       );
 
       const activation = pack.activateMain({
@@ -232,14 +244,14 @@ describe("Package", function () {
 
       // A synchronous main module must finish its own timing before another
       // package gets a chance to run in the same initial activation batch.
-      expect(Number.isFinite(pack.activateTime)).toBe(true);
+      assert.equal(Number.isFinite(pack.activateTime), true);
 
       await Promise.resolve();
       await Promise.resolve();
 
       // The package activation prologue has completed while grammar discovery
       // is still pending, so its timing must already be available.
-      expect(Number.isFinite(pack.activateTime)).toBe(true);
+      assert.equal(Number.isFinite(pack.activateTime), true);
 
       resolveGrammar();
       await activation;
@@ -253,37 +265,39 @@ describe("Package", function () {
       const pack = buildPackage(packagePath);
       pack.load();
 
-      expect(pack.activationDisposables).toBeUndefined();
+      assert.equal(pack.activationDisposables, undefined);
 
       await activatePackageObject(pack);
 
-      expect(pack.mainActivated).toBe(true);
-      expect(pack.activationDisposables).not.toBeUndefined();
+      assert.equal(pack.mainActivated, true);
+      assert.notEqual(pack.activationDisposables, undefined);
 
       let service;
       lumine.packages.serviceHub.consume("service-2", "^0.2.0", (value) => (service = value));
-      expect(service).toBe("second-service");
+      assert.equal(service, "second-service");
 
       await pack.deactivate();
     });
   });
 
   describe("::rebuild()", function () {
-    beforeEach(function () {
+    beforeEach(function (t) {
       lumine.packages.inventory.devMode = false;
-      mockLocalStorage();
+      mockLocalStorage(t.mock);
     });
 
-    afterEach(() => (lumine.packages.inventory.devMode = true));
+    afterEach(() => {
+      return (lumine.packages.inventory.devMode = true);
+    });
 
-    it("returns a promise resolving to the results of `apm rebuild`", async () => {
+    it("returns a promise resolving to the results of `apm rebuild`", async (t) => {
       const packagePath = lumine.project
         .getDirectories()?.[0]
         ?.resolve("packages/package-with-index");
 
       const pack = buildPackage(packagePath);
       const rebuildCallbacks = [];
-      spyOn(pack, "runRebuildProcess").and.callFake((callback) => rebuildCallbacks.push(callback));
+      t.mock.method(pack, "runRebuildProcess", (callback) => rebuildCallbacks.push(callback));
 
       const promise = pack.rebuild();
       rebuildCallbacks[0]({
@@ -292,42 +306,42 @@ describe("Package", function () {
         stderr: "stderr output",
       });
 
-      expect(await promise).toEqual({
+      assert.deepEqual(await promise, {
         code: 0,
         stdout: "stdout output",
         stderr: "stderr output",
       });
     });
 
-    it("persists build failures in local storage", function () {
+    it("persists build failures in local storage", function (t) {
       const packagePath = lumine.project
         .getDirectories()?.[0]
         ?.resolve("packages/package-with-index");
       const pack = buildPackage(packagePath);
 
-      expect(pack.isCompatible()).toBe(true);
-      expect(pack.getBuildFailureOutput()).toBeNull();
+      assert.equal(pack.isCompatible(), true);
+      assert.equal(pack.getBuildFailureOutput(), null);
 
       const rebuildCallbacks = [];
-      spyOn(pack, "runRebuildProcess").and.callFake((callback) => rebuildCallbacks.push(callback));
+      t.mock.method(pack, "runRebuildProcess", (callback) => rebuildCallbacks.push(callback));
 
       pack.rebuild();
       rebuildCallbacks[0]({ code: 13, stderr: "It is broken" });
 
-      expect(pack.getBuildFailureOutput()).toBe("It is broken");
-      expect(pack.getIncompatibleNativeModules()).toEqual([]);
-      expect(pack.isCompatible()).toBe(false);
+      assert.equal(pack.getBuildFailureOutput(), "It is broken");
+      assert.deepEqual(pack.getIncompatibleNativeModules(), []);
+      assert.equal(pack.isCompatible(), false);
 
       // A different package instance has the same failure output (simulates reload)
       const pack2 = buildPackage(packagePath);
-      expect(pack2.getBuildFailureOutput()).toBe("It is broken");
+      assert.equal(pack2.getBuildFailureOutput(), "It is broken");
 
       // Clears the build failure after a successful build
       pack.rebuild();
       rebuildCallbacks[1]({ code: 0, stdout: "It worked" });
 
-      expect(pack.getBuildFailureOutput()).toBeNull();
-      expect(pack2.getBuildFailureOutput()).toBeNull();
+      assert.equal(pack.getBuildFailureOutput(), null);
+      assert.equal(pack2.getBuildFailureOutput(), null);
     });
   });
 
@@ -337,35 +351,37 @@ describe("Package", function () {
         .getDirectories()[0]
         .resolve("packages/package-with-native-and-plain-dependencies");
 
-    beforeEach(function () {
+    beforeEach(function (t) {
       lumine.packages.inventory.devMode = false;
-      mockLocalStorage();
+      mockLocalStorage(t.mock);
     });
 
-    afterEach(() => (lumine.packages.inventory.devMode = true));
+    afterEach(() => {
+      return (lumine.packages.inventory.devMode = true);
+    });
 
     it("reports only the dependencies that actually ship native code", function () {
       const packagePath = resolveFixture();
       const paths = buildPackage(packagePath).getNativeModuleDependencyPaths();
 
-      expect(paths).toContain(path.join(packagePath, "node_modules", "native-module"));
-      expect(paths).not.toContain(path.join(packagePath, "node_modules", "plain-module"));
+      assert.ok(paths.includes(path.join(packagePath, "node_modules", "native-module")));
+      assert.ok(!paths.includes(path.join(packagePath, "node_modules", "plain-module")));
     });
 
     it("finds native code inside a scoped dependency", function () {
       const packagePath = resolveFixture();
       const paths = buildPackage(packagePath).getNativeModuleDependencyPaths();
 
-      expect(paths).toContain(
-        path.join(packagePath, "node_modules", "@scope", "scoped-native-module"),
+      assert.ok(
+        paths.includes(path.join(packagePath, "node_modules", "@scope", "scoped-native-module")),
       );
     });
 
     it("reports every incompatible native module it finds, scoped or not", function () {
       const pack = buildPackage(resolveFixture());
 
-      expect(pack.isCompatible()).toBe(false);
-      expect(pack.incompatibleModules.map((module) => module.name).sort()).toEqual([
+      assert.equal(pack.isCompatible(), false);
+      assert.deepEqual(pack.incompatibleModules.map((module) => module.name).sort(), [
         "native-module",
         "scoped-native-module",
       ]);
@@ -378,33 +394,36 @@ describe("Package", function () {
         .getDirectories()[0]
         .resolve("packages/package-with-native-and-plain-dependencies");
 
-    beforeEach(function () {
+    beforeEach(function (t) {
       lumine.packages.inventory.devMode = false;
-      mockLocalStorage();
+      mockLocalStorage(t.mock);
     });
 
-    afterEach(() => (lumine.packages.inventory.devMode = true));
+    afterEach(() => {
+      return (lumine.packages.inventory.devMode = true);
+    });
 
-    it("does not walk the dependency tree again for a later package instance", function () {
+    it("does not walk the dependency tree again for a later package instance", function (t) {
       const packagePath = resolveFixture();
       const first = buildPackage(packagePath);
       const expected = first.getIncompatibleNativeModules();
-      expect(expected.length).toBe(2);
+      assert.equal(expected.length, 2);
 
       // A fresh instance stands in for the next window opening the same package.
       const second = buildPackage(packagePath);
-      spyOn(second, "getNativeModuleDependencyPathsMap").and.callThrough();
+      t.mock.method(second, "getNativeModuleDependencyPathsMap");
 
-      expect(
+      assert.deepEqual(
         second
           .getIncompatibleNativeModules()
           .map((module) => module.name)
           .sort(),
-      ).toEqual(["native-module", "scoped-native-module"]);
-      expect(second.getNativeModuleDependencyPathsMap).not.toHaveBeenCalled();
+        ["native-module", "scoped-native-module"],
+      );
+      assert.equal(second.getNativeModuleDependencyPathsMap.mock.callCount(), 0);
     });
 
-    it("walks the tree again when the memo was written for a different tree", function () {
+    it("walks the tree again when the memo was written for a different tree", function (t) {
       const packagePath = resolveFixture();
       const pack = buildPackage(packagePath);
       pack.getIncompatibleNativeModules();
@@ -415,10 +434,10 @@ describe("Package", function () {
       );
 
       const rescanned = buildPackage(packagePath);
-      spyOn(rescanned, "getNativeModuleDependencyPathsMap").and.callThrough();
+      t.mock.method(rescanned, "getNativeModuleDependencyPathsMap");
 
-      expect(rescanned.getIncompatibleNativeModules().length).toBe(2);
-      expect(rescanned.getNativeModuleDependencyPathsMap).toHaveBeenCalled();
+      assert.equal(rescanned.getIncompatibleNativeModules().length, 2);
+      assert.notEqual(rescanned.getNativeModuleDependencyPathsMap.mock.callCount(), 0);
     });
 
     it("walks the tree again when the memo is unreadable", function () {
@@ -426,27 +445,31 @@ describe("Package", function () {
       const pack = buildPackage(packagePath);
       global.localStorage.setItem(pack.getIncompatibleNativeModulesStorageKey(), "not json");
 
-      expect(pack.getIncompatibleNativeModules().length).toBe(2);
+      assert.equal(pack.getIncompatibleNativeModules().length, 2);
     });
 
     it("keys the memo on the ABI the answer was computed for", function () {
       const pack = buildPackage(resolveFixture());
-      expect(pack.getIncompatibleNativeModulesStorageKey()).toContain(process.versions.modules);
+      assert.ok(pack.getIncompatibleNativeModulesStorageKey().includes(process.versions.modules));
     });
 
-    it("discards the memo when the package is rebuilt", function () {
+    it("discards the memo when the package is rebuilt", function (t) {
       const pack = buildPackage(resolveFixture());
       pack.getIncompatibleNativeModules();
-      expect(
+      assert.notEqual(
         global.localStorage.getItem(pack.getIncompatibleNativeModulesStorageKey()),
-      ).not.toBeNull();
+        null,
+      );
 
       const rebuildCallbacks = [];
-      spyOn(pack, "runRebuildProcess").and.callFake((callback) => rebuildCallbacks.push(callback));
+      t.mock.method(pack, "runRebuildProcess", (callback) => rebuildCallbacks.push(callback));
       pack.rebuild();
       rebuildCallbacks[0]({ code: 0, stdout: "It worked" });
 
-      expect(global.localStorage.getItem(pack.getIncompatibleNativeModulesStorageKey())).toBeNull();
+      assert.equal(
+        global.localStorage.getItem(pack.getIncompatibleNativeModulesStorageKey()),
+        null,
+      );
     });
   });
 
@@ -455,7 +478,7 @@ describe("Package", function () {
 
     beforeEach(function () {
       editorElement = document.createElement("lumine-text-editor");
-      jasmine.attachToDOM(editorElement);
+      globalThis.attachToDOM(editorElement);
     });
 
     afterEach(async () => {
@@ -466,57 +489,59 @@ describe("Package", function () {
 
     describe("when the theme contains a single style file", function () {
       it("loads and applies css", async function () {
-        expect(getComputedStyle(editorElement).paddingBottom).not.toBe("1234px");
+        assert.notEqual(getComputedStyle(editorElement).paddingBottom, "1234px");
         const themePath = lumine.project
           .getDirectories()[0]
           ?.resolve("packages/theme-with-index-css");
         theme = buildThemePackage(themePath);
         await activatePackageObject(theme);
-        expect(getComputedStyle(editorElement).paddingTop).toBe("1234px");
+        assert.equal(getComputedStyle(editorElement).paddingTop, "1234px");
       });
 
       it("loads and applies a stylesheet at the theme root", async function () {
-        expect(getComputedStyle(editorElement).paddingBottom).not.toBe("1234px");
+        assert.notEqual(getComputedStyle(editorElement).paddingBottom, "1234px");
         const themePath = lumine.project
           .getDirectories()[0]
           ?.resolve("packages/theme-with-index-at-root");
         theme = buildThemePackage(themePath);
         await activatePackageObject(theme);
-        expect(getComputedStyle(editorElement).paddingTop).toBe("4321px");
+        assert.equal(getComputedStyle(editorElement).paddingTop, "4321px");
       });
     });
 
-    describe("when the theme contains a package.json file", () =>
+    describe("when the theme contains a package.json file", () => {
       it("loads and applies stylesheets from package.json in the correct order", async function () {
-        expect(getComputedStyle(editorElement).paddingTop).not.toBe("101px");
-        expect(getComputedStyle(editorElement).paddingRight).not.toBe("102px");
-        expect(getComputedStyle(editorElement).paddingBottom).not.toBe("103px");
+        assert.notEqual(getComputedStyle(editorElement).paddingTop, "101px");
+        assert.notEqual(getComputedStyle(editorElement).paddingRight, "102px");
+        assert.notEqual(getComputedStyle(editorElement).paddingBottom, "103px");
 
         const themePath = lumine.project
           .getDirectories()[0]
           ?.resolve("packages/theme-with-package-file");
         theme = buildThemePackage(themePath);
         await activatePackageObject(theme);
-        expect(getComputedStyle(editorElement).paddingTop).toBe("101px");
-        expect(getComputedStyle(editorElement).paddingRight).toBe("102px");
-        expect(getComputedStyle(editorElement).paddingBottom).toBe("103px");
-      }));
+        assert.equal(getComputedStyle(editorElement).paddingTop, "101px");
+        assert.equal(getComputedStyle(editorElement).paddingRight, "102px");
+        assert.equal(getComputedStyle(editorElement).paddingBottom, "103px");
+      });
+    });
 
-    describe("when the theme does not contain a package.json file and is a directory", () =>
+    describe("when the theme does not contain a package.json file and is a directory", () => {
       it("loads all stylesheet files in the directory", async function () {
-        expect(getComputedStyle(editorElement).paddingTop).not.toBe("10px");
-        expect(getComputedStyle(editorElement).paddingRight).not.toBe("20px");
-        expect(getComputedStyle(editorElement).paddingBottom).not.toBe("30px");
+        assert.notEqual(getComputedStyle(editorElement).paddingTop, "10px");
+        assert.notEqual(getComputedStyle(editorElement).paddingRight, "20px");
+        assert.notEqual(getComputedStyle(editorElement).paddingBottom, "30px");
 
         const themePath = lumine.project
           .getDirectories()[0]
           ?.resolve("packages/theme-without-package-file");
         theme = buildThemePackage(themePath);
         await activatePackageObject(theme);
-        expect(getComputedStyle(editorElement).paddingTop).toBe("10px");
-        expect(getComputedStyle(editorElement).paddingRight).toBe("20px");
-        expect(getComputedStyle(editorElement).paddingBottom).toBe("30px");
-      }));
+        assert.equal(getComputedStyle(editorElement).paddingTop, "10px");
+        assert.equal(getComputedStyle(editorElement).paddingRight, "20px");
+        assert.equal(getComputedStyle(editorElement).paddingBottom, "30px");
+      });
+    });
 
     describe("reloading a theme", function () {
       beforeEach(async function () {
@@ -528,9 +553,9 @@ describe("Package", function () {
       });
 
       it("reloads without readding to the stylesheets list", function () {
-        expect(theme.getStylesheetPaths().length).toBe(3);
+        assert.equal(theme.getStylesheetPaths().length, 3);
         theme.reloadStylesheets();
-        expect(theme.getStylesheetPaths().length).toBe(3);
+        assert.equal(theme.getStylesheetPaths().length, 3);
       });
     });
 
@@ -543,11 +568,11 @@ describe("Package", function () {
         await activatePackageObject(theme);
       });
 
-      it("deactivated event fires on .deactivate()", async function () {
-        let spy = jasmine.createSpy();
+      it("deactivated event fires on .deactivate()", async function (t) {
+        let spy = t.mock.fn();
         theme.onDidDeactivate(spy);
         await theme.deactivate();
-        expect(spy).toHaveBeenCalled();
+        assert.notEqual(spy.mock.callCount(), 0);
       });
     });
   });
@@ -562,12 +587,13 @@ describe("Package", function () {
       metadata = lumine.packages.loadPackageMetadata(packagePath, true);
     });
 
-    it("uses the package name defined in package.json", () =>
-      expect(metadata.name).toBe("package-with-a-totally-different-name"));
+    it("uses the package name defined in package.json", () => {
+      return assert.equal(metadata.name, "package-with-a-totally-different-name");
+    });
   });
 
   describe("teardown failures", function () {
-    it("attempts main, config, initialization and event cleanup after resource cleanup fails", async function () {
+    it("attempts main, config, initialization and event cleanup after resource cleanup fails", async function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-view-providers");
@@ -579,9 +605,9 @@ describe("Package", function () {
       const mainError = new Error("Main cleanup failed");
       const configError = new Error("Config cleanup failed");
       const initializationError = new Error("Initialization cleanup failed");
-      const laterCleanup = jasmine.createSpy("laterCleanup");
-      const deactivated = jasmine.createSpy("deactivated");
-      spyOn(pack.mainModule, "initialize").and.callFake((context) => {
+      const laterCleanup = t.mock.fn();
+      const deactivated = t.mock.fn();
+      t.mock.method(pack.mainModule, "initialize", (context) => {
         context.subscriptions.add(
           new Disposable(() => {
             throw initializationError;
@@ -589,14 +615,12 @@ describe("Package", function () {
           new Disposable(laterCleanup),
         );
       });
-      spyOn(pack.mainModule, "deactivate").and.callFake(() => {
-        expect(pack.activationDisposables).toBeNull();
-        expect(pack.keymapDisposables).toBeNull();
+      t.mock.method(pack.mainModule, "deactivate", () => {
+        assert.equal(pack.activationDisposables, null);
+        assert.equal(pack.keymapDisposables, null);
         throw mainError;
       });
-      pack.mainModule.deactivateConfig = jasmine
-        .createSpy("deactivateConfig")
-        .and.callFake(() => Promise.reject(configError));
+      pack.mainModule.deactivateConfig = t.mock.fn(() => Promise.reject(configError));
       pack.activateMain({ signal: new AbortController().signal });
       await pack.resourceLoadPromise;
       pack.activationDisposables.add(
@@ -618,25 +642,25 @@ describe("Package", function () {
         failure = error;
       }
 
-      expect(failure.errors).toEqual([
+      assert.deepEqual(failure.errors, [
         resourceError,
         keymapError,
         mainError,
         configError,
         initializationError,
       ]);
-      expect(failure.cause).toBe(resourceError);
-      expect(pack.mainModule.deactivate).toHaveBeenCalledTimes(1);
-      expect(pack.mainModule.deactivateConfig).toHaveBeenCalledTimes(1);
-      expect(laterCleanup).toHaveBeenCalledTimes(1);
-      expect(deactivated).toHaveBeenCalledTimes(1);
-      expect(pack.mainInitialized).toBe(false);
-      expect(pack.mainActivated).toBe(false);
-      expect(pack.initializationDisposables).toBeNull();
+      assert.equal(failure.cause, resourceError);
+      assert.equal(pack.mainModule.deactivate.mock.callCount(), 1);
+      assert.equal(pack.mainModule.deactivateConfig.mock.callCount(), 1);
+      assert.equal(laterCleanup.mock.callCount(), 1);
+      assert.equal(deactivated.mock.callCount(), 1);
+      assert.equal(pack.mainInitialized, false);
+      assert.equal(pack.mainActivated, false);
+      assert.equal(pack.initializationDisposables, null);
       pack.unload();
     });
 
-    it("removes view proxies, schema and module cache after a deserializer disposer fails", async function () {
+    it("removes view proxies, schema and module cache after a deserializer disposer fails", async function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-view-providers");
@@ -646,13 +670,14 @@ describe("Package", function () {
       pack.mainModule.config = { cleanupFlag: { type: "boolean", default: true } };
       pack.initializeIfNeeded();
       await pack.settingsPromise;
-      const modulePath = require.resolve("./fixtures/packages/package-with-view-providers");
+      const modulePath =
+        require.resolve("../../spec/fixtures/packages/package-with-view-providers");
       const primary = new Error("Deserializer cleanup failed");
-      const viewCleanup = jasmine.createSpy("viewCleanup");
+      const viewCleanup = t.mock.fn();
       pack.deserializerDisposables.add(
         new Disposable(() => {
-          expect(pack.deserializerDisposables).toBeNull();
-          expect(pack.viewProviderDisposables).toBeNull();
+          assert.equal(pack.deserializerDisposables, null);
+          assert.equal(pack.viewProviderDisposables, null);
           throw primary;
         }),
       );
@@ -664,52 +689,53 @@ describe("Package", function () {
         failure = error;
       }
 
-      expect(failure).toBe(primary);
-      expect(viewCleanup).toHaveBeenCalledTimes(1);
-      expect(
+      assert.equal(failure, primary);
+      assert.equal(viewCleanup.mock.callCount(), 1);
+      assert.equal(
         lumine.deserializers.deserialize({
           deserializer: "DeserializerFromPackageWithViewProviders",
         }),
-      ).toBeUndefined();
-      expect(() => lumine.views.getView({ worksWithViewProvider1: true })).toThrow();
-      expect(Object.hasOwn(lumine.config.schema.properties, pack.name)).toBe(false);
-      expect(require.cache[modulePath]).toBeUndefined();
-      expect(pack.moduleCacheRegistered).toBe(false);
-      expect(() => pack.unload()).not.toThrow();
+        undefined,
+      );
+      assert.throws(() => lumine.views.getView({ worksWithViewProvider1: true }));
+      assert.equal(Object.hasOwn(lumine.config.schema.properties, pack.name), false);
+      assert.equal(require.cache[modulePath], undefined);
+      assert.equal(pack.moduleCacheRegistered, false);
+      assert.doesNotThrow(() => pack.unload());
     });
   });
 
   describe("the initialize() hook", function () {
-    it("shares scoped storage handles with the single activation context", async function () {
+    it("shares scoped storage handles with the single activation context", async function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-view-providers");
       const pack = buildPackage(packagePath);
       pack.load();
       pack.requireMainModule();
-      const initialize = spyOn(pack.mainModule, "initialize").and.callThrough();
-      const activate = spyOn(pack.mainModule, "activate").and.callThrough();
+      const initialize = t.mock.method(pack.mainModule, "initialize");
+      const activate = t.mock.method(pack.mainModule, "activate");
       try {
         pack.activateMain({ signal: new AbortController().signal });
         await pack.resourceLoadPromise;
-        expect(initialize.calls.mostRecent().args.length).toBe(1);
-        expect(activate.calls.mostRecent().args.length).toBe(1);
-        const initialized = initialize.calls.mostRecent().args[0];
-        const activated = activate.calls.mostRecent().args[0];
-        expect(activated).toBe(initialized);
+        assert.equal(initialize.mock.calls.at(-1).arguments.length, 1);
+        assert.equal(activate.mock.calls.at(-1).arguments.length, 1);
+        const initialized = initialize.mock.calls.at(-1).arguments[0];
+        const activated = activate.mock.calls.at(-1).arguments[0];
+        assert.equal(activated, initialized);
         const storage = lumine.packages.storage.forPackage(pack.name);
-        expect(initialized.globalState).toBe(activated.globalState);
-        expect(initialized.workspaceState).toBe(activated.workspaceState);
-        expect(initialized.globalState).toBe(storage.globalState);
-        expect(initialized.workspaceState).toBe(storage.workspaceState);
-        expect(initialized.storage).toBeUndefined();
-        expect(activated.storage).toBeUndefined();
-        expect(initialized.subscriptions).toBe(activated.subscriptions);
-        expect(initialized.hooks).toBe(activated.hooks);
-        expect(activated.signal.aborted).toBe(false);
-        expect(typeof initialized.globalState.update).toBe("function");
-        expect(typeof initialized.globalState.mutate).toBe("function");
-        expect(typeof initialized.workspaceState.observe).toBe("function");
+        assert.equal(initialized.globalState, activated.globalState);
+        assert.equal(initialized.workspaceState, activated.workspaceState);
+        assert.equal(initialized.globalState, storage.globalState);
+        assert.equal(initialized.workspaceState, storage.workspaceState);
+        assert.equal(initialized.storage, undefined);
+        assert.equal(activated.storage, undefined);
+        assert.equal(initialized.subscriptions, activated.subscriptions);
+        assert.equal(initialized.hooks, activated.hooks);
+        assert.equal(activated.signal.aborted, false);
+        assert.equal(typeof initialized.globalState.update, "function");
+        assert.equal(typeof initialized.globalState.mutate, "function");
+        assert.equal(typeof initialized.workspaceState.observe, "function");
       } finally {
         await pack.deactivate();
         pack.unload();
@@ -726,11 +752,11 @@ describe("Package", function () {
         pack.requireMainModule();
         pack.mainModule[legacyHook] = () => ({});
         try {
-          expect(() => pack.initializeIfNeeded()).toThrowError(
-            TypeError,
-            /must use scoped storage/,
+          assert.throws(
+            () => pack.initializeIfNeeded(),
+            (error) => error instanceof TypeError && /must use scoped storage/.test(error.message),
           );
-          expect(pack.mainInitialized).toBe(false);
+          assert.equal(pack.mainInitialized, false);
         } finally {
           delete pack.mainModule[legacyHook];
           pack.unload();
@@ -747,18 +773,19 @@ describe("Package", function () {
       pack.requireMainModule();
       pack.mainModule.serializeSessionState = () => ({});
       try {
-        expect(() => pack.initializeIfNeeded()).toThrowError(
-          TypeError,
-          /requires restoreSessionState/,
+        assert.throws(
+          () => pack.initializeIfNeeded(),
+          (error) =>
+            error instanceof TypeError && /requires restoreSessionState/.test(error.message),
         );
-        expect(pack.mainInitialized).toBe(false);
+        assert.equal(pack.mainInitialized, false);
       } finally {
         delete pack.mainModule.serializeSessionState;
         pack.unload();
       }
     });
 
-    it("preserves the initialize failure while finishing every subscription cleanup", async function () {
+    it("preserves the initialize failure while finishing every subscription cleanup", async function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-view-providers");
@@ -767,13 +794,13 @@ describe("Package", function () {
       pack.requireMainModule();
       const primary = Object.freeze(new Error("Initialization failed"));
       const cleanup = new Error("Initialization subscription failed");
-      const lateHook = jasmine.createSpy("lateHook");
-      const laterCleanup = jasmine.createSpy("laterCleanup");
-      spyOn(pack.mainModule, "initialize").and.callFake((context) => {
+      const lateHook = t.mock.fn();
+      const laterCleanup = t.mock.fn();
+      t.mock.method(pack.mainModule, "initialize", (context) => {
         context.subscriptions.add(
           new Disposable(() => {
-            expect(pack.initializationDisposables).toBeNull();
-            expect(pack.hooks).toBeNull();
+            assert.equal(pack.initializationDisposables, null);
+            assert.equal(pack.hooks, null);
             context.hooks.on("spec:after-failed-initialize", lateHook);
             throw cleanup;
           }),
@@ -788,16 +815,16 @@ describe("Package", function () {
         failure = error;
       }
 
-      expect(failure.errors).toEqual([primary, cleanup]);
-      expect(failure.cause).toBe(primary);
-      expect(laterCleanup).toHaveBeenCalledTimes(1);
-      expect(pack.mainInitialized).toBe(false);
+      assert.deepEqual(failure.errors, [primary, cleanup]);
+      assert.equal(failure.cause, primary);
+      assert.equal(laterCleanup.mock.callCount(), 1);
+      assert.equal(pack.mainInitialized, false);
       await lumine.packages.hooks.trigger("spec:after-failed-initialize");
-      expect(lateHook).not.toHaveBeenCalled();
+      assert.equal(lateHook.mock.callCount(), 0);
       pack.unload();
     });
 
-    it("preserves an initialize failure if the error reporter also fails", function () {
+    it("preserves an initialize failure if the error reporter also fails", function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-view-providers");
@@ -806,10 +833,10 @@ describe("Package", function () {
       pack.requireMainModule();
       const primary = Object.freeze(new Error("Initialization failed"));
       const reporting = new Error("Notification failed");
-      spyOn(pack.mainModule, "initialize").and.callFake(() => {
+      t.mock.method(pack.mainModule, "initialize", () => {
         throw primary;
       });
-      spyOn(pack, "handleError").and.callFake(() => {
+      t.mock.method(pack, "handleError", () => {
         throw reporting;
       });
       let failure;
@@ -818,41 +845,41 @@ describe("Package", function () {
       } catch (error) {
         failure = error;
       }
-      expect(failure.errors).toEqual([primary, reporting]);
-      expect(failure.cause).toBe(primary);
+      assert.deepEqual(failure.errors, [primary, reporting]);
+      assert.equal(failure.cause, primary);
       pack.unload();
     });
 
-    it("gets called when the package is activated", async function () {
+    it("gets called when the package is activated", async function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-deserializers");
       const pack = buildPackage(packagePath);
       pack.requireMainModule();
       const { mainModule } = pack;
-      spyOn(mainModule, "initialize");
-      expect(mainModule.initialize).not.toHaveBeenCalled();
+      t.mock.method(mainModule, "initialize", () => {});
+      assert.equal(mainModule.initialize.mock.callCount(), 0);
       await activatePackageObject(pack);
-      expect(mainModule.initialize).toHaveBeenCalled();
-      expect(mainModule.initialize.calls.count()).toBe(1);
+      assert.notEqual(mainModule.initialize.mock.callCount(), 0);
+      assert.equal(mainModule.initialize.mock.callCount(), 1);
     });
 
-    it("gets called when a deserializer is used", function () {
+    it("gets called when a deserializer is used", function (t) {
       const packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-deserializers");
       const pack = buildPackage(packagePath);
       pack.requireMainModule();
       const { mainModule } = pack;
-      spyOn(mainModule, "initialize");
+      t.mock.method(mainModule, "initialize", () => {});
       mainModule.config = {
         restoredFlag: { type: "boolean", default: true },
       };
       pack.load();
-      expect(mainModule.initialize).not.toHaveBeenCalled();
+      assert.equal(mainModule.initialize.mock.callCount(), 0);
       lumine.deserializers.deserialize({ deserializer: "Deserializer1", a: "b" });
-      expect(mainModule.initialize).toHaveBeenCalled();
-      expect(lumine.config.get("package-with-deserializers.restoredFlag")).toBe(true);
+      assert.notEqual(mainModule.initialize.mock.callCount(), 0);
+      assert.equal(lumine.config.get("package-with-deserializers.restoredFlag"), true);
       delete mainModule.config;
     });
   });

@@ -1,9 +1,13 @@
-const { copyableElement } = require("./helpers/pane-item-fixtures");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant } = require("@lumine-code/underscore-plus");
+const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("path");
 const { webUtils } = require("electron");
 const { Disposable } = require("@lumine-code/event-kit");
-const { MIME_PREFIX } = require("../src/workspace-drop-manager");
-const WorkspaceDropManager = require("../src/workspace-drop-manager");
+const { MIME_PREFIX } = require("../../src/workspace-drop-manager");
+const WorkspaceDropManager = require("../../src/workspace-drop-manager");
 
 class TestDataTransfer {
   constructor() {
@@ -62,21 +66,25 @@ function dragEvent(
 describe("WorkspaceDropManager", () => {
   let manager, pane, paneElement, itemViews, disposables, nativePaths;
 
-  beforeEach(() => {
+  beforeEach((t) => {
     manager = lumine.workspaceDrops;
     pane = lumine.workspace.getCenter().getActivePane();
     paneElement = pane.getElement();
     disposables = [];
     nativePaths = new WeakMap();
-    spyOn(webUtils, "getPathForFile").and.callFake((file) => nativePaths.get(file) ?? "");
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    t.mock.method(webUtils, "getPathForFile", (file) => nativePaths.get(file) ?? "");
+    globalThis.attachToDOM(lumine.workspace.getElement());
     itemViews = paneElement.querySelector(":scope > .item-views");
-    spyOn(itemViews, "getBoundingClientRect").and.returnValue({
-      left: 0,
-      top: 0,
-      width: 120,
-      height: 90,
-    });
+    t.mock.method(
+      itemViews,
+      "getBoundingClientRect",
+      constant({
+        left: 0,
+        top: 0,
+        width: 120,
+        height: 90,
+      }),
+    );
   });
 
   afterEach(() => {
@@ -107,22 +115,20 @@ describe("WorkspaceDropManager", () => {
     dataTransfer.mode = "protected";
 
     const customTypes = dataTransfer.types.filter((type) => type.startsWith(MIME_PREFIX));
-    expect(customTypes.length).toBe(1);
-    expect(manager.inspect(dataTransfer)).toEqual(
-      jasmine.objectContaining({
-        kind: "pane-item",
-        effect: "move",
-        token,
-        allowedLocations: ["center"],
-        source: jasmine.objectContaining({ windowId: 42, paneId: 7, onlyItem: true }),
-      }),
-    );
-    expect(manager.read(dataTransfer)).toBeNull();
-    expect(dataTransfer.getData("text/plain")).toBe("");
+    assert.equal(customTypes.length, 1);
+    assert.partialDeepStrictEqual(manager.inspect(dataTransfer), {
+      kind: "pane-item",
+      effect: "move",
+      token,
+      allowedLocations: ["center"],
+      source: { windowId: 42, paneId: 7, onlyItem: true },
+    });
+    assert.equal(manager.read(dataTransfer), null);
+    assert.equal(dataTransfer.getData("text/plain"), "");
 
     dataTransfer.mode = "readonly";
-    expect(manager.read(dataTransfer)).toEqual(descriptor);
-    expect(dataTransfer.getData("text/plain")).toBe("/tmp/example.txt");
+    assert.deepEqual(manager.read(dataTransfer), descriptor);
+    assert.equal(dataTransfer.getData("text/plain"), "/tmp/example.txt");
     void manager.rollback(token, "spec-cleanup");
   });
 
@@ -131,11 +137,11 @@ describe("WorkspaceDropManager", () => {
     dataTransfer.setData(`${MIME_PREFIX};v=1;k=%E0%A4%A`, "{}");
     dataTransfer.mode = "protected";
 
-    expect(() => manager.inspect(dataTransfer)).not.toThrow();
-    expect(manager.inspect(dataTransfer)).toBeNull();
+    assert.doesNotThrow(() => manager.inspect(dataTransfer));
+    assert.equal(manager.inspect(dataTransfer), null);
   });
 
-  it("returns the source callback result to a committing window", async () => {
+  it("returns the source callback result to a committing window", async (t) => {
     const listeners = new Map();
     const services = new Map();
     const serviceFor = (id) => {
@@ -168,12 +174,16 @@ describe("WorkspaceDropManager", () => {
     });
     source.initialize();
     target.initialize();
-    const commit = jasmine.createSpy("commit").and.returnValue(false);
+    const commit = t.mock.fn(() => false);
     const { token } = source.createSession({ exact: "item" }, { commit });
 
-    expect(await target.commit(token, { sourceWindowId: 1 })).toBe(false);
-    expect(commit).toHaveBeenCalledWith({ sourceWindowId: 1 }, { exact: "item" });
-    expect(source.getSession(token)).toBeUndefined();
+    assert.equal(await target.commit(token, { sourceWindowId: 1 }), false);
+    assert.ok(
+      commit.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [{ sourceWindowId: 1 }, { exact: "item" }]),
+      ),
+    );
+    assert.equal(source.getSession(token), undefined);
 
     source.destroy();
     target.destroy();
@@ -207,12 +217,12 @@ describe("WorkspaceDropManager", () => {
       read: ({ offset }, value) => ({ offset, value }),
     });
     try {
-      expect(await target.readSessionData(token, { offset: 7 }, { sourceWindowId: 1 })).toEqual({
+      assert.deepEqual(await target.readSessionData(token, { offset: 7 }, { sourceWindowId: 1 }), {
         offset: 7,
         value: "retained",
       });
-      expect(target.pendingSessionReads.size).toBe(0);
-      expect(source.getSession(token)).toBe("retained");
+      assert.equal(target.pendingSessionReads.size, 0);
+      assert.equal(source.getSession(token), "retained");
       const controller = new AbortController();
       const pending = target.readSessionData(
         token,
@@ -220,13 +230,13 @@ describe("WorkspaceDropManager", () => {
         { sourceWindowId: 99, signal: controller.signal },
       );
       controller.abort(new Error("cancelled transfer"));
-      await expectAsync(pending).toBeRejectedWithError("cancelled transfer");
-      expect(target.pendingSessionReads.size).toBe(0);
-      expect(source.getSession(token)).toBe("retained");
+      await assert.rejects(pending, { message: "cancelled transfer" });
+      assert.equal(target.pendingSessionReads.size, 0);
+      assert.equal(source.getSession(token), "retained");
       await source.rollback(token, "done");
-      await expectAsync(
-        target.readSessionData(token, {}, { sourceWindowId: 1 }),
-      ).toBeRejectedWithError(/no longer available/);
+      await assert.rejects(target.readSessionData(token, {}, { sourceWindowId: 1 }), {
+        message: /no longer available/,
+      });
     } finally {
       source.destroy();
       target.destroy();
@@ -240,11 +250,11 @@ describe("WorkspaceDropManager", () => {
       commit: (_result, sessionItem) => (committedItem = sessionItem),
     });
 
-    expect(manager.getSession(token)).toBe(item);
-    expect(await manager.commit(token, { targetWindowId: 2 })).toBe(true);
-    expect(committedItem).toBe(item);
-    expect(manager.getSession(token)).toBeUndefined();
-    expect(await manager.commit(token)).toBe(false);
+    assert.equal(manager.getSession(token), item);
+    assert.equal(await manager.commit(token, { targetWindowId: 2 }), true);
+    assert.equal(committedItem, item);
+    assert.equal(manager.getSession(token), undefined);
+    assert.equal(await manager.commit(token), false);
   });
 
   it("continues destroying when a session rollback throws synchronously", () => {
@@ -259,7 +269,7 @@ describe("WorkspaceDropManager", () => {
       },
     });
 
-    expect(() => isolatedManager.destroy()).not.toThrow();
+    assert.doesNotThrow(() => isolatedManager.destroy());
   });
 
   it("routes the complete event sequence and creates a split only during perform", async () => {
@@ -293,26 +303,26 @@ describe("WorkspaceDropManager", () => {
 
     const enter = dragEvent("dragenter", itemViews, dataTransfer, { x: 110, y: 45 });
     const over = dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
-    expect(enter.defaultPrevented).toBe(true);
-    expect(over.defaultPrevented).toBe(true);
-    expect(dataTransfer.dropEffect).toBe("move");
-    expect(manager.overlay.classList.contains("visible")).toBe(true);
-    expect(pane.getContainer().getPanes().length).toBe(1);
+    assert.equal(enter.defaultPrevented, true);
+    assert.equal(over.defaultPrevented, true);
+    assert.equal(dataTransfer.dropEffect, "move");
+    assert.equal(manager.overlay.classList.contains("visible"), true);
+    assert.equal(pane.getContainer().getPanes().length, 1);
 
     const ambiguousLeave = dragEvent("dragleave", itemViews, dataTransfer);
-    expect(ambiguousLeave.dataTransfer.dropEffect).toBe("move");
+    assert.equal(ambiguousLeave.dataTransfer.dropEffect, "move");
     dragEvent("dragenter", itemViews, dataTransfer, { x: 110, y: 45 });
 
     dataTransfer.mode = "readonly";
     const drop = dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45 });
     const context = await performed;
-    expect(drop.defaultPrevented).toBe(true);
-    expect(context.candidateSplit).toBe("right");
-    expect(createdPane).not.toBe(pane);
-    expect(pane.getContainer().getPanes().length).toBe(2);
+    assert.equal(drop.defaultPrevented, true);
+    assert.equal(context.candidateSplit, "right");
+    assert.notEqual(createdPane, pane);
+    assert.equal(pane.getContainer().getPanes().length, 2);
   });
 
-  it("keeps the next drag preview through a retired leave frame and a late drop", async () => {
+  it("keeps the next drag preview through a retired leave frame and a late drop", async (t) => {
     const dataTransfer = new TestDataTransfer();
     manager.write(dataTransfer, { kind: "delayed-drop", items: [] });
     const completed = Promise.withResolvers();
@@ -322,10 +332,10 @@ describe("WorkspaceDropManager", () => {
         perform: () => completed.promise,
       }),
     );
-    const request = spyOn(window, "requestAnimationFrame").and.callThrough();
+    const request = t.mock.method(window, "requestAnimationFrame");
     const pendingLeave = () => {
       manager.handleDragLeave(dragEvent("dragleave", itemViews, dataTransfer, { dispatch: false }));
-      return request.calls.mostRecent().args[0];
+      return request.mock.calls.at(-1).arguments[0];
     };
     dragEvent("dragover", itemViews, dataTransfer);
     const retired = pendingLeave();
@@ -337,14 +347,14 @@ describe("WorkspaceDropManager", () => {
     const next = manager.activeClaim;
     const leave = pendingLeave();
     retired(performance.now());
-    expect(manager.activeClaim).toBe(next);
+    assert.equal(manager.activeClaim, next);
     completed.resolve();
     await dropping;
-    expect(manager.activeClaim).toBe(next);
-    expect(manager.overlay.classList.contains("visible")).toBeTrue();
+    assert.equal(manager.activeClaim, next);
+    assert.equal(manager.overlay.classList.contains("visible"), true);
     leave(performance.now());
-    expect(manager.activeClaim).toBeNull();
-    expect(manager.overlay.classList.contains("visible")).toBeFalse();
+    assert.equal(manager.activeClaim, null);
+    assert.equal(manager.overlay.classList.contains("visible"), false);
   });
 
   it("creates a drop split without activating its empty context", async () => {
@@ -368,8 +378,8 @@ describe("WorkspaceDropManager", () => {
           propose: ({ offer }) => offer.kind === "spec-item" && { effect: "copy" },
           perform: (context) => {
             const destination = context.resolvePane();
-            expect(lumine.workspace.getActivePane()).toBe(pane);
-            expect(observed).toEqual([]);
+            assert.equal(lumine.workspace.getActivePane(), pane);
+            assert.deepEqual(observed, []);
             destination.activateItem(droppedItem, { activatePane: true });
             performed(destination);
           },
@@ -380,9 +390,9 @@ describe("WorkspaceDropManager", () => {
 
     dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45 });
     const destination = await completion;
-    expect(destination).not.toBe(pane);
-    expect(lumine.workspace.getActivePane()).toBe(destination);
-    expect(observed).toEqual([droppedItem]);
+    assert.notEqual(destination, pane);
+    assert.equal(lumine.workspace.getActivePane(), destination);
+    assert.deepEqual(observed, [droppedItem]);
   });
 
   it("treats a registered target as a boundary when its providers reject the drag", () => {
@@ -399,15 +409,22 @@ describe("WorkspaceDropManager", () => {
 
     const event = dragEvent("dragover", target, dataTransfer);
 
-    expect(event.defaultPrevented).toBe(true);
-    expect(dataTransfer.dropEffect).toBe("none");
-    expect(manager.overlay.classList.contains("visible")).toBe(false);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(dataTransfer.dropEffect, "none");
+    assert.equal(manager.overlay.classList.contains("visible"), false);
   });
 
-  it("classifies native files asynchronously, opens files in a split and folders here", async () => {
+  it("classifies native files asynchronously, opens files in a split and folders here", async (t) => {
     pane.addItem(copyableElement("div"));
-    const filePath = path.join(__dirname, "fixtures", "sample.js");
-    const directoryPath = path.join(__dirname, "fixtures");
+    const filePath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+      "sample.js",
+    );
+    const directoryPath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+    );
     const dataTransfer = new TestDataTransfer();
     dataTransfer.files = [nativeFile(filePath), nativeFile(directoryPath)];
     dataTransfer.items = [
@@ -418,76 +435,82 @@ describe("WorkspaceDropManager", () => {
     const directoriesOpened = new Promise((resolve) => (openedDirectories = resolve));
     let finishOpeningFile;
     const openingFile = new Promise((resolve) => (finishOpeningFile = resolve));
-    spyOn(lumine.workspace, "open").and.callFake(async (_filePath, { pane: targetPane }) => {
+    t.mock.method(lumine.workspace, "open", async (_filePath, { pane: targetPane }) => {
       await openingFile;
       const item = copyableElement("div");
       targetPane.addItem(item);
       return item;
     });
-    spyOn(lumine.applicationDelegate, "open").and.callFake((options) => {
+    t.mock.method(lumine.applicationDelegate, "open", (options) => {
       openedDirectories(options);
       return Promise.resolve();
     });
 
     dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
-    expect(manager.overlay.getBoundingClientRect().left).toBe(60);
-    expect(pane.getContainer().getPanes().length).toBe(1);
+    assert.equal(manager.overlay.getBoundingClientRect().left, 60);
+    assert.equal(pane.getContainer().getPanes().length, 1);
     dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45 });
-    await conditionPromise(() => lumine.workspace.open.calls.count() === 1);
-    expect(pane.getContainer().getPanes().length).toBe(1);
+    await conditionPromise(() => lumine.workspace.open.mock.callCount() === 1);
+    assert.equal(pane.getContainer().getPanes().length, 1);
 
     finishOpeningFile();
     const directoryOptions = await directoriesOpened;
 
-    expect(directoryOptions).toEqual({ pathsToOpen: [directoryPath], here: true });
-    const [openedPath, openOptions] = lumine.workspace.open.calls.mostRecent().args;
-    expect(openedPath).toBe(filePath);
-    expect(openOptions.split).toBe("right");
-    expect(openOptions.activateItem).toBe(false);
-    expect(openOptions.activatePane).toBe(false);
-    expect(pane.getContainer().getPanes().length).toBe(2);
+    assert.deepEqual(directoryOptions, { pathsToOpen: [directoryPath], here: true });
+    const [openedPath, openOptions] = lumine.workspace.open.mock.calls.at(-1).arguments;
+    assert.equal(openedPath, filePath);
+    assert.equal(openOptions.split, "right");
+    assert.equal(openOptions.activateItem, false);
+    assert.equal(openOptions.activatePane, false);
+    assert.equal(pane.getContainer().getPanes().length, 2);
   });
 
-  it("opens a native folder in the current window without a drop preview", async () => {
+  it("opens a native folder in the current window without a drop preview", async (t) => {
     pane.addItem(copyableElement("div"));
-    const directoryPath = path.join(__dirname, "fixtures");
+    const directoryPath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+    );
     const fileDrag = new TestDataTransfer();
     fileDrag.items = [{ kind: "file", getAsEntry: () => ({ isFile: true }) }];
     dragEvent("dragover", itemViews, fileDrag, { x: 110, y: 45 });
-    expect(manager.overlay.classList.contains("visible")).toBe(true);
-    expect(manager.overlay.matches(":popover-open")).toBe(true);
+    assert.equal(manager.overlay.classList.contains("visible"), true);
+    assert.equal(manager.overlay.matches(":popover-open"), true);
 
     const dataTransfer = new TestDataTransfer();
     dataTransfer.files = [nativeFile(directoryPath)];
     dataTransfer.items = [{ kind: "file", getAsEntry: () => ({ isDirectory: true }) }];
     let openedDirectories;
     const directoriesOpened = new Promise((resolve) => (openedDirectories = resolve));
-    spyOn(lumine.applicationDelegate, "open").and.callFake((options) => {
+    t.mock.method(lumine.applicationDelegate, "open", (options) => {
       openedDirectories(options);
       return Promise.resolve();
     });
 
     dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
-    expect(manager.overlay.classList.contains("visible")).toBe(false);
-    expect(manager.overlay.matches(":popover-open")).toBe(false);
+    assert.equal(manager.overlay.classList.contains("visible"), false);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
     dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45 });
-    expect(await directoriesOpened).toEqual({ pathsToOpen: [directoryPath], here: true });
+    assert.deepEqual(await directoriesOpened, { pathsToOpen: [directoryPath], here: true });
 
-    expect(pane.getContainer().getPanes().length).toBe(1);
+    assert.equal(pane.getContainer().getPanes().length, 1);
   });
 
-  it("opens a protected native folder here without a preview when entry details are hidden", async () => {
+  it("opens a protected native folder here without a preview when entry details are hidden", async (t) => {
     pane.addItem(copyableElement("div"));
-    const directoryPath = path.join(__dirname, "fixtures");
+    const directoryPath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+    );
     const dataTransfer = new TestDataTransfer();
     dataTransfer.items = [{ kind: "file", webkitGetAsEntry: () => null }];
     dataTransfer.mode = "protected";
-    spyOn(lumine.workspace, "open");
-    spyOn(lumine.applicationDelegate, "open").and.resolveTo();
+    t.mock.method(lumine.workspace, "open", () => {});
+    t.mock.method(lumine.applicationDelegate, "open", async () => undefined);
 
     dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
-    expect(manager.overlay.classList.contains("visible")).toBe(false);
-    expect(manager.overlay.matches(":popover-open")).toBe(false);
+    assert.equal(manager.overlay.classList.contains("visible"), false);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
 
     dataTransfer.mode = "readonly";
     dataTransfer.files = [nativeFile(directoryPath)];
@@ -497,59 +520,77 @@ describe("WorkspaceDropManager", () => {
     dataTransfer.files = [];
     await dropping;
 
-    expect(lumine.workspace.open).not.toHaveBeenCalled();
-    expect(lumine.applicationDelegate.open).toHaveBeenCalledOnceWith({
-      pathsToOpen: [directoryPath],
-      here: true,
-    });
-    expect(pane.getContainer().getPanes()).toEqual([pane]);
-    expect(manager.overlay.matches(":popover-open")).toBe(false);
-    expect(manager.activeClaim).toBeNull();
+    assert.equal(lumine.workspace.open.mock.callCount(), 0);
+    assert.deepEqual(
+      lumine.applicationDelegate.open.mock.calls.map((call) => call.arguments),
+      [
+        [
+          {
+            pathsToOpen: [directoryPath],
+            here: true,
+          },
+        ],
+      ],
+    );
+    assert.deepEqual(pane.getContainer().getPanes(), [pane]);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
+    assert.equal(manager.activeClaim, null);
   });
 
-  it("snapshots protected native files before asynchronously opening them in a split", async () => {
+  it("snapshots protected native files before asynchronously opening them in a split", async (t) => {
     pane.addItem(copyableElement("div"));
-    const filePath = path.join(__dirname, "fixtures", "sample.js");
+    const filePath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+      "sample.js",
+    );
     const dataTransfer = new TestDataTransfer();
     dataTransfer.items = [{ kind: "file", webkitGetAsEntry: () => null }];
     dataTransfer.mode = "protected";
     let finishOpeningFile;
     const openingFile = new Promise((resolve) => (finishOpeningFile = resolve));
-    spyOn(lumine.workspace, "open").and.callFake(async (_filePath, { pane: targetPane }) => {
+    t.mock.method(lumine.workspace, "open", async (_filePath, { pane: targetPane }) => {
       await openingFile;
       const item = copyableElement("div");
       targetPane.addItem(item);
       return item;
     });
-    spyOn(lumine.applicationDelegate, "open");
+    t.mock.method(lumine.applicationDelegate, "open", () => {});
 
     dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
-    expect(manager.overlay.classList.contains("visible")).toBe(false);
-    expect(manager.overlay.matches(":popover-open")).toBe(false);
+    assert.equal(manager.overlay.classList.contains("visible"), false);
+    assert.equal(manager.overlay.matches(":popover-open"), false);
     dataTransfer.mode = "readonly";
     dataTransfer.files = [nativeFile(filePath)];
     const dropping = manager.handleDrop(
       dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45, dispatch: false }),
     );
     dataTransfer.files = [];
-    await conditionPromise(() => lumine.workspace.open.calls.count() === 1);
-    expect(pane.getContainer().getPanes()).toEqual([pane]);
+    await conditionPromise(() => lumine.workspace.open.mock.callCount() === 1);
+    assert.deepEqual(pane.getContainer().getPanes(), [pane]);
 
     finishOpeningFile();
     await dropping;
 
-    const [openedPath, openOptions] = lumine.workspace.open.calls.mostRecent().args;
-    expect(openedPath).toBe(filePath);
-    expect(openOptions.split).toBe("right");
-    expect(pane.getContainer().getPanes().length).toBe(2);
-    expect(lumine.applicationDelegate.open).not.toHaveBeenCalled();
-    expect(manager.activeClaim).toBeNull();
+    const [openedPath, openOptions] = lumine.workspace.open.mock.calls.at(-1).arguments;
+    assert.equal(openedPath, filePath);
+    assert.equal(openOptions.split, "right");
+    assert.equal(pane.getContainer().getPanes().length, 2);
+    assert.equal(lumine.applicationDelegate.open.mock.callCount(), 0);
+    assert.equal(manager.activeClaim, null);
   });
 
-  it("opens only file entries from a mixed tree-view descriptor", async () => {
+  it("opens only file entries from a mixed tree-view descriptor", async (t) => {
     pane.addItem(copyableElement("div"));
-    const filePath = path.join(__dirname, "fixtures", "sample.js");
-    const directoryPath = path.join(__dirname, "fixtures");
+    const filePath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+      "sample.js",
+    );
+    const directoryPath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+    );
     const dataTransfer = new TestDataTransfer();
     manager.write(dataTransfer, {
       kind: "tree-entries",
@@ -561,25 +602,29 @@ describe("WorkspaceDropManager", () => {
       ],
     });
     dataTransfer.mode = "protected";
-    spyOn(lumine.workspace, "open").and.callFake(async (_filePath, { pane: targetPane }) => {
+    t.mock.method(lumine.workspace, "open", async (_filePath, { pane: targetPane }) => {
       const item = copyableElement("div");
       targetPane.addItem(item);
       return item;
     });
-    spyOn(lumine.applicationDelegate, "open");
+    t.mock.method(lumine.applicationDelegate, "open", () => {});
 
     dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
     dataTransfer.mode = "readonly";
     dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45 });
-    await conditionPromise(() => lumine.workspace.open.calls.count() === 1);
+    await conditionPromise(() => lumine.workspace.open.mock.callCount() === 1);
 
-    expect(lumine.workspace.open.calls.argsFor(0)[0]).toBe(filePath);
-    expect(lumine.applicationDelegate.open).not.toHaveBeenCalled();
+    assert.equal(lumine.workspace.open.mock.calls[0].arguments[0], filePath);
+    assert.equal(lumine.applicationDelegate.open.mock.callCount(), 0);
   });
 
-  it("materializes a tree-view split with its first opened item", async () => {
+  it("materializes a tree-view split with its first opened item", async (t) => {
     pane.addItem(copyableElement("div"));
-    const filePath = path.join(__dirname, "fixtures", "sample.js");
+    const filePath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+      "sample.js",
+    );
     const dataTransfer = new TestDataTransfer();
     manager.write(dataTransfer, {
       kind: "tree-entries",
@@ -591,25 +636,25 @@ describe("WorkspaceDropManager", () => {
     const item = copyableElement("div");
     let finishOpeningFile;
     const openingFile = new Promise((resolve) => (finishOpeningFile = () => resolve(item)));
-    const createItem = spyOn(lumine.workspace, "createItemForURI").and.returnValue(openingFile);
+    const createItem = t.mock.method(lumine.workspace, "createItemForURI", () => openingFile);
 
     dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
     dataTransfer.mode = "readonly";
     dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45 });
-    await conditionPromise(() => createItem.calls.count() === 1);
+    await conditionPromise(() => createItem.mock.callCount() === 1);
 
-    expect(pane.getContainer().getPanes()).toEqual([pane]);
+    assert.deepEqual(pane.getContainer().getPanes(), [pane]);
 
     finishOpeningFile();
     await conditionPromise(() => lumine.workspace.paneForItem(item) != null);
 
     const openedPane = lumine.workspace.paneForItem(item);
-    expect(openedPane).not.toBe(pane);
-    expect(openedPane.getItems()).toEqual([item]);
-    expect(openedPane.getElement().querySelector(":scope > .item-views").children.length).toBe(1);
+    assert.notEqual(openedPane, pane);
+    assert.deepEqual(openedPane.getItems(), [item]);
+    assert.equal(openedPane.getElement().querySelector(":scope > .item-views").children.length, 1);
   });
 
-  it("keeps background opens in drop order in a new split", async () => {
+  it("keeps background opens in drop order in a new split", async (t) => {
     pane.addItem(copyableElement());
     const dataTransfer = new TestDataTransfer();
     const paths = ["one", "two", "three"].map((name) => `example://document/${name}`);
@@ -618,17 +663,17 @@ describe("WorkspaceDropManager", () => {
       items: paths.map((path) => ({ type: "file", path })),
     });
     const items = paths.map(() => copyableElement());
-    spyOn(lumine.workspace, "createItemForURI").and.callFake((uri) => items[paths.indexOf(uri)]);
+    t.mock.method(lumine.workspace, "createItemForURI", (uri) => items[paths.indexOf(uri)]);
     await manager.handleDrop(
       dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45, dispatch: false }),
     );
     const split = lumine.workspace.getCenter().getActivePane();
-    expect(split).not.toBe(pane);
-    expect(split.getItems()).toEqual(items);
-    expect(split.getActiveItem()).toBe(items[2]);
+    assert.notEqual(split, pane);
+    assert.deepEqual(split.getItems(), items);
+    assert.equal(split.getActiveItem(), items[2]);
   });
 
-  it("keeps the insertion slot when a drop reuses a tab before it", async () => {
+  it("keeps the insertion slot when a drop reuses a tab before it", async (t) => {
     const [existing, first, last, added] = Array.from({ length: 4 }, () => copyableElement());
     pane.addItems([existing, first, last]);
     pane.activateItem(first);
@@ -637,36 +682,40 @@ describe("WorkspaceDropManager", () => {
       kind: "tree-entries",
       items: ["existing.txt", "added.txt"].map((name) => ({
         type: "file",
-        path: path.join(__dirname, name),
+        path: path.join(require("node:path").resolve(__dirname, "../../spec"), name),
       })),
     });
-    spyOn(lumine.workspace, "open").and.callFake((filePath) => {
+    t.mock.method(lumine.workspace, "open", (filePath) => {
       if (path.basename(filePath) === "existing.txt") return existing;
       pane.addItem(added);
       return added;
     });
     await manager.handleDrop(dragEvent("drop", itemViews, dataTransfer, { dispatch: false }));
-    expect(pane.getItems()).toEqual([first, existing, added, last]);
+    assert.deepEqual(pane.getItems(), [first, existing, added, last]);
   });
 
-  it("rolls back a split when none of its dropped files can be opened", async () => {
+  it("rolls back a split when none of its dropped files can be opened", async (t) => {
     pane.addItem(copyableElement("div"));
-    const filePath = path.join(__dirname, "fixtures", "sample.js");
+    const filePath = path.join(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "fixtures",
+      "sample.js",
+    );
     const dataTransfer = new TestDataTransfer();
     dataTransfer.files = [nativeFile(filePath)];
     dataTransfer.items = [{ kind: "file", getAsEntry: () => ({ isFile: true }) }];
-    spyOn(lumine.workspace, "open").and.resolveTo(null);
-    spyOn(console, "error");
+    t.mock.method(lumine.workspace, "open", async () => null);
+    t.mock.method(console, "error", () => {});
 
     dragEvent("dragover", itemViews, dataTransfer, { x: 110, y: 45 });
     dragEvent("drop", itemViews, dataTransfer, { x: 110, y: 45 });
-    await conditionPromise(() => lumine.workspace.open.calls.count() === 1);
+    await conditionPromise(() => lumine.workspace.open.mock.callCount() === 1);
     await conditionPromise(() => pane.getContainer().getPanes().length === 1);
 
-    expect(pane.getContainer().getPanes().length).toBe(1);
+    assert.equal(pane.getContainer().getPanes().length, 1);
   });
 
-  it("clears the active target even when session rollback fails", async () => {
+  it("clears the active target even when session rollback fails", async (t) => {
     const dataTransfer = new TestDataTransfer();
     manager.write(dataTransfer, {
       kind: "rollback-failure",
@@ -686,18 +735,23 @@ describe("WorkspaceDropManager", () => {
         { priority: 100 },
       ),
     );
-    spyOn(manager, "rollback").and.rejectWith(new Error("rollback failed"));
-    spyOn(console, "error");
+    t.mock.method(manager, "rollback", async () => {
+      throw new Error("rollback failed");
+    });
+    t.mock.method(console, "error", () => {});
 
     dragEvent("dragover", itemViews, dataTransfer);
     dataTransfer.mode = "readonly";
     dragEvent("drop", itemViews, dataTransfer);
     await conditionPromise(() => manager.activeClaim == null);
 
-    expect(manager.overlay.classList.contains("visible")).toBe(false);
-    expect(
-      console.error.calls.allArgs().some(([error]) => error.message === "rollback failed"),
-    ).toBe(true);
+    assert.equal(manager.overlay.classList.contains("visible"), false);
+    assert.equal(
+      console.error.mock.calls
+        .map((call) => call.arguments)
+        .some(([error]) => error.message === "rollback failed"),
+      true,
+    );
   });
 
   it("rebinds its capture lifecycle when the workspace element is reset", async () => {
@@ -706,9 +760,9 @@ describe("WorkspaceDropManager", () => {
     await lumine.reset();
 
     const nextElement = lumine.workspace.getElement();
-    jasmine.attachToDOM(nextElement);
-    expect(manager.element).toBe(nextElement);
-    expect(manager.element).not.toBe(previousElement);
+    globalThis.attachToDOM(nextElement);
+    assert.equal(manager.element, nextElement);
+    assert.notEqual(manager.element, previousElement);
     const nextPane = lumine.workspace.getCenter().getActivePane();
     const nextItemViews = nextPane.getElement().querySelector(":scope > .item-views");
     const dataTransfer = new TestDataTransfer();
@@ -723,7 +777,7 @@ describe("WorkspaceDropManager", () => {
 
     const event = dragEvent("dragover", nextItemViews, dataTransfer);
 
-    expect(event.defaultPrevented).toBe(true);
-    expect(dataTransfer.dropEffect).toBe("copy");
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(dataTransfer.dropEffect, "copy");
   });
 });

@@ -1,9 +1,17 @@
-const { copyableElement } = require("./helpers/pane-item-fixtures");
+const { describe, it, afterEach, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const specClock = require("../../spec/helpers/test-clock")();
+let testMocks;
+beforeEach((t) => {
+  testMocks = t.mock;
+});
+const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const { ipcRenderer } = require("electron");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 
-const { conditionPromise, waitForFrames } = require("./helpers/async-spec-helpers");
+const { conditionPromise, waitForFrames } = require("../../spec/helpers/async-spec-helpers");
 
 describe("WorkspaceElement", () => {
   it("registers only Lumine custom element names", () => {
@@ -17,8 +25,8 @@ describe("WorkspaceElement", () => {
       "panel-container",
       "styles",
     ]) {
-      expect(window.customElements.get(`lumine-${name}`)).toBeDefined();
-      expect(window.customElements.get(`atom-${name}`)).toBeUndefined();
+      assert.notEqual(window.customElements.get(`lumine-${name}`), undefined);
+      assert.equal(window.customElements.get(`atom-${name}`), undefined);
     }
   });
 
@@ -31,29 +39,29 @@ describe("WorkspaceElement", () => {
   });
 
   describe("when the workspace element is focused", () => {
-    jasmine.itWithDocumentFocus("transfers focus to the active pane", () => {
+    window.itWithDocumentFocus("transfers focus to the active pane", () => {
       const workspaceElement = lumine.workspace.getElement();
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
       const activePaneElement = lumine.workspace.getActivePane().getElement();
       document.body.focus();
-      expect(document.activeElement).not.toBe(activePaneElement);
+      assert.notEqual(document.activeElement, activePaneElement);
       workspaceElement.focus();
-      expect(document.activeElement).toBe(activePaneElement);
+      assert.equal(document.activeElement, activePaneElement);
     });
   });
 
   describe("when the active pane of an inactive pane container is focused", () => {
-    jasmine.itWithDocumentFocus("changes the active pane container", () => {
+    window.itWithDocumentFocus("changes the active pane container", () => {
       const dock = lumine.workspace.getLeftDock();
       dock.show();
-      jasmine.attachToDOM(lumine.workspace.getElement());
-      expect(lumine.workspace.getActivePaneContainer()).toBe(lumine.workspace.getCenter());
+      globalThis.attachToDOM(lumine.workspace.getElement());
+      assert.equal(lumine.workspace.getActivePaneContainer(), lumine.workspace.getCenter());
       dock.getActivePane().getElement().focus();
-      expect(lumine.workspace.getActivePaneContainer()).toBe(dock);
+      assert.equal(lumine.workspace.getActivePaneContainer(), dock);
     });
   });
 
-  jasmine.describeWithDocumentFocus(
+  window.describeWithDocumentFocus(
     "finding the nearest visible pane in a specific direction",
     () => {
       let nearestPaneElement,
@@ -88,8 +96,8 @@ describe("WorkspaceElement", () => {
         // -------
 
         const container = workspace.getActivePaneContainer();
-        expect(container.getLocation()).toEqual("center");
-        expect(container.getPanes().length).toEqual(1);
+        assert.deepEqual(container.getLocation(), "center");
+        assert.deepEqual(container.getPanes().length, 1);
 
         pane1 = container.getActivePane();
         pane4 = pane1.splitDown();
@@ -108,13 +116,13 @@ describe("WorkspaceElement", () => {
         const rightDock = workspace.getRightDock();
         const bottomDock = workspace.getBottomDock();
 
-        expect(leftDock.isVisible()).toBe(false);
-        expect(rightDock.isVisible()).toBe(false);
-        expect(bottomDock.isVisible()).toBe(false);
+        assert.equal(leftDock.isVisible(), false);
+        assert.equal(rightDock.isVisible(), false);
+        assert.equal(bottomDock.isVisible(), false);
 
-        expect(leftDock.getPanes().length).toBe(1);
-        expect(rightDock.getPanes().length).toBe(1);
-        expect(bottomDock.getPanes().length).toBe(1);
+        assert.equal(leftDock.getPanes().length, 1);
+        assert.equal(rightDock.getPanes().length, 1);
+        assert.equal(bottomDock.getPanes().length, 1);
 
         leftDockPane = leftDock.getPanes()[0];
         rightDockPane = rightDock.getPanes()[0];
@@ -123,21 +131,21 @@ describe("WorkspaceElement", () => {
         workspaceElement = lumine.workspace.getElement();
         workspaceElement.style.height = "400px";
         workspaceElement.style.width = "400px";
-        jasmine.attachToDOM(workspaceElement);
+        globalThis.attachToDOM(workspaceElement);
       });
 
       describe("finding the nearest pane above", () => {
         describe("when there are multiple rows above the pane", () => {
           it("returns the pane in the adjacent row above", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("up", pane8);
-            expect(nearestPaneElement).toBe(pane5.getElement());
+            assert.equal(nearestPaneElement, pane5.getElement());
           });
         });
 
         describe("when there are no rows above the pane", () => {
           it("returns null", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("up", pane2);
-            expect(nearestPaneElement).toBeUndefined(); // TODO Expect toBeNull()
+            assert.equal(nearestPaneElement, undefined); // TODO Expect toBeNull()
           });
         });
 
@@ -148,7 +156,7 @@ describe("WorkspaceElement", () => {
               "up",
               bottomDockPane,
             );
-            expect(nearestPaneElement).toBe(pane7.getElement());
+            assert.equal(nearestPaneElement, pane7.getElement());
           });
         });
       });
@@ -157,14 +165,14 @@ describe("WorkspaceElement", () => {
         describe("when there are multiple rows below the pane", () => {
           it("returns the pane in the adjacent row below", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("down", pane2);
-            expect(nearestPaneElement).toBe(pane5.getElement());
+            assert.equal(nearestPaneElement, pane5.getElement());
           });
         });
 
         describe("when there are no rows below the pane", () => {
           it("returns null", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("down", pane8);
-            expect(nearestPaneElement).toBeUndefined(); // TODO Expect toBeNull()
+            assert.equal(nearestPaneElement, undefined); // TODO Expect toBeNull()
           });
         });
 
@@ -173,7 +181,7 @@ describe("WorkspaceElement", () => {
             it("returns the pane in the bottom dock's adjacent row below", () => {
               workspace.getBottomDock().show();
               nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("down", pane8);
-              expect(nearestPaneElement).toBe(bottomDockPane.getElement());
+              assert.equal(nearestPaneElement, bottomDockPane.getElement());
             });
           });
         });
@@ -183,14 +191,14 @@ describe("WorkspaceElement", () => {
         describe("when there are multiple columns to the left of the pane", () => {
           it("returns the pane in the adjacent column to the left", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("left", pane6);
-            expect(nearestPaneElement).toBe(pane5.getElement());
+            assert.equal(nearestPaneElement, pane5.getElement());
           });
         });
 
         describe("when there are no columns to the left of the pane", () => {
           it("returns null", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("left", pane4);
-            expect(nearestPaneElement).toBeUndefined(); // TODO Expect toBeNull()
+            assert.equal(nearestPaneElement, undefined); // TODO Expect toBeNull()
           });
         });
 
@@ -201,7 +209,7 @@ describe("WorkspaceElement", () => {
               "left",
               rightDockPane,
             );
-            expect(nearestPaneElement).toBe(pane3.getElement());
+            assert.equal(nearestPaneElement, pane3.getElement());
           });
         });
 
@@ -210,7 +218,7 @@ describe("WorkspaceElement", () => {
             it("returns the pane in the left dock's adjacent column to the left", () => {
               workspace.getLeftDock().show();
               nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("left", pane4);
-              expect(nearestPaneElement).toBe(leftDockPane.getElement());
+              assert.equal(nearestPaneElement, leftDockPane.getElement());
             });
           });
 
@@ -222,7 +230,7 @@ describe("WorkspaceElement", () => {
                 "left",
                 bottomDockPane,
               );
-              expect(nearestPaneElement).toBe(leftDockPane.getElement());
+              assert.equal(nearestPaneElement, leftDockPane.getElement());
             });
           });
         });
@@ -232,14 +240,14 @@ describe("WorkspaceElement", () => {
         describe("when there are multiple columns to the right of the pane", () => {
           it("returns the pane in the adjacent column to the right", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("right", pane4);
-            expect(nearestPaneElement).toBe(pane5.getElement());
+            assert.equal(nearestPaneElement, pane5.getElement());
           });
         });
 
         describe("when there are no columns to the right of the pane", () => {
           it("returns null", () => {
             nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("right", pane6);
-            expect(nearestPaneElement).toBeUndefined(); // TODO Expect toBeNull()
+            assert.equal(nearestPaneElement, undefined); // TODO Expect toBeNull()
           });
         });
 
@@ -250,7 +258,7 @@ describe("WorkspaceElement", () => {
               "right",
               leftDockPane,
             );
-            expect(nearestPaneElement).toBe(pane1.getElement());
+            assert.equal(nearestPaneElement, pane1.getElement());
           });
         });
 
@@ -259,7 +267,7 @@ describe("WorkspaceElement", () => {
             it("returns the pane in the right dock's adjacent column to the right", () => {
               workspace.getRightDock().show();
               nearestPaneElement = workspaceElement.nearestVisiblePaneInDirection("right", pane6);
-              expect(nearestPaneElement).toBe(rightDockPane.getElement());
+              assert.equal(nearestPaneElement, rightDockPane.getElement());
             });
           });
 
@@ -271,7 +279,7 @@ describe("WorkspaceElement", () => {
                 "right",
                 bottomDockPane,
               );
-              expect(nearestPaneElement).toBe(rightDockPane.getElement());
+              assert.equal(nearestPaneElement, rightDockPane.getElement());
             });
           });
         });
@@ -279,7 +287,7 @@ describe("WorkspaceElement", () => {
     },
   );
 
-  jasmine.describeWithDocumentFocus("directional workspace pane navigation", () => {
+  window.describeWithDocumentFocus("directional workspace pane navigation", () => {
     let workspace, workspaceElement, source;
     beforeEach(() => {
       lumine.config.set("core.destroyEmptyPanes", false);
@@ -288,7 +296,7 @@ describe("WorkspaceElement", () => {
       workspaceElement = workspace.getElement();
       workspaceElement.style.width = "400px";
       workspaceElement.style.height = "400px";
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
     });
     for (const direction of ["up", "down", "left", "right"]) {
       it(`focuses the adjacent pane ${direction}`, () => {
@@ -296,13 +304,13 @@ describe("WorkspaceElement", () => {
           activate: false,
         });
         source.activate();
-        expect(workspace.focusPaneInDirection(direction)).toBe(target);
-        expect(document.activeElement).toBe(target.getElement());
+        assert.equal(workspace.focusPaneInDirection(direction), target);
+        assert.equal(document.activeElement, target.getElement());
       });
       it(`retains focus when there is no pane ${direction}`, () => {
         source.activate();
-        expect(workspace.focusPaneInDirection(direction)).toBeUndefined();
-        expect(workspace.getActivePane()).toBe(source);
+        assert.equal(workspace.focusPaneInDirection(direction), undefined);
+        assert.equal(workspace.getActivePane(), source);
       });
       for (const action of ["move", "copy"]) {
         it(`${action}s the containing item ${direction}`, async () => {
@@ -315,9 +323,9 @@ describe("WorkspaceElement", () => {
             editor.getElement(),
             `pane:${action}-active-item-${direction}`,
           );
-          expect(workspace.getActivePane()).toBe(target);
-          expect(target.getActiveItem() === editor).toBe(action === "move");
-          expect(workspace.paneForItem(editor)).toBe(action === "move" ? target : source);
+          assert.equal(workspace.getActivePane(), target);
+          assert.equal(target.getActiveItem() === editor, action === "move");
+          assert.equal(workspace.paneForItem(editor), action === "move" ? target : source);
         });
       }
     }
@@ -325,7 +333,6 @@ describe("WorkspaceElement", () => {
 
   describe("mousing over docks", () => {
     let workspaceElement;
-    let originalTimeout = jasmine.DEFAULT_TIMEOUT_INTERVAL;
 
     beforeEach(() => {
       workspaceElement = lumine.workspace.getElement();
@@ -336,7 +343,7 @@ describe("WorkspaceElement", () => {
       workspaceElement.style.position = "fixed";
       workspaceElement.style.left = "0";
       workspaceElement.style.top = "0";
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
 
       // To isolate this test from unintended events happening on the host machine,
       // we remove any listener that could cause interferences.
@@ -345,13 +352,9 @@ describe("WorkspaceElement", () => {
         "mouseleave",
         workspaceElement.handleWindowLeave,
       );
-
-      jasmine.DEFAULT_TIMEOUT_INTERVAL = 10000;
     });
 
     afterEach(() => {
-      jasmine.DEFAULT_TIMEOUT_INTERVAL = originalTimeout;
-
       window.addEventListener("mousemove", workspaceElement.handleEdgesMouseMove);
       workspaceElement.htmlElement.addEventListener(
         "mouseleave",
@@ -401,9 +404,9 @@ describe("WorkspaceElement", () => {
         dock.refs.toggleButton.refs.innerElement.style.transition = "none";
       }
 
-      expect(leftDock.isVisible()).toBe(true);
-      expect(rightDock.isVisible()).toBe(true);
-      expect(bottomDock.isVisible()).toBe(true);
+      assert.equal(leftDock.isVisible(), true);
+      assert.equal(rightDock.isVisible(), true);
+      assert.equal(bottomDock.isVisible(), true);
       expectToggleButtonHidden(leftDock);
       expectToggleButtonHidden(rightDock);
       expectToggleButtonHidden(bottomDock);
@@ -430,7 +433,7 @@ describe("WorkspaceElement", () => {
 
       // Click the toggle button
       await clickToggle(rightDock);
-      expect(rightDock.isVisible()).toBe(false);
+      assert.equal(rightDock.isVisible(), false);
       expectToggleButtonHidden(rightDock);
 
       // Mouse to edge of the window
@@ -441,7 +444,7 @@ describe("WorkspaceElement", () => {
 
       // Click the toggle button again
       await clickToggle(rightDock);
-      expect(rightDock.isVisible()).toBe(true);
+      assert.equal(rightDock.isVisible(), true);
       expectToggleButtonVisible(rightDock, "icon-chevron-right");
 
       // --- Left Dock ---
@@ -466,7 +469,7 @@ describe("WorkspaceElement", () => {
 
       // Click the toggle button
       await clickToggle(leftDock);
-      expect(leftDock.isVisible()).toBe(false);
+      assert.equal(leftDock.isVisible(), false);
       expectToggleButtonHidden(leftDock);
 
       // Mouse to edge of the window
@@ -477,7 +480,7 @@ describe("WorkspaceElement", () => {
 
       // Click the toggle button again
       await clickToggle(leftDock);
-      expect(leftDock.isVisible()).toBe(true);
+      assert.equal(leftDock.isVisible(), true);
       expectToggleButtonVisible(leftDock, "icon-chevron-left");
 
       // --- Bottom Dock ---
@@ -502,7 +505,7 @@ describe("WorkspaceElement", () => {
 
       // Click the toggle button
       await clickToggle(bottomDock);
-      expect(bottomDock.isVisible()).toBe(false);
+      assert.equal(bottomDock.isVisible(), false);
       expectToggleButtonHidden(bottomDock);
 
       // Mouse to edge of the window
@@ -513,7 +516,7 @@ describe("WorkspaceElement", () => {
 
       // Click the toggle button again
       await clickToggle(bottomDock);
-      expect(bottomDock.isVisible()).toBe(true);
+      assert.equal(bottomDock.isVisible(), true);
       expectToggleButtonVisible(bottomDock, "icon-chevron-down");
     });
 
@@ -540,22 +543,30 @@ describe("WorkspaceElement", () => {
           for (const visible of [false, true]) {
             if (visible) dock.show();
             await moveMouse(edge);
-            expect(dock.state.hovered).toBe(true);
-            expect(dock.refs.toggleButton.element).toHaveClass("lumine-dock-toggle-button-visible");
+            assert.equal(dock.state.hovered, true);
+            assert.ok(
+              dock.refs.toggleButton.element.classList.contains(
+                "lumine-dock-toggle-button-visible",
+              ),
+            );
 
             // Chromium can report the last point inside the window on exit.
             // That point still belongs to the dock's expanded hover area.
             workspaceElement.htmlElement.dispatchEvent(new MouseEvent("mouseleave", edge));
-            advanceClock(100);
+            specClock.tick(100);
             await waitForFrames(() => true, { frames: 2, description: "window leave render" });
 
-            expect(workspaceElement.hoveredDock).toBeNull();
+            assert.equal(workspaceElement.hoveredDock, null);
             for (const candidate of docks) expectToggleButtonHidden(candidate);
-            expect(dock.isVisible()).toBe(visible);
+            assert.equal(dock.isVisible(), visible);
 
             await moveMouse(edge);
-            expect(dock.state.hovered).toBe(true);
-            expect(dock.refs.toggleButton.element).toHaveClass("lumine-dock-toggle-button-visible");
+            assert.equal(dock.state.hovered, true);
+            assert.ok(
+              dock.refs.toggleButton.element.classList.contains(
+                "lumine-dock-toggle-button-visible",
+              ),
+            );
           }
         } finally {
           workspaceElement.htmlElement.removeEventListener(
@@ -590,7 +601,7 @@ describe("WorkspaceElement", () => {
 
         const dock = lumine.workspace[`get${location[0].toUpperCase()}${location.slice(1)}Dock`]();
         dock.hide();
-        advanceClock(100);
+        specClock.tick(100);
         await waitForFrames(() => true, { frames: 2, description: "dock hide render" });
 
         const toggleButton = dock.refs.toggleButton.element;
@@ -612,25 +623,26 @@ describe("WorkspaceElement", () => {
               : resizeHandleBounds.top + resizeHandleBounds.height / 2,
         };
 
-        expect(document.elementFromPoint(point.x, point.y)).toBe(resizeHandle);
+        assert.equal(document.elementFromPoint(point.x, point.y), resizeHandle);
 
         dock.setHovered(true);
-        advanceClock(100);
+        specClock.tick(100);
         await waitForFrames(() => true, { frames: 2, description: "dock hover render" });
         const target = document.elementFromPoint(point.x, point.y);
 
-        expect(Number(getComputedStyle(toggleButton).zIndex)).toBeGreaterThan(
-          Number(getComputedStyle(resizeHandle, "::before").zIndex),
+        assert.ok(
+          Number(getComputedStyle(toggleButton).zIndex) >
+            Number(getComputedStyle(resizeHandle, "::before").zIndex),
         );
-        expect(toggleButtonInner.contains(target) || target === toggleButtonInner).toBe(true);
-        expect(getComputedStyle(target).cursor).toBe("default");
+        assert.equal(toggleButtonInner.contains(target) || target === toggleButtonInner, true);
+        assert.equal(getComputedStyle(target).cursor, "default");
 
         target.click();
-        expect(dock.isVisible()).toBe(true);
+        assert.equal(dock.isVisible(), true);
       });
     }
 
-    it("cancels a pending mouse move when the pointer leaves the window", async () => {
+    it("cancels a pending mouse move when the pointer leaves the window", async (t) => {
       const dock = lumine.workspace.getLeftDock();
       dock.refs.toggleButton.refs.innerElement.style.transition = "none";
       workspaceElement.handleEdgesMouseMove.cancel();
@@ -640,15 +652,15 @@ describe("WorkspaceElement", () => {
       );
 
       try {
-        advanceClock(100);
-        const updateHoveredDock = spyOn(workspaceElement, "updateHoveredDock").and.callThrough();
+        specClock.tick(100);
+        const updateHoveredDock = t.mock.method(workspaceElement, "updateHoveredDock");
         workspaceElement.handleEdgesMouseMove(
           new MouseEvent("mousemove", {
             clientX: 300,
             clientY: 150,
           }),
         );
-        expect(updateHoveredDock.calls.count()).toBe(1);
+        assert.equal(updateHoveredDock.mock.callCount(), 1);
 
         workspaceElement.handleEdgesMouseMove(
           new MouseEvent("mousemove", {
@@ -656,7 +668,7 @@ describe("WorkspaceElement", () => {
             clientY: 150,
           }),
         );
-        expect(updateHoveredDock.calls.count()).toBe(1);
+        assert.equal(updateHoveredDock.mock.callCount(), 1);
 
         workspaceElement.htmlElement.dispatchEvent(
           new MouseEvent("mouseleave", {
@@ -664,11 +676,11 @@ describe("WorkspaceElement", () => {
             clientY: 150,
           }),
         );
-        advanceClock(100);
+        specClock.tick(100);
         await waitForFrames(() => true, { frames: 2, description: "pending hover cancellation" });
 
-        expect(updateHoveredDock.calls.count()).toBe(1);
-        expect(workspaceElement.hoveredDock).toBeFalsy();
+        assert.equal(updateHoveredDock.mock.callCount(), 1);
+        assert.ok(!workspaceElement.hoveredDock);
         expectToggleButtonHidden(dock);
 
         workspaceElement.handleEdgesMouseMove(
@@ -678,7 +690,7 @@ describe("WorkspaceElement", () => {
           }),
         );
         await waitForFrames(() => true, { frames: 2, description: "window re-entry render" });
-        expect(updateHoveredDock.calls.count()).toBe(2);
+        assert.equal(updateHoveredDock.mock.callCount(), 2);
         expectToggleButtonVisible(dock, "icon-chevron-right");
       } finally {
         workspaceElement.htmlElement.removeEventListener(
@@ -702,23 +714,27 @@ describe("WorkspaceElement", () => {
         x: bounds.left + coordinates.clientX,
         y: bounds.top + coordinates.clientY,
       });
-      advanceClock(100);
+      specClock.tick(100);
       await waitForFrames(() => true, { frames: 2, description: "dock hover render" });
     }
 
     async function clickToggle(dock) {
       dock.refs.toggleButton.refs.innerElement.click();
-      advanceClock(100);
+      specClock.tick(100);
       await waitForFrames(() => true, { frames: 2, description: "dock toggle render" });
     }
 
     function expectToggleButtonHidden(dock) {
-      expect(dock.refs.toggleButton.element).not.toHaveClass("lumine-dock-toggle-button-visible");
+      assert.ok(
+        !dock.refs.toggleButton.element.classList.contains("lumine-dock-toggle-button-visible"),
+      );
     }
 
     function expectToggleButtonVisible(dock, iconClass) {
-      expect(dock.refs.toggleButton.element).toHaveClass("lumine-dock-toggle-button-visible");
-      expect(dock.refs.toggleButton.refs.iconElement).toHaveClass(iconClass);
+      assert.ok(
+        dock.refs.toggleButton.element.classList.contains("lumine-dock-toggle-button-visible"),
+      );
+      assert.ok(dock.refs.toggleButton.refs.iconElement.classList.contains(iconClass));
     }
   });
 
@@ -729,14 +745,15 @@ describe("WorkspaceElement", () => {
       await lumine.workspace.open("sample.js");
 
       workspaceElement = lumine.workspace.getElement();
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
       editor = lumine.workspace.getActiveTextEditor();
       editorElement = editor.getElement();
     });
 
     it("updates the font-size based on the 'editor.fontSize' config value", async () => {
       const initialCharWidth = editor.getDefaultCharWidth();
-      expect(getComputedStyle(editorElement).fontSize).toBe(
+      assert.equal(
+        getComputedStyle(editorElement).fontSize,
         lumine.config.get("editor.fontSize") + "px",
       );
 
@@ -746,16 +763,17 @@ describe("WorkspaceElement", () => {
         lumine.config.set("editor.fontSize", lumine.config.get("editor.fontSize") + 5);
       });
 
-      expect(getComputedStyle(editorElement).fontSize).toBe(
+      assert.equal(
+        getComputedStyle(editorElement).fontSize,
         lumine.config.get("editor.fontSize") + "px",
       );
-      expect(editor.getDefaultCharWidth()).toBeGreaterThan(initialCharWidth);
+      assert.ok(editor.getDefaultCharWidth() > initialCharWidth);
     });
 
     it("updates the font-family based on the 'editor.fontFamily' config value", async () => {
       const initialCharWidth = editor.getDefaultCharWidth();
       let fontFamily = lumine.config.get("editor.fontFamily");
-      expect(getComputedStyle(editorElement).fontFamily).toBe(fontFamily);
+      assert.equal(getComputedStyle(editorElement).fontFamily, fontFamily);
 
       await new Promise((resolve) => {
         editorElement.component.getNextUpdatePromise().then(() => resolve());
@@ -763,8 +781,8 @@ describe("WorkspaceElement", () => {
       });
 
       fontFamily = lumine.config.get("editor.fontFamily");
-      expect(getComputedStyle(editorElement).fontFamily).toBe(fontFamily);
-      expect(editor.getDefaultCharWidth()).not.toBe(initialCharWidth);
+      assert.equal(getComputedStyle(editorElement).fontFamily, fontFamily);
+      assert.notEqual(editor.getDefaultCharWidth(), initialCharWidth);
     });
 
     // These next few specs may trigger the behavior that aims to preserve a
@@ -777,14 +795,15 @@ describe("WorkspaceElement", () => {
         lumine.config.set("editor.lineHeight", "30px");
       });
 
-      expect(getComputedStyle(editorElement).lineHeight).toBe(
+      assert.equal(
+        getComputedStyle(editorElement).lineHeight,
         lumine.config.get("editor.lineHeight"),
       );
-      expect(editor.getLineHeightInPixels()).not.toBe(initialLineHeight);
+      assert.notEqual(editor.getLineHeightInPixels(), initialLineHeight);
     });
 
     it("updates the line-height based on the 'editor.lineHeight' config value (when the value is given as a bare number that needs no rounding)", async () => {
-      jasmine.useRealClock();
+      specClock.useRealClock();
       const initialLineHeight = editor.getLineHeightInPixels();
       lumine.config.set("editor.fontSize", 16);
       lumine.config.set("editor.lineHeight", 1.875);
@@ -792,14 +811,14 @@ describe("WorkspaceElement", () => {
       await conditionPromise(() => {
         return getComputedStyle(editorElement).lineHeight === expectedValue;
       });
-      expect(getComputedStyle(editorElement).lineHeight).toBe(expectedValue);
-      expect(editor.getLineHeightInPixels()).not.toBe(initialLineHeight);
+      assert.equal(getComputedStyle(editorElement).lineHeight, expectedValue);
+      assert.notEqual(editor.getLineHeightInPixels(), initialLineHeight);
     });
 
     it("adjusts the line-height to a value that is appropriate for the display's pixel density (when the value is given in pixels)", async () => {
-      jasmine.useRealClock();
+      specClock.useRealClock();
       const initialLineHeight = editor.getLineHeightInPixels();
-      spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(2);
+      testMocks.getter(window, "devicePixelRatio", () => 2);
       lumine.config.set("editor.fontSize", 16);
       lumine.config.set("editor.lineHeight", "27.2px");
       await conditionPromise(() => {
@@ -809,14 +828,14 @@ describe("WorkspaceElement", () => {
       // there are two hardware pixels per software pixel, we can tolerate
       // values of 27px and 27.5px, but not 27.2px. Hence we round to the
       // nearest acceptable value.
-      expect(getComputedStyle(editorElement).lineHeight).toBe("27px");
-      expect(editor.getLineHeightInPixels()).not.toBe(initialLineHeight);
+      assert.equal(getComputedStyle(editorElement).lineHeight, "27px");
+      assert.notEqual(editor.getLineHeightInPixels(), initialLineHeight);
     });
 
     it("adjusts the line-height to a value that is appropriate for the display's pixel density (when the value is given as a bare number and needs rounding)", async () => {
-      jasmine.useRealClock();
+      specClock.useRealClock();
       const initialLineHeight = editor.getLineHeightInPixels();
-      spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(2);
+      testMocks.getter(window, "devicePixelRatio", () => 2);
       lumine.config.set("editor.fontSize", 16);
       lumine.config.set("editor.lineHeight", 1.7);
       await conditionPromise(() => {
@@ -826,17 +845,17 @@ describe("WorkspaceElement", () => {
       // there are two hardware pixels per software pixel, we can tolerate
       // values of 27px and 27.5px, but not 27.2px. Hence we round to the
       // nearest acceptable value.
-      expect(getComputedStyle(editorElement).lineHeight).toBe("27px");
-      expect(editor.getLineHeightInPixels()).not.toBe(initialLineHeight);
+      assert.equal(getComputedStyle(editorElement).lineHeight, "27px");
+      assert.notEqual(editor.getLineHeightInPixels(), initialLineHeight);
     });
 
     // This last spec covers all cases where we opt out of adjusting the
     // `line-height` value. Since it can technically be any valid CSS
     // measurement, there are limits to our ability to adjust it.
     it("respects the specified 'editor.lineHeight' when the value is more exotic", async () => {
-      jasmine.useRealClock();
+      specClock.useRealClock();
       const initialLineHeight = editor.getLineHeightInPixels();
-      spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(2);
+      testMocks.getter(window, "devicePixelRatio", () => 2);
       lumine.config.set("editor.fontSize", 16);
       lumine.config.set("editor.lineHeight", "1.7em");
       await conditionPromise(() => {
@@ -846,19 +865,19 @@ describe("WorkspaceElement", () => {
       // was specified in `em`, we don't try to normalize it to pixels, so
       // we'll allow the value even though it doesn't conform to the hardware
       // pixel grid.
-      expect(getComputedStyle(editorElement).lineHeight).toBe("27.2px");
-      expect(editor.getLineHeightInPixels()).not.toBe(initialLineHeight);
+      assert.equal(getComputedStyle(editorElement).lineHeight, "27.2px");
+      assert.notEqual(editor.getLineHeightInPixels(), initialLineHeight);
     });
   });
 
   describe("panel containers", () => {
-    it("keeps the Ctrl-wheel capture listener off panels in both window types", async () => {
-      jasmine.useRealClock();
+    it("keeps the Ctrl-wheel capture listener off panels in both window types", async (t) => {
+      specClock.useRealClock();
       const main = lumine.workspace.getElement();
-      jasmine.attachToDOM(main);
+      globalThis.attachToDOM(main);
       const extra = await lumine.workspace.openEditorWindow({ show: false });
       try {
-        const getConfig = spyOn(lumine.config, "get").and.callThrough();
+        const getConfig = t.mock.method(lumine.config, "get");
         for (const root of [main, extra.getElement()]) {
           const event = new root.ownerDocument.defaultView.WheelEvent("wheel", {
             ctrlKey: true,
@@ -866,11 +885,19 @@ describe("WorkspaceElement", () => {
             bubbles: true,
             cancelable: true,
           });
-          getConfig.calls.reset();
+          getConfig.mock.resetCalls();
           for (const panel of Object.values(root.panelContainers)) panel.dispatchEvent(event);
-          expect(getConfig).not.toHaveBeenCalledWith("editor.ctrlWheelScrollsAllPanes");
+          assert.ok(
+            !getConfig.mock.calls.some((call) =>
+              isDeepStrictEqual(call.arguments, ["editor.ctrlWheelScrollsAllPanes"]),
+            ),
+          );
           root.paneContainer.dispatchEvent(event);
-          expect(getConfig).toHaveBeenCalledWith("editor.ctrlWheelScrollsAllPanes");
+          assert.ok(
+            getConfig.mock.calls.some((call) =>
+              isDeepStrictEqual(call.arguments, ["editor.ctrlWheelScrollsAllPanes"]),
+            ),
+          );
         }
       } finally {
         await lumine.workspace.discardEditorWindows();
@@ -882,35 +909,35 @@ describe("WorkspaceElement", () => {
 
       const leftContainer = workspaceElement.querySelector("lumine-panel-container.left");
       const rightContainer = workspaceElement.querySelector("lumine-panel-container.right");
-      expect(leftContainer.nextSibling).toBe(workspaceElement.verticalAxis);
-      expect(rightContainer.previousSibling).toBe(workspaceElement.verticalAxis);
+      assert.equal(leftContainer.nextSibling, workspaceElement.verticalAxis);
+      assert.equal(rightContainer.previousSibling, workspaceElement.verticalAxis);
 
       const topContainer = workspaceElement.querySelector("lumine-panel-container.top");
       const bottomContainer = workspaceElement.querySelector("lumine-panel-container.bottom");
-      expect(topContainer.nextSibling).toBe(workspaceElement.paneContainer);
-      expect(bottomContainer.previousSibling).toBe(workspaceElement.paneContainer);
+      assert.equal(topContainer.nextSibling, workspaceElement.paneContainer);
+      assert.equal(bottomContainer.previousSibling, workspaceElement.paneContainer);
 
       const headerContainer = workspaceElement.querySelector("lumine-panel-container.header");
       const footerContainer = workspaceElement.querySelector("lumine-panel-container.footer");
-      expect(headerContainer.nextSibling).toBe(workspaceElement.horizontalAxis);
-      expect(footerContainer.previousSibling).toBe(workspaceElement.horizontalAxis);
+      assert.equal(headerContainer.nextSibling, workspaceElement.horizontalAxis);
+      assert.equal(footerContainer.previousSibling, workspaceElement.horizontalAxis);
 
       const modalContainer = workspaceElement.querySelector("lumine-panel-container.modal");
-      expect(modalContainer.parentNode).toBe(workspaceElement);
+      assert.equal(modalContainer.parentNode, workspaceElement);
     });
 
     it("stretches header/footer panels to the workspace width", () => {
       const workspaceElement = lumine.workspace.getElement();
-      jasmine.attachToDOM(workspaceElement);
-      expect(workspaceElement.offsetWidth).toBeGreaterThan(0);
+      globalThis.attachToDOM(workspaceElement);
+      assert.ok(workspaceElement.offsetWidth > 0);
 
       const headerItem = copyableElement("div");
       lumine.workspace.addHeaderPanel({ item: headerItem });
-      expect(headerItem.offsetWidth).toEqual(workspaceElement.offsetWidth);
+      assert.deepEqual(headerItem.offsetWidth, workspaceElement.offsetWidth);
 
       const footerItem = copyableElement("div");
       lumine.workspace.addFooterPanel({ item: footerItem });
-      expect(footerItem.offsetWidth).toEqual(workspaceElement.offsetWidth);
+      assert.deepEqual(footerItem.offsetWidth, workspaceElement.offsetWidth);
     });
 
     it("shrinks horizontal axis according to header/footer panels height", () => {
@@ -919,23 +946,24 @@ describe("WorkspaceElement", () => {
       const horizontalAxisElement = workspaceElement.querySelector(
         "lumine-workspace-axis.horizontal",
       );
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
 
       const originalHorizontalAxisHeight = horizontalAxisElement.offsetHeight;
-      expect(workspaceElement.offsetHeight).toBeGreaterThan(0);
-      expect(originalHorizontalAxisHeight).toBeGreaterThan(0);
+      assert.ok(workspaceElement.offsetHeight > 0);
+      assert.ok(originalHorizontalAxisHeight > 0);
 
       const headerItem = copyableElement("div");
       headerItem.style.height = "10px";
       lumine.workspace.addHeaderPanel({ item: headerItem });
-      expect(headerItem.offsetHeight).toBeGreaterThan(0);
+      assert.ok(headerItem.offsetHeight > 0);
 
       const footerItem = copyableElement("div");
       footerItem.style.height = "15px";
       lumine.workspace.addFooterPanel({ item: footerItem });
-      expect(footerItem.offsetHeight).toBeGreaterThan(0);
+      assert.ok(footerItem.offsetHeight > 0);
 
-      expect(horizontalAxisElement.offsetHeight).toEqual(
+      assert.deepEqual(
+        horizontalAxisElement.offsetHeight,
         originalHorizontalAxisHeight - headerItem.offsetHeight - footerItem.offsetHeight,
       );
     });
@@ -943,11 +971,11 @@ describe("WorkspaceElement", () => {
 
   describe("splitting and copying an editor preserves the scroll position", () => {
     it("keeps the copied editor at the same visual position (diagnostic)", async () => {
-      jasmine.useRealClock();
+      specClock.useRealClock();
       const workspaceElement = lumine.workspace.getElement();
       workspaceElement.style.height = "400px";
       workspaceElement.style.width = "1000px";
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
 
       lumine.config.set("editor.softWrap", true);
       const editor = await lumine.workspace.open();
@@ -1012,9 +1040,9 @@ describe("WorkspaceElement", () => {
       // The copied editor lands on the same visual position as the source: the
       // anchored buffer row sits at the same viewport offset, and the overall
       // scroll matches (both panes now share the settled half width).
-      expect(Math.abs(copyOffset - sourceOffsetAfter)).toBeLessThan(lineHeight);
-      expect(Math.abs(copyComponent.getScrollTop() - sourceComponent.getScrollTop())).toBeLessThan(
-        2 * lineHeight,
+      assert.ok(Math.abs(copyOffset - sourceOffsetAfter) < lineHeight);
+      assert.ok(
+        Math.abs(copyComponent.getScrollTop() - sourceComponent.getScrollTop()) < 2 * lineHeight,
       );
     });
   });
@@ -1026,11 +1054,11 @@ describe("WorkspaceElement", () => {
       // rendering from those events repopulated the destroyed display layer's
       // spatial index and read the already-released buffer, crashing the
       // renderer process natively.
-      jasmine.useRealClock();
+      specClock.useRealClock();
       const workspaceElement = lumine.workspace.getElement();
       workspaceElement.style.height = "400px";
       workspaceElement.style.width = "1000px";
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
 
       lumine.config.set("editor.softWrap", true);
       const editor = await lumine.workspace.open();
@@ -1043,94 +1071,114 @@ describe("WorkspaceElement", () => {
         () => component.hasInitialMeasurements && component.getMaxScrollTop() > 0,
       );
       await component.getNextUpdatePromise();
-      expect(editor.getScreenLineCount()).toBeGreaterThan(400);
+      assert.ok(editor.getScreenLineCount() > 400);
 
       editor.destroy();
 
       // Reaching this point without the renderer process crashing is the real
       // assertion of this spec.
-      expect(editor.isDestroyed()).toBe(true);
+      assert.equal(editor.isDestroyed(), true);
     });
   });
 
   describe("the 'window:toggle-invisibles' command", () => {
     it("shows/hides invisibles in all open and future editors", () => {
       const workspaceElement = lumine.workspace.getElement();
-      expect(lumine.config.get("editor.showInvisibles")).toBe(false);
+      assert.equal(lumine.config.get("editor.showInvisibles"), false);
       lumine.commands.dispatch(workspaceElement, "window:toggle-invisibles");
-      expect(lumine.config.get("editor.showInvisibles")).toBe(true);
+      assert.equal(lumine.config.get("editor.showInvisibles"), true);
       lumine.commands.dispatch(workspaceElement, "window:toggle-invisibles");
-      expect(lumine.config.get("editor.showInvisibles")).toBe(false);
+      assert.equal(lumine.config.get("editor.showInvisibles"), false);
     });
   });
 
   describe("the 'git:colorize-toggle' command", () => {
     it("toggles git-status colorization for this window only", () => {
       const workspaceElement = lumine.workspace.getElement();
-      expect(document.body.classList.contains("git-colorize-disabled")).toBe(false);
+      assert.equal(document.body.classList.contains("git-colorize-disabled"), false);
       lumine.commands.dispatch(workspaceElement, "git:colorize-toggle");
-      expect(document.body.classList.contains("git-colorize-disabled")).toBe(true);
+      assert.equal(document.body.classList.contains("git-colorize-disabled"), true);
       lumine.commands.dispatch(workspaceElement, "git:colorize-toggle");
-      expect(document.body.classList.contains("git-colorize-disabled")).toBe(false);
+      assert.equal(document.body.classList.contains("git-colorize-disabled"), false);
     });
   });
 
   describe("the 'window:run-package-specs' command", () => {
-    it("runs the package specs for the active item's project path, or the first project path", () => {
+    it("runs the package specs for the active item's project path, or the first project path", (t) => {
       const workspaceElement = lumine.workspace.getElement();
-      spyOn(ipcRenderer, "send");
+      t.mock.method(ipcRenderer, "send", () => {});
 
       // No project paths. Don't try to run specs.
       lumine.commands.dispatch(workspaceElement, "window:run-package-specs");
-      expect(ipcRenderer.send).not.toHaveBeenCalledWith("run-package-specs");
+      assert.ok(
+        !ipcRenderer.send.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, ["run-package-specs"]),
+        ),
+      );
 
       const projectPaths = [temp.mkdirSync("dir1-"), temp.mkdirSync("dir2-")];
       lumine.project.setPaths(projectPaths);
 
       // No active item. Use first project directory.
       lumine.commands.dispatch(workspaceElement, "window:run-package-specs");
-      expect(ipcRenderer.send).toHaveBeenCalledWith(
-        "run-package-specs",
-        path.join(projectPaths[0], "spec"),
-        {},
+      assert.ok(
+        ipcRenderer.send.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "run-package-specs",
+            path.join(projectPaths[0], "spec"),
+            {},
+          ]),
+        ),
       );
-      ipcRenderer.send.calls.reset();
+      ipcRenderer.send.mock.resetCalls();
 
       // Active item doesn't implement ::getPath(). Use first project directory.
       const item = copyableElement("div");
       lumine.workspace.getActivePane().activateItem(item);
       lumine.commands.dispatch(workspaceElement, "window:run-package-specs");
-      expect(ipcRenderer.send).toHaveBeenCalledWith(
-        "run-package-specs",
-        path.join(projectPaths[0], "spec"),
-        {},
+      assert.ok(
+        ipcRenderer.send.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "run-package-specs",
+            path.join(projectPaths[0], "spec"),
+            {},
+          ]),
+        ),
       );
-      ipcRenderer.send.calls.reset();
+      ipcRenderer.send.mock.resetCalls();
 
       // Active item has no path. Use first project directory.
       item.getPath = () => null;
       lumine.commands.dispatch(workspaceElement, "window:run-package-specs");
-      expect(ipcRenderer.send).toHaveBeenCalledWith(
-        "run-package-specs",
-        path.join(projectPaths[0], "spec"),
-        {},
+      assert.ok(
+        ipcRenderer.send.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "run-package-specs",
+            path.join(projectPaths[0], "spec"),
+            {},
+          ]),
+        ),
       );
-      ipcRenderer.send.calls.reset();
+      ipcRenderer.send.mock.resetCalls();
 
       // Active item has path. Use project path for item path.
       item.getPath = () => path.join(projectPaths[1], "a-file.txt");
       lumine.commands.dispatch(workspaceElement, "window:run-package-specs");
-      expect(ipcRenderer.send).toHaveBeenCalledWith(
-        "run-package-specs",
-        path.join(projectPaths[1], "spec"),
-        {},
+      assert.ok(
+        ipcRenderer.send.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "run-package-specs",
+            path.join(projectPaths[1], "spec"),
+            {},
+          ]),
+        ),
       );
-      ipcRenderer.send.calls.reset();
+      ipcRenderer.send.mock.resetCalls();
     });
 
-    it("passes additional options to the spec window", () => {
+    it("passes additional options to the spec window", (t) => {
       const workspaceElement = lumine.workspace.getElement();
-      spyOn(ipcRenderer, "send");
+      t.mock.method(ipcRenderer, "send", () => {});
 
       const projectPath = temp.mkdirSync("dir1-");
       lumine.project.setPaths([projectPath]);
@@ -1138,10 +1186,14 @@ describe("WorkspaceElement", () => {
         env: { LUMINE_GITHUB_BABEL_ENV: "coverage" },
       });
 
-      expect(ipcRenderer.send).toHaveBeenCalledWith(
-        "run-package-specs",
-        path.join(projectPath, "spec"),
-        { env: { LUMINE_GITHUB_BABEL_ENV: "coverage" } },
+      assert.ok(
+        ipcRenderer.send.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "run-package-specs",
+            path.join(projectPath, "spec"),
+            { env: { LUMINE_GITHUB_BABEL_ENV: "coverage" } },
+          ]),
+        ),
       );
     });
   });
@@ -1161,17 +1213,17 @@ describe("WorkspaceElement", () => {
         component.scrollAnimator.advance(FRAME);
         frames++;
       }
-      expect(component.scrollAnimator.isAnimating()).toBe(false);
+      assert.equal(component.scrollAnimator.isAnimating(), false);
     }
 
     beforeEach(async () => {
       // conditionPromise below polls with real setTimeout ticks, which never
       // fire under the fake clock the harness installs by default.
-      jasmine.useRealClock();
+      specClock.useRealClock();
       workspaceElement = lumine.workspace.getElement();
       workspaceElement.style.height = "200px";
       workspaceElement.style.width = "600px";
-      jasmine.attachToDOM(workspaceElement);
+      globalThis.attachToDOM(workspaceElement);
 
       editor1 = await lumine.workspace.open();
       editor1.setText("one\n".repeat(100));
@@ -1190,9 +1242,9 @@ describe("WorkspaceElement", () => {
       );
     });
 
-    it("scrolls all visible center-pane editors together", () => {
-      const scroll1 = spyOn(component1, "applyWheelScroll").and.callThrough();
-      const scroll2 = spyOn(component2, "applyWheelScroll").and.callThrough();
+    it("scrolls all visible center-pane editors together", (t) => {
+      const scroll1 = t.mock.method(component1, "applyWheelScroll");
+      const scroll2 = t.mock.method(component2, "applyWheelScroll");
       const event = new WheelEvent("wheel", {
         deltaY: 50,
         deltaMode: 0,
@@ -1202,23 +1254,23 @@ describe("WorkspaceElement", () => {
       });
       editor1.getElement().dispatchEvent(event);
 
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
       for (const scroll of [scroll1, scroll2]) {
-        expect(scroll).toHaveBeenCalledTimes(1);
-        expect(scroll.calls.mostRecent().args[2]).toBe(event.timeStamp);
-        expect(scroll.calls.mostRecent().args[4]).toBe(1);
+        assert.equal(scroll.mock.callCount(), 1);
+        assert.equal(scroll.mock.calls.at(-1).arguments[2], event.timeStamp);
+        assert.equal(scroll.mock.calls.at(-1).arguments[4], 1);
       }
       driveAnimationToCompletion(component1);
       driveAnimationToCompletion(component2);
-      expect(component1.getScrollTop()).toBeGreaterThan(0);
-      expect(component2.getScrollTop()).toBeGreaterThan(0);
-      expect(component1.getScrollTop()).toBe(component2.getScrollTop());
+      assert.ok(component1.getScrollTop() > 0);
+      assert.ok(component2.getScrollTop() > 0);
+      assert.equal(component1.getScrollTop(), component2.getScrollTop());
     });
 
-    it("scrolls only the hovered editor when the setting is disabled", () => {
+    it("scrolls only the hovered editor when the setting is disabled", (t) => {
       lumine.config.set("editor.ctrlWheelScrollsAllPanes", false);
-      const scroll1 = spyOn(component1, "applyWheelScroll").and.callThrough();
-      const scroll2 = spyOn(component2, "applyWheelScroll").and.callThrough();
+      const scroll1 = t.mock.method(component1, "applyWheelScroll");
+      const scroll2 = t.mock.method(component2, "applyWheelScroll");
 
       const event = new WheelEvent("wheel", {
         deltaY: 50,
@@ -1229,17 +1281,17 @@ describe("WorkspaceElement", () => {
       });
       editor1.getElement().dispatchEvent(event);
 
-      expect(scroll1).toHaveBeenCalledTimes(1);
-      expect(scroll1.calls.mostRecent().args[2]).toBe(event.timeStamp);
-      expect(scroll1.calls.mostRecent().args[4]).toBe(1);
-      expect(scroll2).not.toHaveBeenCalled();
+      assert.equal(scroll1.mock.callCount(), 1);
+      assert.equal(scroll1.mock.calls.at(-1).arguments[2], event.timeStamp);
+      assert.equal(scroll1.mock.calls.at(-1).arguments[4], 1);
+      assert.equal(scroll2.mock.callCount(), 0);
       driveAnimationToCompletion(component1);
       driveAnimationToCompletion(component2);
-      expect(component1.getScrollTop()).toBeGreaterThan(0);
-      expect(component2.getScrollTop()).toBe(0);
+      assert.ok(component1.getScrollTop() > 0);
+      assert.equal(component2.getScrollTop(), 0);
     });
 
-    it("carries the source Alt-wheel gain to every pane while preserving their wheel multipliers", () => {
+    it("carries the source Alt-wheel gain to every pane while preserving their wheel multipliers", (t) => {
       editor1.update({
         altWheelScrollMultiplier: 7.5,
         wheelScrollMultiplier: 0.3,
@@ -1250,10 +1302,10 @@ describe("WorkspaceElement", () => {
         wheelScrollMultiplier: 0.6,
         smoothScrolling: true,
       });
-      const scroll1 = spyOn(component1, "applyWheelScroll").and.callThrough();
-      const scroll2 = spyOn(component2, "applyWheelScroll").and.callThrough();
-      const animator1 = spyOn(component1.scrollAnimator, "scrollBy").and.callThrough();
-      const animator2 = spyOn(component2.scrollAnimator, "scrollBy").and.callThrough();
+      const scroll1 = t.mock.method(component1, "applyWheelScroll");
+      const scroll2 = t.mock.method(component2, "applyWheelScroll");
+      const animator1 = t.mock.method(component1.scrollAnimator, "scrollBy");
+      const animator2 = t.mock.method(component2.scrollAnimator, "scrollBy");
       const event = new WheelEvent("wheel", {
         deltaY: 50,
         ctrlKey: true,
@@ -1263,24 +1315,24 @@ describe("WorkspaceElement", () => {
       });
       editor1.getElement().dispatchEvent(event);
 
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
       for (const scroll of [scroll1, scroll2]) {
-        expect(scroll).toHaveBeenCalledTimes(1);
-        expect(scroll.calls.mostRecent().args[2]).toBe(event.timeStamp);
-        expect(scroll.calls.mostRecent().args[4]).toBe(7.5);
+        assert.equal(scroll.mock.callCount(), 1);
+        assert.equal(scroll.mock.calls.at(-1).arguments[2], event.timeStamp);
+        assert.equal(scroll.mock.calls.at(-1).arguments[4], 7.5);
       }
-      expect(scroll1.calls.mostRecent().args[1]).toBe(scroll2.calls.mostRecent().args[1]);
-      expect(animator1.calls.mostRecent().args[0].distanceScale).toBe(7.5);
-      expect(animator2.calls.mostRecent().args[0].distanceScale).toBe(7.5);
+      assert.equal(scroll1.mock.calls.at(-1).arguments[1], scroll2.mock.calls.at(-1).arguments[1]);
+      assert.equal(animator1.mock.calls.at(-1).arguments[0].distanceScale, 7.5);
+      assert.equal(animator2.mock.calls.at(-1).arguments[0].distanceScale, 7.5);
       driveAnimationToCompletion(component1);
       driveAnimationToCompletion(component2);
-      expect(component1.getScrollTop()).toBeGreaterThan(0);
-      expect(component2.getScrollTop()).toBe(component1.getScrollTop() * 2);
+      assert.ok(component1.getScrollTop() > 0);
+      assert.equal(component2.getScrollTop(), component1.getScrollTop() * 2);
     });
 
-    it("preserves system momentum when scrolling all center-pane editors", () => {
-      const scroll1 = spyOn(component1, "applyWheelScroll").and.callThrough();
-      const scroll2 = spyOn(component2, "applyWheelScroll").and.callThrough();
+    it("preserves system momentum when scrolling all center-pane editors", (t) => {
+      const scroll1 = t.mock.method(component1, "applyWheelScroll");
+      const scroll2 = t.mock.method(component2, "applyWheelScroll");
       const event = new WheelEvent("wheel", {
         deltaY: 50,
         ctrlKey: true,
@@ -1291,19 +1343,19 @@ describe("WorkspaceElement", () => {
       Object.defineProperty(event, "momentum", { value: true });
       editor1.getElement().dispatchEvent(event);
 
-      expect(event.defaultPrevented).toBe(true);
+      assert.equal(event.defaultPrevented, true);
       for (const [scroll, component] of [
         [scroll1, component1],
         [scroll2, component2],
       ]) {
-        expect(scroll).toHaveBeenCalledTimes(1);
-        expect(scroll.calls.mostRecent().args[3]).toBe(true);
-        expect(scroll.calls.mostRecent().args[4]).toBe(1);
+        assert.equal(scroll.mock.callCount(), 1);
+        assert.equal(scroll.mock.calls.at(-1).arguments[3], true);
+        assert.equal(scroll.mock.calls.at(-1).arguments[4], 1);
         component.scrollAnimator.advance(FRAME);
-        expect(component.getScrollTop()).toBeGreaterThan(0);
-        expect(component.scrollAnimator.isAnimating()).toBe(false);
+        assert.ok(component.getScrollTop() > 0);
+        assert.equal(component.scrollAnimator.isAnimating(), false);
       }
-      expect(component1.getScrollTop()).toBe(component2.getScrollTop());
+      assert.equal(component1.getScrollTop(), component2.getScrollTop());
     });
 
     it("ignores ctrl+wheel events that don't originate from a text editor", () => {
@@ -1316,9 +1368,9 @@ describe("WorkspaceElement", () => {
       });
       workspaceElement.dispatchEvent(event);
 
-      expect(event.defaultPrevented).toBe(false);
-      expect(component1.getScrollTop()).toBe(0);
-      expect(component2.getScrollTop()).toBe(0);
+      assert.equal(event.defaultPrevented, false);
+      assert.equal(component1.getScrollTop(), 0);
+      assert.equal(component2.getScrollTop(), 0);
     });
   });
 });

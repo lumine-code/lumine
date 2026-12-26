@@ -1,63 +1,77 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const specClock = require("../../spec/helpers/test-clock")();
 const path = require("path");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
-const MenuManager = require("../src/menu-manager");
-const WindowEventHandler = require("../src/window-event-handler");
+const MenuManager = require("../../src/menu-manager");
+const WindowEventHandler = require("../../src/window-event-handler");
 
 describe("MenuManager", function () {
   let menu = null;
 
-  beforeEach(function () {
+  beforeEach(function (t) {
     menu = new MenuManager({
       keymapManager: lumine.keymaps,
       packageManager: lumine.packages,
       commandRegistry: lumine.commands,
     });
-    spyOn(menu, "sendToBrowserProcess"); // Do not modify Lumine's actual menus
+    t.mock.method(menu, "sendToBrowserProcess", () => {}); // Do not modify Lumine's actual menus
     menu.initialize({ resourcePath: lumine.application.getResourcePath() });
   });
 
-  afterEach(() => menu.destroy());
+  afterEach(() => {
+    return menu.destroy();
+  });
 
   describe("::transactAsync(callback)", () => {
     let changed, scheduleNativeUpdate;
 
-    beforeEach(() => {
+    beforeEach((t) => {
       menu.destroy();
       menu = new MenuManager({
         keymapManager: lumine.keymaps,
         packageManager: lumine.packages,
       });
-      changed = jasmine.createSpy("changed");
+      changed = t.mock.fn();
       menu.onDidChange(changed);
-      scheduleNativeUpdate = spyOn(menu, "scheduleNativeUpdate");
+      scheduleNativeUpdate = t.mock.method(menu, "scheduleNativeUpdate", () => {});
     });
 
     it("keeps menu changes synchronous outside a transaction", () => {
       const registration = menu.add([{ label: "First" }]);
-      expect(changed).toHaveBeenCalledTimes(1);
-      expect(changed.calls.mostRecent().args[0]).toEqual(menu.getTemplate());
+      assert.equal(changed.mock.callCount(), 1);
+      assert.deepEqual(changed.mock.calls.at(-1).arguments[0], menu.getTemplate());
       registration.dispose();
-      expect(changed).toHaveBeenCalledTimes(2);
-      expect(scheduleNativeUpdate).toHaveBeenCalledTimes(2);
+      assert.equal(changed.mock.callCount(), 2);
+      assert.equal(scheduleNativeUpdate.mock.callCount(), 2);
     });
 
     it("publishes one final snapshot while template reads include every pending change", async () => {
       const result = await menu.transactAsync(async () => {
         const registration = menu.add([{ label: "First" }]);
-        expect(menu.getTemplate().map((item) => item.label)).toEqual(["First"]);
-        expect(changed).not.toHaveBeenCalled();
+        assert.deepEqual(
+          menu.getTemplate().map((item) => item.label),
+          ["First"],
+        );
+        assert.equal(changed.mock.callCount(), 0);
         await Promise.resolve();
         menu.add([{ label: "Second" }]);
         registration.dispose();
-        expect(menu.getTemplate().map((item) => item.label)).toEqual(["Second"]);
-        expect(changed).not.toHaveBeenCalled();
-        expect(scheduleNativeUpdate).not.toHaveBeenCalled();
+        assert.deepEqual(
+          menu.getTemplate().map((item) => item.label),
+          ["Second"],
+        );
+        assert.equal(changed.mock.callCount(), 0);
+        assert.equal(scheduleNativeUpdate.mock.callCount(), 0);
         return "finished";
       });
 
-      expect(result).toBe("finished");
-      expect(changed).toHaveBeenCalledOnceWith(menu.getTemplate());
-      expect(scheduleNativeUpdate).toHaveBeenCalledTimes(1);
+      assert.equal(result, "finished");
+      assert.deepEqual(
+        changed.mock.calls.map((call) => call.arguments),
+        [[menu.getTemplate()]],
+      );
+      assert.equal(scheduleNativeUpdate.mock.callCount(), 1);
     });
 
     for (const asynchronous of [false, true]) {
@@ -69,11 +83,14 @@ describe("MenuManager", function () {
           throw failure;
         });
 
-        await expectAsync(transaction).toBeRejectedWith(failure);
-        expect(changed).toHaveBeenCalledOnceWith(menu.getTemplate());
-        expect(scheduleNativeUpdate).toHaveBeenCalledTimes(1);
+        await assert.rejects(transaction, (thrown) => thrown === failure);
+        assert.deepEqual(
+          changed.mock.calls.map((call) => call.arguments),
+          [[menu.getTemplate()]],
+        );
+        assert.equal(scheduleNativeUpdate.mock.callCount(), 1);
         menu.add([{ label: "Afterwards" }]);
-        expect(changed).toHaveBeenCalledTimes(2);
+        assert.equal(changed.mock.callCount(), 2);
       });
     }
 
@@ -81,25 +98,29 @@ describe("MenuManager", function () {
       await menu.transactAsync(async () => {
         menu.add([{ label: "Outer" }]);
         const failure = new Error("Nested transaction failed");
-        await expectAsync(
+        await assert.rejects(
           menu.transactAsync(async () => {
             menu.add([{ label: "Inner" }]);
             throw failure;
           }),
-        ).toBeRejectedWith(failure);
-        expect(changed).not.toHaveBeenCalled();
-        expect(scheduleNativeUpdate).not.toHaveBeenCalled();
+          (thrown) => thrown === failure,
+        );
+        assert.equal(changed.mock.callCount(), 0);
+        assert.equal(scheduleNativeUpdate.mock.callCount(), 0);
         menu.add([{ label: "After inner" }]);
       });
 
-      expect(changed).toHaveBeenCalledOnceWith(menu.getTemplate());
-      expect(scheduleNativeUpdate).toHaveBeenCalledTimes(1);
+      assert.deepEqual(
+        changed.mock.calls.map((call) => call.arguments),
+        [[menu.getTemplate()]],
+      );
+      assert.equal(scheduleNativeUpdate.mock.callCount(), 1);
     });
 
     it("does not publish when the transaction did not change the menu", async () => {
       await menu.transactAsync(async () => {});
-      expect(changed).not.toHaveBeenCalled();
-      expect(scheduleNativeUpdate).not.toHaveBeenCalled();
+      assert.equal(changed.mock.callCount(), 0);
+      assert.equal(scheduleNativeUpdate.mock.callCount(), 0);
     });
   });
 
@@ -114,14 +135,18 @@ describe("MenuManager", function () {
       ]) {
         menu.platform = platform;
         const [row] = menu.getTemplate()[0].submenu;
-        expect(row).toEqual({ label: expectedLabel, id: "Find All", command: "fixture:find-all" });
+        assert.deepEqual(row, {
+          label: expectedLabel,
+          id: "Find All",
+          command: "fixture:find-all",
+        });
         const [nativeRow] = menu.prepareNativeTemplate(document.body)[0].submenu;
-        expect(nativeRow.label).toBe(expectedLabel);
-        expect(nativeRow.id).toBe("Find All");
+        assert.equal(nativeRow.label, expectedLabel);
+        assert.equal(nativeRow.id, "Find All");
       }
-      expect(item).toEqual({ label: "Find All", mnemonic: "L", command: "fixture:find-all" });
+      assert.deepEqual(item, { label: "Find All", mnemonic: "L", command: "fixture:find-all" });
       contribution.dispose();
-      expect(menu.getTemplate()).toEqual([]);
+      assert.deepEqual(menu.getTemplate(), []);
     });
 
     it("shares package configuration files under App on every platform", function () {
@@ -170,18 +195,29 @@ describe("MenuManager", function () {
             .getTemplate()
             .find((item) => item.id === parent)
             .submenu.find((item) => item.id === "Configuration Files").submenu;
-        expect(configuration().map((item) => item.command ?? item.type)).toEqual([
-          "config",
-          "separator",
-          "edit-projects",
-        ]);
+        assert.deepEqual(
+          configuration().map((item) => item.command ?? item.type),
+          ["config", "separator", "edit-projects"],
+        );
         const file = menu.getTemplate().find((item) => item.id === "File");
-        expect(file.submenu.some((item) => item.command === "new-notebook")).toBe(true);
-        expect(file.submenu.some((item) => item.id === "Configuration Files")).toBe(false);
-        expect(JSON.stringify(contribution)).toBe(original);
+        assert.equal(
+          file.submenu.some((item) => item.command === "new-notebook"),
+          true,
+        );
+        assert.equal(
+          file.submenu.some((item) => item.id === "Configuration Files"),
+          false,
+        );
+        assert.equal(JSON.stringify(contribution), original);
         registration.dispose();
-        expect(configuration().map((item) => item.command)).toEqual(["config"]);
-        expect(menu.getTemplate().some((item) => item.id === "File")).toBe(false);
+        assert.deepEqual(
+          configuration().map((item) => item.command),
+          ["config"],
+        );
+        assert.equal(
+          menu.getTemplate().some((item) => item.id === "File"),
+          false,
+        );
       }
     });
 
@@ -197,18 +233,18 @@ describe("MenuManager", function () {
       ];
       const disposable = menu.add(items);
 
-      expect(menu.template).toEqual([
+      assert.deepEqual(menu.template, [
         { label: "A", id: "A", submenu: [{ label: "B", id: "B", command: "b" }] },
       ]);
       // The caller's own object is untouched — `add` clones before stripping.
-      expect(items[0].submenu[0].after).toEqual(["c"]);
+      assert.deepEqual(items[0].submenu[0].after, ["c"]);
       disposable.dispose();
-      expect(menu.template).toEqual([]);
+      assert.deepEqual(menu.template, []);
     });
 
     it("can add new menus that can be removed with the returned disposable", function () {
       const disposable = menu.add([{ label: "A", submenu: [{ label: "B", command: "b" }] }]);
-      expect(menu.template).toEqual([
+      assert.deepEqual(menu.template, [
         {
           label: "A",
           id: "A",
@@ -216,7 +252,7 @@ describe("MenuManager", function () {
         },
       ]);
       disposable.dispose();
-      expect(menu.template).toEqual([]);
+      assert.deepEqual(menu.template, []);
     });
 
     it("can add submenu items to existing menus that can be removed with the returned disposable", function () {
@@ -234,7 +270,7 @@ describe("MenuManager", function () {
         },
       ]);
 
-      expect(menu.template).toEqual([
+      assert.deepEqual(menu.template, [
         {
           label: "A",
           id: "A",
@@ -253,7 +289,7 @@ describe("MenuManager", function () {
       ]);
 
       disposable3.dispose();
-      expect(menu.template).toEqual([
+      assert.deepEqual(menu.template, [
         {
           label: "A",
           id: "A",
@@ -269,7 +305,7 @@ describe("MenuManager", function () {
       ]);
 
       disposable2.dispose();
-      expect(menu.template).toEqual([
+      assert.deepEqual(menu.template, [
         {
           label: "A",
           id: "A",
@@ -278,14 +314,14 @@ describe("MenuManager", function () {
       ]);
 
       disposable1.dispose();
-      expect(menu.template).toEqual([]);
+      assert.deepEqual(menu.template, []);
     });
 
     it("does not add duplicate labels to the same menu", function () {
       const originalItemCount = menu.template.length;
       menu.add([{ label: "A", submenu: [{ label: "B", command: "b" }] }]);
       menu.add([{ label: "A", submenu: [{ label: "B", command: "b" }] }]);
-      expect(menu.template[originalItemCount]).toEqual({
+      assert.deepEqual(menu.template[originalItemCount], {
         label: "A",
         id: "A",
         submenu: [{ label: "B", id: "B", command: "b" }],
@@ -313,7 +349,7 @@ describe("MenuManager", function () {
     });
 
     const addBindings = (keymap) => bindings.push(lumine.keymaps.add("native-menu-spec", keymap));
-    const sentItems = () => menu.sendToBrowserProcess.calls.mostRecent().args[0][0].submenu;
+    const sentItems = () => menu.sendToBrowserProcess.mock.calls.at(-1).arguments[0][0].submenu;
     const attachDocument = () =>
       menu.attachWorkspace({
         observeWindows(callback) {
@@ -323,21 +359,21 @@ describe("MenuManager", function () {
         getFocusedWindow: () => null,
       });
 
-    it("prepares one native snapshot when flushing a batch of changes", () => {
-      spyOn(menu, "getTemplate").and.callThrough();
+    it("prepares one native snapshot when flushing a batch of changes", (t) => {
+      t.mock.method(menu, "getTemplate");
       menu.update();
       menu.update();
-      expect(menu.getTemplate).not.toHaveBeenCalled();
-      advanceClock(1);
-      expect(menu.getTemplate).toHaveBeenCalledTimes(1);
+      assert.equal(menu.getTemplate.mock.callCount(), 0);
+      specClock.tick(1);
+      assert.equal(menu.getTemplate.mock.callCount(), 1);
     });
 
-    it("delivers canonical change snapshots synchronously to observers", () => {
-      const changed = jasmine.createSpy("changed");
+    it("delivers canonical change snapshots synchronously to observers", (t) => {
+      const changed = t.mock.fn();
       const subscription = menu.onDidChange(changed);
       menu.add([{ label: "Startup", submenu: [{ label: "Action", command: "spec:action" }] }]);
-      expect(changed).toHaveBeenCalledTimes(1);
-      expect(changed.calls.mostRecent().args[0]).toEqual(menu.getTemplate());
+      assert.equal(changed.mock.callCount(), 1);
+      assert.deepEqual(changed.mock.calls.at(-1).arguments[0], menu.getTemplate());
       subscription.dispose();
     });
 
@@ -356,28 +392,25 @@ describe("MenuManager", function () {
         },
       ]);
       addBindings({ ".native-menu-target": { "ctrl-b": "b" } });
-      advanceClock(1);
-      expect(sentItems().map((item) => item.enabled)).toEqual([
-        true,
-        false,
-        false,
-        false,
-        true,
-        true,
-      ]);
-      expect(
+      specClock.tick(1);
+      assert.deepEqual(
+        sentItems().map((item) => item.enabled),
+        [true, false, false, false, true, true],
+      );
+      assert.deepEqual(
         sentItems()
           .slice(0, 4)
           .map((item) => item.keystrokes),
-      ).toEqual([["ctrl-b"], [], [], []]);
-      expect(sentItems()[5].keystrokes).toEqual([]);
+        [["ctrl-b"], [], [], []],
+      );
+      assert.deepEqual(sentItems()[5].keystrokes, []);
     });
 
     it("does not infer an editor binding while an unrelated input has focus", () => {
       menu.add([{ label: "Actions", submenu: [{ label: "B", command: "b" }] }]);
       addBindings({ "lumine-text-editor": { "ctrl-b": "b" } });
-      advanceClock(1);
-      expect(sentItems()[0].keystrokes).toEqual([]);
+      specClock.tick(1);
+      assert.deepEqual(sentItems()[0].keystrokes, []);
     });
 
     it("disables native submenus when every visible action is unavailable", () => {
@@ -392,11 +425,11 @@ describe("MenuManager", function () {
           ],
         },
       ]);
-      expect(menu.prepareNativeTemplate(target)[0].enabled).toBe(false);
+      assert.equal(menu.prepareNativeTemplate(target)[0].enabled, false);
       menu.add([
         { label: "Actions", submenu: [{ label: "New Window", command: "application:new-window" }] },
       ]);
-      expect(menu.prepareNativeTemplate(target)[0].enabled).toBe(true);
+      assert.equal(menu.prepareNativeTemplate(target)[0].enabled, true);
     });
 
     it("leaves native Services available for the operating system to populate", () => {
@@ -404,13 +437,16 @@ describe("MenuManager", function () {
         { label: "Services", role: "services", submenu: [] },
         { label: "Empty Extension", submenu: [] },
       ]);
-      expect(menu.prepareNativeTemplate(target).map((item) => item.enabled)).toEqual([true, false]);
+      assert.deepEqual(
+        menu.prepareNativeTemplate(target).map((item) => item.enabled),
+        [true, false],
+      );
     });
 
-    it("refreshes native availability without moving focus and passes variant details", () => {
+    it("refreshes native availability without moving focus and passes variant details", (t) => {
       let available = false;
       const detail = { repository: "selected" };
-      const handler = jasmine.createSpy("native conditional handler");
+      const handler = t.mock.fn();
       const registration = lumine.commands.add(target, "menu-manager:conditional", {
         isAvailable: (context) => available && context.detail?.repository === detail.repository,
         didDispatch: handler,
@@ -422,25 +458,26 @@ describe("MenuManager", function () {
         },
       ]);
       try {
-        advanceClock(1);
-        expect(sentItems()[0].enabled).toBe(false);
+        specClock.tick(1);
+        assert.equal(sentItems()[0].enabled, false);
         available = true;
         lumine.commands.invalidateAvailability();
-        advanceClock(1);
-        expect(sentItems()[0].enabled).toBe(true);
+        specClock.tick(1);
+        assert.equal(sentItems()[0].enabled, true);
         available = false;
-        expect(
+        assert.equal(
           menu.dispatchNativeMenuCommand("menu-manager:conditional", detail, {}, document),
-        ).toBeNull();
-        expect(handler).not.toHaveBeenCalled();
+          null,
+        );
+        assert.equal(handler.mock.callCount(), 0);
       } finally {
         registration.dispose();
       }
     });
 
-    it("keeps native editing commands available on supported Chromium inputs", () => {
+    it("keeps native editing commands available on supported Chromium inputs", (t) => {
       const subscriptions = new CompositeDisposable();
-      const performWebContentsAction = jasmine.createSpy("performWebContentsAction");
+      const performWebContentsAction = t.mock.fn();
       WindowEventHandler.prototype.handleNativeKeybindings.call({
         lumineEnvironment: lumine,
         subscriptions,
@@ -459,25 +496,20 @@ describe("MenuManager", function () {
         },
       ]);
       try {
-        expect(menu.prepareNativeTemplate(input)[0].submenu.map((item) => item.enabled)).toEqual([
-          true,
-          true,
-          true,
-          true,
-          true,
-          true,
-        ]);
+        assert.deepEqual(
+          menu.prepareNativeTemplate(input)[0].submenu.map((item) => item.enabled),
+          [true, true, true, true, true, true],
+        );
         lumine.commands.dispatch(input, "core:copy");
-        expect(performWebContentsAction).toHaveBeenCalledOnceWith("copy");
+        assert.deepEqual(
+          performWebContentsAction.mock.calls.map((call) => call.arguments),
+          [["copy"]],
+        );
         input.className = "";
-        expect(menu.prepareNativeTemplate(input)[0].submenu.map((item) => item.enabled)).toEqual([
-          false,
-          false,
-          false,
-          false,
-          false,
-          false,
-        ]);
+        assert.deepEqual(
+          menu.prepareNativeTemplate(input)[0].submenu.map((item) => item.enabled),
+          [false, false, false, false, false, false],
+        );
       } finally {
         subscriptions.dispose();
         input.remove();
@@ -489,15 +521,15 @@ describe("MenuManager", function () {
       addBindings({ ".native-menu-target": { "ctrl-b": "b", "ctrl-c": "b" } });
       addBindings({ ".unrelated-target": { "ctrl-b": "unset!" } });
       addBindings({ ".native-menu-target": { "ctrl-c": "c" } });
-      advanceClock(1);
-      expect(sentItems()[0].keystrokes).toEqual(["ctrl-b"]);
+      specClock.tick(1);
+      assert.deepEqual(sentItems()[0].keystrokes, ["ctrl-b"]);
       addBindings({ ".native-menu-target": { "ctrl-b": "unset!" } });
       menu.update();
-      advanceClock(1);
-      expect(sentItems()[0].keystrokes).toEqual([]);
+      specClock.tick(1);
+      assert.deepEqual(sentItems()[0].keystrokes, []);
     });
 
-    it("scans bindings once for rows sharing the same target", () => {
+    it("scans bindings once for rows sharing the same target", (t) => {
       menu.add([
         {
           label: "Actions",
@@ -507,9 +539,12 @@ describe("MenuManager", function () {
           ],
         },
       ]);
-      const find = spyOn(lumine.keymaps, "findKeyBindings").and.callThrough();
+      const find = t.mock.method(lumine.keymaps, "findKeyBindings");
       menu.prepareNativeTemplate(target);
-      expect(find).toHaveBeenCalledOnceWith();
+      assert.deepEqual(
+        find.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
     });
 
     it("resolves explicit shortcut targets before sending serializable row state", () => {
@@ -530,11 +565,14 @@ describe("MenuManager", function () {
         },
       ]);
       addBindings({ ".native-menu-target": { "ctrl-b": "b", "ctrl-c": "c" } });
-      advanceClock(1);
-      expect(sentItems().map((item) => item.keystrokes)).toEqual([["ctrl-b"], [], ["ctrl-c"]]);
-      expect(sentItems()[2].keyBindingTarget).toBeUndefined();
-      expect(sentItems()[2].keyBindingCommand).toBeUndefined();
-      expect(() => structuredClone(sentItems())).not.toThrow();
+      specClock.tick(1);
+      assert.deepEqual(
+        sentItems().map((item) => item.keystrokes),
+        [["ctrl-b"], [], ["ctrl-c"]],
+      );
+      assert.equal(sentItems()[2].keyBindingTarget, undefined);
+      assert.equal(sentItems()[2].keyBindingCommand, undefined);
+      assert.doesNotThrow(() => structuredClone(sentItems()));
     });
 
     it("omits shortcuts that conflict with AltGraph characters on macOS", () => {
@@ -551,23 +589,26 @@ describe("MenuManager", function () {
       addBindings({
         ".native-menu-target": { "alt-b": "b", "alt-shift-c": "c", "alt-cmd-d": "d" },
       });
-      advanceClock(1);
-      expect(sentItems().map((item) => item.keystrokes)).toEqual([[], [], ["alt-cmd-d"]]);
+      specClock.tick(1);
+      assert.deepEqual(
+        sentItems().map((item) => item.keystrokes),
+        [[], [], ["alt-cmd-d"]],
+      );
     });
 
-    it("refreshes native availability after command registration and removal", () => {
+    it("refreshes native availability after command registration and removal", (t) => {
       menu.add([{ label: "Actions", submenu: [{ label: "Later", command: "native-menu:later" }] }]);
-      advanceClock(1);
-      expect(sentItems()[0].enabled).toBe(false);
-      const changed = jasmine.createSpy("changed");
+      specClock.tick(1);
+      assert.equal(sentItems()[0].enabled, false);
+      const changed = t.mock.fn();
       const subscription = menu.onDidChange(changed);
       const later = lumine.commands.add(target, "native-menu:later", () => {});
-      advanceClock(1);
-      expect(sentItems()[0].enabled).toBe(true);
+      specClock.tick(1);
+      assert.equal(sentItems()[0].enabled, true);
       later.dispose();
-      advanceClock(1);
-      expect(sentItems()[0].enabled).toBe(false);
-      expect(changed).not.toHaveBeenCalled();
+      specClock.tick(1);
+      assert.equal(sentItems()[0].enabled, false);
+      assert.equal(changed.mock.callCount(), 0);
       subscription.dispose();
     });
 
@@ -579,27 +620,27 @@ describe("MenuManager", function () {
           submenu: [{ label: "Scoped", command: "b", scope: ".native-menu-target" }],
         },
       ]);
-      advanceClock(1);
-      expect(sentItems()[0].enabled).toBe(true);
+      specClock.tick(1);
+      assert.equal(sentItems()[0].enabled, true);
       target.className = "changed-context";
       await Promise.resolve();
-      advanceClock(1);
-      expect(sentItems()[0].enabled).toBe(false);
+      specClock.tick(1);
+      assert.equal(sentItems()[0].enabled, false);
     });
 
-    it("releases a cancelled session on a genuine later focus change", () => {
+    it("releases a cancelled session on a genuine later focus change", (t) => {
       attachDocument();
       menu.beginNativeMenu(document);
       menu.endNativeMenu();
       const other = document.createElement("button");
       document.body.appendChild(other);
-      const handler = jasmine.createSpy("other target command");
+      const handler = t.mock.fn();
       const registration = lumine.commands.add(other, "native-menu:other", handler);
       try {
         other.focus();
         menu.dispatchNativeMenuCommand("native-menu:other", null, {}, document);
-        expect(handler).toHaveBeenCalledTimes(1);
-        expect(handler.calls.mostRecent().args[0].target).toBe(other);
+        assert.equal(handler.mock.callCount(), 1);
+        assert.equal(handler.mock.calls.at(-1).arguments[0].target, other);
       } finally {
         registration.dispose();
         other.remove();
@@ -614,14 +655,14 @@ describe("MenuManager", function () {
       attachDocument();
       try {
         menuBar.focus();
-        expect(document.activeElement).toBe(menuBar.buttons[0].element);
+        assert.equal(document.activeElement, menuBar.buttons[0].element);
         await Promise.resolve();
-        advanceClock(1);
-        expect(sentItems()[0].enabled).toBe(true);
+        specClock.tick(1);
+        assert.equal(sentItems()[0].enabled, true);
         menu.beginNativeMenu(document);
         menu.update();
-        advanceClock(1);
-        expect(sentItems()[0].enabled).toBe(true);
+        specClock.tick(1);
+        assert.equal(sentItems()[0].enabled, true);
       } finally {
         menuBar.destroy();
       }
@@ -630,8 +671,8 @@ describe("MenuManager", function () {
     it("cancels a pending browser-process update when destroyed", () => {
       menu.update();
       menu.destroy();
-      advanceClock(1);
-      expect(menu.sendToBrowserProcess).not.toHaveBeenCalled();
+      specClock.tick(1);
+      assert.equal(menu.sendToBrowserProcess.mock.callCount(), 0);
     });
   });
   describe("core-owned menu layout", () => {
@@ -651,23 +692,25 @@ describe("MenuManager", function () {
         },
       ]);
       const items = fileMenu();
-      expect(items.at(-1).command).toBe("pane:close");
-      expect(items.findIndex((item) => item.command === "fixture:new")).toBeLessThan(
-        items.findIndex((item) => item.command === "fixture:open"),
+      assert.equal(items.at(-1).command, "pane:close");
+      assert.ok(
+        items.findIndex((item) => item.command === "fixture:new") <
+          items.findIndex((item) => item.command === "fixture:open"),
       );
-      expect(items.findIndex((item) => item.command === "fixture:unknown")).toBeLessThan(
-        items.findIndex((item) => item.command === "core:close"),
+      assert.ok(
+        items.findIndex((item) => item.command === "fixture:unknown") <
+          items.findIndex((item) => item.command === "core:close"),
       );
       disposable.dispose();
-      expect(fileMenu()).toEqual(initial);
-      expect(JSON.stringify(menu.getTemplate())).not.toContain('"groupOrder"');
+      assert.deepEqual(fileMenu(), initial);
+      assert.ok(!JSON.stringify(menu.getTemplate()).includes('"groupOrder"'));
     });
   });
 
-  it("updates the application menu when a keymap is reloaded", function () {
-    spyOn(menu, "update");
+  it("updates the application menu when a keymap is reloaded", function (t) {
+    t.mock.method(menu, "update", () => {});
     const keymapPath = path.join(
-      __dirname,
+      require("node:path").resolve(__dirname, "../../spec"),
       "fixtures",
       "packages",
       "package-with-keymaps",
@@ -675,6 +718,6 @@ describe("MenuManager", function () {
       "keymap-1.json",
     );
     lumine.keymaps.reloadKeymap(keymapPath);
-    expect(menu.update).toHaveBeenCalled();
+    assert.notEqual(menu.update.mock.callCount(), 0);
   });
 });

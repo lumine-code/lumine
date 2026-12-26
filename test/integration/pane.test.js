@@ -1,11 +1,16 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant } = require("@lumine-code/underscore-plus");
+const specClock = require("../../spec/helpers/test-clock")();
 const { extend } = require("@lumine-code/underscore-plus");
 const { Emitter } = require("@lumine-code/event-kit");
 const fs = require("fs");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
-const Pane = require("../src/pane");
-const PaneContainer = require("../src/pane-container");
-const { conditionPromise, timeoutPromise } = require("./helpers/async-spec-helpers");
+const Pane = require("../../src/pane");
+const PaneContainer = require("../../src/pane-container");
+const { conditionPromise, timeoutPromise } = require("../../spec/helpers/async-spec-helpers");
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -76,9 +81,9 @@ describe("Pane", () => {
     }
   }
 
-  beforeEach(() => {
-    confirm = spyOn(lumine.applicationDelegate, "confirm");
-    showSaveDialog = spyOn(lumine.applicationDelegate, "showSaveDialog");
+  beforeEach((t) => {
+    confirm = t.mock.method(lumine.applicationDelegate, "confirm", () => {});
+    showSaveDialog = t.mock.method(lumine.applicationDelegate, "showSaveDialog", () => {});
     deserializerDisposable = lumine.deserializers.add(Item);
   });
 
@@ -101,13 +106,13 @@ describe("Pane", () => {
   describe("construction", () => {
     it("sets the active item to the first item", () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B")] }));
-      expect(pane.getActiveItem()).toBe(pane.itemAtIndex(0));
+      assert.equal(pane.getActiveItem(), pane.itemAtIndex(0));
     });
 
     it("compacts the items array", () => {
       const pane = new Pane(paneParams({ items: [undefined, new Item("A"), null, new Item("B")] }));
-      expect(pane.getItems().length).toBe(2);
-      expect(pane.getActiveItem()).toBe(pane.itemAtIndex(0));
+      assert.equal(pane.getItems().length, 2);
+      assert.equal(pane.getActiveItem(), pane.itemAtIndex(0));
     });
   });
 
@@ -123,17 +128,17 @@ describe("Pane", () => {
         pane.activate();
         pane.splitRight();
 
-        expect(observed).toEqual([true, false]);
+        assert.deepEqual(observed, [true, false]);
       } finally {
         subscription.dispose();
         container.destroy();
       }
     });
 
-    it("allows disposal before the pane receives its container", () => {
+    it("allows disposal before the pane receives its container", (t) => {
       const pane = new Pane(paneParams());
       const container = new PaneContainer(paneParams());
-      const callback = jasmine.createSpy("active changed");
+      const callback = t.mock.fn();
       const subscription = pane.onDidChangeActive(callback);
       subscription.dispose();
 
@@ -141,7 +146,7 @@ describe("Pane", () => {
         container.setRoot(pane);
         pane.activate();
 
-        expect(callback).not.toHaveBeenCalled();
+        assert.equal(callback.mock.callCount(), 0);
       } finally {
         container.destroy();
       }
@@ -162,11 +167,11 @@ describe("Pane", () => {
     });
 
     it("changes the active pane on the container", () => {
-      expect(container.getActivePane()).toBe(pane2);
+      assert.equal(container.getActivePane(), pane2);
       pane1.activate();
-      expect(container.getActivePane()).toBe(pane1);
+      assert.equal(container.getActivePane(), pane1);
       pane2.activate();
-      expect(container.getActivePane()).toBe(pane2);
+      assert.equal(container.getActivePane(), pane2);
     });
 
     it("invokes ::onDidChangeActivePane observers on the container", () => {
@@ -177,7 +182,7 @@ describe("Pane", () => {
       pane1.activate();
       pane2.activate();
       pane1.activate();
-      expect(observed).toEqual([pane1, pane2, pane1]);
+      assert.deepEqual(observed, [pane1, pane2, pane1]);
     });
 
     it("invokes ::onDidChangeActive observers on the relevant panes", () => {
@@ -185,7 +190,7 @@ describe("Pane", () => {
       pane1.onDidChangeActive((active) => observed.push(active));
       pane1.activate();
       pane2.activate();
-      expect(observed).toEqual([true, false]);
+      assert.deepEqual(observed, [true, false]);
     });
 
     it("invokes ::onDidActivate() observers", () => {
@@ -194,7 +199,7 @@ describe("Pane", () => {
       pane1.activate();
       pane1.activate();
       pane2.activate();
-      expect(eventCount).toBe(2);
+      assert.equal(eventCount, 2);
     });
 
     it("leaves only the activated pane claiming focus", () => {
@@ -204,12 +209,12 @@ describe("Pane", () => {
       // or every pane the container has ever activated keeps claiming focus
       // and steals it back the next time its element is reparented.
       pane1.activate();
-      expect(pane1.isFocused()).toBe(true);
-      expect(pane2.isFocused()).toBe(false);
+      assert.equal(pane1.isFocused(), true);
+      assert.equal(pane2.isFocused(), false);
 
       pane2.activate();
-      expect(pane1.isFocused()).toBe(false);
-      expect(pane2.isFocused()).toBe(true);
+      assert.equal(pane1.isFocused(), false);
+      assert.equal(pane2.isFocused(), true);
     });
   });
 
@@ -219,7 +224,7 @@ describe("Pane", () => {
       const [item1, item2] = pane.getItems();
       const item3 = new Item("C");
       pane.addItem(item3, { index: 1 });
-      expect(pane.getItems()).toEqual([item1, item3, item2]);
+      assert.deepEqual(pane.getItems(), [item1, item3, item2]);
     });
 
     it("adds the item after the active item if no index is provided", () => {
@@ -228,14 +233,14 @@ describe("Pane", () => {
       pane.activateItem(item2);
       const item4 = new Item("D");
       pane.addItem(item4);
-      expect(pane.getItems()).toEqual([item1, item2, item4, item3]);
+      assert.deepEqual(pane.getItems(), [item1, item2, item4, item3]);
     });
 
     it("sets the active item after adding the first item", () => {
       const pane = new Pane(paneParams());
       const item = new Item("A");
       pane.addItem(item);
-      expect(pane.getActiveItem()).toBe(item);
+      assert.equal(pane.getActiveItem(), item);
     });
 
     it("invokes ::onDidAddItem() observers", () => {
@@ -245,7 +250,7 @@ describe("Pane", () => {
 
       const item = new Item("C");
       pane.addItem(item, { index: 1 });
-      expect(events).toEqual([{ item, index: 1, moved: false }]);
+      assert.deepEqual(events, [{ item, index: 1, moved: false }]);
     });
 
     it("throws an exception if the item is already present on a pane", () => {
@@ -257,7 +262,7 @@ describe("Pane", () => {
       const pane1 = container.getActivePane();
       pane1.addItem(item);
       const pane2 = pane1.splitRight();
-      expect(() => pane2.addItem(item)).toThrow();
+      assert.throws(() => pane2.addItem(item));
     });
 
     // The container's registry is what raises that exception, and a move takes
@@ -275,20 +280,20 @@ describe("Pane", () => {
       const pane2 = pane1.splitRight();
 
       pane1.removeItem(item, true);
-      expect(() => pane2.addItem(item)).not.toThrow();
-      expect(pane2.getItems()).toEqual([item]);
+      assert.doesNotThrow(() => pane2.addItem(item));
+      assert.deepEqual(pane2.getItems(), [item]);
 
       // And it is registered again where it landed.
       pane2.removeItem(item, false);
       pane2.addItem(item);
-      expect(() => pane1.addItem(item)).toThrow();
+      assert.throws(() => pane1.addItem(item));
     });
 
     it("throws an exception if the item isn't an object", () => {
       const pane = new Pane(paneParams({ items: [] }));
-      expect(() => pane.addItem(null)).toThrow();
-      expect(() => pane.addItem("foo")).toThrow();
-      expect(() => pane.addItem(1)).toThrow();
+      assert.throws(() => pane.addItem(null));
+      assert.throws(() => pane.addItem("foo"));
+      assert.throws(() => pane.addItem(1));
     });
 
     it("destroys any existing pending item", () => {
@@ -299,36 +304,36 @@ describe("Pane", () => {
       pane.addItem(itemA, { pending: false });
       pane.addItem(itemB, { pending: true });
       pane.addItem(itemC, { pending: false });
-      expect(itemB.isDestroyed()).toBe(true);
+      assert.equal(itemB.isDestroyed(), true);
     });
 
-    it("keeps the existing pending item unselected when adding a permanent tab in the background", () => {
+    it("keeps the existing pending item unselected when adding a permanent tab in the background", (t) => {
       const active = new Item("active");
       const preview = new Item("preview");
       const background = new Item("background");
       const pane = new Pane(paneParams({ items: [active] }));
       pane.addItem(preview, { pending: true });
-      const terminated = jasmine.createSpy("preview terminated");
-      const activeChanged = jasmine.createSpy("active item changed");
+      const terminated = t.mock.fn();
+      const activeChanged = t.mock.fn();
       pane.onItemDidTerminatePendingState(terminated);
       pane.onDidChangeActiveItem(activeChanged);
 
       pane.addItem(background, { preservePending: true });
 
-      expect(pane.getItems()).toEqual([active, background, preview]);
-      expect(pane.getActiveItem()).toBe(active);
-      expect(pane.getPendingItem()).toBe(preview);
-      expect(preview.isDestroyed()).toBeFalse();
-      expect(terminated).not.toHaveBeenCalled();
-      expect(activeChanged).not.toHaveBeenCalled();
+      assert.deepEqual(pane.getItems(), [active, background, preview]);
+      assert.equal(pane.getActiveItem(), active);
+      assert.equal(pane.getPendingItem(), preview);
+      assert.equal(preview.isDestroyed(), false);
+      assert.equal(terminated.mock.callCount(), 0);
+      assert.equal(activeChanged.mock.callCount(), 0);
 
       const foreground = new Item("foreground");
       pane.activateItem(foreground, { preservePending: true });
-      expect(pane.getActiveItem()).toBe(foreground);
-      expect(pane.getPendingItem()).toBe(preview);
+      assert.equal(pane.getActiveItem(), foreground);
+      assert.equal(pane.getPendingItem(), preview);
       pane.activateItem(preview, { preservePending: true });
-      expect(pane.getActiveItem()).toBe(preview);
-      expect(pane.getPendingItem()).toBe(preview);
+      assert.equal(pane.getActiveItem(), preview);
+      assert.equal(pane.getPendingItem(), preview);
     });
 
     it("still replaces the preview when the incoming item is pending", () => {
@@ -339,9 +344,9 @@ describe("Pane", () => {
 
       pane.addItem(next, { pending: true, preservePending: true });
 
-      expect(pane.getItems()).toEqual([next]);
-      expect(pane.getPendingItem()).toBe(next);
-      expect(previous.isDestroyed()).toBeTrue();
+      assert.deepEqual(pane.getItems(), [next]);
+      assert.equal(pane.getPendingItem(), next);
+      assert.equal(previous.isDestroyed(), true);
     });
 
     it("adds the new item before destroying any existing pending item", () => {
@@ -362,29 +367,29 @@ describe("Pane", () => {
 
       pane.addItem(itemB);
 
-      expect(eventOrder).toEqual(["add", "remove"]);
+      assert.deepEqual(eventOrder, ["add", "remove"]);
     });
 
-    it("subscribes to be notified when item terminates its pending state", () => {
+    it("subscribes to be notified when item terminates its pending state", (t) => {
       const fakeDisposable = { dispose: () => {} };
-      const spy = jasmine.createSpy("onDidTerminatePendingState").and.returnValue(fakeDisposable);
+      const spy = t.mock.fn(() => fakeDisposable);
 
       const pane = new Pane(paneParams({ items: [] }));
       const item = { canCopy: () => false, getTitle: () => "", onDidTerminatePendingState: spy };
       pane.addItem(item);
 
-      expect(spy).toHaveBeenCalled();
+      assert.notEqual(spy.mock.callCount(), 0);
     });
 
-    it("subscribes to be notified when item is destroyed", () => {
+    it("subscribes to be notified when item is destroyed", (t) => {
       const fakeDisposable = { dispose: () => {} };
-      const spy = jasmine.createSpy("onDidDestroy").and.returnValue(fakeDisposable);
+      const spy = t.mock.fn(() => fakeDisposable);
 
       const pane = new Pane(paneParams({ items: [] }));
       const item = { canCopy: () => false, getTitle: () => "", onDidDestroy: spy };
       pane.addItem(item);
 
-      expect(spy).toHaveBeenCalled();
+      assert.notEqual(spy.mock.callCount(), 0);
     });
   });
 
@@ -396,23 +401,23 @@ describe("Pane", () => {
     });
 
     it("changes the active item to the current item", () => {
-      expect(pane.getActiveItem()).toBe(pane.itemAtIndex(0));
+      assert.equal(pane.getActiveItem(), pane.itemAtIndex(0));
       pane.activateItem(pane.itemAtIndex(1));
-      expect(pane.getActiveItem()).toBe(pane.itemAtIndex(1));
+      assert.equal(pane.getActiveItem(), pane.itemAtIndex(1));
     });
 
     it("adds the given item if it isn't present in ::items", () => {
       const item = new Item("C");
       pane.activateItem(item);
-      expect(pane.getItems().includes(item)).toBe(true);
-      expect(pane.getActiveItem()).toBe(item);
+      assert.equal(pane.getItems().includes(item), true);
+      assert.equal(pane.getActiveItem(), item);
     });
 
     it("invokes ::onDidChangeActiveItem() observers", () => {
       const observed = [];
       pane.onDidChangeActiveItem((item) => observed.push(item));
       pane.activateItem(pane.itemAtIndex(1));
-      expect(observed).toEqual([pane.itemAtIndex(1)]);
+      assert.deepEqual(observed, [pane.itemAtIndex(1)]);
     });
 
     describe("when the item being activated is pending", () => {
@@ -426,16 +431,25 @@ describe("Pane", () => {
 
       it("replaces the active item if it is pending", () => {
         pane.activateItem(itemC, { pending: true });
-        expect(pane.getItems().map((item) => item.name)).toEqual(["A", "C", "B"]);
+        assert.deepEqual(
+          pane.getItems().map((item) => item.name),
+          ["A", "C", "B"],
+        );
         pane.activateItem(itemD, { pending: true });
-        expect(pane.getItems().map((item) => item.name)).toEqual(["A", "D", "B"]);
+        assert.deepEqual(
+          pane.getItems().map((item) => item.name),
+          ["A", "D", "B"],
+        );
       });
 
       it("adds the item after the active item if it is not pending", () => {
         pane.activateItem(itemC, { pending: true });
         pane.activateItemAtIndex(2);
         pane.activateItem(itemD, { pending: true });
-        expect(pane.getItems().map((item) => item.name)).toEqual(["A", "B", "D"]);
+        assert.deepEqual(
+          pane.getItems().map((item) => item.name),
+          ["A", "B", "D"],
+        );
       });
     });
   });
@@ -448,9 +462,9 @@ describe("Pane", () => {
     });
 
     it("changes the pending item", () => {
-      expect(pane.getPendingItem()).toBeNull();
+      assert.equal(pane.getPendingItem(), null);
       pane.setPendingItem("fake item");
-      expect(pane.getPendingItem()).toEqual("fake item");
+      assert.deepEqual(pane.getPendingItem(), "fake item");
     });
   });
 
@@ -459,9 +473,9 @@ describe("Pane", () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B")] }));
       const [itemA] = pane.getItems();
       pane.activateItem(itemA);
-      expect(pane.getPendingItem()).toBeNull();
+      assert.equal(pane.getPendingItem(), null);
       pane.togglePendingItem();
-      expect(pane.getPendingItem()).toBe(itemA);
+      assert.equal(pane.getPendingItem(), itemA);
     });
 
     it("clears the pending item when the active item is already pending", () => {
@@ -470,7 +484,7 @@ describe("Pane", () => {
       pane.activateItem(itemA);
       pane.setPendingItem(itemA);
       pane.togglePendingItem();
-      expect(pane.getPendingItem()).toBeNull();
+      assert.equal(pane.getPendingItem(), null);
     });
 
     it("clears the pending item once a re-pended item changes", () => {
@@ -481,13 +495,13 @@ describe("Pane", () => {
       // Terminate once so the item's own one-shot flag would no longer fire.
       pane.togglePendingItem();
       itemA.terminatePendingState();
-      expect(pane.getPendingItem()).toBeNull();
+      assert.equal(pane.getPendingItem(), null);
 
       // Re-pend and confirm a subsequent change still clears the pending state.
       pane.togglePendingItem();
-      expect(pane.getPendingItem()).toBe(itemA);
+      assert.equal(pane.getPendingItem(), itemA);
       itemA.change();
-      expect(pane.getPendingItem()).toBeNull();
+      assert.equal(pane.getPendingItem(), null);
     });
   });
 
@@ -498,17 +512,17 @@ describe("Pane", () => {
       const becamePending = [];
       pane.onItemDidBecomePendingState((item) => becamePending.push(item));
       pane.setPendingItem(itemA);
-      expect(becamePending).toEqual([itemA]);
+      assert.deepEqual(becamePending, [itemA]);
     });
 
-    it("is not called when the pending item is cleared", () => {
+    it("is not called when the pending item is cleared", (t) => {
       const pane = new Pane(paneParams({ items: [new Item("A")] }));
       const [itemA] = pane.getItems();
       pane.setPendingItem(itemA);
-      const spy = jasmine.createSpy("onItemDidBecomePendingState");
+      const spy = t.mock.fn();
       pane.onItemDidBecomePendingState(spy);
       pane.clearPendingItem();
-      expect(spy).not.toHaveBeenCalled();
+      assert.equal(spy.mock.callCount(), 0);
     });
   });
 
@@ -525,26 +539,26 @@ describe("Pane", () => {
       pane.setPendingItem("fake item one");
       pane.onItemDidTerminatePendingState(function (item) {
         callbackCalled = true;
-        expect(item).toEqual("fake item one");
+        assert.deepEqual(item, "fake item one");
       });
       pane.setPendingItem("fake item two");
-      expect(callbackCalled).toBeTruthy();
+      assert.ok(callbackCalled);
     });
 
     it("has access to the new pending item via ::getPendingItem", () => {
       pane.setPendingItem("fake item one");
       pane.onItemDidTerminatePendingState(function (_item) {
         callbackCalled = true;
-        expect(pane.getPendingItem()).toEqual("fake item two");
+        assert.deepEqual(pane.getPendingItem(), "fake item two");
       });
       pane.setPendingItem("fake item two");
-      expect(callbackCalled).toBeTruthy();
+      assert.ok(callbackCalled);
     });
 
-    it("isn't called when a pending item is replaced with a new one", async () => {
+    it("isn't called when a pending item is replaced with a new one", async (t) => {
       pane = null;
-      const pendingSpy = jasmine.createSpy("onItemDidTerminatePendingState");
-      const destroySpy = jasmine.createSpy("onWillDestroyItem");
+      const pendingSpy = t.mock.fn();
+      const destroySpy = t.mock.fn();
 
       await lumine.workspace.open("sample.txt", { pending: true });
       pane = lumine.workspace.getActivePane();
@@ -554,8 +568,8 @@ describe("Pane", () => {
 
       await lumine.workspace.open("sample.js", { pending: true });
 
-      expect(destroySpy).toHaveBeenCalled();
-      expect(pendingSpy).not.toHaveBeenCalled();
+      assert.notEqual(destroySpy.mock.callCount(), 0);
+      assert.equal(pendingSpy.mock.callCount(), 0);
     });
   });
 
@@ -570,27 +584,27 @@ describe("Pane", () => {
       pane.itemStack = [item3, item1, item2, item5, item4];
 
       pane.activateItem(item4);
-      expect(pane.getActiveItem()).toBe(item4);
+      assert.equal(pane.getActiveItem(), item4);
       pane.activateNextRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item5);
+      assert.equal(pane.getActiveItem(), item5);
       pane.activateNextRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item2);
+      assert.equal(pane.getActiveItem(), item2);
       pane.activatePreviousRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item5);
+      assert.equal(pane.getActiveItem(), item5);
       pane.activatePreviousRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item4);
+      assert.equal(pane.getActiveItem(), item4);
       pane.activatePreviousRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item3);
+      assert.equal(pane.getActiveItem(), item3);
       pane.activatePreviousRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.activateNextRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item3);
+      assert.equal(pane.getActiveItem(), item3);
       pane.activateNextRecentlyUsedItem();
-      expect(pane.getActiveItem()).toBe(item4);
+      assert.equal(pane.getActiveItem(), item4);
       pane.activateNextRecentlyUsedItem();
       pane.moveActiveItemToTopOfStack();
-      expect(pane.getActiveItem()).toBe(item5);
-      expect(pane.itemStack[4]).toBe(item5);
+      assert.equal(pane.getActiveItem(), item5);
+      assert.equal(pane.itemStack[4], item5);
     });
   });
 
@@ -599,15 +613,15 @@ describe("Pane", () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B"), new Item("C")] }));
       const [item1, item2, item3] = pane.getItems();
 
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.activatePreviousItem();
-      expect(pane.getActiveItem()).toBe(item3);
+      assert.equal(pane.getActiveItem(), item3);
       pane.activatePreviousItem();
-      expect(pane.getActiveItem()).toBe(item2);
+      assert.equal(pane.getActiveItem(), item2);
       pane.activateNextItem();
-      expect(pane.getActiveItem()).toBe(item3);
+      assert.equal(pane.getActiveItem(), item3);
       pane.activateNextItem();
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
     });
   });
 
@@ -616,9 +630,9 @@ describe("Pane", () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B"), new Item("C")] }));
       const [item1, , item3] = pane.getItems();
 
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.activateLastItem();
-      expect(pane.getActiveItem()).toBe(item3);
+      assert.equal(pane.getActiveItem(), item3);
     });
   });
 
@@ -628,17 +642,17 @@ describe("Pane", () => {
       const [item1, item2, item3] = pane.getItems();
 
       pane.activateItemAtIndex(0);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.moveItemLeft();
-      expect(pane.getItems()).toEqual([item1, item2, item3]);
+      assert.deepEqual(pane.getItems(), [item1, item2, item3]);
       pane.moveItemRight();
-      expect(pane.getItems()).toEqual([item2, item1, item3]);
+      assert.deepEqual(pane.getItems(), [item2, item1, item3]);
       pane.moveItemLeft();
-      expect(pane.getItems()).toEqual([item1, item2, item3]);
+      assert.deepEqual(pane.getItems(), [item1, item2, item3]);
       pane.activateItemAtIndex(2);
-      expect(pane.getActiveItem()).toBe(item3);
+      assert.equal(pane.getActiveItem(), item3);
       pane.moveItemRight();
-      expect(pane.getItems()).toEqual([item1, item2, item3]);
+      assert.deepEqual(pane.getItems(), [item1, item2, item3]);
     });
   });
 
@@ -647,17 +661,17 @@ describe("Pane", () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B"), new Item("C")] }));
       const [item1, item2, item3] = pane.getItems();
       pane.activateItemAtIndex(2);
-      expect(pane.getActiveItem()).toBe(item3);
+      assert.equal(pane.getActiveItem(), item3);
       pane.activateItemAtIndex(1);
-      expect(pane.getActiveItem()).toBe(item2);
+      assert.equal(pane.getActiveItem(), item2);
       pane.activateItemAtIndex(0);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
 
       // Doesn't fail with out-of-bounds indices
       pane.activateItemAtIndex(100);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.activateItemAtIndex(-1);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
     });
   });
 
@@ -670,33 +684,33 @@ describe("Pane", () => {
     });
 
     it("removes the item from the items list and destroys it", () => {
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.destroyItem(item2);
-      expect(pane.getItems().includes(item2)).toBe(false);
-      expect(item2.isDestroyed()).toBe(true);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getItems().includes(item2), false);
+      assert.equal(item2.isDestroyed(), true);
+      assert.equal(pane.getActiveItem(), item1);
 
       pane.destroyItem(item1);
-      expect(pane.getItems().includes(item1)).toBe(false);
-      expect(item1.isDestroyed()).toBe(true);
+      assert.equal(pane.getItems().includes(item1), false);
+      assert.equal(item1.isDestroyed(), true);
     });
 
     it("removes the item from the itemStack", () => {
       pane.itemStack = [item2, item3, item1];
 
       pane.activateItem(item1);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.destroyItem(item3);
-      expect(pane.itemStack).toEqual([item2, item1]);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.deepEqual(pane.itemStack, [item2, item1]);
+      assert.equal(pane.getActiveItem(), item1);
 
       pane.destroyItem(item1);
-      expect(pane.itemStack).toEqual([item2]);
-      expect(pane.getActiveItem()).toBe(item2);
+      assert.deepEqual(pane.itemStack, [item2]);
+      assert.equal(pane.getActiveItem(), item2);
 
       pane.destroyItem(item2);
-      expect(pane.itemStack).toEqual([]);
-      expect(pane.getActiveItem()).toBeUndefined();
+      assert.deepEqual(pane.itemStack, []);
+      assert.equal(pane.getActiveItem(), undefined);
     });
 
     it("does nothing if prevented", () => {
@@ -711,79 +725,79 @@ describe("Pane", () => {
       pane.itemStack = [item2, item3, item1];
 
       pane.activateItem(item1);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.equal(pane.getActiveItem(), item1);
       pane.destroyItem(item3);
-      expect(pane.itemStack).toEqual([item2, item3, item1]);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.deepEqual(pane.itemStack, [item2, item3, item1]);
+      assert.equal(pane.getActiveItem(), item1);
 
       pane.destroyItem(item1);
-      expect(pane.itemStack).toEqual([item2, item3, item1]);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.deepEqual(pane.itemStack, [item2, item3, item1]);
+      assert.equal(pane.getActiveItem(), item1);
 
       pane.destroyItem(item2);
-      expect(pane.itemStack).toEqual([item2, item3, item1]);
-      expect(pane.getActiveItem()).toBe(item1);
+      assert.deepEqual(pane.itemStack, [item2, item3, item1]);
+      assert.equal(pane.getActiveItem(), item1);
     });
 
     it("invokes ::onWillDestroyItem() and PaneContainer::onWillDestroyPaneItem observers before destroying the item", async () => {
-      jasmine.useRealClock();
+      specClock.useRealClock();
       pane.container = new PaneContainer({ config: lumine.config, confirm });
       const events = [];
 
       pane.onWillDestroyItem(async (event) => {
-        expect(item2.isDestroyed()).toBe(false);
+        assert.equal(item2.isDestroyed(), false);
         await timeoutPromise(50);
-        expect(item2.isDestroyed()).toBe(false);
+        assert.equal(item2.isDestroyed(), false);
         events.push(["will-destroy-item", event]);
       });
 
       pane.container.onWillDestroyPaneItem(async (event) => {
-        expect(item2.isDestroyed()).toBe(false);
+        assert.equal(item2.isDestroyed(), false);
         await timeoutPromise(50);
-        expect(item2.isDestroyed()).toBe(false);
+        assert.equal(item2.isDestroyed(), false);
         events.push(["will-destroy-pane-item", event]);
       });
 
       await pane.destroyItem(item2);
-      expect(item2.isDestroyed()).toBe(true);
+      assert.equal(item2.isDestroyed(), true);
 
-      expect(events[0][0]).toEqual("will-destroy-item");
-      expect(events[0][1].item).toEqual(item2);
-      expect(events[0][1].index).toEqual(1);
+      assert.deepEqual(events[0][0], "will-destroy-item");
+      assert.deepEqual(events[0][1].item, item2);
+      assert.deepEqual(events[0][1].index, 1);
 
-      expect(events[1][0]).toEqual("will-destroy-pane-item");
-      expect(events[1][1].item).toEqual(item2);
-      expect(events[1][1].index).toEqual(1);
-      expect(typeof events[1][1].prevent).toEqual("function");
-      expect(events[1][1].pane).toEqual(pane);
+      assert.deepEqual(events[1][0], "will-destroy-pane-item");
+      assert.deepEqual(events[1][1].item, item2);
+      assert.deepEqual(events[1][1].index, 1);
+      assert.deepEqual(typeof events[1][1].prevent, "function");
+      assert.deepEqual(events[1][1].pane, pane);
     });
 
     for (const waitFor of ["listener", "save prompt"]) {
-      it(`does not destroy an item moved to another pane during an asynchronous ${waitFor}`, async () => {
+      it(`does not destroy an item moved to another pane during an asynchronous ${waitFor}`, async (t) => {
         let resumeDestroy;
         const pending = new Promise((resolve) => {
           resumeDestroy = resolve;
         });
         const subscription = waitFor === "listener" ? pane.onWillDestroyItem(() => pending) : null;
         if (waitFor === "save prompt") {
-          spyOn(pane, "shouldPromptToSaveItem").and.returnValue(true);
-          spyOn(pane, "promptToSaveItem").and.returnValue(pending);
+          t.mock.method(pane, "shouldPromptToSaveItem", () => true);
+          t.mock.method(pane, "promptToSaveItem", () => pending);
         }
         const destination = new Pane(paneParams());
         const closing = pane.destroyItem(item2);
         pane.moveItemToPane(item2, destination, 0);
         resumeDestroy(true);
 
-        expect(await closing).toBe(false);
-        expect(item2.isDestroyed()).toBe(false);
-        expect(pane.getItems()).toEqual([item1, item3]);
-        expect(destination.getItems()).toEqual([item2]);
+        assert.equal(await closing, false);
+        assert.equal(item2.isDestroyed(), false);
+        assert.deepEqual(pane.getItems(), [item1, item3]);
+        assert.deepEqual(destination.getItems(), [item2]);
         subscription?.dispose();
         destination.destroy();
       });
     }
 
-    it("does not destroy an item again after it was destroyed while a close listener awaited", async () => {
+    it("does not destroy an item again after it was destroyed while a close listener awaited", async (t) => {
       let resumeDestroy;
       const subscription = pane.onWillDestroyItem(
         () =>
@@ -791,14 +805,14 @@ describe("Pane", () => {
             resumeDestroy = resolve;
           }),
       );
-      const destroy = spyOn(item2, "destroy").and.callThrough();
+      const destroy = t.mock.method(item2, "destroy");
       const closing = pane.destroyItem(item2);
       item2.destroy();
       resumeDestroy();
 
-      expect(await closing).toBe(false);
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(pane.getItems()).toEqual([item1, item3]);
+      assert.equal(await closing, false);
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.deepEqual(pane.getItems(), [item1, item3]);
       subscription.dispose();
     });
 
@@ -806,41 +820,43 @@ describe("Pane", () => {
       const events = [];
       pane.onWillRemoveItem((event) => events.push(event));
       pane.destroyItem(item2);
-      expect(events).toEqual([{ item: item2, index: 1, moved: false, destroyed: true }]);
+      assert.deepEqual(events, [{ item: item2, index: 1, moved: false, destroyed: true }]);
     });
 
     it("invokes ::onDidRemoveItem() observers", () => {
       const events = [];
       pane.onDidRemoveItem((event) => events.push(event));
       pane.destroyItem(item2);
-      expect(events).toEqual([{ item: item2, index: 1, moved: false, destroyed: true }]);
+      assert.deepEqual(events, [{ item: item2, index: 1, moved: false, destroyed: true }]);
     });
 
     describe("when the destroyed item is the active item and is the first item", () => {
       it("activates the next item", () => {
-        expect(pane.getActiveItem()).toBe(item1);
+        assert.equal(pane.getActiveItem(), item1);
         pane.destroyItem(item1);
-        expect(pane.getActiveItem()).toBe(item2);
+        assert.equal(pane.getActiveItem(), item2);
       });
     });
 
     describe("when the destroyed item is the active item and is not the first item", () => {
-      beforeEach(() => pane.activateItem(item2));
+      beforeEach(() => {
+        return pane.activateItem(item2);
+      });
 
       it("activates the previous item", () => {
-        expect(pane.getActiveItem()).toBe(item2);
+        assert.equal(pane.getActiveItem(), item2);
         pane.destroyItem(item2);
-        expect(pane.getActiveItem()).toBe(item1);
+        assert.equal(pane.getActiveItem(), item1);
       });
     });
 
     describe("if the item is modified", () => {
       let itemURI = null;
 
-      beforeEach(() => {
+      beforeEach((t) => {
         item1.shouldPromptToSave = () => true;
-        item1.save = jasmine.createSpy("save");
-        item1.saveAs = jasmine.createSpy("saveAs");
+        item1.save = t.mock.fn();
+        item1.saveAs = t.mock.fn();
         item1.getURI = () => itemURI;
       });
 
@@ -848,100 +864,104 @@ describe("Pane", () => {
         describe("when the item has a uri", () => {
           it("saves the item before destroying it", async () => {
             itemURI = "test";
-            confirm.and.returnValue(Promise.resolve(0));
+            confirm.mock.mockImplementation(constant(Promise.resolve(0)));
 
             const success = await pane.destroyItem(item1);
-            expect(item1.save).toHaveBeenCalled();
-            expect(pane.getItems().includes(item1)).toBe(false);
-            expect(item1.isDestroyed()).toBe(true);
-            expect(success).toBe(true);
+            assert.notEqual(item1.save.mock.callCount(), 0);
+            assert.equal(pane.getItems().includes(item1), false);
+            assert.equal(item1.isDestroyed(), true);
+            assert.equal(success, true);
           });
         });
 
         describe("when the item has no uri", () => {
           it("presents a save-as dialog, then saves the item with the given uri before removing and destroying it", async () => {
-            jasmine.useRealClock();
+            specClock.useRealClock();
 
             itemURI = null;
 
-            showSaveDialog.and.returnValue(
-              Promise.resolve({ canceled: false, filePath: "/selected/path" }),
+            showSaveDialog.mock.mockImplementation(
+              constant(Promise.resolve({ canceled: false, filePath: "/selected/path" })),
             );
-            confirm.and.returnValue(Promise.resolve(0));
+            confirm.mock.mockImplementation(constant(Promise.resolve(0)));
 
             const success = await pane.destroyItem(item1);
-            expect(showSaveDialog.calls.mostRecent().args[0]).toEqual({});
+            assert.deepEqual(showSaveDialog.mock.calls.at(-1).arguments[0], {});
 
-            await conditionPromise(() => item1.saveAs.calls.count() === 1);
-            expect(item1.saveAs).toHaveBeenCalledWith("/selected/path");
-            expect(pane.getItems().includes(item1)).toBe(false);
-            expect(item1.isDestroyed()).toBe(true);
-            expect(success).toBe(true);
+            await conditionPromise(() => item1.saveAs.mock.callCount() === 1);
+            assert.ok(
+              item1.saveAs.mock.calls.some((call) =>
+                isDeepStrictEqual(call.arguments, ["/selected/path"]),
+              ),
+            );
+            assert.equal(pane.getItems().includes(item1), false);
+            assert.equal(item1.isDestroyed(), true);
+            assert.equal(success, true);
           });
         });
       });
 
       describe("if the [Don't Save] option is selected", () => {
         it("removes and destroys the item without saving it", async () => {
-          confirm.and.returnValue(Promise.resolve(2));
+          confirm.mock.mockImplementation(constant(Promise.resolve(2)));
 
           const success = await pane.destroyItem(item1);
-          expect(item1.save).not.toHaveBeenCalled();
-          expect(pane.getItems().includes(item1)).toBe(false);
-          expect(item1.isDestroyed()).toBe(true);
-          expect(success).toBe(true);
+          assert.equal(item1.save.mock.callCount(), 0);
+          assert.equal(pane.getItems().includes(item1), false);
+          assert.equal(item1.isDestroyed(), true);
+          assert.equal(success, true);
         });
       });
 
       describe("if the [Cancel] option is selected", () => {
         it("does not save, remove, or destroy the item", async () => {
-          confirm.and.returnValue(Promise.resolve(1));
+          confirm.mock.mockImplementation(constant(Promise.resolve(1)));
 
           const success = await pane.destroyItem(item1);
-          expect(item1.save).not.toHaveBeenCalled();
-          expect(pane.getItems().includes(item1)).toBe(true);
-          expect(item1.isDestroyed()).toBe(false);
-          expect(success).toBe(false);
+          assert.equal(item1.save.mock.callCount(), 0);
+          assert.equal(pane.getItems().includes(item1), true);
+          assert.equal(item1.isDestroyed(), false);
+          assert.equal(success, false);
         });
       });
 
       describe("when force=true", () => {
         it("destroys the item immediately", async () => {
           const success = await pane.destroyItem(item1, true);
-          expect(item1.save).not.toHaveBeenCalled();
-          expect(pane.getItems().includes(item1)).toBe(false);
-          expect(item1.isDestroyed()).toBe(true);
-          expect(success).toBe(true);
+          assert.equal(item1.save.mock.callCount(), 0);
+          assert.equal(pane.getItems().includes(item1), false);
+          assert.equal(item1.isDestroyed(), true);
+          assert.equal(success, true);
         });
       });
     });
 
-    it("prompts for a generic saveable item with a dirty file state", async () => {
+    it("prompts for a generic saveable item with a dirty file state", async (t) => {
       item1.getFileState = () => "modified";
       item1.getURI = () => "test";
-      item1.save = jasmine.createSpy("save");
-      confirm.and.returnValue(Promise.resolve(2));
+      item1.save = t.mock.fn();
+      confirm.mock.mockImplementation(constant(Promise.resolve(2)));
 
-      expect(await pane.destroyItem(item1)).toBe(true);
-      expect(confirm).toHaveBeenCalled();
-      expect(item1.save).not.toHaveBeenCalled();
+      assert.equal(await pane.destroyItem(item1), true);
+      assert.notEqual(confirm.mock.callCount(), 0);
+      assert.equal(item1.save.mock.callCount(), 0);
     });
 
-    it("keeps a text editor open if it changes while saving before close", async () => {
-      jasmine.useRealClock();
+    it("keeps a text editor open if it changes while saving before close", async (t) => {
+      specClock.useRealClock();
       const file = path.join(temp.mkdirSync("lumine-close-during-save-"), "file.txt");
       fs.writeFileSync(file, "original");
       const editor = await lumine.workspace.open(file);
-      jasmine.unspy(editor, "shouldPromptToSave");
+      editor.shouldPromptToSave.mock.restore();
       const destination = lumine.workspace.paneForItem(editor);
-      spyOn(destination.getContainer().getWindow(), "confirm").and.resolveTo(0);
+      t.mock.method(destination.getContainer().getWindow(), "confirm", async () => 0);
       editor.setText("snapshot");
 
       const store = editor.getBuffer().buffer;
       const save = store.save.bind(store);
       const written = Promise.withResolvers();
       const finish = Promise.withResolvers();
-      spyOn(store, "save").and.callFake(async (...args) => {
+      t.mock.method(store, "save", async (...args) => {
         const result = await save(...args);
         written.resolve();
         await finish.promise;
@@ -951,114 +971,132 @@ describe("Pane", () => {
       const closing = destination.destroyItem(editor);
       try {
         await written.promise;
-        expect(fs.readFileSync(file, "utf8")).toBe("snapshot");
+        assert.equal(fs.readFileSync(file, "utf8"), "snapshot");
         editor.setText("newer edit");
       } finally {
         finish.resolve();
       }
 
-      expect(await closing).toBeFalse();
-      expect(destination.getItems()).toContain(editor);
+      assert.equal(await closing, false);
+      assert.ok(destination.getItems().includes(editor));
       if (editor.isDestroyed()) return;
-      expect(editor.getFileState()).toBe("modified");
-      expect(editor.getText()).toBe("newer edit");
+      assert.equal(editor.getFileState(), "modified");
+      assert.equal(editor.getText(), "newer edit");
 
-      expect(await destination.destroyItem(editor)).toBeTrue();
-      expect(fs.readFileSync(file, "utf8")).toBe("newer edit");
+      assert.equal(await destination.destroyItem(editor), true);
+      assert.equal(fs.readFileSync(file, "utf8"), "newer edit");
     });
 
-    it("keeps a tab open when its deferred save is cancelled in the conflict dialog", async () => {
+    it("keeps a tab open when its deferred save is cancelled in the conflict dialog", async (t) => {
       lumine.config.set("core.promptOnSaveConflictedFile", true);
-      const reportError = spyOn(pane, "handleSaveError");
+      const reportError = t.mock.method(pane, "handleSaveError", () => {});
       const started = Promise.withResolvers();
       const pendingEdit = Promise.withResolvers();
       let fileState = "unmodified";
-      const write = jasmine.createSpy("write");
+      const write = t.mock.fn();
       item1.getURI = () => "test";
       item1.shouldPromptToSave = () => true;
       item1.getFileState = () => fileState;
-      item1.save = jasmine.createSpy("ordinary save");
+      item1.save = t.mock.fn();
       item1.saveWithPreflight = async (beforeSave) => {
         started.resolve();
         await pendingEdit.promise;
         await beforeSave();
         write();
       };
-      confirm.and.returnValues(Promise.resolve(0), Promise.resolve(1));
+      confirm.mock.mockImplementation(
+        (
+          (values) => () =>
+            values.shift()
+        )([Promise.resolve(0), Promise.resolve(1)]),
+      );
 
       const closing = pane.destroyItem(item1);
       await started.promise;
-      expect(confirm).toHaveBeenCalledTimes(1);
+      assert.equal(confirm.mock.callCount(), 1);
       fileState = "conflicted";
       pendingEdit.resolve();
-      expect(await closing).toBeFalse();
-      expect(confirm).toHaveBeenCalledTimes(2);
-      expect(pane.getItems()).toContain(item1);
-      expect(write).not.toHaveBeenCalled();
-      expect(reportError).not.toHaveBeenCalled();
+      assert.equal(await closing, false);
+      assert.equal(confirm.mock.callCount(), 2);
+      assert.ok(pane.getItems().includes(item1));
+      assert.equal(write.mock.callCount(), 0);
+      assert.equal(reportError.mock.callCount(), 0);
     });
 
-    it("reports a deferred save write failure and keeps the tab open", async () => {
-      const addWarning = spyOn(lumine.notifications, "addWarning");
+    it("reports a deferred save write failure and keeps the tab open", async (t) => {
+      const addWarning = t.mock.method(lumine.notifications, "addWarning", () => {});
       const error = new Error("Unable to write the image");
       item1.getURI = () => "test";
       item1.shouldPromptToSave = () => true;
-      item1.save = jasmine.createSpy("ordinary save");
-      item1.saveWithPreflight = jasmine.createSpy("deferred save").and.rejectWith(error);
-      confirm.and.resolveTo(0);
-
-      expect(await pane.destroyItem(item1)).toBeFalse();
-      expect(confirm).toHaveBeenCalledTimes(1);
-      expect(showSaveDialog).not.toHaveBeenCalled();
-      expect(addWarning).toHaveBeenCalledOnceWith("Unable to save file", {
-        detail: error.message,
+      item1.save = t.mock.fn();
+      item1.saveWithPreflight = t.mock.fn(async () => {
+        throw error;
       });
-      expect(pane.getItems()).toContain(item1);
+      confirm.mock.mockImplementation(async () => 0);
+
+      assert.equal(await pane.destroyItem(item1), false);
+      assert.equal(confirm.mock.callCount(), 1);
+      assert.equal(showSaveDialog.mock.callCount(), 0);
+      assert.deepEqual(
+        addWarning.mock.calls.map((call) => call.arguments),
+        [
+          [
+            "Unable to save file",
+            {
+              detail: error.message,
+            },
+          ],
+        ],
+      );
+      assert.ok(pane.getItems().includes(item1));
     });
 
-    it("keeps an opted-in untitled tab open when Save As returns false", async () => {
+    it("keeps an opted-in untitled tab open when Save As returns false", async (t) => {
       item1.getURI = () => null;
       item1.shouldPromptToSave = () => true;
-      item1.saveWithPreflight = jasmine.createSpy("deferred save");
-      item1.saveAs = jasmine.createSpy("save as").and.resolveTo(false);
-      confirm.and.resolveTo(0);
-      showSaveDialog.and.resolveTo({ filePath: "selected.png" });
+      item1.saveWithPreflight = t.mock.fn();
+      item1.saveAs = t.mock.fn(async () => false);
+      confirm.mock.mockImplementation(async () => 0);
+      showSaveDialog.mock.mockImplementation(async () => ({ filePath: "selected.png" }));
 
-      expect(await pane.destroyItem(item1)).toBeFalse();
-      expect(item1.saveWithPreflight).not.toHaveBeenCalled();
-      expect(item1.saveAs).toHaveBeenCalledOnceWith("selected.png");
-      expect(pane.getItems()).toContain(item1);
+      assert.equal(await pane.destroyItem(item1), false);
+      assert.equal(item1.saveWithPreflight.mock.callCount(), 0);
+      assert.deepEqual(
+        item1.saveAs.mock.calls.map((call) => call.arguments),
+        [["selected.png"]],
+      );
+      assert.ok(pane.getItems().includes(item1));
     });
 
     it("does not prompt for a read-only item in the removed state", async () => {
       item1.getFileState = () => "removed";
 
-      expect(await pane.destroyItem(item1)).toBe(true);
-      expect(confirm).not.toHaveBeenCalled();
+      assert.equal(await pane.destroyItem(item1), true);
+      assert.equal(confirm.mock.callCount(), 0);
     });
 
-    it("does not prompt for a dirty generic item when prompting is disabled", async () => {
+    it("does not prompt for a dirty generic item when prompting is disabled", async (t) => {
       lumine.config.set("core.promptOnCloseDirtyBuffer", false);
       item1.getFileState = () => "conflicted";
       item1.getURI = () => "test";
-      item1.save = jasmine.createSpy("save");
+      item1.save = t.mock.fn();
 
-      expect(await pane.destroyItem(item1)).toBe(true);
-      expect(confirm).not.toHaveBeenCalled();
-      expect(item1.save).not.toHaveBeenCalled();
+      assert.equal(await pane.destroyItem(item1), true);
+      assert.equal(confirm.mock.callCount(), 0);
+      assert.equal(item1.save.mock.callCount(), 0);
     });
 
     describe("when the last item is destroyed", () => {
       describe("when the 'core.destroyEmptyPanes' config option is false (the default)", () => {
         it("does not destroy the pane, but leaves it in place with empty items", () => {
-          expect(lumine.config.get("core.destroyEmptyPanes")).toBe(false);
+          assert.equal(lumine.config.get("core.destroyEmptyPanes"), false);
           for (let item of pane.getItems()) {
             pane.destroyItem(item);
           }
-          expect(pane.isDestroyed()).toBe(false);
-          expect(pane.getActiveItem()).toBeUndefined();
-          expect(() => pane.saveActiveItem()).not.toThrow();
-          expect(() => pane.saveActiveItemAs()).not.toThrow();
+          assert.equal(pane.isDestroyed(), false);
+          assert.equal(pane.getActiveItem(), undefined);
+          assert.doesNotThrow(() => pane.saveActiveItem());
+          assert.doesNotThrow(() => pane.saveActiveItemAs());
         });
       });
 
@@ -1068,26 +1106,26 @@ describe("Pane", () => {
           for (let item of pane.getItems()) {
             pane.destroyItem(item);
           }
-          expect(pane.isDestroyed()).toBe(true);
+          assert.equal(pane.isDestroyed(), true);
         });
       });
     });
 
     describe("when passed a permanent dock item", () => {
-      it("doesn't destroy the item", async () => {
-        spyOn(item1, "isPermanentDockItem").and.returnValue(true);
+      it("doesn't destroy the item", async (t) => {
+        t.mock.method(item1, "isPermanentDockItem", () => true);
         const success = await pane.destroyItem(item1);
-        expect(pane.getItems().includes(item1)).toBe(true);
-        expect(item1.isDestroyed()).toBe(false);
-        expect(success).toBe(false);
+        assert.equal(pane.getItems().includes(item1), true);
+        assert.equal(item1.isDestroyed(), false);
+        assert.equal(success, false);
       });
 
-      it("destroy the item if force=true", async () => {
-        spyOn(item1, "isPermanentDockItem").and.returnValue(true);
+      it("destroy the item if force=true", async (t) => {
+        t.mock.method(item1, "isPermanentDockItem", () => true);
         const success = await pane.destroyItem(item1, true);
-        expect(pane.getItems().includes(item1)).toBe(false);
-        expect(item1.isDestroyed()).toBe(true);
-        expect(success).toBe(true);
+        assert.equal(pane.getItems().includes(item1), false);
+        assert.equal(item1.isDestroyed(), true);
+        assert.equal(success, true);
       });
     });
   });
@@ -1097,8 +1135,8 @@ describe("Pane", () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B")] }));
       const activeItem = pane.getActiveItem();
       pane.destroyActiveItem();
-      expect(activeItem.isDestroyed()).toBe(true);
-      expect(pane.getItems().includes(activeItem)).toBe(false);
+      assert.equal(activeItem.isDestroyed(), true);
+      assert.equal(pane.getItems().includes(activeItem), false);
     });
 
     it("does not throw an exception if there are no more items", () => {
@@ -1113,10 +1151,10 @@ describe("Pane", () => {
       const [item1, item2, item3] = pane.getItems();
 
       await pane.destroyItems();
-      expect(item1.isDestroyed()).toBe(true);
-      expect(item2.isDestroyed()).toBe(true);
-      expect(item3.isDestroyed()).toBe(true);
-      expect(pane.getItems()).toEqual([]);
+      assert.equal(item1.isDestroyed(), true);
+      assert.equal(item2.isDestroyed(), true);
+      assert.equal(item3.isDestroyed(), true);
+      assert.deepEqual(pane.getItems(), []);
     });
   });
 
@@ -1131,7 +1169,7 @@ describe("Pane", () => {
       const item3 = new Item();
       pane.addItem(item3);
 
-      expect(observed).toEqual([item1, item2, item3]);
+      assert.deepEqual(observed, [item1, item2, item3]);
     });
   });
 
@@ -1140,7 +1178,7 @@ describe("Pane", () => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B"), new Item("C")] }));
       const [item1, , item3] = pane.getItems();
       pane.itemAtIndex(1).destroy();
-      expect(pane.getItems()).toEqual([item1, item3]);
+      assert.deepEqual(pane.getItems(), [item1, item3]);
     });
   });
 
@@ -1150,7 +1188,7 @@ describe("Pane", () => {
       const [, item2] = pane.getItems();
       pane.activateItem(item2);
       pane.destroyInactiveItems();
-      expect(pane.getItems()).toEqual([item2]);
+      assert.deepEqual(pane.getItems(), [item2]);
     });
   });
 
@@ -1159,23 +1197,24 @@ describe("Pane", () => {
 
     beforeEach(() => {
       pane = new Pane(paneParams({ items: [new Item("A")] }));
-      showSaveDialog.and.returnValue(
-        Promise.resolve({ canceled: false, filePath: "/selected/path" }),
+      showSaveDialog.mock.mockImplementation(
+        constant(Promise.resolve({ canceled: false, filePath: "/selected/path" })),
       );
     });
 
     for (const method of ["saveItem", "saveItemAs"]) {
-      it(`does not repeat a throwing ${method} continuation as a write failure`, async () => {
+      it(`does not repeat a throwing ${method} continuation as a write failure`, async (t) => {
         const item = pane.getActiveItem();
         item.uri = "test://continuation";
         item.save = item.saveAs = () => true;
-        const continuation = jasmine
-          .createSpy("continuation")
-          .and.throwError("continuation failed");
-        await expectAsync(pane[method](item, continuation)).toBeRejectedWithError(
-          "continuation failed",
+        const continuation = t.mock.fn(() => {
+          throw new Error("continuation failed");
+        });
+        await assert.rejects(pane[method](item, continuation), { message: "continuation failed" });
+        assert.deepEqual(
+          continuation.mock.calls.map((call) => call.arguments),
+          [[]],
         );
-        expect(continuation).toHaveBeenCalledOnceWith();
       });
     }
 
@@ -1185,16 +1224,16 @@ describe("Pane", () => {
       });
 
       describe("when the active item has a save method", () => {
-        it("saves the current item", () => {
-          pane.getActiveItem().save = jasmine.createSpy("save");
+        it("saves the current item", (t) => {
+          pane.getActiveItem().save = t.mock.fn();
           pane.saveActiveItem();
-          expect(pane.getActiveItem().save).toHaveBeenCalled();
+          assert.notEqual(pane.getActiveItem().save.mock.callCount(), 0);
         });
       });
 
       describe("when the current item has no save method", () => {
         it("does nothing", () => {
-          expect(pane.getActiveItem().save).toBeUndefined();
+          assert.equal(pane.getActiveItem().save, undefined);
           pane.saveActiveItem();
         });
       });
@@ -1202,32 +1241,38 @@ describe("Pane", () => {
 
     describe("when the current item has no uri", () => {
       describe("when the current item has a saveAs method", () => {
-        it("opens a save dialog and saves the current item as the selected path", async () => {
-          pane.getActiveItem().saveAs = jasmine.createSpy("saveAs");
+        it("opens a save dialog and saves the current item as the selected path", async (t) => {
+          pane.getActiveItem().saveAs = t.mock.fn();
           await pane.saveActiveItem();
-          expect(showSaveDialog.calls.mostRecent().args[0]).toEqual({});
-          expect(pane.getActiveItem().saveAs).toHaveBeenCalledWith("/selected/path");
+          assert.deepEqual(showSaveDialog.mock.calls.at(-1).arguments[0], {});
+          assert.ok(
+            pane
+              .getActiveItem()
+              .saveAs.mock.calls.some((call) =>
+                isDeepStrictEqual(call.arguments, ["/selected/path"]),
+              ),
+          );
         });
       });
 
       describe("when the current item has no saveAs method", () => {
         it("does nothing", async () => {
-          expect(pane.getActiveItem().saveAs).toBeUndefined();
+          assert.equal(pane.getActiveItem().saveAs, undefined);
           await pane.saveActiveItem();
-          expect(showSaveDialog).not.toHaveBeenCalled();
+          assert.equal(showSaveDialog.mock.callCount(), 0);
         });
       });
 
-      it("does nothing if the user cancels choosing a path", async () => {
-        pane.getActiveItem().saveAs = jasmine.createSpy("saveAs");
-        showSaveDialog.and.returnValue(Promise.resolve({ canceled: true }));
+      it("does nothing if the user cancels choosing a path", async (t) => {
+        pane.getActiveItem().saveAs = t.mock.fn();
+        showSaveDialog.mock.mockImplementation(constant(Promise.resolve({ canceled: true })));
         await pane.saveActiveItem();
-        expect(pane.getActiveItem().saveAs).not.toHaveBeenCalled();
+        assert.equal(pane.getActiveItem().saveAs.mock.callCount(), 0);
       });
     });
 
     describe("when the item's saveAs rejects with a well-known IO error", () => {
-      it("creates a notification", (done) => {
+      it("creates a notification", async () => {
         pane.getActiveItem().saveAs = () => {
           const error = new Error("EACCES, permission denied '/foo'");
           error.path = "/foo";
@@ -1235,19 +1280,22 @@ describe("Pane", () => {
           return Promise.reject(error);
         };
 
-        const subscription = lumine.notifications.onDidAddNotification(function (notification) {
-          expect(notification.getType()).toBe("warning");
-          expect(notification.getMessage()).toBe("Unable to save file");
-          expect(notification.getDetail()).toBe("Path: /foo\nEACCES, permission denied '/foo'");
+        const { promise, resolve } = Promise.withResolvers();
+        const subscription = lumine.notifications.onDidAddNotification(resolve);
+        try {
+          pane.saveActiveItem();
+          const notification = await promise;
+          assert.equal(notification.getType(), "warning");
+          assert.equal(notification.getMessage(), "Unable to save file");
+          assert.equal(notification.getDetail(), "Path: /foo\nEACCES, permission denied '/foo'");
+        } finally {
           subscription.dispose();
-          done();
-        });
-        pane.saveActiveItem();
+        }
       });
     });
 
     describe("when the item's saveAs throws a well-known IO error", () => {
-      it("creates a notification", (done) => {
+      it("creates a notification", async () => {
         pane.getActiveItem().saveAs = () => {
           const error = new Error("EACCES, permission denied '/foo'");
           error.path = "/foo";
@@ -1255,14 +1303,17 @@ describe("Pane", () => {
           throw error;
         };
 
-        const subscription = lumine.notifications.onDidAddNotification(function (notification) {
-          expect(notification.getType()).toBe("warning");
-          expect(notification.getMessage()).toBe("Unable to save file");
-          expect(notification.getDetail()).toBe("Path: /foo\nEACCES, permission denied '/foo'");
+        const { promise, resolve } = Promise.withResolvers();
+        const subscription = lumine.notifications.onDidAddNotification(resolve);
+        try {
+          pane.saveActiveItem();
+          const notification = await promise;
+          assert.equal(notification.getType(), "warning");
+          assert.equal(notification.getMessage(), "Unable to save file");
+          assert.equal(notification.getDetail(), "Path: /foo\nEACCES, permission denied '/foo'");
+        } finally {
           subscription.dispose();
-          done();
-        });
-        pane.saveActiveItem();
+        }
       });
     });
   });
@@ -1272,62 +1323,71 @@ describe("Pane", () => {
 
     beforeEach(() => {
       pane = new Pane(paneParams({ items: [new Item("A")] }));
-      showSaveDialog.and.returnValue(
-        Promise.resolve({ canceled: false, filePath: "/selected/path" }),
+      showSaveDialog.mock.mockImplementation(
+        constant(Promise.resolve({ canceled: false, filePath: "/selected/path" })),
       );
     });
 
     describe("when the current item has a saveAs method", () => {
-      it("opens the save dialog and calls saveAs on the item with the selected path", async () => {
-        jasmine.useRealClock();
+      it("opens the save dialog and calls saveAs on the item with the selected path", async (t) => {
+        specClock.useRealClock();
 
         pane.getActiveItem().path = __filename;
-        pane.getActiveItem().saveAs = jasmine.createSpy("saveAs");
+        pane.getActiveItem().saveAs = t.mock.fn();
         pane.saveActiveItemAs();
-        expect(showSaveDialog.calls.mostRecent().args[0]).toEqual({
+        assert.deepEqual(showSaveDialog.mock.calls.at(-1).arguments[0], {
           defaultPath: __filename,
         });
 
-        await conditionPromise(() => pane.getActiveItem().saveAs.calls.count() === 1);
-        expect(pane.getActiveItem().saveAs).toHaveBeenCalledWith("/selected/path");
+        await conditionPromise(() => pane.getActiveItem().saveAs.mock.callCount() === 1);
+        assert.ok(
+          pane
+            .getActiveItem()
+            .saveAs.mock.calls.some((call) =>
+              isDeepStrictEqual(call.arguments, ["/selected/path"]),
+            ),
+        );
       });
     });
 
     for (const changed of ["path", "revision"]) {
-      it(`cancels an opted-in Save As if the item ${changed} changes during the dialog`, async () => {
+      it(`cancels an opted-in Save As if the item ${changed} changes during the dialog`, async (t) => {
         const item = pane.getActiveItem();
         const dialog = Promise.withResolvers();
-        const nextAction = jasmine.createSpy("next action");
+        const nextAction = t.mock.fn();
         let revision = 0;
         item.path = "original.png";
         item.getPaneItemRevision = () => revision;
-        item.saveWithPreflight = jasmine.createSpy("save with preflight");
-        item.saveAs = jasmine.createSpy("save as");
-        showSaveDialog.and.returnValue(dialog.promise);
+        item.saveWithPreflight = t.mock.fn();
+        item.saveAs = t.mock.fn();
+        showSaveDialog.mock.mockImplementation(() => dialog.promise);
 
         const saving = pane.saveActiveItemAs(nextAction);
-        expect(showSaveDialog).toHaveBeenCalledOnceWith({ defaultPath: "original.png" });
+        assert.deepEqual(
+          showSaveDialog.mock.calls.map((call) => call.arguments),
+          [[{ defaultPath: "original.png" }]],
+        );
         if (changed === "path") item.path = "other.png";
         else revision++;
         dialog.resolve({ filePath: "chosen.png" });
         await saving;
 
-        expect(item.saveAs).not.toHaveBeenCalled();
-        expect(nextAction).toHaveBeenCalledTimes(1);
-        expect(nextAction.calls.mostRecent().args[0]).toBeInstanceOf(Pane.SaveCancelledError);
+        assert.equal(item.saveAs.mock.callCount(), 0);
+        assert.equal(nextAction.mock.callCount(), 1);
+        assert.ok(nextAction.mock.calls.at(-1).arguments[0] instanceof Pane.SaveCancelledError);
       });
     }
 
     describe("when the current item does not have a saveAs method", () => {
       it("does nothing", () => {
-        expect(pane.getActiveItem().saveAs).toBeUndefined();
+        assert.equal(pane.getActiveItem().saveAs, undefined);
         pane.saveActiveItemAs();
-        expect(showSaveDialog).not.toHaveBeenCalled();
+        assert.equal(showSaveDialog.mock.callCount(), 0);
       });
     });
 
     describe("when the item's saveAs method throws a well-known IO error", () => {
-      it("creates a notification", (done) => {
+      it("creates a notification", async () => {
         pane.getActiveItem().saveAs = () => {
           const error = new Error("EACCES, permission denied '/foo'");
           error.path = "/foo";
@@ -1335,14 +1395,17 @@ describe("Pane", () => {
           return Promise.reject(error);
         };
 
-        const subscription = lumine.notifications.onDidAddNotification(function (notification) {
-          expect(notification.getType()).toBe("warning");
-          expect(notification.getMessage()).toBe("Unable to save file");
-          expect(notification.getDetail()).toBe("Path: /foo\nEACCES, permission denied '/foo'");
+        const { promise, resolve } = Promise.withResolvers();
+        const subscription = lumine.notifications.onDidAddNotification(resolve);
+        try {
+          pane.saveActiveItemAs();
+          const notification = await promise;
+          assert.equal(notification.getType(), "warning");
+          assert.equal(notification.getMessage(), "Unable to save file");
+          assert.equal(notification.getDetail(), "Path: /foo\nEACCES, permission denied '/foo'");
+        } finally {
           subscription.dispose();
-          done();
-        });
-        pane.saveActiveItemAs();
+        }
       });
     });
   });
@@ -1357,9 +1420,9 @@ describe("Pane", () => {
       const [item1, item2] = pane.getItems();
       item1.uri = "a";
       item2.uri = "b";
-      expect(pane.itemForURI("a")).toBe(item1);
-      expect(pane.itemForURI("b")).toBe(item2);
-      expect(pane.itemForURI("bogus")).toBeUndefined();
+      assert.equal(pane.itemForURI("a"), item1);
+      assert.equal(pane.itemForURI("b"), item2);
+      assert.equal(pane.itemForURI("bogus"), undefined);
     });
   });
 
@@ -1377,13 +1440,13 @@ describe("Pane", () => {
 
     it("moves the item to the given index and invokes ::onDidMoveItem observers", () => {
       pane.moveItem(item1, 2);
-      expect(pane.getItems()).toEqual([item2, item3, item1, item4]);
+      assert.deepEqual(pane.getItems(), [item2, item3, item1, item4]);
 
       pane.moveItem(item2, 3);
-      expect(pane.getItems()).toEqual([item3, item1, item4, item2]);
+      assert.deepEqual(pane.getItems(), [item3, item1, item4, item2]);
 
       pane.moveItem(item2, 1);
-      expect(pane.getItems()).toEqual([item3, item2, item1, item4]);
+      assert.deepEqual(pane.getItems(), [item3, item2, item1, item4]);
     });
 
     it("invokes ::onDidMoveItem() observers", () => {
@@ -1392,7 +1455,7 @@ describe("Pane", () => {
 
       pane.moveItem(item1, 2);
       pane.moveItem(item2, 3);
-      expect(events).toEqual([
+      assert.deepEqual(events, [
         { item: item1, oldIndex: 0, newIndex: 2 },
         { item: item2, oldIndex: 0, newIndex: 3 },
       ]);
@@ -1414,8 +1477,8 @@ describe("Pane", () => {
 
     it("moves the item to the given pane at the given index", () => {
       pane1.moveItemToPane(item2, pane2, 1);
-      expect(pane1.getItems()).toEqual([item1, item3]);
-      expect(pane2.getItems()).toEqual([item4, item2, item5]);
+      assert.deepEqual(pane1.getItems(), [item1, item3]);
+      assert.deepEqual(pane2.getItems(), [item4, item2, item5]);
     });
 
     it("invokes ::onWillRemoveItem() observers", () => {
@@ -1423,7 +1486,7 @@ describe("Pane", () => {
       pane1.onWillRemoveItem((event) => events.push(event));
       pane1.moveItemToPane(item2, pane2, 1);
 
-      expect(events).toEqual([{ item: item2, index: 1, moved: true, destroyed: false }]);
+      assert.deepEqual(events, [{ item: item2, index: 1, moved: true, destroyed: false }]);
     });
 
     it("invokes ::onDidRemoveItem() observers", () => {
@@ -1431,24 +1494,26 @@ describe("Pane", () => {
       pane1.onDidRemoveItem((event) => events.push(event));
       pane1.moveItemToPane(item2, pane2, 1);
 
-      expect(events).toEqual([{ item: item2, index: 1, moved: true, destroyed: false }]);
+      assert.deepEqual(events, [{ item: item2, index: 1, moved: true, destroyed: false }]);
     });
 
     it("does not invoke ::onDidAddPaneItem observers on the container", () => {
       const addedItems = [];
       container.onDidAddPaneItem((item) => addedItems.push(item));
       pane1.moveItemToPane(item2, pane2, 1);
-      expect(addedItems).toEqual([]);
+      assert.deepEqual(addedItems, []);
     });
 
     describe("when the moved item the last item in the source pane", () => {
-      beforeEach(() => item5.destroy());
+      beforeEach(() => {
+        return item5.destroy();
+      });
 
       describe("when the 'core.destroyEmptyPanes' config option is false (the default)", () => {
         it("does not destroy the pane or the item", () => {
           pane2.moveItemToPane(item4, pane1, 0);
-          expect(pane2.isDestroyed()).toBe(false);
-          expect(item4.isDestroyed()).toBe(false);
+          assert.equal(pane2.isDestroyed(), false);
+          assert.equal(item4.isDestroyed(), false);
         });
       });
 
@@ -1456,8 +1521,8 @@ describe("Pane", () => {
         it("destroys the pane, but not the item", () => {
           lumine.config.set("core.destroyEmptyPanes", true);
           pane2.moveItemToPane(item4, pane1, 0);
-          expect(pane2.isDestroyed()).toBe(true);
-          expect(item4.isDestroyed()).toBe(false);
+          assert.equal(pane2.isDestroyed(), true);
+          assert.equal(item4.isDestroyed(), false);
         });
       });
     });
@@ -1466,9 +1531,9 @@ describe("Pane", () => {
       it("is made permanent in the new pane", () => {
         const item6 = new Item("F");
         pane1.addItem(item6, { pending: true });
-        expect(pane1.getPendingItem()).toEqual(item6);
+        assert.deepEqual(pane1.getPendingItem(), item6);
         pane1.moveItemToPane(item6, pane2, 0);
-        expect(pane2.getPendingItem()).not.toEqual(item6);
+        assert.notDeepEqual(pane2.getPendingItem(), item6);
       });
     });
 
@@ -1476,9 +1541,9 @@ describe("Pane", () => {
       it("does not destroy the pending item", () => {
         const item6 = new Item("F");
         pane1.addItem(item6, { pending: true });
-        expect(pane1.getPendingItem()).toEqual(item6);
+        assert.deepEqual(pane1.getPendingItem(), item6);
         pane2.moveItemToPane(item5, pane1, 0);
-        expect(pane1.getPendingItem()).toEqual(item6);
+        assert.deepEqual(pane1.getPendingItem(), item6);
       });
     });
   });
@@ -1502,8 +1567,8 @@ describe("Pane", () => {
         it("replaces itself with a row and inserts a new pane to the left of itself", () => {
           const pane2 = pane1.splitLeft({ items: [new Item("B")] });
           const pane3 = pane1.splitLeft({ items: [new Item("C")] });
-          expect(container.root.orientation).toBe("horizontal");
-          expect(container.root.children).toEqual([pane2, pane3, pane1]);
+          assert.equal(container.root.orientation, "horizontal");
+          assert.deepEqual(container.root.children, [pane2, pane3, pane1]);
         });
       });
 
@@ -1513,8 +1578,8 @@ describe("Pane", () => {
           const pane2 = pane1.splitLeft({ items: [new Item("B")] });
           const pane3 = pane1.splitLeft({ items: [new Item("C")] });
           const row = container.root.children[0];
-          expect(row.orientation).toBe("horizontal");
-          expect(row.children).toEqual([pane2, pane3, pane1]);
+          assert.equal(row.orientation, "horizontal");
+          assert.deepEqual(row.children, [pane2, pane3, pane1]);
         });
       });
     });
@@ -1524,8 +1589,8 @@ describe("Pane", () => {
         it("replaces itself with a row and inserts a new pane to the right of itself", () => {
           const pane2 = pane1.splitRight({ items: [new Item("B")] });
           const pane3 = pane1.splitRight({ items: [new Item("C")] });
-          expect(container.root.orientation).toBe("horizontal");
-          expect(container.root.children).toEqual([pane1, pane3, pane2]);
+          assert.equal(container.root.orientation, "horizontal");
+          assert.deepEqual(container.root.children, [pane1, pane3, pane2]);
         });
       });
 
@@ -1533,8 +1598,8 @@ describe("Pane", () => {
         it("creates the new pane without activating it", () => {
           pane1.activate();
           const pane2 = pane1.splitRight({ activate: false });
-          expect(container.root.children).toContain(pane2);
-          expect(container.getActivePane()).toBe(pane1);
+          assert.ok(container.root.children.includes(pane2));
+          assert.equal(container.getActivePane(), pane1);
         });
       });
 
@@ -1544,8 +1609,8 @@ describe("Pane", () => {
           const pane2 = pane1.splitRight({ items: [new Item("B")] });
           const pane3 = pane1.splitRight({ items: [new Item("C")] });
           const row = container.root.children[0];
-          expect(row.orientation).toBe("horizontal");
-          expect(row.children).toEqual([pane1, pane3, pane2]);
+          assert.equal(row.orientation, "horizontal");
+          assert.deepEqual(row.children, [pane1, pane3, pane2]);
         });
       });
     });
@@ -1555,8 +1620,8 @@ describe("Pane", () => {
         it("replaces itself with a column and inserts a new pane above itself", () => {
           const pane2 = pane1.splitUp({ items: [new Item("B")] });
           const pane3 = pane1.splitUp({ items: [new Item("C")] });
-          expect(container.root.orientation).toBe("vertical");
-          expect(container.root.children).toEqual([pane2, pane3, pane1]);
+          assert.equal(container.root.orientation, "vertical");
+          assert.deepEqual(container.root.children, [pane2, pane3, pane1]);
         });
       });
 
@@ -1566,8 +1631,8 @@ describe("Pane", () => {
           const pane2 = pane1.splitUp({ items: [new Item("B")] });
           const pane3 = pane1.splitUp({ items: [new Item("C")] });
           const column = container.root.children[0];
-          expect(column.orientation).toBe("vertical");
-          expect(column.children).toEqual([pane2, pane3, pane1]);
+          assert.equal(column.orientation, "vertical");
+          assert.deepEqual(column.children, [pane2, pane3, pane1]);
         });
       });
     });
@@ -1577,8 +1642,8 @@ describe("Pane", () => {
         it("replaces itself with a column and inserts a new pane below itself", () => {
           const pane2 = pane1.splitDown({ items: [new Item("B")] });
           const pane3 = pane1.splitDown({ items: [new Item("C")] });
-          expect(container.root.orientation).toBe("vertical");
-          expect(container.root.children).toEqual([pane1, pane3, pane2]);
+          assert.equal(container.root.orientation, "vertical");
+          assert.deepEqual(container.root.children, [pane1, pane3, pane2]);
         });
       });
 
@@ -1588,17 +1653,17 @@ describe("Pane", () => {
           const pane2 = pane1.splitDown({ items: [new Item("B")] });
           const pane3 = pane1.splitDown({ items: [new Item("C")] });
           const column = container.root.children[0];
-          expect(column.orientation).toBe("vertical");
-          expect(column.children).toEqual([pane1, pane3, pane2]);
+          assert.equal(column.orientation, "vertical");
+          assert.deepEqual(column.children, [pane1, pane3, pane2]);
         });
       });
     });
 
     it("activates the new pane", () => {
-      expect(pane1.isActive()).toBe(true);
+      assert.equal(pane1.isActive(), true);
       const pane2 = pane1.splitRight();
-      expect(pane1.isActive()).toBe(false);
-      expect(pane2.isActive()).toBe(true);
+      assert.equal(pane1.isActive(), false);
+      assert.equal(pane2.isActive(), true);
     });
   });
 
@@ -1610,17 +1675,18 @@ describe("Pane", () => {
       let revision = 1;
       first.getPaneItemRevision = () => revision;
       first.shouldPromptToSave = second.shouldPromptToSave = () => true;
-      confirm.and.callFake(async () => {
-        if (confirm.calls.count() === 2) revision++;
+      confirm.mock.mockImplementationOnce(async () => 2);
+      confirm.mock.mockImplementationOnce(async () => {
+        revision++;
         return 2;
-      });
+      }, 1);
       await pane.close();
-      expect(confirm).toHaveBeenCalledTimes(2);
-      expect(pane.getItems()).toEqual([first, second]);
-      expect(pane.isAlive()).toBeTrue();
+      assert.equal(confirm.mock.callCount(), 2);
+      assert.deepEqual(pane.getItems(), [first, second]);
+      assert.equal(pane.isAlive(), true);
     });
 
-    it("asks once per shared document in the last pane and runs its vetoes once", async () => {
+    it("asks once per shared document in the last pane and runs its vetoes once", async (t) => {
       const container = new PaneContainer(paneParams());
       const pane = container.getRoot();
       const shared = {};
@@ -1628,16 +1694,16 @@ describe("Pane", () => {
       const second = new Item("B");
       first.getPaneItemDocument = second.getPaneItemDocument = () => shared;
       first.shouldPromptToSave = second.shouldPromptToSave = () => true;
-      const willClose = jasmine.createSpy("willClose");
+      const willClose = t.mock.fn();
       const sub = pane.onWillDestroyItem(willClose);
       pane.addItems([first, second]);
-      confirm.and.resolveTo(2);
+      confirm.mock.mockImplementation(async () => 2);
       try {
         await pane.close();
-        expect(willClose).toHaveBeenCalledTimes(2);
-        expect(confirm).toHaveBeenCalledTimes(1);
-        expect(pane.isAlive()).toBeTrue();
-        expect(pane.getItems()).toEqual([]);
+        assert.equal(willClose.mock.callCount(), 2);
+        assert.equal(confirm.mock.callCount(), 1);
+        assert.equal(pane.isAlive(), true);
+        assert.deepEqual(pane.getItems(), []);
       } finally {
         sub.dispose();
         container.destroy();
@@ -1648,43 +1714,48 @@ describe("Pane", () => {
       const item = new Item("A");
       const pane = new Pane(paneParams({ items: [item] }));
       item.shouldPromptToSave = () => true;
-      confirm.and.returnValues(Promise.resolve(undefined), Promise.resolve(0));
-      expect(await pane.destroyItem(item)).toBeFalse();
-      expect(await pane.destroyItem(item)).toBeFalse();
-      expect(pane.hasItem(item)).toBeTrue();
+      confirm.mock.mockImplementation(
+        (
+          (values) => () =>
+            values.shift()
+        )([Promise.resolve(undefined), Promise.resolve(0)]),
+      );
+      assert.equal(await pane.destroyItem(item), false);
+      assert.equal(await pane.destroyItem(item), false);
+      assert.equal(pane.hasItem(item), true);
     });
 
-    it("prevents a reentrant close from destroying the same tab twice", async () => {
+    it("prevents a reentrant close from destroying the same tab twice", async (t) => {
       const item = new Item("A");
       const pane = new Pane(paneParams({ items: [item] }));
-      const destroy = spyOn(item, "destroy").and.callThrough();
+      const destroy = t.mock.method(item, "destroy");
       const listener = pane.onWillDestroyItem(async () => {
-        expect(await pane.destroyItem(item, true)).toBeFalse();
+        assert.equal(await pane.destroyItem(item, true), false);
       });
       const removing = pane.onWillRemoveItem(() => pane.destroyItem(item, true));
       try {
-        expect(await pane.destroyItem(item)).toBeTrue();
-        expect(destroy).toHaveBeenCalledTimes(1);
+        assert.equal(await pane.destroyItem(item), true);
+        assert.equal(destroy.mock.callCount(), 1);
       } finally {
         listener.dispose();
         removing.dispose();
       }
     });
 
-    it("does not save from the previous pane after a tab moves during confirmation", async () => {
+    it("does not save from the previous pane after a tab moves during confirmation", async (t) => {
       const item = new Item("A", "test://moved");
       item.shouldPromptToSave = () => true;
-      item.save = jasmine.createSpy("save");
+      item.save = t.mock.fn();
       const pane = new Pane(paneParams({ items: [item] }));
       const other = new Pane(paneParams());
       const dialog = Promise.withResolvers();
-      confirm.and.returnValue(dialog.promise);
+      confirm.mock.mockImplementation(() => dialog.promise);
       const closing = pane.destroyItem(item);
       pane.moveItemToPane(item, other, 0);
       dialog.resolve(0);
-      expect(await closing).toBeFalse();
-      expect(item.save).not.toHaveBeenCalled();
-      expect(other.hasItem(item)).toBeTrue();
+      assert.equal(await closing, false);
+      assert.equal(item.save.mock.callCount(), 0);
+      assert.equal(other.hasItem(item), true);
       other.destroy();
     });
 
@@ -1698,80 +1769,85 @@ describe("Pane", () => {
         pane.moveItemToPane(item, other, 0);
         return false;
       };
-      expect(prepared.destroy()).toBeFalse();
-      expect(item.isDestroyed()).toBeFalse();
-      expect(other.hasItem(item)).toBeTrue();
+      assert.equal(prepared.destroy(), false);
+      assert.equal(item.isDestroyed(), false);
+      assert.equal(other.hasItem(item), true);
       listener.dispose();
       other.destroy();
     });
 
-    it("treats a declined overwrite as cancellation without asking for a different file", async () => {
+    it("treats a declined overwrite as cancellation without asking for a different file", async (t) => {
       const item = new Item("A", "test://conflict");
       const pane = new Pane(paneParams({ items: [item] }));
       item.shouldPromptToSave = () => true;
       item.getFileState = () => "conflicted";
-      item.save = jasmine.createSpy("save");
+      item.save = t.mock.fn();
       lumine.config.set("core.promptOnSaveConflictedFile", true);
-      confirm.and.returnValues(Promise.resolve(0), Promise.resolve(1));
-      expect(await pane.destroyItem(item)).toBeFalse();
-      expect(confirm).toHaveBeenCalledTimes(2);
-      expect(showSaveDialog).not.toHaveBeenCalled();
-      expect(item.save).not.toHaveBeenCalled();
-      expect(pane.hasItem(item)).toBeTrue();
+      confirm.mock.mockImplementation(
+        (
+          (values) => () =>
+            values.shift()
+        )([Promise.resolve(0), Promise.resolve(1)]),
+      );
+      assert.equal(await pane.destroyItem(item), false);
+      assert.equal(confirm.mock.callCount(), 2);
+      assert.equal(showSaveDialog.mock.callCount(), 0);
+      assert.equal(item.save.mock.callCount(), 0);
+      assert.equal(pane.hasItem(item), true);
     });
 
-    it("prompts to save unsaved items before destroying the pane", async () => {
+    it("prompts to save unsaved items before destroying the pane", async (t) => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B")] }));
       const [item1] = pane.getItems();
 
       item1.shouldPromptToSave = () => true;
       item1.getURI = () => "/test/path";
-      item1.save = jasmine.createSpy("save");
+      item1.save = t.mock.fn();
 
-      confirm.and.returnValue(Promise.resolve(0));
+      confirm.mock.mockImplementation(constant(Promise.resolve(0)));
       await pane.close();
-      expect(confirm).toHaveBeenCalled();
-      expect(item1.save).toHaveBeenCalled();
-      expect(pane.isDestroyed()).toBe(true);
+      assert.notEqual(confirm.mock.callCount(), 0);
+      assert.notEqual(item1.save.mock.callCount(), 0);
+      assert.equal(pane.isDestroyed(), true);
     });
 
-    it("does not destroy the pane if the user clicks cancel", async () => {
+    it("does not destroy the pane if the user clicks cancel", async (t) => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B")] }));
       const [item1] = pane.getItems();
 
       item1.shouldPromptToSave = () => true;
       item1.getURI = () => "/test/path";
-      item1.save = jasmine.createSpy("save");
+      item1.save = t.mock.fn();
 
-      confirm.and.returnValue(Promise.resolve(1));
+      confirm.mock.mockImplementation(constant(Promise.resolve(1)));
 
       await pane.close();
-      expect(confirm).toHaveBeenCalled();
-      expect(item1.save).not.toHaveBeenCalled();
-      expect(pane.isDestroyed()).toBe(false);
+      assert.notEqual(confirm.mock.callCount(), 0);
+      assert.equal(item1.save.mock.callCount(), 0);
+      assert.equal(pane.isDestroyed(), false);
     });
 
-    it("does not destroy the pane if the user starts to save but then does not choose a path", async () => {
+    it("does not destroy the pane if the user starts to save but then does not choose a path", async (t) => {
       const pane = new Pane(paneParams({ items: [new Item("A"), new Item("B")] }));
       const [item1] = pane.getItems();
 
       item1.shouldPromptToSave = () => true;
-      item1.saveAs = jasmine.createSpy("saveAs");
+      item1.saveAs = t.mock.fn();
 
-      confirm.and.returnValue(Promise.resolve(0));
-      showSaveDialog.and.returnValue(Promise.resolve({ canceled: true }));
+      confirm.mock.mockImplementation(constant(Promise.resolve(0)));
+      showSaveDialog.mock.mockImplementation(constant(Promise.resolve({ canceled: true })));
 
       await pane.close();
-      expect(lumine.applicationDelegate.confirm).toHaveBeenCalled();
-      expect(confirm.calls.count()).toBe(1);
-      expect(item1.saveAs).not.toHaveBeenCalled();
-      expect(pane.isDestroyed()).toBe(false);
+      assert.notEqual(lumine.applicationDelegate.confirm.mock.callCount(), 0);
+      assert.equal(confirm.mock.callCount(), 1);
+      assert.equal(item1.saveAs.mock.callCount(), 0);
+      assert.equal(pane.isDestroyed(), false);
     });
 
     describe("when item fails to save", () => {
       let pane, item1;
 
-      beforeEach(() => {
+      beforeEach((t) => {
         pane = new Pane({
           items: [new Item("A"), new Item("B")],
           applicationDelegate: lumine.applicationDelegate,
@@ -1782,7 +1858,7 @@ describe("Pane", () => {
         item1.shouldPromptToSave = () => true;
         item1.getURI = () => "/test/path";
 
-        item1.save = jasmine.createSpy("save").and.callFake(() => {
+        item1.save = t.mock.fn(() => {
           const error = new Error("EACCES, permission denied '/test/path'");
           error.path = "/test/path";
           error.code = "EACCES";
@@ -1792,7 +1868,7 @@ describe("Pane", () => {
 
       it("does not destroy the pane if save fails and user clicks cancel", async () => {
         let confirmations = 0;
-        confirm.and.callFake(() => {
+        confirm.mock.mockImplementation(() => {
           confirmations++;
           if (confirmations === 1) {
             return Promise.resolve(0); // click save
@@ -1802,34 +1878,39 @@ describe("Pane", () => {
         }); // click cancel
 
         await pane.close();
-        expect(lumine.applicationDelegate.confirm).toHaveBeenCalled();
-        expect(confirmations).toBe(2);
-        expect(item1.save).toHaveBeenCalled();
-        expect(pane.isDestroyed()).toBe(false);
+        assert.notEqual(lumine.applicationDelegate.confirm.mock.callCount(), 0);
+        assert.equal(confirmations, 2);
+        assert.notEqual(item1.save.mock.callCount(), 0);
+        assert.equal(pane.isDestroyed(), false);
       });
 
-      it("does destroy the pane if the user saves the file under a new name", async () => {
-        item1.saveAs = jasmine.createSpy("saveAs").and.returnValue(true);
+      it("does destroy the pane if the user saves the file under a new name", async (t) => {
+        item1.saveAs = t.mock.fn(() => true);
 
         let confirmations = 0;
-        confirm.and.callFake(() => {
+        confirm.mock.mockImplementation(() => {
           confirmations++;
           return Promise.resolve(0);
         }); // save and then save as
 
-        showSaveDialog.and.returnValue(Promise.resolve({ canceled: false, filePath: "new/path" }));
+        showSaveDialog.mock.mockImplementation(
+          constant(Promise.resolve({ canceled: false, filePath: "new/path" })),
+        );
 
         await pane.close();
-        expect(lumine.applicationDelegate.confirm).toHaveBeenCalled();
-        expect(confirmations).toBe(2);
-        expect(lumine.applicationDelegate.showSaveDialog.calls.mostRecent().args[0]).toEqual({});
-        expect(item1.save).toHaveBeenCalled();
-        expect(item1.saveAs).toHaveBeenCalled();
-        expect(pane.isDestroyed()).toBe(true);
+        assert.notEqual(lumine.applicationDelegate.confirm.mock.callCount(), 0);
+        assert.equal(confirmations, 2);
+        assert.deepEqual(
+          lumine.applicationDelegate.showSaveDialog.mock.calls.at(-1).arguments[0],
+          {},
+        );
+        assert.notEqual(item1.save.mock.callCount(), 0);
+        assert.notEqual(item1.saveAs.mock.callCount(), 0);
+        assert.equal(pane.isDestroyed(), true);
       });
 
-      it("asks again if the saveAs also fails", async () => {
-        item1.saveAs = jasmine.createSpy("saveAs").and.callFake(() => {
+      it("asks again if the saveAs also fails", async (t) => {
+        item1.saveAs = t.mock.fn(() => {
           const error = new Error("EACCES, permission denied '/test/path'");
           error.path = "/test/path";
           error.code = "EACCES";
@@ -1837,7 +1918,7 @@ describe("Pane", () => {
         });
 
         let confirmations = 0;
-        confirm.and.callFake(() => {
+        confirm.mock.mockImplementation(() => {
           confirmations++;
           if (confirmations < 3) {
             return Promise.resolve(0); // save, save as, save as
@@ -1846,15 +1927,20 @@ describe("Pane", () => {
           }
         });
 
-        showSaveDialog.and.returnValue(Promise.resolve({ canceled: false, filePath: "new/path" }));
+        showSaveDialog.mock.mockImplementation(
+          constant(Promise.resolve({ canceled: false, filePath: "new/path" })),
+        );
 
         await pane.close();
-        expect(lumine.applicationDelegate.confirm).toHaveBeenCalled();
-        expect(confirmations).toBe(3);
-        expect(lumine.applicationDelegate.showSaveDialog.calls.mostRecent().args[0]).toEqual({});
-        expect(item1.save).toHaveBeenCalled();
-        expect(item1.saveAs).toHaveBeenCalled();
-        expect(pane.isDestroyed()).toBe(true);
+        assert.notEqual(lumine.applicationDelegate.confirm.mock.callCount(), 0);
+        assert.equal(confirmations, 3);
+        assert.deepEqual(
+          lumine.applicationDelegate.showSaveDialog.mock.calls.at(-1).arguments[0],
+          {},
+        );
+        assert.notEqual(item1.save.mock.callCount(), 0);
+        assert.notEqual(item1.saveAs.mock.callCount(), 0);
+        assert.equal(pane.isDestroyed(), true);
       });
     });
   });
@@ -1875,21 +1961,21 @@ describe("Pane", () => {
         itemsDestroyed = pane1.getItems().map((item) => item.isDestroyed());
       });
       pane1.destroy();
-      expect(itemsDestroyed).toEqual([false, false]);
+      assert.deepEqual(itemsDestroyed, [false, false]);
     });
 
     it("destroys the pane's destroyable items", () => {
       const [item1, item2] = pane1.getItems();
       pane1.destroy();
-      expect(item1.isDestroyed()).toBe(true);
-      expect(item2.isDestroyed()).toBe(true);
+      assert.equal(item1.isDestroyed(), true);
+      assert.equal(item2.isDestroyed(), true);
     });
 
     describe("if the pane is active", () => {
       it("makes the previously active pane active", () => {
-        expect(pane2.isActive()).toBe(true);
+        assert.equal(pane2.isActive(), true);
         pane2.destroy();
-        expect(pane1.isActive()).toBe(true);
+        assert.equal(pane1.isActive(), true);
       });
     });
 
@@ -1897,9 +1983,9 @@ describe("Pane", () => {
       it("removes the pane from its parent", () => {
         const pane3 = pane2.splitRight();
 
-        expect(container.root.children).toEqual([pane1, pane2, pane3]);
+        assert.deepEqual(container.root.children, [pane1, pane2, pane3]);
         pane2.destroy();
-        expect(container.root.children).toEqual([pane1, pane3]);
+        assert.deepEqual(container.root.children, [pane1, pane3]);
       });
     });
 
@@ -1907,12 +1993,12 @@ describe("Pane", () => {
       it("replaces the parent with its last remaining child", () => {
         const pane3 = pane2.splitDown();
 
-        expect(container.root.children[0]).toBe(pane1);
-        expect(container.root.children[1].children).toEqual([pane2, pane3]);
+        assert.equal(container.root.children[0], pane1);
+        assert.deepEqual(container.root.children[1].children, [pane2, pane3]);
         pane3.destroy();
-        expect(container.root.children).toEqual([pane1, pane2]);
+        assert.deepEqual(container.root.children, [pane1, pane2]);
         pane2.destroy();
-        expect(container.root).toBe(pane1);
+        assert.equal(container.root, pane1);
       });
     });
   });
@@ -1929,59 +2015,60 @@ describe("Pane", () => {
 
     it("does not open file in pending state by default", async () => {
       await lumine.workspace.open("sample.js");
-      expect(pane.getPendingItem()).toBeNull();
+      assert.equal(pane.getPendingItem(), null);
     });
 
     it("opens file in pending state if 'pending' option is true", () => {
-      expect(pane.getPendingItem()).toEqual(editor1);
+      assert.deepEqual(pane.getPendingItem(), editor1);
     });
 
     it("terminates pending state if ::terminatePendingState is invoked", () => {
       editor1.terminatePendingState();
 
-      expect(pane.getPendingItem()).toBeNull();
-      expect(eventCount).toBe(1);
+      assert.equal(pane.getPendingItem(), null);
+      assert.equal(eventCount, 1);
     });
 
     it("terminates pending state when buffer is changed", () => {
       editor1.insertText("I'll be back!");
-      advanceClock(editor1.getBuffer().stoppedChangingDelay);
+      specClock.tick(editor1.getBuffer().stoppedChangingDelay);
 
-      expect(pane.getPendingItem()).toBeNull();
-      expect(eventCount).toBe(1);
+      assert.equal(pane.getPendingItem(), null);
+      assert.equal(eventCount, 1);
     });
 
     it("only calls terminate handler once when text is modified twice", async () => {
       const originalText = editor1.getText();
       editor1.insertText("Some text");
-      advanceClock(editor1.getBuffer().stoppedChangingDelay);
+      specClock.tick(editor1.getBuffer().stoppedChangingDelay);
 
       await editor1.save();
 
       editor1.insertText("More text");
-      advanceClock(editor1.getBuffer().stoppedChangingDelay);
+      specClock.tick(editor1.getBuffer().stoppedChangingDelay);
 
-      expect(pane.getPendingItem()).toBeNull();
-      expect(eventCount).toBe(1);
+      assert.equal(pane.getPendingItem(), null);
+      assert.equal(eventCount, 1);
 
       // Reset fixture back to original state
       editor1.setText(originalText);
       await editor1.save();
     });
 
-    it("only calls clearPendingItem if there is a pending item to clear", () => {
-      spyOn(pane, "clearPendingItem").and.callThrough();
+    it("only calls clearPendingItem if there is a pending item to clear", (t) => {
+      t.mock.method(pane, "clearPendingItem");
 
       editor1.terminatePendingState();
       editor1.terminatePendingState();
 
-      expect(pane.getPendingItem()).toBeNull();
-      expect(pane.clearPendingItem.calls.count()).toBe(1);
+      assert.equal(pane.getPendingItem(), null);
+      assert.equal(pane.clearPendingItem.mock.callCount(), 1);
     });
   });
 
   describe("serialization", () => {
     let pane = null;
+    const itemState = (item) => item.serialize();
 
     beforeEach(() => {
       pane = new Pane(
@@ -1994,18 +2081,18 @@ describe("Pane", () => {
 
     it("can serialize and deserialize the pane and all its items", () => {
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.getItems()).toEqual(pane.getItems());
+      assert.deepEqual(newPane.getItems().map(itemState), pane.getItems().map(itemState));
     });
 
     it("restores the active item on deserialization", () => {
       pane.activateItemAtIndex(1);
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.getActiveItem()).toEqual(newPane.itemAtIndex(1));
+      assert.deepEqual(newPane.getActiveItem(), newPane.itemAtIndex(1));
     });
 
-    it("keeps the active tab and history order when an earlier saved item is unavailable", () => {
+    it("keeps the active tab and history order when an earlier saved item is unavailable", (t) => {
       const deserialize = lumine.deserializers.deserialize.bind(lumine.deserializers);
-      spyOn(lumine.deserializers, "deserialize").and.callFake((state) =>
+      t.mock.method(lumine.deserializers, "deserialize", (state) =>
         state.name === "A" ? undefined : deserialize(state),
       );
       pane.activateItemAtIndex(1);
@@ -2013,37 +2100,49 @@ describe("Pane", () => {
       pane.itemStack = [third, first, second];
 
       const restored = Pane.deserialize(pane.serialize(), lumine);
-      expect(restored.getItems().map((item) => item.name)).toEqual(["B", "C"]);
-      expect(restored.getActiveItem().name).toBe("B");
-      expect(restored.itemStack.map((item) => item.name)).toEqual(["C", "B"]);
+      assert.deepEqual(
+        restored.getItems().map((item) => item.name),
+        ["B", "C"],
+      );
+      assert.equal(restored.getActiveItem().name, "B");
+      assert.deepEqual(
+        restored.itemStack.map((item) => item.name),
+        ["C", "B"],
+      );
     });
 
-    it("only indexes tabs whose serializers return state", () => {
+    it("only indexes tabs whose serializers return state", (t) => {
       const [first, second, third] = pane.getItems();
       const omitted = new Item("Omitted", "omitted");
       pane.addItem(omitted, { index: 1 });
       pane.activateItem(second);
       pane.itemStack = [third, first, omitted, second];
-      spyOn(first, "serialize").and.returnValue(null);
-      spyOn(omitted, "serialize").and.returnValue(undefined);
-      spyOn(second, "serialize").and.callThrough();
+      t.mock.method(first, "serialize", () => null);
+      t.mock.method(omitted, "serialize", () => undefined);
+      t.mock.method(second, "serialize");
 
       const state = pane.serialize();
 
-      expect(second.serialize.calls.count()).toBe(1);
-      expect(state.items.map((item) => item.name)).toEqual(["B", "C"]);
-      expect(state.activeItemIndex).toBe(0);
-      expect(state.itemStackIndices).toEqual([1, 0]);
+      assert.equal(second.serialize.mock.callCount(), 1);
+      assert.deepEqual(
+        state.items.map((item) => item.name),
+        ["B", "C"],
+      );
+      assert.equal(state.activeItemIndex, 0);
+      assert.deepEqual(state.itemStackIndices, [1, 0]);
       const restored = Pane.deserialize(state, lumine);
-      expect(restored.getActiveItem().name).toBe("B");
-      expect(restored.itemStack.map((item) => item.name)).toEqual(["C", "B"]);
+      assert.equal(restored.getActiveItem().name, "B");
+      assert.deepEqual(
+        restored.itemStack.map((item) => item.name),
+        ["C", "B"],
+      );
     });
 
     it("restores the active item when it doesn't implement getURI()", () => {
       pane.items[1].getURI = null;
       pane.activateItemAtIndex(1);
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.getActiveItem()).toEqual(newPane.itemAtIndex(1));
+      assert.deepEqual(newPane.getActiveItem(), newPane.itemAtIndex(1));
     });
 
     it("restores the correct item when it doesn't implement getURI() and some items weren't deserialized", () => {
@@ -2052,43 +2151,43 @@ describe("Pane", () => {
       pane.items[2].getURI = null;
       pane.activateItemAtIndex(2);
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.getActiveItem()).toEqual(newPane.itemAtIndex(1));
+      assert.deepEqual(newPane.getActiveItem(), newPane.itemAtIndex(1));
     });
 
-    it("does not include items that cannot be deserialized", () => {
-      spyOn(console, "warn");
+    it("does not include items that cannot be deserialized", (t) => {
+      t.mock.method(console, "warn", () => {});
       const unserializable = { canCopy: () => false };
       pane.activateItem(unserializable);
 
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.getActiveItem()).toEqual(pane.itemAtIndex(0));
-      expect(newPane.getItems().length).toBe(pane.getItems().length - 1);
+      assert.ok(newPane.getActiveItem().isEqual(pane.itemAtIndex(0)));
+      assert.equal(newPane.getItems().length, pane.getItems().length - 1);
     });
 
     it("includes the pane's focus state in the serialized state", () => {
       pane.focus();
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.focused).toBe(true);
+      assert.equal(newPane.focused, true);
     });
 
     it("can serialize and deserialize the order of the items in the itemStack", () => {
       const [item1, item2, item3] = pane.getItems();
       pane.itemStack = [item3, item1, item2];
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.itemStack).toEqual(pane.itemStack);
-      expect(newPane.itemStack[2]).toEqual(item2);
+      assert.deepEqual(newPane.itemStack.map(itemState), pane.itemStack.map(itemState));
+      assert.ok(newPane.itemStack[2].isEqual(item2));
     });
 
     it("builds the itemStack if the itemStack is not serialized", () => {
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.getItems()).toEqual(newPane.itemStack);
+      assert.deepEqual(newPane.getItems(), newPane.itemStack);
     });
 
     it("rebuilds the itemStack if items.length does not match itemStack.length", () => {
       const [, item2, item3] = pane.getItems();
       pane.itemStack = [item2, item3];
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.getItems()).toEqual(newPane.itemStack);
+      assert.deepEqual(newPane.getItems(), newPane.itemStack);
     });
 
     it("does not serialize the reference to the items in the itemStack for pane items that will not be serialized", () => {
@@ -2098,22 +2197,28 @@ describe("Pane", () => {
       pane.activateItem(unserializable);
 
       const newPane = Pane.deserialize(pane.serialize(), lumine);
-      expect(newPane.itemStack).toEqual([item2, item1, item3]);
+      assert.deepEqual(newPane.itemStack.map(itemState), [item2, item1, item3].map(itemState));
     });
   });
 
   describe("::saveItem", () => {
-    it("keeps the generic item save arguments when a caller marks the save as automatic", async () => {
+    it("keeps the generic item save arguments when a caller marks the save as automatic", async (t) => {
       const item = new Item("Custom item", "test:custom-item");
-      item.save = jasmine.createSpy("save");
+      item.save = t.mock.fn();
       const pane = lumine.workspace.getActivePane();
       pane.addItem(item);
-      const nextAction = jasmine.createSpy("next action");
+      const nextAction = t.mock.fn();
 
       await pane.saveItem(item, nextAction, { autoSave: true });
 
-      expect(item.save).toHaveBeenCalledOnceWith();
-      expect(nextAction).toHaveBeenCalledOnceWith();
+      assert.deepEqual(
+        item.save.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
+      assert.deepEqual(
+        nextAction.mock.calls.map((call) => call.arguments),
+        [[]],
+      );
     });
   });
 
@@ -2122,7 +2227,11 @@ describe("Pane", () => {
 
     beforeEach(async () => {
       const tempDir = temp.mkdirSync({ prefix: "lumine-test-pane-" });
-      const fixturePath = path.join(__dirname, "fixtures", "sample.js");
+      const fixturePath = path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "sample.js",
+      );
       const filePath1 = path.join(tempDir, "sample1.js");
       const filePath2 = path.join(tempDir, "sample2.js");
       fs.copyFileSync(fixturePath, filePath1);
@@ -2132,7 +2241,7 @@ describe("Pane", () => {
       editor2 = await lumine.workspace.open(filePath2);
 
       pane = lumine.workspace.paneForItem(editor1);
-      expect(lumine.workspace.paneForItem(editor2)).toBe(pane);
+      assert.equal(lumine.workspace.paneForItem(editor2), pane);
 
       bufferSubscription = editor2.getBuffer().onWillSave(async () => {
         await wait(300);
@@ -2146,18 +2255,18 @@ describe("Pane", () => {
     });
 
     it("waits for all items to save before resolving", async () => {
-      jasmine.useRealClock();
+      specClock.useRealClock();
       for (const editor of [editor1, editor2]) {
         editor.setCursorBufferPosition([Infinity, Infinity]);
         editor.insertText("\n");
       }
 
       const saveItemsPromise = pane.saveItems();
-      expect(saveItemsPromise instanceof Promise).toBe(true);
-      expect(editor2.getBuffer().getFileState()).toBe("modified");
+      assert.equal(saveItemsPromise instanceof Promise, true);
+      assert.equal(editor2.getBuffer().getFileState(), "modified");
 
       await saveItemsPromise;
-      expect(editor2.getBuffer().getFileState()).toBe("unmodified");
+      assert.equal(editor2.getBuffer().getFileState(), "unmodified");
     });
   });
 });

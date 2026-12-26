@@ -1,14 +1,16 @@
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
 const temp = require("@lumine-code/fs-temp").track();
 
-const { parseDiffFileStatuses, parseDiffPatch } = require("../src/repository-diff");
-const GitRepositoryDiffProvider = require("../src/git-repository-diff-provider");
-const SystemGitService = require("../src/system-git-service");
-const GitRepositoryOperationProvider = require("../src/git-repository-operation-provider");
-const CoreGitRepository = require("../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../src/git-repository-descriptor");
+const { parseDiffFileStatuses, parseDiffPatch } = require("../../src/repository-diff");
+const GitRepositoryDiffProvider = require("../../src/git-repository-diff-provider");
+const SystemGitService = require("../../src/system-git-service");
+const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
+const CoreGitRepository = require("../../src/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
 
 async function createGitRepository(filePath, options) {
   return new CoreGitRepository(await discoverRepositoryDescriptorAsync(filePath), options);
@@ -28,7 +30,8 @@ describe("repository diff", () => {
     const shared = "unchanged\n".repeat(30000);
     const before = "old\n" + shared + "end\n";
     const after = "new\n" + shared + "more\nend\n";
-    expect(await lumine.repositories.compareText(before, after, { algorithm: "patience" })).toEqual(
+    assert.deepEqual(
+      await lumine.repositories.compareText(before, after, { algorithm: "patience" }),
       [
         { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 },
         { oldStart: 30002, oldLines: 0, newStart: 30002, newLines: 1 },
@@ -36,28 +39,31 @@ describe("repository diff", () => {
     );
     const controller = new AbortController();
     controller.abort();
-    await expectAsync(
+    await assert.rejects(
       lumine.repositories.compareText(before, after, { signal: controller.signal }),
-    ).toBeRejected();
+    );
   });
 
-  it("rejects oversized or invalid standalone requests before dispatch", async () => {
-    const repository = { repositoryHostRequest: jasmine.createSpy("request") };
-    await expectAsync(
+  it("rejects oversized or invalid standalone requests before dispatch", async (t) => {
+    const repository = { repositoryHostRequest: t.mock.fn() };
+    await assert.rejects(
       lumine.repositories.compareText("x".repeat(32 * 1024 * 1024 + 1), "", { repository }),
-    ).toBeRejectedWith(jasmine.objectContaining({ code: "ERR_GIT_LINE_DIFF_TOO_LARGE" }));
-    await expectAsync(
+      { code: "ERR_GIT_LINE_DIFF_TOO_LARGE" },
+    );
+    await assert.rejects(
       lumine.repositories.compareText("a", "a", { repository, algorithm: "unknown" }),
-    ).toBeRejectedWithError(TypeError);
-    await expectAsync(
+      TypeError,
+    );
+    await assert.rejects(
       lumine.repositories.compareText("a", "b", { repository, timeoutMs: -1 }),
-    ).toBeRejectedWithError(RangeError);
-    expect(repository.repositoryHostRequest).not.toHaveBeenCalled();
+      RangeError,
+    );
+    assert.equal(repository.repositoryHostRequest.mock.callCount(), 0);
   });
 
-  it("only sends anonymous line identities to Git for unsaved text", async () => {
+  it("only sends anonymous line identities to Git for unsaved text", async (t) => {
     const service = new SystemGitService({});
-    const compare = spyOn(service.diffProvider, "getBufferHunks").and.resolveTo([]);
+    const compare = t.mock.method(service.diffProvider, "getBufferHunks", async () => []);
     try {
       await service.compareText(
         null,
@@ -65,7 +71,7 @@ describe("repository diff", () => {
         "new draft\n  common\n\nnew draft\n",
         { algorithm: "histogram" },
       );
-      expect(compare.calls.mostRecent().args.slice(0, 4)).toEqual([
+      assert.deepEqual(compare.mock.calls.at(-1).arguments.slice(0, 4), [
         null,
         "0\n  1\n\n0\n",
         "2\n  1\n\n2\n",
@@ -76,7 +82,7 @@ describe("repository diff", () => {
     }
   });
 
-  it("reuses multi-hunk Git results across typing without mixing algorithms or baselines", async () => {
+  it("reuses multi-hunk Git results across typing without mixing algorithms or baselines", async (t) => {
     const descriptor = { gitDirectory: "/repo/.git", workingDirectory: "/repo" };
     const service = new SystemGitService({
       assertRepositoryDescriptorAvailable: async () => descriptor,
@@ -94,18 +100,19 @@ describe("repository diff", () => {
       newStart: line,
       newLines: 1,
     }));
-    const git = spyOn(service.diffProvider, "getBufferHunks").and.resolveTo(expected);
+    const git = t.mock.method(service.diffProvider, "getBufferHunks", async () => expected);
     try {
-      for (let i = 0; i < 6; i++) expect(await compare("second replacement" + i)).toEqual(expected);
-      expect(git).toHaveBeenCalledTimes(1);
+      for (let i = 0; i < 6; i++)
+        assert.deepEqual(await compare("second replacement" + i), expected);
+      assert.equal(git.mock.callCount(), 1);
       await compare("second replacement6", baseline, "myers");
-      expect(git).toHaveBeenCalledTimes(2);
+      assert.equal(git.mock.callCount(), 2);
       await compare("second replacement7", Buffer.from(baseline), "myers");
-      expect(git).toHaveBeenCalledTimes(3);
+      assert.equal(git.mock.callCount(), 3);
       service.invalidateDiffs(descriptor.gitDirectory);
       await compare("second replacement8", baseline, "myers");
-      expect(git).toHaveBeenCalledTimes(4);
-      expect(await compare("const row_37000 = compute(value, 200);", baseline, "myers")).toEqual([
+      assert.equal(git.mock.callCount(), 4);
+      assert.deepEqual(await compare("const row_37000 = compute(value, 200);", baseline, "myers"), [
         expected[0],
       ]);
     } finally {
@@ -113,18 +120,21 @@ describe("repository diff", () => {
     }
   });
 
-  it("uses patience as the auto fallback and respects explicit algorithm choices", async () => {
+  it("uses patience as the auto fallback and respects explicit algorithm choices", async (t) => {
     const service = new SystemGitService({});
-    const config = spyOn(service, "readConfig").and.resolveTo({ "diff.algorithm": null });
+    const config = t.mock.method(service, "readConfig", async () => ({ "diff.algorithm": null }));
     try {
       const repo = { gitDirectory: "repo" };
-      expect(await service.resolveDiffAlgorithm(repo, "auto")).toBe("patience");
-      expect(await service.resolveDiffAlgorithm(repo, "auto")).toBe("patience");
-      expect(await service.resolveDiffAlgorithm(repo, "default")).toBe("default");
-      expect(await service.resolveDiffAlgorithm(repo, "minimal")).toBe("minimal");
-      expect(config).toHaveBeenCalledTimes(1);
-      config.and.resolveTo({ "diff.algorithm": "myers" });
-      expect(await service.resolveDiffAlgorithm({ gitDirectory: "other" }, "auto")).toBe("default");
+      assert.equal(await service.resolveDiffAlgorithm(repo, "auto"), "patience");
+      assert.equal(await service.resolveDiffAlgorithm(repo, "auto"), "patience");
+      assert.equal(await service.resolveDiffAlgorithm(repo, "default"), "default");
+      assert.equal(await service.resolveDiffAlgorithm(repo, "minimal"), "minimal");
+      assert.equal(config.mock.callCount(), 1);
+      config.mock.mockImplementation(async () => ({ "diff.algorithm": "myers" }));
+      assert.equal(
+        await service.resolveDiffAlgorithm({ gitDirectory: "other" }, "auto"),
+        "default",
+      );
     } finally {
       service.dispose();
     }
@@ -149,7 +159,7 @@ describe("repository diff", () => {
       "",
     ].join("\0");
 
-    expect(parseDiffFileStatuses(output)).toEqual([
+    assert.deepEqual(parseDiffFileStatuses(output), [
       { path: "script", originalPath: null, status: "modified", similarity: null },
       { path: "binary\tfile", originalPath: null, status: "modified", similarity: null },
       { path: "new\npath", originalPath: "old\npath", status: "renamed", similarity: 100 },
@@ -174,30 +184,27 @@ describe("repository diff", () => {
 
       const { files } = parseDiffPatch(patch);
 
-      expect(files.length).toBe(1);
+      assert.equal(files.length, 1);
       const file = files[0];
-      expect(file.oldPath).toBe("src/app.js");
-      expect(file.newPath).toBe("src/app.js");
-      expect(file.status).toBe("modified");
-      expect(file.oldMode).toBe("100644");
-      expect(file.binary).toBe(false);
-      expect(file.hunks.length).toBe(1);
+      assert.equal(file.oldPath, "src/app.js");
+      assert.equal(file.newPath, "src/app.js");
+      assert.equal(file.status, "modified");
+      assert.equal(file.oldMode, "100644");
+      assert.equal(file.binary, false);
+      assert.equal(file.hunks.length, 1);
       const hunk = file.hunks[0];
-      expect(hunk.oldStart).toBe(10);
-      expect(hunk.oldLines).toBe(7);
-      expect(hunk.newStart).toBe(10);
-      expect(hunk.newLines).toBe(8);
-      expect(hunk.heading).toBe("function main() {");
-      expect(hunk.lines.map((line) => line.kind)).toEqual([
-        "context",
-        "deleted",
-        "added",
-        "added",
-        "context",
-      ]);
-      expect(hunk.lines[1].text).toBe("removed line");
-      expect(Object.isFrozen(file)).toBe(true);
-      expect(Object.isFrozen(hunk.lines)).toBe(true);
+      assert.equal(hunk.oldStart, 10);
+      assert.equal(hunk.oldLines, 7);
+      assert.equal(hunk.newStart, 10);
+      assert.equal(hunk.newLines, 8);
+      assert.equal(hunk.heading, "function main() {");
+      assert.deepEqual(
+        hunk.lines.map((line) => line.kind),
+        ["context", "deleted", "added", "added", "context"],
+      );
+      assert.equal(hunk.lines[1].text, "removed line");
+      assert.equal(Object.isFrozen(file), true);
+      assert.equal(Object.isFrozen(hunk.lines), true);
     });
 
     it("parses added and deleted files with null path sides", () => {
@@ -221,13 +228,13 @@ describe("repository diff", () => {
 
       const { files } = parseDiffPatch(patch);
 
-      expect(files[0].status).toBe("added");
-      expect(files[0].oldPath).toBeNull();
-      expect(files[0].newPath).toBe("new.txt");
-      expect(files[0].newMode).toBe("100644");
-      expect(files[1].status).toBe("deleted");
-      expect(files[1].oldPath).toBe("gone.txt");
-      expect(files[1].newPath).toBeNull();
+      assert.equal(files[0].status, "added");
+      assert.equal(files[0].oldPath, null);
+      assert.equal(files[0].newPath, "new.txt");
+      assert.equal(files[0].newMode, "100644");
+      assert.equal(files[1].status, "deleted");
+      assert.equal(files[1].oldPath, "gone.txt");
+      assert.equal(files[1].newPath, null);
     });
 
     it("retains diff-header paths for empty files without marker headers", () => {
@@ -239,11 +246,11 @@ describe("repository diff", () => {
       ].join("\n");
 
       const { files } = parseDiffPatch(patch);
-      expect(files.length).toBe(1);
-      expect(files[0].oldPath).toBe("empty name.txt");
-      expect(files[0].newPath).toBeNull();
-      expect(files[0].status).toBe("deleted");
-      expect(files[0].oldMode).toBe("100644");
+      assert.equal(files.length, 1);
+      assert.equal(files[0].oldPath, "empty name.txt");
+      assert.equal(files[0].newPath, null);
+      assert.equal(files[0].status, "deleted");
+      assert.equal(files[0].oldMode, "100644");
     });
 
     it("does not confuse delimiter-looking text inside ordinary paths", () => {
@@ -255,9 +262,9 @@ describe("repository diff", () => {
       ].join("\n");
 
       const { files } = parseDiffPatch(patch);
-      expect(files[0].oldPath).toBe("x b/foo.bin");
-      expect(files[0].newPath).toBe("x b/foo.bin");
-      expect(files[0].binary).toBe(true);
+      assert.equal(files[0].oldPath, "x b/foo.bin");
+      assert.equal(files[0].newPath, "x b/foo.bin");
+      assert.equal(files[0].binary, true);
     });
 
     it("parses renames and copies including paths with spaces", () => {
@@ -281,13 +288,13 @@ describe("repository diff", () => {
 
       const { files } = parseDiffPatch(patch);
 
-      expect(files[0].status).toBe("renamed");
-      expect(files[0].similarity).toBe(95);
-      expect(files[0].oldPath).toBe("old name.txt");
-      expect(files[0].newPath).toBe("new name.txt");
-      expect(files[1].status).toBe("copied");
-      expect(files[1].similarity).toBe(100);
-      expect(files[1].hunks).toEqual([]);
+      assert.equal(files[0].status, "renamed");
+      assert.equal(files[0].similarity, 95);
+      assert.equal(files[0].oldPath, "old name.txt");
+      assert.equal(files[0].newPath, "new name.txt");
+      assert.equal(files[1].status, "copied");
+      assert.equal(files[1].similarity, 100);
+      assert.deepEqual(files[1].hunks, []);
     });
 
     it("unquotes C-quoted paths", () => {
@@ -301,8 +308,8 @@ describe("repository diff", () => {
 
       const { files } = parseDiffPatch(patch);
 
-      expect(files[0].oldPath).toBe('café "old".txt');
-      expect(files[0].newPath).toBe("café.txt");
+      assert.equal(files[0].oldPath, 'café "old".txt');
+      assert.equal(files[0].newPath, "café.txt");
     });
 
     it("flags binary files and mode-only changes", () => {
@@ -327,12 +334,12 @@ describe("repository diff", () => {
 
       const { files } = parseDiffPatch(patch);
 
-      expect(files[0].binary).toBe(true);
-      expect(files[0].hunks).toEqual([]);
-      expect(files[1].status).toBe("modified");
-      expect(files[1].oldMode).toBe("100644");
-      expect(files[1].newMode).toBe("100755");
-      expect(files[2].status).toBe("typechange");
+      assert.equal(files[0].binary, true);
+      assert.deepEqual(files[0].hunks, []);
+      assert.equal(files[1].status, "modified");
+      assert.equal(files[1].oldMode, "100644");
+      assert.equal(files[1].newMode, "100755");
+      assert.equal(files[2].status, "typechange");
     });
 
     it("records missing trailing newlines on both sides", () => {
@@ -351,12 +358,10 @@ describe("repository diff", () => {
 
       const { files } = parseDiffPatch(patch);
 
-      expect(files[0].hunks[0].lines.map((line) => line.kind)).toEqual([
-        "deleted",
-        "nonewline",
-        "added",
-        "nonewline",
-      ]);
+      assert.deepEqual(
+        files[0].hunks[0].lines.map((line) => line.kind),
+        ["deleted", "nonewline", "added", "nonewline"],
+      );
     });
   });
 
@@ -401,7 +406,7 @@ describe("repository diff", () => {
         to: { type: "index" },
       });
 
-      expect(calls[0].args.slice(2)).toEqual([
+      assert.deepEqual(calls[0].args.slice(2), [
         "-c",
         "diff.autoRefreshIndex=false",
         "diff",
@@ -415,50 +420,53 @@ describe("repository diff", () => {
         "--dst-prefix=b/",
         "--unified=3",
       ]);
-      expect(calls[1].args).toContain("--cached");
-      expect(calls[1].args).toContain("HEAD");
-      expect(calls[1].args).toContain("--unified=1");
-      expect(calls[2].args.slice(-4)).toEqual(["abc", "def", "--", "src"]);
-      expect(calls[2].args).toContain("--ignore-all-space");
-      expect(calls[3].args.slice(-4)).toEqual(["--no-index", "--", NULL_DEVICE, "untracked.txt"]);
-      expect(calls[4].args).toContain("rev-parse");
-      expect(calls[5].args).toContain("hash-object");
-      expect(calls[6].args).toContain("--cached");
-      expect(calls[6].args).toContain("4b825dc642cb6eb9a060e54bf8d69288fbee4904");
-      expect(calls[5].options.env.GIT_OBJECT_DIRECTORY).toBe(
+      assert.ok(calls[1].args.includes("--cached"));
+      assert.ok(calls[1].args.includes("HEAD"));
+      assert.ok(calls[1].args.includes("--unified=1"));
+      assert.deepEqual(calls[2].args.slice(-4), ["abc", "def", "--", "src"]);
+      assert.ok(calls[2].args.includes("--ignore-all-space"));
+      assert.deepEqual(calls[3].args.slice(-4), ["--no-index", "--", NULL_DEVICE, "untracked.txt"]);
+      assert.ok(calls[4].args.includes("rev-parse"));
+      assert.ok(calls[5].args.includes("hash-object"));
+      assert.ok(calls[6].args.includes("--cached"));
+      assert.ok(calls[6].args.includes("4b825dc642cb6eb9a060e54bf8d69288fbee4904"));
+      assert.equal(
+        calls[5].options.env.GIT_OBJECT_DIRECTORY,
         calls[6].options.env.GIT_OBJECT_DIRECTORY,
       );
-      expect(fs.existsSync(calls[5].options.env.GIT_OBJECT_DIRECTORY)).toBe(false);
+      assert.equal(fs.existsSync(calls[5].options.env.GIT_OBJECT_DIRECTORY), false);
     });
 
-    it("keeps live text on stdin and cleans up the baseline even when Git fails", async () => {
+    it("keeps live text on stdin and cleans up the baseline even when Git fails", async (t) => {
       let baseline;
-      const run = jasmine.createSpy("run").and.callFake(async (args, _cwd, options) => {
+      const run = t.mock.fn(async (args, _cwd, options) => {
         baseline = args.at(-2);
-        expect(args.at(-1)).toBe("-");
-        expect(args).toContain("--diff-algorithm=histogram");
-        expect(fs.readFileSync(baseline, "utf8")).toBe("original\n");
-        expect(options.stdin).toBe("live\ntext\n");
+        assert.equal(args.at(-1), "-");
+        assert.ok(args.includes("--diff-algorithm=histogram"));
+        assert.equal(fs.readFileSync(baseline, "utf8"), "original\n");
+        assert.equal(options.stdin, "live\ntext\n");
         throw new Error("comparison failed");
       });
       const comparison = new GitRepositoryDiffProvider({ runner: { run } });
-      await expectAsync(
+      await assert.rejects(
         comparison.getBufferHunks("/repo", "original\n", "live\ntext\n", "histogram", {}),
-      ).toBeRejectedWithError("comparison failed");
-      expect(run).toHaveBeenCalledTimes(1);
-      expect(fs.existsSync(path.dirname(baseline))).toBeFalse();
+        { message: "comparison failed" },
+      );
+      assert.equal(run.mock.callCount(), 1);
+      assert.equal(fs.existsSync(path.dirname(baseline)), false);
     });
 
     it("passes only supported algorithm overrides to Git", async () => {
       const endpoints = { from: { type: "index" }, to: { type: "worktree" } };
       for (const algorithm of ["myers", "minimal", "patience", "histogram"]) {
         await provider.getDiffOutput("/repo", { ...endpoints, algorithm });
-        expect(calls.at(-1).args).toContain(`--diff-algorithm=${algorithm}`);
+        assert.ok(calls.at(-1).args.includes(`--diff-algorithm=${algorithm}`));
       }
-      await expectAsync(
+      await assert.rejects(
         provider.getDiffOutput("/repo", { ...endpoints, algorithm: "invalid" }),
-      ).toBeRejectedWithError(TypeError);
-      expect(calls.length).toBe(4);
+        TypeError,
+      );
+      assert.equal(calls.length, 4);
     });
 
     it("disables rename detection when detectRenames is false", async () => {
@@ -467,9 +475,9 @@ describe("repository diff", () => {
         to: { type: "worktree" },
         detectRenames: false,
       });
-      expect(calls[0].args).toContain("--no-renames");
-      expect(calls[0].args).not.toContain("--find-renames");
-      expect(calls[0].args).not.toContain("--find-copies");
+      assert.ok(calls[0].args.includes("--no-renames"));
+      assert.ok(!calls[0].args.includes("--find-renames"));
+      assert.ok(!calls[0].args.includes("--find-copies"));
     });
 
     it("passes a diff filter through when requested", async () => {
@@ -478,7 +486,7 @@ describe("repository diff", () => {
         to: { type: "worktree" },
         diffFilter: "u",
       });
-      expect(calls[0].args).toContain("--diff-filter=u");
+      assert.ok(calls[0].args.includes("--diff-filter=u"));
     });
 
     it("supports reverse and identical endpoints and rejects invalid pairs", async () => {
@@ -486,13 +494,14 @@ describe("repository diff", () => {
         from: { type: "worktree" },
         to: { type: "index" },
       });
-      expect(calls[0].args).toContain("--reverse");
-      expect(
+      assert.ok(calls[0].args.includes("--reverse"));
+      assert.equal(
         await provider.getDiffOutput("/repo", {
           from: { type: "empty" },
           to: { type: "empty" },
         }),
-      ).toBe("");
+        "",
+      );
       await expectAsyncTypeError(() =>
         provider.getDiffOutput("/repo", {
           from: { type: "file", path: "file.txt" },
@@ -502,7 +511,7 @@ describe("repository diff", () => {
       await expectAsyncTypeError(() =>
         provider.getDiffOutput("/repo", { from: { type: "commit" }, to: { type: "worktree" } }),
       );
-      expect(calls.length).toBe(1);
+      assert.equal(calls.length, 1);
 
       async function expectAsyncTypeError(operation) {
         let error = null;
@@ -511,7 +520,7 @@ describe("repository diff", () => {
         } catch (caughtError) {
           error = caughtError;
         }
-        expect(error instanceof TypeError).toBe(true);
+        assert.equal(error instanceof TypeError, true);
       }
     });
 
@@ -544,15 +553,15 @@ describe("repository diff", () => {
         emptyOid.slice(0, 2),
         emptyOid.slice(2),
       );
-      expect(fs.existsSync(repositoryObject)).toBe(false);
+      assert.equal(fs.existsSync(repositoryObject), false);
 
       const realProvider = new GitRepositoryDiffProvider();
       const patch = await realProvider.getDiffOutput(workingDirectory, {
         from: { type: "empty" },
         to: { type: "index" },
       });
-      expect(patch).toContain("staged.txt");
-      expect(fs.existsSync(repositoryObject)).toBe(false);
+      assert.ok(patch.includes("staged.txt"));
+      assert.equal(fs.existsSync(repositoryObject), false);
       repository.destroy();
     });
 
@@ -581,7 +590,7 @@ describe("repository diff", () => {
           ["diff-files", "--raw", "--", "file.txt"],
           workingDirectory,
         );
-      expect(await dirtyPaths()).toContain("M\tfile.txt");
+      assert.ok((await dirtyPaths()).includes("M\tfile.txt"));
       const indexPath = path.join(workingDirectory, ".git", "index");
       const indexBefore = fs.readFileSync(indexPath);
 
@@ -591,23 +600,26 @@ describe("repository diff", () => {
         to: { type: "worktree" },
       });
 
-      expect(patch).toBe("");
-      expect(fs.readFileSync(indexPath)).toEqual(indexBefore);
-      expect(await dirtyPaths()).toContain("M\tfile.txt");
+      assert.equal(patch, "");
+      assert.deepEqual(fs.readFileSync(indexPath), indexBefore);
+      assert.ok((await dirtyPaths()).includes("M\tfile.txt"));
     });
 
-    it("does not replace a diff result when temporary ODB cleanup fails", async () => {
+    it("does not replace a diff result when temporary ODB cleanup fails", async (t) => {
       const remove = fs.promises.rm.bind(fs.promises);
-      const warning = spyOn(console, "warn");
-      spyOn(fs.promises, "rm").and.rejectWith(new Error("temporary directory is locked"));
+      const warning = t.mock.method(console, "warn", () => {});
+      t.mock.method(fs.promises, "rm", async () => {
+        throw new Error("temporary directory is locked");
+      });
 
-      expect(
+      assert.equal(
         await provider.getDiffOutput("/repo", {
           from: { type: "empty" },
           to: { type: "index" },
         }),
-      ).toBe("");
-      expect(warning).toHaveBeenCalled();
+        "",
+      );
+      assert.notEqual(warning.mock.callCount(), 0);
 
       const temporaryObjects = calls.find((call) => call.args.includes("hash-object")).options.env
         .GIT_OBJECT_DIRECTORY;
@@ -672,30 +684,33 @@ describe("repository diff", () => {
           lumine.config.set("git.diffAlgorithm", algorithm);
           const patch = await repo.getDiff({ paths: ["file.txt"], context: 0 });
           const hunks = await repo.getLineDiffsAsync(file, text, { base: "index" });
-          expect(await lumine.repositories.compareText(original, text, { repository: repo }))
-            .withContext(algorithm)
-            .toEqual(hunks);
-          expect(hunks)
-            .withContext(algorithm)
-            .toEqual(
-              patch.files[0].hunks.map(({ oldStart, oldLines, newStart, newLines }) => ({
-                oldStart: oldStart + (oldLines === 0 ? 1 : 0),
-                oldLines,
-                newStart,
-                newLines,
-              })),
-            );
+          assert.deepEqual(
+            await lumine.repositories.compareText(original, text, { repository: repo }),
+            hunks,
+            algorithm,
+          );
+          assert.deepEqual(
+            hunks,
+            patch.files[0].hunks.map(({ oldStart, oldLines, newStart, newLines }) => ({
+              oldStart: oldStart + (oldLines === 0 ? 1 : 0),
+              oldLines,
+              newStart,
+              newLines,
+            })),
+            algorithm,
+          );
           if (algorithm === "histogram" || algorithm === "patience") {
-            expect(hunks[0]).toEqual({ oldStart: 3, oldLines: 0, newStart: 3, newLines: 32 });
+            assert.deepEqual(hunks[0], { oldStart: 3, oldLines: 0, newStart: 3, newLines: 32 });
           } else {
-            expect(hunks[0].oldLines).toBeGreaterThan(0);
+            assert.ok(hunks[0].oldLines > 0);
           }
         }
-        expect(await repo.getLineDiffsAsync(file, original, { base: "index" })).toEqual([]);
-        expect(
+        assert.deepEqual(await repo.getLineDiffsAsync(file, original, { base: "index" }), []);
+        assert.deepEqual(
           await repo.getLineDiffsAsync(file, "unsaved\n" + original, { base: "index" }),
-        ).toEqual([{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1 }]);
-        expect(fs.readFileSync(file, "utf8")).toBe(text);
+          [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1 }],
+        );
+        assert.equal(fs.readFileSync(file, "utf8"), text);
       } finally {
         lumine.config.set("git.diffAlgorithm", previous);
       }
@@ -717,10 +732,10 @@ describe("repository diff", () => {
         maxBytes: 512,
       });
 
-      expect(result.files).toEqual([
+      assert.deepEqual(result.files, [
         { path: filePath, originalPath: null, status: "modified", similarity: null },
       ]);
-      expect(result.rawPatch).toBeUndefined();
+      assert.equal(result.rawPatch, undefined);
     });
 
     it("reports statuses for file endpoints at the supplied path", async () => {
@@ -733,73 +748,82 @@ describe("repository diff", () => {
       const added = await repo.getDiff({ from: empty, to: other, ...options });
       const deleted = await repo.getDiff({ from: file, to: empty, ...options });
 
-      expect(changed.files).toEqual([
+      assert.deepEqual(changed.files, [
         { path: other.path, originalPath: null, status: "modified", similarity: null },
       ]);
-      expect(added.files).toEqual([
+      assert.deepEqual(added.files, [
         { path: other.path, originalPath: null, status: "added", similarity: null },
       ]);
-      expect(deleted.files).toEqual([
+      assert.deepEqual(deleted.files, [
         { path: file.path, originalPath: null, status: "deleted", similarity: null },
       ]);
     });
 
     it("diffs the supported endpoint pairs of a real repository", async () => {
       const indexToWorktree = await repo.getDiff();
-      expect(indexToWorktree.files.length).toBe(1);
-      expect(indexToWorktree.files[0].newPath).toBe("file.txt");
-      expect(
+      assert.equal(indexToWorktree.files.length, 1);
+      assert.equal(indexToWorktree.files[0].newPath, "file.txt");
+      assert.equal(
         indexToWorktree.files[0].hunks[0].lines.some(
           (line) => line.kind === "added" && line.text === "three",
         ),
-      ).toBe(true);
-      expect(indexToWorktree.rawPatch).toBeUndefined();
-      expect(Object.isFrozen(indexToWorktree)).toBe(true);
+        true,
+      );
+      assert.equal(indexToWorktree.rawPatch, undefined);
+      assert.equal(Object.isFrozen(indexToWorktree), true);
 
       const withPatch = await repo.getDiff({ format: "both" });
-      expect(withPatch.rawPatch).toContain("+three");
-      expect(withPatch.files.length).toBe(1);
+      assert.ok(withPatch.rawPatch.includes("+three"));
+      assert.equal(withPatch.files.length, 1);
       const patchOnly = await repo.getDiff({ format: "patch" });
-      expect(patchOnly.rawPatch).toContain("+three");
-      expect(patchOnly.files).toEqual([]);
+      assert.ok(patchOnly.rawPatch.includes("+three"));
+      assert.deepEqual(patchOnly.files, []);
 
       const commitToCommit = await repo.getDiff({
         from: { type: "commit", revision: "HEAD~1" },
         to: { type: "commit", revision: "HEAD" },
       });
       const commitLines = commitToCommit.files[0].hunks[0].lines;
-      expect(commitLines.some((line) => line.kind === "deleted" && line.text === "two")).toBe(true);
-      expect(commitLines.some((line) => line.kind === "added" && line.text === "TWO")).toBe(true);
+      assert.equal(
+        commitLines.some((line) => line.kind === "deleted" && line.text === "two"),
+        true,
+      );
+      assert.equal(
+        commitLines.some((line) => line.kind === "added" && line.text === "TWO"),
+        true,
+      );
 
       const commitToWorktree = await repo.getDiff({
         from: { type: "commit", revision: "HEAD" },
         to: { type: "worktree" },
       });
-      expect(
+      assert.equal(
         commitToWorktree.files[0].hunks[0].lines.some(
           (line) => line.kind === "added" && line.text === "three",
         ),
-      ).toBe(true);
+        true,
+      );
 
       const untracked = await repo.getDiff({
         from: { type: "empty" },
         to: { type: "file", path: "untracked.txt" },
       });
-      expect(untracked.files.length).toBe(1);
-      expect(untracked.files[0].status).toBe("added");
-      expect(untracked.files[0].oldPath).toBeNull();
-      expect(
+      assert.equal(untracked.files.length, 1);
+      assert.equal(untracked.files[0].status, "added");
+      assert.equal(untracked.files[0].oldPath, null);
+      assert.equal(
         untracked.files[0].hunks[0].lines.some(
           (line) => line.kind === "added" && line.text === "hey",
         ),
-      ).toBe(true);
+        true,
+      );
 
       const filtered = await repo.getDiff({
         from: { type: "commit", revision: "HEAD~1" },
         to: { type: "commit", revision: "HEAD" },
         paths: ["nothing-here"],
       });
-      expect(filtered.files).toEqual([]);
+      assert.deepEqual(filtered.files, []);
     });
 
     it("filters diffs by literal file names containing glob metacharacters", async () => {
@@ -813,18 +837,21 @@ describe("repository diff", () => {
       }
 
       const result = await repo.getDiff({ paths: ["file[1].txt"] });
-      expect(result.files.map((file) => file.newPath)).toEqual(["file[1].txt"]);
+      assert.deepEqual(
+        result.files.map((file) => file.newPath),
+        ["file[1].txt"],
+      );
       const missing = await repo.getDiff({ paths: ["file[12].txt"] });
-      expect(missing.files).toEqual([]);
+      assert.deepEqual(missing.files, []);
     });
 
     it("supports whitespace-insensitive diffs", async () => {
       fs.writeFileSync(path.join(workingDirectory, "file.txt"), "one\nTWO   \n");
 
       const sensitive = await repo.getDiff();
-      expect(sensitive.files.length).toBe(1);
+      assert.equal(sensitive.files.length, 1);
       const insensitive = await repo.getDiff({ ignoreWhitespace: true });
-      expect(insensitive.files).toEqual([]);
+      assert.deepEqual(insensitive.files, []);
     });
 
     it("detects renames between commits", async () => {
@@ -835,9 +862,9 @@ describe("repository diff", () => {
         from: { type: "commit", revision: "HEAD~1" },
         to: { type: "commit", revision: "HEAD" },
       });
-      expect(renamed.files[0].status).toBe("renamed");
-      expect(renamed.files[0].oldPath).toBe("file.txt");
-      expect(renamed.files[0].newPath).toBe("moved.txt");
+      assert.equal(renamed.files[0].status, "renamed");
+      assert.equal(renamed.files[0].oldPath, "file.txt");
+      assert.equal(renamed.files[0].newPath, "moved.txt");
     });
 
     it("detects copies from changed source files", async () => {
@@ -853,9 +880,9 @@ describe("repository diff", () => {
         to: { type: "index" },
       });
       const copied = result.files.find((file) => file.status === "copied");
-      expect(copied).toBeDefined();
-      expect(copied.oldPath).toBe("file.txt");
-      expect(copied.newPath).toBe("copy.txt");
+      assert.notEqual(copied, undefined);
+      assert.equal(copied.oldPath, "file.txt");
+      assert.equal(copied.newPath, "copy.txt");
     });
 
     it("preserves binary paths containing the diff-header delimiter", async () => {
@@ -868,9 +895,9 @@ describe("repository diff", () => {
 
       const result = await repo.getDiff();
       const binary = result.files.find((file) => file.newPath === relativePath);
-      expect(binary).toBeDefined();
-      expect(binary.oldPath).toBe(relativePath);
-      expect(binary.binary).toBe(true);
+      assert.notEqual(binary, undefined);
+      assert.equal(binary.oldPath, relativePath);
+      assert.equal(binary.binary, true);
     });
 
     it("uses authoritative endpoints for binary file-to-file diffs", async () => {
@@ -886,10 +913,10 @@ describe("repository diff", () => {
         to: { type: "file", path: newPath },
       });
 
-      expect(result.files.length).toBe(1);
-      expect(result.files[0].oldPath).toBe(oldPath);
-      expect(result.files[0].newPath).toBe(newPath);
-      expect(result.files[0].binary).toBe(true);
+      assert.equal(result.files.length, 1);
+      assert.equal(result.files[0].oldPath, oldPath);
+      assert.equal(result.files[0].newPath, newPath);
+      assert.equal(result.files[0].binary, true);
     });
 
     it("rejects oversized diffs with ERR_GIT_DIFF_TOO_LARGE", async () => {
@@ -899,7 +926,7 @@ describe("repository diff", () => {
       } catch (caughtError) {
         error = caughtError;
       }
-      expect(error?.code).toBe("ERR_GIT_DIFF_TOO_LARGE");
+      assert.equal(error?.code, "ERR_GIT_DIFF_TOO_LARGE");
     });
 
     it("rejects immediately when the abort signal is already aborted", async () => {
@@ -912,8 +939,8 @@ describe("repository diff", () => {
       } catch (caughtError) {
         error = caughtError;
       }
-      expect(error).not.toBeNull();
-      expect(error.code === "ABORT_ERR" || error.name === "AbortError").toBe(true);
+      assert.notEqual(error, null);
+      assert.equal(error.code === "ABORT_ERR" || error.name === "AbortError", true);
     });
   });
 });

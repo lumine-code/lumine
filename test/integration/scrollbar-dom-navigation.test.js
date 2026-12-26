@@ -1,13 +1,21 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const specClock = require("../../spec/helpers/test-clock")();
+let testMocks;
+beforeEach((t) => {
+  testMocks = t.mock;
+});
 const path = require("node:path");
 const fs = require("node:fs");
 const { ipcRenderer } = require("electron");
-const { DOMScrollbarManager } = require("../src/overlay-scrollbar");
+const { DOMScrollbarManager } = require("../../src/overlay-scrollbar");
 
 describe("DOM scrollbar navigation", () => {
   let element, content, controller, binding, originalKeys;
 
-  beforeEach(() => {
-    spyOn(window.performance, "now").and.callFake(() => Date.now());
+  beforeEach((t) => {
+    t.mock.method(window.performance, "now", () => Date.now());
     element = document.createElement("div");
     element.tabIndex = -1;
     element.dataset.scrollbarKind = "panel";
@@ -15,7 +23,7 @@ describe("DOM scrollbar navigation", () => {
     content = document.createElement("div");
     content.style.cssText = "width:700px;height:1500px;line-height:20px";
     element.append(content);
-    jasmine.attachToDOM(element);
+    globalThis.attachToDOM(element);
     originalKeys = lumine.keymaps.add(
       "scrollbar-dom-navigation-core-spec",
       lumine.keymaps.readKeymap(
@@ -55,16 +63,16 @@ describe("DOM scrollbar navigation", () => {
   function enableMotion() {
     lumine.config.set("editor.smoothScrolling", true);
     const media = window.matchMedia.bind(window);
-    spyOn(window, "matchMedia").and.callFake((query) =>
+    testMocks.method(window, "matchMedia", (query) =>
       query === "(prefers-reduced-motion: reduce)" ? { matches: false } : media(query),
     );
   }
 
   describe("owned wheel gestures", () => {
     let paint;
-    beforeEach(() => {
+    beforeEach((t) => {
       binding.dispose();
-      paint = jasmine.createSpy();
+      paint = t.mock.fn();
       binding = lumine.scrollbars.bindNavigation(element, {
         wheel: { getLineHeight: () => 20 },
         onScroll: paint,
@@ -86,24 +94,25 @@ describe("DOM scrollbar navigation", () => {
 
     it("leaves zoom, non-cancellable events and edges to the parent", () => {
       content.classList.add("lumine-scrollport");
-      expect(wheel(100)).toBeFalse();
+      assert.equal(wheel(100), false);
       content.classList.remove("lumine-scrollport");
       const field = document.createElement("input");
       field.type = "range";
       field.disabled = true;
       content.append(field);
-      expect(
+      assert.equal(
         field.dispatchEvent(
           new WheelEvent("wheel", { deltaY: 30, cancelable: true, bubbles: true }),
         ),
-      ).toBeTrue();
-      expect(wheel(-100)).toBeFalse();
-      expect(wheel(100, { ctrlKey: true })).toBeFalse();
-      expect(wheel(100, { cancelable: false })).toBeFalse();
+        true,
+      );
+      assert.equal(wheel(-100), false);
+      assert.equal(wheel(100, { ctrlKey: true }), false);
+      assert.equal(wheel(100, { cancelable: false }), false);
       content.addEventListener("wheel", (e) => e.preventDefault(), { once: true });
       wheel(100);
-      expect(binding.active).toBeFalse();
-      expect(paint).not.toHaveBeenCalled();
+      assert.equal(binding.active, false);
+      assert.equal(paint.mock.callCount(), 0);
     });
 
     it("keeps the original wheel distance when the text editor multiplier changes", async () => {
@@ -111,48 +120,52 @@ describe("DOM scrollbar navigation", () => {
       for (const multiplier of [0.1, 0.5, 3]) {
         lumine.config.set("editor.wheelScrollMultiplier", multiplier);
         const start = element.scrollTop;
-        expect(wheel(100)).toBeTrue();
+        assert.equal(wheel(100), true);
         await binding.finished;
-        expect(element.scrollTop - start).toBeNear(100);
+        assert.ok(Math.abs(element.scrollTop - start - 100) <= 1);
       }
     });
 
     it("respects popup direction and leaves clipped axes alone", async () => {
       element.style.direction = "rtl";
-      expect(wheel(0, { deltaX: -12 })).toBeTrue();
+      assert.equal(wheel(0, { deltaX: -12 }), true);
       await binding.finished;
-      expect(element.scrollLeft).toBeNear(-12);
+      assert.ok(Math.abs(element.scrollLeft - -12) <= 1);
       element.style.overflowX = "hidden";
-      expect(wheel(0, { deltaX: -12 })).toBeFalse();
-      expect(wheel(12)).toBeTrue();
+      assert.equal(wheel(0, { deltaX: -12 }), false);
+      assert.equal(wheel(12), true);
       await binding.finished;
-      expect(element.scrollLeft).toBeNear(-12);
-      expect(element.scrollTop).toBeNear(12);
+      assert.ok(Math.abs(element.scrollLeft - -12) <= 1);
+      assert.ok(Math.abs(element.scrollTop - 12) <= 1);
     });
 
     it("retains fractional deltas across frames and paints both axes together", async () => {
       enableMotion();
       for (let frame = 0; frame < 4; frame++) {
-        expect(wheel(1.25, { deltaX: 2 })).toBeTrue();
+        assert.equal(wheel(1.25, { deltaX: 2 }), true);
         const finished = binding.finished;
-        expect(wheel(1.25, { deltaX: 2 })).toBeTrue();
-        expect(binding.finished).toBe(finished);
+        assert.equal(wheel(1.25, { deltaX: 2 }), true);
+        assert.equal(binding.finished, finished);
         await finished;
-        expect(paint).toHaveBeenCalledTimes(frame + 1);
+        assert.equal(paint.mock.callCount(), frame + 1);
       }
-      expect(element.scrollTop).toBeNear(10);
-      expect(element.scrollLeft).toBeNear(16);
-      expect(controller.scrollTop).toBe(element.scrollTop);
-      expect(controller.scrollLeft).toBe(element.scrollLeft);
-      expect(paint).toHaveBeenCalledWith(element.scrollTop, element.scrollLeft);
+      assert.ok(Math.abs(element.scrollTop - 10) <= 1);
+      assert.ok(Math.abs(element.scrollLeft - 16) <= 1);
+      assert.equal(controller.scrollTop, element.scrollTop);
+      assert.equal(controller.scrollLeft, element.scrollLeft);
+      assert.ok(
+        paint.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [element.scrollTop, element.scrollLeft]),
+        ),
+      );
     });
 
     it("applies line units and Alt speed exactly once with motion disabled", async () => {
       lumine.config.set("editor.smoothScrolling", false);
-      expect(wheel(2, { deltaMode: 1, altKey: true })).toBeTrue();
+      assert.equal(wheel(2, { deltaMode: 1, altKey: true }), true);
       await binding.finished;
-      expect(element.scrollTop).toBeNear(160);
-      expect(paint).toHaveBeenCalledTimes(1);
+      assert.ok(Math.abs(element.scrollTop - 160) <= 1);
+      assert.equal(paint.mock.callCount(), 1);
     });
 
     it("yields to external movement, pointer input and disposal before the next frame", async () => {
@@ -160,18 +173,18 @@ describe("DOM scrollbar navigation", () => {
       wheel(100);
       element.scrollTop = 350;
       await binding.finished;
-      expect(element.scrollTop).toBeNear(350);
+      assert.ok(Math.abs(element.scrollTop - 350) <= 1);
       wheel(100);
       const interrupted = binding.finished;
       element.dispatchEvent(new PointerEvent("pointerdown"));
       await interrupted;
-      expect(binding.active).toBeFalse();
+      assert.equal(binding.active, false);
       wheel(100);
       const disposed = binding.finished;
       binding.dispose();
       await disposed;
-      expect(wheel(100)).toBeFalse();
-      expect(paint).not.toHaveBeenCalled();
+      assert.equal(wheel(100), false);
+      assert.equal(paint.mock.callCount(), 0);
     });
   });
 
@@ -183,32 +196,32 @@ describe("DOM scrollbar navigation", () => {
         new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 10 }),
       );
     lumine.config.set("editor.wheelScrollMultiplier", 2);
-    expect(send(content)).toBeTrue();
+    assert.equal(send(content), true);
     element.setAttribute("data-scroll-wheel", "");
     manager.scan(element);
     const wheel = controller.wheelBinding;
-    expect(send(content)).toBeFalse();
+    assert.equal(send(content), false);
     await wheel.finished;
-    expect(element.scrollTop).toBeNear(10);
+    assert.ok(Math.abs(element.scrollTop - 10) <= 1);
     manager.scan(element);
-    expect(controller.wheelBinding).toBe(wheel);
-    expect(send(controller.layer)).toBeFalse();
+    assert.equal(controller.wheelBinding, wheel);
+    assert.equal(send(controller.layer), false);
     await wheel.finished;
-    expect(element.scrollTop).toBeNear(20);
+    assert.ok(Math.abs(element.scrollTop - 20) <= 1);
     send(content);
     lumine.scrollbars.reveal(element);
-    expect(wheel.active).toBeFalse();
-    expect(element.scrollTop).toBeNear(20);
+    assert.equal(wheel.active, false);
+    assert.ok(Math.abs(element.scrollTop - 20) <= 1);
     element.removeAttribute("data-scroll-wheel");
     manager.scan(element);
-    expect(send(content)).toBeTrue();
+    assert.equal(send(content), true);
     element.setAttribute("data-scroll-wheel", "");
     manager.scan(element);
     send(content);
     const pending = controller.wheelBinding.finished;
     controller.dispose();
     await pending;
-    expect(send(content)).toBeTrue();
+    assert.equal(send(content), true);
   });
 
   it("hands an exhausted list to its parent once, without scaling the gesture twice", async () => {
@@ -228,24 +241,24 @@ describe("DOM scrollbar navigation", () => {
         body.dispatchEvent(
           new WheelEvent("wheel", { deltaY: 12, bubbles: true, cancelable: true }),
         );
-      expect(wheel()).toBeFalse();
+      assert.equal(wheel(), false);
       await inner.wheelBinding.finished;
-      expect(child.scrollTop).toBeNear(12);
-      expect(element.scrollTop).toBe(0);
+      assert.ok(Math.abs(child.scrollTop - 12) <= 1);
+      assert.equal(element.scrollTop, 0);
       child.scrollTop = child.scrollHeight;
-      expect(wheel()).toBeFalse();
+      assert.equal(wheel(), false);
       await outer.finished;
-      expect(element.scrollTop).toBeNear(12);
+      assert.ok(Math.abs(element.scrollTop - 12) <= 1);
     } finally {
       inner.dispose();
       outer.dispose();
     }
   });
 
-  it("keeps compressed table deltas fractional until a single frame is published", async () => {
+  it("keeps compressed table deltas fractional until a single frame is published", async (t) => {
     binding.dispose();
     lumine.config.set("editor.wheelScrollMultiplier", 2);
-    const repaint = jasmine.createSpy();
+    const repaint = t.mock.fn();
     binding = lumine.scrollbars.bindNavigation(element, {
       wheel: { getVerticalScale: () => 0.125 },
       onScroll: repaint,
@@ -255,9 +268,9 @@ describe("DOM scrollbar navigation", () => {
         new WheelEvent("wheel", { deltaX: 1, deltaY: 3, cancelable: true, bubbles: true }),
       );
     await binding.finished;
-    expect(element.scrollTop).toBeNear(3);
-    expect(element.scrollLeft).toBeNear(8);
-    expect(repaint).toHaveBeenCalledTimes(1);
+    assert.ok(Math.abs(element.scrollTop - 3) <= 1);
+    assert.ok(Math.abs(element.scrollLeft - 8) <= 1);
+    assert.equal(repaint.mock.callCount(), 1);
   });
 
   it("reports step completion across queued taps, interruption and disposal", async () => {
@@ -267,90 +280,94 @@ describe("DOM scrollbar navigation", () => {
       sendKey(element, "keydown", "PageDown");
       sendKey(element, "keyup", "PageDown");
     };
-    expect(binding.active).toBeFalse();
+    assert.equal(binding.active, false);
     await binding.finished;
     tap();
     const first = binding.finished;
     tap();
-    expect(binding.active).toBeTrue();
-    expect(binding.finished).toBe(first);
+    assert.equal(binding.active, true);
+    assert.equal(binding.finished, first);
     binding.interrupt();
     await first;
-    expect(binding.active).toBeFalse();
+    assert.equal(binding.active, false);
     tap();
     const next = binding.finished;
-    expect(next).not.toBe(first);
+    assert.notEqual(next, first);
     binding.dispose();
     await next;
-    expect(binding.active).toBeFalse();
+    assert.equal(binding.active, false);
   });
 
-  it("cancels a pending native reveal at the scroll boundary before handing it to Chromium", async () => {
+  it("cancels a pending native reveal at the scroll boundary before handing it to Chromium", async (t) => {
     const scroller = lumine.scrollbars.createPageScroller(element);
-    const nativeScroll = spyOn(element, "scrollTo").and.callThrough();
+    const nativeScroll = t.mock.method(element, "scrollTo");
     const reveal = { top: 500, behavior: "smooth" };
     try {
       const first = scroller.scrollTo(reveal);
       scroller.scroll(null, -1);
-      expect(await first).toEqual({ interrupted: true });
+      assert.deepEqual(await first, { interrupted: true });
       await scroller.finished;
-      expect(element.scrollTop).toBe(0);
-      expect(nativeScroll).not.toHaveBeenCalledWith(reveal);
+      assert.equal(element.scrollTop, 0);
+      assert.ok(
+        !nativeScroll.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [reveal])),
+      );
 
       scroller.scrollTo({ top: 250, behavior: "instant" });
-      expect(element.scrollTop).toBe(250);
+      assert.equal(element.scrollTop, 250);
       scroller.scrollTo({ top: 0, behavior: "auto" });
-      expect(element.scrollTop).toBe(0);
+      assert.equal(element.scrollTop, 0);
 
       const second = scroller.scrollTo(reveal);
       scroller.dispose();
-      expect(await second).toEqual({ interrupted: true });
-      expect(nativeScroll).not.toHaveBeenCalledWith(reveal);
+      assert.deepEqual(await second, { interrupted: true });
+      assert.ok(
+        !nativeScroll.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [reveal])),
+      );
     } finally {
       scroller.dispose();
     }
   });
 
-  it("starts a fresh step if another command moved the port between frames", async () => {
+  it("starts a fresh step if another command moved the port between frames", async (t) => {
     enableMotion();
     lumine.config.set("editor.commandScrollDuration", 50);
     const scroller = lumine.scrollbars.createPageScroller(element, { getHeight: () => 120 });
     const frames = [];
-    spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => frames.push(callback));
+    t.mock.method(scroller.frame, "schedule", (owner, callback) => frames.push(callback));
     try {
       scroller.scroll(null, 1);
       const old = scroller.finished;
       frames.shift()(window.performance.now() + 20);
-      expect(element.scrollTop).toBe(12);
+      assert.equal(element.scrollTop, 12);
       element.scrollTop = 500;
       scroller.scroll(null, 1);
-      expect(scroller.finished).not.toBe(old);
+      assert.notEqual(scroller.finished, old);
       // The cancelled frame may already have been copied to the browser queue.
       for (const draw of frames.splice(0)) draw(window.performance.now() + 50);
-      expect(scroller.active).toBeFalse();
-      expect(element.scrollTop).toBe(530);
+      assert.equal(scroller.active, false);
+      assert.equal(element.scrollTop, 530);
       await old;
     } finally {
       scroller.dispose();
     }
   });
 
-  it("finishes a held step at a fractional native limit", async () => {
+  it("finishes a held step at a fractional native limit", async (t) => {
     enableMotion();
     binding.dispose();
     const scroller = lumine.scrollbars.createPageScroller(element);
     // At 110% zoom the last physical pixel can precede the rounded CSS limit.
     const limit = element.scrollHeight - element.clientHeight - 0.1;
-    spyOnProperty(element, "scrollTop", "get").and.returnValue(limit);
+    testMocks.getter(element, "scrollTop", () => limit);
     const frames = [];
-    spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => frames.push(callback));
+    t.mock.method(scroller.frame, "schedule", (owner, callback) => frames.push(callback));
     try {
       const key = sendKey(element, "keydown", "PageDown");
       scroller.scroll({ originalEvent: key, type: "test:step" }, 1);
       const finished = scroller.finished;
       frames.shift()(window.performance.now() + 25);
-      expect(scroller.active).toBeFalse();
-      expect(frames.length).toBe(0);
+      assert.equal(scroller.active, false);
+      assert.equal(frames.length, 0);
       await finished;
     } finally {
       sendKey(element, "keyup", "PageDown");
@@ -365,57 +382,57 @@ describe("DOM scrollbar navigation", () => {
       lumine.config.set("editor.smoothScrolling", false);
       element.focus();
       const height = element.clientHeight - lumine.scrollbars.getGeometry(element).scrollEndInset;
-      expect(lumine.commands.canDispatch(element, "core:page-down")).toBe(!stepsOnly);
-      expect(sendKey(element, "keydown", "PageDown").defaultPrevented).toBeTrue();
+      assert.equal(lumine.commands.canDispatch(element, "core:page-down"), !stepsOnly);
+      assert.equal(sendKey(element, "keydown", "PageDown").defaultPrevented, true);
       sendKey(element, "keyup", "PageDown");
-      expect(element.scrollTop).toBeNear(height / 4);
-      expect(revealed()).toBeTrue();
+      assert.ok(Math.abs(element.scrollTop - height / 4) <= 1);
+      assert.equal(revealed(), true);
       const top = element.scrollTop;
       sendKey(element, "keydown", "PageUp", { shiftKey: true });
       sendKey(element, "keyup", "PageUp");
-      expect(element.scrollTop).toBeNear(top - height / 16);
+      assert.ok(Math.abs(element.scrollTop - (top - height / 16)) <= 1);
       const before = element.scrollTop;
       await lumine.commands.dispatch(element, "core:scroll-down-precisely");
-      expect(element.scrollTop).toBeNear(before + height / 16);
+      assert.ok(Math.abs(element.scrollTop - (before + height / 16)) <= 1);
       const input = document.createElement("input");
       content.appendChild(input);
       input.focus({ preventScroll: true });
-      expect(lumine.commands.canDispatch(input, "core:scroll-down")).toBeFalse();
-      expect(sendKey(input, "keydown", "PageDown").defaultPrevented).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(input, "core:scroll-down"), false);
+      assert.equal(sendKey(input, "keydown", "PageDown").defaultPrevented, false);
       binding.dispose();
-      expect(lumine.commands.canDispatch(element, "core:scroll-down")).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(element, "core:scroll-down"), false);
     });
   }
 
   for (const smooth of [false, true]) {
-    it(`carries fractional scroll steps between taps with smooth scrolling ${smooth}`, () => {
+    it(`carries fractional scroll steps between taps with smooth scrolling ${smooth}`, (t) => {
       lumine.config.set("editor.smoothScrolling", smooth);
       lumine.config.set("editor.commandScrollDistance", 1 / 64);
       lumine.config.set("editor.commandScrollDuration", 50);
       const scroller = lumine.scrollbars.createPageScroller(element, { getHeight: () => 64 });
       const frames = [];
-      spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => frames.push(callback));
+      t.mock.method(scroller.frame, "schedule", (owner, callback) => frames.push(callback));
       const tap = (direction) => {
         scroller.scroll(null, direction, { precise: true });
         if (frames.length) frames.shift()(window.performance.now() + 50);
-        expect(frames.length).toBe(0);
+        assert.equal(frames.length, 0);
       };
       try {
         for (let i = 0; i < 16; ++i) tap(1);
-        expect(element.scrollTop).toBe(4);
+        assert.equal(element.scrollTop, 4);
         tap(1);
         element.scrollTop = 100;
         tap(1);
-        expect(element.scrollTop).toBe(100);
+        assert.equal(element.scrollTop, 100);
         for (let i = 0; i < 5; ++i) tap(-1);
-        expect(element.scrollTop).toBe(99);
+        assert.equal(element.scrollTop, 99);
       } finally {
         scroller.dispose();
       }
     });
   }
 
-  it("uses the frame clock across steps, precision changes, release and interruption", () => {
+  it("uses the frame clock across steps, precision changes, release and interruption", (t) => {
     const port = document.createElement("div");
     port.style.cssText = "width:200px;height:120px;overflow:auto";
     port.innerHTML = '<div style="height:2000px"></div>';
@@ -427,8 +444,8 @@ describe("DOM scrollbar navigation", () => {
     const start = window.performance.now();
     enableMotion();
     const frames = [];
-    spyOn(scroller.frame, "schedule").and.callFake((owner, callback) => {
-      expect(owner).toBe(window);
+    t.mock.method(scroller.frame, "schedule", (owner, callback) => {
+      assert.equal(owner, window);
       frames.push(callback);
     });
     const tick = (time) => frames.shift()(start + time);
@@ -443,22 +460,22 @@ describe("DOM scrollbar navigation", () => {
     try {
       down();
       for (let ms = 25; ms <= 300; ms += 25) tick(ms);
-      expect(port.scrollTop).toBeNear(60);
+      assert.ok(Math.abs(port.scrollTop - 60) <= 1);
       sendKey(port, "keydown", "Shift", { shiftKey: true, altKey: false, ctrlKey: true });
       for (let ms = 325; ms <= 500; ms += 25) tick(ms);
-      expect(port.scrollTop).toBeNear(70);
+      assert.ok(Math.abs(port.scrollTop - 70) <= 1);
       sendKey(port, "keyup", "F8");
       tick(525);
-      expect(port.scrollTop).toBeNear(70);
-      expect(frames.length).toBe(0);
+      assert.ok(Math.abs(port.scrollTop - 70) <= 1);
+      assert.equal(frames.length, 0);
       down();
       port.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 10 }));
       tick(550);
-      expect(port.scrollTop).toBeNear(70);
+      assert.ok(Math.abs(port.scrollTop - 70) <= 1);
       down();
       scroller.dispose();
       tick(575);
-      expect(port.scrollTop).toBeNear(70);
+      assert.ok(Math.abs(port.scrollTop - 70) <= 1);
     } finally {
       scroller.dispose();
       lease.dispose();
@@ -487,27 +504,27 @@ describe("DOM scrollbar navigation", () => {
       await move(90, 90);
       await waitForFrames(() => inner.matches(":hover"), { frames: 60 });
       const first = document.elementFromPoint(90, 90);
-      expect(items).toContain(first);
+      assert.ok(items.includes(first));
       element.scrollTop = 10;
       await waitForFrames(() => element.hasAttribute(marker), { frames: 60 });
       inner.scrollTop = 80;
       await waitForFrames(() => nested.scrollTop === 80, { frames: 60 });
       const next = document.elementFromPoint(90, 90);
-      expect(next).not.toBe(first);
+      assert.notEqual(next, first);
       next.dispatchEvent(
         new PointerEvent("pointermove", { bubbles: true, clientX: 90, clientY: 90 }),
       );
-      expect(first.hasAttribute("data-scroll-hover")).toBeTrue();
-      expect(next.hasAttribute("data-scroll-hover")).toBeFalse();
-      expect(element.hasAttribute(marker)).toBeTrue();
+      assert.equal(first.hasAttribute("data-scroll-hover"), true);
+      assert.equal(next.hasAttribute("data-scroll-hover"), false);
+      assert.equal(element.hasAttribute(marker), true);
       await move(91, 90);
       await waitForFrames(() => !element.hasAttribute(marker), { frames: 60 });
-      expect(first.hasAttribute("data-scroll-hover")).toBeFalse();
+      assert.equal(first.hasAttribute("data-scroll-hover"), false);
       inner.scrollTop = 40;
       await waitForFrames(() => inner.hasAttribute(marker), { frames: 60 });
       nested.dispose();
-      expect(inner.hasAttribute(marker)).toBeFalse();
-      expect(next.hasAttribute("data-scroll-hover")).toBeFalse();
+      assert.equal(inner.hasAttribute(marker), false);
+      assert.equal(next.hasAttribute("data-scroll-hover"), false);
     } finally {
       nested.dispose();
       await move(5, 5);
@@ -517,28 +534,28 @@ describe("DOM scrollbar navigation", () => {
   it("owns line, page, edge and horizontal commands with boundary activity", async () => {
     for (const command of ["core:move-up", "core:page-up", "core:move-to-top"]) {
       await lumine.commands.dispatch(element, command);
-      expect(element.scrollTop).toBe(0);
-      expect(revealed()).toBeTrue();
+      assert.equal(element.scrollTop, 0);
+      assert.equal(revealed(), true);
       controller.activity.clear();
     }
     await lumine.commands.dispatch(element, "core:move-down");
     const line = element.scrollTop;
-    expect(line).toBeGreaterThan(0);
+    assert.ok(line > 0);
     await lumine.commands.dispatch(element, "core:page-down");
-    expect(element.scrollTop).toBeGreaterThan(line);
+    assert.ok(element.scrollTop > line);
     await lumine.commands.dispatch(element, "core:move-to-bottom");
-    expect(element.scrollTop).toBe(element.scrollHeight - element.clientHeight);
+    assert.equal(element.scrollTop, element.scrollHeight - element.clientHeight);
     await lumine.commands.dispatch(element, "core:move-right");
-    expect(element.scrollLeft).toBeGreaterThan(0);
+    assert.ok(element.scrollLeft > 0);
     await lumine.commands.dispatch(element, "core:move-left");
-    expect(element.scrollLeft).toBe(0);
+    assert.equal(element.scrollLeft, 0);
   });
 
   it("leaves controls, editable descendants and custom selection widgets to their handlers", () => {
     for (const tag of ["input", "textarea", "select", "button", "a", "summary"]) {
       const control = document.createElement(tag);
       content.append(control);
-      expect(lumine.commands.canDispatch(control, "core:page-down")).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(control, "core:page-down"), false);
       control.remove();
     }
     const editable = document.createElement("div");
@@ -546,7 +563,7 @@ describe("DOM scrollbar navigation", () => {
     const child = document.createElement("span");
     editable.append(child);
     content.append(editable);
-    expect(lumine.commands.canDispatch(child, "core:page-down")).toBeFalse();
+    assert.equal(lumine.commands.canDispatch(child, "core:page-down"), false);
     editable.remove();
     for (const role of [
       "listbox",
@@ -562,10 +579,10 @@ describe("DOM scrollbar navigation", () => {
       const widget = document.createElement("div");
       widget.setAttribute("role", role);
       content.append(widget);
-      expect(lumine.commands.canDispatch(widget, "core:page-down")).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(widget, "core:page-down"), false);
       widget.remove();
     }
-    expect(revealed()).toBeFalse();
+    assert.equal(revealed(), false);
   });
 
   it("does not claim a nested managed scrollport or change text selection", async () => {
@@ -575,14 +592,14 @@ describe("DOM scrollbar navigation", () => {
     content.append(inner);
     const nested = lumine.scrollbars.attach(inner, { layout: "gutter" });
     try {
-      expect(lumine.commands.canDispatch(inner, "core:page-down")).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(inner, "core:page-down"), false);
       const range = document.createRange();
       range.selectNodeContents(inner);
       window.getSelection().removeAllRanges();
       window.getSelection().addRange(range);
       const selected = window.getSelection().toString();
       await lumine.commands.dispatch(element, "core:page-down");
-      expect(window.getSelection().toString()).toBe(selected);
+      assert.equal(window.getSelection().toString(), selected);
     } finally {
       window.getSelection().removeAllRanges();
       nested.dispose();
@@ -599,14 +616,14 @@ describe("DOM scrollbar navigation", () => {
     const nested = lumine.scrollbars.attach(inner, { layout: "gutter" });
     const frame = document.createElement("iframe");
     frame.style.cssText = "position:fixed;left:-1000px;top:0;width:500px;height:300px";
-    jasmine.attachToDOM(frame);
+    globalThis.attachToDOM(frame);
     const targetDocument = frame.contentDocument;
     const targetWindow = frame.contentWindow;
-    spyOn(targetWindow.performance, "now").and.callFake(() => Date.now());
-    spyOn(targetWindow, "setTimeout").and.callFake((callback, delay) =>
+    testMocks.method(targetWindow.performance, "now", () => Date.now());
+    testMocks.method(targetWindow, "setTimeout", (callback, delay) =>
       window.setTimeout(callback, delay),
     );
-    spyOn(targetWindow, "clearTimeout").and.callFake((id) => window.clearTimeout(id));
+    testMocks.method(targetWindow, "clearTimeout", (id) => window.clearTimeout(id));
     const style = targetDocument.createElement("style");
     style.textContent = fs.readFileSync(
       path.join(lumine.application.getResourcePath(), "static", "core-ui", "scrollbars.css"),
@@ -630,30 +647,33 @@ describe("DOM scrollbar navigation", () => {
       targetDocument.adoptNode(element);
       targetDocument.body.append(element);
       element.style.left = "0px";
-      expect(destination.controllers.has(element)).toBeFalse();
-      expect(lumine.commands.canDispatch(inner, "core:page-down")).toBeFalse();
+      assert.equal(destination.controllers.has(element), false);
+      assert.equal(lumine.commands.canDispatch(inner, "core:page-down"), false);
       const dimensions = ["clientWidth", "clientHeight", "scrollWidth", "scrollHeight"].map(
-        (property) => spyOnProperty(element, property, "get").and.callThrough(),
+        (property) => testMocks.getter(element, property),
       );
       await lumine.commands.dispatch(element, command);
       const adopted = destination.controllers.get(element);
-      expect(adopted).toBeDefined();
+      assert.notEqual(adopted, undefined);
       if (command === "core:move-down")
-        expect(dimensions.every((measurement) => measurement.calls.count() === 0)).toBeTrue();
-      expect(element.scrollTop).toBeGreaterThan(0);
+        assert.equal(
+          dimensions.every((measurement) => measurement.mock.callCount() === 0),
+          true,
+        );
+      assert.ok(element.scrollTop > 0);
       if (!adopted) return;
       for (let pass = 0; pass < 8; pass++) {
         await Promise.resolve();
         for (const queue of [reads, writes])
           for (const request of queue.splice(0)) if (!request.disposed) request.callback();
       }
-      expect(adopted.activity?.active).toBeTrue();
-      expect(adopted.layer.classList.contains("is-revealed")).toBeTrue();
-      advanceClock(700);
-      expect(adopted.activity.active).toBeFalse();
+      assert.equal(adopted.activity?.active, true);
+      assert.equal(adopted.layer.classList.contains("is-revealed"), true);
+      specClock.tick(700);
+      assert.equal(adopted.activity.active, false);
       lumine.scrollbars.releaseDocument(targetDocument);
-      expect(lumine.commands.canDispatch(element, "core:page-down")).toBeFalse();
-      expect(element.hasAttribute("data-lumine-scroll-navigation")).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(element, "core:page-down"), false);
+      assert.equal(element.hasAttribute("data-lumine-scroll-navigation"), false);
     } finally {
       nested.dispose();
       lumine.scrollbars.releaseDocument(targetDocument);
@@ -662,8 +682,9 @@ describe("DOM scrollbar navigation", () => {
   }
 
   for (const command of ["core:move-down", "core:scroll-down"]) {
-    it(`keeps the first ${command} intent after adoption before the destination layout scan`, () =>
-      checkNavigationAfterAdoption(command));
+    it(`keeps the first ${command} intent after adoption before the destination layout scan`, () => {
+      return checkNavigationAfterAdoption(command);
+    });
   }
 
   it("leaves inert documents unavailable until their content belongs to a window", () => {
@@ -672,7 +693,7 @@ describe("DOM scrollbar navigation", () => {
     inert.body.append(port);
     const registration = lumine.scrollbars.bindNavigation(port);
     try {
-      expect(lumine.commands.canDispatch(port, "core:page-down")).toBeFalse();
+      assert.equal(lumine.commands.canDispatch(port, "core:page-down"), false);
     } finally {
       registration.dispose();
     }
@@ -680,27 +701,27 @@ describe("DOM scrollbar navigation", () => {
 
   it("keeps wheel, restoration and content changes outside the navigation deadline", async () => {
     await lumine.commands.dispatch(element, "core:move-down");
-    advanceClock(600);
+    specClock.tick(600);
     element.scrollTop = 400;
     element.dispatchEvent(new Event("scroll"));
     element.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
     content.append(document.createElement("span"));
-    expect(revealed()).toBeTrue();
-    advanceClock(100);
-    expect(revealed()).toBeFalse();
+    assert.equal(revealed(), true);
+    specClock.tick(100);
+    assert.equal(revealed(), false);
     element.scrollTop = 500;
     element.dispatchEvent(new Event("scroll"));
-    expect(revealed()).toBeFalse();
+    assert.equal(revealed(), false);
   });
 
   it("removes only its own commands and bindings on disposal", () => {
-    expect(lumine.commands.canDispatch(element, "core:page-down")).toBeTrue();
-    expect(() => lumine.scrollbars.bindNavigation(element)).toThrow();
+    assert.equal(lumine.commands.canDispatch(element, "core:page-down"), true);
+    assert.throws(() => lumine.scrollbars.bindNavigation(element));
     binding.dispose();
-    expect(lumine.commands.canDispatch(element, "core:page-down")).toBeFalse();
-    expect(element.hasAttribute("data-lumine-scroll-navigation")).toBeFalse();
+    assert.equal(lumine.commands.canDispatch(element, "core:page-down"), false);
+    assert.equal(element.hasAttribute("data-lumine-scroll-navigation"), false);
     binding = lumine.scrollbars.bindNavigation(element);
-    expect(lumine.commands.canDispatch(element, "core:page-down")).toBeTrue();
+    assert.equal(lumine.commands.canDispatch(element, "core:page-down"), true);
   });
 
   it("shares keymaps across view owners and keeps the surviving owner's bindings", () => {
@@ -708,15 +729,15 @@ describe("DOM scrollbar navigation", () => {
       lumine.keymaps.getKeyBindings().filter((key) => key.source === "core-scrollbar-navigation")
         .length;
     const before = count();
-    expect(before).toBeGreaterThan(0);
+    assert.ok(before > 0);
     const other = document.createElement("div");
-    jasmine.attachToDOM(other);
+    globalThis.attachToDOM(other);
     const registration = lumine.scrollbars.bindNavigation(other);
     try {
-      expect(count()).toBe(before);
+      assert.equal(count(), before);
       binding.dispose();
-      expect(count()).toBe(before);
-      expect(lumine.commands.canDispatch(other, "core:page-down")).toBeTrue();
+      assert.equal(count(), before);
+      assert.equal(lumine.commands.canDispatch(other, "core:page-down"), true);
     } finally {
       registration.dispose();
       lumine.scrollbars.documents.get(document)?.controllers.get(other)?.dispose();
@@ -729,18 +750,18 @@ describe("DOM scrollbar navigation", () => {
     element.before(wrapper);
     wrapper.append(element);
     wrapper.hidden = true;
-    expect(lumine.commands.canDispatch(element, "core:move-down")).toBeFalse();
+    assert.equal(lumine.commands.canDispatch(element, "core:move-down"), false);
     wrapper.hidden = false;
     await lumine.commands.dispatch(element, "core:move-down");
-    expect(element.scrollTop).toBeGreaterThan(0);
+    assert.ok(element.scrollTop > 0);
     wrapper.before(element);
     wrapper.remove();
   });
 
-  jasmine.itWithDocumentFocus(
+  window.itWithDocumentFocus(
     "routes actual keys on read-only native content without hijacking a button",
-    async () => {
-      jasmine.useRealClock();
+    async (t) => {
+      specClock.useRealClock();
       const native = document.createElement("div");
       native.className = "native-key-bindings";
       native.tabIndex = 0;
@@ -750,54 +771,55 @@ describe("DOM scrollbar navigation", () => {
           await ipcRenderer.invoke("lumine:window", "sendInputEvent", { type, keyCode, modifiers });
       };
       native.focus({ preventScroll: true });
-      const activityChanged = spyOn(controller.activity, "onChange").and.callThrough();
-      const didReveal = () => activityChanged.calls.allArgs().some(([active]) => active);
+      const activityChanged = t.mock.method(controller.activity, "onChange");
+      const didReveal = () =>
+        activityChanged.mock.calls.map((call) => call.arguments).some(([active]) => active);
       await input("Down");
       await window.waitForFrames(() => element.scrollTop > 0 && didReveal(), {
         description: "native ArrowDown to scroll and reveal the scrollbar",
       });
-      expect(element.scrollTop).toBeGreaterThan(0);
-      expect(didReveal()).toBeTrue();
+      assert.ok(element.scrollTop > 0);
+      assert.equal(didReveal(), true);
       await input("Home");
       await window.waitForFrames(() => element.scrollTop === 0, {
         description: "native Home to return to the start",
       });
-      expect(element.scrollTop).toBe(0);
+      assert.equal(element.scrollTop, 0);
       controller.activity.clear();
-      activityChanged.calls.reset();
+      activityChanged.mock.resetCalls();
       await input("Up");
       // The viewport does not move at the boundary. Record the activation even
       // if the transient chrome has expired by the time the test observes it.
       await conditionPromise(didReveal, "ArrowUp at the scroll boundary to reveal the scrollbar");
-      expect(element.scrollTop).toBe(0);
+      assert.equal(element.scrollTop, 0);
       await input(" ");
       await window.waitForFrames(() => element.scrollTop > 0, {
         description: "native Space to scroll down",
       });
-      expect(element.scrollTop).toBeGreaterThan(0);
+      assert.ok(element.scrollTop > 0);
       await input(" ", ["shift"]);
       await window.waitForFrames(() => element.scrollTop === 0, {
         description: "native Shift+Space to scroll back to the start",
       });
-      expect(element.scrollTop).toBe(0);
+      assert.equal(element.scrollTop, 0);
       const button = document.createElement("button");
-      const clicked = jasmine.createSpy("click");
+      const clicked = t.mock.fn();
       button.textContent = "Action";
       button.addEventListener("click", clicked);
       content.prepend(button);
       button.focus({ preventScroll: true });
-      expect(document.activeElement).toBe(button);
+      assert.equal(document.activeElement, button);
       controller.activity.clear();
       await input(" ");
-      await window.waitForFrames(() => clicked.calls.count() === 1, {
+      await window.waitForFrames(() => clicked.mock.callCount() === 1, {
         description: "native Space activation to reach the focused button",
       });
-      expect(clicked).toHaveBeenCalledTimes(1);
-      expect(revealed()).toBeFalse();
+      assert.equal(clicked.mock.callCount(), 1);
+      assert.equal(revealed(), false);
       const custom = document.createElement("div");
       custom.setAttribute("role", "button");
       custom.tabIndex = 0;
-      const activated = jasmine.createSpy("ARIA action");
+      const activated = t.mock.fn();
       custom.addEventListener("keydown", (event) => {
         if (event.key === " ") {
           event.preventDefault();
@@ -807,11 +829,11 @@ describe("DOM scrollbar navigation", () => {
       content.prepend(custom);
       custom.focus({ preventScroll: true });
       await input(" ");
-      await window.waitForFrames(() => activated.calls.count() === 1, {
+      await window.waitForFrames(() => activated.mock.callCount() === 1, {
         description: "native Space activation to reach the focused ARIA button",
       });
-      expect(activated).toHaveBeenCalledTimes(1);
-      expect(revealed()).toBeFalse();
+      assert.equal(activated.mock.callCount(), 1);
+      assert.equal(revealed(), false);
     },
   );
 });

@@ -1,7 +1,15 @@
+const { describe, beforeEach, it, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const specClock = require("../../spec/helpers/test-clock")();
+let testMocks;
+beforeEach((t) => {
+  testMocks = t.mock;
+});
 const etch = require("@lumine-code/etch");
 const { Disposable } = require("@lumine-code/event-kit");
-const SelectList = require("../src/select-list");
-const { buildKeydownEvent } = require("./keymap-spec-helpers/helpers");
+const SelectList = require("../../src/select-list");
+const { buildKeydownEvent } = require("../../spec/keymap-spec-helpers/helpers");
 
 describe("SelectList", () => {
   let view, host;
@@ -49,7 +57,7 @@ describe("SelectList", () => {
 
   beforeEach(() => {
     host = null;
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
   });
 
   describe("public model API", () => {
@@ -62,23 +70,23 @@ describe("SelectList", () => {
         renderItem: (item) => ({ primary: item.text }),
       });
       await view.setQuery("ss");
-      expect(view.getMatchIndices(item)).toEqual([4, 4]);
-      expect(view.getMatchIndices(item, "ss")).toEqual([0, 1]);
-      expect(view.getMatchIndices(item)).toEqual([4, 4]);
+      assert.deepEqual(view.getMatchIndices(item), [4, 4]);
+      assert.deepEqual(view.getMatchIndices(item, "ss"), [0, 1]);
+      assert.deepEqual(view.getMatchIndices(item), [4, 4]);
       item.text = "ss-new";
       await view.setItems([item]);
-      expect(view.getMatchIndices(item)).toEqual([0, 1]);
+      assert.deepEqual(view.getMatchIndices(item), [0, 1]);
     });
 
     it("keeps the prepared ranking batch while the query changes", async () => {
       view = textItemView();
       await view.setQuery("o");
       const preparation = view.workerPreparation;
-      expect(preparation).not.toBeNull();
+      assert.notEqual(preparation, null);
       for (const item of view.getFilteredItems()) view.getMatchIndices(item);
       await view.setQuery("on");
       for (const item of view.getFilteredItems()) view.getMatchIndices(item);
-      expect(view.workerPreparation).toBe(preparation);
+      assert.equal(view.workerPreparation, preparation);
     });
 
     it("materializes its DOM lazily and stays out of the editor registry while detached", () => {
@@ -88,60 +96,62 @@ describe("SelectList", () => {
       });
       const queryEditor = view.getQueryEditor();
 
-      expect(view.component).toBeNull();
-      expect(lumine.textEditors.roleFor(queryEditor)).toBeNull();
+      assert.equal(view.component, null);
+      assert.equal(lumine.textEditors.roleFor(queryEditor), null);
 
       const element = view.getElement();
 
-      expect(element.getModel()).toBe(view);
-      expect(element.isConnected).toBe(false);
-      expect(view.component).not.toBeNull();
-      expect(lumine.textEditors.roleFor(queryEditor)).toBeNull();
+      assert.equal(element.getModel(), view);
+      assert.equal(element.isConnected, false);
+      assert.notEqual(view.component, null);
+      assert.equal(lumine.textEditors.roleFor(queryEditor), null);
     });
 
     it("exposes source, filtered, displayed, and selected state through methods", async () => {
       view = textItemView();
 
-      expect(view.getElement().getModel()).toBe(view);
-      expect(view.getItems()).toEqual(["one", "two", "three"]);
-      expect(view.getFilteredItems()).toEqual(["one", "two", "three"]);
-      expect(view.getDisplayedItems()).toEqual(["one", "two", "three"]);
-      expect(view.getItemCount()).toBe(3);
-      expect(view.getMatchCount()).toBe(3);
-      expect(view.getSelectedItem()).toBe("one");
-      expect(view.getSelectedItemId()).toBe("one");
-      expect(view.getSelectedIndex()).toBe(0);
+      assert.equal(view.getElement().getModel(), view);
+      assert.deepEqual(view.getItems(), ["one", "two", "three"]);
+      assert.deepEqual(view.getFilteredItems(), ["one", "two", "three"]);
+      assert.deepEqual(view.getDisplayedItems(), ["one", "two", "three"]);
+      assert.equal(view.getItemCount(), 3);
+      assert.equal(view.getMatchCount(), 3);
+      assert.equal(view.getSelectedItem(), "one");
+      assert.equal(view.getSelectedItemId(), "one");
+      assert.equal(view.getSelectedIndex(), 0);
       const listbox = view.getElement().querySelector('[role="listbox"]');
       const selected = listbox.querySelector('[role="option"]');
-      expect(view.getQueryEditor().getElement().getAttribute("aria-controls")).toBe(listbox.id);
-      expect(view.getQueryEditor().getElement().getAttribute("aria-expanded")).toBe("false");
-      expect(view.getQueryEditor().getElement().getAttribute("aria-activedescendant")).toBe(
+      assert.equal(view.getQueryEditor().getElement().getAttribute("aria-controls"), listbox.id);
+      assert.equal(view.getQueryEditor().getElement().getAttribute("aria-expanded"), "false");
+      assert.equal(
+        view.getQueryEditor().getElement().getAttribute("aria-activedescendant"),
         selected.id,
       );
-      expect(selected.getAttribute("aria-selected")).toBe("true");
+      assert.equal(selected.getAttribute("aria-selected"), "true");
 
       view.getQueryEditor().setText("tw");
       await nextUpdate();
-      expect(view.getFilteredItems()).toEqual(["two"]);
-      expect(view.getDisplayedItems()).toEqual(["two"]);
+      assert.deepEqual(view.getFilteredItems(), ["two"]);
+      assert.deepEqual(view.getDisplayedItems(), ["two"]);
     });
 
     it("keeps combobox relationships aligned with an empty or visible listbox", async () => {
       view = textItemView({ items: [], emptyMessage: "Nothing" });
       const editorElement = view.getQueryEditor().getElement();
-      expect(editorElement.getAttribute("aria-controls")).toBeNull();
-      expect(editorElement.getAttribute("aria-expanded")).toBe("false");
+      assert.equal(editorElement.getAttribute("aria-controls"), null);
+      assert.equal(editorElement.getAttribute("aria-expanded"), "false");
 
       addHost().show();
       await view.setItems(["one"]);
-      expect(editorElement.getAttribute("aria-controls")).toBe(
+      assert.equal(
+        editorElement.getAttribute("aria-controls"),
         view.getElement().querySelector('[role="listbox"]').id,
       );
-      expect(editorElement.getAttribute("aria-expanded")).toBe("true");
+      assert.equal(editorElement.getAttribute("aria-expanded"), "true");
 
       await view.setItems([]);
-      expect(editorElement.getAttribute("aria-controls")).toBeNull();
-      expect(editorElement.getAttribute("aria-expanded")).toBe("false");
+      assert.equal(editorElement.getAttribute("aria-controls"), null);
+      assert.equal(editorElement.getAttribute("aria-expanded"), "false");
     });
 
     it("publishes item, selection, and recent changes", async () => {
@@ -157,35 +167,44 @@ describe("SelectList", () => {
       await view.selectItemById("four");
       await view.recordRecentItem("four");
 
-      expect(itemChanges).toEqual([["one", "four"]]);
-      expect(selectionChanges.at(-1).item).toBe("four");
-      expect(selectionChanges.at(-1).itemId).toBe("four");
-      expect(recentChanges).toEqual([["four"]]);
+      assert.deepEqual(itemChanges, [["one", "four"]]);
+      assert.equal(selectionChanges.at(-1).item, "four");
+      assert.equal(selectionChanges.at(-1).itemId, "four");
+      assert.deepEqual(recentChanges, [["four"]]);
     });
 
     it("exposes pagination without leaking the Show more row as an item", async () => {
       view = textItemView({ items: Array.from({ length: 101 }, (_, index) => `item-${index}`) });
 
-      expect(view.hasMoreItems()).toBe(true);
-      expect(view.getItems().length).toBe(101);
-      expect(view.getDisplayedItems().length).toBe(99);
-      expect(view.getRemainingItemCount()).toBe(2);
-      expect(view.getItems().some((item) => item?.showMoreSentinel)).toBe(false);
-      expect(view.getFilteredItems().some((item) => item?.showMoreSentinel)).toBe(false);
-      expect(view.getDisplayedItems().some((item) => item?.showMoreSentinel)).toBe(false);
+      assert.equal(view.hasMoreItems(), true);
+      assert.equal(view.getItems().length, 101);
+      assert.equal(view.getDisplayedItems().length, 99);
+      assert.equal(view.getRemainingItemCount(), 2);
+      assert.equal(
+        view.getItems().some((item) => item?.showMoreSentinel),
+        false,
+      );
+      assert.equal(
+        view.getFilteredItems().some((item) => item?.showMoreSentinel),
+        false,
+      );
+      assert.equal(
+        view.getDisplayedItems().some((item) => item?.showMoreSentinel),
+        false,
+      );
 
       // The UI may select its private row, but no public model or action API
       // can mistake that chrome for a package item.
       await view.selectIndex(99);
-      expect(view.getSelectedItem()).toBeNull();
-      expect(view.getSelectedItemId()).toBeNull();
-      expect(view.getSelectedIndex()).toBeNull();
-      expect(view.getActionContext("spec").item).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
+      assert.equal(view.getSelectedItemId(), null);
+      assert.equal(view.getSelectedIndex(), null);
+      assert.equal(view.getActionContext("spec").item, null);
 
       await view.showMore();
-      expect(view.hasMoreItems()).toBe(false);
-      expect(view.getDisplayedItems().length).toBe(101);
-      expect(view.getSelectedItem()).toBe("item-99");
+      assert.equal(view.hasMoreItems(), false);
+      assert.equal(view.getDisplayedItems().length, 101);
+      assert.equal(view.getSelectedItem(), "item-99");
     });
 
     it("preserves selection by stable ID when source objects are replaced", async () => {
@@ -203,10 +222,10 @@ describe("SelectList", () => {
       const replacement = { id: "two", label: "Two, refreshed" };
       await view.update({ items: [replacement, { id: "one", label: "One, refreshed" }] });
 
-      expect(view.getSelectedItem()).toBe(replacement);
-      expect(view.getSelectedItemId()).toBe("two");
-      expect(view.getSelectedIndex()).toBe(0);
-      expect(find("li.selected").textContent).toBe("Two, refreshed");
+      assert.equal(view.getSelectedItem(), replacement);
+      assert.equal(view.getSelectedItemId(), "two");
+      assert.equal(view.getSelectedIndex(), 0);
+      assert.equal(find("li.selected").textContent, "Two, refreshed");
     });
 
     it("uses the new getItemId, search, and renderItem contract", async () => {
@@ -222,26 +241,26 @@ describe("SelectList", () => {
       });
 
       await view.selectItemById("beta");
-      expect(view.getSelectedItem()).toBe(items[1]);
-      expect(view.getSelectedItemId()).toBe("beta");
+      assert.equal(view.getSelectedItem(), items[1]);
+      assert.equal(view.getSelectedItemId(), "beta");
 
       view.getQueryEditor().setText("alp");
       await nextUpdate();
-      expect(view.getFilteredItems()).toEqual([items[0]]);
-      expect(find(".character-match").textContent).toBe("Alp");
+      assert.deepEqual(view.getFilteredItems(), [items[0]]);
+      assert.equal(find(".character-match").textContent, "Alp");
     });
 
     it("keeps an initial query consistent across the editor, model, and rows", async () => {
       view = textItemView({ query: "tw" });
       await nextUpdate();
 
-      expect(view.getQuery()).toBe("tw");
-      expect(view.getDisplayedItems()).toEqual(["two"]);
-      expect(listTexts()).toEqual(["two"]);
+      assert.equal(view.getQuery(), "tw");
+      assert.deepEqual(view.getDisplayedItems(), ["two"]);
+      assert.deepEqual(listTexts(), ["two"]);
 
       await addHost().show();
-      expect(view.getQuery()).toBe("");
-      expect(view.getDisplayedItems()).toEqual(["one", "two", "three"]);
+      assert.equal(view.getQuery(), "");
+      assert.deepEqual(view.getDisplayedItems(), ["one", "two", "three"]);
     });
 
     it("keeps selection modes distinct from stable IDs named first or none", async () => {
@@ -249,10 +268,10 @@ describe("SelectList", () => {
         items: ["later", "first", "none"],
         selection: { initial: { id: "none" } },
       });
-      expect(view.getSelectedItem()).toBe("none");
+      assert.equal(view.getSelectedItem(), "none");
 
       await view.update({ selection: { initial: { id: "first" } } });
-      expect(view.getSelectedItem()).toBe("first");
+      assert.equal(view.getSelectedItem(), "first");
     });
 
     it("renders sections at rest and flattens them into one queried result set", async () => {
@@ -282,16 +301,28 @@ describe("SelectList", () => {
         renderItem: (item, { highlight }) => ({ primary: highlight(item.label) }),
       });
 
-      expect(view.getItems().map(({ id }) => id)).toEqual(["z", "a", "b", "m"]);
-      expect(view.getFilteredItems().map(({ id }) => id)).toEqual(["a", "z", "b", "m"]);
-      expect(listElement().querySelectorAll(".select-list-separator").length).toBe(1);
+      assert.deepEqual(
+        view.getItems().map(({ id }) => id),
+        ["z", "a", "b", "m"],
+      );
+      assert.deepEqual(
+        view.getFilteredItems().map(({ id }) => id),
+        ["a", "z", "b", "m"],
+      );
+      assert.equal(listElement().querySelectorAll(".select-list-separator").length, 1);
 
       view.getQueryEditor().setText("a");
       await nextUpdate();
 
-      expect(view.getFilteredItems().map(({ id }) => id)).toEqual(["a", "b"]);
-      expect(view.getDisplayedItems().map(({ id }) => id)).toEqual(["a", "b"]);
-      expect(find(".select-list-separator")).toBeNull();
+      assert.deepEqual(
+        view.getFilteredItems().map(({ id }) => id),
+        ["a", "b"],
+      );
+      assert.deepEqual(
+        view.getDisplayedItems().map(({ id }) => id),
+        ["a", "b"],
+      );
+      assert.equal(find(".select-list-separator"), null);
     });
 
     it("runs the applicable primary action with a stable item context", async () => {
@@ -319,11 +350,11 @@ describe("SelectList", () => {
 
       const result = await view.confirm();
 
-      expect(result.status).toBe("success");
-      expect(contexts.length).toBe(1);
-      expect(contexts[0].item.id).toBe("one");
-      expect(contexts[0].itemId).toBe("one");
-      expect(view.getAvailableActions()[0].description).toBe("Open the selected item.");
+      assert.equal(result.status, "success");
+      assert.equal(contexts.length, 1);
+      assert.equal(contexts[0].item.id, "one");
+      assert.equal(contexts[0].itemId, "one");
+      assert.equal(view.getAvailableActions()[0].description, "Open the selected item.");
     });
 
     it("revalidates action snapshots by ID and never retargets a missing item", async () => {
@@ -350,17 +381,17 @@ describe("SelectList", () => {
 
       await view.update({ items: [replacement] });
       await view.runAction("spec:inspect-item", { context });
-      expect(seen).toEqual([replacement]);
+      assert.deepEqual(seen, [replacement]);
 
       const missingContext = view.getActionContext("spec");
       await view.update({ items: [] });
       const result = await view.runAction("spec:inspect-item", { context: missingContext });
-      expect(result.status).toBe("unavailable");
-      expect(view.getStatus()).toEqual({
+      assert.equal(result.status, "unavailable");
+      assert.deepEqual(view.getStatus(), {
         type: "warning",
         message: "This action is no longer available.",
       });
-      expect(seen).toEqual([replacement]);
+      assert.deepEqual(seen, [replacement]);
     });
 
     it("lets a query source own filtering and receives parsed query metadata", async () => {
@@ -388,33 +419,36 @@ describe("SelectList", () => {
 
       await addHost().show({ query: "alpha:12" });
 
-      expect(requests).toEqual([
+      assert.deepEqual(requests, [
         {
           query: "alpha:12",
           parsedQuery: { text: "alpha", data: { suffix: "12" } },
         },
       ]);
-      expect(view.getDisplayedItems().map(({ id }) => id)).toEqual(["alpha:12"]);
-      expect(view.getParsedQuery()).toEqual({ text: "alpha", data: { suffix: "12" } });
+      assert.deepEqual(
+        view.getDisplayedItems().map(({ id }) => id),
+        ["alpha:12"],
+      );
+      assert.deepEqual(view.getParsedQuery(), { text: "alpha", data: { suffix: "12" } });
     });
 
     it("keeps filtering aligned when setSource changes the source mode", async () => {
       view = textItemView();
       await view.setQuery("tw");
-      expect(view.getDisplayedItems()).toEqual(["two"]);
+      assert.deepEqual(view.getDisplayedItems(), ["two"]);
 
       await view.setSource({
         mode: "query",
         load: () => ["one", "two", "three"],
       });
-      expect(view.getDisplayedItems()).toEqual(["one", "two", "three"]);
+      assert.deepEqual(view.getDisplayedItems(), ["one", "two", "three"]);
 
       await view.setSource(null);
-      expect(view.getDisplayedItems()).toEqual(["two"]);
+      assert.deepEqual(view.getDisplayedItems(), ["two"]);
     });
 
-    it("owns recents ordering, persistence, limits, and standard actions", async () => {
-      const save = jasmine.createSpy("save").and.resolveTo();
+    it("owns recents ordering, persistence, limits, and standard actions", async (t) => {
+      const save = t.mock.fn(async () => undefined);
       view = textItemView({
         recents: {
           limit: 2,
@@ -425,30 +459,36 @@ describe("SelectList", () => {
         },
       });
 
-      expect(view.getRecentItemIds()).toEqual(["three", "one"]);
-      expect(view.getFilteredItems()).toEqual(["three", "one", "two"]);
-      expect(view.getActions().map(({ command }) => command)).toEqual([
-        "select-list:toggle-keep-open",
-        "select-list:remove-recent",
-        "select-list:clear-recents",
-      ]);
+      assert.deepEqual(view.getRecentItemIds(), ["three", "one"]);
+      assert.deepEqual(view.getFilteredItems(), ["three", "one", "two"]);
+      assert.deepEqual(
+        view.getActions().map(({ command }) => command),
+        ["select-list:toggle-keep-open", "select-list:remove-recent", "select-list:clear-recents"],
+      );
 
       await view.recordRecentItem("two");
-      expect(view.getRecentItemIds()).toEqual(["two", "three"]);
-      expect(save).toHaveBeenCalledWith(["two", "three"], {
-        type: "record",
-        id: "two",
-        limit: 2,
-      });
+      assert.deepEqual(view.getRecentItemIds(), ["two", "three"]);
+      assert.ok(
+        save.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            ["two", "three"],
+            {
+              type: "record",
+              id: "two",
+              limit: 2,
+            },
+          ]),
+        ),
+      );
 
       await view.selectItemById("two");
       await view.runAction("select-list:remove-recent");
-      expect(view.getRecentItemIds()).toEqual(["three"]);
-      expect(view.getSelectedItem()).toBe("two");
+      assert.deepEqual(view.getRecentItemIds(), ["three"]);
+      assert.equal(view.getSelectedItem(), "two");
     });
 
-    it("passes explicit record, removal, clear, limit and replacement intents to persistence", async () => {
-      const save = jasmine.createSpy("save");
+    it("passes explicit record, removal, clear, limit and replacement intents to persistence", async (t) => {
+      const save = t.mock.fn();
       view = textItemView({ recents: { adapter: { load: () => [], save } } });
       await view.recordRecentItem("one");
       await view.removeRecentItem("one");
@@ -456,13 +496,16 @@ describe("SelectList", () => {
       await view.setRecentLimit(2);
       await view.setRecentItemIds(["two"]);
 
-      expect(save.calls.allArgs().map(([, change]) => change)).toEqual([
-        { type: "record", id: "one", limit: Infinity },
-        { type: "remove", id: "one", limit: Infinity },
-        { type: "clear", limit: Infinity },
-        { type: "limit", limit: 2 },
-        { type: "replace", limit: 2 },
-      ]);
+      assert.deepEqual(
+        save.mock.calls.map((call) => call.arguments).map(([, change]) => change),
+        [
+          { type: "record", id: "one", limit: Infinity },
+          { type: "remove", id: "one", limit: Infinity },
+          { type: "clear", limit: Infinity },
+          { type: "limit", limit: 2 },
+          { type: "replace", limit: 2 },
+        ],
+      );
     });
 
     it("accepts canonical IDs from a successful save without requiring a change event", async () => {
@@ -470,15 +513,17 @@ describe("SelectList", () => {
         recents: { adapter: { load: () => ["one"], save: () => ["one", "two"] } },
       });
       await view.recordRecentItem("one");
-      expect(view.getRecentItemIds()).toEqual(["one", "two"]);
+      assert.deepEqual(view.getRecentItemIds(), ["one", "two"]);
     });
 
     it("rejects a non-boolean adapter write-ordering capability", () => {
-      expect(() =>
-        textItemView({
-          recents: { adapter: { load: () => [], save: () => {}, serializesWrites: "yes" } },
-        }),
-      ).toThrowError("recents.adapter.serializesWrites must be a boolean.");
+      assert.throws(
+        () =>
+          textItemView({
+            recents: { adapter: { load: () => [], save: () => {}, serializesWrites: "yes" } },
+          }),
+        { message: "recents.adapter.serializesWrites must be a boolean." },
+      );
     });
 
     it("does not let a completed save overwrite newer recent state", async () => {
@@ -495,11 +540,11 @@ describe("SelectList", () => {
       await view.setRecentItemIds(["three"], { persist: false });
       finishSave(["one", "two"]);
       await saving;
-      expect(view.getRecentItemIds()).toEqual(["three"]);
+      assert.deepEqual(view.getRecentItemIds(), ["three"]);
     });
 
-    it("keeps standard recent actions across command maps and command updates", async () => {
-      const open = jasmine.createSpy("open");
+    it("keeps standard recent actions across command maps and command updates", async (t) => {
+      const open = t.mock.fn();
       view = textItemView({
         recents: { adapter: { load: () => ["one"], save: () => {} } },
         commands: { "spec:open": open },
@@ -508,18 +553,21 @@ describe("SelectList", () => {
         },
       });
 
-      expect(view.getActions().map(({ command }) => command)).toEqual([
-        "spec:open",
-        "select-list:toggle-keep-open",
-        "select-list:remove-recent",
-        "select-list:clear-recents",
-      ]);
-      expect(() => view.setActions(view.getActions())).not.toThrow();
+      assert.deepEqual(
+        view.getActions().map(({ command }) => command),
+        [
+          "spec:open",
+          "select-list:toggle-keep-open",
+          "select-list:remove-recent",
+          "select-list:clear-recents",
+        ],
+      );
+      assert.doesNotThrow(() => view.setActions(view.getActions()));
       await view.update({ commands: { "spec:open": open } });
       await view.runAction("select-list:remove-recent");
 
-      expect(view.getRecentItemIds()).toEqual([]);
-      expect(view.getStatus()).toBeNull();
+      assert.deepEqual(view.getRecentItemIds(), []);
+      assert.equal(view.getStatus(), null);
     });
 
     it("does not let a late initial recent load overwrite newer state", async () => {
@@ -537,7 +585,7 @@ describe("SelectList", () => {
       finishLoad(["one"]);
       await view.recentsReady;
 
-      expect(view.getRecentItemIds()).toEqual(["two"]);
+      assert.deepEqual(view.getRecentItemIds(), ["two"]);
     });
 
     it("applies only the newest adapter reload", async () => {
@@ -567,7 +615,7 @@ describe("SelectList", () => {
       pendingLoads[0](["one"]);
       await Promise.resolve();
 
-      expect(view.getRecentItemIds()).toEqual(["two"]);
+      assert.deepEqual(view.getRecentItemIds(), ["two"]);
     });
 
     it("settles a failed recent load safely after destruction", async () => {
@@ -586,7 +634,7 @@ describe("SelectList", () => {
 
       failLoad(new Error("offline"));
 
-      await expectAsync(ready).toBeResolved();
+      await assert.doesNotReject(ready);
     });
 
     it("serializes asynchronous recent persistence in call order", async () => {
@@ -608,17 +656,17 @@ describe("SelectList", () => {
       await conditionPromise(() => saves.length === 1);
       const second = view.setRecentItemIds(["two"]);
       await Promise.resolve();
-      expect(saves).toEqual([["one"]]);
+      assert.deepEqual(saves, [["one"]]);
 
       finishSaves.shift()();
       await conditionPromise(() => saves.length === 2);
       finishSaves.shift()();
       await Promise.all([first, second]);
-      expect(saves).toEqual([["one"], ["two"]]);
+      assert.deepEqual(saves, [["one"], ["two"]]);
     });
 
-    it("does not turn a completed action into a failure when recent persistence fails", async () => {
-      const opened = jasmine.createSpy("opened");
+    it("does not turn a completed action into a failure when recent persistence fails", async (t) => {
+      const opened = t.mock.fn();
       view = textItemView({
         recents: {
           adapter: {
@@ -641,10 +689,10 @@ describe("SelectList", () => {
 
       const result = await view.confirm();
 
-      expect(result.status).toBe("success");
-      expect(opened).toHaveBeenCalled();
-      expect(host.isVisible()).toBe(false);
-      expect(view.getStatus()).toEqual({ type: "error", message: "History is read-only" });
+      assert.equal(result.status, "success");
+      assert.notEqual(opened.mock.callCount(), 0);
+      assert.equal(host.isVisible(), false);
+      assert.deepEqual(view.getStatus(), { type: "error", message: "History is read-only" });
     });
   });
 
@@ -689,30 +737,30 @@ describe("SelectList", () => {
     it("preserves the natural order without a separator when the viewport fits", async () => {
       const scroller = await openList(1000);
 
-      expect(scroller.scrollHeight).toBe(scroller.clientHeight);
-      expect(view.getDisplayedItems()).toEqual(naturalItems);
-      expect(find(".select-list-separator")).toBeNull();
-      expect(view.getSelectedItemId()).toBe("three");
-      expect(listElement().querySelectorAll("li.selected").length).toBe(1);
+      assert.equal(scroller.scrollHeight, scroller.clientHeight);
+      assert.deepEqual(view.getDisplayedItems(), naturalItems);
+      assert.equal(find(".select-list-separator"), null);
+      assert.equal(view.getSelectedItemId(), "three");
+      assert.equal(listElement().querySelectorAll("li.selected").length, 1);
     });
 
-    it("hoists only an overflowing list and restores its order after resizing", async () => {
+    it("hoists only an overflowing list and restores its order after resizing", async (t) => {
       const scroller = await openList(80);
-      expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
-      expect(view.getDisplayedItems()).toEqual(["Auto", "three", "one", "two"]);
-      expect(find(".select-list-separator").previousElementSibling.textContent).toBe("three");
+      assert.ok(scroller.scrollHeight > scroller.clientHeight);
+      assert.deepEqual(view.getDisplayedItems(), ["Auto", "three", "one", "two"]);
+      assert.equal(find(".select-list-separator").previousElementSibling.textContent, "three");
       await view.selectItemById("two");
-      const selectionChanged = jasmine.createSpy("selectionChanged");
+      const selectionChanged = t.mock.fn();
       view.onDidChangeSelection(selectionChanged);
 
       scroller.style.maxHeight = "1000px";
       await conditionPromise(() => view.getDisplayedItems()[1] === "one");
 
-      expect(view.getDisplayedItems()).toEqual(naturalItems);
-      expect(find(".select-list-separator")).toBeNull();
-      expect(view.getSelectedItemId()).toBe("two");
-      expect(selectionChanged).not.toHaveBeenCalled();
-      expect(listElement().querySelectorAll("li.selected").length).toBe(1);
+      assert.deepEqual(view.getDisplayedItems(), naturalItems);
+      assert.equal(find(".select-list-separator"), null);
+      assert.equal(view.getSelectedItemId(), "two");
+      assert.equal(selectionChanged.mock.callCount(), 0);
+      assert.equal(listElement().querySelectorAll("li.selected").length, 1);
     });
 
     it("does not let its own separator create or perpetuate overflow", async () => {
@@ -720,18 +768,18 @@ describe("SelectList", () => {
       const naturalHeight = scroller.getBoundingClientRect().height;
       scroller.style.maxHeight = `${naturalHeight}px`;
       await view.update({});
-      expect(scroller.scrollHeight).toBe(scroller.clientHeight);
-      expect(find(".select-list-separator")).toBeNull();
+      assert.equal(scroller.scrollHeight, scroller.clientHeight);
+      assert.equal(find(".select-list-separator"), null);
 
       scroller.style.maxHeight = `${naturalHeight - 1}px`;
       await view.update({});
-      expect(find(".select-list-separator")).not.toBeNull();
+      assert.notEqual(find(".select-list-separator"), null);
       scroller.style.maxHeight = `${naturalHeight}px`;
       await view.update({});
 
-      expect(view.getDisplayedItems()).toEqual(naturalItems);
-      expect(find(".select-list-separator")).toBeNull();
-      expect(scroller.scrollHeight).toBe(scroller.clientHeight);
+      assert.deepEqual(view.getDisplayedItems(), naturalItems);
+      assert.equal(find(".select-list-separator"), null);
+      assert.equal(scroller.scrollHeight, scroller.clientHeight);
     });
 
     it("filters the natural source and restores overflow sections after clearing the query", async () => {
@@ -739,31 +787,32 @@ describe("SelectList", () => {
       view.getQueryEditor().setText("t");
       await nextUpdate();
 
-      expect(view.getDisplayedItems()).toEqual(["two", "three", "Auto"]);
-      expect(find(".select-list-separator")).toBeNull();
+      assert.deepEqual(view.getDisplayedItems(), ["two", "three", "Auto"]);
+      assert.equal(find(".select-list-separator"), null);
       view.getQueryEditor().setText("");
       await view.update({});
 
-      expect(view.getDisplayedItems()).toEqual(["Auto", "three", "one", "two"]);
-      expect(find(".select-list-separator")).not.toBeNull();
+      assert.deepEqual(view.getDisplayedItems(), ["Auto", "three", "one", "two"]);
+      assert.notEqual(find(".select-list-separator"), null);
     });
 
     it("removes the alternative explicitly while retaining the flat source and selection", async () => {
       await openList(80);
       await view.update({ overflowSections: null });
 
-      expect(view.getDisplayedItems()).toEqual(naturalItems);
-      expect(view.getSelectedItemId()).toBe("three");
-      expect(find(".select-list-separator")).toBeNull();
+      assert.deepEqual(view.getDisplayedItems(), naturalItems);
+      assert.equal(view.getSelectedItemId(), "three");
+      assert.equal(find(".select-list-separator"), null);
     });
 
     it("rejects alternatives that replace or omit source items without changing the list", async () => {
       await openList(1000);
-      expect(() =>
-        view.update({ overflowSections: [{ id: "current", items: ["Auto", "other"] }] }),
-      ).toThrowError("overflowSections must contain exactly the same items as items.");
-      expect(view.getDisplayedItems()).toEqual(naturalItems);
-      expect(view.getSelectedItemId()).toBe("three");
+      assert.throws(
+        () => view.update({ overflowSections: [{ id: "current", items: ["Auto", "other"] }] }),
+        { message: "overflowSections must contain exactly the same items as items." },
+      );
+      assert.deepEqual(view.getDisplayedItems(), naturalItems);
+      assert.equal(view.getSelectedItemId(), "three");
     });
   });
 
@@ -771,7 +820,7 @@ describe("SelectList", () => {
     let pixelRatio;
 
     beforeEach(() => {
-      pixelRatio = spyOnProperty(window, "devicePixelRatio", "get").and.returnValue(1);
+      pixelRatio = testMocks.getter(window, "devicePixelRatio", () => 1);
     });
 
     function naturalRow(text) {
@@ -804,23 +853,23 @@ describe("SelectList", () => {
       scroller.scrollTop = 0;
 
       await view.setStatus({ message: "Ready" });
-      expect(scroller.scrollTop).toBe(0);
+      assert.equal(scroller.scrollTop, 0);
 
-      expect(view.scrollToItem("row-20")).toBe(true);
+      assert.equal(view.scrollToItem("row-20"), true);
       await nextUpdate();
-      expect(view.getSelectedItem()).toBe("row-20");
-      expect(scroller.scrollTop).toBeGreaterThan(0);
+      assert.equal(view.getSelectedItem(), "row-20");
+      assert.ok(scroller.scrollTop > 0);
     });
 
     it("reveals a retained selection after its row moves in updated results", async () => {
       const items = Array.from({ length: 40 }, (_, index) => `row-${index}`);
       const scroller = await showNaturalRows(items);
-      expect(view.getSelectedItem()).toBe("row-0");
+      assert.equal(view.getSelectedItem(), "row-0");
 
       await view.setItems(items.toReversed());
 
-      expect(view.getSelectedItem()).toBe("row-0");
-      expect(scroller.scrollTop).toBeGreaterThan(0);
+      assert.equal(view.getSelectedItem(), "row-0");
+      assert.ok(scroller.scrollTop > 0);
     });
 
     it("keeps the viewport independent of selection on a passive source refresh", async () => {
@@ -829,18 +878,18 @@ describe("SelectList", () => {
       scroller.scrollTop = 360;
       const top = scroller.scrollTop;
       await view.setItems(items.slice(1), { preserveViewport: true });
-      expect(view.getSelectedItem()).toBe("row-1");
-      expect(scroller.scrollTop).toBe(top);
+      assert.equal(view.getSelectedItem(), "row-1");
+      assert.equal(scroller.scrollTop, top);
       await view.refresh({ preserveViewport: true });
-      expect(scroller.scrollTop).toBe(top);
+      assert.equal(scroller.scrollTop, top);
       await view.selectNext();
-      expect(scroller.scrollTop).toBeLessThan(top);
+      assert.ok(scroller.scrollTop < top);
 
       scroller.scrollTop = top;
       const move = view.selectNext();
       await Promise.all([move, view.refresh({ preserveViewport: true })]);
-      expect(view.getSelectedItem()).toBe("row-3");
-      expect(scroller.scrollTop).toBeLessThan(top);
+      assert.equal(view.getSelectedItem(), "row-3");
+      assert.ok(scroller.scrollTop < top);
     });
 
     it("keeps the label at a stable position while stepping past either viewport edge", async () => {
@@ -854,43 +903,43 @@ describe("SelectList", () => {
         const viewport = scroller.getBoundingClientRect();
         const selected = find('li[aria-selected="true"]');
         const row = selected.getBoundingClientRect();
-        expect(row.height).toBe(27);
-        expect(row.top).not.toBeLessThan(viewport.top - 0.02);
-        expect(row.bottom).not.toBeGreaterThan(viewport.bottom + 0.02);
+        assert.equal(row.height, 27);
+        assert.ok(!(row.top < viewport.top - 0.02));
+        assert.ok(!(row.bottom > viewport.bottom + 0.02));
         return selected.querySelector(".primary-line").getBoundingClientRect().top - viewport.top;
       }
 
       await view.selectIndex(9);
       for (let index = 10; index < 20; index++) {
         await view.selectNext();
-        expect(view.getSelectedItem()).toBe(`row-${index}`);
+        assert.equal(view.getSelectedItem(), `row-${index}`);
         downPositions.push(selectedLabelPosition());
       }
-      expect(scroller.scrollTop).toBeGreaterThan(0);
-      expect(Math.max(...downPositions) - Math.min(...downPositions)).toBeLessThan(0.02);
+      assert.ok(scroller.scrollTop > 0);
+      assert.ok(Math.max(...downPositions) - Math.min(...downPositions) < 0.02);
 
       // Bring the leading edge into view before sampling repeated upward moves.
       await view.selectIndex(16);
       for (let index = 15; index > 5; index--) {
         await view.selectPrevious();
-        expect(view.getSelectedItem()).toBe(`row-${index}`);
+        assert.equal(view.getSelectedItem(), `row-${index}`);
         upPositions.push(selectedLabelPosition());
       }
-      expect(Math.max(...upPositions) - Math.min(...upPositions)).toBeLessThan(0.02);
+      assert.ok(Math.max(...upPositions) - Math.min(...upPositions) < 0.02);
     });
 
     it("preserves different natural heights and follows content changes without a rerender", async () => {
       await showNaturalRows(["one", "two\nlines"]);
       const rows = Array.from(listElement().querySelectorAll('li[role="option"]'));
-      expect(rows[0].getBoundingClientRect().height).toBe(27);
-      expect(rows[1].getBoundingClientRect().height).toBe(47);
+      assert.equal(rows[0].getBoundingClientRect().height, 27);
+      assert.equal(rows[1].getBoundingClientRect().height, 47);
 
       rows[0].querySelector(".primary-line").textContent = "one\ntwo\nthree";
-      expect(rows[0].getBoundingClientRect().height).toBe(68);
-      expect(rows[1].getBoundingClientRect().height).toBe(47);
+      assert.equal(rows[0].getBoundingClientRect().height, 68);
+      assert.equal(rows[1].getBoundingClientRect().height, 47);
 
       rows[0].querySelector(".primary-line").textContent = "one";
-      expect(rows[0].getBoundingClientRect().height).toBe(27);
+      assert.equal(rows[0].getBoundingClientRect().height, 27);
     });
 
     it("keeps separators thin and their vertical spacing on the pixel grid", async () => {
@@ -906,10 +955,10 @@ describe("SelectList", () => {
       await nextUpdate();
       const separator = find('[role="separator"]');
       const style = getComputedStyle(separator);
-      expect(separator.getBoundingClientRect().height).toBe(1);
-      expect(parseFloat(style.marginTop)).toBe(5);
-      expect(parseFloat(style.marginBottom)).toBe(5);
-      expect(style.padding).toBe("0px");
+      assert.equal(separator.getBoundingClientRect().height, 1);
+      assert.equal(parseFloat(style.marginTop), 5);
+      assert.equal(parseFloat(style.marginBottom), 5);
+      assert.equal(style.padding, "0px");
     });
 
     it("lets a consumer override the default with an explicit row height", async () => {
@@ -922,7 +971,7 @@ describe("SelectList", () => {
           row.className = "spec-select-list-fixed-height";
           return row;
         });
-        expect(find('li[role="option"]').getBoundingClientRect().height).toBe(35.5);
+        assert.equal(find('li[role="option"]').getBoundingClientRect().height, 35.5);
       } finally {
         stylesheet.dispose();
       }
@@ -938,59 +987,71 @@ describe("SelectList", () => {
       row.setAttribute("role", "option");
       scroller.appendChild(row);
       container.appendChild(scroller);
-      jasmine.attachToDOM(container);
+      globalThis.attachToDOM(container);
 
       const height = row.getBoundingClientRect().height;
-      expect(height).toBeGreaterThan(26);
-      expect(height).toBeLessThan(27);
+      assert.ok(height > 26);
+      assert.ok(height < 27);
     });
 
-    it("updates its pixel size on resolution changes and releases listeners while detached", async () => {
+    it("updates its pixel size on resolution changes and releases listeners while detached", async (t) => {
       view = textItemView();
       const element = view.getElement();
       const container = document.createElement("div");
-      jasmine.attachToDOM(container);
+      globalThis.attachToDOM(container);
       const queries = [];
       const matchMedia = window.matchMedia.bind(window);
-      spyOn(window, "matchMedia").and.callFake((queryText) => {
+      t.mock.method(window, "matchMedia", (queryText) => {
         const query = matchMedia(queryText);
         if (queryText.startsWith("(resolution:")) {
-          spyOn(query, "addEventListener").and.callThrough();
-          spyOn(query, "removeEventListener").and.callThrough();
+          t.mock.method(query, "addEventListener");
+          t.mock.method(query, "removeEventListener");
           queries.push(query);
         }
         return query;
       });
 
-      expect(queries.length).toBe(0);
+      assert.equal(queries.length, 0);
       container.appendChild(element);
-      expect(queries.length).toBe(1);
-      expect(element.style.getPropertyValue("--select-list-pixel-size")).toBe("1px");
+      assert.equal(queries.length, 1);
+      assert.equal(element.style.getPropertyValue("--select-list-pixel-size"), "1px");
 
-      pixelRatio.and.returnValue(2);
+      pixelRatio.mock.mockImplementation(() => 2);
       queries[0].dispatchEvent(new Event("change"));
-      expect(queries[0].removeEventListener).toHaveBeenCalledWith(
-        "change",
-        queries[0].addEventListener.calls.mostRecent().args[1],
+      assert.ok(
+        queries[0].removeEventListener.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "change",
+            queries[0].addEventListener.mock.calls.at(-1).arguments[1],
+          ]),
+        ),
       );
-      expect(queries.length).toBe(2);
-      expect(element.style.getPropertyValue("--select-list-pixel-size")).toBe("0.5px");
+      assert.equal(queries.length, 2);
+      assert.equal(element.style.getPropertyValue("--select-list-pixel-size"), "0.5px");
 
       element.remove();
-      expect(queries[1].removeEventListener).toHaveBeenCalledWith(
-        "change",
-        queries[1].addEventListener.calls.mostRecent().args[1],
+      assert.ok(
+        queries[1].removeEventListener.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "change",
+            queries[1].addEventListener.mock.calls.at(-1).arguments[1],
+          ]),
+        ),
       );
-      pixelRatio.and.returnValue(1.25);
+      pixelRatio.mock.mockImplementation(() => 1.25);
       container.appendChild(element);
-      expect(queries.length).toBe(3);
-      expect(element.style.getPropertyValue("--select-list-pixel-size")).toBe("0.8px");
+      assert.equal(queries.length, 3);
+      assert.equal(element.style.getPropertyValue("--select-list-pixel-size"), "0.8px");
 
       await view.destroy();
       view = null;
-      expect(queries[2].removeEventListener).toHaveBeenCalledWith(
-        "change",
-        queries[2].addEventListener.calls.mostRecent().args[1],
+      assert.ok(
+        queries[2].removeEventListener.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [
+            "change",
+            queries[2].addEventListener.mock.calls.at(-1).arguments[1],
+          ]),
+        ),
       );
     });
   });
@@ -1013,30 +1074,30 @@ describe("SelectList", () => {
       const checkmark = getComputedStyle(active, "::before").content;
       const resultIcon = getComputedStyle(automatic, "::before").content;
 
-      expect(checkmark).toContain(String.fromCodePoint(0xf03a));
-      expect(resultIcon).toContain(String.fromCodePoint(0xf0e4));
-      expect(resultIcon).not.toBe(checkmark);
-      expect(
+      assert.ok(checkmark.includes(String.fromCodePoint(0xf03a)));
+      assert.ok(resultIcon.includes(String.fromCodePoint(0xf0e4)));
+      assert.notEqual(resultIcon, checkmark);
+      assert.ok(
         Math.abs(
           active.querySelector(".primary-line").getBoundingClientRect().left -
             automatic.querySelector(".primary-line").getBoundingClientRect().left,
-        ),
-      ).toBeLessThan(1);
-      expect(automatic.querySelector(".badge").textContent).toBe("source.js");
-      expect(listElement().querySelectorAll("li.selected").length).toBe(1);
+        ) < 1,
+      );
+      assert.equal(automatic.querySelector(".badge").textContent, "source.js");
+      assert.equal(listElement().querySelectorAll("li.selected").length, 1);
     });
 
     it("renders all items initially and filters them as the query changes", async () => {
       view = textItemView();
-      expect(listTexts()).toEqual(["one", "two", "three"]);
+      assert.deepEqual(listTexts(), ["one", "two", "three"]);
 
       view.getQueryEditor().setText("tw");
       await nextUpdate();
-      expect(listTexts()).toEqual(["two"]);
+      assert.deepEqual(listTexts(), ["two"]);
 
       view.getQueryEditor().setText("");
       await nextUpdate();
-      expect(listTexts()).toEqual(["one", "two", "three"]);
+      assert.deepEqual(listTexts(), ["one", "two", "three"]);
     });
 
     it("filters via search.getFilterText for object items", async () => {
@@ -1055,7 +1116,7 @@ describe("SelectList", () => {
 
       view.getQueryEditor().setText("bet");
       await nextUpdate();
-      expect(listTexts()).toEqual(["beta"]);
+      assert.deepEqual(listTexts(), ["beta"]);
     });
 
     it("renders separators between declared sections", async () => {
@@ -1068,23 +1129,23 @@ describe("SelectList", () => {
       });
 
       let separator = find(".select-list-separator");
-      expect(separator.tagName).toBe("LI");
-      expect(separator.getAttribute("role")).toBe("separator");
-      expect(separator.previousElementSibling.textContent).toBe("one");
-      expect(separator.nextElementSibling.textContent).toBe("two");
-      expect(view.getDisplayedItems()).toEqual(["one", "two", "three"]);
+      assert.equal(separator.tagName, "LI");
+      assert.equal(separator.getAttribute("role"), "separator");
+      assert.equal(separator.previousElementSibling.textContent, "one");
+      assert.equal(separator.nextElementSibling.textContent, "two");
+      assert.deepEqual(view.getDisplayedItems(), ["one", "two", "three"]);
 
       await view.selectNext();
-      expect(view.getSelectedItem()).toBe("two");
-      expect(find("li.selected").textContent).toBe("two");
+      assert.equal(view.getSelectedItem(), "two");
+      assert.equal(find("li.selected").textContent, "two");
 
       await view.setSections([
         { id: "first", items: ["one", "two"] },
         { id: "second", items: ["three"] },
       ]);
       separator = find(".select-list-separator");
-      expect(separator.previousElementSibling.textContent).toBe("two");
-      expect(separator.nextElementSibling.textContent).toBe("three");
+      assert.equal(separator.previousElementSibling.textContent, "two");
+      assert.equal(separator.nextElementSibling.textContent, "three");
     });
 
     it("supports custom stable item identifiers inside sections", () => {
@@ -1100,23 +1161,23 @@ describe("SelectList", () => {
       });
 
       const separator = find(".select-list-separator");
-      expect(separator.previousElementSibling.textContent).toBe("alpha");
-      expect(separator.nextElementSibling.textContent).toBe("beta");
+      assert.equal(separator.previousElementSibling.textContent, "alpha");
+      assert.equal(separator.nextElementSibling.textContent, "beta");
     });
 
     it("limits rendering to the core page behind the Show more row", () => {
       view = textItemView({
         items: Array.from({ length: 101 }, (_, index) => `item-${index}`),
       });
-      expect(listTexts().length).toBe(100);
-      expect(listTexts().at(-1)).toBe("Show more…");
+      assert.equal(listTexts().length, 100);
+      assert.equal(listTexts().at(-1), "Show more…");
     });
 
     it("renders emptyMessage when no items match", async () => {
       view = textItemView({ emptyMessage: "nothing here" });
       view.getQueryEditor().setText("zzz");
       await nextUpdate();
-      expect(find(".empty-message").textContent).toBe("nothing here");
+      assert.equal(find(".empty-message").textContent, "nothing here");
     });
 
     it("renders two-line items from {primary, secondary} descriptors", () => {
@@ -1125,9 +1186,9 @@ describe("SelectList", () => {
         renderItem: (item) => ({ primary: item, secondary: "detail" }),
       });
       const li = find("li");
-      expect(li.classList.contains("two-lines")).toBe(true);
-      expect(li.querySelector(".primary-line").textContent).toBe("item");
-      expect(li.querySelector(".secondary-line").textContent).toBe("detail");
+      assert.equal(li.classList.contains("two-lines"), true);
+      assert.equal(li.querySelector(".primary-line").textContent, "item");
+      assert.equal(li.querySelector(".secondary-line").textContent, "detail");
     });
 
     it("aligns a descriptor's secondary line with primary text after an icon", () => {
@@ -1144,9 +1205,7 @@ describe("SelectList", () => {
       const primaryText = find(".primary-text").getBoundingClientRect();
       const secondaryText = document.createRange();
       secondaryText.selectNodeContents(find(".secondary-line"));
-      expect(
-        Math.abs(secondaryText.getBoundingClientRect().left - primaryText.left),
-      ).toBeLessThanOrEqual(1);
+      assert.ok(Math.abs(secondaryText.getBoundingClientRect().left - primaryText.left) <= 1);
     });
 
     describe("descriptor row layout", () => {
@@ -1184,20 +1243,27 @@ describe("SelectList", () => {
           const description = document.createRange();
           description.selectNodeContents(longRow.querySelector(".secondary-line"));
 
-          expect(line.getBoundingClientRect().height).toBe(
+          assert.equal(
+            line.getBoundingClientRect().height,
             shortRow.querySelector(".primary-line").getBoundingClientRect().height,
           );
-          expect(Math.abs(center(badge) - center(line))).toBeLessThanOrEqual(1);
-          expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
-          expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(
-            badge.getBoundingClientRect().left,
+          assert.ok(Math.abs(center(badge) - center(line)) <= 1);
+          assert.ok(text.scrollWidth > text.clientWidth);
+          assert.ok(text.getBoundingClientRect().right <= badge.getBoundingClientRect().left);
+          assert.ok(
+            Math.abs(
+              description.getBoundingClientRect().left - text.getBoundingClientRect().left,
+            ) <= 1,
           );
-          expect(
-            Math.abs(description.getBoundingClientRect().left - text.getBoundingClientRect().left),
-          ).toBeLessThanOrEqual(1);
-          expect(text.getBoundingClientRect().left - line.getBoundingClientRect().left).toBeCloseTo(
-            parseFloat(icon.width) + parseFloat(icon.marginLeft) + parseFloat(icon.marginRight),
-            1,
+          assert.ok(
+            Math.abs(
+              text.getBoundingClientRect().left -
+                line.getBoundingClientRect().left -
+                (parseFloat(icon.width) +
+                  parseFloat(icon.marginLeft) +
+                  parseFloat(icon.marginRight)),
+            ) <
+              0.5 * 10 ** -1,
           );
         }
       });
@@ -1217,15 +1283,17 @@ describe("SelectList", () => {
         const line = statusRow.querySelector(".primary-line");
         const chips = Array.from(statusRow.querySelector(".trailing-block").children);
 
-        expect(line.getBoundingClientRect().height).toBe(
+        assert.equal(
+          line.getBoundingClientRect().height,
           plainRow.querySelector(".primary-line").getBoundingClientRect().height,
         );
         for (const chip of chips) {
-          expect(Math.abs(center(chip) - center(line))).toBeLessThanOrEqual(1);
+          assert.ok(Math.abs(center(chip) - center(line)) <= 1);
         }
         for (let index = 1; index < chips.length; index++) {
-          expect(chips[index - 1].getBoundingClientRect().right).toBeLessThanOrEqual(
-            chips[index].getBoundingClientRect().left,
+          assert.ok(
+            chips[index - 1].getBoundingClientRect().right <=
+              chips[index].getBoundingClientRect().left,
           );
         }
       });
@@ -1245,14 +1313,13 @@ describe("SelectList", () => {
         const line = narrowRow.querySelector(".primary-line");
         const trailing = narrowRow.querySelector(".trailing-block");
 
-        expect(line.getBoundingClientRect().height).toBe(
+        assert.equal(
+          line.getBoundingClientRect().height,
           plainRow.querySelector(".primary-line").getBoundingClientRect().height,
         );
-        expect(trailing.getBoundingClientRect().right).toBeLessThanOrEqual(
-          line.getBoundingClientRect().right,
-        );
-        expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth);
-        expect(trailing.scrollWidth).toBeGreaterThan(trailing.clientWidth);
+        assert.ok(trailing.getBoundingClientRect().right <= line.getBoundingClientRect().right);
+        assert.ok(line.scrollWidth <= line.clientWidth);
+        assert.ok(trailing.scrollWidth > trailing.clientWidth);
       });
 
       it("lets a tall badge enlarge the line without covering its description or the next row", async () => {
@@ -1267,20 +1334,14 @@ describe("SelectList", () => {
         const line = tallRow.querySelector(".primary-line");
         const description = tallRow.querySelector(".secondary-line");
 
-        expect(badge.getBoundingClientRect().height).toBeGreaterThan(
-          parseFloat(getComputedStyle(line).lineHeight),
+        assert.ok(
+          badge.getBoundingClientRect().height > parseFloat(getComputedStyle(line).lineHeight),
         );
-        expect(line.getBoundingClientRect().height).toBeGreaterThanOrEqual(
-          badge.getBoundingClientRect().height,
-        );
-        expect(
-          Math.abs(center(tallRow.querySelector(".primary-text")) - center(badge)),
-        ).toBeLessThanOrEqual(1);
-        expect(description.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-          badge.getBoundingClientRect().bottom,
-        );
-        expect(nextRow.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-          description.getBoundingClientRect().bottom,
+        assert.ok(line.getBoundingClientRect().height >= badge.getBoundingClientRect().height);
+        assert.ok(Math.abs(center(tallRow.querySelector(".primary-text")) - center(badge)) <= 1);
+        assert.ok(description.getBoundingClientRect().top >= badge.getBoundingClientRect().bottom);
+        assert.ok(
+          nextRow.getBoundingClientRect().top >= description.getBoundingClientRect().bottom,
         );
       });
     });
@@ -1300,7 +1361,10 @@ describe("SelectList", () => {
       view.getQueryEditor().setText("ac");
       await nextUpdate();
       const matches = listElement().querySelectorAll(".character-match");
-      expect(Array.from(matches, (m) => m.textContent)).toEqual(["a", "c"]);
+      assert.deepEqual(
+        Array.from(matches, (m) => m.textContent),
+        ["a", "c"],
+      );
     });
 
     it("hands a descriptor's didRender the finished element", async () => {
@@ -1317,17 +1381,17 @@ describe("SelectList", () => {
       });
 
       await nextUpdate();
-      expect(rendered.length).toBe(2);
-      expect(rendered[0].tagName).toBe("LI");
-      expect(Array.from(listElement().querySelectorAll("li"), (li) => li.dataset.item)).toEqual([
-        "one",
-        "two",
-      ]);
+      assert.equal(rendered.length, 2);
+      assert.equal(rendered[0].tagName, "LI");
+      assert.deepEqual(
+        Array.from(listElement().querySelectorAll("li"), (li) => li.dataset.item),
+        ["one", "two"],
+      );
     });
 
-    it("disposes descriptor decorations and custom row views when rows are replaced", async () => {
-      const descriptorDispose = jasmine.createSpy("descriptorDispose");
-      const rowDestroy = jasmine.createSpy("rowDestroy");
+    it("disposes descriptor decorations and custom row views when rows are replaced", async (t) => {
+      const descriptorDispose = t.mock.fn();
+      const rowDestroy = t.mock.fn();
       view = createSelectList({
         items: ["descriptor"],
         renderItem: (item) => {
@@ -1344,11 +1408,11 @@ describe("SelectList", () => {
       });
 
       await view.setItems(["custom"]);
-      expect(descriptorDispose).toHaveBeenCalledTimes(1);
+      assert.equal(descriptorDispose.mock.callCount(), 1);
 
       await view.destroy();
       view = null;
-      expect(rowDestroy).toHaveBeenCalledTimes(1);
+      assert.equal(rowDestroy.mock.callCount(), 1);
     });
 
     it("keeps managed row views mounted when a selection rerenders them", async () => {
@@ -1369,11 +1433,11 @@ describe("SelectList", () => {
 
       await view.selectNext();
 
-      expect(Array.from(listElement().querySelectorAll("li"), (item) => item.textContent)).toEqual([
-        "one",
-        "two",
-      ]);
-      expect(find("li.selected").textContent).toBe("two");
+      assert.deepEqual(
+        Array.from(listElement().querySelectorAll("li"), (item) => item.textContent),
+        ["one", "two"],
+      );
+      assert.equal(find("li.selected").textContent, "two");
     });
 
     it("passes a highlight function bound to the item's own match indices", async () => {
@@ -1389,7 +1453,10 @@ describe("SelectList", () => {
       view.getQueryEditor().setText("ac");
       await nextUpdate();
       const matches = listElement().querySelectorAll(".character-match");
-      expect(Array.from(matches, (m) => m.textContent)).toEqual(["a", "c"]);
+      assert.deepEqual(
+        Array.from(matches, (m) => m.textContent),
+        ["a", "c"],
+      );
     });
 
     it("matches Unicode case without removing accents or changing displayed text", async () => {
@@ -1398,11 +1465,12 @@ describe("SelectList", () => {
       view.getQueryEditor().setText("żółć");
       await nextUpdate();
 
-      expect([...view.getDisplayedItems()].sort()).toEqual(["🙂ŻÓŁĆ.txt", "🙂żółć.txt"].sort());
-      expect(listTexts().sort()).toEqual(["🙂ŻÓŁĆ.txt", "🙂żółć.txt"].sort());
-      expect(
+      assert.deepEqual([...view.getDisplayedItems()].sort(), ["🙂ŻÓŁĆ.txt", "🙂żółć.txt"].sort());
+      assert.deepEqual(listTexts().sort(), ["🙂ŻÓŁĆ.txt", "🙂żółć.txt"].sort());
+      assert.deepEqual(
         Array.from(listElement().querySelectorAll(".character-match"), (m) => m.textContent).sort(),
-      ).toEqual(["ŻÓŁĆ", "żółć"].sort());
+        ["ŻÓŁĆ", "żółć"].sort(),
+      );
     });
 
     it("matches an ASCII candidate with a Unicode case variant in the query", async () => {
@@ -1411,10 +1479,11 @@ describe("SelectList", () => {
       view.getQueryEditor().setText("Kb");
       await nextUpdate();
 
-      expect(listTexts().sort()).toEqual(["Kb", "kb"].sort());
-      expect(
+      assert.deepEqual(listTexts().sort(), ["Kb", "kb"].sort());
+      assert.deepEqual(
         Array.from(listElement().querySelectorAll(".character-match"), (m) => m.textContent).sort(),
-      ).toEqual(["Kb", "kb"].sort());
+        ["Kb", "kb"].sort(),
+      );
     });
 
     it("highlights a folded character once even when it matches multiple query characters", async () => {
@@ -1427,11 +1496,12 @@ describe("SelectList", () => {
         view.getQueryEditor().setText(query);
         await nextUpdate();
 
-        expect(view.getDisplayedItems()).toEqual(["Straße"]);
-        expect(listTexts()).toEqual(["Straße"]);
-        expect(
+        assert.deepEqual(view.getDisplayedItems(), ["Straße"]);
+        assert.deepEqual(listTexts(), ["Straße"]);
+        assert.deepEqual(
           Array.from(listElement().querySelectorAll(".character-match"), (m) => m.textContent),
-        ).toEqual([query === "ss" ? "ß" : "Straße"]);
+          [query === "ss" ? "ß" : "Straße"],
+        );
       }
     });
 
@@ -1444,10 +1514,13 @@ describe("SelectList", () => {
       view.getQueryEditor().setText("😀x");
       await nextUpdate();
 
-      expect(view.getDisplayedItems()).toEqual(["😀éx😀"]);
-      expect(listTexts()).toEqual(["😀éx😀"]);
+      assert.deepEqual(view.getDisplayedItems(), ["😀éx😀"]);
+      assert.deepEqual(listTexts(), ["😀éx😀"]);
       const matches = listElement().querySelectorAll(".character-match");
-      expect(Array.from(matches, (m) => m.textContent)).toEqual(["😀", "x"]);
+      assert.deepEqual(
+        Array.from(matches, (m) => m.textContent),
+        ["😀", "x"],
+      );
     });
 
     it("lets highlight take explicit indices, for callers that shift offsets", async () => {
@@ -1462,11 +1535,14 @@ describe("SelectList", () => {
 
       await nextUpdate();
       const matches = listElement().querySelectorAll(".character-match");
-      expect(Array.from(matches, (m) => m.textContent)).toEqual(["a", "c"]);
+      assert.deepEqual(
+        Array.from(matches, (m) => m.textContent),
+        ["a", "c"],
+      );
     });
 
-    it("does not compute match indices unless highlight is called without them", async () => {
-      const getMatchIndicesSpy = spyOn(SelectList.prototype, "getMatchIndices").and.callThrough();
+    it("does not compute match indices unless highlight is called without them", async (t) => {
+      const getMatchIndicesSpy = t.mock.method(SelectList.prototype, "getMatchIndices");
 
       view = createSelectList({
         items: ["abc"],
@@ -1478,7 +1554,7 @@ describe("SelectList", () => {
       });
 
       await nextUpdate();
-      expect(getMatchIndicesSpy).not.toHaveBeenCalled();
+      assert.equal(getMatchIndicesSpy.mock.callCount(), 0);
     });
 
     it("provides highlight on the re-render path as well", async () => {
@@ -1495,15 +1571,18 @@ describe("SelectList", () => {
       await nextUpdate();
       await view.selectIndex(1);
       const matches = listElement().querySelectorAll("li .character-match");
-      expect(Array.from(matches, (m) => m.textContent)).toEqual(["ab", "ab"]);
+      assert.deepEqual(
+        Array.from(matches, (m) => m.textContent),
+        ["ab", "ab"],
+      );
     });
   });
 
   describe("selection", () => {
-    it("keeps navigation available without a list scrollport for empty, loading and unmatched sources", async () => {
+    it("keeps navigation available without a list scrollport for empty, loading and unmatched sources", async (t) => {
       view = textItemView({ items: [], emptyMessage: "Nothing", search: { worker: false } });
       await addHost().show();
-      const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
       const commands = [
         "core:move-up",
         "core:move-down",
@@ -1511,14 +1590,15 @@ describe("SelectList", () => {
         "core:move-to-bottom",
       ];
       const navigate = () => {
-        expect(view.component.refs.items).toBeUndefined();
+        assert.equal(view.component.refs.items, undefined);
         for (const command of commands) {
-          expect(() => lumine.commands.dispatch(view.getQueryEditor().getElement(), command))
-            .withContext(command)
-            .not.toThrow();
-          expect(view.getSelectedItem()).toBeNull();
+          assert.doesNotThrow(
+            () => lumine.commands.dispatch(view.getQueryEditor().getElement(), command),
+            command,
+          );
+          assert.equal(view.getSelectedItem(), null);
         }
-        expect(reveal).not.toHaveBeenCalled();
+        assert.equal(reveal.mock.callCount(), 0);
       };
       navigate();
       await view.update({ loadingMessage: "Loading…" });
@@ -1535,31 +1615,31 @@ describe("SelectList", () => {
       ["core:move-to-top", "one"],
       ["core:move-to-bottom", "two"],
     ]) {
-      it(`handles ${command} before the first source paint without requiring a scrollport`, async () => {
+      it(`handles ${command} before the first source paint without requiring a scrollport`, async (t) => {
         view = textItemView({
           items: [],
           selection: { allowEmpty: true, initial: { mode: "none" } },
         });
         await addHost().show();
-        const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+        const reveal = t.mock.method(lumine.scrollbars, "reveal");
         const paint = view.setItems(["one", "two"]);
-        expect(view.component.refs.items).toBeUndefined();
-        expect(() =>
+        assert.equal(view.component.refs.items, undefined);
+        assert.doesNotThrow(() =>
           lumine.commands.dispatch(view.getQueryEditor().getElement(), command),
-        ).not.toThrow();
-        expect(view.getSelectedItem()).toBe(selected);
-        expect(reveal).not.toHaveBeenCalled();
+        );
+        assert.equal(view.getSelectedItem(), selected);
+        assert.equal(reveal.mock.callCount(), 0);
         await paint;
-        expect(view.component.refs.items).toBe(find('[role="listbox"]'));
+        assert.equal(view.component.refs.items, find('[role="listbox"]'));
       });
     }
 
-    it("reveals the actual rendered scrollport for navigation and repeated boundary actions", async () => {
+    it("reveals the actual rendered scrollport for navigation and repeated boundary actions", async (t) => {
       view = textItemView();
       await addHost().show();
       const scrollport = find('[role="listbox"]');
-      expect(scrollport.isConnected).toBe(true);
-      const reveal = spyOn(lumine.scrollbars, "reveal").and.callThrough();
+      assert.equal(scrollport.isConnected, true);
+      const reveal = t.mock.method(lumine.scrollbars, "reveal");
       const actions = [
         ["core:move-up", "three"],
         ["core:move-down", "one"],
@@ -1569,68 +1649,68 @@ describe("SelectList", () => {
       ];
       for (const [index, [command, selected]] of actions.entries()) {
         lumine.commands.dispatch(view.getQueryEditor().getElement(), command);
-        expect(view.getSelectedItem()).toBe(selected);
-        expect(reveal).toHaveBeenCalledTimes(index + 1);
-        expect(reveal.calls.mostRecent().args).toEqual([scrollport]);
+        assert.equal(view.getSelectedItem(), selected);
+        assert.equal(reveal.mock.callCount(), index + 1);
+        assert.deepEqual(reveal.mock.calls.at(-1).arguments, [scrollport]);
       }
     });
 
     it("wraps when navigating past the ends of the list", async () => {
       view = textItemView();
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(view.getSelectedItem(), "one");
 
       await view.selectPrevious();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
 
       await view.selectNext();
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(view.getSelectedItem(), "one");
 
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
 
       await view.selectFirst();
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(view.getSelectedItem(), "one");
     });
 
     it("starts empty and steps off both ends into the empty selection when allowed", async () => {
       view = textItemView({ selection: { allowEmpty: true, initial: { mode: "none" } } });
       // The state has to be reachable to be useful, so the list starts in it.
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
 
       await view.selectNext();
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(view.getSelectedItem(), "one");
       await view.selectNext();
       await view.selectNext();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
 
       // Off the end, then back in at the far end.
       await view.selectNext();
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
       await view.selectNext();
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(view.getSelectedItem(), "one");
 
       // Up is the same cycle in reverse.
       await view.selectPrevious();
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
       await view.selectPrevious();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
     });
 
     it("still takes an explicit initial selection when empty selections are allowed", async () => {
       view = textItemView({ selection: { allowEmpty: true, initial: { mode: "first" } } });
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(view.getSelectedItem(), "one");
 
       await view.selectPrevious();
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
     });
 
     it("names an end rather than emptying the selection when asked for one", async () => {
       view = textItemView({ selection: { allowEmpty: true, initial: { mode: "none" } } });
 
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
       await view.selectFirst();
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(view.getSelectedItem(), "one");
     });
 
     it("marks the selected item's element and reports selection changes", async () => {
@@ -1639,8 +1719,8 @@ describe("SelectList", () => {
       view.onDidChangeSelection(({ item }) => selections.push(item));
 
       await view.selectNext();
-      expect(find("li.selected").textContent).toBe("two");
-      expect(selections[selections.length - 1]).toBe("two");
+      assert.equal(find("li.selected").textContent, "two");
+      assert.equal(selections[selections.length - 1], "two");
     });
 
     it("selects an item with the middle mouse button without confirming it", async () => {
@@ -1657,9 +1737,9 @@ describe("SelectList", () => {
       secondItem.dispatchEvent(event);
       await nextUpdate();
 
-      expect(event.defaultPrevented).toBe(true);
-      expect(view.getSelectedItem()).toBe("two");
-      expect(confirmed).toEqual([]);
+      assert.equal(event.defaultPrevented, true);
+      assert.equal(view.getSelectedItem(), "two");
+      assert.deepEqual(confirmed, []);
     });
 
     it("confirms the selected item and empty selections", async () => {
@@ -1670,12 +1750,12 @@ describe("SelectList", () => {
       view.onDidConfirmEmptySelection(() => (confirmedEmpty = true));
 
       view.confirmSelection();
-      expect(confirmed).toEqual(["one"]);
+      assert.deepEqual(confirmed, ["one"]);
 
       view.getQueryEditor().setText("zzz");
       await nextUpdate();
       view.confirmSelection();
-      expect(confirmedEmpty).toBe(true);
+      assert.equal(confirmedEmpty, true);
     });
 
     it("lets its host publish cancellation", () => {
@@ -1684,7 +1764,7 @@ describe("SelectList", () => {
       addHost().onDidCancel(() => (cancelled = true));
       host.show();
       host.cancel();
-      expect(cancelled).toBe(true);
+      assert.equal(cancelled, true);
     });
   });
 
@@ -1694,82 +1774,82 @@ describe("SelectList", () => {
       const queryEditor = view.getQueryEditor();
       addHost();
 
-      expect(lumine.textEditors.roleFor(queryEditor)).toBeNull();
+      assert.equal(lumine.textEditors.roleFor(queryEditor), null);
 
       host.getPanel();
-      expect(lumine.textEditors.roleFor(queryEditor)).toBe("input");
+      assert.equal(lumine.textEditors.roleFor(queryEditor), "input");
 
       await host.destroy();
       host = null;
-      expect(lumine.textEditors.roleFor(queryEditor)).toBeNull();
+      assert.equal(lumine.textEditors.roleFor(queryEditor), null);
     });
 
     it("shows and hides a modal panel and focuses the query editor", () => {
       view = textItemView();
       addHost();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
 
       host.show();
-      expect(host.isVisible()).toBe(true);
-      expect(lumine.workspace.getModalPanels()).toContain(host.getPanel());
-      expect(listElement().contains(document.activeElement)).toBe(true);
+      assert.equal(host.isVisible(), true);
+      assert.ok(lumine.workspace.getModalPanels().includes(host.getPanel()));
+      assert.equal(listElement().contains(document.activeElement), true);
 
       host.hide();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
 
       host.toggle();
-      expect(host.isVisible()).toBe(true);
+      assert.equal(host.isVisible(), true);
     });
 
     it("resets selection to the first item on every fresh show", async () => {
       view = textItemView();
       addHost().show();
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
       host.hide();
 
       host.show();
 
-      expect(view.getQuery()).toBe("");
-      expect(view.getSelectedItem()).toBe("one");
-      expect(view.getSelectedIndex()).toBe(0);
+      assert.equal(view.getQuery(), "");
+      assert.equal(view.getSelectedItem(), "one");
+      assert.equal(view.getSelectedIndex(), 0);
     });
 
     it("resets selection when a fresh show supplies the same query", async () => {
       view = textItemView();
       await addHost().show({ query: "t" });
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
       host.hide();
 
       await host.show({ query: "t" });
 
-      expect(view.getSelectedItem()).toBe("two");
-      expect(view.getSelectedIndex()).toBe(0);
+      assert.equal(view.getSelectedItem(), "two");
+      assert.equal(view.getSelectedIndex(), 0);
     });
 
     it("reapplies an explicit initial selection on a fresh show", async () => {
       view = textItemView({ selection: { initial: { id: "two" } } });
       addHost().show();
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
       host.hide();
 
       host.show();
 
-      expect(view.getSelectedItem()).toBe("two");
+      assert.equal(view.getSelectedItem(), "two");
     });
 
     it("keeps an explicitly empty initial selection on a fresh show", async () => {
       view = textItemView({ selection: { allowEmpty: true, initial: { mode: "none" } } });
       addHost().show();
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
       host.hide();
 
       host.show();
 
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
     });
 
     it("selects the first item from a reordered snapshot source on fresh show", async () => {
@@ -1790,9 +1870,9 @@ describe("SelectList", () => {
 
       await host.show();
 
-      expect(view.getItems()).toEqual(["three", "one", "two"]);
-      expect(view.getSelectedItem()).toBe("three");
-      expect(view.getSelectedIndex()).toBe(0);
+      assert.deepEqual(view.getItems(), ["three", "one", "two"]);
+      assert.equal(view.getSelectedItem(), "three");
+      assert.equal(view.getSelectedIndex(), 0);
     });
 
     it("lets a source publication override the fresh-session selection", async () => {
@@ -1809,8 +1889,8 @@ describe("SelectList", () => {
 
       await host.show();
 
-      expect(view.getItems()).toEqual(["three", "two", "one"]);
-      expect(view.getSelectedItem()).toBe("two");
+      assert.deepEqual(view.getItems(), ["three", "two", "one"]);
+      assert.equal(view.getSelectedItem(), "two");
     });
 
     it("waits through an empty progressive publication for the first source item", async () => {
@@ -1827,26 +1907,26 @@ describe("SelectList", () => {
 
       await host.show();
 
-      expect(view.getSelectedItem()).toBe("three");
-      expect(view.getSelectedIndex()).toBe(0);
+      assert.equal(view.getSelectedItem(), "three");
+      assert.equal(view.getSelectedIndex(), 0);
     });
 
     it("creates the panel hidden on getPanel() and reuses it on show()", () => {
       view = textItemView();
       addHost();
       const panel = host.getPanel();
-      expect(panel.isVisible()).toBe(false);
-      expect(lumine.workspace.getModalPanels()).toContain(panel);
+      assert.equal(panel.isVisible(), false);
+      assert.ok(lumine.workspace.getModalPanels().includes(panel));
 
       host.show();
-      expect(host.getPanel()).toBe(panel);
-      expect(panel.isVisible()).toBe(true);
+      assert.equal(host.getPanel(), panel);
+      assert.equal(panel.isVisible(), true);
     });
 
     it("uses the full list model as the panel item", () => {
       view = textItemView();
       addHost();
-      expect(host.getPanel().getItem()).toBe(view);
+      assert.equal(host.getPanel().getItem(), view);
     });
 
     it("emits a fresh-open event whenever a hidden panel is shown", async () => {
@@ -1854,19 +1934,19 @@ describe("SelectList", () => {
       view = textItemView();
       addHost().onDidOpen(() => openCalls++);
       host.show();
-      expect(openCalls).toBe(1);
+      assert.equal(openCalls, 1);
 
       // Showing while already visible does not re-run it.
       host.show();
-      expect(openCalls).toBe(1);
+      assert.equal(openCalls, 1);
 
       // The panel being shown from outside the model is still a fresh open.
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(view.getSelectedItem(), "three");
       host.hide();
       host.getPanel().show();
-      expect(openCalls).toBe(2);
-      expect(view.getSelectedItem()).toBe("one");
+      assert.equal(openCalls, 2);
+      assert.equal(view.getSelectedItem(), "one");
     });
 
     it("destroys its panel when the host is destroyed", async () => {
@@ -1875,8 +1955,8 @@ describe("SelectList", () => {
       const panel = host.getPanel();
       await host.destroy();
       host = null;
-      expect(lumine.workspace.getModalPanels()).not.toContain(panel);
-      expect(view.isDestroyed()).toBe(false);
+      assert.ok(!lumine.workspace.getModalPanels().includes(panel));
+      assert.equal(view.isDestroyed(), false);
     });
   });
 
@@ -1885,10 +1965,10 @@ describe("SelectList", () => {
       view = textItemView();
 
       await view.update({ items: ["four", "five"] });
-      expect(listTexts()).toEqual(["four", "five"]);
+      assert.deepEqual(listTexts(), ["four", "five"]);
 
       await view.update({ query: "fi" });
-      expect(listTexts()).toEqual(["five"]);
+      assert.deepEqual(listTexts(), ["five"]);
 
       // One line, highest source wins: loading covers the status, which covers
       // the resting info line.
@@ -1897,19 +1977,19 @@ describe("SelectList", () => {
         infoMessage: "fyi",
         loadingMessage: "wait",
       });
-      expect(find(".loading-message").textContent).toBe("wait");
-      expect(find(".status-message")).toBeNull();
-      expect(find(".info-message")).toBeNull();
+      assert.equal(find(".loading-message").textContent, "wait");
+      assert.equal(find(".status-message"), null);
+      assert.equal(find(".info-message"), null);
 
       await view.update({ loadingMessage: null });
-      expect(find(".status-message").textContent).toBe("boom");
-      expect(find(".info-message")).toBeNull();
+      assert.equal(find(".status-message").textContent, "boom");
+      assert.equal(find(".info-message"), null);
 
       await view.update({ status: null });
-      expect(find(".info-message").textContent).toBe("fyi");
+      assert.equal(find(".info-message").textContent, "fyi");
     });
 
-    it("leaves model, query, DOM, and events unchanged when an atomic update fails", async () => {
+    it("leaves model, query, DOM, and events unchanged when an atomic update fails", async (t) => {
       view = createSelectList({
         items: [
           { id: "one", label: "One" },
@@ -1919,64 +1999,73 @@ describe("SelectList", () => {
         renderItem: (item) => ({ primary: item.label }),
       });
       await view.selectItemById("two");
-      const itemChanges = jasmine.createSpy("itemChanges");
-      const selectionChanges = jasmine.createSpy("selectionChanges");
+      const itemChanges = t.mock.fn();
+      const selectionChanges = t.mock.fn();
       view.onDidChangeItems(itemChanges);
       view.onDidChangeSelection(selectionChanges);
 
-      expect(() =>
-        view.update({
-          items: [
-            { id: "duplicate", label: "First" },
-            { id: "duplicate", label: "Second" },
-          ],
-          query: "broken",
-          recentItemIds: ["duplicate"],
-        }),
-      ).toThrowError(/Duplicate item ID/);
+      assert.throws(
+        () =>
+          view.update({
+            items: [
+              { id: "duplicate", label: "First" },
+              { id: "duplicate", label: "Second" },
+            ],
+            query: "broken",
+            recentItemIds: ["duplicate"],
+          }),
+        { message: /Duplicate item ID/ },
+      );
 
-      expect(view.getQuery()).toBe("");
-      expect(view.getItems().map(({ id }) => id)).toEqual(["one", "two"]);
-      expect(view.getSelectedItemId()).toBe("two");
-      expect(view.getRecentItemIds()).toEqual([]);
-      expect(Array.from(listElement().querySelectorAll("li"), (row) => row.textContent)).toEqual([
-        "One",
-        "Two",
-      ]);
-      expect(itemChanges).not.toHaveBeenCalled();
-      expect(selectionChanges).not.toHaveBeenCalled();
+      assert.equal(view.getQuery(), "");
+      assert.deepEqual(
+        view.getItems().map(({ id }) => id),
+        ["one", "two"],
+      );
+      assert.equal(view.getSelectedItemId(), "two");
+      assert.deepEqual(view.getRecentItemIds(), []);
+      assert.deepEqual(
+        Array.from(listElement().querySelectorAll("li"), (row) => row.textContent),
+        ["One", "Two"],
+      );
+      assert.equal(itemChanges.mock.callCount(), 0);
+      assert.equal(selectionChanges.mock.callCount(), 0);
     });
 
-    it("validates common options before committing a list update", async () => {
-      const oldCommand = jasmine.createSpy("oldCommand");
+    it("validates common options before committing a list update", async (t) => {
+      const oldCommand = t.mock.fn();
       view = textItemView({ commands: { "spec:old": oldCommand } });
 
-      expect(() =>
-        view.update({
-          items: ["replacement"],
-          commands: { "spec:broken": {} },
-        }),
-      ).toThrowError(/didDispatch/);
+      assert.throws(
+        () =>
+          view.update({
+            items: ["replacement"],
+            commands: { "spec:broken": {} },
+          }),
+        { message: /didDispatch/ },
+      );
 
-      expect(view.getItems()).toEqual(["one", "two", "three"]);
-      expect(listTexts()).toEqual(["one", "two", "three"]);
+      assert.deepEqual(view.getItems(), ["one", "two", "three"]);
+      assert.deepEqual(listTexts(), ["one", "two", "three"]);
       await lumine.commands.dispatch(view.getElement(), "spec:old");
-      expect(oldCommand).toHaveBeenCalled();
+      assert.notEqual(oldCommand.mock.callCount(), 0);
     });
 
     it("validates an initial selection in the same model transaction", () => {
       view = textItemView();
 
-      expect(() =>
-        view.update({
-          items: ["replacement"],
-          selection: { initial: { id: "missing" } },
-        }),
-      ).toThrowError(/No filtered item has ID missing/);
+      assert.throws(
+        () =>
+          view.update({
+            items: ["replacement"],
+            selection: { initial: { id: "missing" } },
+          }),
+        { message: /No filtered item has ID missing/ },
+      );
 
-      expect(view.getItems()).toEqual(["one", "two", "three"]);
-      expect(view.getSelectedItem()).toBe("one");
-      expect(listTexts()).toEqual(["one", "two", "three"]);
+      assert.deepEqual(view.getItems(), ["one", "two", "three"]);
+      assert.equal(view.getSelectedItem(), "one");
+      assert.deepEqual(listTexts(), ["one", "two", "three"]);
     });
   });
 
@@ -1985,22 +2074,22 @@ describe("SelectList", () => {
       view = textItemView();
 
       await view.update({ status: { message: "plain" } });
-      expect(find(".status-message").classList.contains("text-info")).toBe(true);
-      expect(find(".status-message").getAttribute("role")).toBe("status");
+      assert.equal(find(".status-message").classList.contains("text-info"), true);
+      assert.equal(find(".status-message").getAttribute("role"), "status");
 
       await view.update({ status: { type: "warning", message: "careful" } });
-      expect(find(".status-message").classList.contains("text-warning")).toBe(true);
+      assert.equal(find(".status-message").classList.contains("text-warning"), true);
 
       await view.update({ status: { type: "error", message: "broken" } });
-      expect(find(".status-message").classList.contains("text-error")).toBe(true);
-      expect(find(".status-message").getAttribute("role")).toBe("alert");
+      assert.equal(find(".status-message").classList.contains("text-error"), true);
+      assert.equal(find(".status-message").getAttribute("role"), "alert");
     });
 
     it("renders a spinner beside every loading message", async () => {
       view = textItemView();
       await view.update({ loadingMessage: "Indexing…", loadingBadge: 7 });
-      expect(find(".loading .loading-spinner-tiny")).not.toBeNull();
-      expect(find(".loading .badge").textContent).toBe("7");
+      assert.notEqual(find(".loading .loading-spinner-tiny"), null);
+      assert.equal(find(".loading .badge").textContent, "7");
     });
 
     it("clears a status on the next query change, but keeps a sticky one", async () => {
@@ -2012,26 +2101,26 @@ describe("SelectList", () => {
       // have flushed by the time we ask, leaving no next update to wait for.
       await conditionPromise(() => !find(".status-message"));
       // Clearing the overlay uncovers the resting line; nothing had to save it.
-      expect(find(".info-message").textContent).toBe("resting");
+      assert.equal(find(".info-message").textContent, "resting");
 
       await view.update({ status: { type: "error", message: "background", sticky: true } });
       view.getQueryEditor().setText("on");
       // A sticky status is expected not to move, so there is nothing to poll
       // for; flush with an update of our own instead.
       await view.update({});
-      expect(find(".status-message").textContent).toBe("background");
+      assert.equal(find(".status-message").textContent, "background");
     });
 
     it("expires a status after its duration", async () => {
       view = textItemView({ infoMessage: "resting" });
 
       await view.update({ status: { message: "Copied", duration: 2000 } });
-      expect(find(".status-message").textContent).toBe("Copied");
+      assert.equal(find(".status-message").textContent, "Copied");
 
-      advanceClock(2000);
-      expect(view.getStatus()).toBeNull();
+      specClock.tick(2000);
+      assert.equal(view.getStatus(), null);
       await conditionPromise(() => Boolean(find(".info-message")));
-      expect(find(".status-message")).toBeNull();
+      assert.equal(find(".status-message"), null);
     });
 
     it("cancels a pending expiry when the status is superseded", async () => {
@@ -2041,9 +2130,9 @@ describe("SelectList", () => {
       await view.update({ status: { message: "second" } });
 
       // The first message's timer must not wipe the one that replaced it.
-      advanceClock(2000);
-      expect(view.getStatus().message).toBe("second");
-      expect(find(".status-message").textContent).toBe("second");
+      specClock.tick(2000);
+      assert.equal(view.getStatus().message, "second");
+      assert.equal(find(".status-message").textContent, "second");
     });
 
     it("cancels a pending expiry when the view is destroyed", async () => {
@@ -2053,25 +2142,25 @@ describe("SelectList", () => {
       view = null;
       // Updating a destroyed etch component throws, so a surviving timer would
       // fail the spec here.
-      advanceClock(2000);
+      specClock.tick(2000);
     });
 
     it("stands the empty message down while a message is showing", async () => {
       view = textItemView({ emptyMessage: "nothing here" });
       view.getQueryEditor().setText("zzz");
       await nextUpdate();
-      expect(find(".empty-message").textContent).toBe("nothing here");
+      assert.equal(find(".empty-message").textContent, "nothing here");
 
       // A failure and an empty result are the same fact; reporting both twice
       // is what stacking used to do.
       await view.update({ status: { type: "error", message: "Load failed." } });
-      expect(find(".empty-message")).toBeNull();
+      assert.equal(find(".empty-message"), null);
 
       await view.update({ status: null, loadingMessage: "Reloading…" });
-      expect(find(".empty-message")).toBeNull();
+      assert.equal(find(".empty-message"), null);
 
       await view.update({ loadingMessage: null });
-      expect(find(".empty-message").textContent).toBe("nothing here");
+      assert.equal(find(".empty-message").textContent, "nothing here");
     });
 
     it("keeps the resting info line alongside an empty list", async () => {
@@ -2079,8 +2168,8 @@ describe("SelectList", () => {
       view = textItemView({ emptyMessage: "nothing here", infoMessage: "3 items" });
       view.getQueryEditor().setText("zzz");
       await nextUpdate();
-      expect(find(".info-message").textContent).toBe("3 items");
-      expect(find(".empty-message").textContent).toBe("nothing here");
+      assert.equal(find(".info-message").textContent, "3 items");
+      assert.equal(find(".empty-message").textContent, "nothing here");
     });
   });
 
@@ -2089,16 +2178,16 @@ describe("SelectList", () => {
       const content = document.createElement("div");
       content.className = "custom-content";
       view = textItemView({ contentElement: content });
-      expect(listElement().contains(content)).toBe(true);
+      assert.equal(listElement().contains(content), true);
 
       view.getQueryEditor().setText("tw");
       await nextUpdate();
-      expect(listElement().contains(content)).toBe(true);
+      assert.equal(listElement().contains(content), true);
 
       const replacement = document.createElement("div");
       await view.update({ contentElement: replacement });
-      expect(listElement().contains(content)).toBe(false);
-      expect(listElement().contains(replacement)).toBe(true);
+      assert.equal(listElement().contains(content), false);
+      assert.equal(listElement().contains(replacement), true);
     });
 
     it("supports dialog-style views with no items", () => {
@@ -2110,11 +2199,11 @@ describe("SelectList", () => {
         contentElement: content,
       });
       view.onDidConfirmEmptySelection(() => (confirmedEmpty = true));
-      expect(listElement().contains(content)).toBe(true);
-      expect(find("li")).toBeNull();
+      assert.equal(listElement().contains(content), true);
+      assert.equal(find("li"), null);
 
       view.confirmSelection();
-      expect(confirmedEmpty).toBe(true);
+      assert.equal(confirmedEmpty, true);
     });
   });
 
@@ -2129,9 +2218,9 @@ describe("SelectList", () => {
     it("caps the list at 99 by default and ends it with the Show more row", () => {
       view = bigListView();
       const rows = listElement().querySelectorAll("li");
-      expect(rows.length).toBe(100);
-      expect(rows[99].textContent).toBe("Show more…");
-      expect(rows[99].classList.contains("show-more-item")).toBe(true);
+      assert.equal(rows.length, 100);
+      assert.equal(rows[99].textContent, "Show more…");
+      assert.equal(rows[99].classList.contains("show-more-item"), true);
     });
 
     it("keeps raw rows and Show more to one line when reserving an active marker", () => {
@@ -2140,7 +2229,7 @@ describe("SelectList", () => {
 
       const item = find("li:not(.show-more-item)");
       const showMore = find("li.show-more-item");
-      expect(showMore.offsetHeight).toBe(item.offsetHeight);
+      assert.equal(showMore.offsetHeight, item.offsetHeight);
     });
 
     it("keeps descriptor rows to one line when reserving an active marker", async () => {
@@ -2156,52 +2245,52 @@ describe("SelectList", () => {
       const activeItem = find("li.active");
       const inactiveItem = find("li:not(.active, .show-more-item)");
       const showMore = find("li.show-more-item");
-      expect(activeItem.querySelector(".primary-line").textContent).toBe("item-000");
-      expect(activeItem.offsetHeight).toBe(showMore.offsetHeight);
-      expect(inactiveItem.offsetHeight).toBe(showMore.offsetHeight);
+      assert.equal(activeItem.querySelector(".primary-line").textContent, "item-000");
+      assert.equal(activeItem.offsetHeight, showMore.offsetHeight);
+      assert.equal(inactiveItem.offsetHeight, showMore.offsetHeight);
 
       await view.selectIndex(1);
       const rerenderedShowMore = find("li.show-more-item");
-      expect(find("li.active:not(.selected)").offsetHeight).toBe(rerenderedShowMore.offsetHeight);
-      expect(find("li.selected:not(.active)").offsetHeight).toBe(rerenderedShowMore.offsetHeight);
+      assert.equal(find("li.active:not(.selected)").offsetHeight, rerenderedShowMore.offsetHeight);
+      assert.equal(find("li.selected:not(.active)").offsetHeight, rerenderedShowMore.offsetHeight);
     });
 
     it("renders no Show more row when everything fits", () => {
       view = bigListView(99);
       const rows = listElement().querySelectorAll("li");
-      expect(rows.length).toBe(99);
-      expect(find(".show-more-item")).toBeNull();
+      assert.equal(rows.length, 99);
+      assert.equal(find(".show-more-item"), null);
     });
 
     it("reveals successive pages rather than dropping the remaining matches", async () => {
       view = bigListView(250);
-      expect(listElement().querySelectorAll("li").length).toBe(100);
+      assert.equal(listElement().querySelectorAll("li").length, 100);
 
       await view.showMore();
-      expect(listElement().querySelectorAll("li").length).toBe(199);
+      assert.equal(listElement().querySelectorAll("li").length, 199);
 
       await view.showMore();
       const rows = listElement().querySelectorAll("li");
-      expect(rows.length).toBe(250);
-      expect(find(".show-more-item")).toBeNull();
+      assert.equal(rows.length, 250);
+      assert.equal(find(".show-more-item"), null);
     });
 
     it("keeps displayed records through navigation and renews them only on a page change", async () => {
       view = bigListView(250);
       const records = view.displayedRecords;
-      expect(find("ol.list-group").hasAttribute("data-scroll-wheel")).toBeTrue();
+      assert.equal(find("ol.list-group").hasAttribute("data-scroll-wheel"), true);
       await view.selectIndex(17);
       await view.selectItemById("item-020");
-      expect(view.displayedRecords).toBe(records);
-      expect(view.getSelectedIndex()).toBe(20);
+      assert.equal(view.displayedRecords, records);
+      assert.equal(view.getSelectedIndex(), 20);
       await view.selectItemById("item-170");
-      expect(view.displayedRecords).not.toBe(records);
-      expect(view.getSelectedIndex()).toBe(170);
-      expect(find("li.selected").getAttribute("aria-selected")).toBe("true");
+      assert.notEqual(view.displayedRecords, records);
+      assert.equal(view.getSelectedIndex(), 170);
+      assert.equal(find("li.selected").getAttribute("aria-selected"), "true");
     });
 
-    it("bounds mounted rows across deep selections, jumps, mixed heights and a source reset", async () => {
-      const destroyed = jasmine.createSpy();
+    it("bounds mounted rows across deep selections, jumps, mixed heights and a source reset", async (t) => {
+      const destroyed = t.mock.fn();
       view = bigListView(10000, {
         renderItem: (item, { index }) => {
           const element = document.createElement("li");
@@ -2210,60 +2299,62 @@ describe("SelectList", () => {
           return { element, destroy: destroyed };
         },
       });
-      jasmine.attachToDOM(listElement());
+      globalThis.attachToDOM(listElement());
       await view.selectItemById("item-8500");
       const port = find("ol.list-group");
       port.style.cssText = "height:200px;overflow:auto;position:relative";
       view.scrollToSelectedItem();
       const active = () => view.getQueryEditor().getElement().getAttribute("aria-activedescendant");
-      expect(find("li.selected").id).toBe(active());
-      expect(find("li.selected").textContent).toBe("item-8500");
-      expect(find("li.selected").getAttribute("aria-posinset")).toBe("8501");
-      expect(port.querySelectorAll("li").length).toBeLessThan(160);
+      assert.equal(find("li.selected").id, active());
+      assert.equal(find("li.selected").textContent, "item-8500");
+      assert.equal(find("li.selected").getAttribute("aria-posinset"), "8501");
+      assert.ok(port.querySelectorAll("li").length < 160);
       for (const top of [0, 50000, 140000, 500, 0]) {
         view.setScrollTop(top);
-        expect(document.getElementById(active())).toBe(find("li.selected"));
+        assert.equal(document.getElementById(active()), find("li.selected"));
         const options = Array.from(port.querySelectorAll("li[role=option]"));
         for (const y of [port.scrollTop + 1, port.scrollTop + port.clientHeight - 1])
-          expect(
+          assert.equal(
             options.some((row) => row.offsetTop <= y && row.offsetTop + row.offsetHeight >= y),
-          ).toBeTrue();
+            true,
+          );
       }
       await view.selectIndex(8501);
-      expect(find("li.selected").textContent).toBe("item-8501");
-      expect(destroyed).toHaveBeenCalled();
+      assert.equal(find("li.selected").textContent, "item-8501");
+      assert.notEqual(destroyed.mock.callCount(), 0);
       await view.setItems(["small"]);
-      expect(find("li").textContent).toBe("small");
-      expect(port.isConnected).toBeFalse();
+      assert.equal(find("li").textContent, "small");
+      assert.equal(port.isConnected, false);
     });
 
     it("keeps the previous page in place when Show More first enables windowing", async () => {
       view = bigListView(1000);
-      jasmine.attachToDOM(listElement());
+      globalThis.attachToDOM(listElement());
       for (let i = 0; i < 4; i++) await view.showMore();
       const port = find("ol.list-group");
       port.scrollTop = port.scrollHeight;
       const top = port.scrollTop;
-      expect(top).toBeGreaterThan(0);
+      assert.ok(top > 0);
       await view.showMore();
-      expect(view.getScrollTop()).toBeNear(top);
-      expect(find("li.selected").textContent).toBe("item-495");
-      expect(find("ol.list-group").querySelectorAll("li").length).toBeLessThan(160);
+      assert.ok(Math.abs(view.getScrollTop() - top) <= 1);
+      assert.equal(find("li.selected").textContent, "item-495");
+      assert.ok(find("ol.list-group").querySelectorAll("li").length < 160);
     });
 
     it("moves an off-page selection into view when results are collapsed", async () => {
       view = bigListView(200);
       await view.selectItemById("item-150");
-      expect(view.getSelectedItem()).toBe("item-150");
+      assert.equal(view.getSelectedItem(), "item-150");
 
       await view.resetDisplayedItemLimit();
 
-      expect(view.getDisplayedItems().length).toBe(99);
-      expect(view.getSelectedItem()).toBe("item-000");
-      expect(view.getSelectedIndex()).toBe(0);
-      expect(
+      assert.equal(view.getDisplayedItems().length, 99);
+      assert.equal(view.getSelectedItem(), "item-000");
+      assert.equal(view.getSelectedIndex(), 0);
+      assert.notEqual(
         view.getQueryEditor().getElement().getAttribute("aria-activedescendant"),
-      ).not.toBeNull();
+        null,
+      );
     });
 
     it("expands on confirm and selects the first newly revealed item", async () => {
@@ -2272,13 +2363,13 @@ describe("SelectList", () => {
       view.onDidConfirmSelection(({ item }) => confirmed.push(item));
       // selectIndex is the raw path a mouse click takes — no auto-expand.
       await view.selectIndex(99);
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
 
       view.confirmSelection();
       await etch.getScheduler().getNextUpdatePromise();
 
-      expect(confirmed).toEqual([]);
-      expect(view.getSelectedItem()).toBe("item-099");
+      assert.deepEqual(confirmed, []);
+      assert.equal(view.getSelectedItem(), "item-099");
     });
 
     it("reports null selection while the Show more row is highlighted", async () => {
@@ -2286,7 +2377,7 @@ describe("SelectList", () => {
       view = bigListView(200);
       view.onDidChangeSelection(({ item }) => selections.push(item));
       await view.selectIndex(view.getDisplayedItems().length);
-      expect(selections[selections.length - 1]).toBeNull();
+      assert.equal(selections[selections.length - 1], null);
     });
 
     it("auto-expands when keyboard navigation touches the row", async () => {
@@ -2297,9 +2388,9 @@ describe("SelectList", () => {
 
       await view.selectNext();
 
-      expect(confirmed).toEqual([]);
-      expect(listElement().querySelectorAll("li").length).toBe(101);
-      expect(view.getSelectedItem()).toBe("item-099");
+      assert.deepEqual(confirmed, []);
+      assert.equal(listElement().querySelectorAll("li").length, 101);
+      assert.equal(view.getSelectedItem(), "item-099");
     });
 
     it("expands a selected Show more row before entering an allowed empty state", async () => {
@@ -2307,12 +2398,12 @@ describe("SelectList", () => {
         selection: { allowEmpty: true, initial: { mode: "first" } },
       });
       await view.selectIndex(99);
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
 
       await view.selectNext();
 
-      expect(view.getSelectedItem()).toBe("item-099");
-      expect(view.hasMoreItems()).toBe(false);
+      assert.equal(view.getSelectedItem(), "item-099");
+      assert.equal(view.hasMoreItems(), false);
     });
 
     it("auto-expands on the wrap-around and on select-last, one batch at a time", async () => {
@@ -2320,14 +2411,14 @@ describe("SelectList", () => {
 
       // Wrapping upward from the first item lands on the row: expand instead.
       await view.selectPrevious();
-      expect(view.getSelectedItem()).toBe("item-099");
-      expect(listElement().querySelectorAll("li").length).toBe(199);
+      assert.equal(view.getSelectedItem(), "item-099");
+      assert.equal(listElement().querySelectorAll("li").length, 199);
 
       // Select-last touches the new row: one more batch, no chain.
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("item-198");
-      expect(listElement().querySelectorAll("li").length).toBe(250);
-      expect(find(".show-more-item")).toBeNull();
+      assert.equal(view.getSelectedItem(), "item-198");
+      assert.equal(listElement().querySelectorAll("li").length, 250);
+      assert.equal(find(".show-more-item"), null);
     });
 
     it("expands the rest of the matches before it empties the selection", async () => {
@@ -2339,25 +2430,25 @@ describe("SelectList", () => {
       // The bottom of the list is the Show more row, not the end of the
       // matches, so stepping down reveals them rather than leaving the list.
       await view.selectNext();
-      expect(view.getSelectedItem()).toBe("item-099");
+      assert.equal(view.getSelectedItem(), "item-099");
 
       await view.selectLast();
-      expect(view.getSelectedItem()).toBe("item-100");
+      assert.equal(view.getSelectedItem(), "item-100");
       await view.selectNext();
-      expect(view.getSelectedItem()).toBeNull();
+      assert.equal(view.getSelectedItem(), null);
     });
 
     it("starts from the base cap again when the query changes", async () => {
       view = bigListView();
       await view.showMore();
-      expect(listElement().querySelectorAll("li").length).toBe(199);
+      assert.equal(listElement().querySelectorAll("li").length, 199);
 
       view.getQueryEditor().setText("item-0");
       await nextUpdate();
 
       // 100 matches (item-000 … item-099) cap back to 99 plus the row.
-      expect(listElement().querySelectorAll("li").length).toBe(100);
-      expect(find(".show-more-item")).not.toBeNull();
+      assert.equal(listElement().querySelectorAll("li").length, 100);
+      assert.notEqual(find(".show-more-item"), null);
     });
 
     it("keeps the scroll position when the row is clicked", async () => {
@@ -2368,13 +2459,13 @@ describe("SelectList", () => {
       scroller.style.overflowY = "auto";
       scroller.scrollTop = scroller.scrollHeight;
       const before = scroller.scrollTop;
-      expect(before).toBeGreaterThan(0);
+      assert.ok(before > 0);
 
       view.didClickItem(view.getDisplayedItems().length);
       await etch.getScheduler().getNextUpdatePromise();
 
-      expect(find("ol.list-group")).toBe(scroller);
-      expect(scroller.scrollTop).toBe(before);
+      assert.equal(find("ol.list-group"), scroller);
+      assert.equal(scroller.scrollTop, before);
     });
 
     it("scrolls the viewport to the selection when keyboard navigation expands from afar", async () => {
@@ -2388,13 +2479,13 @@ describe("SelectList", () => {
 
       await view.selectLast();
 
-      expect(view.getSelectedItem()).toBe("item-099");
-      expect(scroller.scrollTop).toBeGreaterThan(0);
+      assert.equal(view.getSelectedItem(), "item-099");
+      assert.ok(scroller.scrollTop > 0);
       const selected = find("li.selected");
       const selRect = selected.getBoundingClientRect();
       const scrRect = scroller.getBoundingClientRect();
-      expect(selRect.top).not.toBeLessThan(scrRect.top - 1);
-      expect(selRect.bottom).not.toBeGreaterThan(scrRect.bottom + 1);
+      assert.ok(!(selRect.top < scrRect.top - 1));
+      assert.ok(!(selRect.bottom > scrRect.bottom + 1));
     });
 
     it("never hands the sentinel to the consumer's renderer or filter key", () => {
@@ -2416,9 +2507,15 @@ describe("SelectList", () => {
         },
       });
 
-      expect(rendered.some((item) => item.showMoreSentinel)).toBe(false);
-      expect(keyed.some((item) => item.showMoreSentinel)).toBe(false);
-      expect(find(".show-more-item")).not.toBeNull();
+      assert.equal(
+        rendered.some((item) => item.showMoreSentinel),
+        false,
+      );
+      assert.equal(
+        keyed.some((item) => item.showMoreSentinel),
+        false,
+      );
+      assert.notEqual(find(".show-more-item"), null);
     });
   });
 
@@ -2430,13 +2527,16 @@ describe("SelectList", () => {
         command,
         target: view.getQueryEditor().getElement(),
       });
-      expect(actual.map(({ keystrokes }) => keystrokes)).toEqual(["f12"]);
+      assert.deepEqual(
+        actual.map(({ keystrokes }) => keystrokes),
+        ["f12"],
+      );
       const styled = document.createElement("div");
       styled.className = "select-list";
       const input = document.createElement("lumine-text-editor");
       input.setAttribute("mini", "");
       styled.appendChild(input);
-      expect(lumine.keymaps.findKeyBindings({ command, target: input })).toEqual([]);
+      assert.deepEqual(lumine.keymaps.findKeyBindings({ command, target: input }), []);
     });
 
     function repeatableList(disposition = "close", didDispatch = () => {}, props = {}) {
@@ -2488,32 +2588,32 @@ describe("SelectList", () => {
         const first = scroller.firstElementChild;
         picker.setScrollTop(360);
         const top = picker.getScrollTop();
-        expect(top).toBeGreaterThan(0);
+        assert.ok(top > 0);
 
         lumine.commands.invalidateAvailability();
         await flushMicrotasks();
         await conditionPromise(() => !picker.isFiltering());
         await new Promise(requestAnimationFrame);
-        expect(scroller.firstElementChild).toBe(first);
-        expect(picker.getScrollTop()).toBe(top);
+        assert.equal(scroller.firstElementChild, first);
+        assert.equal(picker.getScrollTop(), top);
 
         enabled = false;
         lumine.commands.invalidateAvailability();
         await conditionPromise(() => scroller.querySelector('[aria-disabled="true"]'));
         await new Promise(requestAnimationFrame);
-        expect(picker.getScrollTop()).toBe(top);
-        expect(picker.getSelectedItemId()).toBe(names[1]);
-        expect(picker.getQuery()).toBe(query);
+        assert.equal(picker.getScrollTop(), top);
+        assert.equal(picker.getSelectedItemId(), names[1]);
+        assert.equal(picker.getQuery(), query);
 
         await picker.selectNext();
-        expect(picker.getSelectedItemId()).toBe(names[2]);
-        expect(picker.getScrollTop()).toBeLessThan(top);
+        assert.equal(picker.getSelectedItemId(), names[2]);
+        assert.ok(picker.getScrollTop() < top);
 
         await picker.selectFirst();
         picker.setScrollTop(top);
         await picker.setQuery(query ? "inspec" : "inspect");
-        expect(picker.getSelectedItemId()).toBe(names[0]);
-        expect(picker.getScrollTop()).toBe(0);
+        assert.equal(picker.getSelectedItemId(), names[0]);
+        assert.equal(picker.getScrollTop(), 0);
       });
 
       it(`keeps the ${mode} Actions viewport when the selected action disappears`, async () => {
@@ -2524,7 +2624,7 @@ describe("SelectList", () => {
         await picker.selectFirst();
         picker.setScrollTop(360);
         const top = picker.getScrollTop();
-        expect(top).toBeGreaterThan(0);
+        assert.ok(top > 0);
 
         // The first fallback already has a row. The second one must be mounted again.
         for (const [removed, selected] of [
@@ -2537,14 +2637,14 @@ describe("SelectList", () => {
           await flushMicrotasks();
           await conditionPromise(() => !picker.isFiltering());
           await new Promise(requestAnimationFrame);
-          expect(picker.getDisplayedItems().length).toBe(removed == null ? 40 : 39);
-          expect(picker.getSelectedItemId()).toBe(names[selected]);
-          expect(scroller.firstElementChild.classList.contains("selected")).toBeTrue();
-          expect(picker.getScrollTop()).toBe(top);
+          assert.equal(picker.getDisplayedItems().length, removed == null ? 40 : 39);
+          assert.equal(picker.getSelectedItemId(), names[selected]);
+          assert.equal(scroller.firstElementChild.classList.contains("selected"), true);
+          assert.equal(picker.getScrollTop(), top);
         }
         await picker.selectNext();
-        expect(picker.getSelectedItemId()).toBe(names[1]);
-        expect(picker.getScrollTop()).toBeLessThan(top);
+        assert.equal(picker.getSelectedItemId(), names[1]);
+        assert.ok(picker.getScrollTop() < top);
       });
 
       it(`keeps expanded ${mode} Actions pages when availability changes`, async () => {
@@ -2552,46 +2652,46 @@ describe("SelectList", () => {
         const { names, picker, scroller } = await inspectActions(query, 120, (index) => ({
           enabled: () => index !== 3 || enabled,
         }));
-        expect(picker.getDisplayedItems().length).toBe(99);
+        assert.equal(picker.getDisplayedItems().length, 99);
         await picker.showMore();
         await picker.selectFirst();
         picker.setScrollTop(scroller.scrollHeight);
         const top = picker.getScrollTop();
-        expect(top).toBeGreaterThan(0);
+        assert.ok(top > 0);
 
         enabled = false;
         lumine.commands.invalidateAvailability();
         await conditionPromise(() => scroller.querySelector('[aria-disabled="true"]'));
         await new Promise(requestAnimationFrame);
-        expect(picker.getSelectedItemId()).toBe(names[0]);
-        expect(picker.getDisplayedItems().length).toBe(120);
-        expect(scroller.querySelector(".show-more-item")).toBeNull();
-        expect(picker.getScrollTop()).toBe(top);
+        assert.equal(picker.getSelectedItemId(), names[0]);
+        assert.equal(picker.getDisplayedItems().length, 120);
+        assert.equal(scroller.querySelector(".show-more-item"), null);
+        assert.equal(picker.getScrollTop(), top);
       });
     }
 
-    it("consumes right-clicks inside Actions without opening another level", async () => {
-      const used = jasmine.createSpy("used");
+    it("consumes right-clicks inside Actions without opening another level", async (t) => {
+      const used = t.mock.fn();
       repeatableList("stay", used);
       await host.showActions();
       const picker = actionPicker();
       const selected = picker.getSelectedItemId();
       const trail = lumine.workspace.getModalTrail();
-      const request = spyOn(picker, "requestActions").and.callThrough();
+      const request = t.mock.method(picker, "requestActions");
       const row = picker.getElement().querySelector('[role="option"]:not(.selected)');
       const event = new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true });
       row.dispatchEvent(event);
-      expect(event.defaultPrevented).toBeTrue();
-      expect(request).not.toHaveBeenCalled();
-      expect(picker.hasAvailableActions()).toBeFalse();
-      expect(picker.getAvailableActions()).toEqual([]);
-      expect(await picker.host.showActions()).toBeFalse();
-      expect(picker.getSelectedItemId()).toBe(selected);
-      expect(lumine.workspace.getModalTrail()).toEqual(trail);
-      expect(used).not.toHaveBeenCalled();
+      assert.equal(event.defaultPrevented, true);
+      assert.equal(request.mock.callCount(), 0);
+      assert.equal(picker.hasAvailableActions(), false);
+      assert.deepEqual(picker.getAvailableActions(), []);
+      assert.equal(await picker.host.showActions(), false);
+      assert.equal(picker.getSelectedItemId(), selected);
+      assert.deepEqual(lumine.workspace.getModalTrail(), trail);
+      assert.equal(used.mock.callCount(), 0);
       await picker.confirmSelection();
-      expect(used).toHaveBeenCalledTimes(1);
-      expect(host.isVisible()).toBeTrue();
+      assert.equal(used.mock.callCount(), 1);
+      assert.equal(host.isVisible(), true);
     });
 
     it("returns to the original list after right-clicking an action and toggling Actions", async () => {
@@ -2605,15 +2705,15 @@ describe("SelectList", () => {
       const picker = actionPicker();
       rightClick(picker.getElement().querySelector('[role="option"]'));
       await lumine.commands.dispatch(picker.getQueryEditor().getElement(), "select-list:actions");
-      expect(host.isVisible()).toBeTrue();
-      expect(view.getSelectedItem()).toBe("two");
-      expect(picker.host.isVisible()).toBeFalse();
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.getSelectedItem(), "two");
+      assert.equal(picker.host.isVisible(), false);
     });
 
-    it("uses the selected item's name and description only for presentation and forwarding", async () => {
+    it("uses the selected item's name and description only for presentation and forwarding", async (t) => {
       const command = "spec:use-item";
-      const used = jasmine.createSpy("used");
-      const presentation = jasmine.createSpy("presentation").and.callFake(({ item }) => ({
+      const used = t.mock.fn();
+      const presentation = t.mock.fn(({ item }) => ({
         label: item.label,
         description: item.description,
       }));
@@ -2626,16 +2726,16 @@ describe("SelectList", () => {
         renderItem: (item) => ({ primary: item.label }),
         actions: [{ command, context: "item", primary: true, disposition: "stay", presentation }],
       });
-      expect(view.hasAvailableActions()).toBeTrue();
-      expect(view.isActionAvailable(command)).toBeTrue();
-      expect((await view.getActionAvailability(command)).status).toBe("available");
+      assert.equal(view.hasAvailableActions(), true);
+      assert.equal(view.isActionAvailable(command), true);
+      assert.equal((await view.getActionAvailability(command)).status, "available");
       await view.confirmSelection();
-      expect(used).toHaveBeenCalledTimes(1);
-      expect(presentation).not.toHaveBeenCalled();
+      assert.equal(used.mock.callCount(), 1);
+      assert.equal(presentation.mock.callCount(), 0);
 
-      expect(view.getAvailableActions()[0].name).toBe("Use: one");
-      expect(presentation).toHaveBeenCalledTimes(1);
-      expect(Object.isFrozen(presentation.calls.first().args[0])).toBeTrue();
+      assert.equal(view.getAvailableActions()[0].name, "Use: one");
+      assert.equal(presentation.mock.callCount(), 1);
+      assert.equal(Object.isFrozen(presentation.mock.calls[0].arguments[0]), true);
       await view.selectItemById("two");
       await host.showActions();
       const picker = lumine.workspace
@@ -2644,16 +2744,16 @@ describe("SelectList", () => {
         .getModel();
       const target = picker.getElement();
       const forwarded = () => lumine.commands.getCommandPresentation(command, { target });
-      expect(picker.getSelectedItem().name).toBe("Use: two");
-      expect(picker.getSelectedItem().description).toBe(second.description);
-      expect(forwarded().displayName).toBe("Use: two");
-      expect(forwarded().description).toBe(second.description);
+      assert.equal(picker.getSelectedItem().name, "Use: two");
+      assert.equal(picker.getSelectedItem().description, second.description);
+      assert.equal(forwarded().displayName, "Use: two");
+      assert.equal(forwarded().description, second.description);
 
       const renamed = { ...second, label: "Run: two" };
       await view.setItems([first, renamed]);
       lumine.commands.invalidateAvailability({ target: view.getElement() });
       await conditionPromise(() => picker.getSelectedItem()?.name === renamed.label);
-      expect(forwarded().displayName).toBe(renamed.label);
+      assert.equal(forwarded().displayName, renamed.label);
 
       const replacement = { ...renamed, description: "Run the changed task." };
       await view.setItems([first, replacement]);
@@ -2661,43 +2761,49 @@ describe("SelectList", () => {
       await conditionPromise(
         () => picker.getSelectedItem()?.description === replacement.description,
       );
-      expect(forwarded().description).toBe(replacement.description);
+      assert.equal(forwarded().description, replacement.description);
       await picker.setQuery("changed");
       await conditionPromise(() => !picker.isFiltering());
-      expect(picker.getFilteredItems().map((item) => item.command)).toEqual([command]);
+      assert.deepEqual(
+        picker.getFilteredItems().map((item) => item.command),
+        [command],
+      );
       await picker.confirmSelection();
-      expect(used.calls.mostRecent().args[0].detail.item).toBe(replacement);
-      expect(
+      assert.equal(used.mock.calls.at(-1).arguments[0].detail.item, replacement);
+      assert.equal(
         lumine.commands.getCommandPresentation(command, { target: view.getElement() }).displayName,
-      ).toBe("Spec: Use Item");
+        "Spec: Use Item",
+      );
     });
 
     it("executes the same registered toggle action from F12 and the Actions list", async () => {
       repeatableList();
       const query = view.getQueryEditor().getElement();
-      expect(view.isKeepOpen()).toBe(false);
-      expect(
+      assert.equal(view.isKeepOpen(), false);
+      assert.equal(
         view
           .getAvailableActions()
           .some(({ command }) => command === "select-list:toggle-keep-open"),
-      ).toBe(true);
+        true,
+      );
       lumine.keymaps.handleKeyboardEvent(buildKeydownEvent({ key: "F12", target: query }));
       await conditionPromise(() => view.isKeepOpen());
-      expect(host.getPanel().getElement().hasAttribute("keep-open")).toBe(true);
+      assert.equal(host.getPanel().getElement().hasAttribute("keep-open"), true);
 
       await host.showActions();
       const picker = lumine.workspace
         .getElement()
         .querySelector(".select-list-actions lumine-input-dialog")
         .getModel();
-      expect(
+      assert.equal(
         picker.getActions().some(({ command }) => command === "select-list:toggle-keep-open"),
-      ).toBe(false);
+        false,
+      );
       await picker.selectItemById("select-list:toggle-keep-open");
       await picker.confirmSelection();
-      expect(view.isKeepOpen()).toBe(false);
-      expect(host.isVisible()).toBe(true);
-      expect(host.getPanel().getElement().hasAttribute("keep-open")).toBe(false);
+      assert.equal(view.isKeepOpen(), false);
+      assert.equal(host.isVisible(), true);
+      assert.equal(host.getPanel().getElement().hasAttribute("keep-open"), false);
     });
 
     it("preserves the rows, action control and viewport when F12 toggles", async () => {
@@ -2709,7 +2815,7 @@ describe("SelectList", () => {
       await nextUpdate();
       scroller.scrollTop = scroller.scrollHeight;
       const scrollTop = view.getScrollTop();
-      expect(scrollTop).toBeGreaterThan(0);
+      assert.ok(scrollTop > 0);
       const rows = Array.from(scroller.children);
       const indicator = find(".item-actions-indicator");
       const mutations = [];
@@ -2728,14 +2834,14 @@ describe("SelectList", () => {
           lumine.keymaps.handleKeyboardEvent(
             buildKeydownEvent({ key: "F12", target: view.getQueryEditor().getElement() }),
           );
-          expect((await finished).status).toBe("success");
+          assert.equal((await finished).status, "success");
           await new Promise(requestAnimationFrame);
-          expect(view.isKeepOpen()).toBe(keepOpen);
-          expect(view.getSelectedItem()).toBe("item-0");
-          expect(host.getPanel().getElement().hasAttribute("keep-open")).toBe(keepOpen);
-          expect(view.getScrollTop()).toBe(scrollTop);
-          rows.forEach((row, index) => expect(scroller.children[index]).toBe(row));
-          expect(mutations.length).toBe(0);
+          assert.equal(view.isKeepOpen(), keepOpen);
+          assert.equal(view.getSelectedItem(), "item-0");
+          assert.equal(host.getPanel().getElement().hasAttribute("keep-open"), keepOpen);
+          assert.equal(view.getScrollTop(), scrollTop);
+          rows.forEach((row, index) => assert.equal(scroller.children[index], row));
+          assert.equal(mutations.length, 0);
         }
       } finally {
         observer.disconnect();
@@ -2756,58 +2862,62 @@ describe("SelectList", () => {
       const scrollTop = view.getScrollTop();
       await view.confirmSelection();
       await nextUpdate();
-      expect(view.getScrollTop()).toBe(scrollTop);
+      assert.equal(view.getScrollTop(), scrollTop);
       await view.confirmSelection();
       await nextUpdate();
-      expect(used).toEqual(["item-20", "item-20"]);
-      expect(host.isVisible()).toBe(true);
-      expect(view.getQuery()).toBe("item");
-      expect(view.getSelectedItem()).toBe("item-20");
-      expect(view.getScrollTop()).toBe(scrollTop);
+      assert.deepEqual(used, ["item-20", "item-20"]);
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.getQuery(), "item");
+      assert.equal(view.getSelectedItem(), "item-20");
+      assert.equal(view.getScrollTop(), scrollTop);
       await view.runAction("select-list:toggle-keep-open");
       await view.confirmSelection();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
     });
 
     it("always closes a completed one-shot choice even in keep-open mode", async () => {
       repeatableList("complete");
       await view.setKeepOpen(true);
       await view.confirmSelection();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
     });
 
     it("lets a list opt out of the mode, its Action and F12", async () => {
       repeatableList();
       await view.update({ supportsKeepOpen: false });
-      expect(view.supportsKeepOpen()).toBe(false);
-      expect(
+      assert.equal(view.supportsKeepOpen(), false);
+      assert.equal(
         view
           .getAvailableActions()
           .some(({ command }) => command === "select-list:toggle-keep-open"),
-      ).toBe(false);
-      expect(lumine.commands.canDispatch(view.getElement(), "select-list:toggle-keep-open")).toBe(
+        false,
+      );
+      assert.equal(
+        lumine.commands.canDispatch(view.getElement(), "select-list:toggle-keep-open"),
         false,
       );
       lumine.keymaps.handleKeyboardEvent(
         buildKeydownEvent({ key: "F12", target: view.getQueryEditor().getElement() }),
       );
-      expect(view.isKeepOpen()).toBe(false);
-      expect(() => view.setKeepOpen(true)).toThrowError(/does not support keep-open/);
+      assert.equal(view.isKeepOpen(), false);
+      assert.throws(() => view.setKeepOpen(true), { message: /does not support keep-open/ });
       await view.confirmSelection();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
     });
 
     it("turns the mode off when a list withdraws support and can enable support again", async () => {
       repeatableList();
       await view.setKeepOpen(true);
       await view.update({ supportsKeepOpen: false });
-      expect(view.isKeepOpen()).toBe(false);
-      expect(host.getPanel().getElement().hasAttribute("keep-open")).toBe(false);
-      expect(() => view.update({ supportsKeepOpen: "yes" })).toThrowError(/must be a boolean/);
-      expect(view.supportsKeepOpen()).toBe(false);
+      assert.equal(view.isKeepOpen(), false);
+      assert.equal(host.getPanel().getElement().hasAttribute("keep-open"), false);
+      assert.throws(() => view.update({ supportsKeepOpen: "yes" }), {
+        message: /must be a boolean/,
+      });
+      assert.equal(view.supportsKeepOpen(), false);
       await view.update({ supportsKeepOpen: true });
       await view.runAction("select-list:toggle-keep-open");
-      expect(view.isKeepOpen()).toBe(true);
+      assert.equal(view.isKeepOpen(), true);
     });
 
     it("captures the closing policy at invocation while asynchronous work runs", async () => {
@@ -2825,7 +2935,7 @@ describe("SelectList", () => {
       await view.setKeepOpen(false);
       finish();
       await action;
-      expect(host.isVisible()).toBe(true);
+      assert.equal(host.isVisible(), true);
     });
 
     it("preserves mode through Actions and resets it on a fresh opening", async () => {
@@ -2833,11 +2943,11 @@ describe("SelectList", () => {
       await view.setKeepOpen(true);
       await host.showActions();
       lumine.workspace.popModal();
-      expect(host.isVisible()).toBe(true);
-      expect(view.isKeepOpen()).toBe(true);
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.isKeepOpen(), true);
       host.hide();
       await host.show();
-      expect(view.isKeepOpen()).toBe(false);
+      assert.equal(view.isKeepOpen(), false);
     });
 
     it("ignores late completion belonging to a previous modal session", async () => {
@@ -2855,50 +2965,50 @@ describe("SelectList", () => {
       await host.show();
       finish();
       await action;
-      expect(host.isVisible()).toBe(true);
+      assert.equal(host.isVisible(), true);
     });
 
-    it("does not start an old action after its session has already been replaced", async () => {
-      const used = jasmine.createSpy("used");
+    it("does not start an old action after its session has already been replaced", async (t) => {
+      const used = t.mock.fn();
       repeatableList("close", used);
       const action = view.confirmSelection();
       host.hide();
       await host.show();
       await action;
-      expect(used).not.toHaveBeenCalled();
-      expect(host.isVisible()).toBe(true);
-      expect(view.getStatus()).toBeNull();
+      assert.equal(used.mock.callCount(), 0);
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.getStatus(), null);
     });
 
     it("keeps a fresh session's status when a previous action fails late", async () => {
-      let fail;
+      let rejectPrevious;
       repeatableList(
         "close",
         () =>
           new Promise((_resolve, reject) => {
-            fail = reject;
+            rejectPrevious = reject;
           }),
       );
       const action = view.confirmSelection();
-      await conditionPromise(() => fail != null);
+      await conditionPromise(() => rejectPrevious != null);
       host.hide();
       await host.show();
       await view.setStatus({ type: "info", message: "Current session" });
-      fail(new Error("Previous session"));
-      await expectAsync(action).toBeRejectedWithError("Previous session");
-      expect(view.getStatus()).toEqual({ type: "info", message: "Current session" });
-      expect(host.isVisible()).toBe(true);
+      rejectPrevious(new Error("Previous session"));
+      await assert.rejects(action, { message: "Previous session" });
+      assert.deepEqual(view.getStatus(), { type: "info", message: "Current session" });
+      assert.equal(host.isVisible(), true);
     });
 
-    it("returns focus after an action focuses the document without a delayed cancellation", async () => {
-      spyOn(document, "hasFocus").and.returnValue(true);
+    it("returns focus after an action focuses the document without a delayed cancellation", async (t) => {
+      t.mock.method(document, "hasFocus", () => true);
       const editor = await lumine.workspace.open();
       repeatableList("close", () => editor.getElement().focus());
       await view.setKeepOpen(true);
       await view.confirmSelection();
       await new Promise(requestAnimationFrame);
-      expect(host.isVisible()).toBe(true);
-      expect(view.getQueryEditor().getElement().contains(document.activeElement)).toBe(true);
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.getQueryEditor().getElement().contains(document.activeElement), true);
     });
 
     it("applies the same policy to conditional completion requests", async () => {
@@ -2907,9 +3017,9 @@ describe("SelectList", () => {
       const context = view.getActionContext();
       await view.setKeepOpen(false);
       view.requestDisposition("close", { context });
-      expect(host.isVisible()).toBe(true);
+      assert.equal(host.isVisible(), true);
       view.requestDisposition("complete", { context });
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
     });
 
     it("keeps a selected danger action in the error colour", async () => {
@@ -2936,12 +3046,12 @@ describe("SelectList", () => {
       const selectedAction = lumine.workspace
         .getElement()
         .querySelector(".select-list-actions [role='option'].selected");
-      expect(selectedAction.classList.contains("text-error")).toBe(true);
+      assert.equal(selectedAction.classList.contains("text-error"), true);
 
       const errorText = document.createElement("span");
       errorText.className = "text-error";
       lumine.workspace.getElement().appendChild(errorText);
-      expect(getComputedStyle(selectedAction).color).toBe(getComputedStyle(errorText).color);
+      assert.equal(getComputedStyle(selectedAction).color, getComputedStyle(errorText).color);
       errorText.remove();
     });
   });
@@ -2954,12 +3064,12 @@ describe("SelectList", () => {
       host.hide();
 
       host.show();
-      expect(view.getQuery()).toBe("");
+      assert.equal(view.getQuery(), "");
 
-      expect(host.restoreQuery()).toBe(true);
-      expect(view.getQuery()).toBe("tw");
+      assert.equal(host.restoreQuery(), true);
+      assert.equal(view.getQuery(), "tw");
       // Selected, so the next keystroke replaces it rather than appending.
-      expect(view.getQueryEditor().getSelectedText()).toBe("tw");
+      assert.equal(view.getQueryEditor().getSelectedText(), "tw");
     });
 
     it("has nothing to restore before the first close", () => {
@@ -2967,8 +3077,8 @@ describe("SelectList", () => {
       addHost().show();
       view.getQueryEditor().setText("tw");
 
-      expect(host.restoreQuery()).toBe(false);
-      expect(view.getQuery()).toBe("tw");
+      assert.equal(host.restoreQuery(), false);
+      assert.equal(view.getQuery(), "tw");
     });
 
     it("clears before the fresh-open event", () => {
@@ -2980,7 +3090,7 @@ describe("SelectList", () => {
       host.hide();
       host.show();
 
-      expect(queries).toEqual(["", ""]);
+      assert.deepEqual(queries, ["", ""]);
     });
 
     it("keeps the query across a flow round trip rather than treating it as an open", async () => {
@@ -3000,13 +3110,13 @@ describe("SelectList", () => {
       view.getQueryEditor().setText("tw");
 
       await host.showActions();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(host.isVisible(), false);
       lumine.workspace.popModal();
 
       // Returning from the actions list is a resume: the query the action was
       // chosen under is still there.
-      expect(host.isVisible()).toBe(true);
-      expect(view.getQuery()).toBe("tw");
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.getQuery(), "tw");
     });
 
     it("keeps selection across a modal-flow resume", async () => {
@@ -3028,8 +3138,8 @@ describe("SelectList", () => {
       await host.showActions();
       lumine.workspace.popModal();
 
-      expect(host.isVisible()).toBe(true);
-      expect(view.getSelectedItem()).toBe("three");
+      assert.equal(host.isVisible(), true);
+      assert.equal(view.getSelectedItem(), "three");
     });
 
     it("does not carry an abandoned suspension into the next open", async () => {
@@ -3054,7 +3164,7 @@ describe("SelectList", () => {
       host.cancel("action-picker");
       host.show();
 
-      expect(view.getQuery()).toBe("");
+      assert.equal(view.getQuery(), "");
     });
   });
 
@@ -3074,17 +3184,17 @@ describe("SelectList", () => {
     it("hoists the recent items in order and rules them off", () => {
       view = recentView({ recentItemIds: ["three", "one"] });
 
-      expect(view.getDisplayedItems()).toEqual(["three", "one", "two", "four"]);
+      assert.deepEqual(view.getDisplayedItems(), ["three", "one", "two", "four"]);
       const separator = view.getElement().querySelector(".select-list-separator");
-      expect(separator.previousElementSibling.textContent).toBe("one");
-      expect(separator.nextElementSibling.textContent).toBe("two");
+      assert.equal(separator.previousElementSibling.textContent, "one");
+      assert.equal(separator.nextElementSibling.textContent, "two");
     });
 
     it("ignores recent ids that no longer match an item", () => {
       view = recentView({ recentItemIds: ["gone", "four"] });
 
-      expect(view.getDisplayedItems()).toEqual(["four", "one", "two", "three"]);
-      expect(view.getElement().querySelectorAll(".select-list-separator").length).toBe(1);
+      assert.deepEqual(view.getDisplayedItems(), ["four", "one", "two", "three"]);
+      assert.equal(view.getElement().querySelectorAll(".select-list-separator").length, 1);
     });
 
     it("stands down under a query, where the ranking is the answer", async () => {
@@ -3092,21 +3202,21 @@ describe("SelectList", () => {
 
       view.getQueryEditor().setText("o");
       await nextUpdate();
-      expect(view.getElement().querySelector(".select-list-separator")).toBeNull();
+      assert.equal(view.getElement().querySelector(".select-list-separator"), null);
 
       view.getQueryEditor().setText("");
       await nextUpdate();
-      expect(view.getDisplayedItems()[0]).toBe("three");
-      expect(view.getElement().querySelector(".select-list-separator")).not.toBeNull();
+      assert.equal(view.getDisplayedItems()[0], "three");
+      assert.notEqual(view.getElement().querySelector(".select-list-separator"), null);
     });
 
     it("draws no rule when every item is recent, or none is", async () => {
       view = recentView({ recentItemIds: ["one", "two", "three", "four"] });
-      expect(view.getElement().querySelector(".select-list-separator")).toBeNull();
+      assert.equal(view.getElement().querySelector(".select-list-separator"), null);
 
       await view.setRecentItemIds([]);
-      expect(view.getElement().querySelector(".select-list-separator")).toBeNull();
-      expect(view.getDisplayedItems()).toEqual(["one", "two", "three", "four"]);
+      assert.equal(view.getElement().querySelector(".select-list-separator"), null);
+      assert.deepEqual(view.getDisplayedItems(), ["one", "two", "three", "four"]);
     });
 
     it("resolves recent ids through getItemId", () => {
@@ -3118,7 +3228,10 @@ describe("SelectList", () => {
         renderItem: (item) => ({ primary: item.name }),
       });
 
-      expect(view.getDisplayedItems().map((item) => item.name)).toEqual(["beta", "alpha"]);
+      assert.deepEqual(
+        view.getDisplayedItems().map((item) => item.name),
+        ["beta", "alpha"],
+      );
     });
 
     it("applies the caller's order among the items that are not recent", () => {
@@ -3127,7 +3240,7 @@ describe("SelectList", () => {
         search: { sort: (a, b) => a.localeCompare(b) },
       });
 
-      expect(view.getDisplayedItems()).toEqual(["four", "one", "three", "two"]);
+      assert.deepEqual(view.getDisplayedItems(), ["four", "one", "three", "two"]);
     });
   });
 });

@@ -1,8 +1,11 @@
+const { mock, describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const specClock = require("../../spec/helpers/test-clock")();
 const path = require("path");
 const childProcess = require("child_process");
 const { EventEmitter } = require("node:events");
 const { PassThrough } = require("node:stream");
-const { updateProcessEnv, shouldGetEnvFromShell } = require("../src/update-process-env");
+const { updateProcessEnv, shouldGetEnvFromShell } = require("../../src/update-process-env");
 const temp = require("@lumine-code/fs-temp").track();
 
 function spawnLoginShell() {
@@ -22,16 +25,18 @@ function spawnHeldLoginShell() {
   const child = new EventEmitter();
   child.pid = 4321;
   child.stdout = new PassThrough();
-  child.kill = jasmine.createSpy("kill login shell");
-  child.unref = jasmine.createSpy("unref login shell");
+  child.kill = mock.fn();
+  child.unref = mock.fn();
   return child;
 }
 
 describe("updateProcessEnv(launchEnv)", function () {
   let originalProcessEnv, originalProcessPlatform, spawn;
 
-  beforeEach(function () {
-    spawn = spyOn(childProcess, "spawn").and.throwError("Unexpected shell spawn");
+  beforeEach(function (t) {
+    spawn = t.mock.method(childProcess, "spawn", () => {
+      throw new Error("Unexpected shell spawn");
+    });
     originalProcessEnv = process.env;
     originalProcessPlatform = process.platform;
     process.env = {};
@@ -65,7 +70,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         KEY1: "value1",
         KEY2: "value2",
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PWD: "/the/dir",
         TERM: "xterm-something",
@@ -79,7 +84,7 @@ describe("updateProcessEnv(launchEnv)", function () {
       // See #11302. On Windows, `process.env` is a magic object that offers
       // case-insensitive environment variable matching, so we cannot replace it
       // with another object.
-      expect(process.env).toBe(initialProcessEnv);
+      assert.equal(process.env, initialProcessEnv);
     });
 
     it("updates process.env to match the launch environment because PROMPT is set", async function () {
@@ -98,7 +103,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         KEY1: "value1",
         KEY2: "value2",
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PROMPT: "$P$G",
         KEY1: "value1",
@@ -111,7 +116,7 @@ describe("updateProcessEnv(launchEnv)", function () {
       // See #11302. On Windows, `process.env` is a magic object that offers
       // case-insensitive environment variable matching, so we cannot replace it
       // with another object.
-      expect(process.env).toBe(initialProcessEnv);
+      assert.equal(process.env, initialProcessEnv);
     });
 
     it("updates process.env to match the launch environment because PSModulePath is set", async function () {
@@ -131,7 +136,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         KEY1: "value1",
         KEY2: "value2",
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PSModulePath:
           "C:\\Program Files\\WindowsPowerShell\\Modules;C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\Modules\\",
@@ -145,7 +150,7 @@ describe("updateProcessEnv(launchEnv)", function () {
       // See #11302. On Windows, `process.env` is a magic object that offers
       // case-insensitive environment variable matching, so we cannot replace it
       // with another object.
-      expect(process.env).toBe(initialProcessEnv);
+      assert.equal(process.env, initialProcessEnv);
     });
 
     it("preserves the selected profile when the incoming LUMINE_HOME exists", async function () {
@@ -162,7 +167,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PWD: "/the/dir",
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         PWD: "/the/dir",
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         NODE_ENV: "the-node-env",
@@ -175,7 +180,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         PWD: "/the/dir",
         LUMINE_HOME: path.join(newLumineHomePath, "non-existent"),
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PWD: "/the/dir",
         NODE_ENV: "the-node-env",
@@ -188,7 +193,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         PWD: "/the/dir",
         LUMINE_HOME: newLumineHomePath,
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PWD: "/the/dir",
         NODE_ENV: "the-node-env",
@@ -200,7 +205,7 @@ describe("updateProcessEnv(launchEnv)", function () {
     it("preserves the selected profile when a Windows launcher spells it in lowercase", async function () {
       process.env.LUMINE_HOME = "C:\\portable\\.lumine";
       await updateProcessEnv({ PROMPT: "$P$G", lumine_home: "C:\\normal\\.lumine" }, "win32");
-      expect(process.env).toEqual({ PROMPT: "$P$G", LUMINE_HOME: "C:\\portable\\.lumine" });
+      assert.deepEqual(process.env, { PROMPT: "$P$G", LUMINE_HOME: "C:\\portable\\.lumine" });
     });
 
     it("allows LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT to be preserved if set", async function () {
@@ -218,7 +223,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         NODE_PATH: "/the/node/path",
         LUMINE_HOME: "/the/lumine/home",
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PWD: "/the/dir",
         NODE_ENV: "the-node-env",
@@ -232,7 +237,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         NODE_PATH: "/the/node/path",
         LUMINE_HOME: "/the/lumine/home",
       });
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
         PWD: "/the/dir",
         NODE_ENV: "the-node-env",
@@ -251,7 +256,7 @@ describe("updateProcessEnv(launchEnv)", function () {
         CHROME_CRASHPAD_PIPE_NAME: "\\\\.\\pipe\\crashpad_terminated_launcher",
       });
 
-      expect(process.env).toEqual({
+      assert.deepEqual(process.env, {
         PROMPT: "$P$G",
         CHROME_CRASHPAD_PIPE_NAME: "\\\\.\\pipe\\crashpad_current",
       });
@@ -266,7 +271,7 @@ describe("updateProcessEnv(launchEnv)", function () {
       };
 
       await updateProcessEnv(process.env);
-      expect(process.env).toEqual(process.env);
+      assert.deepEqual(process.env, process.env);
 
       let updatedEnv = {
         LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
@@ -278,7 +283,7 @@ describe("updateProcessEnv(launchEnv)", function () {
       };
 
       await updateProcessEnv(updatedEnv);
-      expect(process.env).toEqual(updatedEnv);
+      assert.deepEqual(process.env, updatedEnv);
     });
   });
 
@@ -286,16 +291,16 @@ describe("updateProcessEnv(launchEnv)", function () {
     describe("on macOS", function () {
       it("updates process.env to match the environment in the user's login shell", async function () {
         process.env.SHELL = "/my/custom/bash";
-        spawn.and.callFake(spawnLoginShell);
+        spawn.mock.mockImplementation(spawnLoginShell);
         await updateProcessEnv(process.env, "darwin");
-        expect(spawn.calls.count()).toBe(1);
-        const [command, args] = spawn.calls.mostRecent().args;
-        expect(command).toBe("/my/custom/bash");
-        expect(args).toEqual([
+        assert.equal(spawn.mock.callCount(), 1);
+        const [command, args] = spawn.mock.calls.at(-1).arguments;
+        assert.equal(command, "/my/custom/bash");
+        assert.deepEqual(args, [
           "-ilc",
           "command awk 'BEGIN{for(v in ENVIRON) printf(\"%s=%s%c\", v, ENVIRON[v], 0)}'",
         ]);
-        expect(process.env).toEqual({
+        assert.deepEqual(process.env, {
           FOO: "BAR=BAZ=QUUX",
           "MULTILINE\nNAME": "multiline\nvalue",
           TERM: "xterm-something",
@@ -310,16 +315,16 @@ describe("updateProcessEnv(launchEnv)", function () {
     describe("on linux", function () {
       it("updates process.env to match the environment in the user's login shell", async function () {
         process.env.SHELL = "/my/custom/bash";
-        spawn.and.callFake(spawnLoginShell);
+        spawn.mock.mockImplementation(spawnLoginShell);
         await updateProcessEnv(process.env, "linux");
-        expect(spawn.calls.count()).toBe(1);
-        const [command, args] = spawn.calls.mostRecent().args;
-        expect(command).toBe("/my/custom/bash");
-        expect(args).toEqual([
+        assert.equal(spawn.mock.callCount(), 1);
+        const [command, args] = spawn.mock.calls.at(-1).arguments;
+        assert.equal(command, "/my/custom/bash");
+        assert.deepEqual(args, [
           "-ilc",
           "command awk 'BEGIN{for(v in ENVIRON) printf(\"%s=%s%c\", v, ENVIRON[v], 0)}'",
         ]);
-        expect(process.env).toEqual({
+        assert.deepEqual(process.env, {
           FOO: "BAR=BAZ=QUUX",
           "MULTILINE\nNAME": "multiline\nvalue",
           TERM: "xterm-something",
@@ -330,10 +335,10 @@ describe("updateProcessEnv(launchEnv)", function () {
         await updateProcessEnv(null, "linux");
       });
 
-      it("stops the detached group and finishes if a descendant holds stdout open", async function () {
+      it("stops the detached group and finishes if a descendant holds stdout open", async function (t) {
         const child = spawnHeldLoginShell();
-        spawn.and.returnValue(child);
-        const signal = spyOn(process, "kill").and.returnValue(true);
+        spawn.mock.mockImplementation(() => child);
+        const signal = t.mock.method(process, "kill", () => true);
         process.env = { LUMINE_HOME: "/kept", REPLACED: "old" };
         const exitListeners = process.listenerCount("exit");
         const reading = updateProcessEnv({ SHELL: "/my/custom/bash" }, "linux");
@@ -341,38 +346,44 @@ describe("updateProcessEnv(launchEnv)", function () {
         child.exitCode = 0;
         child.emit("exit", 0, null);
 
-        window.advanceClock(4999);
-        expect(signal).not.toHaveBeenCalled();
-        window.advanceClock(1);
-        expect(signal).toHaveBeenCalledOnceWith(-child.pid, "SIGKILL");
-        expect(child.kill).not.toHaveBeenCalled();
-        expect(child.stdout.destroyed).toBe(false);
+        specClock.tick(4999);
+        assert.equal(signal.mock.callCount(), 0);
+        specClock.tick(1);
+        assert.deepEqual(
+          signal.mock.calls.map((call) => call.arguments),
+          [[-child.pid, "SIGKILL"]],
+        );
+        assert.equal(child.kill.mock.callCount(), 0);
+        assert.equal(child.stdout.destroyed, false);
 
-        window.advanceClock(250);
+        specClock.tick(250);
         await reading;
-        expect(child.stdout.destroyed).toBe(true);
-        expect(child.unref).toHaveBeenCalledTimes(1);
-        expect(process.listenerCount("exit")).toBe(exitListeners);
-        expect(process.env).toEqual({ LUMINE_HOME: "/kept", FOO: "complete" });
+        assert.equal(child.stdout.destroyed, true);
+        assert.equal(child.unref.mock.callCount(), 1);
+        assert.equal(process.listenerCount("exit"), exitListeners);
+        assert.deepEqual(process.env, { LUMINE_HOME: "/kept", FOO: "complete" });
       });
 
-      it("falls back to the shell handle and retains existing environment without complete records", async function () {
+      it("falls back to the shell handle and retains existing environment without complete records", async function (t) {
         const child = spawnHeldLoginShell();
-        spawn.and.returnValue(child);
-        spyOn(process, "kill").and.throwError(
-          Object.assign(new Error("denied"), { code: "EPERM" }),
-        );
-        child.kill.and.callFake(() => child.emit("close", null, "SIGKILL"));
+        spawn.mock.mockImplementation(() => child);
+        t.mock.method(process, "kill", () => {
+          throw Object.assign(new Error("denied"), { code: "EPERM" });
+        });
+        child.kill.mock.mockImplementation(() => child.emit("close", null, "SIGKILL"));
         process.env = { KEEP: "old" };
         const reading = updateProcessEnv({ SHELL: "/my/custom/bash" }, "linux");
         child.stdout.write("INCOMPLETE=truncated");
 
-        window.advanceClock(5000);
+        specClock.tick(5000);
         await reading;
-        expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
-        expect(process.env).toEqual({ KEEP: "old" });
-        window.advanceClock(250);
-        expect(child.unref).not.toHaveBeenCalled();
+        assert.deepEqual(
+          child.kill.mock.calls.map((call) => call.arguments),
+          [["SIGKILL"]],
+        );
+        assert.deepEqual(process.env, { KEEP: "old" });
+        specClock.tick(250);
+        assert.equal(child.unref.mock.callCount(), 0);
       });
     });
 
@@ -382,50 +393,52 @@ describe("updateProcessEnv(launchEnv)", function () {
         process.env = { FOO: "bar" };
 
         await updateProcessEnv(process.env);
-        expect(spawn.calls.count()).toBe(0);
-        expect(process.env).toEqual({ FOO: "bar" });
+        assert.equal(spawn.mock.callCount(), 0);
+        assert.deepEqual(process.env, { FOO: "bar" });
       });
     });
 
     describe("shouldGetEnvFromShell()", function () {
       it("indicates when the environment should be fetched from the shell", function () {
         for (const platform of ["darwin", "linux"]) {
-          expect(shouldGetEnvFromShell({ SHELL: "/bin/sh" }, platform)).toBe(true);
-          expect(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/sh" }, platform)).toBe(true);
-          expect(shouldGetEnvFromShell({ SHELL: "/bin/bash" }, platform)).toBe(true);
-          expect(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/bash" }, platform)).toBe(true);
-          expect(shouldGetEnvFromShell({ SHELL: "/bin/zsh" }, platform)).toBe(true);
-          expect(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/zsh" }, platform)).toBe(true);
-          expect(shouldGetEnvFromShell({ SHELL: "/bin/fish" }, platform)).toBe(true);
-          expect(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/fish" }, platform)).toBe(true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/bin/sh" }, platform), true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/sh" }, platform), true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/bin/bash" }, platform), true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/bash" }, platform), true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/bin/zsh" }, platform), true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/zsh" }, platform), true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/bin/fish" }, platform), true);
+          assert.equal(shouldGetEnvFromShell({ SHELL: "/usr/local/bin/fish" }, platform), true);
         }
       });
 
       it("returns false when the environment indicates that Lumine was launched from a shell", function () {
         process.platform = "darwin";
-        expect(
+        assert.equal(
           shouldGetEnvFromShell({
             LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
             SHELL: "/bin/sh",
           }),
-        ).toBe(false);
+          false,
+        );
         process.platform = "linux";
-        expect(
+        assert.equal(
           shouldGetEnvFromShell({
             LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true",
             SHELL: "/bin/sh",
           }),
-        ).toBe(false);
+          false,
+        );
       });
 
       it("returns false when the shell is undefined or empty", function () {
         process.platform = "darwin";
-        expect(shouldGetEnvFromShell(undefined)).toBe(false);
-        expect(shouldGetEnvFromShell({})).toBe(false);
+        assert.equal(shouldGetEnvFromShell(undefined), false);
+        assert.equal(shouldGetEnvFromShell({}), false);
 
         process.platform = "linux";
-        expect(shouldGetEnvFromShell(undefined)).toBe(false);
-        expect(shouldGetEnvFromShell({})).toBe(false);
+        assert.equal(shouldGetEnvFromShell(undefined), false);
+        assert.equal(shouldGetEnvFromShell({}), false);
       });
     });
   });

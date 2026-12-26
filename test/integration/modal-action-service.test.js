@@ -1,5 +1,8 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
-const ModalActionService = require("../src/modal-action-service");
+const ModalActionService = require("../../src/modal-action-service");
 
 describe("ModalActionService", () => {
   let service, picker, pickerHost, commandRegistry, keymapManager, workspace, createSelectListHost;
@@ -94,17 +97,15 @@ describe("ModalActionService", () => {
     }
   }
 
-  beforeEach(() => {
-    createSelectListHost = jasmine
-      .createSpy("createSelectListHost")
-      .and.callFake((options, hostOptions) => {
-        pickerHost = new FakePickerHost(options);
-        pickerHost.hostOptions = hostOptions;
-        picker = pickerHost.getModel();
-        return pickerHost;
-      });
+  beforeEach((t) => {
+    createSelectListHost = t.mock.fn((options, hostOptions) => {
+      pickerHost = new FakePickerHost(options);
+      pickerHost.hostOptions = hostOptions;
+      picker = pickerHost.getModel();
+      return pickerHost;
+    });
     commandRegistry = {
-      add: jasmine.createSpy("add").and.callFake((element, listeners) => {
+      add: t.mock.fn((element, listeners) => {
         commandRegistry.element = element;
         commandRegistry.listeners = listeners;
         return new Disposable(() => {
@@ -113,7 +114,7 @@ describe("ModalActionService", () => {
       }),
     };
     keymapManager = {
-      add: jasmine.createSpy("add").and.callFake((source, bindings) => {
+      add: t.mock.fn((source, bindings) => {
         keymapManager.source = source;
         keymapManager.bindings = bindings;
         return new Disposable(() => {
@@ -121,7 +122,7 @@ describe("ModalActionService", () => {
         });
       }),
     };
-    workspace = { popModal: jasmine.createSpy("popModal").and.returnValue(true) };
+    workspace = { popModal: t.mock.fn(() => true) };
     service = new ModalActionService({
       createSelectListHost,
       commandRegistry,
@@ -147,8 +148,8 @@ describe("ModalActionService", () => {
     };
   }
 
-  it("reuses one neutral picker and derives separators from groups", async () => {
-    const owner = { runAction: jasmine.createSpy("runAction") };
+  it("reuses one neutral picker and derives separators from groups", async (t) => {
+    const owner = { runAction: t.mock.fn() };
     const actions = [
       action("spec:open", { group: "Open" }),
       action("spec:split", { group: "Open" }),
@@ -158,25 +159,29 @@ describe("ModalActionService", () => {
     await service.show({ owner, actions, context: { itemId: "one" } });
     await service.show({ owner, actions: actions.slice(0, 1), context: { itemId: "two" } });
 
-    expect(createSelectListHost).toHaveBeenCalledTimes(1);
-    expect(picker.options.className).toBeUndefined();
-    expect(pickerHost.hostOptions).toEqual({ className: "select-list-actions" });
-    expect(picker.updates[0].sections.map(({ label }) => label)).toEqual(["Open", "Copy"]);
-    expect(
+    assert.equal(createSelectListHost.mock.callCount(), 1);
+    assert.equal(picker.options.className, undefined);
+    assert.deepEqual(pickerHost.hostOptions, { className: "select-list-actions" });
+    assert.deepEqual(
+      picker.updates[0].sections.map(({ label }) => label),
+      ["Open", "Copy"],
+    );
+    assert.deepEqual(
       picker.updates[0].sections.map(({ items }) => items.map(({ command }) => command)),
-    ).toEqual([["spec:open", "spec:split"], ["spec:copy"]]);
-    expect(pickerHost.showOptions).toEqual({ crumb: "Actions" });
+      [["spec:open", "spec:split"], ["spec:copy"]],
+    );
+    assert.deepEqual(pickerHost.showOptions, { crumb: "Actions" });
   });
 
   it("refuses to make the shared picker its own owner", async () => {
     const owner = { runAction() {} };
     const actions = [action("spec:open")];
     await service.show({ owner, actions, context: {} });
-    expect(await service.show({ owner: pickerHost, actions, context: {} })).toBe(false);
-    expect(service.owner).toBe(owner);
-    expect(picker.updates.length).toBe(1);
-    expect(service.release(owner)).toBe(true);
-    expect(pickerHost.isVisible()).toBe(false);
+    assert.equal(await service.show({ owner: pickerHost, actions, context: {} }), false);
+    assert.equal(service.owner, owner);
+    assert.equal(picker.updates.length, 1);
+    assert.equal(service.release(owner), true);
+    assert.equal(pickerHost.isVisible(), false);
   });
 
   it("uses the model for data and the host for modal lifecycle", async () => {
@@ -186,10 +191,10 @@ describe("ModalActionService", () => {
       context: {},
     });
 
-    expect(commandRegistry.element).toBe(picker.getElement());
-    expect(pickerHost.isVisible()).toBe(true);
-    expect(picker.isVisible).toBeUndefined();
-    expect(picker.show).toBeUndefined();
+    assert.equal(commandRegistry.element, picker.getElement());
+    assert.equal(pickerHost.isVisible(), true);
+    assert.equal(picker.isVisible, undefined);
+    assert.equal(picker.show, undefined);
   });
 
   it("recreates the shared picker after its host is destroyed externally", async () => {
@@ -201,67 +206,67 @@ describe("ModalActionService", () => {
     await firstHost.destroy();
     await service.show({ owner, actions, context: {} });
 
-    expect(createSelectListHost).toHaveBeenCalledTimes(2);
-    expect(pickerHost).not.toBe(firstHost);
-    expect(pickerHost.isVisible()).toBe(true);
+    assert.equal(createSelectListHost.mock.callCount(), 2);
+    assert.notEqual(pickerHost, firstHost);
+    assert.equal(pickerHost.isVisible(), true);
   });
 
-  it("returns to the owner and runs an enabled action with its captured context", async () => {
+  it("returns to the owner and runs an enabled action with its captured context", async (t) => {
     const result = Promise.resolve({ status: "success" });
     const owner = {
-      runAction: jasmine.createSpy("runAction").and.returnValue(result),
-      getPanel: () => ({ show: jasmine.createSpy("show") }),
+      runAction: t.mock.fn(() => result),
+      getPanel: () => ({ show: t.mock.fn() }),
     };
     const context = { itemId: "one", query: "kept" };
     await service.show({ owner, actions: [action("spec:open")], context });
 
     const returned = service.confirmAction(picker.updates[0].sections[0].items[0]);
 
-    expect(workspace.popModal).toHaveBeenCalled();
-    expect(owner.runAction).toHaveBeenCalled();
-    const [command, options] = owner.runAction.calls.mostRecent().args;
-    expect(command).toBe("spec:open");
-    expect(options.source).toBe("actions");
-    expect(options.context).toEqual(context);
-    await expectAsync(returned).toBeResolvedTo({ status: "success" });
-    expect(commandRegistry.listeners).toBeNull();
+    assert.notEqual(workspace.popModal.mock.callCount(), 0);
+    assert.notEqual(owner.runAction.mock.callCount(), 0);
+    const [command, options] = owner.runAction.mock.calls.at(-1).arguments;
+    assert.equal(command, "spec:open");
+    assert.equal(options.source, "actions");
+    assert.deepEqual(options.context, context);
+    await Promise.resolve(returned).then((result) =>
+      assert.deepEqual(result, { status: "success" }),
+    );
+    assert.equal(commandRegistry.listeners, null);
   });
 
-  it("falls back to the owner host when the modal trail cannot be popped", async () => {
-    workspace.popModal.and.returnValue(false);
-    const panel = { show: jasmine.createSpy("show") };
+  it("falls back to the owner host when the modal trail cannot be popped", async (t) => {
+    workspace.popModal.mock.mockImplementation(() => false);
+    const panel = { show: t.mock.fn() };
     const owner = {
-      runAction: jasmine.createSpy("runAction").and.resolveTo({ status: "success" }),
+      runAction: t.mock.fn(async () => ({ status: "success" })),
       getPanel: () => panel,
     };
     await service.show({ owner, actions: [action("spec:open")], context: {} });
 
     await service.confirmAction(picker.updates[0].sections[0].items[0]);
 
-    expect(pickerHost.isVisible()).toBe(false);
-    expect(panel.show).toHaveBeenCalled();
+    assert.equal(pickerHost.isVisible(), false);
+    assert.notEqual(panel.show.mock.callCount(), 0);
   });
 
-  it("keeps a disabled action open and reports its reason", async () => {
-    const owner = { runAction: jasmine.createSpy("runAction") };
+  it("keeps a disabled action open and reports its reason", async (t) => {
+    const owner = { runAction: t.mock.fn() };
     const disabled = action("spec:remove", {
       enabled: false,
       disabledReason: "The item disappeared.",
     });
     await service.show({ owner, actions: [disabled], context: { itemId: "gone" } });
 
-    expect(await service.confirmAction(disabled)).toBe(false);
-    expect(picker.statuses).toEqual([{ type: "warning", message: "The item disappeared." }]);
-    expect(owner.runAction).not.toHaveBeenCalled();
-    expect(workspace.popModal).not.toHaveBeenCalled();
+    assert.equal(await service.confirmAction(disabled), false);
+    assert.deepEqual(picker.statuses, [{ type: "warning", message: "The item disappeared." }]);
+    assert.equal(owner.runAction.mock.callCount(), 0);
+    assert.equal(workspace.popModal.mock.callCount(), 0);
   });
 
-  it("revalidates both directions of enabled state before leaving the picker", async () => {
+  it("revalidates both directions of enabled state before leaving the picker", async (t) => {
     const owner = {
-      getActionAvailability: jasmine
-        .createSpy("getActionAvailability")
-        .and.resolveTo({ status: "available" }),
-      runAction: jasmine.createSpy("runAction").and.resolveTo({ status: "success" }),
+      getActionAvailability: t.mock.fn(async () => ({ status: "available" })),
+      runAction: t.mock.fn(async () => ({ status: "success" })),
       getPanel: () => ({ show() {} }),
     };
     const formerlyDisabled = action("spec:open", {
@@ -272,44 +277,44 @@ describe("ModalActionService", () => {
 
     await service.confirmAction(formerlyDisabled);
 
-    expect(owner.runAction.calls.mostRecent().args[0]).toBe("spec:open");
-    expect(owner.runAction.calls.mostRecent().args[1].source).toBe("actions");
-    expect(workspace.popModal).toHaveBeenCalled();
+    assert.equal(owner.runAction.mock.calls.at(-1).arguments[0], "spec:open");
+    assert.equal(owner.runAction.mock.calls.at(-1).arguments[1].source, "actions");
+    assert.notEqual(workspace.popModal.mock.callCount(), 0);
 
-    workspace.popModal.calls.reset();
-    owner.runAction.calls.reset();
-    owner.getActionAvailability.and.resolveTo({
+    workspace.popModal.mock.resetCalls();
+    owner.runAction.mock.resetCalls();
+    owner.getActionAvailability.mock.mockImplementation(async () => ({
       status: "disabled",
       reason: "Current reason",
-    });
+    }));
     const formerlyEnabled = action("spec:open");
     await service.show({ owner, actions: [formerlyEnabled], context: {} });
 
-    expect(await service.confirmAction(formerlyEnabled)).toBe(false);
-    expect(picker.statuses.at(-1)).toEqual({ type: "warning", message: "Current reason" });
-    expect(owner.runAction).not.toHaveBeenCalled();
-    expect(workspace.popModal).not.toHaveBeenCalled();
+    assert.equal(await service.confirmAction(formerlyEnabled), false);
+    assert.deepEqual(picker.statuses.at(-1), { type: "warning", message: "Current reason" });
+    assert.equal(owner.runAction.mock.callCount(), 0);
+    assert.equal(workspace.popModal.mock.callCount(), 0);
   });
 
-  it("forwards action commands only while the picker is open", async () => {
+  it("forwards action commands only while the picker is open", async (t) => {
     const owner = {
-      runAction: jasmine.createSpy("runAction").and.resolveTo({ status: "success" }),
+      runAction: t.mock.fn(async () => ({ status: "success" })),
       getPanel: () => ({ show() {} }),
     };
     const open = action("spec:open");
     await service.show({ owner, actions: [open], context: { itemId: "one" } });
     const listener = commandRegistry.listeners[open.command];
-    const event = { stopPropagation: jasmine.createSpy("stopPropagation") };
+    const event = { stopPropagation: t.mock.fn() };
 
-    expect(listener.isAvailable()).toBe(true);
+    assert.equal(listener.isAvailable(), true);
     await listener.didDispatch(event);
-    expect(event.stopPropagation).toHaveBeenCalled();
-    expect(owner.runAction).toHaveBeenCalledTimes(1);
-    expect(commandRegistry.listeners).toBeNull();
+    assert.notEqual(event.stopPropagation.mock.callCount(), 0);
+    assert.equal(owner.runAction.mock.callCount(), 1);
+    assert.equal(commandRegistry.listeners, null);
   });
 
-  it("bridges owner command keystrokes into the neutral picker", async () => {
-    const owner = { runAction: jasmine.createSpy("runAction") };
+  it("bridges owner command keystrokes into the neutral picker", async (t) => {
+    const owner = { runAction: t.mock.fn() };
     await service.show({
       owner,
       actions: [
@@ -321,30 +326,36 @@ describe("ModalActionService", () => {
       context: {},
     });
 
-    expect(keymapManager.bindings).toEqual({
+    assert.deepEqual(keymapManager.bindings, {
       ".select-list-actions lumine-text-editor[mini]": { "ctrl-o": "spec:open" },
     });
   });
 
-  it("cleans up a flow return and cancels the owner on picker cancellation", async () => {
+  it("cleans up a flow return and cancels the owner on picker cancellation", async (t) => {
     const owner = {
-      cancel: jasmine.createSpy("cancel"),
+      cancel: t.mock.fn(),
       isDestroyed: () => false,
       runAction() {},
-      setActionsExpanded: jasmine.createSpy("setActionsExpanded"),
+      setActionsExpanded: t.mock.fn(),
     };
     await service.show({ owner, actions: [action("spec:open")], context: {} });
 
     pickerHost.suspendedByFlow = true;
     pickerHost.emitter.emit("did-change-visible", { visible: false });
-    expect(commandRegistry.listeners).toBeNull();
-    expect(owner.setActionsExpanded).toHaveBeenCalledWith(false);
-    expect(picker.updates.at(-1).sections).toEqual([]);
+    assert.equal(commandRegistry.listeners, null);
+    assert.ok(
+      owner.setActionsExpanded.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [false]),
+      ),
+    );
+    assert.deepEqual(picker.updates.at(-1).sections, []);
 
     pickerHost.suspendedByFlow = false;
     await service.show({ owner, actions: [action("spec:open")], context: {} });
     pickerHost.emitter.emit("did-cancel");
-    expect(owner.cancel).toHaveBeenCalledWith("action-picker");
+    assert.ok(
+      owner.cancel.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["action-picker"])),
+    );
   });
 
   describe("refreshing the open menu", () => {
@@ -365,77 +376,78 @@ describe("ModalActionService", () => {
       const selector = ".select-list-actions lumine-text-editor[mini]";
       current = action(command, { commandKeystrokes: ["ctrl-o"] });
       await refresh();
-      expect(keymapManager.bindings[selector]).toEqual({ "ctrl-o": command });
+      assert.deepEqual(keymapManager.bindings[selector], { "ctrl-o": command });
       owner.getAvailableActions = () => [];
       await refresh();
-      expect(keymapManager.bindings).toBeNull();
-      expect(commandRegistry.listeners[command]).toBeUndefined();
+      assert.equal(keymapManager.bindings, null);
+      assert.equal(commandRegistry.listeners[command], undefined);
       owner.getAvailableActions = () => [current];
       await refresh();
-      expect(keymapManager.bindings[selector]).toEqual({ "ctrl-o": command });
+      assert.deepEqual(keymapManager.bindings[selector], { "ctrl-o": command });
       current = action(command, { commandKeystrokes: ["alt-o"] });
       await refresh();
-      expect(keymapManager.bindings[selector]).toEqual({ "alt-o": command });
+      assert.deepEqual(keymapManager.bindings[selector], { "alt-o": command });
     });
 
-    it("retries a failed update on the next invalidation and stops after success", async () => {
+    it("retries a failed update on the next invalidation and stops after success", async (t) => {
       const render = Promise.withResolvers();
-      const update = spyOn(picker, "update").and.returnValue(render.promise);
+      const update = t.mock.method(picker, "update");
+      update.mock.mockImplementationOnce(() => render.promise);
       const pending = refresh();
       // Registering the changed commands can invalidate the same menu again
       // before rendering finishes. That notification must not mask the failure.
       const duplicate = refresh();
       render.reject(new Error("Update failed"));
       await Promise.all([pending, duplicate]);
-      expect(update).toHaveBeenCalledTimes(1);
-      expect(picker.statuses).toEqual([{ type: "error", message: "Update failed" }]);
+      assert.equal(update.mock.callCount(), 1);
+      assert.deepEqual(picker.statuses, [{ type: "error", message: "Update failed" }]);
 
-      update.and.callThrough();
       await refresh();
-      expect(update).toHaveBeenCalledTimes(2);
-      expect(picker.updates.at(-1).sections[0].items).toEqual([current]);
-      expect(picker.getStatus()).toBeNull();
-      expect(commandRegistry.listeners[command].description).toBe(current.description);
+      assert.equal(update.mock.callCount(), 2);
+      assert.deepEqual(picker.updates.at(-1).sections[0].items, [current]);
+      assert.equal(picker.getStatus(), null);
+      assert.equal(commandRegistry.listeners[command].description, current.description);
       await refresh();
-      expect(update).toHaveBeenCalledTimes(2);
+      assert.equal(update.mock.callCount(), 2);
     });
 
-    it("keeps a newer refresh when an earlier update in the same menu fails late", async () => {
+    it("keeps a newer refresh when an earlier update in the same menu fails late", async (t) => {
       const earlier = Promise.withResolvers();
-      const update = spyOn(picker, "update").and.returnValue(earlier.promise);
+      const update = t.mock.method(picker, "update");
+      update.mock.mockImplementationOnce(() => earlier.promise);
       const pending = refresh();
-      expect(update).toHaveBeenCalledTimes(1);
-      update.and.callThrough();
+      assert.equal(update.mock.callCount(), 1);
       current = action(command, { enabled: false, description: "Open the latest item." });
       await refresh();
 
       earlier.reject(new Error("Late failure"));
       await pending;
-      expect(picker.statuses).toEqual([]);
-      expect(picker.updates.at(-1).sections[0].items).toEqual([current]);
-      expect(commandRegistry.listeners[command].description).toBe(current.description);
-      expect(commandRegistry.listeners[command].isAvailable()).toBe(false);
+      assert.deepEqual(picker.statuses, []);
+      assert.deepEqual(picker.updates.at(-1).sections[0].items, [current]);
+      assert.equal(commandRegistry.listeners[command].description, current.description);
+      assert.equal(commandRegistry.listeners[command].isAvailable(), false);
       await refresh();
-      expect(update).toHaveBeenCalledTimes(2);
+      assert.equal(update.mock.callCount(), 2);
     });
 
-    it("keeps a newer warning when a failed refresh recovers", async () => {
-      const update = spyOn(picker, "update").and.rejectWith(new Error("Update failed"));
+    it("keeps a newer warning when a failed refresh recovers", async (t) => {
+      t.mock.method(picker, "update").mock.mockImplementationOnce(async () => {
+        throw new Error("Update failed");
+      });
       await refresh();
       const warning = { type: "warning", message: "This command is unavailable." };
       await picker.setStatus(warning);
-      update.and.callThrough();
       await refresh();
-      expect(picker.getStatus()).toBe(warning);
-      expect(picker.updates.at(-1).sections[0].items).toEqual([current]);
+      assert.equal(picker.getStatus(), warning);
+      assert.deepEqual(picker.updates.at(-1).sections[0].items, [current]);
     });
 
-    it("ignores a late failure and delayed invalidations from a replaced owner", async () => {
+    it("ignores a late failure and delayed invalidations from a replaced owner", async (t) => {
       const earlier = Promise.withResolvers();
-      const update = spyOn(picker, "update").and.returnValue(earlier.promise);
+      const update = t.mock.method(picker, "update");
+      update.mock.mockImplementationOnce(() => earlier.promise);
       const pending = refresh();
-      expect(update).toHaveBeenCalledTimes(1);
-      update.and.callThrough();
+      assert.equal(update.mock.callCount(), 1);
       const other = action(command, { description: "Open the second item." });
       const replacement = { getAvailableActions: () => [{ ...other }] };
       await service.show({ owner: replacement, actions: [other], context: { itemId: "second" } });
@@ -444,19 +456,19 @@ describe("ModalActionService", () => {
       await pending;
       await refresh();
       await service.refreshActionStates(replacement, service.showGeneration);
-      expect(service.owner).toBe(replacement);
-      expect(picker.statuses).toEqual([]);
-      expect(commandRegistry.listeners[command].description).toBe(other.description);
-      expect(update).toHaveBeenCalledTimes(2);
+      assert.equal(service.owner, replacement);
+      assert.deepEqual(picker.statuses, []);
+      assert.equal(commandRegistry.listeners[command].description, other.description);
+      assert.equal(update.mock.callCount(), 2);
     });
   });
 
-  it("ignores a stale show after a newer owner wins the shared picker", async () => {
+  it("ignores a stale show after a newer owner wins the shared picker", async (t) => {
     picker = service.getPicker();
     let resolveFirstUpdate;
     const firstUpdate = new Promise((resolve) => (resolveFirstUpdate = resolve));
     let updateCount = 0;
-    picker.update = jasmine.createSpy("update").and.callFake(() => {
+    picker.update = t.mock.fn(() => {
       updateCount++;
       return updateCount === 1 ? firstUpdate : Promise.resolve();
     });
@@ -474,17 +486,13 @@ describe("ModalActionService", () => {
       context: { owner: "second" },
     });
 
-    await expectAsync(secondShow).toBeResolvedTo(true);
+    await Promise.resolve(secondShow).then((result) => assert.deepEqual(result, true));
     resolveFirstUpdate();
-    await expectAsync(firstShow).toBeResolvedTo(false);
-    expect(service.owner).toBe(secondOwner);
-    expect(commandRegistry.listeners["spec:second"]).toEqual(
-      jasmine.objectContaining({
-        isAvailable: jasmine.any(Function),
-        didDispatch: jasmine.any(Function),
-      }),
-    );
-    expect(commandRegistry.listeners["spec:first"]).toBeUndefined();
+    await Promise.resolve(firstShow).then((result) => assert.deepEqual(result, false));
+    assert.equal(service.owner, secondOwner);
+    assert.equal(typeof commandRegistry.listeners["spec:second"].isAvailable, "function");
+    assert.equal(typeof commandRegistry.listeners["spec:second"].didDispatch, "function");
+    assert.equal(commandRegistry.listeners["spec:first"], undefined);
   });
 
   it("does not open after the pending owner is released", async () => {
@@ -498,12 +506,12 @@ describe("ModalActionService", () => {
       context: {},
     });
 
-    expect(service.release(owner)).toBe(true);
+    assert.equal(service.release(owner), true);
     finishUpdates.forEach((finish) => finish());
 
-    await expectAsync(showing).toBeResolvedTo(false);
-    expect(pickerHost.isVisible()).toBe(false);
-    expect(commandRegistry.listeners).toBeUndefined();
+    await Promise.resolve(showing).then((result) => assert.deepEqual(result, false));
+    assert.equal(pickerHost.isVisible(), false);
+    assert.equal(commandRegistry.listeners, undefined);
   });
 
   it("destroys the shared picker and rejects later shows", async () => {
@@ -516,10 +524,10 @@ describe("ModalActionService", () => {
     await service.destroy();
     await service.destroy();
 
-    expect(pickerHost.destroyed).toBe(true);
-    expect(picker.destroyed).toBe(true);
-    await expectAsync(
-      service.show({ owner: {}, actions: [action("spec:late")], context: {} }),
-    ).toBeRejectedWithError(/destroyed/);
+    assert.equal(pickerHost.destroyed, true);
+    assert.equal(picker.destroyed, true);
+    await assert.rejects(service.show({ owner: {}, actions: [action("spec:late")], context: {} }), {
+      message: /destroyed/,
+    });
   });
 });

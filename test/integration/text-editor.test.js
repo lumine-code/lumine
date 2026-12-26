@@ -1,4 +1,8 @@
-const { conditionPromise } = require("./helpers/async-spec-helpers");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { isEqual } = require("@lumine-code/underscore-plus");
+const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 const _ = require("@lumine-code/underscore-plus");
 const { CompositeDisposable } = require("lumine");
@@ -6,14 +10,14 @@ const fs = require("fs");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 const dedent = require("dedent");
-const clipboardBridge = require("../src/clipboard-bridge");
+const clipboardBridge = require("../../src/clipboard-bridge");
 const os = require("os");
-const Pane = require("../src/pane");
-const TextEditor = require("../src/text-editor");
-const TextBuffer = require("../src/text-buffer");
-const TreeSitterLanguageMode = require("../src/tree-sitter-language-mode");
-const NullLanguageMode = require("../src/null-language-mode");
-const { LARGE_DOCUMENT_ROWS } = require("../src/document-cost-policy");
+const Pane = require("../../src/pane");
+const TextEditor = require("../../src/text-editor");
+const TextBuffer = require("../../src/text-buffer");
+const TreeSitterLanguageMode = require("../../src/tree-sitter-language-mode");
+const NullLanguageMode = require("../../src/null-language-mode");
+const { LARGE_DOCUMENT_ROWS } = require("../../src/document-cost-policy");
 
 async function languageModeReady(editor) {
   let languageMode = editor.getBuffer().getLanguageMode();
@@ -50,11 +54,11 @@ describe("TextEditor", () => {
     // Deserialized editors are initialized with the serialized id. We can
     // initialize an editor with what we expect to be the next id:
     const deserialized = new TextEditor({ id: editor.id + 1 });
-    expect(deserialized.id).toEqual(editor.id + 1);
+    assert.deepEqual(deserialized.id, editor.id + 1);
 
     // The id generator should skip the id used up by the deserialized one:
     const fresh = new TextEditor();
-    expect(fresh.id).not.toEqual(deserialized.id);
+    assert.notDeepEqual(fresh.id, deserialized.id);
   });
 
   describe("scroll settings", () => {
@@ -67,11 +71,11 @@ describe("TextEditor", () => {
         commandScrollDistance: 0.5,
       });
       try {
-        expect(configured.getWheelScrollMultiplier()).toBe(0.75);
-        expect(configured.getWheelScrollDuration()).toBe(150);
-        expect(configured.getCommandScrollDuration()).toBe(240);
-        expect(configured.getAltWheelScrollMultiplier()).toBe(4);
-        expect(configured.getCommandScrollDistance()).toBe(0.5);
+        assert.equal(configured.getWheelScrollMultiplier(), 0.75);
+        assert.equal(configured.getWheelScrollDuration(), 150);
+        assert.equal(configured.getCommandScrollDuration(), 240);
+        assert.equal(configured.getAltWheelScrollMultiplier(), 4);
+        assert.equal(configured.getCommandScrollDistance(), 0.5);
         configured.update({
           wheelScrollMultiplier: 0.6,
           wheelScrollDuration: 0,
@@ -79,11 +83,11 @@ describe("TextEditor", () => {
           altWheelScrollMultiplier: 6,
           commandScrollDistance: 2,
         });
-        expect(configured.getWheelScrollMultiplier()).toBe(0.6);
-        expect(configured.getWheelScrollDuration()).toBe(0);
-        expect(configured.getCommandScrollDuration()).toBe(100);
-        expect(configured.getAltWheelScrollMultiplier()).toBe(6);
-        expect(configured.getCommandScrollDistance()).toBe(2);
+        assert.equal(configured.getWheelScrollMultiplier(), 0.6);
+        assert.equal(configured.getWheelScrollDuration(), 0);
+        assert.equal(configured.getCommandScrollDuration(), 100);
+        assert.equal(configured.getAltWheelScrollMultiplier(), 6);
+        assert.equal(configured.getCommandScrollDistance(), 2);
       } finally {
         configured.destroy();
       }
@@ -92,16 +96,16 @@ describe("TextEditor", () => {
     it("follows global animation settings for unmanaged editors until explicitly overridden", () => {
       const embedded = new TextEditor();
       try {
-        expect(embedded.getWheelScrollMultiplier()).toBe(0.5);
-        expect(embedded.getAltWheelScrollMultiplier()).toBe(8);
-        expect(lumine.config.get("editor.commandScrollDistance")).toBe(0.25);
-        expect(embedded.getCommandScrollDistance()).toBe(0.25);
+        assert.equal(embedded.getWheelScrollMultiplier(), 0.5);
+        assert.equal(embedded.getAltWheelScrollMultiplier(), 8);
+        assert.equal(lumine.config.get("editor.commandScrollDistance"), 0.25);
+        assert.equal(embedded.getCommandScrollDistance(), 0.25);
         lumine.config.set("editor.wheelScrollDuration", 140);
         lumine.config.set("editor.commandScrollDuration", 260);
         lumine.config.set("editor.smoothScrolling", false);
-        expect(embedded.getWheelScrollDuration()).toBe(140);
-        expect(embedded.getCommandScrollDuration()).toBe(260);
-        expect(embedded.getSmoothScrolling()).toBe(false);
+        assert.equal(embedded.getWheelScrollDuration(), 140);
+        assert.equal(embedded.getCommandScrollDuration(), 260);
+        assert.equal(embedded.getSmoothScrolling(), false);
         embedded.update({
           wheelScrollDuration: 0,
           commandScrollDuration: 110,
@@ -109,9 +113,9 @@ describe("TextEditor", () => {
         });
         lumine.config.set("editor.wheelScrollDuration", 180);
         lumine.config.set("editor.commandScrollDuration", 320);
-        expect(embedded.getWheelScrollDuration()).toBe(0);
-        expect(embedded.getCommandScrollDuration()).toBe(110);
-        expect(embedded.getSmoothScrolling()).toBe(true);
+        assert.equal(embedded.getWheelScrollDuration(), 0);
+        assert.equal(embedded.getCommandScrollDuration(), 110);
+        assert.equal(embedded.getSmoothScrolling(), true);
       } finally {
         embedded.destroy();
       }
@@ -134,9 +138,9 @@ describe("TextEditor", () => {
         });
 
         try {
-          expect(restoredEditor.getScrollPastEnd()).toBe(true);
+          assert.equal(restoredEditor.getScrollPastEnd(), true);
           const nextState = JSON.parse(JSON.stringify(restoredEditor.serialize()));
-          expect(nextState.viewState.scrollAnchor).toEqual(scrollAnchor);
+          assert.deepEqual(nextState.viewState.scrollAnchor, scrollAnchor);
         } finally {
           restoredEditor.destroy();
         }
@@ -155,7 +159,7 @@ describe("TextEditor", () => {
         });
 
         try {
-          expect(restoredEditor.getScrollTopRow()).toBe(3);
+          assert.equal(restoredEditor.getScrollTopRow(), 3);
         } finally {
           restoredEditor.destroy();
         }
@@ -175,7 +179,7 @@ describe("TextEditor", () => {
         { reversed: true },
       );
       editor.foldBufferRow(4);
-      expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
+      assert.ok(editor.isFoldedAtBufferRow(4));
 
       const buffer2 = await TextBuffer.deserialize(editor.buffer.serialize());
       const editor2 = TextEditor.deserialize(editor.serialize(), {
@@ -187,20 +191,22 @@ describe("TextEditor", () => {
         },
       });
 
-      expect(editor2.id).toBe(editor.id);
-      expect(editor2.getBuffer().getPath()).toBe(editor.getBuffer().getPath());
-      expect(editor2.getSelectedBufferRanges()).toEqual([
-        [
-          [1, 2],
-          [3, 4],
-        ],
-        [
-          [5, 6],
-          [7, 5],
-        ],
-      ]);
-      expect(editor2.getSelections()[1].isReversed()).toBeTruthy();
-      expect(editor2.isFoldedAtBufferRow(4)).toBeTruthy();
+      assert.equal(editor2.id, editor.id);
+      assert.equal(editor2.getBuffer().getPath(), editor.getBuffer().getPath());
+      assert.ok(
+        isEqual(editor2.getSelectedBufferRanges(), [
+          [
+            [1, 2],
+            [3, 4],
+          ],
+          [
+            [5, 6],
+            [7, 5],
+          ],
+        ]),
+      );
+      assert.ok(editor2.getSelections()[1].isReversed());
+      assert.ok(editor2.isFoldedAtBufferRow(4));
       editor2.destroy();
     });
 
@@ -230,19 +236,20 @@ describe("TextEditor", () => {
         },
       });
 
-      expect(editor2.getSoftTabs()).toBe(editor.getSoftTabs());
-      expect(editor2.hasAtomicSoftTabs()).toBe(editor.hasAtomicSoftTabs());
-      expect(editor2.getTabLength()).toBe(editor.getTabLength());
-      expect(editor2.getSoftWrapColumn()).toBe(editor.getSoftWrapColumn());
-      expect(editor2.getSoftWrapMinColumn()).toBe(20);
-      expect(editor2.getSoftWrapMaxColumn()).toBe(80);
-      expect(editor2.getSoftWrapHangingIndentLength()).toBe(
+      assert.equal(editor2.getSoftTabs(), editor.getSoftTabs());
+      assert.equal(editor2.hasAtomicSoftTabs(), editor.hasAtomicSoftTabs());
+      assert.equal(editor2.getTabLength(), editor.getTabLength());
+      assert.equal(editor2.getSoftWrapColumn(), editor.getSoftWrapColumn());
+      assert.equal(editor2.getSoftWrapMinColumn(), 20);
+      assert.equal(editor2.getSoftWrapMaxColumn(), 80);
+      assert.equal(
+        editor2.getSoftWrapHangingIndentLength(),
         editor.getSoftWrapHangingIndentLength(),
       );
-      expect(editor2.getInvisibles()).toEqual(editor.getInvisibles());
-      expect(editor2.getEditorWidthInChars()).toBe(editor.getEditorWidthInChars());
-      expect(editor2.displayLayer.tabLength).toBe(editor2.getTabLength());
-      expect(editor2.displayLayer.softWrapColumn).toBe(editor2.getSoftWrapColumn());
+      assert.deepEqual(editor2.getInvisibles(), editor.getInvisibles());
+      assert.equal(editor2.getEditorWidthInChars(), editor.getEditorWidthInChars());
+      assert.equal(editor2.displayLayer.tabLength, editor2.getTabLength());
+      assert.equal(editor2.displayLayer.softWrapColumn, editor2.getSoftWrapColumn());
       editor2.destroy();
     });
 
@@ -256,21 +263,22 @@ describe("TextEditor", () => {
         },
       });
 
-      expect(editor2).toBeNull();
+      assert.equal(editor2, null);
     });
 
-    it("ignores serialized editors without a buffer ID", () => {
+    it("ignores serialized editors without a buffer ID", (t) => {
       const state = editor.serialize();
       delete state.bufferId;
-      const project = { bufferForIdSync: jasmine.createSpy("bufferForIdSync") };
+      const project = { bufferForIdSync: t.mock.fn() };
 
-      expect(
+      assert.equal(
         TextEditor.deserialize(state, {
           assert: lumine.assert,
           project,
         }),
-      ).toBeNull();
-      expect(project.bufferForIdSync).not.toHaveBeenCalled();
+        null,
+      );
+      assert.equal(project.bufferForIdSync.mock.callCount(), 0);
     });
   });
 
@@ -301,33 +309,40 @@ describe("TextEditor", () => {
       );
       editor.restoreViewState(state);
 
-      expect(editor.getSelectedBufferRanges().map((range) => range.serialize())).toEqual([
-        [
-          [1, 2],
-          [3, 4],
-        ],
-        [
-          [5, 6],
-          [5, 6],
-        ],
-      ]);
-      expect(editor.getSelections().map((selection) => selection.isReversed())).toEqual([
-        true,
-        false,
-      ]);
+      assert.ok(
+        isEqual(
+          editor.getSelectedBufferRanges().map((range) => range.serialize()),
+          [
+            [
+              [1, 2],
+              [3, 4],
+            ],
+            [
+              [5, 6],
+              [5, 6],
+            ],
+          ],
+        ),
+      );
+      assert.ok(
+        isEqual(
+          editor.getSelections().map((selection) => selection.isReversed()),
+          [true, false],
+        ),
+      );
     });
   });
 
   describe(".copy()", () => {
     it("returns a different editor with the same initial state", async () => {
       editor.setSoftWrapped(false);
-      expect(editor.getAutoHeight()).toBeFalsy();
-      expect(editor.getAutoWidth()).toBeFalsy();
+      assert.ok(!editor.getAutoHeight());
+      assert.ok(!editor.getAutoWidth());
 
       const element = editor.getElement();
       element.setHeight(100);
       element.setWidth(100);
-      jasmine.attachToDOM(element);
+      globalThis.attachToDOM(element);
 
       editor.setSelectedBufferRange([
         [1, 2],
@@ -341,39 +356,39 @@ describe("TextEditor", () => {
         { reversed: true },
       );
       editor.setScrollTopRow(3);
-      expect(editor.getScrollTopRow()).toBe(3);
+      assert.equal(editor.getScrollTopRow(), 3);
       editor.setScrollLeftColumn(4);
-      expect(editor.getScrollLeftColumn()).toBe(4);
+      assert.equal(editor.getScrollLeftColumn(), 4);
       editor.foldBufferRow(4);
-      expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
+      assert.ok(editor.isFoldedAtBufferRow(4));
 
       const editor2 = editor.copy();
       const element2 = editor2.getElement();
       element2.setHeight(100);
       element2.setWidth(100);
-      jasmine.attachToDOM(element2);
-      expect(editor2.id).not.toBe(editor.id);
-      expect(editor2.getSelectedBufferRanges()).toEqual(editor.getSelectedBufferRanges());
-      expect(editor2.getSelections()[1].isReversed()).toBeTruthy();
-      expect(editor2.getScrollTopRow()).toBe(3);
-      expect(editor2.getScrollLeftColumn()).toBe(4);
-      expect(editor2.isFoldedAtBufferRow(4)).toBeTruthy();
-      expect(editor2.getAutoWidth()).toBe(false);
-      expect(editor2.getAutoHeight()).toBe(false);
+      globalThis.attachToDOM(element2);
+      assert.notEqual(editor2.id, editor.id);
+      assert.ok(isEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges()));
+      assert.ok(editor2.getSelections()[1].isReversed());
+      assert.equal(editor2.getScrollTopRow(), 3);
+      assert.equal(editor2.getScrollLeftColumn(), 4);
+      assert.ok(editor2.isFoldedAtBufferRow(4));
+      assert.equal(editor2.getAutoWidth(), false);
+      assert.equal(editor2.getAutoHeight(), false);
 
       // editor2 can now diverge from its origin edit session
       editor2.getLastSelection().setBufferRange([
         [2, 1],
         [4, 3],
       ]);
-      expect(editor2.getSelectedBufferRanges()).not.toEqual(editor.getSelectedBufferRanges());
+      assert.ok(!isEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges()));
       editor2.unfoldBufferRow(4);
-      expect(editor2.isFoldedAtBufferRow(4)).not.toBe(editor.isFoldedAtBufferRow(4));
+      assert.notEqual(editor2.isFoldedAtBufferRow(4), editor.isFoldedAtBufferRow(4));
     });
   });
 
   describe(".update()", () => {
-    it("settles an idle view's shared update promise without scheduling a frame", async () => {
+    it("settles an idle view's shared update promise without scheduling a frame", async (t) => {
       const detached = new TextEditor({
         softWrapped: true,
         editorWidthInChars: 10,
@@ -381,28 +396,28 @@ describe("TextEditor", () => {
       });
       try {
         const component = detached.getElement().getComponent();
-        const render = spyOn(component, "updateSync").and.callThrough();
-        const reset = jasmine.createSpy("did-reset");
+        const render = t.mock.method(component, "updateSync");
+        const reset = t.mock.fn();
         detached.displayLayer.onDidReset(reset);
 
         const updatePromise = detached.update({ editorWidthInChars: 15 });
-        expect(updatePromise).toBe(component.getNextUpdatePromise());
+        assert.equal(updatePromise, component.getNextUpdatePromise());
         await updatePromise;
 
-        expect(detached.getSoftWrapColumn()).toBe(20);
-        expect(reset).not.toHaveBeenCalled();
-        expect(render).not.toHaveBeenCalled();
+        assert.equal(detached.getSoftWrapColumn(), 20);
+        assert.equal(reset.mock.callCount(), 0);
+        assert.equal(render.mock.callCount(), 0);
       } finally {
         detached.destroy();
       }
     });
 
-    it("updates the editor with the supplied config parameters", () => {
+    it("updates the editor with the supplied config parameters", (t) => {
       let changeSpy;
       const { element } = editor; // force element initialization
       element.setUpdatedSynchronously(false);
       editor.update({ showInvisibles: true });
-      editor.onDidChange((changeSpy = jasmine.createSpy("onDidChange")));
+      editor.onDidChange((changeSpy = t.mock.fn()));
 
       const returnedPromise = editor.update({
         tabLength: 6,
@@ -417,41 +432,41 @@ describe("TextEditor", () => {
         unwrappedLineLengthLimit: 1000,
       });
 
-      expect(returnedPromise).toBe(element.component.getNextUpdatePromise());
-      expect(changeSpy.calls.count()).toBe(1);
-      expect(editor.getTabLength()).toBe(6);
-      expect(editor.getSoftTabs()).toBe(false);
-      expect(editor.isSoftWrapped()).toBe(true);
-      expect(editor.getEditorWidthInChars()).toBe(40);
-      expect(editor.getInvisibles()).toEqual({});
-      expect(editor.isMini()).toBe(false);
-      expect(editor.isLineNumberGutterVisible()).toBe(false);
-      expect(editor.getScrollPastEnd()).toBe(true);
-      expect(editor.getAutoHeight()).toBe(false);
+      assert.equal(returnedPromise, element.component.getNextUpdatePromise());
+      assert.equal(changeSpy.mock.callCount(), 1);
+      assert.equal(editor.getTabLength(), 6);
+      assert.equal(editor.getSoftTabs(), false);
+      assert.equal(editor.isSoftWrapped(), true);
+      assert.equal(editor.getEditorWidthInChars(), 40);
+      assert.ok(isEqual(editor.getInvisibles(), {}));
+      assert.equal(editor.isMini(), false);
+      assert.equal(editor.isLineNumberGutterVisible(), false);
+      assert.equal(editor.getScrollPastEnd(), true);
+      assert.equal(editor.getAutoHeight(), false);
     });
   });
 
   describe("title", () => {
     describe(".getTitle()", () => {
       it("uses the basename of the buffer's path as its title, or 'untitled' if the path is undefined", () => {
-        expect(editor.getTitle()).toBe("sample.js");
+        assert.equal(editor.getTitle(), "sample.js");
         buffer.setPath(undefined);
-        expect(editor.getTitle()).toBe("untitled");
+        assert.equal(editor.getTitle(), "untitled");
       });
     });
 
     describe(".getLongTitle()", () => {
       it("returns file name when there is no opened file with identical name", () => {
-        expect(editor.getLongTitle()).toBe("sample.js");
+        assert.equal(editor.getLongTitle(), "sample.js");
         buffer.setPath(undefined);
-        expect(editor.getLongTitle()).toBe("untitled");
+        assert.equal(editor.getLongTitle(), "untitled");
       });
 
       it("returns '<filename> — <parent-directory>' when opened files have identical file names", async () => {
         const editor1 = await lumine.workspace.open(path.join("sample-theme-1", "readme"));
         const editor2 = await lumine.workspace.open(path.join("sample-theme-2", "readme"));
-        expect(editor1.getLongTitle()).toBe("readme \u2014 sample-theme-1");
-        expect(editor2.getLongTitle()).toBe("readme \u2014 sample-theme-2");
+        assert.equal(editor1.getLongTitle(), "readme \u2014 sample-theme-1");
+        assert.equal(editor2.getLongTitle(), "readme \u2014 sample-theme-2");
       });
 
       it("returns '<filename> — <parent-directories>' when opened files have identical file names in subdirectories", async () => {
@@ -459,8 +474,8 @@ describe("TextEditor", () => {
         const path2 = path.join("sample-theme-2", "src", "js");
         const editor1 = await lumine.workspace.open(path.join(path1, "main.js"));
         const editor2 = await lumine.workspace.open(path.join(path2, "main.js"));
-        expect(editor1.getLongTitle()).toBe(`main.js \u2014 ${path1}`);
-        expect(editor2.getLongTitle()).toBe(`main.js \u2014 ${path2}`);
+        assert.equal(editor1.getLongTitle(), `main.js \u2014 ${path1}`);
+        assert.equal(editor2.getLongTitle(), `main.js \u2014 ${path2}`);
       });
 
       it("returns '<filename> — <parent-directories>' when opened files have identical file and same parent dir name", async () => {
@@ -470,17 +485,17 @@ describe("TextEditor", () => {
         const editor2 = await lumine.workspace.open(
           path.join("sample-theme-2", "src", "js", "plugin", "main.js"),
         );
-        expect(editor1.getLongTitle()).toBe("main.js \u2014 js");
-        expect(editor2.getLongTitle()).toBe(`main.js \u2014 ${path.join("js", "plugin")}`);
+        assert.equal(editor1.getLongTitle(), "main.js \u2014 js");
+        assert.equal(editor2.getLongTitle(), `main.js \u2014 ${path.join("js", "plugin")}`);
       });
 
       it("returns the filename when the editor is not in the workspace", async () => {
         editor.onDidDestroy(() => {
-          expect(editor.getLongTitle()).toBe("sample.js");
+          assert.equal(editor.getLongTitle(), "sample.js");
         });
 
         await lumine.workspace.getActivePane().close();
-        expect(editor.isDestroyed()).toBe(true);
+        assert.equal(editor.isDestroyed(), true);
       });
 
       // `computeLongTitles` derives the shared-prefix length from per-position
@@ -545,7 +560,8 @@ describe("TextEditor", () => {
           }));
           const computed = TextEditor.computeLongTitles(editors);
           for (let i = 0; i < editors.length; i++) {
-            expect(computed.get(editors[i])).toBe(
+            assert.equal(
+              computed.get(editors[i]),
               referenceLongTitle(segmentsList, "shared.txt", segmentsList[i]),
               `case ${JSON.stringify(segmentsList)} member ${i}`,
             );
@@ -565,9 +581,9 @@ describe("TextEditor", () => {
 
         const computed = TextEditor.computeLongTitles([only, first, second]);
 
-        expect(computed.get(only)).toBe("alone.txt");
-        expect(computed.get(first)).toBe("shared.txt — a");
-        expect(computed.get(second)).toBe("shared.txt — b");
+        assert.equal(computed.get(only), "alone.txt");
+        assert.equal(computed.get(first), "shared.txt — a");
+        assert.equal(computed.get(second), "shared.txt — b");
       });
     });
 
@@ -578,7 +594,7 @@ describe("TextEditor", () => {
       buffer.setPath("/foo/bar/baz.txt");
       buffer.setPath(undefined);
 
-      expect(observed).toEqual(["baz.txt", "untitled"]);
+      assert.ok(isEqual(observed, ["baz.txt", "untitled"]));
     });
   });
 
@@ -590,7 +606,7 @@ describe("TextEditor", () => {
       buffer.setPath(__filename);
       buffer.setPath(undefined);
 
-      expect(observed).toEqual([__filename, undefined]);
+      assert.ok(isEqual(observed, [__filename, undefined]));
     });
   });
 
@@ -605,7 +621,7 @@ describe("TextEditor", () => {
       editor.setEncoding();
       editor.setEncoding();
 
-      expect(observed).toEqual(["utf16le", "utf16be", "utf8"]);
+      assert.ok(isEqual(observed, ["utf16le", "utf16be", "utf8"]));
     });
   });
 
@@ -614,19 +630,19 @@ describe("TextEditor", () => {
       it("returns the most recently created cursor", () => {
         editor.addCursorAtScreenPosition([1, 0]);
         const lastCursor = editor.addCursorAtScreenPosition([2, 0]);
-        expect(editor.getLastCursor()).toBe(lastCursor);
+        assert.equal(editor.getLastCursor(), lastCursor);
       });
 
       it("creates a new cursor at (0, 0) if the last cursor has been destroyed", () => {
         editor.getLastCursor().destroy();
-        expect(editor.getLastCursor().getBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getLastCursor().getBufferPosition(), [0, 0]));
       });
     });
 
     describe(".getCursors()", () => {
       it("creates a new cursor at (0, 0) if the last cursor has been destroyed", () => {
         editor.getLastCursor().destroy();
-        expect(editor.getCursors()[0].getBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursors()[0].getBufferPosition(), [0, 0]));
       });
     });
 
@@ -638,28 +654,28 @@ describe("TextEditor", () => {
         editor.moveUp();
         editor.insertText("a");
         editor.moveDown();
-        expect(editor.getCursorBufferPosition()).toEqual([1, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 1]));
       });
 
-      it("emits an event with the old position, new position, and the cursor that moved", () => {
-        const cursorCallback = jasmine.createSpy("cursor-changed-position");
-        const editorCallback = jasmine.createSpy("editor-changed-cursor-position");
+      it("emits an event with the old position, new position, and the cursor that moved", (t) => {
+        const cursorCallback = t.mock.fn();
+        const editorCallback = t.mock.fn();
 
         editor.getLastCursor().onDidChangePosition(cursorCallback);
         editor.onDidChangeCursorPosition(editorCallback);
 
         editor.setCursorBufferPosition([2, 4]);
 
-        expect(editorCallback).toHaveBeenCalled();
-        expect(cursorCallback).toHaveBeenCalled();
-        const eventObject = editorCallback.calls.mostRecent().args[0];
-        expect(cursorCallback.calls.mostRecent().args[0]).toEqual(eventObject);
+        assert.notEqual(editorCallback.mock.callCount(), 0);
+        assert.notEqual(cursorCallback.mock.callCount(), 0);
+        const eventObject = editorCallback.mock.calls.at(-1).arguments[0];
+        assert.deepEqual(cursorCallback.mock.calls.at(-1).arguments[0], eventObject);
 
-        expect(eventObject.oldBufferPosition).toEqual([0, 0]);
-        expect(eventObject.oldScreenPosition).toEqual([0, 0]);
-        expect(eventObject.newBufferPosition).toEqual([2, 4]);
-        expect(eventObject.newScreenPosition).toEqual([2, 4]);
-        expect(eventObject.cursor).toBe(editor.getLastCursor());
+        assert.ok(isEqual(eventObject.oldBufferPosition, [0, 0]));
+        assert.ok(isEqual(eventObject.oldScreenPosition, [0, 0]));
+        assert.ok(isEqual(eventObject.newBufferPosition, [2, 4]));
+        assert.ok(isEqual(eventObject.newScreenPosition, [2, 4]));
+        assert.equal(eventObject.cursor, editor.getLastCursor());
       });
     });
 
@@ -668,14 +684,14 @@ describe("TextEditor", () => {
         // set a goal column by moving down
         editor.setCursorScreenPosition({ row: 3, column: lineLengths[3] });
         editor.moveDown();
-        expect(editor.getCursorScreenPosition().column).not.toBe(6);
+        assert.notEqual(editor.getCursorScreenPosition().column, 6);
 
         // clear the goal column by explicitly setting the cursor position
         editor.setCursorScreenPosition([4, 6]);
-        expect(editor.getCursorScreenPosition().column).toBe(6);
+        assert.equal(editor.getCursorScreenPosition().column, 6);
 
         editor.moveDown();
-        expect(editor.getCursorScreenPosition().column).toBe(6);
+        assert.equal(editor.getCursorScreenPosition().column, 6);
       });
 
       it("merges multiple cursors", () => {
@@ -683,9 +699,9 @@ describe("TextEditor", () => {
         editor.addCursorAtScreenPosition([0, 1]);
         const [cursor1] = editor.getCursors();
         editor.setCursorScreenPosition([4, 7]);
-        expect(editor.getCursors().length).toBe(1);
-        expect(editor.getCursors()).toEqual([cursor1]);
-        expect(editor.getCursorScreenPosition()).toEqual([4, 7]);
+        assert.equal(editor.getCursors().length, 1);
+        assert.ok(isEqual(editor.getCursors(), [cursor1]));
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [4, 7]));
       });
 
       describe("when soft-wrap is enabled and code is folded", () => {
@@ -698,7 +714,7 @@ describe("TextEditor", () => {
 
         it("positions the cursor at the buffer position that corresponds to the given screen position", () => {
           editor.setCursorScreenPosition([9, 0]);
-          expect(editor.getCursorBufferPosition()).toEqual([8, 11]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [8, 11]));
         });
       });
     });
@@ -707,46 +723,46 @@ describe("TextEditor", () => {
       it("moves the cursor up", () => {
         editor.setCursorScreenPosition([2, 2]);
         editor.moveUp();
-        expect(editor.getCursorScreenPosition()).toEqual([1, 2]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 2]));
       });
 
       it("retains the goal column across lines of differing length", () => {
-        expect(lineLengths[6]).toBeGreaterThan(32);
+        assert.ok(lineLengths[6] > 32);
         editor.setCursorScreenPosition({ row: 6, column: 32 });
 
         editor.moveUp();
-        expect(editor.getCursorScreenPosition().column).toBe(lineLengths[5]);
+        assert.equal(editor.getCursorScreenPosition().column, lineLengths[5]);
 
         editor.moveUp();
-        expect(editor.getCursorScreenPosition().column).toBe(lineLengths[4]);
+        assert.equal(editor.getCursorScreenPosition().column, lineLengths[4]);
 
         editor.moveUp();
-        expect(editor.getCursorScreenPosition().column).toBe(32);
+        assert.equal(editor.getCursorScreenPosition().column, 32);
       });
 
       describe("when the cursor is on the first line", () => {
         it("moves the cursor to the beginning of the line, but retains the goal column", () => {
           editor.setCursorScreenPosition([0, 4]);
           editor.moveUp();
-          expect(editor.getCursorScreenPosition()).toEqual([0, 0]);
+          assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
 
           editor.moveDown();
-          expect(editor.getCursorScreenPosition()).toEqual([1, 4]);
+          assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 4]));
         });
       });
 
       describe("when there is a selection", () => {
-        beforeEach(() =>
-          editor.setSelectedBufferRange([
+        beforeEach(() => {
+          return editor.setSelectedBufferRange([
             [4, 9],
             [5, 10],
-          ]),
-        );
+          ]);
+        });
 
         it("moves above the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveUp();
-          expect(cursor.getBufferPosition()).toEqual([3, 9]);
+          assert.ok(isEqual(cursor.getBufferPosition(), [3, 9]));
         });
       });
 
@@ -755,8 +771,8 @@ describe("TextEditor", () => {
         const [cursor1] = editor.getCursors();
 
         editor.moveUp();
-        expect(editor.getCursors()).toEqual([cursor1]);
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursors(), [cursor1]));
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
       });
 
       describe("when the cursor was moved down from the beginning of an indented soft-wrapped line", () => {
@@ -769,7 +785,7 @@ describe("TextEditor", () => {
           editor.moveDown();
           editor.moveDown();
           editor.moveUp();
-          expect(editor.getCursorScreenPosition()).toEqual([4, 4]);
+          assert.ok(isEqual(editor.getCursorScreenPosition(), [4, 4]));
         });
       });
     });
@@ -778,51 +794,53 @@ describe("TextEditor", () => {
       it("moves the cursor down", () => {
         editor.setCursorScreenPosition([2, 2]);
         editor.moveDown();
-        expect(editor.getCursorScreenPosition()).toEqual([3, 2]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 2]));
       });
 
       it("retains the goal column across lines of differing length", () => {
         editor.setCursorScreenPosition({ row: 3, column: lineLengths[3] });
 
         editor.moveDown();
-        expect(editor.getCursorScreenPosition().column).toBe(lineLengths[4]);
+        assert.equal(editor.getCursorScreenPosition().column, lineLengths[4]);
 
         editor.moveDown();
-        expect(editor.getCursorScreenPosition().column).toBe(lineLengths[5]);
+        assert.equal(editor.getCursorScreenPosition().column, lineLengths[5]);
 
         editor.moveDown();
-        expect(editor.getCursorScreenPosition().column).toBe(lineLengths[3]);
+        assert.equal(editor.getCursorScreenPosition().column, lineLengths[3]);
       });
 
       describe("when the cursor is on the last line", () => {
         it("moves the cursor to the end of line, but retains the goal column when moving back up", () => {
           const lastLineIndex = buffer.getLines().length - 1;
           const lastLine = buffer.lineForRow(lastLineIndex);
-          expect(lastLine.length).toBeGreaterThan(0);
+          assert.ok(lastLine.length > 0);
 
           editor.setCursorScreenPosition({
             row: lastLineIndex,
             column: editor.getTabLength(),
           });
           editor.moveDown();
-          expect(editor.getCursorScreenPosition()).toEqual({
-            row: lastLineIndex,
-            column: lastLine.length,
-          });
+          assert.ok(
+            isEqual(editor.getCursorScreenPosition(), {
+              row: lastLineIndex,
+              column: lastLine.length,
+            }),
+          );
 
           editor.moveUp();
-          expect(editor.getCursorScreenPosition().column).toBe(editor.getTabLength());
+          assert.equal(editor.getCursorScreenPosition().column, editor.getTabLength());
         });
 
         it("retains a goal column of 0 when moving back up", () => {
           const lastLineIndex = buffer.getLines().length - 1;
           const lastLine = buffer.lineForRow(lastLineIndex);
-          expect(lastLine.length).toBeGreaterThan(0);
+          assert.ok(lastLine.length > 0);
 
           editor.setCursorScreenPosition({ row: lastLineIndex, column: 0 });
           editor.moveDown();
           editor.moveUp();
-          expect(editor.getCursorScreenPosition().column).toBe(0);
+          assert.equal(editor.getCursorScreenPosition().column, 0);
         });
       });
 
@@ -834,22 +852,22 @@ describe("TextEditor", () => {
 
           editor.setCursorScreenPosition([3, 0]);
           editor.moveDown();
-          expect(editor.getCursorScreenPosition()).toEqual([4, 4]);
+          assert.ok(isEqual(editor.getCursorScreenPosition(), [4, 4]));
         });
       });
 
       describe("when there is a selection", () => {
-        beforeEach(() =>
-          editor.setSelectedBufferRange([
+        beforeEach(() => {
+          return editor.setSelectedBufferRange([
             [4, 9],
             [5, 10],
-          ]),
-        );
+          ]);
+        });
 
         it("moves below the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveDown();
-          expect(cursor.getBufferPosition()).toEqual([6, 10]);
+          assert.ok(isEqual(cursor.getBufferPosition(), [6, 10]));
         });
       });
 
@@ -859,8 +877,8 @@ describe("TextEditor", () => {
         const [cursor1] = editor.getCursors();
 
         editor.moveDown();
-        expect(editor.getCursors()).toEqual([cursor1]);
-        expect(cursor1.getBufferPosition()).toEqual([12, 2]);
+        assert.ok(isEqual(editor.getCursors(), [cursor1]));
+        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 2]));
       });
     });
 
@@ -868,25 +886,25 @@ describe("TextEditor", () => {
       it("moves the cursor by one column to the left", () => {
         editor.setCursorScreenPosition([1, 8]);
         editor.moveLeft();
-        expect(editor.getCursorScreenPosition()).toEqual([1, 7]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 7]));
       });
 
       it("moves the cursor by n columns to the left", () => {
         editor.setCursorScreenPosition([1, 8]);
         editor.moveLeft(4);
-        expect(editor.getCursorScreenPosition()).toEqual([1, 4]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 4]));
       });
 
       it("moves the cursor by two rows up when the columnCount is longer than an entire line", () => {
         editor.setCursorScreenPosition([2, 2]);
         editor.moveLeft(34);
-        expect(editor.getCursorScreenPosition()).toEqual([0, 29]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 29]));
       });
 
       it("moves the cursor to the beginning columnCount is longer than the position in the buffer", () => {
         editor.setCursorScreenPosition([1, 0]);
         editor.moveLeft(100);
-        expect(editor.getCursorScreenPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
       });
 
       describe("when the cursor is in the first column", () => {
@@ -894,16 +912,18 @@ describe("TextEditor", () => {
           it("wraps to the end of the previous line", () => {
             editor.setCursorScreenPosition({ row: 1, column: 0 });
             editor.moveLeft();
-            expect(editor.getCursorScreenPosition()).toEqual({
-              row: 0,
-              column: buffer.lineForRow(0).length,
-            });
+            assert.ok(
+              isEqual(editor.getCursorScreenPosition(), {
+                row: 0,
+                column: buffer.lineForRow(0).length,
+              }),
+            );
           });
 
           it("moves the cursor by one row up and n columns to the left", () => {
             editor.setCursorScreenPosition([1, 0]);
             editor.moveLeft(4);
-            expect(editor.getCursorScreenPosition()).toEqual([0, 26]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 26]));
           });
         });
 
@@ -911,7 +931,7 @@ describe("TextEditor", () => {
           it("wraps to the beginning of the previous line", () => {
             editor.setCursorScreenPosition([11, 0]);
             editor.moveLeft();
-            expect(editor.getCursorScreenPosition()).toEqual([10, 0]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [10, 0]));
           });
         });
 
@@ -925,7 +945,7 @@ describe("TextEditor", () => {
           it("wraps to the end of the previous line", () => {
             editor.setCursorScreenPosition([4, 4]);
             editor.moveLeft();
-            expect(editor.getCursorScreenPosition()).toEqual([3, 46]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 46]));
           });
         });
 
@@ -933,16 +953,18 @@ describe("TextEditor", () => {
           it("remains in the same position (0,0)", () => {
             editor.setCursorScreenPosition({ row: 0, column: 0 });
             editor.moveLeft();
-            expect(editor.getCursorScreenPosition()).toEqual({
-              row: 0,
-              column: 0,
-            });
+            assert.ok(
+              isEqual(editor.getCursorScreenPosition(), {
+                row: 0,
+                column: 0,
+              }),
+            );
           });
 
           it("remains in the same position (0,0) when columnCount is specified", () => {
             editor.setCursorScreenPosition([0, 0]);
             editor.moveLeft(4);
-            expect(editor.getCursorScreenPosition()).toEqual([0, 0]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
           });
         });
       });
@@ -952,25 +974,25 @@ describe("TextEditor", () => {
           editor.setCursorBufferPosition([5, 6]);
 
           editor.moveLeft();
-          expect(editor.getCursorBufferPosition()).toEqual([5, 4]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 4]));
         });
       });
 
       describe("when there is a selection", () => {
-        beforeEach(() =>
-          editor.setSelectedBufferRange([
+        beforeEach(() => {
+          return editor.setSelectedBufferRange([
             [5, 22],
             [5, 27],
-          ]),
-        );
+          ]);
+        });
 
         it("moves to the left of the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveLeft();
-          expect(cursor.getBufferPosition()).toEqual([5, 22]);
+          assert.ok(isEqual(cursor.getBufferPosition(), [5, 22]));
 
           editor.moveLeft();
-          expect(cursor.getBufferPosition()).toEqual([5, 21]);
+          assert.ok(isEqual(cursor.getBufferPosition(), [5, 21]));
         });
       });
 
@@ -980,8 +1002,8 @@ describe("TextEditor", () => {
 
         const [cursor1] = editor.getCursors();
         editor.moveLeft();
-        expect(editor.getCursors()).toEqual([cursor1]);
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursors(), [cursor1]));
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
       });
     });
 
@@ -989,25 +1011,25 @@ describe("TextEditor", () => {
       it("moves the cursor by one column to the right", () => {
         editor.setCursorScreenPosition([3, 3]);
         editor.moveRight();
-        expect(editor.getCursorScreenPosition()).toEqual([3, 4]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 4]));
       });
 
       it("moves the cursor by n columns to the right", () => {
         editor.setCursorScreenPosition([3, 7]);
         editor.moveRight(4);
-        expect(editor.getCursorScreenPosition()).toEqual([3, 11]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 11]));
       });
 
       it("moves the cursor by two rows down when the columnCount is longer than an entire line", () => {
         editor.setCursorScreenPosition([0, 29]);
         editor.moveRight(34);
-        expect(editor.getCursorScreenPosition()).toEqual([2, 2]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 2]));
       });
 
       it("moves the cursor to the end of the buffer when columnCount is longer than the number of characters following the cursor position", () => {
         editor.setCursorScreenPosition([11, 5]);
         editor.moveRight(100);
-        expect(editor.getCursorScreenPosition()).toEqual([12, 2]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [12, 2]));
       });
 
       describe("when the cursor is on the last column of a line", () => {
@@ -1015,13 +1037,13 @@ describe("TextEditor", () => {
           it("wraps to the beginning of the next line", () => {
             editor.setCursorScreenPosition([0, buffer.lineForRow(0).length]);
             editor.moveRight();
-            expect(editor.getCursorScreenPosition()).toEqual([1, 0]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 0]));
           });
 
           it("moves the cursor by one row down and n columns to the right", () => {
             editor.setCursorScreenPosition([0, buffer.lineForRow(0).length]);
             editor.moveRight(4);
-            expect(editor.getCursorScreenPosition()).toEqual([1, 3]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 3]));
           });
         });
 
@@ -1029,7 +1051,7 @@ describe("TextEditor", () => {
           it("wraps to the beginning of the next line", () => {
             editor.setCursorScreenPosition([9, 4]);
             editor.moveRight();
-            expect(editor.getCursorScreenPosition()).toEqual([10, 0]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [10, 0]));
           });
         });
 
@@ -1037,7 +1059,7 @@ describe("TextEditor", () => {
           it("remains in the same position", () => {
             const lastLineIndex = buffer.getLines().length - 1;
             const lastLine = buffer.lineForRow(lastLineIndex);
-            expect(lastLine.length).toBeGreaterThan(0);
+            assert.ok(lastLine.length > 0);
 
             const lastPosition = {
               row: lastLineIndex,
@@ -1046,26 +1068,26 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition(lastPosition);
             editor.moveRight();
 
-            expect(editor.getCursorScreenPosition()).toEqual(lastPosition);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), lastPosition));
           });
         });
       });
 
       describe("when there is a selection", () => {
-        beforeEach(() =>
-          editor.setSelectedBufferRange([
+        beforeEach(() => {
+          return editor.setSelectedBufferRange([
             [5, 22],
             [5, 27],
-          ]),
-        );
+          ]);
+        });
 
         it("moves to the left of the selection", () => {
           const cursor = editor.getLastCursor();
           editor.moveRight();
-          expect(cursor.getBufferPosition()).toEqual([5, 27]);
+          assert.ok(isEqual(cursor.getBufferPosition(), [5, 27]));
 
           editor.moveRight();
-          expect(cursor.getBufferPosition()).toEqual([5, 28]);
+          assert.ok(isEqual(cursor.getBufferPosition(), [5, 28]));
         });
       });
 
@@ -1075,8 +1097,8 @@ describe("TextEditor", () => {
         const [cursor1] = editor.getCursors();
 
         editor.moveRight();
-        expect(editor.getCursors()).toEqual([cursor1]);
-        expect(cursor1.getBufferPosition()).toEqual([12, 2]);
+        assert.ok(isEqual(editor.getCursors(), [cursor1]));
+        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 2]));
       });
     });
 
@@ -1085,8 +1107,8 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([11, 1]);
         editor.addCursorAtScreenPosition([12, 0]);
         editor.moveToTop();
-        expect(editor.getCursors().length).toBe(1);
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.equal(editor.getCursors().length, 1);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
       });
     });
 
@@ -1095,8 +1117,8 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([0, 0]);
         editor.addCursorAtScreenPosition([1, 0]);
         editor.moveToBottom();
-        expect(editor.getCursors().length).toBe(1);
-        expect(editor.getCursorBufferPosition()).toEqual([12, 2]);
+        assert.equal(editor.getCursors().length, 1);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [12, 2]));
       });
     });
 
@@ -1108,7 +1130,7 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([1, 2]);
           editor.moveToBeginningOfScreenLine();
           const cursor = editor.getLastCursor();
-          expect(cursor.getScreenPosition()).toEqual([1, 0]);
+          assert.ok(isEqual(cursor.getScreenPosition(), [1, 0]));
         });
       });
 
@@ -1117,10 +1139,10 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([0, 5]);
           editor.addCursorAtScreenPosition([1, 7]);
           editor.moveToBeginningOfScreenLine();
-          expect(editor.getCursors().length).toBe(2);
+          assert.equal(editor.getCursors().length, 2);
           const [cursor1, cursor2] = editor.getCursors();
-          expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 0]);
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 0]));
         });
       });
     });
@@ -1134,7 +1156,7 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([1, 2]);
           editor.moveToEndOfScreenLine();
           const cursor = editor.getLastCursor();
-          expect(cursor.getScreenPosition()).toEqual([1, 9]);
+          assert.ok(isEqual(cursor.getScreenPosition(), [1, 9]));
         });
       });
 
@@ -1143,10 +1165,10 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([0, 0]);
           editor.addCursorAtScreenPosition([1, 0]);
           editor.moveToEndOfScreenLine();
-          expect(editor.getCursors().length).toBe(2);
+          assert.equal(editor.getCursors().length, 2);
           const [cursor1, cursor2] = editor.getCursors();
-          expect(cursor1.getBufferPosition()).toEqual([0, 29]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 30]);
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 29]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 30]));
         });
       });
     });
@@ -1159,7 +1181,7 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([1, 2]);
         editor.moveToBeginningOfLine();
         const cursor = editor.getLastCursor();
-        expect(cursor.getScreenPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(cursor.getScreenPosition(), [0, 0]));
       });
     });
 
@@ -1171,7 +1193,7 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([0, 2]);
         editor.moveToEndOfLine();
         const cursor = editor.getLastCursor();
-        expect(cursor.getScreenPosition()).toEqual([4, 4]);
+        assert.ok(isEqual(cursor.getScreenPosition(), [4, 4]));
       });
     });
 
@@ -1186,12 +1208,12 @@ describe("TextEditor", () => {
 
           editor.moveToFirstCharacterOfLine();
           const [cursor1, cursor2] = editor.getCursors();
-          expect(cursor1.getScreenPosition()).toEqual([2, 0]);
-          expect(cursor2.getScreenPosition()).toEqual([8, 2]);
+          assert.ok(isEqual(cursor1.getScreenPosition(), [2, 0]));
+          assert.ok(isEqual(cursor2.getScreenPosition(), [8, 2]));
 
           editor.moveToFirstCharacterOfLine();
-          expect(cursor1.getScreenPosition()).toEqual([2, 0]);
-          expect(cursor2.getScreenPosition()).toEqual([8, 2]);
+          assert.ok(isEqual(cursor1.getScreenPosition(), [2, 0]));
+          assert.ok(isEqual(cursor2.getScreenPosition(), [8, 2]));
         });
       });
 
@@ -1202,12 +1224,12 @@ describe("TextEditor", () => {
 
           editor.moveToFirstCharacterOfLine();
           const [cursor1, cursor2] = editor.getCursors();
-          expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 2]);
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 2]));
 
           editor.moveToFirstCharacterOfLine();
-          expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 0]);
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 0]));
         });
 
         it("moves to the beginning of the line if it only contains whitespace ", () => {
@@ -1215,7 +1237,7 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([1, 2]);
           editor.moveToFirstCharacterOfLine();
           const cursor = editor.getLastCursor();
-          expect(cursor.getBufferPosition()).toEqual([1, 0]);
+          assert.ok(isEqual(cursor.getBufferPosition(), [1, 0]));
         });
 
         describe("when invisible characters are enabled with soft tabs", () => {
@@ -1223,9 +1245,9 @@ describe("TextEditor", () => {
             editor.update({ showInvisibles: true });
             editor.setCursorScreenPosition([1, 7]);
             editor.moveToFirstCharacterOfLine();
-            expect(editor.getCursorBufferPosition()).toEqual([1, 2]);
+            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
             editor.moveToFirstCharacterOfLine();
-            expect(editor.getCursorBufferPosition()).toEqual([1, 0]);
+            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
           });
         });
 
@@ -1245,9 +1267,9 @@ describe("TextEditor", () => {
 
             editor.setCursorScreenPosition([1, 7]);
             editor.moveToFirstCharacterOfLine();
-            expect(editor.getCursorBufferPosition()).toEqual([1, 3]);
+            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 3]));
             editor.moveToFirstCharacterOfLine();
-            expect(editor.getCursorBufferPosition()).toEqual([1, 0]);
+            assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
           });
         });
       });
@@ -1258,7 +1280,7 @@ describe("TextEditor", () => {
         editor.moveDown();
         editor.moveToFirstCharacterOfLine();
         editor.moveDown();
-        expect(editor.getCursorBufferPosition()).toEqual([2, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [2, 0]));
       });
     });
 
@@ -1271,9 +1293,9 @@ describe("TextEditor", () => {
 
         editor.moveToBeginningOfWord();
 
-        expect(cursor1.getBufferPosition()).toEqual([0, 4]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 11]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 39]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 4]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 11]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 39]));
       });
 
       it("does not fail at position [0, 0]", () => {
@@ -1284,27 +1306,27 @@ describe("TextEditor", () => {
       it("treats lines with only whitespace as a word", () => {
         editor.setCursorBufferPosition([11, 0]);
         editor.moveToBeginningOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
       });
 
       it("treats lines with only whitespace as a word (CRLF line ending)", () => {
         editor.buffer.setText(buffer.getText().replace(/\n/g, "\r\n"));
         editor.setCursorBufferPosition([11, 0]);
         editor.moveToBeginningOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
       });
 
       it("works when the current line is blank", () => {
         editor.setCursorBufferPosition([10, 0]);
         editor.moveToBeginningOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([9, 2]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [9, 2]));
       });
 
       it("works when the current line is blank (CRLF line ending)", () => {
         editor.buffer.setText(buffer.getText().replace(/\n/g, "\r\n"));
         editor.setCursorBufferPosition([10, 0]);
         editor.moveToBeginningOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([9, 2]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [9, 2]));
         editor.buffer.setText(buffer.getText().replace(/\r\n/g, "\n"));
       });
     });
@@ -1319,10 +1341,10 @@ describe("TextEditor", () => {
 
         editor.moveToPreviousWordBoundary();
 
-        expect(cursor1.getBufferPosition()).toEqual([0, 4]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 30]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 0]);
-        expect(cursor4.getBufferPosition()).toEqual([3, 13]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 4]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 30]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 0]));
+        assert.ok(isEqual(cursor4.getBufferPosition(), [3, 13]));
       });
     });
 
@@ -1336,10 +1358,10 @@ describe("TextEditor", () => {
 
         editor.moveToNextWordBoundary();
 
-        expect(cursor1.getBufferPosition()).toEqual([0, 13]);
-        expect(cursor2.getBufferPosition()).toEqual([3, 0]);
-        expect(cursor3.getBufferPosition()).toEqual([3, 4]);
-        expect(cursor4.getBufferPosition()).toEqual([3, 31]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 13]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [3, 0]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [3, 4]));
+        assert.ok(isEqual(cursor4.getBufferPosition(), [3, 31]));
       });
     });
 
@@ -1352,42 +1374,42 @@ describe("TextEditor", () => {
 
         editor.moveToEndOfWord();
 
-        expect(cursor1.getBufferPosition()).toEqual([0, 13]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 12]);
-        expect(cursor3.getBufferPosition()).toEqual([3, 7]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 13]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 12]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [3, 7]));
       });
 
       it("does not blow up when there is no next word", () => {
         editor.setCursorBufferPosition([Infinity, Infinity]);
         const endPosition = editor.getCursorBufferPosition();
         editor.moveToEndOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual(endPosition);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), endPosition));
       });
 
       it("treats lines with only whitespace as a word", () => {
         editor.setCursorBufferPosition([9, 4]);
         editor.moveToEndOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
       });
 
       it("treats lines with only whitespace as a word (CRLF line ending)", () => {
         editor.buffer.setText(buffer.getText().replace(/\n/g, "\r\n"));
         editor.setCursorBufferPosition([9, 4]);
         editor.moveToEndOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
       });
 
       it("works when the current line is blank", () => {
         editor.setCursorBufferPosition([10, 0]);
         editor.moveToEndOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([11, 8]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [11, 8]));
       });
 
       it("works when the current line is blank (CRLF line ending)", () => {
         editor.buffer.setText(buffer.getText().replace(/\n/g, "\r\n"));
         editor.setCursorBufferPosition([10, 0]);
         editor.moveToEndOfWord();
-        expect(editor.getCursorBufferPosition()).toEqual([11, 8]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [11, 8]));
       });
     });
 
@@ -1400,9 +1422,9 @@ describe("TextEditor", () => {
 
         editor.moveToBeginningOfNextWord();
 
-        expect(cursor1.getBufferPosition()).toEqual([0, 14]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 13]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 4]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 14]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 13]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 4]));
 
         // When the cursor is on whitespace
         editor.setText("ab cde- ");
@@ -1410,26 +1432,26 @@ describe("TextEditor", () => {
         const cursor = editor.getLastCursor();
         editor.moveToBeginningOfNextWord();
 
-        expect(cursor.getBufferPosition()).toEqual([0, 3]);
+        assert.ok(isEqual(cursor.getBufferPosition(), [0, 3]));
       });
 
       it("does not blow up when there is no next word", () => {
         editor.setCursorBufferPosition([Infinity, Infinity]);
         const endPosition = editor.getCursorBufferPosition();
         editor.moveToBeginningOfNextWord();
-        expect(editor.getCursorBufferPosition()).toEqual(endPosition);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), endPosition));
       });
 
       it("treats lines with only whitespace as a word", () => {
         editor.setCursorBufferPosition([9, 4]);
         editor.moveToBeginningOfNextWord();
-        expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
       });
 
       it("works when the current line is blank", () => {
         editor.setCursorBufferPosition([10, 0]);
         editor.moveToBeginningOfNextWord();
-        expect(editor.getCursorBufferPosition()).toEqual([11, 9]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [11, 9]));
       });
     });
 
@@ -1437,25 +1459,25 @@ describe("TextEditor", () => {
       it("does not move the cursor when there is no previous subword boundary", () => {
         editor.setText("");
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
       });
 
       it("stops at word and underscore boundaries", () => {
         editor.setText("sub_word \n");
         editor.setCursorBufferPosition([0, 9]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 8]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 8]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
 
         editor.setText(" word\n");
         editor.setCursorBufferPosition([0, 3]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
       });
 
       it("stops at camelCase boundaries", () => {
@@ -1463,13 +1485,13 @@ describe("TextEditor", () => {
         editor.setCursorBufferPosition([0, 16]);
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 12]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 12]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
       });
 
       it("stops at camelCase boundaries with non-ascii characters", () => {
@@ -1477,63 +1499,63 @@ describe("TextEditor", () => {
         editor.setCursorBufferPosition([0, 16]);
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 12]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 12]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
       });
 
       it("skips consecutive non-word characters", () => {
         editor.setText("e, => \n");
         editor.setCursorBufferPosition([0, 6]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 3]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 3]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
       });
 
       it("skips consecutive uppercase characters", () => {
         editor.setText(" AAADF \n");
         editor.setCursorBufferPosition([0, 7]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 6]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 6]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
 
         editor.setText("ALPhA\n");
         editor.setCursorBufferPosition([0, 4]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
       });
 
       it("skips consecutive uppercase non-ascii letters", () => {
         editor.setText(" ÀÁÅDF \n");
         editor.setCursorBufferPosition([0, 7]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 6]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 6]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
 
         editor.setText("ALPhA\n");
         editor.setCursorBufferPosition([0, 4]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
       });
 
       it("skips consecutive numbers", () => {
         editor.setText(" 88 \n");
         editor.setCursorBufferPosition([0, 4]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 3]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 3]));
 
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
       });
 
       it("works with multiple cursors", () => {
@@ -1544,20 +1566,20 @@ describe("TextEditor", () => {
 
         editor.moveToPreviousSubwordBoundary();
 
-        expect(cursor1.getBufferPosition()).toEqual([0, 3]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 6]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 3]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 6]));
       });
 
       it("works with non-English characters", () => {
         editor.setText("supåTøåst \n");
         editor.setCursorBufferPosition([0, 9]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
 
         editor.setText("supaÖast \n");
         editor.setCursorBufferPosition([0, 8]);
         editor.moveToPreviousSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       });
     });
 
@@ -1565,25 +1587,25 @@ describe("TextEditor", () => {
       it("does not move the cursor when there is no next subword boundary", () => {
         editor.setText("");
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
       });
 
       it("stops at word and underscore boundaries", () => {
         editor.setText(" sub_word \n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 9]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 9]));
 
         editor.setText("word \n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       });
 
       it("stops at camelCase boundaries", () => {
@@ -1591,48 +1613,48 @@ describe("TextEditor", () => {
         editor.setCursorBufferPosition([0, 0]);
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 3]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 3]));
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 11]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 11]));
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 15]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 15]));
       });
 
       it("skips consecutive non-word characters", () => {
         editor.setText(", => \n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       });
 
       it("skips consecutive uppercase characters", () => {
         editor.setText(" AAADF \n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 6]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 6]));
 
         editor.setText("ALPhA\n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
       });
 
       it("skips consecutive numbers", () => {
         editor.setText(" 88 \n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
 
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 3]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 3]));
       });
 
       it("works with multiple cursors", () => {
@@ -1642,20 +1664,20 @@ describe("TextEditor", () => {
         const [cursor1, cursor2] = editor.getCursors();
 
         editor.moveToNextSubwordBoundary();
-        expect(cursor1.getBufferPosition()).toEqual([0, 3]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 6]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 3]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 6]));
       });
 
       it("works with non-English characters", () => {
         editor.setText("supåTøåst \n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
 
         editor.setText("supaÖast \n");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToNextSubwordBoundary();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       });
     });
 
@@ -1665,12 +1687,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfNextParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfNextParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
       });
 
       it("moves the cursor before the first line of the next paragraph (CRLF line endings)", () => {
@@ -1680,12 +1702,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfNextParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfNextParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
       });
     });
 
@@ -1695,12 +1717,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfPreviousParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfPreviousParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
       });
 
       it("moves the cursor before the first line of the previous paragraph (CRLF line endings)", () => {
@@ -1710,12 +1732,12 @@ describe("TextEditor", () => {
         editor.foldBufferRow(4);
 
         editor.moveToBeginningOfPreviousParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
 
         editor.setText("");
         editor.setCursorBufferPosition([0, 0]);
         editor.moveToBeginningOfPreviousParagraph();
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
       });
     });
 
@@ -1740,26 +1762,32 @@ describe("TextEditor", () => {
 
         // in a paragraph
         editor.setCursorBufferPosition([1, 7]);
-        expect(editor.getCurrentParagraphBufferRange()).toEqual([
-          [0, 0],
-          [2, 8],
-        ]);
+        assert.ok(
+          isEqual(editor.getCurrentParagraphBufferRange(), [
+            [0, 0],
+            [2, 8],
+          ]),
+        );
 
         editor.setCursorBufferPosition([7, 1]);
-        expect(editor.getCurrentParagraphBufferRange()).toEqual([
-          [5, 0],
-          [7, 3],
-        ]);
+        assert.ok(
+          isEqual(editor.getCurrentParagraphBufferRange(), [
+            [5, 0],
+            [7, 3],
+          ]),
+        );
 
         editor.setCursorBufferPosition([9, 10]);
-        expect(editor.getCurrentParagraphBufferRange()).toEqual([
-          [9, 0],
-          [10, 32],
-        ]);
+        assert.ok(
+          isEqual(editor.getCurrentParagraphBufferRange(), [
+            [9, 0],
+            [10, 32],
+          ]),
+        );
 
         // between paragraphs
         editor.setCursorBufferPosition([3, 1]);
-        expect(editor.getCurrentParagraphBufferRange()).toBeUndefined();
+        assert.equal(editor.getCurrentParagraphBufferRange(), undefined);
       });
 
       it("will limit paragraph range to comments", () => {
@@ -1794,64 +1822,92 @@ describe("TextEditor", () => {
           return editor.getLastCursor().getCurrentParagraphBufferRange();
         }
 
-        expect(paragraphBufferRangeForRow(0)).toEqual([
-          [0, 0],
-          [0, 29],
-        ]);
-        expect(paragraphBufferRangeForRow(1)).toEqual([
-          [1, 0],
-          [1, 33],
-        ]);
-        expect(paragraphBufferRangeForRow(2)).toEqual([
-          [2, 0],
-          [2, 32],
-        ]);
-        expect(paragraphBufferRangeForRow(3)).toBeFalsy();
-        expect(paragraphBufferRangeForRow(4)).toEqual([
-          [4, 0],
-          [7, 4],
-        ]);
-        expect(paragraphBufferRangeForRow(5)).toEqual([
-          [4, 0],
-          [7, 4],
-        ]);
-        expect(paragraphBufferRangeForRow(6)).toEqual([
-          [4, 0],
-          [7, 4],
-        ]);
-        expect(paragraphBufferRangeForRow(7)).toEqual([
-          [4, 0],
-          [7, 4],
-        ]);
-        expect(paragraphBufferRangeForRow(8)).toEqual([
-          [8, 0],
-          [8, 32],
-        ]);
-        expect(paragraphBufferRangeForRow(9)).toBeFalsy();
-        expect(paragraphBufferRangeForRow(10)).toEqual([
-          [10, 0],
-          [13, 10],
-        ]);
-        expect(paragraphBufferRangeForRow(11)).toEqual([
-          [10, 0],
-          [13, 10],
-        ]);
-        expect(paragraphBufferRangeForRow(12)).toEqual([
-          [10, 0],
-          [13, 10],
-        ]);
-        expect(paragraphBufferRangeForRow(14)).toEqual([
-          [14, 0],
-          [14, 32],
-        ]);
-        expect(paragraphBufferRangeForRow(15)).toEqual([
-          [15, 0],
-          [15, 26],
-        ]);
-        expect(paragraphBufferRangeForRow(18)).toEqual([
-          [17, 0],
-          [19, 3],
-        ]);
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(0), [
+            [0, 0],
+            [0, 29],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(1), [
+            [1, 0],
+            [1, 33],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(2), [
+            [2, 0],
+            [2, 32],
+          ]),
+        );
+        assert.ok(!paragraphBufferRangeForRow(3));
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(4), [
+            [4, 0],
+            [7, 4],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(5), [
+            [4, 0],
+            [7, 4],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(6), [
+            [4, 0],
+            [7, 4],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(7), [
+            [4, 0],
+            [7, 4],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(8), [
+            [8, 0],
+            [8, 32],
+          ]),
+        );
+        assert.ok(!paragraphBufferRangeForRow(9));
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(10), [
+            [10, 0],
+            [13, 10],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(11), [
+            [10, 0],
+            [13, 10],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(12), [
+            [10, 0],
+            [13, 10],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(14), [
+            [14, 0],
+            [14, 32],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(15), [
+            [15, 0],
+            [15, 26],
+          ]),
+        );
+        assert.ok(
+          isEqual(paragraphBufferRangeForRow(18), [
+            [17, 0],
+            [19, 3],
+          ]),
+        );
       });
     });
 
@@ -1859,7 +1915,7 @@ describe("TextEditor", () => {
       it("returns the cursor at the given screenPosition", () => {
         const cursor1 = editor.addCursorAtScreenPosition([0, 2]);
         const cursor2 = editor.getCursorAtScreenPosition(cursor1.getScreenPosition());
-        expect(cursor2).toBe(cursor1);
+        assert.equal(cursor2, cursor1);
       });
     });
 
@@ -1869,11 +1925,13 @@ describe("TextEditor", () => {
         editor.addCursorAtBufferPosition([8, 5]);
         editor.addCursorAtBufferPosition([3, 5]);
 
-        expect(editor.getCursorScreenPositions()).toEqual([
-          [0, 0],
-          [5, 5],
-          [3, 5],
-        ]);
+        assert.ok(
+          isEqual(editor.getCursorScreenPositions(), [
+            [0, 0],
+            [5, 5],
+            [3, 5],
+          ]),
+        );
       });
     });
 
@@ -1882,11 +1940,9 @@ describe("TextEditor", () => {
         const originalCursor = editor.getLastCursor();
         const cursor1 = editor.addCursorAtBufferPosition([8, 5]);
         const cursor2 = editor.addCursorAtBufferPosition([4, 5]);
-        expect(editor.getCursorsOrderedByBufferPosition()).toEqual([
-          originalCursor,
-          cursor2,
-          cursor1,
-        ]);
+        assert.ok(
+          isEqual(editor.getCursorsOrderedByBufferPosition(), [originalCursor, cursor2, cursor1]),
+        );
       });
     });
 
@@ -1895,7 +1951,7 @@ describe("TextEditor", () => {
         it("returns the existing cursor", () => {
           const cursor1 = editor.addCursorAtScreenPosition([0, 2]);
           const cursor2 = editor.addCursorAtScreenPosition([0, 2]);
-          expect(cursor2).toBe(cursor1);
+          assert.equal(cursor2, cursor1);
         });
       });
     });
@@ -1905,7 +1961,7 @@ describe("TextEditor", () => {
         it("returns the existing cursor", () => {
           const cursor1 = editor.addCursorAtBufferPosition([1, 4]);
           const cursor2 = editor.addCursorAtBufferPosition([1, 4]);
-          expect(cursor2.marker).toBe(cursor1.marker);
+          assert.equal(cursor2.marker, cursor1.marker);
         });
       });
     });
@@ -1913,7 +1969,7 @@ describe("TextEditor", () => {
     describe(".getCursorScope()", () => {
       it("returns the current scope", () => {
         const descriptor = editor.getCursorScope();
-        expect(descriptor.scopes).toContain("source.js");
+        assert.ok(descriptor.scopes.includes("source.js"));
       });
     });
   });
@@ -1928,10 +1984,12 @@ describe("TextEditor", () => {
     describe(".getLastSelection()", () => {
       it("creates a new selection at (0, 0) if the last selection has been destroyed", () => {
         editor.getLastSelection().destroy();
-        expect(editor.getLastSelection().getBufferRange()).toEqual([
-          [0, 0],
-          [0, 0],
-        ]);
+        assert.ok(
+          isEqual(editor.getLastSelection().getBufferRange(), [
+            [0, 0],
+            [0, 0],
+          ]),
+        );
       });
 
       it("doesn't get stuck in a infinite loop when called from ::onDidAddCursor after the last selection has been destroyed (regression)", () => {
@@ -1941,55 +1999,67 @@ describe("TextEditor", () => {
           callCount++;
           editor.getLastSelection();
         });
-        expect(editor.getLastSelection().getBufferRange()).toEqual([
-          [0, 0],
-          [0, 0],
-        ]);
-        expect(callCount).toBe(1);
+        assert.ok(
+          isEqual(editor.getLastSelection().getBufferRange(), [
+            [0, 0],
+            [0, 0],
+          ]),
+        );
+        assert.equal(callCount, 1);
       });
     });
 
     describe(".getSelections()", () => {
       it("creates a new selection at (0, 0) if the last selection has been destroyed", () => {
         editor.getLastSelection().destroy();
-        expect(editor.getSelections()[0].getBufferRange()).toEqual([
-          [0, 0],
-          [0, 0],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelections()[0].getBufferRange(), [
+            [0, 0],
+            [0, 0],
+          ]),
+        );
       });
     });
 
     describe("when the selection range changes", () => {
-      it("emits an event with the old range, new range, and the selection that moved", () => {
+      it("emits an event with the old range, new range, and the selection that moved", (t) => {
         let rangeChangedHandler;
         editor.setSelectedBufferRange([
           [3, 0],
           [4, 5],
         ]);
 
-        editor.onDidChangeSelectionRange((rangeChangedHandler = jasmine.createSpy()));
+        editor.onDidChangeSelectionRange((rangeChangedHandler = t.mock.fn()));
         editor.selectToBufferPosition([6, 2]);
 
-        expect(rangeChangedHandler).toHaveBeenCalled();
-        const eventObject = rangeChangedHandler.calls.mostRecent().args[0];
+        assert.notEqual(rangeChangedHandler.mock.callCount(), 0);
+        const eventObject = rangeChangedHandler.mock.calls.at(-1).arguments[0];
 
-        expect(eventObject.oldBufferRange).toEqual([
-          [3, 0],
-          [4, 5],
-        ]);
-        expect(eventObject.oldScreenRange).toEqual([
-          [3, 0],
-          [4, 5],
-        ]);
-        expect(eventObject.newBufferRange).toEqual([
-          [3, 0],
-          [6, 2],
-        ]);
-        expect(eventObject.newScreenRange).toEqual([
-          [3, 0],
-          [6, 2],
-        ]);
-        expect(eventObject.selection).toBe(selection);
+        assert.ok(
+          isEqual(eventObject.oldBufferRange, [
+            [3, 0],
+            [4, 5],
+          ]),
+        );
+        assert.ok(
+          isEqual(eventObject.oldScreenRange, [
+            [3, 0],
+            [4, 5],
+          ]),
+        );
+        assert.ok(
+          isEqual(eventObject.newBufferRange, [
+            [3, 0],
+            [6, 2],
+          ]),
+        );
+        assert.ok(
+          isEqual(eventObject.newScreenRange, [
+            [3, 0],
+            [6, 2],
+          ]),
+        );
+        assert.equal(eventObject.selection, selection);
       });
     });
 
@@ -2008,45 +2078,61 @@ describe("TextEditor", () => {
         const [selection1, selection2] = editor.getSelections();
 
         editor.selectRight();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 9],
-          [0, 14],
-        ]);
-        expect(selection2.getBufferRange()).toEqual([
-          [3, 16],
-          [3, 22],
-        ]);
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 9],
+            [0, 14],
+          ]),
+        );
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [3, 16],
+            [3, 22],
+          ]),
+        );
 
         editor.selectLeft();
         editor.selectLeft();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 9],
-          [0, 12],
-        ]);
-        expect(selection2.getBufferRange()).toEqual([
-          [3, 16],
-          [3, 20],
-        ]);
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 9],
+            [0, 12],
+          ]),
+        );
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [3, 16],
+            [3, 20],
+          ]),
+        );
 
         editor.selectDown();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 9],
-          [1, 12],
-        ]);
-        expect(selection2.getBufferRange()).toEqual([
-          [3, 16],
-          [4, 20],
-        ]);
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 9],
+            [1, 12],
+          ]),
+        );
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [3, 16],
+            [4, 20],
+          ]),
+        );
 
         editor.selectUp();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 9],
-          [0, 12],
-        ]);
-        expect(selection2.getBufferRange()).toEqual([
-          [3, 16],
-          [3, 20],
-        ]);
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 9],
+            [0, 12],
+          ]),
+        );
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [3, 16],
+            [3, 20],
+          ]),
+        );
       });
 
       it("merges selections when they intersect when moving down", () => {
@@ -2067,12 +2153,14 @@ describe("TextEditor", () => {
         const [selection1] = editor.getSelections();
 
         editor.selectDown();
-        expect(editor.getSelections()).toEqual([selection1]);
-        expect(selection1.getScreenRange()).toEqual([
-          [0, 9],
-          [4, 25],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
+        assert.ok(isEqual(editor.getSelections(), [selection1]));
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [0, 9],
+            [4, 25],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
       });
 
       it("merges selections when they intersect when moving up", () => {
@@ -2092,13 +2180,15 @@ describe("TextEditor", () => {
         const [selection1] = editor.getSelections();
 
         editor.selectUp();
-        expect(editor.getSelections().length).toBe(1);
-        expect(editor.getSelections()).toEqual([selection1]);
-        expect(selection1.getScreenRange()).toEqual([
-          [0, 0],
-          [1, 20],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
+        assert.equal(editor.getSelections().length, 1);
+        assert.ok(isEqual(editor.getSelections(), [selection1]));
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [0, 0],
+            [1, 20],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
       });
 
       it("merges selections when they intersect when moving left", () => {
@@ -2118,12 +2208,14 @@ describe("TextEditor", () => {
         const [selection1] = editor.getSelections();
 
         editor.selectLeft();
-        expect(editor.getSelections()).toEqual([selection1]);
-        expect(selection1.getScreenRange()).toEqual([
-          [0, 8],
-          [1, 20],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
+        assert.ok(isEqual(editor.getSelections(), [selection1]));
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [0, 8],
+            [1, 20],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
       });
 
       it("merges selections when they intersect when moving right", () => {
@@ -2140,28 +2232,32 @@ describe("TextEditor", () => {
         const [selection1] = editor.getSelections();
 
         editor.selectRight();
-        expect(editor.getSelections()).toEqual([selection1]);
-        expect(selection1.getScreenRange()).toEqual([
-          [0, 9],
-          [1, 21],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
+        assert.ok(isEqual(editor.getSelections(), [selection1]));
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [0, 9],
+            [1, 21],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
       });
 
-      it("selects right without indexing the rest of the buffer", () => {
+      it("selects right without indexing the rest of the buffer", (t) => {
         editor.setCursorScreenPosition([0, 1]);
-        const screenLineCount = spyOn(editor, "getScreenLineCount").and.callThrough();
+        const screenLineCount = t.mock.method(editor, "getScreenLineCount");
 
         editor.selectRight();
 
-        expect(editor.getSelectedScreenRange()).toEqual([
-          [0, 1],
-          [0, 2],
-        ]);
-        expect(screenLineCount).not.toHaveBeenCalled();
+        assert.ok(
+          isEqual(editor.getSelectedScreenRange(), [
+            [0, 1],
+            [0, 2],
+          ]),
+        );
+        assert.equal(screenLineCount.mock.callCount(), 0);
       });
 
-      it("emits one marker-layer update when every selection moves", () => {
+      it("emits one marker-layer update when every selection moves", (t) => {
         editor.setSelectedBufferRanges([
           [
             [0, 1],
@@ -2176,12 +2272,12 @@ describe("TextEditor", () => {
             [2, 1],
           ],
         ]);
-        const didUpdate = jasmine.createSpy("didUpdate");
+        const didUpdate = t.mock.fn();
         editor.selectionsMarkerLayer.onDidUpdate(didUpdate);
 
         editor.selectRight();
 
-        expect(didUpdate.calls.count()).toBe(1);
+        assert.equal(didUpdate.mock.callCount(), 1);
       });
 
       describe("when counts are passed into the selection functions", () => {
@@ -2199,44 +2295,60 @@ describe("TextEditor", () => {
           const [selection1, selection2] = editor.getSelections();
 
           editor.selectRight(2);
-          expect(selection1.getBufferRange()).toEqual([
-            [0, 9],
-            [0, 15],
-          ]);
-          expect(selection2.getBufferRange()).toEqual([
-            [3, 16],
-            [3, 23],
-          ]);
+          assert.ok(
+            isEqual(selection1.getBufferRange(), [
+              [0, 9],
+              [0, 15],
+            ]),
+          );
+          assert.ok(
+            isEqual(selection2.getBufferRange(), [
+              [3, 16],
+              [3, 23],
+            ]),
+          );
 
           editor.selectLeft(3);
-          expect(selection1.getBufferRange()).toEqual([
-            [0, 9],
-            [0, 12],
-          ]);
-          expect(selection2.getBufferRange()).toEqual([
-            [3, 16],
-            [3, 20],
-          ]);
+          assert.ok(
+            isEqual(selection1.getBufferRange(), [
+              [0, 9],
+              [0, 12],
+            ]),
+          );
+          assert.ok(
+            isEqual(selection2.getBufferRange(), [
+              [3, 16],
+              [3, 20],
+            ]),
+          );
 
           editor.selectDown(3);
-          expect(selection1.getBufferRange()).toEqual([
-            [0, 9],
-            [3, 12],
-          ]);
-          expect(selection2.getBufferRange()).toEqual([
-            [3, 16],
-            [6, 20],
-          ]);
+          assert.ok(
+            isEqual(selection1.getBufferRange(), [
+              [0, 9],
+              [3, 12],
+            ]),
+          );
+          assert.ok(
+            isEqual(selection2.getBufferRange(), [
+              [3, 16],
+              [6, 20],
+            ]),
+          );
 
           editor.selectUp(2);
-          expect(selection1.getBufferRange()).toEqual([
-            [0, 9],
-            [1, 12],
-          ]);
-          expect(selection2.getBufferRange()).toEqual([
-            [3, 16],
-            [4, 20],
-          ]);
+          assert.ok(
+            isEqual(selection1.getBufferRange(), [
+              [0, 9],
+              [1, 12],
+            ]),
+          );
+          assert.ok(
+            isEqual(selection2.getBufferRange(), [
+              [3, 16],
+              [4, 20],
+            ]),
+          );
         });
       });
     });
@@ -2251,16 +2363,20 @@ describe("TextEditor", () => {
         editor.selectToBufferPosition([6, 2]);
 
         const selections = editor.getSelections();
-        expect(selections.length).toBe(2);
+        assert.equal(selections.length, 2);
         const [selection1, selection2] = selections;
-        expect(selection1.getBufferRange()).toEqual([
-          [3, 0],
-          [4, 5],
-        ]);
-        expect(selection2.getBufferRange()).toEqual([
-          [5, 6],
-          [6, 2],
-        ]);
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [3, 0],
+            [4, 5],
+          ]),
+        );
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [5, 6],
+            [6, 2],
+          ]),
+        );
       });
     });
 
@@ -2274,16 +2390,20 @@ describe("TextEditor", () => {
         editor.selectToScreenPosition([6, 2]);
 
         const selections = editor.getSelections();
-        expect(selections.length).toBe(2);
+        assert.equal(selections.length, 2);
         const [selection1, selection2] = selections;
-        expect(selection1.getScreenRange()).toEqual([
-          [3, 0],
-          [4, 5],
-        ]);
-        expect(selection2.getScreenRange()).toEqual([
-          [5, 6],
-          [6, 2],
-        ]);
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [3, 0],
+            [4, 5],
+          ]),
+        );
+        assert.ok(
+          isEqual(selection2.getScreenRange(), [
+            [5, 6],
+            [6, 2],
+          ]),
+        );
       });
 
       describe("when selecting with an initial screen range", () => {
@@ -2291,9 +2411,9 @@ describe("TextEditor", () => {
           editor.setCursorScreenPosition([5, 10]);
           editor.selectWordsContainingCursors();
           editor.selectToScreenPosition([3, 0]);
-          expect(editor.getLastSelection().isReversed()).toBe(true);
+          assert.equal(editor.getLastSelection().isReversed(), true);
           editor.selectToScreenPosition([9, 0]);
-          expect(editor.getLastSelection().isReversed()).toBe(false);
+          assert.equal(editor.getLastSelection().isReversed(), false);
         });
       });
     });
@@ -2310,11 +2430,13 @@ describe("TextEditor", () => {
         editor.selectToBeginningOfNextParagraph();
 
         const selections = editor.getSelections();
-        expect(selections.length).toBe(1);
-        expect(selections[0].getScreenRange()).toEqual([
-          [3, 0],
-          [10, 0],
-        ]);
+        assert.equal(selections.length, 1);
+        assert.ok(
+          isEqual(selections[0].getScreenRange(), [
+            [3, 0],
+            [10, 0],
+          ]),
+        );
       });
     });
 
@@ -2330,11 +2452,13 @@ describe("TextEditor", () => {
         editor.selectToBeginningOfPreviousParagraph();
 
         const selections = editor.getSelections();
-        expect(selections.length).toBe(1);
-        expect(selections[0].getScreenRange()).toEqual([
-          [0, 0],
-          [5, 6],
-        ]);
+        assert.equal(selections.length, 1);
+        assert.ok(
+          isEqual(selections[0].getScreenRange(), [
+            [0, 0],
+            [5, 6],
+          ]),
+        );
       });
 
       it("merges selections if they intersect, maintaining the directionality of the last selection", () => {
@@ -2344,25 +2468,29 @@ describe("TextEditor", () => {
         editor.selectToScreenPosition([6, 27]);
 
         let selections = editor.getSelections();
-        expect(selections.length).toBe(1);
+        assert.equal(selections.length, 1);
         let [selection1] = selections;
-        expect(selection1.getScreenRange()).toEqual([
-          [3, 10],
-          [6, 27],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [3, 10],
+            [6, 27],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
 
         editor.addCursorAtScreenPosition([7, 4]);
         editor.selectToScreenPosition([4, 11]);
 
         selections = editor.getSelections();
-        expect(selections.length).toBe(1);
+        assert.equal(selections.length, 1);
         [selection1] = selections;
-        expect(selection1.getScreenRange()).toEqual([
-          [3, 10],
-          [7, 4],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [3, 10],
+            [7, 4],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
       });
     });
 
@@ -2371,13 +2499,15 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([11, 2]);
         editor.addCursorAtScreenPosition([10, 0]);
         editor.selectToTop();
-        expect(editor.getCursors().length).toBe(1);
-        expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
-        expect(editor.getLastSelection().getBufferRange()).toEqual([
-          [0, 0],
-          [11, 2],
-        ]);
-        expect(editor.getLastSelection().isReversed()).toBeTruthy();
+        assert.equal(editor.getCursors().length, 1);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+        assert.ok(
+          isEqual(editor.getLastSelection().getBufferRange(), [
+            [0, 0],
+            [11, 2],
+          ]),
+        );
+        assert.ok(editor.getLastSelection().isReversed());
       });
     });
 
@@ -2386,20 +2516,22 @@ describe("TextEditor", () => {
         editor.setCursorScreenPosition([10, 0]);
         editor.addCursorAtScreenPosition([9, 3]);
         editor.selectToBottom();
-        expect(editor.getCursors().length).toBe(1);
-        expect(editor.getCursorBufferPosition()).toEqual([12, 2]);
-        expect(editor.getLastSelection().getBufferRange()).toEqual([
-          [9, 3],
-          [12, 2],
-        ]);
-        expect(editor.getLastSelection().isReversed()).toBeFalsy();
+        assert.equal(editor.getCursors().length, 1);
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [12, 2]));
+        assert.ok(
+          isEqual(editor.getLastSelection().getBufferRange(), [
+            [9, 3],
+            [12, 2],
+          ]),
+        );
+        assert.ok(!editor.getLastSelection().isReversed());
       });
     });
 
     describe(".selectAll()", () => {
       it("selects the entire buffer", () => {
         editor.selectAll();
-        expect(editor.getLastSelection().getBufferRange()).toEqual(buffer.getRange());
+        assert.ok(isEqual(editor.getLastSelection().getBufferRange(), buffer.getRange()));
       });
     });
 
@@ -2410,23 +2542,27 @@ describe("TextEditor", () => {
 
         editor.selectToBeginningOfLine();
 
-        expect(editor.getCursors().length).toBe(2);
+        assert.equal(editor.getCursors().length, 2);
         const [cursor1, cursor2] = editor.getCursors();
-        expect(cursor1.getBufferPosition()).toEqual([12, 0]);
-        expect(cursor2.getBufferPosition()).toEqual([11, 0]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 0]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [11, 0]));
 
-        expect(editor.getSelections().length).toBe(2);
+        assert.equal(editor.getSelections().length, 2);
         const [selection1, selection2] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [12, 0],
-          [12, 2],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
-        expect(selection2.getBufferRange()).toEqual([
-          [11, 0],
-          [11, 3],
-        ]);
-        expect(selection2.isReversed()).toBeTruthy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [12, 0],
+            [12, 2],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [11, 0],
+            [11, 3],
+          ]),
+        );
+        assert.ok(selection2.isReversed());
       });
     });
 
@@ -2437,23 +2573,27 @@ describe("TextEditor", () => {
 
         editor.selectToEndOfLine();
 
-        expect(editor.getCursors().length).toBe(2);
+        assert.equal(editor.getCursors().length, 2);
         const [cursor1, cursor2] = editor.getCursors();
-        expect(cursor1.getBufferPosition()).toEqual([12, 2]);
-        expect(cursor2.getBufferPosition()).toEqual([11, 44]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [12, 2]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [11, 44]));
 
-        expect(editor.getSelections().length).toBe(2);
+        assert.equal(editor.getSelections().length, 2);
         const [selection1, selection2] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [12, 0],
-          [12, 2],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
-        expect(selection2.getBufferRange()).toEqual([
-          [11, 3],
-          [11, 44],
-        ]);
-        expect(selection2.isReversed()).toBeFalsy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [12, 0],
+            [12, 2],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [11, 3],
+            [11, 44],
+          ]),
+        );
+        assert.ok(!selection2.isReversed());
       });
     });
 
@@ -2461,26 +2601,32 @@ describe("TextEditor", () => {
       it("selects to the entire line (including newlines) at given row", () => {
         editor.setCursorScreenPosition([1, 2]);
         editor.selectLinesContainingCursors();
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [1, 0],
-          [2, 0],
-        ]);
-        expect(editor.getSelectedText()).toBe("  var sort = function(items) {\n");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [1, 0],
+            [2, 0],
+          ]),
+        );
+        assert.equal(editor.getSelectedText(), "  var sort = function(items) {\n");
 
         editor.setCursorScreenPosition([12, 2]);
         editor.selectLinesContainingCursors();
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [12, 0],
-          [12, 2],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [12, 0],
+            [12, 2],
+          ]),
+        );
 
         editor.setCursorBufferPosition([0, 2]);
         editor.selectLinesContainingCursors();
         editor.selectLinesContainingCursors();
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 0],
-          [2, 0],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 0],
+            [2, 0],
+          ]),
+        );
       });
 
       describe("when the selection spans multiple row", () => {
@@ -2491,10 +2637,12 @@ describe("TextEditor", () => {
             [3, 20],
           ]);
           editor.selectLinesContainingCursors();
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [1, 0],
-            [4, 0],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [1, 0],
+              [4, 0],
+            ]),
+          );
         });
       });
     });
@@ -2506,23 +2654,27 @@ describe("TextEditor", () => {
 
         editor.selectToBeginningOfWord();
 
-        expect(editor.getCursors().length).toBe(2);
+        assert.equal(editor.getCursors().length, 2);
         const [cursor1, cursor2] = editor.getCursors();
-        expect(cursor1.getBufferPosition()).toEqual([0, 4]);
-        expect(cursor2.getBufferPosition()).toEqual([3, 47]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 4]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [3, 47]));
 
-        expect(editor.getSelections().length).toBe(2);
+        assert.equal(editor.getSelections().length, 2);
         const [selection1, selection2] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 4],
-          [0, 13],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
-        expect(selection2.getBufferRange()).toEqual([
-          [3, 47],
-          [3, 49],
-        ]);
-        expect(selection2.isReversed()).toBeTruthy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 4],
+            [0, 13],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [3, 47],
+            [3, 49],
+          ]),
+        );
+        assert.ok(selection2.isReversed());
       });
     });
 
@@ -2533,23 +2685,27 @@ describe("TextEditor", () => {
 
         editor.selectToEndOfWord();
 
-        expect(editor.getCursors().length).toBe(2);
+        assert.equal(editor.getCursors().length, 2);
         const [cursor1, cursor2] = editor.getCursors();
-        expect(cursor1.getBufferPosition()).toEqual([0, 13]);
-        expect(cursor2.getBufferPosition()).toEqual([3, 50]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 13]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [3, 50]));
 
-        expect(editor.getSelections().length).toBe(2);
+        assert.equal(editor.getSelections().length, 2);
         const [selection1, selection2] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 4],
-          [0, 13],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
-        expect(selection2.getBufferRange()).toEqual([
-          [3, 48],
-          [3, 50],
-        ]);
-        expect(selection2.isReversed()).toBeFalsy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 4],
+            [0, 13],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [3, 48],
+            [3, 50],
+          ]),
+        );
+        assert.ok(!selection2.isReversed());
       });
     });
 
@@ -2560,23 +2716,27 @@ describe("TextEditor", () => {
 
         editor.selectToBeginningOfNextWord();
 
-        expect(editor.getCursors().length).toBe(2);
+        assert.equal(editor.getCursors().length, 2);
         const [cursor1, cursor2] = editor.getCursors();
-        expect(cursor1.getBufferPosition()).toEqual([0, 14]);
-        expect(cursor2.getBufferPosition()).toEqual([3, 51]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 14]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [3, 51]));
 
-        expect(editor.getSelections().length).toBe(2);
+        assert.equal(editor.getSelections().length, 2);
         const [selection1, selection2] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 4],
-          [0, 14],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
-        expect(selection2.getBufferRange()).toEqual([
-          [3, 48],
-          [3, 51],
-        ]);
-        expect(selection2.isReversed()).toBeFalsy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 4],
+            [0, 14],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [3, 48],
+            [3, 51],
+          ]),
+        );
+        assert.ok(!selection2.isReversed());
       });
     });
 
@@ -2589,28 +2749,36 @@ describe("TextEditor", () => {
 
         editor.selectToPreviousWordBoundary();
 
-        expect(editor.getSelections().length).toBe(4);
+        assert.equal(editor.getSelections().length, 4);
         const [selection1, selection2, selection3, selection4] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 8],
-          [0, 4],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
-        expect(selection2.getBufferRange()).toEqual([
-          [2, 0],
-          [1, 30],
-        ]);
-        expect(selection2.isReversed()).toBeTruthy();
-        expect(selection3.getBufferRange()).toEqual([
-          [3, 4],
-          [3, 0],
-        ]);
-        expect(selection3.isReversed()).toBeTruthy();
-        expect(selection4.getBufferRange()).toEqual([
-          [3, 14],
-          [3, 13],
-        ]);
-        expect(selection4.isReversed()).toBeTruthy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 8],
+            [0, 4],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [2, 0],
+            [1, 30],
+          ]),
+        );
+        assert.ok(selection2.isReversed());
+        assert.ok(
+          isEqual(selection3.getBufferRange(), [
+            [3, 4],
+            [3, 0],
+          ]),
+        );
+        assert.ok(selection3.isReversed());
+        assert.ok(
+          isEqual(selection4.getBufferRange(), [
+            [3, 14],
+            [3, 13],
+          ]),
+        );
+        assert.ok(selection4.isReversed());
       });
     });
 
@@ -2623,28 +2791,36 @@ describe("TextEditor", () => {
 
         editor.selectToNextWordBoundary();
 
-        expect(editor.getSelections().length).toBe(4);
+        assert.equal(editor.getSelections().length, 4);
         const [selection1, selection2, selection3, selection4] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 8],
-          [0, 13],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
-        expect(selection2.getBufferRange()).toEqual([
-          [2, 40],
-          [3, 0],
-        ]);
-        expect(selection2.isReversed()).toBeFalsy();
-        expect(selection3.getBufferRange()).toEqual([
-          [4, 0],
-          [4, 4],
-        ]);
-        expect(selection3.isReversed()).toBeFalsy();
-        expect(selection4.getBufferRange()).toEqual([
-          [3, 30],
-          [3, 31],
-        ]);
-        expect(selection4.isReversed()).toBeFalsy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 8],
+            [0, 13],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [2, 40],
+            [3, 0],
+          ]),
+        );
+        assert.ok(!selection2.isReversed());
+        assert.ok(
+          isEqual(selection3.getBufferRange(), [
+            [4, 0],
+            [4, 4],
+          ]),
+        );
+        assert.ok(!selection3.isReversed());
+        assert.ok(
+          isEqual(selection4.getBufferRange(), [
+            [3, 30],
+            [3, 31],
+          ]),
+        );
+        assert.ok(!selection4.isReversed());
       });
     });
 
@@ -2662,26 +2838,34 @@ describe("TextEditor", () => {
         const [selection1, selection2, selection3, selection4] = editor.getSelections();
 
         editor.selectToPreviousSubwordBoundary();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 1],
-          [0, 5],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
-        expect(selection2.getBufferRange()).toEqual([
-          [1, 4],
-          [1, 7],
-        ]);
-        expect(selection2.isReversed()).toBeTruthy();
-        expect(selection3.getBufferRange()).toEqual([
-          [2, 3],
-          [2, 5],
-        ]);
-        expect(selection3.isReversed()).toBeTruthy();
-        expect(selection4.getBufferRange()).toEqual([
-          [3, 1],
-          [3, 3],
-        ]);
-        expect(selection4.isReversed()).toBeTruthy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 1],
+            [0, 5],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [1, 4],
+            [1, 7],
+          ]),
+        );
+        assert.ok(selection2.isReversed());
+        assert.ok(
+          isEqual(selection3.getBufferRange(), [
+            [2, 3],
+            [2, 5],
+          ]),
+        );
+        assert.ok(selection3.isReversed());
+        assert.ok(
+          isEqual(selection4.getBufferRange(), [
+            [3, 1],
+            [3, 3],
+          ]),
+        );
+        assert.ok(selection4.isReversed());
       });
     });
 
@@ -2699,26 +2883,34 @@ describe("TextEditor", () => {
         const [selection1, selection2, selection3, selection4] = editor.getSelections();
 
         editor.selectToNextSubwordBoundary();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 1],
-          [0, 4],
-        ]);
-        expect(selection1.isReversed()).toBeFalsy();
-        expect(selection2.getBufferRange()).toEqual([
-          [1, 7],
-          [1, 11],
-        ]);
-        expect(selection2.isReversed()).toBeFalsy();
-        expect(selection3.getBufferRange()).toEqual([
-          [2, 2],
-          [2, 5],
-        ]);
-        expect(selection3.isReversed()).toBeFalsy();
-        expect(selection4.getBufferRange()).toEqual([
-          [3, 1],
-          [3, 3],
-        ]);
-        expect(selection4.isReversed()).toBeFalsy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 1],
+            [0, 4],
+          ]),
+        );
+        assert.ok(!selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [1, 7],
+            [1, 11],
+          ]),
+        );
+        assert.ok(!selection2.isReversed());
+        assert.ok(
+          isEqual(selection3.getBufferRange(), [
+            [2, 2],
+            [2, 5],
+          ]),
+        );
+        assert.ok(!selection3.isReversed());
+        assert.ok(
+          isEqual(selection4.getBufferRange(), [
+            [3, 1],
+            [3, 3],
+          ]),
+        );
+        assert.ok(!selection4.isReversed());
       });
     });
 
@@ -2736,34 +2928,34 @@ describe("TextEditor", () => {
         const [cursor1, cursor2, cursor3, cursor4] = editor.getCursors();
 
         editor.deleteToBeginningOfSubword();
-        expect(buffer.lineForRow(0)).toBe("_");
-        expect(buffer.lineForRow(1)).toBe(" getviousWord");
-        expect(buffer.lineForRow(2)).toBe("e,  ");
-        expect(buffer.lineForRow(3)).toBe("  ");
-        expect(cursor1.getBufferPosition()).toEqual([0, 1]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 4]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 3]);
-        expect(cursor4.getBufferPosition()).toEqual([3, 1]);
+        assert.equal(buffer.lineForRow(0), "_");
+        assert.equal(buffer.lineForRow(1), " getviousWord");
+        assert.equal(buffer.lineForRow(2), "e,  ");
+        assert.equal(buffer.lineForRow(3), "  ");
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 1]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 4]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 3]));
+        assert.ok(isEqual(cursor4.getBufferPosition(), [3, 1]));
 
         editor.deleteToBeginningOfSubword();
-        expect(buffer.lineForRow(0)).toBe("");
-        expect(buffer.lineForRow(1)).toBe(" viousWord");
-        expect(buffer.lineForRow(2)).toBe("e ");
-        expect(buffer.lineForRow(3)).toBe(" ");
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 1]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 1]);
-        expect(cursor4.getBufferPosition()).toEqual([3, 0]);
+        assert.equal(buffer.lineForRow(0), "");
+        assert.equal(buffer.lineForRow(1), " viousWord");
+        assert.equal(buffer.lineForRow(2), "e ");
+        assert.equal(buffer.lineForRow(3), " ");
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 1]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 1]));
+        assert.ok(isEqual(cursor4.getBufferPosition(), [3, 0]));
 
         editor.deleteToBeginningOfSubword();
-        expect(buffer.lineForRow(0)).toBe("");
-        expect(buffer.lineForRow(1)).toBe("viousWord");
-        expect(buffer.lineForRow(2)).toBe("  ");
-        expect(buffer.lineForRow(3)).toBe("");
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 0]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 0]);
-        expect(cursor4.getBufferPosition()).toEqual([2, 1]);
+        assert.equal(buffer.lineForRow(0), "");
+        assert.equal(buffer.lineForRow(1), "viousWord");
+        assert.equal(buffer.lineForRow(2), "  ");
+        assert.equal(buffer.lineForRow(3), "");
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 0]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 0]));
+        assert.ok(isEqual(cursor4.getBufferPosition(), [2, 1]));
       });
     });
 
@@ -2781,24 +2973,24 @@ describe("TextEditor", () => {
         const [cursor1, cursor2, cursor3, cursor4] = editor.getCursors();
 
         editor.deleteToEndOfSubword();
-        expect(buffer.lineForRow(0)).toBe("_");
-        expect(buffer.lineForRow(1)).toBe("PreviousWord ");
-        expect(buffer.lineForRow(2)).toBe("e, ");
-        expect(buffer.lineForRow(3)).toBe("88 ");
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 0]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 2]);
-        expect(cursor4.getBufferPosition()).toEqual([3, 0]);
+        assert.equal(buffer.lineForRow(0), "_");
+        assert.equal(buffer.lineForRow(1), "PreviousWord ");
+        assert.equal(buffer.lineForRow(2), "e, ");
+        assert.equal(buffer.lineForRow(3), "88 ");
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 0]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 2]));
+        assert.ok(isEqual(cursor4.getBufferPosition(), [3, 0]));
 
         editor.deleteToEndOfSubword();
-        expect(buffer.lineForRow(0)).toBe("");
-        expect(buffer.lineForRow(1)).toBe("Word ");
-        expect(buffer.lineForRow(2)).toBe("e,");
-        expect(buffer.lineForRow(3)).toBe(" ");
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 0]);
-        expect(cursor3.getBufferPosition()).toEqual([2, 2]);
-        expect(cursor4.getBufferPosition()).toEqual([3, 0]);
+        assert.equal(buffer.lineForRow(0), "");
+        assert.equal(buffer.lineForRow(1), "Word ");
+        assert.equal(buffer.lineForRow(2), "e,");
+        assert.equal(buffer.lineForRow(3), " ");
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 0]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [2, 2]));
+        assert.ok(isEqual(cursor4.getBufferPosition(), [3, 0]));
       });
     });
 
@@ -2807,7 +2999,7 @@ describe("TextEditor", () => {
         it("selects the entire word", () => {
           editor.setCursorScreenPosition([0, 8]);
           editor.selectWordsContainingCursors();
-          expect(editor.getSelectedText()).toBe("quicksort");
+          assert.equal(editor.getSelectedText(), "quicksort");
         });
       });
 
@@ -2815,15 +3007,15 @@ describe("TextEditor", () => {
         it("selects the word the cursor is on", () => {
           editor.setCursorBufferPosition([0, 4]);
           editor.selectWordsContainingCursors();
-          expect(editor.getSelectedText()).toBe("quicksort");
+          assert.equal(editor.getSelectedText(), "quicksort");
 
           editor.setCursorBufferPosition([0, 3]);
           editor.selectWordsContainingCursors();
-          expect(editor.getSelectedText()).toBe("var");
+          assert.equal(editor.getSelectedText(), "var");
 
           editor.setCursorBufferPosition([1, 22]);
           editor.selectWordsContainingCursors();
-          expect(editor.getSelectedText()).toBe("items");
+          assert.equal(editor.getSelectedText(), "items");
         });
       });
 
@@ -2831,17 +3023,21 @@ describe("TextEditor", () => {
         it("selects the whitespace region", () => {
           editor.setCursorScreenPosition([5, 2]);
           editor.selectWordsContainingCursors();
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [5, 0],
-            [5, 6],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [5, 0],
+              [5, 6],
+            ]),
+          );
 
           editor.setCursorScreenPosition([5, 0]);
           editor.selectWordsContainingCursors();
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [5, 0],
-            [5, 6],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [5, 0],
+              [5, 6],
+            ]),
+          );
         });
       });
 
@@ -2850,27 +3046,30 @@ describe("TextEditor", () => {
           editor.buffer.append("word");
           editor.moveToBottom();
           editor.selectWordsContainingCursors();
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [12, 2],
-            [12, 6],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [12, 2],
+              [12, 6],
+            ]),
+          );
         });
       });
 
-      it("selects words based on the non-word characters configured at the cursor's current scope", () => {
+      it("selects words based on the non-word characters configured at the cursor's current scope", (t) => {
         editor.setText("one-one; 'two-two'; three-three");
 
         editor.setCursorBufferPosition([0, 1]);
         editor.addCursorAtBufferPosition([0, 12]);
 
         const scopeDescriptors = editor.getCursors().map((c) => c.getScopeDescriptor());
-        expect(scopeDescriptors[0].getScopesArray()).toEqual(["source.js"]);
-        expect(scopeDescriptors[1].getScopesArray()).toEqual([
-          "source.js",
-          "string.quoted.single.js",
-        ]);
+        assert.ok(isEqual(scopeDescriptors[0].getScopesArray(), ["source.js"]));
+        assert.ok(
+          isEqual(scopeDescriptors[1].getScopesArray(), ["source.js", "string.quoted.single.js"]),
+        );
 
-        spyOn(editor.getBuffer().getLanguageMode(), "getNonWordCharacters").and.callFake(
+        t.mock.method(
+          editor.getBuffer().getLanguageMode(),
+          "getNonWordCharacters",
           function (position) {
             const result = "/()\"':,.;<>~!@#$%^&*|+=[]{}`?";
             const scopes = this.scopeDescriptorForPosition(position).getScopesArray();
@@ -2884,8 +3083,8 @@ describe("TextEditor", () => {
 
         editor.selectWordsContainingCursors();
 
-        expect(editor.getSelections()[0].getText()).toBe("one");
-        expect(editor.getSelections()[1].getText()).toBe("two-two");
+        assert.equal(editor.getSelections()[0].getText(), "one");
+        assert.equal(editor.getSelections()[1].getText(), "two-two");
       });
     });
 
@@ -2894,37 +3093,37 @@ describe("TextEditor", () => {
         editor.setText("getPreviousWord\n");
         editor.setCursorBufferPosition([0, 1]);
         editor.selectSubwordsContainingCursors();
-        expect(editor.getSelectedText()).toBe("get");
+        assert.equal(editor.getSelectedText(), "get");
 
         editor.setCursorBufferPosition([0, 5]);
         editor.selectSubwordsContainingCursors();
-        expect(editor.getSelectedText()).toBe("Previous");
+        assert.equal(editor.getSelectedText(), "Previous");
 
         editor.setCursorBufferPosition([0, 12]);
         editor.selectSubwordsContainingCursors();
-        expect(editor.getSelectedText()).toBe("Word");
+        assert.equal(editor.getSelectedText(), "Word");
       });
 
       it("selects the subword under the cursor in a snake_case identifier", () => {
         editor.setText("get_previous_word\n");
         editor.setCursorBufferPosition([0, 1]);
         editor.selectSubwordsContainingCursors();
-        expect(editor.getSelectedText()).toBe("get");
+        assert.equal(editor.getSelectedText(), "get");
 
         editor.setCursorBufferPosition([0, 6]);
         editor.selectSubwordsContainingCursors();
-        expect(editor.getSelectedText()).toBe("_previous");
+        assert.equal(editor.getSelectedText(), "_previous");
 
         editor.setCursorBufferPosition([0, 14]);
         editor.selectSubwordsContainingCursors();
-        expect(editor.getSelectedText()).toBe("_word");
+        assert.equal(editor.getSelectedText(), "_word");
       });
 
       it("selects the digit sequence under the cursor", () => {
         editor.setText("version123end\n");
         editor.setCursorBufferPosition([0, 8]);
         editor.selectSubwordsContainingCursors();
-        expect(editor.getSelectedText()).toBe("123");
+        assert.equal(editor.getSelectedText(), "123");
       });
 
       it("handles multiple cursors across different subwords", () => {
@@ -2934,7 +3133,7 @@ describe("TextEditor", () => {
         editor.addCursorAtBufferPosition([0, 12]);
         editor.selectSubwordsContainingCursors();
         const texts = editor.getSelections().map((s) => s.getText());
-        expect(texts).toEqual(["get", "Previous", "Word"]);
+        assert.ok(isEqual(texts, ["get", "Previous", "Word"]));
       });
     });
 
@@ -2946,34 +3145,42 @@ describe("TextEditor", () => {
         editor.selectToFirstCharacterOfLine();
 
         const [cursor1, cursor2] = editor.getCursors();
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-        expect(cursor2.getBufferPosition()).toEqual([1, 2]);
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.ok(isEqual(cursor2.getBufferPosition(), [1, 2]));
 
-        expect(editor.getSelections().length).toBe(2);
+        assert.equal(editor.getSelections().length, 2);
         let [selection1, selection2] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 0],
-          [0, 5],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
-        expect(selection2.getBufferRange()).toEqual([
-          [1, 2],
-          [1, 7],
-        ]);
-        expect(selection2.isReversed()).toBeTruthy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 0],
+            [0, 5],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [1, 2],
+            [1, 7],
+          ]),
+        );
+        assert.ok(selection2.isReversed());
 
         editor.selectToFirstCharacterOfLine();
         [selection1, selection2] = editor.getSelections();
-        expect(selection1.getBufferRange()).toEqual([
-          [0, 0],
-          [0, 5],
-        ]);
-        expect(selection1.isReversed()).toBeTruthy();
-        expect(selection2.getBufferRange()).toEqual([
-          [1, 0],
-          [1, 7],
-        ]);
-        expect(selection2.isReversed()).toBeTruthy();
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [0, 0],
+            [0, 5],
+          ]),
+        );
+        assert.ok(selection1.isReversed());
+        assert.ok(
+          isEqual(selection2.getBufferRange(), [
+            [1, 0],
+            [1, 7],
+          ]),
+        );
+        assert.ok(selection2.isReversed());
       });
     });
 
@@ -3007,8 +3214,11 @@ describe("TextEditor", () => {
           ],
         ]);
 
-        expect(removedSelections).toEqual(discarded);
-        expect(removedCursors).toEqual(discarded.map((each) => each.cursor));
+        assert.deepEqual(removedSelections, discarded);
+        assert.deepEqual(
+          removedCursors,
+          discarded.map((each) => each.cursor),
+        );
       });
 
       it("clears existing selections and creates selections for each of the given ranges", () => {
@@ -3022,16 +3232,18 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [2, 2],
-            [3, 3],
-          ],
-          [
-            [4, 4],
-            [5, 5],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [2, 2],
+              [3, 3],
+            ],
+            [
+              [4, 4],
+              [5, 5],
+            ],
+          ]),
+        );
 
         editor.setSelectedBufferRanges([
           [
@@ -3039,12 +3251,14 @@ describe("TextEditor", () => {
             [6, 6],
           ],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [5, 5],
-            [6, 6],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [5, 5],
+              [6, 6],
+            ],
+          ]),
+        );
       });
 
       it("merges intersecting selections", () => {
@@ -3058,12 +3272,14 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [2, 2],
-            [5, 5],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [2, 2],
+              [5, 5],
+            ],
+          ]),
+        );
       });
 
       it("does not merge non-empty adjacent selections", () => {
@@ -3077,16 +3293,18 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [2, 2],
-            [3, 3],
-          ],
-          [
-            [3, 3],
-            [5, 5],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [2, 2],
+              [3, 3],
+            ],
+            [
+              [3, 3],
+              [5, 5],
+            ],
+          ]),
+        );
       });
 
       it("recycles existing selection instances", () => {
@@ -3103,11 +3321,13 @@ describe("TextEditor", () => {
         ]);
 
         const [selection1] = editor.getSelections();
-        expect(selection1).toBe(selection);
-        expect(selection1.getBufferRange()).toEqual([
-          [2, 2],
-          [3, 3],
-        ]);
+        assert.equal(selection1, selection);
+        assert.ok(
+          isEqual(selection1.getBufferRange(), [
+            [2, 2],
+            [3, 3],
+          ]),
+        );
       });
 
       describe("when the 'preserveFolds' option is false (the default)", () => {
@@ -3131,16 +3351,16 @@ describe("TextEditor", () => {
               [7, 7],
             ],
           ]);
-          expect(editor.isFoldedAtScreenRow(1)).toBeFalsy();
-          expect(editor.isFoldedAtScreenRow(2)).toBeFalsy();
-          expect(editor.isFoldedAtScreenRow(6)).toBeFalsy();
-          expect(editor.isFoldedAtScreenRow(10)).toBeTruthy();
+          assert.ok(!editor.isFoldedAtScreenRow(1));
+          assert.ok(!editor.isFoldedAtScreenRow(2));
+          assert.ok(!editor.isFoldedAtScreenRow(6));
+          assert.ok(editor.isFoldedAtScreenRow(10));
 
           editor.setSelectedBufferRange([
             [10, 0],
             [12, 0],
           ]);
-          expect(editor.isFoldedAtScreenRow(10)).toBeTruthy();
+          assert.ok(editor.isFoldedAtScreenRow(10));
         });
       });
 
@@ -3167,8 +3387,8 @@ describe("TextEditor", () => {
               preserveFolds: true,
             },
           );
-          expect(editor.isFoldedAtBufferRow(1)).toBeTruthy();
-          expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
+          assert.ok(editor.isFoldedAtBufferRow(1));
+          assert.ok(editor.isFoldedAtBufferRow(6));
         });
       });
     });
@@ -3199,11 +3419,16 @@ describe("TextEditor", () => {
           ],
         ]);
 
-        expect(removedSelections).toEqual(discarded);
-        expect(removedCursors).toEqual(discarded.map((each) => each.cursor));
+        assert.deepEqual(removedSelections, discarded);
+        assert.deepEqual(
+          removedCursors,
+          discarded.map((each) => each.cursor),
+        );
       });
 
-      beforeEach(() => editor.foldBufferRow(4));
+      beforeEach(() => {
+        return editor.foldBufferRow(4);
+      });
 
       it("clears existing selections and creates selections for each of the given ranges", () => {
         editor.setSelectedScreenRanges([
@@ -3216,16 +3441,18 @@ describe("TextEditor", () => {
             [5, 7],
           ],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [3, 4],
-            [3, 7],
-          ],
-          [
-            [8, 4],
-            [8, 7],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [3, 4],
+              [3, 7],
+            ],
+            [
+              [8, 4],
+              [8, 7],
+            ],
+          ]),
+        );
 
         editor.setSelectedScreenRanges([
           [
@@ -3233,12 +3460,14 @@ describe("TextEditor", () => {
             [6, 4],
           ],
         ]);
-        expect(editor.getSelectedScreenRanges()).toEqual([
-          [
-            [6, 2],
-            [6, 4],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedScreenRanges(), [
+            [
+              [6, 2],
+              [6, 4],
+            ],
+          ]),
+        );
       });
 
       it("merges intersecting selections and unfolds the fold which contain them", () => {
@@ -3255,12 +3484,14 @@ describe("TextEditor", () => {
             [5, 5],
           ],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [2, 2],
-            [5, 5],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [2, 2],
+              [5, 5],
+            ],
+          ]),
+        );
       });
 
       it("recycles existing selection instances", () => {
@@ -3277,11 +3508,13 @@ describe("TextEditor", () => {
         ]);
 
         const [selection1] = editor.getSelections();
-        expect(selection1).toBe(selection);
-        expect(selection1.getScreenRange()).toEqual([
-          [2, 2],
-          [3, 4],
-        ]);
+        assert.equal(selection1, selection);
+        assert.ok(
+          isEqual(selection1.getScreenRange(), [
+            [2, 2],
+            [3, 4],
+          ]),
+        );
       });
     });
 
@@ -3292,14 +3525,18 @@ describe("TextEditor", () => {
             [0, 1],
             [3, 3],
           ]);
-          expect(editor.selectMarker(marker)).toEqual([
-            [0, 1],
-            [3, 3],
-          ]);
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [0, 1],
-            [3, 3],
-          ]);
+          assert.ok(
+            isEqual(editor.selectMarker(marker), [
+              [0, 1],
+              [3, 3],
+            ]),
+          );
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [0, 1],
+              [3, 3],
+            ]),
+          );
         });
       });
 
@@ -3310,11 +3547,13 @@ describe("TextEditor", () => {
             [3, 3],
           ]);
           marker.destroy();
-          expect(editor.selectMarker(marker)).toBeFalsy();
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [0, 0],
-            [0, 0],
-          ]);
+          assert.ok(!editor.selectMarker(marker));
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [0, 0],
+              [0, 0],
+            ]),
+          );
         });
       });
     });
@@ -3325,16 +3564,18 @@ describe("TextEditor", () => {
           [3, 4],
           [5, 6],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 0],
-            [0, 0],
-          ],
-          [
-            [3, 4],
-            [5, 6],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 0],
+              [0, 0],
+            ],
+            [
+              [3, 4],
+              [5, 6],
+            ],
+          ]),
+        );
       });
     });
 
@@ -3350,24 +3591,26 @@ describe("TextEditor", () => {
             [3, 34],
           ]);
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 16],
-              [3, 21],
-            ],
-            [
-              [3, 25],
-              [3, 34],
-            ],
-            [
-              [4, 16],
-              [4, 21],
-            ],
-            [
-              [4, 25],
-              [4, 29],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 16],
+                [3, 21],
+              ],
+              [
+                [3, 25],
+                [3, 34],
+              ],
+              [
+                [4, 16],
+                [4, 21],
+              ],
+              [
+                [4, 25],
+                [4, 29],
+              ],
+            ]),
+          );
         });
 
         it("skips lines that are too short to create a non-empty selection", () => {
@@ -3376,16 +3619,18 @@ describe("TextEditor", () => {
             [3, 38],
           ]);
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 31],
-              [3, 38],
-            ],
-            [
-              [6, 31],
-              [6, 38],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 31],
+                [3, 38],
+              ],
+              [
+                [6, 31],
+                [6, 38],
+              ],
+            ]),
+          );
         });
 
         it("honors the original selection's range (goal range) when adding across shorter lines", () => {
@@ -3396,24 +3641,26 @@ describe("TextEditor", () => {
           editor.addSelectionBelow();
           editor.addSelectionBelow();
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 22],
-              [3, 38],
-            ],
-            [
-              [4, 22],
-              [4, 29],
-            ],
-            [
-              [5, 22],
-              [5, 30],
-            ],
-            [
-              [6, 22],
-              [6, 38],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 22],
+                [3, 38],
+              ],
+              [
+                [4, 22],
+                [4, 29],
+              ],
+              [
+                [5, 22],
+                [5, 30],
+              ],
+              [
+                [6, 22],
+                [6, 38],
+              ],
+            ]),
+          );
         });
 
         it("clears selection goal ranges when the selection changes", () => {
@@ -3424,41 +3671,45 @@ describe("TextEditor", () => {
           editor.addSelectionBelow();
           editor.selectLeft();
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 22],
-              [3, 37],
-            ],
-            [
-              [4, 22],
-              [4, 29],
-            ],
-            [
-              [5, 22],
-              [5, 28],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 22],
+                [3, 37],
+              ],
+              [
+                [4, 22],
+                [4, 29],
+              ],
+              [
+                [5, 22],
+                [5, 28],
+              ],
+            ]),
+          );
 
           // goal range from previous add selection is honored next time
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 22],
-              [3, 37],
-            ],
-            [
-              [4, 22],
-              [4, 29],
-            ],
-            [
-              [5, 22],
-              [5, 30],
-            ], // select to end of line 5 because line 4's goal range was reset by line 3 previously
-            [
-              [6, 22],
-              [6, 28],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 22],
+                [3, 37],
+              ],
+              [
+                [4, 22],
+                [4, 29],
+              ],
+              [
+                [5, 22],
+                [5, 30],
+              ], // select to end of line 5 because line 4's goal range was reset by line 3 previously
+              [
+                [6, 22],
+                [6, 28],
+              ],
+            ]),
+          );
         });
 
         it("can add selections to soft-wrapped line segments", () => {
@@ -3471,16 +3722,18 @@ describe("TextEditor", () => {
             [3, 15],
           ]);
           editor.addSelectionBelow();
-          expect(editor.getSelectedScreenRanges()).toEqual([
-            [
-              [3, 10],
-              [3, 15],
-            ],
-            [
-              [4, 10],
-              [4, 15],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedScreenRanges(), [
+              [
+                [3, 10],
+                [3, 15],
+              ],
+              [
+                [4, 10],
+                [4, 15],
+              ],
+            ]),
+          );
         });
 
         it("takes atomic tokens into account", async () => {
@@ -3492,16 +3745,18 @@ describe("TextEditor", () => {
             [2, 3],
           ]);
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [2, 1],
-              [2, 3],
-            ],
-            [
-              [3, 1],
-              [3, 2],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [2, 1],
+                [2, 3],
+              ],
+              [
+                [3, 1],
+                [3, 2],
+              ],
+            ]),
+          );
         });
       });
 
@@ -3517,32 +3772,36 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([3, 0]);
             editor.addSelectionBelow();
 
-            expect(editor.getSelectedScreenRanges()).toEqual([
-              [
-                [3, 0],
-                [3, 0],
-              ],
-              [
-                [4, 4],
-                [4, 4],
-              ],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedScreenRanges(), [
+                [
+                  [3, 0],
+                  [3, 0],
+                ],
+                [
+                  [4, 4],
+                  [4, 4],
+                ],
+              ]),
+            );
           });
 
           it("does not skip them if they're shorter than the current column", () => {
             editor.setCursorScreenPosition([3, 37]);
             editor.addSelectionBelow();
 
-            expect(editor.getSelectedScreenRanges()).toEqual([
-              [
-                [3, 37],
-                [3, 37],
-              ],
-              [
-                [4, 26],
-                [4, 26],
-              ],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedScreenRanges(), [
+                [
+                  [3, 37],
+                  [3, 37],
+                ],
+                [
+                  [4, 26],
+                  [4, 26],
+                ],
+              ]),
+            );
           });
         });
 
@@ -3551,54 +3810,60 @@ describe("TextEditor", () => {
           editor.addSelectionBelow();
           editor.addSelectionBelow();
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 36],
-              [3, 36],
-            ],
-            [
-              [4, 29],
-              [4, 29],
-            ],
-            [
-              [5, 30],
-              [5, 30],
-            ],
-            [
-              [6, 36],
-              [6, 36],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 36],
+                [3, 36],
+              ],
+              [
+                [4, 29],
+                [4, 29],
+              ],
+              [
+                [5, 30],
+                [5, 30],
+              ],
+              [
+                [6, 36],
+                [6, 36],
+              ],
+            ]),
+          );
         });
 
         it("skips empty lines when the column is non-zero", () => {
           editor.setCursorBufferPosition([9, 4]);
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [9, 4],
-              [9, 4],
-            ],
-            [
-              [11, 4],
-              [11, 4],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [9, 4],
+                [9, 4],
+              ],
+              [
+                [11, 4],
+                [11, 4],
+              ],
+            ]),
+          );
         });
 
         it("does not skip empty lines when the column is zero", () => {
           editor.setCursorBufferPosition([9, 0]);
           editor.addSelectionBelow();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [9, 0],
-              [9, 0],
-            ],
-            [
-              [10, 0],
-              [10, 0],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [9, 0],
+                [9, 0],
+              ],
+              [
+                [10, 0],
+                [10, 0],
+              ],
+            ]),
+          );
         });
       });
 
@@ -3614,7 +3879,7 @@ describe("TextEditor", () => {
         editor.addSelectionBelow();
         editor.addSelectionBelow();
         editor.addSelectionBelow();
-        expect(addedSelectionCount).toBe(3);
+        assert.equal(addedSelectionCount, 3);
       });
     });
 
@@ -3630,24 +3895,26 @@ describe("TextEditor", () => {
             [3, 44],
           ]);
           editor.addSelectionAbove();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 16],
-              [3, 21],
-            ],
-            [
-              [3, 37],
-              [3, 44],
-            ],
-            [
-              [2, 16],
-              [2, 21],
-            ],
-            [
-              [2, 37],
-              [2, 40],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 16],
+                [3, 21],
+              ],
+              [
+                [3, 37],
+                [3, 44],
+              ],
+              [
+                [2, 16],
+                [2, 21],
+              ],
+              [
+                [2, 37],
+                [2, 40],
+              ],
+            ]),
+          );
         });
 
         it("skips lines that are too short to create a non-empty selection", () => {
@@ -3656,16 +3923,18 @@ describe("TextEditor", () => {
             [6, 38],
           ]);
           editor.addSelectionAbove();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [6, 31],
-              [6, 38],
-            ],
-            [
-              [3, 31],
-              [3, 38],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [6, 31],
+                [6, 38],
+              ],
+              [
+                [3, 31],
+                [3, 38],
+              ],
+            ]),
+          );
         });
 
         it("honors the original selection's range (goal range) when adding across shorter lines", () => {
@@ -3676,24 +3945,26 @@ describe("TextEditor", () => {
           editor.addSelectionAbove();
           editor.addSelectionAbove();
           editor.addSelectionAbove();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [6, 22],
-              [6, 38],
-            ],
-            [
-              [5, 22],
-              [5, 30],
-            ],
-            [
-              [4, 22],
-              [4, 29],
-            ],
-            [
-              [3, 22],
-              [3, 38],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [6, 22],
+                [6, 38],
+              ],
+              [
+                [5, 22],
+                [5, 30],
+              ],
+              [
+                [4, 22],
+                [4, 29],
+              ],
+              [
+                [3, 22],
+                [3, 38],
+              ],
+            ]),
+          );
         });
 
         it("can add selections to soft-wrapped line segments", () => {
@@ -3706,16 +3977,18 @@ describe("TextEditor", () => {
             [4, 15],
           ]);
           editor.addSelectionAbove();
-          expect(editor.getSelectedScreenRanges()).toEqual([
-            [
-              [4, 10],
-              [4, 15],
-            ],
-            [
-              [3, 10],
-              [3, 15],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedScreenRanges(), [
+              [
+                [4, 10],
+                [4, 15],
+              ],
+              [
+                [3, 10],
+                [3, 15],
+              ],
+            ]),
+          );
         });
 
         it("takes atomic tokens into account", async () => {
@@ -3727,16 +4000,18 @@ describe("TextEditor", () => {
             [3, 2],
           ]);
           editor.addSelectionAbove();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [3, 1],
-              [3, 2],
-            ],
-            [
-              [2, 1],
-              [2, 3],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [3, 1],
+                [3, 2],
+              ],
+              [
+                [2, 1],
+                [2, 3],
+              ],
+            ]),
+          );
         });
       });
 
@@ -3752,32 +4027,36 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([5, 0]);
             editor.addSelectionAbove();
 
-            expect(editor.getSelectedScreenRanges()).toEqual([
-              [
-                [5, 0],
-                [5, 0],
-              ],
-              [
-                [4, 4],
-                [4, 4],
-              ],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedScreenRanges(), [
+                [
+                  [5, 0],
+                  [5, 0],
+                ],
+                [
+                  [4, 4],
+                  [4, 4],
+                ],
+              ]),
+            );
           });
 
           it("does not skip them if they're shorter than the current column", () => {
             editor.setCursorScreenPosition([5, 29]);
             editor.addSelectionAbove();
 
-            expect(editor.getSelectedScreenRanges()).toEqual([
-              [
-                [5, 29],
-                [5, 29],
-              ],
-              [
-                [4, 26],
-                [4, 26],
-              ],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedScreenRanges(), [
+                [
+                  [5, 29],
+                  [5, 29],
+                ],
+                [
+                  [4, 26],
+                  [4, 26],
+                ],
+              ]),
+            );
           });
         });
 
@@ -3786,54 +4065,60 @@ describe("TextEditor", () => {
           editor.addSelectionAbove();
           editor.addSelectionAbove();
           editor.addSelectionAbove();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [6, 36],
-              [6, 36],
-            ],
-            [
-              [5, 30],
-              [5, 30],
-            ],
-            [
-              [4, 29],
-              [4, 29],
-            ],
-            [
-              [3, 36],
-              [3, 36],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [6, 36],
+                [6, 36],
+              ],
+              [
+                [5, 30],
+                [5, 30],
+              ],
+              [
+                [4, 29],
+                [4, 29],
+              ],
+              [
+                [3, 36],
+                [3, 36],
+              ],
+            ]),
+          );
         });
 
         it("skips empty lines when the column is non-zero", () => {
           editor.setCursorBufferPosition([11, 4]);
           editor.addSelectionAbove();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [11, 4],
-              [11, 4],
-            ],
-            [
-              [9, 4],
-              [9, 4],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [11, 4],
+                [11, 4],
+              ],
+              [
+                [9, 4],
+                [9, 4],
+              ],
+            ]),
+          );
         });
 
         it("does not skip empty lines when the column is zero", () => {
           editor.setCursorBufferPosition([10, 0]);
           editor.addSelectionAbove();
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [10, 0],
-              [10, 0],
-            ],
-            [
-              [9, 0],
-              [9, 0],
-            ],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [10, 0],
+                [10, 0],
+              ],
+              [
+                [9, 0],
+                [9, 0],
+              ],
+            ]),
+          );
         });
       });
 
@@ -3849,7 +4134,7 @@ describe("TextEditor", () => {
         editor.addSelectionAbove();
         editor.addSelectionAbove();
         editor.addSelectionAbove();
-        expect(addedSelectionCount).toBe(3);
+        assert.equal(addedSelectionCount, 3);
       });
     });
 
@@ -3860,48 +4145,54 @@ describe("TextEditor", () => {
           [2, 4],
         ]);
         editor.splitSelectionsIntoLines();
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 3],
-            [0, 29],
-          ],
-          [
-            [1, 0],
-            [1, 30],
-          ],
-          [
-            [2, 0],
-            [2, 4],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 3],
+              [0, 29],
+            ],
+            [
+              [1, 0],
+              [1, 30],
+            ],
+            [
+              [2, 0],
+              [2, 4],
+            ],
+          ]),
+        );
 
         editor.setSelectedBufferRange([
           [0, 3],
           [1, 10],
         ]);
         editor.splitSelectionsIntoLines();
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 3],
-            [0, 29],
-          ],
-          [
-            [1, 0],
-            [1, 10],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 3],
+              [0, 29],
+            ],
+            [
+              [1, 0],
+              [1, 10],
+            ],
+          ]),
+        );
 
         editor.setSelectedBufferRange([
           [0, 0],
           [0, 3],
         ]);
         editor.splitSelectionsIntoLines();
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 0],
-            [0, 3],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 0],
+              [0, 3],
+            ],
+          ]),
+        );
       });
     });
 
@@ -3919,8 +4210,8 @@ describe("TextEditor", () => {
       const markerIndex = () => editor.selectionsMarkerLayer.bufferMarkerLayer.index;
       const sorted = () => editor.getSelections().sort((a, b) => a.compare(b));
 
-      it("follows the index order through an edit, undo and redo", () => {
-        const order = spyOn(markerIndex(), "snapshotUniqueStartOrder").and.callThrough();
+      it("follows the index order through an edit, undo and redo", (t) => {
+        const order = t.mock.method(markerIndex(), "snapshotUniqueStartOrder");
         const creationOrder = editor.getSelections().map(({ marker }) => marker.id);
         for (const edit of [
           () => {},
@@ -3929,13 +4220,16 @@ describe("TextEditor", () => {
           () => editor.redo(),
         ]) {
           edit();
-          expect(editor.getSelectionsOrderedByBufferPosition()).toEqual(sorted());
-          expect(editor.getSelections().map(({ marker }) => marker.id)).toEqual(creationOrder);
+          assert.ok(isEqual(editor.getSelectionsOrderedByBufferPosition(), sorted()));
+          assert.deepEqual(
+            editor.getSelections().map(({ marker }) => marker.id),
+            creationOrder,
+          );
         }
-        expect(order).toHaveBeenCalled();
+        assert.notEqual(order.mock.callCount(), 0);
       });
 
-      it("keeps the original comparison when selections share a start", () => {
+      it("keeps the original comparison when selections share a start", (t) => {
         const shorter = editor.getSelections()[0];
         const longer = editor.getSelections()[1];
         editor.avoidMergingSelections(() => {
@@ -3948,18 +4242,18 @@ describe("TextEditor", () => {
             [0, 2],
           ]);
         });
-        const order = spyOn(markerIndex(), "snapshotUniqueStartOrder").and.callThrough();
+        const order = t.mock.method(markerIndex(), "snapshotUniqueStartOrder");
         const selections = editor.getSelectionsOrderedByBufferPosition();
-        expect(order).toHaveBeenCalled();
-        expect(selections.slice(0, 2)).toEqual([longer, shorter]);
-        expect(selections).toEqual(sorted());
+        assert.notEqual(order.mock.callCount(), 0);
+        assert.ok(isEqual(selections.slice(0, 2), [longer, shorter]));
+        assert.deepEqual(selections, sorted());
       });
 
-      it("sorts the current ranges if the index snapshot changes before use", () => {
+      it("sorts the current ranges if the index snapshot changes before use", (t) => {
         const index = markerIndex();
         const read = index.snapshotUniqueStartOrder.bind(index);
         const selection = editor.getSelections()[0];
-        spyOn(index, "snapshotUniqueStartOrder").and.callFake(() => {
+        t.mock.method(index, "snapshotUniqueStartOrder", () => {
           const snapshot = read();
           editor.avoidMergingSelections(() =>
             selection.setBufferRange([
@@ -3967,12 +4261,12 @@ describe("TextEditor", () => {
               [0, 0],
             ]),
           );
-          expect(snapshot.isCurrent()).toBeFalse();
+          assert.equal(snapshot.isCurrent(), false);
           return snapshot;
         });
         const selections = editor.getSelectionsOrderedByBufferPosition();
-        expect(selections[0]).toBe(selection);
-        expect(selections).toEqual(sorted());
+        assert.equal(selections[0], selection);
+        assert.deepEqual(selections, sorted());
       });
     });
 
@@ -3987,8 +4281,8 @@ describe("TextEditor", () => {
     };
 
     describe("::avoidMergingSelections(fn)", () => {
-      it("suppresses merging for the callback and never sorts the selections", () => {
-        const sorts = spyOn(editor, "getSelectionsOrderedByBufferPosition").and.callThrough();
+      it("suppresses merging for the callback and never sorts the selections", (t) => {
+        const sorts = t.mock.method(editor, "getSelectionsOrderedByBufferPosition");
         let suppressedInside = null;
 
         editor.avoidMergingSelections(() => {
@@ -4005,20 +4299,22 @@ describe("TextEditor", () => {
           ]);
         });
 
-        expect(suppressedInside).toBe(true);
-        expect(editor.suppressSelectionMerging).toBe(false);
-        expect(sorts.calls.count()).toBe(0);
+        assert.equal(suppressedInside, true);
+        assert.equal(editor.suppressSelectionMerging, false);
+        assert.equal(sorts.mock.callCount(), 0);
         // The overlap survives: nothing merged during, nothing merged after.
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [1, 2],
-            [1, 6],
-          ],
-          [
-            [1, 4],
-            [1, 8],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [1, 2],
+              [1, 6],
+            ],
+            [
+              [1, 4],
+              [1, 8],
+            ],
+          ]),
+        );
       });
 
       it("still leaves one selection when the callback destroys them all", () => {
@@ -4039,7 +4335,7 @@ describe("TextEditor", () => {
 
         // The raw list, not getSelections(): the getter resurrects on read,
         // which is exactly what this spec must not lean on.
-        expect(editor.selections.length).toBe(1);
+        assert.equal(editor.selections.length, 1);
       });
 
       it("short-circuits when merging is already suppressed", () => {
@@ -4049,10 +4345,10 @@ describe("TextEditor", () => {
             innerRan = true;
           });
           // The inner call must not have cleared the outer suppression.
-          expect(editor.suppressSelectionMerging).toBe(true);
+          assert.equal(editor.suppressSelectionMerging, true);
         });
-        expect(innerRan).toBe(true);
-        expect(editor.suppressSelectionMerging).toBe(false);
+        assert.equal(innerRan, true);
+        assert.equal(editor.suppressSelectionMerging, false);
       });
 
       it("restores merging when the callback throws, without resurrecting", () => {
@@ -4067,27 +4363,27 @@ describe("TextEditor", () => {
           ],
         ]);
 
-        expect(() => {
+        assert.throws(() => {
           editor.avoidMergingSelections(() => {
             for (const selection of editor.getSelections()) selection.destroy();
             throw new Error("from the callback");
           });
-        }).toThrow();
+        });
 
-        expect(editor.suppressSelectionMerging).toBe(false);
-        expect(editor.selections.length).toBe(0);
+        assert.equal(editor.suppressSelectionMerging, false);
+        assert.equal(editor.selections.length, 0);
       });
     });
 
     describe("::mergeIntersectingSelections(fn)", () => {
       it("restores merging when the suppressed callback throws", () => {
-        expect(() => {
+        assert.throws(() => {
           editor.mergeIntersectingSelections(() => {
             throw new Error("from the callback");
           });
-        }).toThrow();
+        });
 
-        expect(editor.suppressSelectionMerging).toBe(false);
+        assert.equal(editor.suppressSelectionMerging, false);
 
         // And merging still works afterwards rather than being dead for the
         // rest of this editor's life.
@@ -4101,12 +4397,14 @@ describe("TextEditor", () => {
             [1, 8],
           ],
         ]);
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [1, 2],
-            [1, 8],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [1, 2],
+              [1, 8],
+            ],
+          ]),
+        );
       });
     });
 
@@ -4120,14 +4418,15 @@ describe("TextEditor", () => {
         const endRow = editor.getScreenLineCount() - 1;
         const entries = editor.bufferRangesForScreenColumnBlock(startRow, endRow, 2, 9);
 
-        expect(entries.length).toBe(endRow - startRow + 1);
+        assert.equal(entries.length, endRow - startRow + 1);
         for (let row = startRow; row <= endRow; row++) {
           const bufferRange = editor.bufferRangeForScreenRange([
             [row, 2],
             [row, 9],
           ]);
-          expect(entries[row - startRow].bufferRange).toEqual(bufferRange, `row ${row}`);
-          expect(entries[row - startRow].screenColumn).toBe(
+          assert.ok(isEqual(entries[row - startRow].bufferRange, bufferRange), `row ${row}`);
+          assert.equal(
+            entries[row - startRow].screenColumn,
             bufferRange.isEmpty()
               ? editor.screenPositionForBufferPosition(bufferRange.start).column
               : null,
@@ -4155,7 +4454,7 @@ describe("TextEditor", () => {
             ]),
           );
         }
-        expect(editor.getSelections()).toEqual(selections);
+        assert.deepEqual(editor.getSelections(), selections);
         return selections;
       };
 
@@ -4172,13 +4471,15 @@ describe("TextEditor", () => {
 
         editor.destroySelections([selections[1], selections[2]]);
 
-        expect(events).toEqual([
-          ["cursor", selections[1]],
-          ["selection", selections[1]],
-          ["cursor", selections[2]],
-          ["selection", selections[2]],
-        ]);
-        expect(editor.getSelections()).toEqual([selections[0], selections[3]]);
+        assert.ok(
+          isEqual(events, [
+            ["cursor", selections[1]],
+            ["selection", selections[1]],
+            ["cursor", selections[2]],
+            ["selection", selections[2]],
+          ]),
+        );
+        assert.ok(isEqual(editor.getSelections(), [selections[0], selections[3]]));
       });
 
       it("compacts the lists in place rather than replacing them", () => {
@@ -4189,10 +4490,10 @@ describe("TextEditor", () => {
 
         editor.destroySelections([selections[1], selections[2]]);
 
-        expect(editor.selections).toBe(selectionList);
-        expect(editor.cursors).toBe(cursorList);
-        expect(selectionList).toEqual([selections[0], selections[3]]);
-        expect(cursorList).toEqual([selections[0].cursor, selections[3].cursor]);
+        assert.equal(editor.selections, selectionList);
+        assert.equal(editor.cursors, cursorList);
+        assert.ok(isEqual(selectionList, [selections[0], selections[3]]));
+        assert.ok(isEqual(cursorList, [selections[0].cursor, selections[3].cursor]));
       });
 
       it("shows only live survivors to a removal subscriber", () => {
@@ -4211,14 +4512,17 @@ describe("TextEditor", () => {
 
         editor.destroySelections([selections[1], selections[2], selections[3]]);
 
-        expect(seen.length).toBe(6);
+        assert.equal(seen.length, 6);
         for (const snapshot of seen) {
-          expect(snapshot.selections).toEqual(survivors);
-          expect(snapshot.cursors).toEqual(survivors.map((each) => each.cursor));
-          expect(snapshot.fromGetter).toEqual(survivors);
+          assert.deepEqual(snapshot.selections, survivors);
+          assert.deepEqual(
+            snapshot.cursors,
+            survivors.map((each) => each.cursor),
+          );
+          assert.deepEqual(snapshot.fromGetter, survivors);
           for (const selection of snapshot.selections) {
-            expect(selection.destroyed).toBeFalsy();
-            expect(selection.marker.isDestroyed()).toBe(false);
+            assert.ok(!selection.destroyed);
+            assert.equal(selection.marker.isDestroyed(), false);
           }
         }
       });
@@ -4229,11 +4533,13 @@ describe("TextEditor", () => {
 
         editor.destroySelections([selections[1]]);
 
-        expect(events).toEqual([
-          ["cursor", selections[1]],
-          ["selection", selections[1]],
-        ]);
-        expect(editor.getSelections()).toEqual([selections[0], selections[2]]);
+        assert.ok(
+          isEqual(events, [
+            ["cursor", selections[1]],
+            ["selection", selections[1]],
+          ]),
+        );
+        assert.ok(isEqual(editor.getSelections(), [selections[0], selections[2]]));
       });
 
       it("still removes a selection destroyed from inside a removal event", () => {
@@ -4247,8 +4553,8 @@ describe("TextEditor", () => {
 
         editor.destroySelections([selections[1], selections[2], selections[3]]);
 
-        expect(editor.getSelections()).toEqual([selections[4]]);
-        expect(editor.selections).toEqual([selections[4]]);
+        assert.ok(isEqual(editor.getSelections(), [selections[4]]));
+        assert.ok(isEqual(editor.selections, [selections[4]]));
       });
 
       it("ignores selections that are already destroyed", () => {
@@ -4258,27 +4564,29 @@ describe("TextEditor", () => {
 
         editor.destroySelections([selections[1], selections[2], selections[3]]);
 
-        expect(events).toEqual([
-          ["cursor", selections[2]],
-          ["selection", selections[2]],
-          ["cursor", selections[3]],
-          ["selection", selections[3]],
-        ]);
-        expect(editor.getSelections()).toEqual([selections[0]]);
+        assert.ok(
+          isEqual(events, [
+            ["cursor", selections[2]],
+            ["selection", selections[2]],
+            ["cursor", selections[3]],
+            ["selection", selections[3]],
+          ]),
+        );
+        assert.ok(isEqual(editor.getSelections(), [selections[0]]));
       });
 
-      it("rescans the lists once for the batch and once per lone removal", () => {
+      it("rescans the lists once for the batch and once per lone removal", (t) => {
         // The discriminator between the linear and the quadratic shape, with no
         // clock in it: `_.remove` is the indexOf-and-splice pair, and a batch
         // must not reach it at all.
         const selections = addSelections(4);
-        const removes = spyOn(_, "remove").and.callThrough();
+        const removes = t.mock.method(_, "remove");
 
         editor.destroySelections([selections[1], selections[2]]);
-        expect(removes.calls.count()).toBe(0);
+        assert.equal(removes.mock.callCount(), 0);
 
         selections[3].destroy();
-        expect(removes.calls.count()).toBe(2);
+        assert.equal(removes.mock.callCount(), 2);
       });
     });
 
@@ -4301,10 +4609,13 @@ describe("TextEditor", () => {
         const discarded = editor.getSelections().slice(0, -1);
         const { removedSelections, removedCursors } = recordBulkRemovals();
 
-        expect(editor.consolidateSelections()).toBe(true);
+        assert.equal(editor.consolidateSelections(), true);
 
-        expect(removedSelections).toEqual(discarded);
-        expect(removedCursors).toEqual(discarded.map((each) => each.cursor));
+        assert.deepEqual(removedSelections, discarded);
+        assert.deepEqual(
+          removedCursors,
+          discarded.map((each) => each.cursor),
+        );
       });
 
       const makeMultipleSelections = () => {
@@ -4324,7 +4635,7 @@ describe("TextEditor", () => {
           [1, 6],
           [1, 10],
         ]);
-        expect(editor.getSelections()).toEqual([selection, selection2, selection3, selection4]);
+        assert.ok(isEqual(editor.getSelections(), [selection, selection2, selection3, selection4]));
         return [selection, selection2, selection3, selection4];
       };
 
@@ -4335,18 +4646,20 @@ describe("TextEditor", () => {
         const autoscrollEvents = [];
         editor.onDidRequestAutoscroll((event) => autoscrollEvents.push(event));
 
-        expect(editor.consolidateSelections()).toBeTruthy();
-        expect(editor.getSelections()).toEqual([lastSelection]);
-        expect(lastSelection.isEmpty()).toBeFalsy();
-        expect(editor.consolidateSelections()).toBeFalsy();
-        expect(editor.getSelections()).toEqual([lastSelection]);
+        assert.ok(editor.consolidateSelections());
+        assert.ok(isEqual(editor.getSelections(), [lastSelection]));
+        assert.ok(!lastSelection.isEmpty());
+        assert.ok(!editor.consolidateSelections());
+        assert.ok(isEqual(editor.getSelections(), [lastSelection]));
 
-        expect(autoscrollEvents).toEqual([
-          {
-            screenRange: lastSelection.getScreenRange(),
-            options: { mode: [0, 100], reversed: false },
-          },
-        ]);
+        assert.ok(
+          isEqual(autoscrollEvents, [
+            {
+              screenRange: lastSelection.getScreenRange(),
+              options: { mode: [0, 100], reversed: false },
+            },
+          ]),
+        );
       });
     });
 
@@ -4360,23 +4673,23 @@ describe("TextEditor", () => {
       it("clears the selection", () => {
         makeSelection();
         editor.moveDown();
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.ok(selection.isEmpty());
 
         makeSelection();
         editor.moveUp();
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.ok(selection.isEmpty());
 
         makeSelection();
         editor.moveLeft();
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.ok(selection.isEmpty());
 
         makeSelection();
         editor.moveRight();
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.ok(selection.isEmpty());
 
         makeSelection();
         editor.setCursorScreenPosition([3, 3]);
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.ok(selection.isEmpty());
       });
     });
 
@@ -4384,7 +4697,7 @@ describe("TextEditor", () => {
       lumine.workspace.getActivePane().splitRight();
       const editor2 = await lumine.workspace.open(editor.getPath());
 
-      expect(editor2.getText()).toBe(editor.getText());
+      assert.equal(editor2.getText(), editor.getText());
       editor.setSelectedBufferRanges([
         [
           [1, 2],
@@ -4405,7 +4718,7 @@ describe("TextEditor", () => {
           [2, 1],
         ],
       ]);
-      expect(editor2.getSelectedBufferRanges()).not.toEqual(editor.getSelectedBufferRanges());
+      assert.ok(!isEqual(editor2.getSelectedBufferRanges(), editor.getSelectedBufferRanges()));
     });
   });
 
@@ -4414,33 +4727,36 @@ describe("TextEditor", () => {
       it("moves the line under the cursor up", () => {
         editor.setCursorBufferPosition([1, 0]);
         editor.moveLineUp();
-        expect(
+        assert.equal(
           editor.getTextInBufferRange([
             [0, 0],
             [0, 30],
           ]),
-        ).toBe("  var sort = function(items) {");
-        expect(editor.indentationForBufferRow(0)).toBe(1);
-        expect(editor.indentationForBufferRow(1)).toBe(0);
+          "  var sort = function(items) {",
+        );
+        assert.equal(editor.indentationForBufferRow(0), 1);
+        assert.equal(editor.indentationForBufferRow(1), 0);
       });
 
       it("updates the line's indentation when the the autoIndent setting is true", async () => {
         editor.update({ autoIndent: true });
         editor.setCursorBufferPosition([1, 0]);
         editor.moveLineUp();
-        expect(await editor.whenGrammarSettled()).toBe(true);
-        expect(editor.indentationForBufferRow(0)).toBe(0);
-        expect(editor.indentationForBufferRow(1)).toBe(0);
+        assert.equal(await editor.whenGrammarSettled(), true);
+        assert.equal(editor.indentationForBufferRow(0), 0);
+        assert.equal(editor.indentationForBufferRow(1), 0);
       });
 
       describe("when there is a single selection", () => {
         describe("when the selection spans a single line", () => {
-          describe("when there is no fold in the preceding row", () =>
+          describe("when there is no fold in the preceding row", () => {
             it("moves the line to the preceding row", () => {
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
 
@@ -4450,21 +4766,26 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [2, 2],
-                [2, 9],
-              ]);
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [2, 2],
+                  [2, 9],
+                ]),
+              );
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    if (items.length <= 1) return items;",
               );
-            }));
+            });
+          });
 
-          describe("when the cursor is at the beginning of a fold", () =>
+          describe("when the cursor is at the beginning of a fold", () => {
             it("moves the line to the previous row without breaking the fold", () => {
-              expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
               editor.foldBufferRowRange(4, 7);
               editor.setSelectedBufferRange(
@@ -4476,49 +4797,56 @@ describe("TextEditor", () => {
                   preserveFolds: true,
                 },
               );
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [4, 2],
-                [4, 9],
-              ]);
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [4, 2],
+                  [4, 9],
+                ]),
+              );
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [3, 2],
-                [3, 9],
-              ]);
-              expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-              expect(editor.lineTextForBufferRow(7)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [3, 2],
+                  [3, 9],
+                ]),
+              );
+              assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+              assert.equal(
+                editor.lineTextForBufferRow(7),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
 
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeFalsy();
-            }));
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(!editor.isFoldedAtBufferRow(7));
+            });
+          });
 
-          describe("when the preceding row consists of folded code", () =>
+          describe("when the preceding row consists of folded code", () => {
             it("moves the line above the folded row and perseveres the correct folds", () => {
-              expect(editor.lineTextForBufferRow(8)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(8),
                 "    return sort(left).concat(pivot).concat(sort(right));",
               );
-              expect(editor.lineTextForBufferRow(9)).toBe("  };");
+              assert.equal(editor.lineTextForBufferRow(9), "  };");
 
               editor.foldBufferRowRange(4, 7);
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.setSelectedBufferRange([
                 [8, 0],
@@ -4526,29 +4854,37 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [4, 0],
-                [4, 4],
-              ]);
-              expect(editor.lineTextForBufferRow(4)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [4, 0],
+                  [4, 4],
+                ]),
+              );
+              assert.equal(
+                editor.lineTextForBufferRow(4),
                 "    return sort(left).concat(pivot).concat(sort(right));",
               );
-              expect(editor.lineTextForBufferRow(5)).toBe("    while(items.length > 0) {");
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
-            }));
+              assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(editor.isFoldedAtBufferRow(8));
+              assert.ok(!editor.isFoldedAtBufferRow(9));
+            });
+          });
         });
 
         describe("when the selection spans multiple lines", () => {
           it("moves the lines spanned by the selection to the preceding row", () => {
-            expect(editor.lineTextForBufferRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(2),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
             editor.setSelectedBufferRange([
               [3, 2],
@@ -4556,20 +4892,26 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [2, 2],
-              [3, 9],
-            ]);
-            expect(editor.lineTextForBufferRow(2)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [2, 2],
+                [3, 9],
+              ]),
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-            expect(editor.lineTextForBufferRow(4)).toBe("    if (items.length <= 1) return items;");
+            assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+            assert.equal(
+              editor.lineTextForBufferRow(4),
+              "    if (items.length <= 1) return items;",
+            );
           });
 
-          describe("when the selection's end intersects a fold", () =>
+          describe("when the selection's end intersects a fold", () => {
             it("moves the lines to the previous row without breaking the fold", () => {
-              expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
               editor.foldBufferRowRange(4, 7);
               editor.setSelectedBufferRange(
@@ -4582,38 +4924,43 @@ describe("TextEditor", () => {
                 },
               );
 
-              expect(editor.isFoldedAtBufferRow(3)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(!editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [2, 2],
-                [3, 9],
-              ]);
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [2, 2],
+                  [3, 9],
+                ]),
+              );
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-              expect(editor.lineTextForBufferRow(7)).toBe(
+              assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+              assert.equal(
+                editor.lineTextForBufferRow(7),
                 "    if (items.length <= 1) return items;",
               );
 
-              expect(editor.isFoldedAtBufferRow(2)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeFalsy();
-            }));
+              assert.ok(!editor.isFoldedAtBufferRow(2));
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(!editor.isFoldedAtBufferRow(7));
+            });
+          });
 
-          describe("when the selection's start intersects a fold", () =>
+          describe("when the selection's start intersects a fold", () => {
             it("moves the lines to the previous row without breaking the fold", () => {
-              expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
               editor.foldBufferRowRange(4, 7);
               editor.setSelectedBufferRange(
@@ -4626,43 +4973,52 @@ describe("TextEditor", () => {
                 },
               );
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
+              assert.ok(!editor.isFoldedAtBufferRow(9));
 
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [3, 2],
-                [7, 9],
-              ]);
-              expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-              expect(editor.lineTextForBufferRow(7)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [3, 2],
+                  [7, 9],
+                ]),
+              );
+              assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+              assert.equal(
+                editor.lineTextForBufferRow(7),
                 "    return sort(left).concat(pivot).concat(sort(right));",
               );
-              expect(editor.lineTextForBufferRow(8)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(8),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
 
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
-            }));
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(!editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
+            });
+          });
         });
 
         describe("when the selection spans multiple lines, but ends at column 0", () => {
           it("does not move the last line of the selection", () => {
-            expect(editor.lineTextForBufferRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(2),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
             editor.setSelectedBufferRange([
               [3, 2],
@@ -4670,31 +5026,38 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [2, 2],
-              [3, 0],
-            ]);
-            expect(editor.lineTextForBufferRow(2)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [2, 2],
+                [3, 0],
+              ]),
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(3)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(
+              editor.lineTextForBufferRow(3),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
           });
         });
 
         describe("when the preceding row is a folded row", () => {
           it("moves the lines spanned by the selection to the preceding row, but preserves the folded code", () => {
-            expect(editor.lineTextForBufferRow(8)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(8),
               "    return sort(left).concat(pivot).concat(sort(right));",
             );
-            expect(editor.lineTextForBufferRow(9)).toBe("  };");
+            assert.equal(editor.lineTextForBufferRow(9), "  };");
 
             editor.foldBufferRowRange(4, 7);
-            expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+            assert.ok(editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(!editor.isFoldedAtBufferRow(8));
 
             editor.setSelectedBufferRange([
               [8, 0],
@@ -4702,28 +5065,31 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [4, 0],
-              [5, 2],
-            ]);
-            expect(editor.lineTextForBufferRow(4)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [4, 0],
+                [5, 2],
+              ]),
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(4),
               "    return sort(left).concat(pivot).concat(sort(right));",
             );
-            expect(editor.lineTextForBufferRow(5)).toBe("  };");
-            expect(editor.lineTextForBufferRow(6)).toBe("    while(items.length > 0) {");
-            expect(editor.isFoldedAtBufferRow(5)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(9)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(10)).toBeFalsy();
+            assert.equal(editor.lineTextForBufferRow(5), "  };");
+            assert.equal(editor.lineTextForBufferRow(6), "    while(items.length > 0) {");
+            assert.ok(!editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(editor.isFoldedAtBufferRow(8));
+            assert.ok(editor.isFoldedAtBufferRow(9));
+            assert.ok(!editor.isFoldedAtBufferRow(10));
           });
         });
       });
 
       describe("when there are multiple selections", () => {
         describe("when all the selections span different lines", () => {
-          describe("when there is no folds", () =>
+          describe("when there is no folds", () => {
             it("moves all lines that are spanned by a selection to the preceding row", () => {
               editor.setSelectedBufferRanges([
                 [
@@ -4741,35 +5107,40 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRanges()).toEqual([
-                [
-                  [0, 2],
-                  [0, 9],
-                ],
-                [
-                  [2, 2],
-                  [2, 9],
-                ],
-                [
-                  [4, 2],
-                  [4, 9],
-                ],
-              ]);
-              expect(editor.lineTextForBufferRow(0)).toBe("  var sort = function(items) {");
-              expect(editor.lineTextForBufferRow(1)).toBe("var quicksort = function () {");
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRanges(), [
+                  [
+                    [0, 2],
+                    [0, 9],
+                  ],
+                  [
+                    [2, 2],
+                    [2, 9],
+                  ],
+                  [
+                    [4, 2],
+                    [4, 9],
+                  ],
+                ]),
+              );
+              assert.equal(editor.lineTextForBufferRow(0), "  var sort = function(items) {");
+              assert.equal(editor.lineTextForBufferRow(1), "var quicksort = function () {");
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.lineTextForBufferRow(4)).toBe("      current = items.shift();");
-              expect(editor.lineTextForBufferRow(5)).toBe("    while(items.length > 0) {");
-            }));
+              assert.equal(editor.lineTextForBufferRow(4), "      current = items.shift();");
+              assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
+            });
+          });
 
-          describe("when one selection intersects a fold", () =>
+          describe("when one selection intersects a fold", () => {
             it("moves the lines to the previous row without breaking the fold", () => {
-              expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
               editor.foldBufferRowRange(4, 7);
               editor.setSelectedBufferRanges(
@@ -4786,56 +5157,61 @@ describe("TextEditor", () => {
                 { preserveFolds: true },
               );
 
-              expect(editor.isFoldedAtBufferRow(2)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(3)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
+              assert.ok(!editor.isFoldedAtBufferRow(2));
+              assert.ok(!editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
+              assert.ok(!editor.isFoldedAtBufferRow(9));
 
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRanges()).toEqual([
-                [
-                  [1, 2],
-                  [1, 9],
-                ],
-                [
-                  [3, 2],
-                  [3, 9],
-                ],
-              ]);
+              assert.ok(
+                isEqual(editor.getSelectedBufferRanges(), [
+                  [
+                    [1, 2],
+                    [1, 9],
+                  ],
+                  [
+                    [3, 2],
+                    [3, 9],
+                  ],
+                ]),
+              );
 
-              expect(editor.lineTextForBufferRow(1)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(1),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.lineTextForBufferRow(2)).toBe("  var sort = function(items) {");
-              expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-              expect(editor.lineTextForBufferRow(7)).toBe(
+              assert.equal(editor.lineTextForBufferRow(2), "  var sort = function(items) {");
+              assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+              assert.equal(
+                editor.lineTextForBufferRow(7),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
 
-              expect(editor.isFoldedAtBufferRow(1)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(2)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeFalsy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
-            }));
+              assert.ok(!editor.isFoldedAtBufferRow(1));
+              assert.ok(!editor.isFoldedAtBufferRow(2));
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(!editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
+            });
+          });
 
-          describe("when there is a fold", () =>
+          describe("when there is a fold", () => {
             it("moves all lines that spanned by a selection to preceding row, preserving all folds", () => {
               editor.foldBufferRowRange(4, 7);
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.setSelectedBufferRanges([
                 [
@@ -4849,28 +5225,33 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineUp();
 
-              expect(editor.getSelectedBufferRanges()).toEqual([
-                [
-                  [4, 0],
-                  [4, 3],
-                ],
-                [
-                  [10, 0],
-                  [10, 5],
-                ],
-              ]);
-              expect(editor.lineTextForBufferRow(4)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRanges(), [
+                  [
+                    [4, 0],
+                    [4, 3],
+                  ],
+                  [
+                    [10, 0],
+                    [10, 5],
+                  ],
+                ]),
+              );
+              assert.equal(
+                editor.lineTextForBufferRow(4),
                 "    return sort(left).concat(pivot).concat(sort(right));",
               );
-              expect(editor.lineTextForBufferRow(10)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(10),
                 "  return sort(Array.apply(this, arguments));",
               );
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
-            }));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(editor.isFoldedAtBufferRow(8));
+              assert.ok(!editor.isFoldedAtBufferRow(9));
+            });
+          });
         });
 
         describe("when there are many folds", () => {
@@ -4880,7 +5261,7 @@ describe("TextEditor", () => {
             });
           });
 
-          describe("and many selections intersects folded rows", () =>
+          describe("and many selections intersects folded rows", () => {
             it("moves and preserves all the folds", () => {
               editor.foldBufferRowRange(2, 4);
               editor.foldBufferRowRange(7, 9);
@@ -4901,22 +5282,23 @@ describe("TextEditor", () => {
 
               editor.moveLineUp();
 
-              expect(editor.lineTextForBufferRow(1)).toEqual("function f3() {");
-              expect(editor.lineTextForBufferRow(4)).toEqual("6;");
-              expect(editor.lineTextForBufferRow(5)).toEqual("1;");
-              expect(editor.lineTextForBufferRow(6)).toEqual("function f8() {");
-              expect(editor.lineTextForBufferRow(9)).toEqual("7;");
+              assert.deepEqual(editor.lineTextForBufferRow(1), "function f3() {");
+              assert.deepEqual(editor.lineTextForBufferRow(4), "6;");
+              assert.deepEqual(editor.lineTextForBufferRow(5), "1;");
+              assert.deepEqual(editor.lineTextForBufferRow(6), "function f8() {");
+              assert.deepEqual(editor.lineTextForBufferRow(9), "7;");
 
-              expect(editor.isFoldedAtBufferRow(1)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(2)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(1));
+              assert.ok(editor.isFoldedAtBufferRow(2));
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(!editor.isFoldedAtBufferRow(4));
 
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
-            }));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(editor.isFoldedAtBufferRow(8));
+              assert.ok(!editor.isFoldedAtBufferRow(9));
+            });
+          });
         });
 
         describe("when some of the selections span the same lines", () => {
@@ -4933,17 +5315,20 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [2, 2],
-                [2, 9],
-              ],
-              [
-                [2, 12],
-                [2, 13],
-              ],
-            ]);
-            expect(editor.lineTextForBufferRow(2)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [2, 2],
+                  [2, 9],
+                ],
+                [
+                  [2, 12],
+                  [2, 13],
+                ],
+              ]),
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
           });
@@ -4968,21 +5353,23 @@ describe("TextEditor", () => {
 
             editor.moveLineUp();
 
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [0, 2],
-                [1, 9],
-              ],
-              [
-                [2, 2],
-                [2, 9],
-              ],
-              [
-                [4, 2],
-                [4, 9],
-              ],
-            ]);
-            expect(buffer.getFileState()).toBe("unmodified");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [0, 2],
+                  [1, 9],
+                ],
+                [
+                  [2, 2],
+                  [2, 9],
+                ],
+                [
+                  [4, 2],
+                  [4, 9],
+                ],
+              ]),
+            );
+            assert.equal(buffer.getFileState(), "unmodified");
           });
         });
 
@@ -5006,20 +5393,22 @@ describe("TextEditor", () => {
 
             editor.moveLineUp();
 
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [0, 2],
-                [1, 9],
-              ],
-              [
-                [2, 2],
-                [2, 9],
-              ],
-              [
-                [13, 0],
-                [13, 0],
-              ],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [0, 2],
+                  [1, 9],
+                ],
+                [
+                  [2, 2],
+                  [2, 9],
+                ],
+                [
+                  [13, 0],
+                  [13, 0],
+                ],
+              ]),
+            );
           });
         });
       });
@@ -5029,33 +5418,36 @@ describe("TextEditor", () => {
       it("moves the line under the cursor down", () => {
         editor.setCursorBufferPosition([0, 0]);
         editor.moveLineDown();
-        expect(
+        assert.equal(
           editor.getTextInBufferRange([
             [1, 0],
             [1, 31],
           ]),
-        ).toBe("var quicksort = function () {");
-        expect(editor.indentationForBufferRow(0)).toBe(1);
-        expect(editor.indentationForBufferRow(1)).toBe(0);
+          "var quicksort = function () {",
+        );
+        assert.equal(editor.indentationForBufferRow(0), 1);
+        assert.equal(editor.indentationForBufferRow(1), 0);
       });
 
       it("updates the line's indentation when the editor.autoIndent setting is true", async () => {
         editor.update({ autoIndent: true });
         editor.setCursorBufferPosition([0, 0]);
         editor.moveLineDown();
-        expect(await editor.whenGrammarSettled()).toBe(true);
-        expect(editor.indentationForBufferRow(0)).toBe(1);
-        expect(editor.indentationForBufferRow(1)).toBe(2);
+        assert.equal(await editor.whenGrammarSettled(), true);
+        assert.equal(editor.indentationForBufferRow(0), 1);
+        assert.equal(editor.indentationForBufferRow(1), 2);
       });
 
       describe("when there is a single selection", () => {
         describe("when the selection spans a single line", () => {
-          describe("when there is no fold in the following row", () =>
+          describe("when there is no fold in the following row", () => {
             it("moves the line to the following row", () => {
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
 
@@ -5065,21 +5457,26 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [3, 2],
-                [3, 9],
-              ]);
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [3, 2],
+                  [3, 9],
+                ]),
+              );
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    if (items.length <= 1) return items;",
               );
-            }));
+            });
+          });
 
-          describe("when the cursor is at the beginning of a fold", () =>
+          describe("when the cursor is at the beginning of a fold", () => {
             it("moves the line to the following row without breaking the fold", () => {
-              expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
               editor.foldBufferRowRange(4, 7);
               editor.setSelectedBufferRange(
@@ -5092,44 +5489,49 @@ describe("TextEditor", () => {
                 },
               );
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.moveLineDown();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [5, 2],
-                [5, 9],
-              ]);
-              expect(editor.lineTextForBufferRow(4)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [5, 2],
+                  [5, 9],
+                ]),
+              );
+              assert.equal(
+                editor.lineTextForBufferRow(4),
                 "    return sort(left).concat(pivot).concat(sort(right));",
               );
-              expect(editor.lineTextForBufferRow(5)).toBe("    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
 
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
-            }));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(editor.isFoldedAtBufferRow(8));
+              assert.ok(!editor.isFoldedAtBufferRow(9));
+            });
+          });
 
-          describe("when the following row is a folded row", () =>
+          describe("when the following row is a folded row", () => {
             it("moves the line below the folded row and preserves the fold", () => {
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
               editor.foldBufferRowRange(4, 7);
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.setSelectedBufferRange([
                 [3, 0],
@@ -5137,30 +5539,38 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              expect(editor.getSelectedBufferRange()).toEqual([
-                [7, 0],
-                [7, 4],
-              ]);
-              expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeFalsy();
+              assert.ok(
+                isEqual(editor.getSelectedBufferRange(), [
+                  [7, 0],
+                  [7, 4],
+                ]),
+              );
+              assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(!editor.isFoldedAtBufferRow(7));
 
-              expect(editor.lineTextForBufferRow(7)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(7),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-            }));
+            });
+          });
         });
 
         describe("when the selection spans multiple lines", () => {
           it("moves the lines spanned by the selection to the following row", () => {
-            expect(editor.lineTextForBufferRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(2),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
             editor.setSelectedBufferRange([
               [2, 2],
@@ -5168,13 +5578,19 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [3, 2],
-              [4, 9],
-            ]);
-            expect(editor.lineTextForBufferRow(2)).toBe("    while(items.length > 0) {");
-            expect(editor.lineTextForBufferRow(3)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(4)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [3, 2],
+                [4, 9],
+              ]),
+            );
+            assert.equal(editor.lineTextForBufferRow(2), "    while(items.length > 0) {");
+            assert.equal(
+              editor.lineTextForBufferRow(3),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(4),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
           });
@@ -5182,11 +5598,15 @@ describe("TextEditor", () => {
 
         describe("when the selection spans multiple lines, but ends at column 0", () => {
           it("does not move the last line of the selection", () => {
-            expect(editor.lineTextForBufferRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(2),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
             editor.setSelectedBufferRange([
               [2, 2],
@@ -5194,21 +5614,27 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [3, 2],
-              [4, 0],
-            ]);
-            expect(editor.lineTextForBufferRow(2)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [3, 2],
+                [4, 0],
+              ]),
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(3)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(
+              editor.lineTextForBufferRow(3),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
           });
         });
 
         describe("when the selection's end intersects a fold", () => {
           it("moves the lines to the following row without breaking the fold", () => {
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
             editor.foldBufferRowRange(4, 7);
             editor.setSelectedBufferRange(
@@ -5221,39 +5647,43 @@ describe("TextEditor", () => {
               },
             );
 
-            expect(editor.isFoldedAtBufferRow(3)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+            assert.ok(!editor.isFoldedAtBufferRow(3));
+            assert.ok(editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(!editor.isFoldedAtBufferRow(8));
 
             editor.moveLineDown();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [4, 2],
-              [5, 9],
-            ]);
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [4, 2],
+                [5, 9],
+              ]),
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    return sort(left).concat(pivot).concat(sort(right));",
             );
-            expect(editor.lineTextForBufferRow(4)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(4),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(5)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
 
-            expect(editor.isFoldedAtBufferRow(4)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
+            assert.ok(!editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(editor.isFoldedAtBufferRow(8));
+            assert.ok(!editor.isFoldedAtBufferRow(9));
           });
         });
 
         describe("when the selection's start intersects a fold", () => {
           it("moves the lines to the following row without breaking the fold", () => {
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
             editor.foldBufferRowRange(4, 7);
             editor.setSelectedBufferRange(
@@ -5266,48 +5696,55 @@ describe("TextEditor", () => {
               },
             );
 
-            expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
+            assert.ok(editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(!editor.isFoldedAtBufferRow(8));
+            assert.ok(!editor.isFoldedAtBufferRow(9));
 
             editor.moveLineDown();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [5, 2],
-              [9, 9],
-            ]);
-            expect(editor.lineTextForBufferRow(4)).toBe("  };");
-            expect(editor.lineTextForBufferRow(5)).toBe("    while(items.length > 0) {");
-            expect(editor.lineTextForBufferRow(9)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [5, 2],
+                [9, 9],
+              ]),
+            );
+            assert.equal(editor.lineTextForBufferRow(4), "  };");
+            assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
+            assert.equal(
+              editor.lineTextForBufferRow(9),
               "    return sort(left).concat(pivot).concat(sort(right));",
             );
 
-            expect(editor.isFoldedAtBufferRow(4)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(10)).toBeFalsy();
+            assert.ok(!editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(editor.isFoldedAtBufferRow(8));
+            assert.ok(!editor.isFoldedAtBufferRow(9));
+            assert.ok(!editor.isFoldedAtBufferRow(10));
           });
         });
 
         describe("when the following row is a folded row", () => {
           it("moves the lines spanned by the selection to the following row, but preserves the folded code", () => {
-            expect(editor.lineTextForBufferRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(2),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
 
             editor.foldBufferRowRange(4, 7);
-            expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+            assert.ok(editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(!editor.isFoldedAtBufferRow(8));
 
             editor.setSelectedBufferRange([
               [2, 0],
@@ -5315,29 +5752,35 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [6, 0],
-              [7, 2],
-            ]);
-            expect(editor.lineTextForBufferRow(2)).toBe("    while(items.length > 0) {");
-            expect(editor.isFoldedAtBufferRow(1)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(2)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeFalsy();
-            expect(editor.lineTextForBufferRow(6)).toBe("    if (items.length <= 1) return items;");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [6, 0],
+                [7, 2],
+              ]),
+            );
+            assert.equal(editor.lineTextForBufferRow(2), "    while(items.length > 0) {");
+            assert.ok(!editor.isFoldedAtBufferRow(1));
+            assert.ok(editor.isFoldedAtBufferRow(2));
+            assert.ok(editor.isFoldedAtBufferRow(3));
+            assert.ok(editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(!editor.isFoldedAtBufferRow(6));
+            assert.equal(
+              editor.lineTextForBufferRow(6),
+              "    if (items.length <= 1) return items;",
+            );
           });
         });
 
         describe("when the last line of selection does not end with a valid line ending", () => {
           it("appends line ending to last line and moves the lines spanned by the selection to the preceding row", () => {
-            expect(editor.lineTextForBufferRow(9)).toBe("  };");
-            expect(editor.lineTextForBufferRow(10)).toBe("");
-            expect(editor.lineTextForBufferRow(11)).toBe(
+            assert.equal(editor.lineTextForBufferRow(9), "  };");
+            assert.equal(editor.lineTextForBufferRow(10), "");
+            assert.equal(
+              editor.lineTextForBufferRow(11),
               "  return sort(Array.apply(this, arguments));",
             );
-            expect(editor.lineTextForBufferRow(12)).toBe("};");
+            assert.equal(editor.lineTextForBufferRow(12), "};");
 
             editor.setSelectedBufferRange([
               [10, 0],
@@ -5345,23 +5788,26 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineUp();
 
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [9, 0],
-              [11, 2],
-            ]);
-            expect(editor.lineTextForBufferRow(9)).toBe("");
-            expect(editor.lineTextForBufferRow(10)).toBe(
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [9, 0],
+                [11, 2],
+              ]),
+            );
+            assert.equal(editor.lineTextForBufferRow(9), "");
+            assert.equal(
+              editor.lineTextForBufferRow(10),
               "  return sort(Array.apply(this, arguments));",
             );
-            expect(editor.lineTextForBufferRow(11)).toBe("};");
-            expect(editor.lineTextForBufferRow(12)).toBe("  };");
+            assert.equal(editor.lineTextForBufferRow(11), "};");
+            assert.equal(editor.lineTextForBufferRow(12), "  };");
           });
         });
       });
 
       describe("when there are multiple selections", () => {
         describe("when all the selections span different lines", () => {
-          describe("when there is no folds", () =>
+          describe("when there is no folds", () => {
             it("moves all lines that are spanned by a selection to the following row", () => {
               editor.setSelectedBufferRanges([
                 [
@@ -5379,33 +5825,39 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              expect(editor.getSelectedBufferRanges()).toEqual([
-                [
-                  [6, 2],
-                  [6, 9],
-                ],
-                [
-                  [4, 2],
-                  [4, 9],
-                ],
-                [
-                  [2, 2],
-                  [2, 9],
-                ],
-              ]);
-              expect(editor.lineTextForBufferRow(1)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRanges(), [
+                  [
+                    [6, 2],
+                    [6, 9],
+                  ],
+                  [
+                    [4, 2],
+                    [4, 9],
+                  ],
+                  [
+                    [2, 2],
+                    [2, 9],
+                  ],
+                ]),
+              );
+              assert.equal(
+                editor.lineTextForBufferRow(1),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.lineTextForBufferRow(2)).toBe("  var sort = function(items) {");
-              expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-              expect(editor.lineTextForBufferRow(4)).toBe(
+              assert.equal(editor.lineTextForBufferRow(2), "  var sort = function(items) {");
+              assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+              assert.equal(
+                editor.lineTextForBufferRow(4),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(5)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(5),
                 "      current < pivot ? left.push(current) : right.push(current);",
               );
-              expect(editor.lineTextForBufferRow(6)).toBe("      current = items.shift();");
-            }));
+              assert.equal(editor.lineTextForBufferRow(6), "      current = items.shift();");
+            });
+          });
 
           describe("when there are many folds", () => {
             beforeEach(async () => {
@@ -5414,7 +5866,7 @@ describe("TextEditor", () => {
               });
             });
 
-            describe("and many selections intersects folded rows", () =>
+            describe("and many selections intersects folded rows", () => {
               it("moves and preserves all the folds", () => {
                 editor.foldBufferRowRange(2, 4);
                 editor.foldBufferRowRange(7, 9);
@@ -5435,35 +5887,36 @@ describe("TextEditor", () => {
 
                 editor.moveLineDown();
 
-                expect(editor.lineTextForBufferRow(2)).toEqual("6;");
-                expect(editor.lineTextForBufferRow(3)).toEqual("function f3() {");
-                expect(editor.lineTextForBufferRow(6)).toEqual("12;");
-                expect(editor.lineTextForBufferRow(7)).toEqual("7;");
-                expect(editor.lineTextForBufferRow(8)).toEqual("function f8() {");
-                expect(editor.lineTextForBufferRow(11)).toEqual("11;");
+                assert.deepEqual(editor.lineTextForBufferRow(2), "6;");
+                assert.deepEqual(editor.lineTextForBufferRow(3), "function f3() {");
+                assert.deepEqual(editor.lineTextForBufferRow(6), "12;");
+                assert.deepEqual(editor.lineTextForBufferRow(7), "7;");
+                assert.deepEqual(editor.lineTextForBufferRow(8), "function f8() {");
+                assert.deepEqual(editor.lineTextForBufferRow(11), "11;");
 
-                expect(editor.isFoldedAtBufferRow(2)).toBeFalsy();
-                expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-                expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-                expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-                expect(editor.isFoldedAtBufferRow(6)).toBeFalsy();
-                expect(editor.isFoldedAtBufferRow(7)).toBeFalsy();
-                expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-                expect(editor.isFoldedAtBufferRow(9)).toBeTruthy();
-                expect(editor.isFoldedAtBufferRow(10)).toBeTruthy();
-                expect(editor.isFoldedAtBufferRow(11)).toBeFalsy();
-              }));
+                assert.ok(!editor.isFoldedAtBufferRow(2));
+                assert.ok(editor.isFoldedAtBufferRow(3));
+                assert.ok(editor.isFoldedAtBufferRow(4));
+                assert.ok(editor.isFoldedAtBufferRow(5));
+                assert.ok(!editor.isFoldedAtBufferRow(6));
+                assert.ok(!editor.isFoldedAtBufferRow(7));
+                assert.ok(editor.isFoldedAtBufferRow(8));
+                assert.ok(editor.isFoldedAtBufferRow(9));
+                assert.ok(editor.isFoldedAtBufferRow(10));
+                assert.ok(!editor.isFoldedAtBufferRow(11));
+              });
+            });
           });
 
-          describe("when there is a fold below one of the selected row", () =>
+          describe("when there is a fold below one of the selected row", () => {
             it("moves all lines spanned by a selection to the following row, preserving the fold", () => {
               editor.foldBufferRowRange(4, 7);
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.setSelectedBufferRanges([
                 [
@@ -5481,43 +5934,48 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              expect(editor.getSelectedBufferRanges()).toEqual([
-                [
-                  [9, 0],
-                  [9, 3],
-                ],
-                [
-                  [7, 0],
-                  [7, 4],
-                ],
-                [
-                  [2, 2],
-                  [2, 6],
-                ],
-              ]);
-              expect(editor.lineTextForBufferRow(2)).toBe("  var sort = function(items) {");
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeFalsy();
-              expect(editor.lineTextForBufferRow(7)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRanges(), [
+                  [
+                    [9, 0],
+                    [9, 3],
+                  ],
+                  [
+                    [7, 0],
+                    [7, 4],
+                  ],
+                  [
+                    [2, 2],
+                    [2, 6],
+                  ],
+                ]),
+              );
+              assert.equal(editor.lineTextForBufferRow(2), "  var sort = function(items) {");
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(!editor.isFoldedAtBufferRow(7));
+              assert.equal(
+                editor.lineTextForBufferRow(7),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(9)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(9),
                 "    return sort(left).concat(pivot).concat(sort(right));",
               );
-            }));
+            });
+          });
 
-          describe("when there is a fold below a group of multiple selections without any lines with no selection in-between", () =>
+          describe("when there is a fold below a group of multiple selections without any lines with no selection in-between", () => {
             it("moves all the lines below the fold, preserving the fold", () => {
               editor.foldBufferRowRange(4, 7);
 
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(editor.isFoldedAtBufferRow(6));
+              assert.ok(editor.isFoldedAtBufferRow(7));
+              assert.ok(!editor.isFoldedAtBufferRow(8));
 
               editor.setSelectedBufferRanges([
                 [
@@ -5531,34 +5989,39 @@ describe("TextEditor", () => {
               ]);
               editor.moveLineDown();
 
-              expect(editor.getSelectedBufferRanges()).toEqual([
-                [
-                  [7, 0],
-                  [7, 4],
-                ],
-                [
-                  [6, 2],
-                  [6, 6],
-                ],
-              ]);
-              expect(editor.lineTextForBufferRow(2)).toBe("    while(items.length > 0) {");
-              expect(editor.isFoldedAtBufferRow(2)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(3)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-              expect(editor.isFoldedAtBufferRow(6)).toBeFalsy();
-              expect(editor.lineTextForBufferRow(6)).toBe(
+              assert.ok(
+                isEqual(editor.getSelectedBufferRanges(), [
+                  [
+                    [7, 0],
+                    [7, 4],
+                  ],
+                  [
+                    [6, 2],
+                    [6, 6],
+                  ],
+                ]),
+              );
+              assert.equal(editor.lineTextForBufferRow(2), "    while(items.length > 0) {");
+              assert.ok(editor.isFoldedAtBufferRow(2));
+              assert.ok(editor.isFoldedAtBufferRow(3));
+              assert.ok(editor.isFoldedAtBufferRow(4));
+              assert.ok(editor.isFoldedAtBufferRow(5));
+              assert.ok(!editor.isFoldedAtBufferRow(6));
+              assert.equal(
+                editor.lineTextForBufferRow(6),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.lineTextForBufferRow(7)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(7),
                 "    var pivot = items.shift(), current, left = [], right = [];",
               );
-            }));
+            });
+          });
         });
 
         describe("when one selection intersects a fold", () => {
           it("moves the lines to the previous row without breaking the fold", () => {
-            expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
 
             editor.foldBufferRowRange(4, 7);
             editor.setSelectedBufferRanges(
@@ -5575,47 +6038,54 @@ describe("TextEditor", () => {
               { preserveFolds: true },
             );
 
-            expect(editor.isFoldedAtBufferRow(2)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(3)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
+            assert.ok(!editor.isFoldedAtBufferRow(2));
+            assert.ok(!editor.isFoldedAtBufferRow(3));
+            assert.ok(editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(!editor.isFoldedAtBufferRow(8));
+            assert.ok(!editor.isFoldedAtBufferRow(9));
 
             editor.moveLineDown();
 
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [5, 2],
-                [5, 9],
-              ],
-              [
-                [3, 2],
-                [3, 9],
-              ],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [5, 2],
+                  [5, 9],
+                ],
+                [
+                  [3, 2],
+                  [3, 9],
+                ],
+              ]),
+            );
 
-            expect(editor.lineTextForBufferRow(2)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(2),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(3)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(4)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(3),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(4),
               "    return sort(left).concat(pivot).concat(sort(right));",
             );
 
-            expect(editor.lineTextForBufferRow(5)).toBe("    while(items.length > 0) {");
-            expect(editor.lineTextForBufferRow(9)).toBe("  };");
+            assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(9), "  };");
 
-            expect(editor.isFoldedAtBufferRow(2)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(3)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(4)).toBeFalsy();
-            expect(editor.isFoldedAtBufferRow(5)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(6)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(7)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(8)).toBeTruthy();
-            expect(editor.isFoldedAtBufferRow(9)).toBeFalsy();
+            assert.ok(!editor.isFoldedAtBufferRow(2));
+            assert.ok(!editor.isFoldedAtBufferRow(3));
+            assert.ok(!editor.isFoldedAtBufferRow(4));
+            assert.ok(editor.isFoldedAtBufferRow(5));
+            assert.ok(editor.isFoldedAtBufferRow(6));
+            assert.ok(editor.isFoldedAtBufferRow(7));
+            assert.ok(editor.isFoldedAtBufferRow(8));
+            assert.ok(!editor.isFoldedAtBufferRow(9));
           });
         });
 
@@ -5633,17 +6103,19 @@ describe("TextEditor", () => {
             ]);
             editor.moveLineDown();
 
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [4, 12],
-                [4, 13],
-              ],
-              [
-                [4, 2],
-                [4, 9],
-              ],
-            ]);
-            expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [4, 12],
+                  [4, 13],
+                ],
+                [
+                  [4, 2],
+                  [4, 9],
+                ],
+              ]),
+            );
+            assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
           });
         });
 
@@ -5674,9 +6146,9 @@ describe("TextEditor", () => {
 
             editor.moveLineDown();
 
-            expect(editor.lineTextForBufferRow(0)).not.toBe("2");
-            expect(editor.lineTextForBufferRow(1)).toBe("1");
-            expect(editor.lineTextForBufferRow(2)).toBe("2");
+            assert.notEqual(editor.lineTextForBufferRow(0), "2");
+            assert.equal(editor.lineTextForBufferRow(1), "1");
+            assert.equal(editor.lineTextForBufferRow(2), "2");
           });
         });
       });
@@ -5686,7 +6158,7 @@ describe("TextEditor", () => {
           editor.setText("abc\ndef");
           editor.setCursorBufferPosition([1, 0]);
           editor.moveLineDown();
-          expect(editor.getText()).toBe("abc\ndef");
+          assert.equal(editor.getText(), "abc\ndef");
         });
       });
     });
@@ -5694,32 +6166,32 @@ describe("TextEditor", () => {
     describe("overtype mode", () => {
       describe(".isOvertypeMode()/.setOvertypeMode()/.toggleOvertypeMode()", () => {
         it("is disabled by default", () => {
-          expect(editor.isOvertypeMode()).toBe(false);
+          assert.equal(editor.isOvertypeMode(), false);
         });
 
         it("enables, disables and toggles the mode", () => {
-          expect(editor.setOvertypeMode(true)).toBe(true);
-          expect(editor.isOvertypeMode()).toBe(true);
-          expect(editor.toggleOvertypeMode()).toBe(false);
-          expect(editor.isOvertypeMode()).toBe(false);
+          assert.equal(editor.setOvertypeMode(true), true);
+          assert.equal(editor.isOvertypeMode(), true);
+          assert.equal(editor.toggleOvertypeMode(), false);
+          assert.equal(editor.isOvertypeMode(), false);
         });
 
         it("coerces the argument to a boolean", () => {
           editor.setOvertypeMode(1);
-          expect(editor.isOvertypeMode()).toBe(true);
+          assert.equal(editor.isOvertypeMode(), true);
           editor.setOvertypeMode(0);
-          expect(editor.isOvertypeMode()).toBe(false);
+          assert.equal(editor.isOvertypeMode(), false);
         });
 
         it("emits did-change-overtype-mode only when the value actually changes", () => {
           const changes = [];
           editor.onDidChangeOvertypeMode((value) => changes.push(value));
           editor.setOvertypeMode(false);
-          expect(changes).toEqual([]);
+          assert.ok(isEqual(changes, []));
           editor.setOvertypeMode(true);
           editor.setOvertypeMode(true);
           editor.setOvertypeMode(false);
-          expect(changes).toEqual([true, false]);
+          assert.ok(isEqual(changes, [true, false]));
         });
       });
 
@@ -5727,9 +6199,9 @@ describe("TextEditor", () => {
         it("does nothing when overtype mode is disabled", () => {
           editor.setCursorBufferPosition([0, 0]);
           editor.applyOvertype();
-          expect(editor.getLastSelection().isEmpty()).toBe(true);
+          assert.equal(editor.getLastSelection().isEmpty(), true);
           editor.insertText("X");
-          expect(buffer.lineForRow(0)).toBe("Xvar quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "Xvar quicksort = function () {");
         });
 
         it("expands an empty selection so the typed text overwrites the next character", () => {
@@ -5737,7 +6209,7 @@ describe("TextEditor", () => {
           editor.setCursorBufferPosition([0, 0]);
           editor.applyOvertype();
           editor.insertText("X");
-          expect(buffer.lineForRow(0)).toBe("Xar quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "Xar quicksort = function () {");
         });
 
         it("inserts rather than overwriting at the end of a line", () => {
@@ -5746,8 +6218,8 @@ describe("TextEditor", () => {
           editor.moveToEndOfLine();
           editor.applyOvertype();
           editor.insertText("X");
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {X");
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {");
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {X");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
         });
 
         it("leaves non-empty selections untouched and replaces them as usual", () => {
@@ -5757,12 +6229,14 @@ describe("TextEditor", () => {
             [0, 3],
           ]);
           editor.applyOvertype();
-          expect(editor.getLastSelection().getBufferRange()).toEqual([
-            [0, 0],
-            [0, 3],
-          ]);
+          assert.ok(
+            isEqual(editor.getLastSelection().getBufferRange(), [
+              [0, 0],
+              [0, 3],
+            ]),
+          );
           editor.insertText("X");
-          expect(buffer.lineForRow(0)).toBe("X quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "X quicksort = function () {");
         });
 
         it("overwrites at every empty cursor when there are multiple selections", () => {
@@ -5771,30 +6245,32 @@ describe("TextEditor", () => {
           editor.addCursorAtBufferPosition([1, 2]);
           editor.applyOvertype();
           editor.insertText("X");
-          expect(buffer.lineForRow(0)).toBe("Xar quicksort = function () {");
-          expect(buffer.lineForRow(1)).toBe("  Xar sort = function(items) {");
+          assert.equal(buffer.lineForRow(0), "Xar quicksort = function () {");
+          assert.equal(buffer.lineForRow(1), "  Xar sort = function(items) {");
         });
       });
     });
 
     describe(".insertText(text)", () => {
       describe("when there is a single selection", () => {
-        beforeEach(() =>
-          editor.setSelectedBufferRange([
+        beforeEach(() => {
+          return editor.setSelectedBufferRange([
             [1, 0],
             [1, 2],
-          ]),
-        );
+          ]);
+        });
 
         it("replaces the selection with the given text", () => {
           const range = editor.insertText("xxx");
-          expect(range).toEqual([
-            [
-              [1, 0],
-              [1, 3],
-            ],
-          ]);
-          expect(buffer.lineForRow(1)).toBe("xxxvar sort = function(items) {");
+          assert.ok(
+            isEqual(range, [
+              [
+                [1, 0],
+                [1, 3],
+              ],
+            ]),
+          );
+          assert.equal(buffer.lineForRow(1), "xxxvar sort = function(items) {");
         });
       });
 
@@ -5806,11 +6282,11 @@ describe("TextEditor", () => {
 
             editor.insertText("xxx");
 
-            expect(buffer.lineForRow(1)).toBe("  xxxvarxxx sort = function(items) {");
+            assert.equal(buffer.lineForRow(1), "  xxxvarxxx sort = function(items) {");
             const [cursor1, cursor2] = editor.getCursors();
 
-            expect(cursor1.getBufferPosition()).toEqual([1, 5]);
-            expect(cursor2.getBufferPosition()).toEqual([1, 11]);
+            assert.ok(isEqual(cursor1.getBufferPosition(), [1, 5]));
+            assert.ok(isEqual(cursor2.getBufferPosition(), [1, 11]));
           });
         });
 
@@ -5821,12 +6297,12 @@ describe("TextEditor", () => {
 
             editor.insertText("xxx");
 
-            expect(buffer.lineForRow(1)).toBe("  xxxvar sort = function(items) {");
-            expect(buffer.lineForRow(2)).toBe("    xxxif (items.length <= 1) return items;");
+            assert.equal(buffer.lineForRow(1), "  xxxvar sort = function(items) {");
+            assert.equal(buffer.lineForRow(2), "    xxxif (items.length <= 1) return items;");
             const [cursor1, cursor2] = editor.getCursors();
 
-            expect(cursor1.getBufferPosition()).toEqual([1, 5]);
-            expect(cursor2.getBufferPosition()).toEqual([2, 7]);
+            assert.ok(isEqual(cursor1.getBufferPosition(), [1, 5]));
+            assert.ok(isEqual(cursor2.getBufferPosition(), [2, 7]));
           });
         });
       });
@@ -5849,12 +6325,12 @@ describe("TextEditor", () => {
             const [cursor1, cursor2] = editor.getCursors();
             const [selection1, selection2] = editor.getSelections();
 
-            expect(cursor1.getScreenPosition()).toEqual([0, 5]);
-            expect(cursor2.getScreenPosition()).toEqual([0, 15]);
-            expect(selection1.isEmpty()).toBeTruthy();
-            expect(selection2.isEmpty()).toBeTruthy();
+            assert.ok(isEqual(cursor1.getScreenPosition(), [0, 5]));
+            assert.ok(isEqual(cursor2.getScreenPosition(), [0, 15]));
+            assert.ok(selection1.isEmpty());
+            assert.ok(selection2.isEmpty());
 
-            expect(editor.lineTextForBufferRow(0)).toBe("var x = functix () {");
+            assert.equal(editor.lineTextForBufferRow(0), "var x = functix () {");
           });
         });
 
@@ -5873,14 +6349,14 @@ describe("TextEditor", () => {
 
             editor.insertText("xxx");
 
-            expect(buffer.lineForRow(1)).toBe("xxxvar sort = function(items) {");
-            expect(buffer.lineForRow(2)).toBe("xxxif (items.length <= 1) return items;");
+            assert.equal(buffer.lineForRow(1), "xxxvar sort = function(items) {");
+            assert.equal(buffer.lineForRow(2), "xxxif (items.length <= 1) return items;");
             const [selection1, selection2] = editor.getSelections();
 
-            expect(selection1.isEmpty()).toBeTruthy();
-            expect(selection1.cursor.getBufferPosition()).toEqual([1, 3]);
-            expect(selection2.isEmpty()).toBeTruthy();
-            expect(selection2.cursor.getBufferPosition()).toEqual([2, 3]);
+            assert.ok(selection1.isEmpty());
+            assert.ok(isEqual(selection1.cursor.getBufferPosition(), [1, 3]));
+            assert.ok(selection2.isEmpty());
+            assert.ok(isEqual(selection2.cursor.getBufferPosition(), [2, 3]));
           });
         });
       });
@@ -5893,61 +6369,57 @@ describe("TextEditor", () => {
             [2, 0],
           ]);
           editor.insertText("holy cow");
-          expect(editor.isFoldedAtScreenRow(2)).toBeFalsy();
+          assert.ok(!editor.isFoldedAtScreenRow(2));
         });
       });
 
       describe("when there are ::onWillInsertText and ::onDidInsertText observers", () => {
-        beforeEach(() =>
-          editor.setSelectedBufferRange([
+        beforeEach(() => {
+          return editor.setSelectedBufferRange([
             [1, 0],
             [1, 2],
-          ]),
-        );
-
-        it("notifies the observers when inserting text", () => {
-          const willInsertSpy = jasmine
-            .createSpy()
-            .and.callFake(() =>
-              expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {"),
-            );
-
-          const didInsertSpy = jasmine
-            .createSpy()
-            .and.callFake(() =>
-              expect(buffer.lineForRow(1)).toBe("xxxvar sort = function(items) {"),
-            );
-
-          editor.onWillInsertText(willInsertSpy);
-          editor.onDidInsertText(didInsertSpy);
-
-          expect(editor.insertText("xxx")).toBeTruthy();
-          expect(buffer.lineForRow(1)).toBe("xxxvar sort = function(items) {");
-
-          expect(willInsertSpy).toHaveBeenCalled();
-          expect(didInsertSpy).toHaveBeenCalled();
-
-          let options = willInsertSpy.calls.mostRecent().args[0];
-          expect(options.text).toBe("xxx");
-          expect(options.cancel).toBeDefined();
-
-          options = didInsertSpy.calls.mostRecent().args[0];
-          expect(options.text).toBe("xxx");
+          ]);
         });
 
-        it("cancels text insertion when an ::onWillInsertText observer calls cancel on an event", () => {
-          const willInsertSpy = jasmine.createSpy().and.callFake(({ cancel }) => cancel());
+        it("notifies the observers when inserting text", (t) => {
+          const willInsertSpy = t.mock.fn(() =>
+            assert.equal(buffer.lineForRow(1), "  var sort = function(items) {"),
+          );
 
-          const didInsertSpy = jasmine.createSpy();
+          const didInsertSpy = t.mock.fn(() =>
+            assert.equal(buffer.lineForRow(1), "xxxvar sort = function(items) {"),
+          );
 
           editor.onWillInsertText(willInsertSpy);
           editor.onDidInsertText(didInsertSpy);
 
-          expect(editor.insertText("xxx")).toBe(false);
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {");
+          assert.ok(editor.insertText("xxx"));
+          assert.equal(buffer.lineForRow(1), "xxxvar sort = function(items) {");
 
-          expect(willInsertSpy).toHaveBeenCalled();
-          expect(didInsertSpy).not.toHaveBeenCalled();
+          assert.notEqual(willInsertSpy.mock.callCount(), 0);
+          assert.notEqual(didInsertSpy.mock.callCount(), 0);
+
+          let options = willInsertSpy.mock.calls.at(-1).arguments[0];
+          assert.equal(options.text, "xxx");
+          assert.notEqual(options.cancel, undefined);
+
+          options = didInsertSpy.mock.calls.at(-1).arguments[0];
+          assert.equal(options.text, "xxx");
+        });
+
+        it("cancels text insertion when an ::onWillInsertText observer calls cancel on an event", (t) => {
+          const willInsertSpy = t.mock.fn(({ cancel }) => cancel());
+
+          const didInsertSpy = t.mock.fn();
+
+          editor.onWillInsertText(willInsertSpy);
+          editor.onDidInsertText(didInsertSpy);
+
+          assert.equal(editor.insertText("xxx"), false);
+          assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
+
+          assert.notEqual(willInsertSpy.mock.callCount(), 0);
+          assert.equal(didInsertSpy.mock.callCount(), 0);
         });
       });
 
@@ -5966,8 +6438,8 @@ describe("TextEditor", () => {
           editor.insertText("x");
           editor.insertText("y", { undo: "skip" });
           editor.undo();
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {");
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
         });
       });
     });
@@ -5980,11 +6452,13 @@ describe("TextEditor", () => {
 
             editor.insertNewline();
 
-            expect(buffer.lineForRow(1)).toBe("");
-            expect(editor.getCursorScreenPosition()).toEqual({
-              row: 2,
-              column: 0,
-            });
+            assert.equal(buffer.lineForRow(1), "");
+            assert.ok(
+              isEqual(editor.getCursorScreenPosition(), {
+                row: 2,
+                column: 0,
+              }),
+            );
           });
         });
 
@@ -5996,13 +6470,15 @@ describe("TextEditor", () => {
 
             editor.insertNewline();
 
-            expect(buffer.lineForRow(1)).toBe(originalLine.slice(0, 6));
-            expect(buffer.lineForRow(2)).toBe(originalLine.slice(6));
-            expect(buffer.lineForRow(3)).toBe(lineBelowOriginalLine);
-            expect(editor.getCursorScreenPosition()).toEqual({
-              row: 2,
-              column: 0,
-            });
+            assert.equal(buffer.lineForRow(1), originalLine.slice(0, 6));
+            assert.equal(buffer.lineForRow(2), originalLine.slice(6));
+            assert.equal(buffer.lineForRow(3), lineBelowOriginalLine);
+            assert.ok(
+              isEqual(editor.getCursorScreenPosition(), {
+                row: 2,
+                column: 0,
+              }),
+            );
           });
         });
 
@@ -6015,11 +6491,13 @@ describe("TextEditor", () => {
 
             editor.insertNewline();
 
-            expect(buffer.lineForRow(2)).toBe("");
-            expect(editor.getCursorScreenPosition()).toEqual({
-              row: 2,
-              column: 0,
-            });
+            assert.equal(buffer.lineForRow(2), "");
+            assert.ok(
+              isEqual(editor.getCursorScreenPosition(), {
+                row: 2,
+                column: 0,
+              }),
+            );
           });
         });
       });
@@ -6032,14 +6510,14 @@ describe("TextEditor", () => {
 
             editor.insertNewline();
 
-            expect(editor.lineTextForBufferRow(3)).toBe("    var pivot");
-            expect(editor.lineTextForBufferRow(4)).toBe(" = items.shift(), current");
-            expect(editor.lineTextForBufferRow(5)).toBe(", left = [], right = [];");
-            expect(editor.lineTextForBufferRow(6)).toBe("    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(3), "    var pivot");
+            assert.equal(editor.lineTextForBufferRow(4), " = items.shift(), current");
+            assert.equal(editor.lineTextForBufferRow(5), ", left = [], right = [];");
+            assert.equal(editor.lineTextForBufferRow(6), "    while(items.length > 0) {");
 
             const [cursor1, cursor2] = editor.getCursors();
-            expect(cursor1.getBufferPosition()).toEqual([4, 0]);
-            expect(cursor2.getBufferPosition()).toEqual([5, 0]);
+            assert.ok(isEqual(cursor1.getBufferPosition(), [4, 0]));
+            assert.ok(isEqual(cursor2.getBufferPosition(), [5, 0]));
           });
         });
 
@@ -6049,21 +6527,23 @@ describe("TextEditor", () => {
             editor.addCursorAtScreenPosition([6, 0]);
 
             editor.insertText("\n");
-            expect(editor.lineTextForBufferRow(3)).toBe("");
-            expect(editor.lineTextForBufferRow(4)).toBe(
+            assert.equal(editor.lineTextForBufferRow(3), "");
+            assert.equal(
+              editor.lineTextForBufferRow(4),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.lineTextForBufferRow(5)).toBe("    while(items.length > 0) {");
-            expect(editor.lineTextForBufferRow(6)).toBe("      current = items.shift();");
-            expect(editor.lineTextForBufferRow(7)).toBe("");
-            expect(editor.lineTextForBufferRow(8)).toBe(
+            assert.equal(editor.lineTextForBufferRow(5), "    while(items.length > 0) {");
+            assert.equal(editor.lineTextForBufferRow(6), "      current = items.shift();");
+            assert.equal(editor.lineTextForBufferRow(7), "");
+            assert.equal(
+              editor.lineTextForBufferRow(8),
               "      current < pivot ? left.push(current) : right.push(current);",
             );
-            expect(editor.lineTextForBufferRow(9)).toBe("    }");
+            assert.equal(editor.lineTextForBufferRow(9), "    }");
 
             const [cursor1, cursor2] = editor.getCursors();
-            expect(cursor1.getBufferPosition()).toEqual([4, 0]);
-            expect(cursor2.getBufferPosition()).toEqual([8, 0]);
+            assert.ok(isEqual(cursor1.getBufferPosition(), [4, 0]));
+            assert.ok(isEqual(cursor2.getBufferPosition(), [8, 0]));
           });
         });
       });
@@ -6074,9 +6554,9 @@ describe("TextEditor", () => {
         it("places the cursor back at the previous location", () => {
           editor.setCursorBufferPosition([0, 2]);
           editor.insertNewlineBelow();
-          expect(editor.getCursorBufferPosition()).toEqual([1, 0]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
           editor.undo();
-          expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
         });
       });
 
@@ -6084,9 +6564,9 @@ describe("TextEditor", () => {
         editor.update({ autoIndent: true });
         editor.insertNewlineBelow();
         await languageMode.atTransactionEnd();
-        expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
-        expect(buffer.lineForRow(1)).toBe("  ");
-        expect(editor.getCursorBufferPosition()).toEqual([1, 2]);
+        assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
+        assert.equal(buffer.lineForRow(1), "  ");
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
       });
     });
 
@@ -6095,10 +6575,10 @@ describe("TextEditor", () => {
         it("inserts a newline on the first line and moves the cursor to the first line", () => {
           editor.setCursorBufferPosition([0]);
           editor.insertNewlineAbove();
-          expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
-          expect(editor.lineTextForBufferRow(0)).toBe("");
-          expect(editor.lineTextForBufferRow(1)).toBe("var quicksort = function () {");
-          expect(editor.buffer.getLineCount()).toBe(14);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
+          assert.equal(editor.lineTextForBufferRow(0), "");
+          assert.equal(editor.lineTextForBufferRow(1), "var quicksort = function () {");
+          assert.equal(editor.buffer.getLineCount(), 14);
         });
       });
 
@@ -6106,15 +6586,16 @@ describe("TextEditor", () => {
         it("inserts a newline above the current line and moves the cursor to the inserted line", () => {
           editor.setCursorBufferPosition([3, 4]);
           editor.insertNewlineAbove();
-          expect(editor.getCursorBufferPosition()).toEqual([3, 0]);
-          expect(editor.lineTextForBufferRow(3)).toBe("");
-          expect(editor.lineTextForBufferRow(4)).toBe(
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 0]));
+          assert.equal(editor.lineTextForBufferRow(3), "");
+          assert.equal(
+            editor.lineTextForBufferRow(4),
             "    var pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(editor.buffer.getLineCount()).toBe(14);
+          assert.equal(editor.buffer.getLineCount(), 14);
 
           editor.undo();
-          expect(editor.getCursorBufferPosition()).toEqual([3, 4]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 4]));
         });
       });
 
@@ -6125,27 +6606,27 @@ describe("TextEditor", () => {
         editor.setCursorBufferPosition([0, 2]);
         editor.insertNewlineAbove();
 
-        expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
-        expect(editor.lineTextForBufferRow(0)).toBe("  ");
-        expect(editor.lineTextForBufferRow(1)).toBe("  var test");
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
+        assert.equal(editor.lineTextForBufferRow(0), "  ");
+        assert.equal(editor.lineTextForBufferRow(1), "  var test");
 
         editor.setText("\n  var test");
         editor.setCursorBufferPosition([1, 2]);
         editor.insertNewlineAbove();
 
-        expect(editor.getCursorBufferPosition()).toEqual([1, 2]);
-        expect(editor.lineTextForBufferRow(0)).toBe("");
-        expect(editor.lineTextForBufferRow(1)).toBe("  ");
-        expect(editor.lineTextForBufferRow(2)).toBe("  var test");
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
+        assert.equal(editor.lineTextForBufferRow(0), "");
+        assert.equal(editor.lineTextForBufferRow(1), "  ");
+        assert.equal(editor.lineTextForBufferRow(2), "  var test");
 
         editor.setText("function() {\n}");
         editor.setCursorBufferPosition([1, 1]);
         editor.insertNewlineAbove();
 
-        expect(editor.getCursorBufferPosition()).toEqual([1, 2]);
-        expect(editor.lineTextForBufferRow(0)).toBe("function() {");
-        expect(editor.lineTextForBufferRow(1)).toBe("  ");
-        expect(editor.lineTextForBufferRow(2)).toBe("}");
+        assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 2]));
+        assert.equal(editor.lineTextForBufferRow(0), "function() {");
+        assert.equal(editor.lineTextForBufferRow(1), "  ");
+        assert.equal(editor.lineTextForBufferRow(2), "}");
       });
     });
 
@@ -6155,7 +6636,7 @@ describe("TextEditor", () => {
           editor.update({ autoIndent: true });
           editor.setCursorBufferPosition([9, 2]);
           editor.insertNewline();
-          expect(editor.lineTextForBufferRow(10)).toBe("  };");
+          assert.equal(editor.lineTextForBufferRow(10), "  };");
         });
       });
 
@@ -6166,8 +6647,8 @@ describe("TextEditor", () => {
           editor.setText("var test = () => {\n  return true;};");
           editor.setCursorBufferPosition([1, 14]);
           editor.insertNewline();
-          expect(editor.indentationForBufferRow(1)).toBe(1);
-          expect(editor.indentationForBufferRow(2)).toBe(0);
+          assert.equal(editor.indentationForBufferRow(1), 1);
+          assert.equal(editor.indentationForBufferRow(2), 0);
         });
 
         it("keeps the current indent with the parserless null grammar", () => {
@@ -6176,9 +6657,9 @@ describe("TextEditor", () => {
           editor.setText("  if true");
           editor.setCursorBufferPosition([0, 8]);
           editor.insertNewline();
-          expect(editor.getGrammar()).toBe(lumine.grammars.nullGrammar);
-          expect(editor.indentationForBufferRow(0)).toBe(1);
-          expect(editor.indentationForBufferRow(1)).toBe(1);
+          assert.equal(editor.getGrammar(), lumine.grammars.nullGrammar);
+          assert.equal(editor.indentationForBufferRow(0), 1);
+          assert.equal(editor.indentationForBufferRow(1), 1);
         });
 
         it("indents the new line to the correct level when editor.autoIndent is true and using an off-side rule language", async () => {
@@ -6188,9 +6669,9 @@ describe("TextEditor", () => {
           editor.setText("if True:\n  return Trueelse:\n  return False");
           editor.setCursorBufferPosition([1, 13]);
           editor.insertNewline();
-          expect(editor.indentationForBufferRow(1)).toBe(1);
-          expect(editor.indentationForBufferRow(2)).toBe(0);
-          expect(editor.indentationForBufferRow(3)).toBe(1);
+          assert.equal(editor.indentationForBufferRow(1), 1);
+          assert.equal(editor.indentationForBufferRow(2), 0);
+          assert.equal(editor.indentationForBufferRow(3), 1);
         });
       });
 
@@ -6202,8 +6683,8 @@ describe("TextEditor", () => {
           editor.setText('print("some%s",\n  "thing")');
           editor.setCursorBufferPosition([1, 10]);
           editor.insertNewline();
-          expect(editor.indentationForBufferRow(1)).toBe(1);
-          expect(editor.indentationForBufferRow(2)).toBe(0);
+          assert.equal(editor.indentationForBufferRow(1), 1);
+          assert.equal(editor.indentationForBufferRow(2), 0);
         });
       });
     });
@@ -6212,45 +6693,47 @@ describe("TextEditor", () => {
       describe("when there is a single cursor", () => {
         let changeScreenRangeHandler = null;
 
-        beforeEach(() => {
+        beforeEach((t) => {
           const selection = editor.getLastSelection();
-          changeScreenRangeHandler = jasmine.createSpy("changeScreenRangeHandler");
+          changeScreenRangeHandler = t.mock.fn();
           selection.onDidChangeRange(changeScreenRangeHandler);
         });
 
         describe("when the cursor is on the middle of the line", () => {
           it("removes the character before the cursor", () => {
             editor.setCursorScreenPosition({ row: 1, column: 7 });
-            expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {");
+            assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
 
             editor.backspace();
 
             const line = buffer.lineForRow(1);
-            expect(line).toBe("  var ort = function(items) {");
-            expect(editor.getCursorScreenPosition()).toEqual({
-              row: 1,
-              column: 6,
-            });
-            expect(changeScreenRangeHandler).toHaveBeenCalled();
+            assert.equal(line, "  var ort = function(items) {");
+            assert.ok(
+              isEqual(editor.getCursorScreenPosition(), {
+                row: 1,
+                column: 6,
+              }),
+            );
+            assert.notEqual(changeScreenRangeHandler.mock.callCount(), 0);
           });
         });
 
         describe("when the cursor is at the beginning of a line", () => {
           it("joins it with the line above", () => {
             const originalLine0 = buffer.lineForRow(0);
-            expect(originalLine0).toBe("var quicksort = function () {");
-            expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {");
+            assert.equal(originalLine0, "var quicksort = function () {");
+            assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
 
             editor.setCursorScreenPosition({ row: 1, column: 0 });
             editor.backspace();
 
             const line0 = buffer.lineForRow(0);
             const line1 = buffer.lineForRow(1);
-            expect(line0).toBe("var quicksort = function () {  var sort = function(items) {");
-            expect(line1).toBe("    if (items.length <= 1) return items;");
-            expect(editor.getCursorScreenPosition()).toEqual([0, originalLine0.length]);
+            assert.equal(line0, "var quicksort = function () {  var sort = function(items) {");
+            assert.equal(line1, "    if (items.length <= 1) return items;");
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [0, originalLine0.length]));
 
-            expect(changeScreenRangeHandler).toHaveBeenCalled();
+            assert.notEqual(changeScreenRangeHandler.mock.callCount(), 0);
           });
         });
 
@@ -6270,8 +6753,8 @@ describe("TextEditor", () => {
             editor.setCursorBufferPosition([5, 8]);
             editor.backspace();
 
-            expect(buffer.lineForRow(4)).toBe("    whirrent = items.shift();");
-            expect(editor.isFoldedAtBufferRow(4)).toBe(false);
+            assert.equal(buffer.lineForRow(4), "    whirrent = items.shift();");
+            assert.equal(editor.isFoldedAtBufferRow(4), false);
           });
         });
 
@@ -6282,8 +6765,9 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([5, 5]);
             editor.backspace();
 
-            expect(buffer.lineForRow(7)).toBe("    }");
-            expect(buffer.lineForRow(8)).toBe(
+            assert.equal(buffer.lineForRow(7), "    }");
+            assert.equal(
+              buffer.lineForRow(8),
               "    eturn sort(left).concat(pivot).concat(sort(right));",
             );
           });
@@ -6295,10 +6779,11 @@ describe("TextEditor", () => {
             editor.foldCurrentRow();
             editor.backspace();
 
-            expect(buffer.lineForRow(1)).toBe(
+            assert.equal(
+              buffer.lineForRow(1),
               "  var sort = function(items)     var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.getCursorScreenPosition()).toEqual([1, 29]);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 29]));
           });
         });
       });
@@ -6311,61 +6796,67 @@ describe("TextEditor", () => {
 
             editor.backspace();
 
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivo = items.shift(), curren, left = [], right = [];",
             );
 
             const [cursor1, cursor2] = editor.getCursors();
-            expect(cursor1.getBufferPosition()).toEqual([3, 12]);
-            expect(cursor2.getBufferPosition()).toEqual([3, 36]);
+            assert.ok(isEqual(cursor1.getBufferPosition(), [3, 12]));
+            assert.ok(isEqual(cursor2.getBufferPosition(), [3, 36]));
 
             const [selection1, selection2] = editor.getSelections();
-            expect(selection1.isEmpty()).toBeTruthy();
-            expect(selection2.isEmpty()).toBeTruthy();
+            assert.ok(selection1.isEmpty());
+            assert.ok(selection2.isEmpty());
           });
         });
 
         describe("when cursors are on different lines", () => {
-          describe("when the cursors are in the middle of their lines", () =>
+          describe("when the cursors are in the middle of their lines", () => {
             it("removes the characters preceding each cursor", () => {
               editor.setCursorScreenPosition([3, 13]);
               editor.addCursorAtScreenPosition([4, 10]);
 
               editor.backspace();
 
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    var pivo = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(4)).toBe("    whileitems.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    whileitems.length > 0) {");
 
               const [cursor1, cursor2] = editor.getCursors();
-              expect(cursor1.getBufferPosition()).toEqual([3, 12]);
-              expect(cursor2.getBufferPosition()).toEqual([4, 9]);
+              assert.ok(isEqual(cursor1.getBufferPosition(), [3, 12]));
+              assert.ok(isEqual(cursor2.getBufferPosition(), [4, 9]));
 
               const [selection1, selection2] = editor.getSelections();
-              expect(selection1.isEmpty()).toBeTruthy();
-              expect(selection2.isEmpty()).toBeTruthy();
-            }));
+              assert.ok(selection1.isEmpty());
+              assert.ok(selection2.isEmpty());
+            });
+          });
 
-          describe("when the cursors are on the first column of their lines", () =>
+          describe("when the cursors are on the first column of their lines", () => {
             it("removes the newlines preceding each cursor", () => {
               editor.setCursorScreenPosition([3, 0]);
               editor.addCursorAtScreenPosition([6, 0]);
 
               editor.backspace();
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    if (items.length <= 1) return items;    var pivot = items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe("    while(items.length > 0) {");
-              expect(editor.lineTextForBufferRow(4)).toBe(
+              assert.equal(editor.lineTextForBufferRow(3), "    while(items.length > 0) {");
+              assert.equal(
+                editor.lineTextForBufferRow(4),
                 "      current = items.shift();      current < pivot ? left.push(current) : right.push(current);",
               );
-              expect(editor.lineTextForBufferRow(5)).toBe("    }");
+              assert.equal(editor.lineTextForBufferRow(5), "    }");
 
               const [cursor1, cursor2] = editor.getCursors();
-              expect(cursor1.getBufferPosition()).toEqual([2, 40]);
-              expect(cursor2.getBufferPosition()).toEqual([4, 30]);
-            }));
+              assert.ok(isEqual(cursor1.getBufferPosition(), [2, 40]));
+              assert.ok(isEqual(cursor2.getBufferPosition(), [4, 30]));
+            });
+          });
         });
       });
 
@@ -6376,7 +6867,7 @@ describe("TextEditor", () => {
             [0, 9],
           ]);
           editor.backspace();
-          expect(editor.buffer.lineForRow(0)).toBe("var qsort = function () {");
+          assert.equal(editor.buffer.lineForRow(0), "var qsort = function () {");
         });
 
         describe("when the selection ends on a folded line", () => {
@@ -6388,8 +6879,8 @@ describe("TextEditor", () => {
             editor.foldBufferRow(4);
             editor.backspace();
 
-            expect(buffer.lineForRow(3)).toBe("    while(items.length > 0) {");
-            expect(editor.isFoldedAtScreenRow(3)).toBe(true);
+            assert.equal(buffer.lineForRow(3), "    while(items.length > 0) {");
+            assert.equal(editor.isFoldedAtScreenRow(3), true);
           });
         });
       });
@@ -6407,7 +6898,7 @@ describe("TextEditor", () => {
             ],
           ]);
           editor.backspace();
-          expect(editor.lineTextForBufferRow(0)).toBe("var  =  () {");
+          assert.equal(editor.lineTextForBufferRow(0), "var  =  () {");
         });
       });
     });
@@ -6420,16 +6911,16 @@ describe("TextEditor", () => {
           const [cursor1, cursor2] = editor.getCursors();
 
           editor.deleteToPreviousWordBoundary();
-          expect(buffer.lineForRow(0)).toBe("var quicksort =function () {");
-          expect(buffer.lineForRow(1)).toBe("  var sort = (items) {");
-          expect(cursor1.getBufferPosition()).toEqual([0, 15]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 13]);
+          assert.equal(buffer.lineForRow(0), "var quicksort =function () {");
+          assert.equal(buffer.lineForRow(1), "  var sort = (items) {");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 13]));
 
           editor.deleteToPreviousWordBoundary();
-          expect(buffer.lineForRow(0)).toBe("var quicksort function () {");
-          expect(buffer.lineForRow(1)).toBe("  var sort =(items) {");
-          expect(cursor1.getBufferPosition()).toEqual([0, 14]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 12]);
+          assert.equal(buffer.lineForRow(0), "var quicksort function () {");
+          assert.equal(buffer.lineForRow(1), "  var sort =(items) {");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 14]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 12]));
         });
       });
 
@@ -6440,7 +6931,7 @@ describe("TextEditor", () => {
             [1, 27],
           ]);
           editor.deleteToPreviousWordBoundary();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
         });
       });
     });
@@ -6453,22 +6944,22 @@ describe("TextEditor", () => {
           const [cursor1, cursor2] = editor.getCursors();
 
           editor.deleteToNextWordBoundary();
-          expect(buffer.lineForRow(0)).toBe("var quicksort =function () {");
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
-          expect(cursor1.getBufferPosition()).toEqual([0, 15]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 24]);
+          assert.equal(buffer.lineForRow(0), "var quicksort =function () {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 24]));
 
           editor.deleteToNextWordBoundary();
-          expect(buffer.lineForRow(0)).toBe("var quicksort = () {");
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it {");
-          expect(cursor1.getBufferPosition()).toEqual([0, 15]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 24]);
+          assert.equal(buffer.lineForRow(0), "var quicksort = () {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it {");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 24]));
 
           editor.deleteToNextWordBoundary();
-          expect(buffer.lineForRow(0)).toBe("var quicksort =() {");
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it{");
-          expect(cursor1.getBufferPosition()).toEqual([0, 15]);
-          expect(cursor2.getBufferPosition()).toEqual([1, 24]);
+          assert.equal(buffer.lineForRow(0), "var quicksort =() {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it{");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [0, 15]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [1, 24]));
         });
       });
 
@@ -6479,7 +6970,7 @@ describe("TextEditor", () => {
             [1, 27],
           ]);
           editor.deleteToNextWordBoundary();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
         });
       });
     });
@@ -6492,33 +6983,36 @@ describe("TextEditor", () => {
           const [cursor1, cursor2] = editor.getCursors();
 
           editor.deleteToBeginningOfWord();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(ems) {");
-          expect(buffer.lineForRow(3)).toBe(
+          assert.equal(buffer.lineForRow(1), "  var sort = function(ems) {");
+          assert.equal(
+            buffer.lineForRow(3),
             "    ar pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(cursor1.getBufferPosition()).toEqual([1, 22]);
-          expect(cursor2.getBufferPosition()).toEqual([3, 4]);
+          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 22]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [3, 4]));
 
           editor.deleteToBeginningOfWord();
-          expect(buffer.lineForRow(1)).toBe("  var sort = functionems) {");
-          expect(buffer.lineForRow(2)).toBe(
+          assert.equal(buffer.lineForRow(1), "  var sort = functionems) {");
+          assert.equal(
+            buffer.lineForRow(2),
             "    if (items.length <= 1) return itemsar pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(cursor1.getBufferPosition()).toEqual([1, 21]);
-          expect(cursor2.getBufferPosition()).toEqual([2, 39]);
+          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 21]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 39]));
 
           editor.deleteToBeginningOfWord();
-          expect(buffer.lineForRow(1)).toBe("  var sort = ems) {");
-          expect(buffer.lineForRow(2)).toBe(
+          assert.equal(buffer.lineForRow(1), "  var sort = ems) {");
+          assert.equal(
+            buffer.lineForRow(2),
             "    if (items.length <= 1) return ar pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(cursor1.getBufferPosition()).toEqual([1, 13]);
-          expect(cursor2.getBufferPosition()).toEqual([2, 34]);
+          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 13]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 34]));
 
           editor.setText("  var sort");
           editor.setCursorBufferPosition([0, 2]);
           editor.deleteToBeginningOfWord();
-          expect(buffer.lineForRow(0)).toBe("var sort");
+          assert.equal(buffer.lineForRow(0), "var sort");
         });
       });
 
@@ -6535,8 +7029,8 @@ describe("TextEditor", () => {
             ],
           ]);
           editor.deleteToBeginningOfWord();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
-          expect(buffer.lineForRow(2)).toBe("if (items.length <= 1) return items;");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
+          assert.equal(buffer.lineForRow(2), "if (items.length <= 1) return items;");
         });
       });
     });
@@ -6549,17 +7043,18 @@ describe("TextEditor", () => {
           const [cursor1, cursor2] = editor.getCursors();
 
           editor.deleteToEndOfLine();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it");
-          expect(buffer.lineForRow(2)).toBe("    i");
-          expect(cursor1.getBufferPosition()).toEqual([1, 24]);
-          expect(cursor2.getBufferPosition()).toEqual([2, 5]);
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it");
+          assert.equal(buffer.lineForRow(2), "    i");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 24]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 5]));
         });
 
         describe("when at the end of the line", () => {
           it("deletes the next newline", () => {
             editor.setCursorBufferPosition([1, 30]);
             editor.deleteToEndOfLine();
-            expect(buffer.lineForRow(1)).toBe(
+            assert.equal(
+              buffer.lineForRow(1),
               "  var sort = function(items) {    if (items.length <= 1) return items;",
             );
           });
@@ -6579,8 +7074,8 @@ describe("TextEditor", () => {
             ],
           ]);
           editor.deleteToEndOfLine();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
-          expect(buffer.lineForRow(2)).toBe("if (items.length <= 1) return items;");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
+          assert.equal(buffer.lineForRow(2), "if (items.length <= 1) return items;");
         });
       });
     });
@@ -6593,17 +7088,18 @@ describe("TextEditor", () => {
           const [cursor1, cursor2] = editor.getCursors();
 
           editor.deleteToBeginningOfLine();
-          expect(buffer.lineForRow(1)).toBe("ems) {");
-          expect(buffer.lineForRow(2)).toBe("f (items.length <= 1) return items;");
-          expect(cursor1.getBufferPosition()).toEqual([1, 0]);
-          expect(cursor2.getBufferPosition()).toEqual([2, 0]);
+          assert.equal(buffer.lineForRow(1), "ems) {");
+          assert.equal(buffer.lineForRow(2), "f (items.length <= 1) return items;");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 0]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 0]));
         });
 
         describe("when at the beginning of the line", () => {
           it("deletes the newline", () => {
             editor.setCursorBufferPosition([2]);
             editor.deleteToBeginningOfLine();
-            expect(buffer.lineForRow(1)).toBe(
+            assert.equal(
+              buffer.lineForRow(1),
               "  var sort = function(items) {    if (items.length <= 1) return items;",
             );
           });
@@ -6623,8 +7119,8 @@ describe("TextEditor", () => {
             ],
           ]);
           editor.deleteToBeginningOfLine();
-          expect(buffer.lineForRow(1)).toBe("ems) {");
-          expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
+          assert.equal(buffer.lineForRow(1), "ems) {");
+          assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
         });
       });
     });
@@ -6635,7 +7131,7 @@ describe("TextEditor", () => {
           it("deletes the character following the cursor", () => {
             editor.setCursorScreenPosition([1, 6]);
             editor.delete();
-            expect(buffer.lineForRow(1)).toBe("  var ort = function(items) {");
+            assert.equal(buffer.lineForRow(1), "  var ort = function(items) {");
           });
         });
 
@@ -6643,7 +7139,8 @@ describe("TextEditor", () => {
           it("joins the line with the following line", () => {
             editor.setCursorScreenPosition([1, buffer.lineForRow(1).length]);
             editor.delete();
-            expect(buffer.lineForRow(1)).toBe(
+            assert.equal(
+              buffer.lineForRow(1),
               "  var sort = function(items) {    if (items.length <= 1) return items;",
             );
           });
@@ -6653,7 +7150,7 @@ describe("TextEditor", () => {
           it("does nothing, but doesn't raise an error", () => {
             editor.setCursorScreenPosition([12, buffer.lineForRow(12).length]);
             editor.delete();
-            expect(buffer.lineForRow(12)).toBe("};");
+            assert.equal(buffer.lineForRow(12), "};");
           });
         });
 
@@ -6668,9 +7165,9 @@ describe("TextEditor", () => {
 
             editor.delete();
 
-            expect(buffer.lineForRow(3)).toBe("    vae(items.length > 0) {");
-            expect(buffer.lineForRow(4)).toBe("      current = items.shift();");
-            expect(editor.getCursorScreenPosition()).toEqual(cursorPositionBefore);
+            assert.equal(buffer.lineForRow(3), "    vae(items.length > 0) {");
+            assert.equal(buffer.lineForRow(4), "      current = items.shift();");
+            assert.ok(isEqual(editor.getCursorScreenPosition(), cursorPositionBefore));
           });
         });
 
@@ -6680,11 +7177,12 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([3, 4]);
             editor.delete();
 
-            expect(buffer.lineForRow(3)).toBe(
+            assert.equal(
+              buffer.lineForRow(3),
               "    ar pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.isFoldedAtScreenRow(4)).toBe(true);
-            expect(editor.getCursorScreenPosition()).toEqual([3, 4]);
+            assert.equal(editor.isFoldedAtScreenRow(4), true);
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [3, 4]));
           });
         });
 
@@ -6698,15 +7196,17 @@ describe("TextEditor", () => {
 
             editor.delete();
 
-            expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(buffer.lineForRow(3)).toBe(
+            assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+            assert.equal(
+              buffer.lineForRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(buffer.lineForRow(4)).toBe(
+            assert.equal(
+              buffer.lineForRow(4),
               "    while ? left.push(current) : right.push(current);",
             );
-            expect(buffer.lineForRow(5)).toBe("    }");
-            expect(editor.getCursorBufferPosition()).toEqual([4, 9]);
+            assert.equal(buffer.lineForRow(5), "    }");
+            assert.ok(isEqual(editor.getCursorBufferPosition(), [4, 9]));
           });
         });
       });
@@ -6719,57 +7219,62 @@ describe("TextEditor", () => {
 
             editor.delete();
 
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivot= items.shift(), current left = [], right = [];",
             );
 
             const [cursor1, cursor2] = editor.getCursors();
-            expect(cursor1.getBufferPosition()).toEqual([3, 13]);
-            expect(cursor2.getBufferPosition()).toEqual([3, 37]);
+            assert.ok(isEqual(cursor1.getBufferPosition(), [3, 13]));
+            assert.ok(isEqual(cursor2.getBufferPosition(), [3, 37]));
 
             const [selection1, selection2] = editor.getSelections();
-            expect(selection1.isEmpty()).toBeTruthy();
-            expect(selection2.isEmpty()).toBeTruthy();
+            assert.ok(selection1.isEmpty());
+            assert.ok(selection2.isEmpty());
           });
         });
 
         describe("when cursors are on different lines", () => {
-          describe("when the cursors are in the middle of the lines", () =>
+          describe("when the cursors are in the middle of the lines", () => {
             it("removes the characters following each cursor", () => {
               editor.setCursorScreenPosition([3, 13]);
               editor.addCursorAtScreenPosition([4, 10]);
 
               editor.delete();
 
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    var pivot= items.shift(), current, left = [], right = [];",
               );
-              expect(editor.lineTextForBufferRow(4)).toBe("    while(tems.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(4), "    while(tems.length > 0) {");
 
               const [cursor1, cursor2] = editor.getCursors();
-              expect(cursor1.getBufferPosition()).toEqual([3, 13]);
-              expect(cursor2.getBufferPosition()).toEqual([4, 10]);
+              assert.ok(isEqual(cursor1.getBufferPosition(), [3, 13]));
+              assert.ok(isEqual(cursor2.getBufferPosition(), [4, 10]));
 
               const [selection1, selection2] = editor.getSelections();
-              expect(selection1.isEmpty()).toBeTruthy();
-              expect(selection2.isEmpty()).toBeTruthy();
-            }));
+              assert.ok(selection1.isEmpty());
+              assert.ok(selection2.isEmpty());
+            });
+          });
 
-          describe("when the cursors are at the end of their lines", () =>
+          describe("when the cursors are at the end of their lines", () => {
             it("removes the newlines following each cursor", () => {
               editor.setCursorScreenPosition([0, 29]);
               editor.addCursorAtScreenPosition([1, 30]);
 
               editor.delete();
 
-              expect(editor.lineTextForBufferRow(0)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(0),
                 "var quicksort = function () {  var sort = function(items) {    if (items.length <= 1) return items;",
               );
 
               const [cursor1, cursor2] = editor.getCursors();
-              expect(cursor1.getBufferPosition()).toEqual([0, 29]);
-              expect(cursor2.getBufferPosition()).toEqual([0, 59]);
-            }));
+              assert.ok(isEqual(cursor1.getBufferPosition(), [0, 29]));
+              assert.ok(isEqual(cursor2.getBufferPosition(), [0, 59]));
+            });
+          });
         });
       });
 
@@ -6786,13 +7291,13 @@ describe("TextEditor", () => {
             ],
           ]);
           editor.delete();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
-          expect(buffer.lineForRow(2)).toBe("if (items.length <= 1) return items;");
-          expect(editor.getLastSelection().isEmpty()).toBeTruthy();
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
+          assert.equal(buffer.lineForRow(2), "if (items.length <= 1) return items;");
+          assert.ok(editor.getLastSelection().isEmpty());
         });
       });
 
-      describe("when there are multiple selections", () =>
+      describe("when there are multiple selections", () => {
         describe("when selections are on the same line", () => {
           it("removes all selected text", () => {
             editor.setSelectedBufferRanges([
@@ -6806,9 +7311,10 @@ describe("TextEditor", () => {
               ],
             ]);
             editor.delete();
-            expect(editor.lineTextForBufferRow(0)).toBe("var  =  () {");
+            assert.equal(editor.lineTextForBufferRow(0), "var  =  () {");
           });
-        }));
+        });
+      });
     });
 
     describe(".deleteToEndOfWord()", () => {
@@ -6819,16 +7325,16 @@ describe("TextEditor", () => {
           const [cursor1, cursor2] = editor.getCursors();
 
           editor.deleteToEndOfWord();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
-          expect(buffer.lineForRow(2)).toBe("    i (items.length <= 1) return items;");
-          expect(cursor1.getBufferPosition()).toEqual([1, 24]);
-          expect(cursor2.getBufferPosition()).toEqual([2, 5]);
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
+          assert.equal(buffer.lineForRow(2), "    i (items.length <= 1) return items;");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 24]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 5]));
 
           editor.deleteToEndOfWord();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it {");
-          expect(buffer.lineForRow(2)).toBe("    iitems.length <= 1) return items;");
-          expect(cursor1.getBufferPosition()).toEqual([1, 24]);
-          expect(cursor2.getBufferPosition()).toEqual([2, 5]);
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it {");
+          assert.equal(buffer.lineForRow(2), "    iitems.length <= 1) return items;");
+          assert.ok(isEqual(cursor1.getBufferPosition(), [1, 24]));
+          assert.ok(isEqual(cursor2.getBufferPosition(), [2, 5]));
         });
       });
 
@@ -6839,7 +7345,7 @@ describe("TextEditor", () => {
             [1, 27],
           ]);
           editor.deleteToEndOfWord();
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(it) {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(it) {");
         });
       });
     });
@@ -6850,9 +7356,9 @@ describe("TextEditor", () => {
           describe("if 'softTabs' is true (the default)", () => {
             it("inserts 'tabLength' spaces into the buffer", () => {
               const tabRegex = new RegExp(`^[ ]{${editor.getTabLength()}}`);
-              expect(buffer.lineForRow(0)).not.toMatch(tabRegex);
+              assert.doesNotMatch(buffer.lineForRow(0), tabRegex);
               editor.indent();
-              expect(buffer.lineForRow(0)).toMatch(tabRegex);
+              assert.match(buffer.lineForRow(0), tabRegex);
             });
 
             it("respects the tab stops when cursor is in the middle of a tab", () => {
@@ -6860,24 +7366,25 @@ describe("TextEditor", () => {
               buffer.insert([12, 2], "\n ");
               editor.setCursorBufferPosition([13, 1]);
               editor.indent();
-              expect(buffer.lineForRow(13)).toMatch(/^\s+$/);
-              expect(buffer.lineForRow(13).length).toBe(4);
-              expect(editor.getCursorBufferPosition()).toEqual([13, 4]);
+              assert.match(buffer.lineForRow(13), /^\s+$/);
+              assert.equal(buffer.lineForRow(13).length, 4);
+              assert.ok(isEqual(editor.getCursorBufferPosition(), [13, 4]));
 
               buffer.insert([13, 0], "  ");
               editor.setCursorBufferPosition([13, 6]);
               editor.indent();
-              expect(buffer.lineForRow(13).length).toBe(8);
+              assert.equal(buffer.lineForRow(13).length, 8);
             });
           });
 
-          describe("if 'softTabs' is false", () =>
+          describe("if 'softTabs' is false", () => {
             it("insert a \t into the buffer", () => {
               editor.setSoftTabs(false);
-              expect(buffer.lineForRow(0)).not.toMatch(/^\t/);
+              assert.doesNotMatch(buffer.lineForRow(0), /^\t/);
               editor.indent();
-              expect(buffer.lineForRow(0)).toMatch(/^\t/);
-            }));
+              assert.match(buffer.lineForRow(0), /^\t/);
+            });
+          });
         });
 
         describe("when autoIndent is enabled", () => {
@@ -6887,9 +7394,9 @@ describe("TextEditor", () => {
                 buffer.insert([5, 0], "  \n");
                 editor.setCursorBufferPosition([5, 0]);
                 editor.indent({ autoIndent: true });
-                expect(buffer.lineForRow(5)).toMatch(/^\s+$/);
-                expect(buffer.lineForRow(5).length).toBe(6);
-                expect(editor.getCursorBufferPosition()).toEqual([5, 6]);
+                assert.match(buffer.lineForRow(5), /^\s+$/);
+                assert.equal(buffer.lineForRow(5).length, 6);
+                assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 6]));
               });
 
               it("respects the tab stops when cursor is in the middle of a tab", () => {
@@ -6897,14 +7404,14 @@ describe("TextEditor", () => {
                 buffer.insert([12, 2], "\n ");
                 editor.setCursorBufferPosition([13, 1]);
                 editor.indent({ autoIndent: true });
-                expect(buffer.lineForRow(13)).toMatch(/^\s+$/);
-                expect(buffer.lineForRow(13).length).toBe(4);
-                expect(editor.getCursorBufferPosition()).toEqual([13, 4]);
+                assert.match(buffer.lineForRow(13), /^\s+$/);
+                assert.equal(buffer.lineForRow(13).length, 4);
+                assert.ok(isEqual(editor.getCursorBufferPosition(), [13, 4]));
 
                 buffer.insert([13, 0], "  ");
                 editor.setCursorBufferPosition([13, 6]);
                 editor.indent({ autoIndent: true });
-                expect(buffer.lineForRow(13).length).toBe(8);
+                assert.equal(buffer.lineForRow(13).length, 8);
               });
             });
 
@@ -6915,74 +7422,77 @@ describe("TextEditor", () => {
                 buffer.insert([5, 0], "\t\n");
                 editor.setCursorBufferPosition([5, 0]);
                 editor.indent({ autoIndent: true });
-                expect(buffer.lineForRow(5)).toMatch(/^\t\t\t$/);
-                expect(editor.getCursorBufferPosition()).toEqual([5, 3]);
+                assert.match(buffer.lineForRow(5), /^\t\t\t$/);
+                assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 3]));
               });
 
-              describe("when the difference between the suggested level of indentation and the current level of indentation is greater than 0 but less than 1", () =>
+              describe("when the difference between the suggested level of indentation and the current level of indentation is greater than 0 but less than 1", () => {
                 it("inserts one tab", () => {
                   editor.setSoftTabs(false);
                   buffer.setText(" \ntest");
                   editor.setCursorBufferPosition([1, 0]);
 
                   editor.indent({ autoIndent: true });
-                  expect(buffer.lineForRow(1)).toBe("\ttest");
-                  expect(editor.getCursorBufferPosition()).toEqual([1, 1]);
-                }));
+                  assert.equal(buffer.lineForRow(1), "\ttest");
+                  assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 1]));
+                });
+              });
             });
           });
 
           describe("when the line's indent level is greater than the suggested level of indentation", () => {
-            describe("when 'softTabs' is true (the default)", () =>
+            describe("when 'softTabs' is true (the default)", () => {
               it("moves the cursor to the end of the leading whitespace and inserts 'tabLength' spaces into the buffer", () => {
                 buffer.insert([7, 0], "      \n");
                 editor.setCursorBufferPosition([7, 2]);
                 editor.indent({ autoIndent: true });
-                expect(buffer.lineForRow(7)).toMatch(/^\s+$/);
-                expect(buffer.lineForRow(7).length).toBe(8);
-                expect(editor.getCursorBufferPosition()).toEqual([7, 8]);
-              }));
+                assert.match(buffer.lineForRow(7), /^\s+$/);
+                assert.equal(buffer.lineForRow(7).length, 8);
+                assert.ok(isEqual(editor.getCursorBufferPosition(), [7, 8]));
+              });
+            });
 
-            describe("when 'softTabs' is false", () =>
+            describe("when 'softTabs' is false", () => {
               it("moves the cursor to the end of the leading whitespace and inserts \t into the buffer", () => {
                 convertToHardTabs(buffer);
                 editor.setSoftTabs(false);
                 buffer.insert([7, 0], "\t\t\t\n");
                 editor.setCursorBufferPosition([7, 1]);
                 editor.indent({ autoIndent: true });
-                expect(buffer.lineForRow(7)).toMatch(/^\t\t\t\t$/);
-                expect(editor.getCursorBufferPosition()).toEqual([7, 4]);
-              }));
+                assert.match(buffer.lineForRow(7), /^\t\t\t\t$/);
+                assert.ok(isEqual(editor.getCursorBufferPosition(), [7, 4]));
+              });
+            });
           });
         });
       });
 
       describe("when the selection is not empty", () => {
-        it("indents the selected lines", () => {
+        it("indents the selected lines", (t) => {
           editor.setSelectedBufferRange([
             [0, 0],
             [10, 0],
           ]);
           const selection = editor.getLastSelection();
-          spyOn(selection, "indentSelectedRows");
+          t.mock.method(selection, "indentSelectedRows", () => {});
           editor.indent();
-          expect(selection.indentSelectedRows).toHaveBeenCalled();
+          assert.notEqual(selection.indentSelectedRows.mock.callCount(), 0);
         });
       });
 
       describe("if editor.softTabs is false", () => {
         it("inserts a tab character into the buffer", () => {
           editor.setSoftTabs(false);
-          expect(buffer.lineForRow(0)).not.toMatch(/^\t/);
+          assert.doesNotMatch(buffer.lineForRow(0), /^\t/);
           editor.indent();
-          expect(buffer.lineForRow(0)).toMatch(/^\t/);
-          expect(editor.getCursorBufferPosition()).toEqual([0, 1]);
-          expect(editor.getCursorScreenPosition()).toEqual([0, editor.getTabLength()]);
+          assert.match(buffer.lineForRow(0), /^\t/);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 1]));
+          assert.ok(isEqual(editor.getCursorScreenPosition(), [0, editor.getTabLength()]));
 
           editor.indent();
-          expect(buffer.lineForRow(0)).toMatch(/^\t\t/);
-          expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
-          expect(editor.getCursorScreenPosition()).toEqual([0, editor.getTabLength() * 2]);
+          assert.match(buffer.lineForRow(0), /^\t\t/);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
+          assert.ok(isEqual(editor.getCursorScreenPosition(), [0, editor.getTabLength() * 2]));
         });
       });
     });
@@ -7001,14 +7511,14 @@ describe("TextEditor", () => {
             ],
           ]);
           editor.cutSelectedText();
-          expect(buffer.lineForRow(0)).toBe("var  = function () {");
-          expect(buffer.lineForRow(1)).toBe("  var  = function(items) {");
-          expect(clipboardBridge.readText()).toBe(["quicksort", "sort"].join(os.EOL));
+          assert.equal(buffer.lineForRow(0), "var  = function () {");
+          assert.equal(buffer.lineForRow(1), "  var  = function(items) {");
+          assert.equal(clipboardBridge.readText(), ["quicksort", "sort"].join(os.EOL));
         });
 
         describe("when no text is selected", () => {
-          beforeEach(() =>
-            editor.setSelectedBufferRanges([
+          beforeEach(() => {
+            return editor.setSelectedBufferRanges([
               [
                 [0, 0],
                 [0, 0],
@@ -7017,20 +7527,24 @@ describe("TextEditor", () => {
                 [5, 0],
                 [5, 0],
               ],
-            ]),
-          );
+            ]);
+          });
 
           it("cuts the lines on which there are cursors", () => {
             editor.cutSelectedText();
-            expect(buffer.getLineCount()).toBe(11);
-            expect(buffer.lineForRow(1)).toBe("    if (items.length <= 1) return items;");
-            expect(buffer.lineForRow(4)).toBe(
+            assert.equal(buffer.getLineCount(), 11);
+            assert.equal(buffer.lineForRow(1), "    if (items.length <= 1) return items;");
+            assert.equal(
+              buffer.lineForRow(4),
               "      current < pivot ? left.push(current) : right.push(current);",
             );
 
-            expect(lumine.clipboard.read()).toEqual(
-              ["var quicksort = function () {", "", "      current = items.shift();", ""].join(
-                os.EOL,
+            assert.ok(
+              isEqual(
+                lumine.clipboard.read(),
+                ["var quicksort = function () {", "", "      current = items.shift();", ""].join(
+                  os.EOL,
+                ),
               ),
             );
           });
@@ -7053,7 +7567,9 @@ describe("TextEditor", () => {
               ],
             ]);
             editor.cutSelectedText();
-            expect(lumine.clipboard.read()).toEqual(["quicksort", "sort", "items"].join(os.EOL));
+            assert.ok(
+              isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)),
+            );
           });
         });
       });
@@ -7066,24 +7582,26 @@ describe("TextEditor", () => {
             editor.setEditorWidthInChars(25);
             editor.setCursorScreenPosition([2, 6]);
             editor.cutToEndOfLine();
-            expect(editor.lineTextForScreenRow(2)).toBe("  var  function(items) {");
+            assert.equal(editor.lineTextForScreenRow(2), "  var  function(items) {");
           });
         });
 
         describe("when soft wrap is off", () => {
-          describe("when nothing is selected", () =>
+          describe("when nothing is selected", () => {
             it("cuts up to the end of the line", () => {
               editor.setCursorBufferPosition([2, 20]);
               editor.addCursorAtBufferPosition([3, 20]);
               editor.cutToEndOfLine();
-              expect(buffer.lineForRow(2)).toBe("    if (items.length");
-              expect(buffer.lineForRow(3)).toBe("    var pivot = item");
-              expect(lumine.clipboard.read()).toBe(
+              assert.equal(buffer.lineForRow(2), "    if (items.length");
+              assert.equal(buffer.lineForRow(3), "    var pivot = item");
+              assert.equal(
+                lumine.clipboard.read(),
                 ` <= 1) return items;${os.EOL}s.shift(), current, left = [], right = [];`,
               );
-            }));
+            });
+          });
 
-          describe("when text is selected", () =>
+          describe("when text is selected", () => {
             it("only cuts the selected text, not to the end of the line", () => {
               editor.setSelectedBufferRanges([
                 [
@@ -7096,12 +7614,14 @@ describe("TextEditor", () => {
                 ],
               ]);
               editor.cutToEndOfLine();
-              expect(buffer.lineForRow(2)).toBe("    if (items.lengthurn items;");
-              expect(buffer.lineForRow(3)).toBe("    var pivot = item");
-              expect(lumine.clipboard.read()).toBe(
+              assert.equal(buffer.lineForRow(2), "    if (items.lengthurn items;");
+              assert.equal(buffer.lineForRow(3), "    var pivot = item");
+              assert.equal(
+                lumine.clipboard.read(),
                 ` <= 1) ret${os.EOL}s.shift(), current, left = [], right = [];`,
               );
-            }));
+            });
+          });
         });
       });
 
@@ -7116,9 +7636,10 @@ describe("TextEditor", () => {
             editor.setCursorBufferPosition([2, 20]);
             editor.addCursorAtBufferPosition([3, 20]);
             editor.cutToEndOfBufferLine();
-            expect(buffer.lineForRow(2)).toBe("    if (items.length");
-            expect(buffer.lineForRow(3)).toBe("    var pivot = item");
-            expect(lumine.clipboard.read()).toBe(
+            assert.equal(buffer.lineForRow(2), "    if (items.length");
+            assert.equal(buffer.lineForRow(3), "    var pivot = item");
+            assert.equal(
+              lumine.clipboard.read(),
               ` <= 1) return items;${os.EOL}s.shift(), current, left = [], right = [];`,
             );
           });
@@ -7137,9 +7658,10 @@ describe("TextEditor", () => {
               ],
             ]);
             editor.cutToEndOfBufferLine();
-            expect(buffer.lineForRow(2)).toBe("    if (items.lengthurn items;");
-            expect(buffer.lineForRow(3)).toBe("    var pivot = item");
-            expect(lumine.clipboard.read()).toBe(
+            assert.equal(buffer.lineForRow(2), "    if (items.lengthurn items;");
+            assert.equal(buffer.lineForRow(3), "    var pivot = item");
+            assert.equal(
+              lumine.clipboard.read(),
               ` <= 1) ret${os.EOL}s.shift(), current, left = [], right = [];`,
             );
           });
@@ -7164,11 +7686,11 @@ describe("TextEditor", () => {
           ]);
           editor.copySelectedText();
 
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
-          expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {");
-          expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-          expect(clipboardBridge.readText()).toBe(["quicksort", "sort", "items"].join(os.EOL));
-          expect(lumine.clipboard.read()).toEqual(["quicksort", "sort", "items"].join(os.EOL));
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
+          assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
+          assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+          assert.equal(clipboardBridge.readText(), ["quicksort", "sort", "items"].join(os.EOL));
+          assert.ok(isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)));
         });
 
         describe("when no text is selected", () => {
@@ -7187,22 +7709,27 @@ describe("TextEditor", () => {
 
           it("copies the lines on which there are cursors", () => {
             editor.copySelectedText();
-            expect(lumine.clipboard.read()).toEqual(
-              [
-                `  var sort = function(items) {${os.EOL}`,
-                `      current = items.shift();${os.EOL}`,
-              ].join(os.EOL),
+            assert.ok(
+              isEqual(
+                lumine.clipboard.read(),
+                [
+                  `  var sort = function(items) {${os.EOL}`,
+                  `      current = items.shift();${os.EOL}`,
+                ].join(os.EOL),
+              ),
             );
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [1, 5],
-                [1, 5],
-              ],
-              [
-                [5, 8],
-                [5, 8],
-              ],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [1, 5],
+                  [1, 5],
+                ],
+                [
+                  [5, 8],
+                  [5, 8],
+                ],
+              ]),
+            );
           });
         });
 
@@ -7223,7 +7750,9 @@ describe("TextEditor", () => {
               ],
             ]);
             editor.copySelectedText();
-            expect(lumine.clipboard.read()).toEqual(["quicksort", "sort", "items"].join(os.EOL));
+            assert.ok(
+              isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)),
+            );
           });
         });
       });
@@ -7247,11 +7776,13 @@ describe("TextEditor", () => {
             ]);
 
             editor.copyOnlySelectedText();
-            expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
-            expect(buffer.lineForRow(1)).toBe("  var sort = function(items) {");
-            expect(buffer.lineForRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(clipboardBridge.readText()).toBe(["quicksort", "sort", "items"].join(os.EOL));
-            expect(lumine.clipboard.read()).toEqual(["quicksort", "sort", "items"].join(os.EOL));
+            assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
+            assert.equal(buffer.lineForRow(1), "  var sort = function(items) {");
+            assert.equal(buffer.lineForRow(2), "    if (items.length <= 1) return items;");
+            assert.equal(clipboardBridge.readText(), ["quicksort", "sort", "items"].join(os.EOL));
+            assert.ok(
+              isEqual(lumine.clipboard.read(), ["quicksort", "sort", "items"].join(os.EOL)),
+            );
           });
         });
 
@@ -7259,7 +7790,7 @@ describe("TextEditor", () => {
           it("does not copy anything", () => {
             editor.setCursorBufferPosition([1, 5]);
             editor.copyOnlySelectedText();
-            expect(lumine.clipboard.read()).toEqual("initial clipboard content");
+            assert.deepEqual(lumine.clipboard.read(), "initial clipboard content");
           });
         });
       });
@@ -7278,8 +7809,8 @@ describe("TextEditor", () => {
           ]);
           lumine.clipboard.write("first");
           editor.pasteText();
-          expect(editor.lineTextForBufferRow(0)).toBe("var first = function () {");
-          expect(editor.lineTextForBufferRow(1)).toBe("  var first = function(items) {");
+          assert.equal(editor.lineTextForBufferRow(0), "var first = function () {");
+          assert.equal(editor.lineTextForBufferRow(1), "  var first = function(items) {");
         });
 
         it("notifies ::onWillInsertText observers", () => {
@@ -7292,7 +7823,7 @@ describe("TextEditor", () => {
           lumine.clipboard.write("hello");
           editor.pasteText();
 
-          expect(insertedStrings).toEqual(["hello"]);
+          assert.ok(isEqual(insertedStrings, ["hello"]));
         });
 
         it("notifies ::onDidInsertText observers", () => {
@@ -7302,11 +7833,13 @@ describe("TextEditor", () => {
           lumine.clipboard.write("hello");
           editor.pasteText();
 
-          expect(insertedStrings).toEqual(["hello"]);
+          assert.ok(isEqual(insertedStrings, ["hello"]));
         });
 
         describe("when `autoIndentOnPaste` is true", () => {
-          beforeEach(() => editor.update({ autoIndentOnPaste: true }));
+          beforeEach(() => {
+            return editor.update({ autoIndentOnPaste: true });
+          });
 
           describe("when pasting multiple lines before any non-whitespace characters", () => {
             it("auto-indents the lines spanned by the pasted text, based on the first pasted line", () => {
@@ -7319,15 +7852,15 @@ describe("TextEditor", () => {
               // Adjust the indentation of the pasted lines while preserving
               // their indentation relative to each other. Also preserve the
               // indentation of the following line.
-              expect(editor.lineTextForBufferRow(5)).toBe("      a(x);");
-              expect(editor.lineTextForBufferRow(6)).toBe("        b(x);");
-              expect(editor.lineTextForBufferRow(7)).toBe("          c(x);");
-              expect(editor.lineTextForBufferRow(8)).toBe("      current = items.shift();");
+              assert.equal(editor.lineTextForBufferRow(5), "      a(x);");
+              assert.equal(editor.lineTextForBufferRow(6), "        b(x);");
+              assert.equal(editor.lineTextForBufferRow(7), "          c(x);");
+              assert.equal(editor.lineTextForBufferRow(8), "      current = items.shift();");
             });
 
             it("auto-indents lines with a mix of hard tabs and spaces without removing spaces", () => {
               editor.setSoftTabs(false);
-              expect(editor.indentationForBufferRow(5)).toBe(3);
+              assert.equal(editor.indentationForBufferRow(5), 3);
 
               lumine.clipboard.write("/**\n\t * testing\n\t * indent\n\t **/\n", {
                 indentBasis: 1,
@@ -7336,14 +7869,14 @@ describe("TextEditor", () => {
               editor.pasteText();
 
               // Do not lose the alignment spaces
-              expect(editor.lineTextForBufferRow(5)).toBe("\t\t\t/**");
-              expect(editor.lineTextForBufferRow(6)).toBe("\t\t\t * testing");
-              expect(editor.lineTextForBufferRow(7)).toBe("\t\t\t * indent");
-              expect(editor.lineTextForBufferRow(8)).toBe("\t\t\t **/");
+              assert.equal(editor.lineTextForBufferRow(5), "\t\t\t/**");
+              assert.equal(editor.lineTextForBufferRow(6), "\t\t\t * testing");
+              assert.equal(editor.lineTextForBufferRow(7), "\t\t\t * indent");
+              assert.equal(editor.lineTextForBufferRow(8), "\t\t\t **/");
             });
           });
 
-          describe("when pasting line(s) above a closing brace", () =>
+          describe("when pasting line(s) above a closing brace", () => {
             it("auto-indents based on the pasted line(s) only", async () => {
               lumine.clipboard.write("a(x);\n  b(x);\n    c(x);\n", {
                 indentBasis: 0,
@@ -7352,25 +7885,28 @@ describe("TextEditor", () => {
               editor.pasteText();
               await languageMode.atTransactionEnd();
 
-              expect(editor.lineTextForBufferRow(7)).toBe("      a(x);");
-              expect(editor.lineTextForBufferRow(8)).toBe("        b(x);");
-              expect(editor.lineTextForBufferRow(9)).toBe("          c(x);");
-              expect(editor.lineTextForBufferRow(10)).toBe("    }");
-            }));
+              assert.equal(editor.lineTextForBufferRow(7), "      a(x);");
+              assert.equal(editor.lineTextForBufferRow(8), "        b(x);");
+              assert.equal(editor.lineTextForBufferRow(9), "          c(x);");
+              assert.equal(editor.lineTextForBufferRow(10), "    }");
+            });
+          });
 
-          describe("when pasting a line of text without line ending", () =>
+          describe("when pasting a line of text without line ending", () => {
             it("does not auto-indent the text", () => {
               lumine.clipboard.write("a(x);", { indentBasis: 0 });
               editor.setCursorBufferPosition([5, 0]);
               editor.pasteText();
 
-              expect(editor.lineTextForBufferRow(5)).toBe("a(x);      current = items.shift();");
-              expect(editor.lineTextForBufferRow(6)).toBe(
+              assert.equal(editor.lineTextForBufferRow(5), "a(x);      current = items.shift();");
+              assert.equal(
+                editor.lineTextForBufferRow(6),
                 "      current < pivot ? left.push(current) : right.push(current);",
               );
-            }));
+            });
+          });
 
-          describe("when pasting on a line after non-whitespace characters", () =>
+          describe("when pasting on a line after non-whitespace characters", () => {
             it("does not auto-indent the affected line", () => {
               // Before the paste, the indentation is non-standard.
               editor.setText(dedent`\
@@ -7384,15 +7920,18 @@ describe("TextEditor", () => {
 
               // The indentation of the non-standard line is unchanged.
               editor.pasteText();
-              expect(editor.lineTextForBufferRow(1)).toBe("    y(); z();");
-              expect(editor.lineTextForBufferRow(2)).toBe(" h();");
-            }));
+              assert.equal(editor.lineTextForBufferRow(1), "    y(); z();");
+              assert.equal(editor.lineTextForBufferRow(2), " h();");
+            });
+          });
         });
 
         describe("when `autoIndentOnPaste` is false", () => {
-          beforeEach(() => editor.update({ autoIndentOnPaste: false }));
+          beforeEach(() => {
+            return editor.update({ autoIndentOnPaste: false });
+          });
 
-          describe("when the cursor is indented further than the original copied text", () =>
+          describe("when the cursor is indented further than the original copied text", () => {
             it("increases the indentation of the copied lines to match", () => {
               editor.setSelectedBufferRange([
                 [1, 2],
@@ -7403,13 +7942,15 @@ describe("TextEditor", () => {
               editor.setCursorBufferPosition([5, 6]);
               editor.pasteText();
 
-              expect(editor.lineTextForBufferRow(5)).toBe("      var sort = function(items) {");
-              expect(editor.lineTextForBufferRow(6)).toBe(
+              assert.equal(editor.lineTextForBufferRow(5), "      var sort = function(items) {");
+              assert.equal(
+                editor.lineTextForBufferRow(6),
                 "        if (items.length <= 1) return items;",
               );
-            }));
+            });
+          });
 
-          describe("when the cursor is indented less far than the original copied text", () =>
+          describe("when the cursor is indented less far than the original copied text", () => {
             it("decreases the indentation of the copied lines to match", () => {
               editor.setSelectedBufferRange([
                 [6, 6],
@@ -7420,13 +7961,15 @@ describe("TextEditor", () => {
               editor.setCursorBufferPosition([1, 2]);
               editor.pasteText();
 
-              expect(editor.lineTextForBufferRow(1)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(1),
                 "  current < pivot ? left.push(current) : right.push(current);",
               );
-              expect(editor.lineTextForBufferRow(2)).toBe("}");
-            }));
+              assert.equal(editor.lineTextForBufferRow(2), "}");
+            });
+          });
 
-          describe("when the first copied line has leading whitespace", () =>
+          describe("when the first copied line has leading whitespace", () => {
             it("preserves the line's leading whitespace", () => {
               editor.setSelectedBufferRange([
                 [4, 0],
@@ -7437,9 +7980,10 @@ describe("TextEditor", () => {
               editor.setCursorBufferPosition([0, 0]);
               editor.pasteText();
 
-              expect(editor.lineTextForBufferRow(0)).toBe("    while(items.length > 0) {");
-              expect(editor.lineTextForBufferRow(1)).toBe("      current = items.shift();");
-            }));
+              assert.equal(editor.lineTextForBufferRow(0), "    while(items.length > 0) {");
+              assert.equal(editor.lineTextForBufferRow(1), "      current = items.shift();");
+            });
+          });
         });
 
         describe("when the clipboard has many selections", () => {
@@ -7473,24 +8017,24 @@ describe("TextEditor", () => {
             editor.moveRight();
             editor.insertText("_");
             editor.pasteText();
-            expect(editor.lineTextForBufferRow(0)).toBe("var quicksort_quicksort = function () {");
-            expect(editor.lineTextForBufferRow(1)).toBe("  var sort_sort = function(items) {");
+            assert.equal(editor.lineTextForBufferRow(0), "var quicksort_quicksort = function () {");
+            assert.equal(editor.lineTextForBufferRow(1), "  var sort_sort = function(items) {");
           });
 
           describe("and the selections count does not match", () => {
-            beforeEach(() =>
-              editor.setSelectedBufferRanges([
+            beforeEach(() => {
+              return editor.setSelectedBufferRanges([
                 [
                   [0, 4],
                   [0, 13],
                 ],
-              ]),
-            );
+              ]);
+            });
 
             it("pastes the whole text into the buffer", () => {
               editor.pasteText();
-              expect(editor.lineTextForBufferRow(0)).toBe("var quicksort");
-              expect(editor.lineTextForBufferRow(1)).toBe("sort = function () {");
+              assert.equal(editor.lineTextForBufferRow(0), "var quicksort");
+              assert.equal(editor.lineTextForBufferRow(1), "sort = function () {");
             });
           });
         });
@@ -7504,11 +8048,15 @@ describe("TextEditor", () => {
 
           it("pastes the line above the cursor and retains the cursor's column", () => {
             editor.pasteText();
-            expect(editor.lineTextForBufferRow(2)).toBe("    if (items.length <= 1) return items;");
-            expect(editor.lineTextForBufferRow(3)).toBe(
+            assert.equal(
+              editor.lineTextForBufferRow(2),
+              "    if (items.length <= 1) return items;",
+            );
+            assert.equal(
+              editor.lineTextForBufferRow(3),
               "    var pivot = items.shift(), current, left = [], right = [];",
             );
-            expect(editor.getCursorBufferPosition()).toEqual([3, 13]);
+            assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 13]));
           });
         });
 
@@ -7518,32 +8066,40 @@ describe("TextEditor", () => {
             editor.copySelectedText();
           });
 
-          describe("when there is a selection", () =>
+          describe("when there is a selection", () => {
             it("overwrites the selection as with any copied text", () => {
               editor.setSelectedBufferRange([
                 [1, 2],
                 [1, Infinity],
               ]);
               editor.pasteText();
-              expect(editor.lineTextForBufferRow(1)).toBe("  if (items.length <= 1) return items;");
-              expect(editor.lineTextForBufferRow(2)).toBe("");
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(1),
+                "  if (items.length <= 1) return items;",
+              );
+              assert.equal(editor.lineTextForBufferRow(2), "");
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.getCursorBufferPosition()).toEqual([2, 0]);
-            }));
+              assert.ok(isEqual(editor.getCursorBufferPosition(), [2, 0]));
+            });
+          });
 
-          describe("when there is no selection", () =>
+          describe("when there is no selection", () => {
             it("pastes the line above the cursor and retains the cursor's column", () => {
               editor.pasteText();
-              expect(editor.lineTextForBufferRow(2)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(2),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.lineTextForBufferRow(3)).toBe(
+              assert.equal(
+                editor.lineTextForBufferRow(3),
                 "    if (items.length <= 1) return items;",
               );
-              expect(editor.getCursorBufferPosition()).toEqual([3, 13]);
-            }));
+              assert.ok(isEqual(editor.getCursorBufferPosition(), [3, 13]));
+            });
+          });
         });
 
         it("respects options that preserve the formatting of the pasted text", () => {
@@ -7557,11 +8113,11 @@ describe("TextEditor", () => {
             normalizeLineEndings: false,
           });
 
-          expect(editor.lineTextForBufferRow(5)).toBe("  a(x);");
-          expect(editor.lineTextForBufferRow(6)).toBe("  b(x);");
-          expect(editor.buffer.lineEndingForRow(6)).toBe(os.EOL);
-          expect(editor.lineTextForBufferRow(7)).toBe("c(x);");
-          expect(editor.lineTextForBufferRow(8)).toBe("      current = items.shift();");
+          assert.equal(editor.lineTextForBufferRow(5), "  a(x);");
+          assert.equal(editor.lineTextForBufferRow(6), "  b(x);");
+          assert.equal(editor.buffer.lineEndingForRow(6), os.EOL);
+          assert.equal(editor.lineTextForBufferRow(7), "c(x);");
+          assert.equal(editor.lineTextForBufferRow(8), "      current = items.shift();");
         });
       });
     });
@@ -7575,11 +8131,13 @@ describe("TextEditor", () => {
               [0, 3],
             ]);
             editor.indentSelectedRows();
-            expect(buffer.lineForRow(0)).toBe("  var quicksort = function () {");
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [0, 3 + editor.getTabLength()],
-              [0, 3 + editor.getTabLength()],
-            ]);
+            assert.equal(buffer.lineForRow(0), "  var quicksort = function () {");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [0, 3 + editor.getTabLength()],
+                [0, 3 + editor.getTabLength()],
+              ]),
+            );
           });
         });
 
@@ -7592,11 +8150,13 @@ describe("TextEditor", () => {
               [0, 3],
             ]);
             editor.indentSelectedRows();
-            expect(buffer.lineForRow(0)).toBe("\tvar quicksort = function () {");
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [0, 3 + 1],
-              [0, 3 + 1],
-            ]);
+            assert.equal(buffer.lineForRow(0), "\tvar quicksort = function () {");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [0, 3 + 1],
+                [0, 3 + 1],
+              ]),
+            );
           });
         });
       });
@@ -7609,13 +8169,16 @@ describe("TextEditor", () => {
               [0, 14],
             ]);
             editor.indentSelectedRows();
-            expect(buffer.lineForRow(0)).toBe(
+            assert.equal(
+              buffer.lineForRow(0),
               `${editor.getTabText()}var quicksort = function () {`,
             );
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [0, 4 + editor.getTabLength()],
-              [0, 14 + editor.getTabLength()],
-            ]);
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [0, 4 + editor.getTabLength()],
+                [0, 14 + editor.getTabLength()],
+              ]),
+            );
           });
         });
 
@@ -7628,11 +8191,13 @@ describe("TextEditor", () => {
               [0, 14],
             ]);
             editor.indentSelectedRows();
-            expect(buffer.lineForRow(0)).toBe("\tvar quicksort = function () {");
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [0, 4 + 1],
-              [0, 14 + 1],
-            ]);
+            assert.equal(buffer.lineForRow(0), "\tvar quicksort = function () {");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [0, 4 + 1],
+                [0, 14 + 1],
+              ]),
+            );
           });
         });
       });
@@ -7645,13 +8210,15 @@ describe("TextEditor", () => {
               [11, 15],
             ]);
             editor.indentSelectedRows();
-            expect(buffer.lineForRow(9)).toBe("    };");
-            expect(buffer.lineForRow(10)).toBe("");
-            expect(buffer.lineForRow(11)).toBe("    return sort(Array.apply(this, arguments));");
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [9, 1 + editor.getTabLength()],
-              [11, 15 + editor.getTabLength()],
-            ]);
+            assert.equal(buffer.lineForRow(9), "    };");
+            assert.equal(buffer.lineForRow(10), "");
+            assert.equal(buffer.lineForRow(11), "    return sort(Array.apply(this, arguments));");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [9, 1 + editor.getTabLength()],
+                [11, 15 + editor.getTabLength()],
+              ]),
+            );
           });
 
           it("does not indent the last row if the selection ends at column 0", () => {
@@ -7660,13 +8227,15 @@ describe("TextEditor", () => {
               [11, 0],
             ]);
             editor.indentSelectedRows();
-            expect(buffer.lineForRow(9)).toBe("    };");
-            expect(buffer.lineForRow(10)).toBe("");
-            expect(buffer.lineForRow(11)).toBe("  return sort(Array.apply(this, arguments));");
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [9, 1 + editor.getTabLength()],
-              [11, 0],
-            ]);
+            assert.equal(buffer.lineForRow(9), "    };");
+            assert.equal(buffer.lineForRow(10), "");
+            assert.equal(buffer.lineForRow(11), "  return sort(Array.apply(this, arguments));");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [9, 1 + editor.getTabLength()],
+                [11, 0],
+              ]),
+            );
           });
         });
 
@@ -7679,13 +8248,15 @@ describe("TextEditor", () => {
               [11, 15],
             ]);
             editor.indentSelectedRows();
-            expect(buffer.lineForRow(9)).toBe("\t\t};");
-            expect(buffer.lineForRow(10)).toBe("");
-            expect(buffer.lineForRow(11)).toBe("\t\treturn sort(Array.apply(this, arguments));");
-            expect(editor.getSelectedBufferRange()).toEqual([
-              [9, 1 + 1],
-              [11, 15 + 1],
-            ]);
+            assert.equal(buffer.lineForRow(9), "\t\t};");
+            assert.equal(buffer.lineForRow(10), "");
+            assert.equal(buffer.lineForRow(11), "\t\treturn sort(Array.apply(this, arguments));");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRange(), [
+                [9, 1 + 1],
+                [11, 15 + 1],
+              ]),
+            );
           });
         });
       });
@@ -7699,45 +8270,47 @@ describe("TextEditor", () => {
             [1, 3],
           ]);
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(1)).toBe("var sort = function(items) {");
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [1, 3 - editor.getTabLength()],
-            [1, 3 - editor.getTabLength()],
-          ]);
+          assert.equal(buffer.lineForRow(1), "var sort = function(items) {");
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [1, 3 - editor.getTabLength()],
+              [1, 3 - editor.getTabLength()],
+            ]),
+          );
         });
 
         it("outdents when indent is less than a tab length", () => {
           editor.insertText(" ");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
         });
 
         it("outdents a single hard tab when indent is multiple hard tabs and and the session is using soft tabs", () => {
           editor.insertText("\t\t");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("\tvar quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "\tvar quicksort = function () {");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
         });
 
         it("outdents when a mix of hard tabs and soft tabs are used", () => {
           editor.insertText("\t   ");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("   var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "   var quicksort = function () {");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe(" var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), " var quicksort = function () {");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
         });
 
         it("outdents only up to the first non-space non-tab character", () => {
           editor.insertText(" \tfoo\t ");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("\tfoo\t var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "\tfoo\t var quicksort = function () {");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("foo\t var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "foo\t var quicksort = function () {");
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("foo\t var quicksort = function () {");
+          assert.equal(buffer.lineForRow(0), "foo\t var quicksort = function () {");
         });
       });
 
@@ -7748,11 +8321,13 @@ describe("TextEditor", () => {
             [1, 14],
           ]);
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(1)).toBe("var sort = function(items) {");
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [1, 4 - editor.getTabLength()],
-            [1, 14 - editor.getTabLength()],
-          ]);
+          assert.equal(buffer.lineForRow(1), "var sort = function(items) {");
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [1, 4 - editor.getTabLength()],
+              [1, 14 - editor.getTabLength()],
+            ]),
+          );
         });
       });
 
@@ -7763,16 +8338,19 @@ describe("TextEditor", () => {
             [3, 15],
           ]);
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
-          expect(buffer.lineForRow(1)).toBe("var sort = function(items) {");
-          expect(buffer.lineForRow(2)).toBe("  if (items.length <= 1) return items;");
-          expect(buffer.lineForRow(3)).toBe(
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
+          assert.equal(buffer.lineForRow(1), "var sort = function(items) {");
+          assert.equal(buffer.lineForRow(2), "  if (items.length <= 1) return items;");
+          assert.equal(
+            buffer.lineForRow(3),
             "  var pivot = items.shift(), current, left = [], right = [];",
           );
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [0, 1],
-            [3, 15 - editor.getTabLength()],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [0, 1],
+              [3, 15 - editor.getTabLength()],
+            ]),
+          );
         });
 
         it("does not outdent the last line of the selection if it ends at column 0", () => {
@@ -7781,17 +8359,20 @@ describe("TextEditor", () => {
             [3, 0],
           ]);
           editor.outdentSelectedRows();
-          expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
-          expect(buffer.lineForRow(1)).toBe("var sort = function(items) {");
-          expect(buffer.lineForRow(2)).toBe("  if (items.length <= 1) return items;");
-          expect(buffer.lineForRow(3)).toBe(
+          assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
+          assert.equal(buffer.lineForRow(1), "var sort = function(items) {");
+          assert.equal(buffer.lineForRow(2), "  if (items.length <= 1) return items;");
+          assert.equal(
+            buffer.lineForRow(3),
             "    var pivot = items.shift(), current, left = [], right = [];",
           );
 
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [0, 1],
-            [3, 0],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [0, 1],
+              [3, 0],
+            ]),
+          );
         });
       });
     });
@@ -7806,10 +8387,10 @@ describe("TextEditor", () => {
         ]);
         editor.autoIndentSelectedRows();
 
-        expect(editor.lineTextForBufferRow(2)).toBe("    function() {");
-        expect(editor.lineTextForBufferRow(3)).toBe("      inside=true");
-        expect(editor.lineTextForBufferRow(4)).toBe("    }");
-        expect(editor.lineTextForBufferRow(5)).toBe("    i=1");
+        assert.equal(editor.lineTextForBufferRow(2), "    function() {");
+        assert.equal(editor.lineTextForBufferRow(3), "      inside=true");
+        assert.equal(editor.lineTextForBufferRow(4), "    }");
+        assert.equal(editor.lineTextForBufferRow(5), "    i=1");
       });
     });
 
@@ -7817,10 +8398,10 @@ describe("TextEditor", () => {
       it("undoes/redoes the last change", () => {
         editor.insertText("foo");
         editor.undo();
-        expect(buffer.lineForRow(0)).not.toContain("foo");
+        assert.ok(!buffer.lineForRow(0).includes("foo"));
 
         editor.redo();
-        expect(buffer.lineForRow(0)).toContain("foo");
+        assert.ok(buffer.lineForRow(0).includes("foo"));
       });
 
       it("batches the undo / redo of changes caused by multiple cursors", () => {
@@ -7830,18 +8411,18 @@ describe("TextEditor", () => {
         editor.insertText("foo");
         editor.backspace();
 
-        expect(buffer.lineForRow(0)).toContain("fovar");
-        expect(buffer.lineForRow(1)).toContain("fo ");
+        assert.ok(buffer.lineForRow(0).includes("fovar"));
+        assert.ok(buffer.lineForRow(1).includes("fo "));
 
         editor.undo();
 
-        expect(buffer.lineForRow(0)).toContain("foo");
-        expect(buffer.lineForRow(1)).toContain("foo");
+        assert.ok(buffer.lineForRow(0).includes("foo"));
+        assert.ok(buffer.lineForRow(1).includes("foo"));
 
         editor.redo();
 
-        expect(buffer.lineForRow(0)).not.toContain("foo");
-        expect(buffer.lineForRow(0)).toContain("fovar");
+        assert.ok(!buffer.lineForRow(0).includes("foo"));
+        assert.ok(buffer.lineForRow(0).includes("fovar"));
       });
 
       it("restores cursors and selections to their states before and after undone and redone changes", () => {
@@ -7857,16 +8438,18 @@ describe("TextEditor", () => {
         ]);
         editor.insertText("abc");
 
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 3],
-            [0, 3],
-          ],
-          [
-            [1, 3],
-            [1, 3],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 3],
+              [0, 3],
+            ],
+            [
+              [1, 3],
+              [1, 3],
+            ],
+          ]),
+        );
 
         editor.setCursorBufferPosition([0, 0]);
         editor.setSelectedBufferRanges([
@@ -7885,81 +8468,91 @@ describe("TextEditor", () => {
         ]);
         editor.insertText("def");
 
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [2, 3],
-            [2, 3],
-          ],
-          [
-            [3, 3],
-            [3, 3],
-          ],
-          [
-            [4, 3],
-            [4, 3],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [2, 3],
+              [2, 3],
+            ],
+            [
+              [3, 3],
+              [3, 3],
+            ],
+            [
+              [4, 3],
+              [4, 3],
+            ],
+          ]),
+        );
 
         editor.setCursorBufferPosition([0, 0]);
         editor.undo();
 
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [2, 0],
-            [2, 0],
-          ],
-          [
-            [3, 0],
-            [3, 0],
-          ],
-          [
-            [4, 0],
-            [4, 3],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [2, 0],
+              [2, 0],
+            ],
+            [
+              [3, 0],
+              [3, 0],
+            ],
+            [
+              [4, 0],
+              [4, 3],
+            ],
+          ]),
+        );
 
         editor.undo();
 
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 0],
-            [0, 0],
-          ],
-          [
-            [1, 0],
-            [1, 3],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 0],
+              [0, 0],
+            ],
+            [
+              [1, 0],
+              [1, 3],
+            ],
+          ]),
+        );
 
         editor.redo();
 
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 3],
-            [0, 3],
-          ],
-          [
-            [1, 3],
-            [1, 3],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 3],
+              [0, 3],
+            ],
+            [
+              [1, 3],
+              [1, 3],
+            ],
+          ]),
+        );
 
         editor.redo();
 
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [2, 3],
-            [2, 3],
-          ],
-          [
-            [3, 3],
-            [3, 3],
-          ],
-          [
-            [4, 3],
-            [4, 3],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [2, 3],
+              [2, 3],
+            ],
+            [
+              [3, 3],
+              [3, 3],
+            ],
+            [
+              [4, 3],
+              [4, 3],
+            ],
+          ]),
+        );
       });
 
       it("restores the selected ranges after undo and redo", () => {
@@ -7976,54 +8569,62 @@ describe("TextEditor", () => {
         editor.delete();
         editor.delete();
 
-        expect(buffer.lineForRow(1)).toBe("  var = function( {");
+        assert.equal(buffer.lineForRow(1), "  var = function( {");
 
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [1, 6],
-            [1, 6],
-          ],
-          [
-            [1, 17],
-            [1, 17],
-          ],
-        ]);
-
-        editor.undo();
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [1, 6],
-            [1, 6],
-          ],
-          [
-            [1, 18],
-            [1, 18],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [1, 6],
+              [1, 6],
+            ],
+            [
+              [1, 17],
+              [1, 17],
+            ],
+          ]),
+        );
 
         editor.undo();
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [1, 6],
-            [1, 10],
-          ],
-          [
-            [1, 22],
-            [1, 27],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [1, 6],
+              [1, 6],
+            ],
+            [
+              [1, 18],
+              [1, 18],
+            ],
+          ]),
+        );
+
+        editor.undo();
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [1, 6],
+              [1, 10],
+            ],
+            [
+              [1, 22],
+              [1, 27],
+            ],
+          ]),
+        );
 
         editor.redo();
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [1, 6],
-            [1, 6],
-          ],
-          [
-            [1, 18],
-            [1, 18],
-          ],
-        ]);
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [1, 6],
+              [1, 6],
+            ],
+            [
+              [1, 18],
+              [1, 18],
+            ],
+          ]),
+        );
       });
 
       // Folds ride the undo history now: the buffer snapshots their markers
@@ -8043,19 +8644,19 @@ describe("TextEditor", () => {
             preserveFolds: true,
           },
         );
-        expect(editor.isFoldedAtBufferRow(1)).toBeTruthy();
+        assert.ok(editor.isFoldedAtBufferRow(1));
 
         editor.insertText(dedent`          // testing
           function foo() {
             return 1 + 2;
           }        `);
-        expect(editor.isFoldedAtBufferRow(1)).toBeFalsy();
+        assert.ok(!editor.isFoldedAtBufferRow(1));
 
         editor.undo();
-        expect(editor.isFoldedAtBufferRow(1)).toBeTruthy();
+        assert.ok(editor.isFoldedAtBufferRow(1));
 
         editor.redo();
-        expect(editor.isFoldedAtBufferRow(1)).toBeFalsy();
+        assert.ok(!editor.isFoldedAtBufferRow(1));
       });
 
       it("folds the restored text as well as restoring the marker", () => {
@@ -8067,26 +8668,26 @@ describe("TextEditor", () => {
           [10, Infinity],
         ]);
         editor.insertText("gone\n");
-        expect(editor.isFoldedAtBufferRow(1)).toBeFalsy();
+        assert.ok(!editor.isFoldedAtBufferRow(1));
 
         editor.undo();
 
         // The marker coming back is not enough on its own: the display layer
         // has to rebuild its spatial index, or the text renders unfolded while
         // the marker says otherwise.
-        expect(editor.isFoldedAtBufferRow(1)).toBeTruthy();
-        expect(editor.getText()).toBe(foldedText);
+        assert.ok(editor.isFoldedAtBufferRow(1));
+        assert.equal(editor.getText(), foldedText);
       });
 
       it("keeps a fold that the undone edit never touched", () => {
         editor.setCursorBufferPosition([0, 0]);
         editor.foldBufferRow(4);
-        expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
+        assert.ok(editor.isFoldedAtBufferRow(4));
 
         editor.insertText("// a comment\n");
         editor.undo();
 
-        expect(editor.isFoldedAtBufferRow(4)).toBeTruthy();
+        assert.ok(editor.isFoldedAtBufferRow(4));
       });
     });
 
@@ -8102,22 +8703,26 @@ describe("TextEditor", () => {
           editor.delete();
           editor.moveToEndOfLine();
           editor.insertText("5");
-          expect(buffer.getText()).toBe("145");
+          assert.equal(buffer.getText(), "145");
         });
 
         editor.undo();
-        expect(buffer.getText()).toBe("1234");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 1],
-          [0, 3],
-        ]);
+        assert.equal(buffer.getText(), "1234");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 1],
+            [0, 3],
+          ]),
+        );
 
         editor.redo();
-        expect(buffer.getText()).toBe("145");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 3],
-          [0, 3],
-        ]);
+        assert.equal(buffer.getText(), "145");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 3],
+            [0, 3],
+          ]),
+        );
       });
     });
 
@@ -8147,55 +8752,58 @@ describe("TextEditor", () => {
         editor2.setCursorBufferPosition([3, 0]);
         editor2.transact(() => editor2.insertText("4"));
 
-        expect(editor1.getText()).toBe(dedent`
+        assert.equal(
+          editor1.getText(),
+          dedent`
           1aaaaaa
           2bbbbbb
           3cccccc
           4dddddd
           eeeeee
-        `);
+        `,
+        );
 
         editor2.setCursorBufferPosition([4, 0]);
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([3, 0]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 0]));
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([2, 0]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 0]));
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([1, 0]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 0]));
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([0, 0]);
-        expect(editor2.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 0]));
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
 
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 1]));
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([1, 1]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 1]));
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([2, 1]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 1]));
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([3, 1]);
-        expect(editor2.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 1]));
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
 
         editor1.setCursorBufferPosition([4, 0]);
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([3, 0]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 0]));
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([2, 0]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 0]));
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([1, 0]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 0]));
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([0, 0]);
-        expect(editor1.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 0]));
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
 
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 1]));
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([1, 1]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 1]));
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([2, 1]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 1]));
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([3, 1]);
-        expect(editor1.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 1]));
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
       });
 
       it("[manually group checkpoint] restore selection of change-initiated-editor", () => {
@@ -8214,70 +8822,73 @@ describe("TextEditor", () => {
         editor2.setCursorBufferPosition([3, 0]);
         transact(editor2, () => editor2.insertText("4"));
 
-        expect(editor1.getText()).toBe(dedent`
+        assert.equal(
+          editor1.getText(),
+          dedent`
           1aaaaaa
           2bbbbbb
           3cccccc
           4dddddd
           eeeeee
-        `);
+        `,
+        );
 
         editor2.setCursorBufferPosition([4, 0]);
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([3, 0]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 0]));
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([2, 0]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 0]));
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([1, 0]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 0]));
         editor1.undo();
-        expect(editor1.getCursorBufferPosition()).toEqual([0, 0]);
-        expect(editor2.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 0]));
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
 
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [0, 1]));
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([1, 1]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [1, 1]));
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([2, 1]);
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [2, 1]));
         editor1.redo();
-        expect(editor1.getCursorBufferPosition()).toEqual([3, 1]);
-        expect(editor2.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [3, 1]));
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [4, 0])); // remain unchanged
 
         editor1.setCursorBufferPosition([4, 0]);
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([3, 0]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 0]));
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([2, 0]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 0]));
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([1, 0]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 0]));
         editor2.undo();
-        expect(editor2.getCursorBufferPosition()).toEqual([0, 0]);
-        expect(editor1.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 0]));
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
 
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([0, 1]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [0, 1]));
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([1, 1]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [1, 1]));
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([2, 1]);
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [2, 1]));
         editor2.redo();
-        expect(editor2.getCursorBufferPosition()).toEqual([3, 1]);
-        expect(editor1.getCursorBufferPosition()).toEqual([4, 0]); // remain unchanged
+        assert.ok(isEqual(editor2.getCursorBufferPosition(), [3, 1]));
+        assert.ok(isEqual(editor1.getCursorBufferPosition(), [4, 0])); // remain unchanged
       });
     });
 
     describe("when the buffer is changed (via its direct api, rather than via than edit session)", () => {
       it("moves the cursor so it is in the same relative position of the buffer", () => {
-        expect(editor.getCursorScreenPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(editor.getCursorScreenPosition(), [0, 0]));
         editor.addCursorAtScreenPosition([0, 5]);
         editor.addCursorAtScreenPosition([1, 0]);
         const [cursor1, cursor2, cursor3] = editor.getCursors();
 
         buffer.insert([0, 1], "abc");
 
-        expect(cursor1.getScreenPosition()).toEqual([0, 0]);
-        expect(cursor2.getScreenPosition()).toEqual([0, 8]);
-        expect(cursor3.getScreenPosition()).toEqual([1, 0]);
+        assert.ok(isEqual(cursor1.getScreenPosition(), [0, 0]));
+        assert.ok(isEqual(cursor2.getScreenPosition(), [0, 8]));
+        assert.ok(isEqual(cursor3.getScreenPosition(), [1, 0]));
       });
 
       it("does not destroy cursors or selections when a change encompasses them", () => {
@@ -8287,8 +8898,8 @@ describe("TextEditor", () => {
           [3, 1],
           [3, 5],
         ]);
-        expect(cursor.getBufferPosition()).toEqual([3, 1]);
-        expect(editor.getCursors().indexOf(cursor)).not.toBe(-1);
+        assert.ok(isEqual(cursor.getBufferPosition(), [3, 1]));
+        assert.notEqual(editor.getCursors().indexOf(cursor), -1);
 
         const selection = editor.getLastSelection();
         selection.setBufferRange([
@@ -8299,11 +8910,13 @@ describe("TextEditor", () => {
           [3, 3],
           [3, 8],
         ]);
-        expect(selection.getBufferRange()).toEqual([
-          [3, 3],
-          [3, 5],
-        ]);
-        expect(editor.getSelections().indexOf(selection)).not.toBe(-1);
+        assert.ok(
+          isEqual(selection.getBufferRange(), [
+            [3, 3],
+            [3, 5],
+          ]),
+        );
+        assert.notEqual(editor.getSelections().indexOf(selection), -1);
       });
 
       it("merges cursors when the change causes them to overlap", () => {
@@ -8312,17 +8925,17 @@ describe("TextEditor", () => {
         editor.addCursorAtScreenPosition([1, 2]);
 
         const [cursor1, , cursor3] = editor.getCursors();
-        expect(editor.getCursors().length).toBe(3);
+        assert.equal(editor.getCursors().length, 3);
 
         buffer.delete([
           [0, 0],
           [0, 2],
         ]);
 
-        expect(editor.getCursors().length).toBe(2);
-        expect(editor.getCursors()).toEqual([cursor1, cursor3]);
-        expect(cursor1.getBufferPosition()).toEqual([0, 0]);
-        expect(cursor3.getBufferPosition()).toEqual([1, 2]);
+        assert.equal(editor.getCursors().length, 2);
+        assert.ok(isEqual(editor.getCursors(), [cursor1, cursor3]));
+        assert.ok(isEqual(cursor1.getBufferPosition(), [0, 0]));
+        assert.ok(isEqual(cursor3.getBufferPosition(), [1, 2]));
       });
     });
 
@@ -8332,15 +8945,17 @@ describe("TextEditor", () => {
           [0, 4],
           [0, 13],
         ]);
-        expect(editor.getSelectedText()).toBe("quicksort");
+        assert.equal(editor.getSelectedText(), "quicksort");
 
         editor.moveSelectionLeft();
 
-        expect(editor.getSelectedText()).toBe("quicksort");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 3],
-          [0, 12],
-        ]);
+        assert.equal(editor.getSelectedText(), "quicksort");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 3],
+            [0, 12],
+          ]),
+        );
       });
 
       it("moves multiple active selections on one line one column to the left", () => {
@@ -8356,23 +8971,25 @@ describe("TextEditor", () => {
         ]);
         const selections = editor.getSelections();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("function");
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "function");
 
         editor.moveSelectionLeft();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("function");
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 3],
-            [0, 12],
-          ],
-          [
-            [0, 15],
-            [0, 23],
-          ],
-        ]);
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "function");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 3],
+              [0, 12],
+            ],
+            [
+              [0, 15],
+              [0, 23],
+            ],
+          ]),
+        );
       });
 
       it("moves multiple active selections on multiple lines one column to the left", () => {
@@ -8388,23 +9005,25 @@ describe("TextEditor", () => {
         ]);
         const selections = editor.getSelections();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("sort");
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "sort");
 
         editor.moveSelectionLeft();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("sort");
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 3],
-            [0, 12],
-          ],
-          [
-            [1, 5],
-            [1, 9],
-          ],
-        ]);
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "sort");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 3],
+              [0, 12],
+            ],
+            [
+              [1, 5],
+              [1, 9],
+            ],
+          ]),
+        );
       });
 
       describe("when a selection is at the first column of a line", () => {
@@ -8421,24 +9040,26 @@ describe("TextEditor", () => {
           ]);
           const selections = editor.getSelections();
 
-          expect(selections[0].getText()).toBe("var");
-          expect(selections[1].getText()).toBe("  v");
+          assert.equal(selections[0].getText(), "var");
+          assert.equal(selections[1].getText(), "  v");
 
           editor.moveSelectionLeft();
           editor.moveSelectionLeft();
 
-          expect(selections[0].getText()).toBe("var");
-          expect(selections[1].getText()).toBe("  v");
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [0, 0],
-              [0, 3],
-            ],
-            [
-              [1, 0],
-              [1, 3],
-            ],
-          ]);
+          assert.equal(selections[0].getText(), "var");
+          assert.equal(selections[1].getText(), "  v");
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [0, 0],
+                [0, 3],
+              ],
+              [
+                [1, 0],
+                [1, 3],
+              ],
+            ]),
+          );
         });
 
         describe("when multiple selections are active on one line", () => {
@@ -8455,23 +9076,25 @@ describe("TextEditor", () => {
             ]);
             const selections = editor.getSelections();
 
-            expect(selections[0].getText()).toBe("var");
-            expect(selections[1].getText()).toBe("quicksort");
+            assert.equal(selections[0].getText(), "var");
+            assert.equal(selections[1].getText(), "quicksort");
 
             editor.moveSelectionLeft();
 
-            expect(selections[0].getText()).toBe("var");
-            expect(selections[1].getText()).toBe("quicksort");
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [0, 0],
-                [0, 3],
-              ],
-              [
-                [0, 4],
-                [0, 13],
-              ],
-            ]);
+            assert.equal(selections[0].getText(), "var");
+            assert.equal(selections[1].getText(), "quicksort");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [0, 0],
+                  [0, 3],
+                ],
+                [
+                  [0, 4],
+                  [0, 13],
+                ],
+              ]),
+            );
           });
         });
       });
@@ -8483,15 +9106,17 @@ describe("TextEditor", () => {
           [0, 4],
           [0, 13],
         ]);
-        expect(editor.getSelectedText()).toBe("quicksort");
+        assert.equal(editor.getSelectedText(), "quicksort");
 
         editor.moveSelectionRight();
 
-        expect(editor.getSelectedText()).toBe("quicksort");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 5],
-          [0, 14],
-        ]);
+        assert.equal(editor.getSelectedText(), "quicksort");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 5],
+            [0, 14],
+          ]),
+        );
       });
 
       it("moves multiple active selections on one line one column to the right", () => {
@@ -8507,23 +9132,25 @@ describe("TextEditor", () => {
         ]);
         const selections = editor.getSelections();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("function");
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "function");
 
         editor.moveSelectionRight();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("function");
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 5],
-            [0, 14],
-          ],
-          [
-            [0, 17],
-            [0, 25],
-          ],
-        ]);
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "function");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 5],
+              [0, 14],
+            ],
+            [
+              [0, 17],
+              [0, 25],
+            ],
+          ]),
+        );
       });
 
       it("moves multiple active selections on multiple lines one column to the right", () => {
@@ -8539,23 +9166,25 @@ describe("TextEditor", () => {
         ]);
         const selections = editor.getSelections();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("sort");
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "sort");
 
         editor.moveSelectionRight();
 
-        expect(selections[0].getText()).toBe("quicksort");
-        expect(selections[1].getText()).toBe("sort");
-        expect(editor.getSelectedBufferRanges()).toEqual([
-          [
-            [0, 5],
-            [0, 14],
-          ],
-          [
-            [1, 7],
-            [1, 11],
-          ],
-        ]);
+        assert.equal(selections[0].getText(), "quicksort");
+        assert.equal(selections[1].getText(), "sort");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRanges(), [
+            [
+              [0, 5],
+              [0, 14],
+            ],
+            [
+              [1, 7],
+              [1, 11],
+            ],
+          ]),
+        );
       });
 
       describe("when a selection is at the last column of a line", () => {
@@ -8572,24 +9201,26 @@ describe("TextEditor", () => {
           ]);
           const selections = editor.getSelections();
 
-          expect(selections[0].getText()).toBe("items;");
-          expect(selections[1].getText()).toBe("shift();");
+          assert.equal(selections[0].getText(), "items;");
+          assert.equal(selections[1].getText(), "shift();");
 
           editor.moveSelectionRight();
           editor.moveSelectionRight();
 
-          expect(selections[0].getText()).toBe("items;");
-          expect(selections[1].getText()).toBe("shift();");
-          expect(editor.getSelectedBufferRanges()).toEqual([
-            [
-              [2, 34],
-              [2, 40],
-            ],
-            [
-              [5, 22],
-              [5, 30],
-            ],
-          ]);
+          assert.equal(selections[0].getText(), "items;");
+          assert.equal(selections[1].getText(), "shift();");
+          assert.ok(
+            isEqual(editor.getSelectedBufferRanges(), [
+              [
+                [2, 34],
+                [2, 40],
+              ],
+              [
+                [5, 22],
+                [5, 30],
+              ],
+            ]),
+          );
         });
 
         describe("when multiple selections are active on one line", () => {
@@ -8606,23 +9237,25 @@ describe("TextEditor", () => {
             ]);
             const selections = editor.getSelections();
 
-            expect(selections[0].getText()).toBe("return");
-            expect(selections[1].getText()).toBe("items;");
+            assert.equal(selections[0].getText(), "return");
+            assert.equal(selections[1].getText(), "items;");
 
             editor.moveSelectionRight();
 
-            expect(selections[0].getText()).toBe("return");
-            expect(selections[1].getText()).toBe("items;");
-            expect(editor.getSelectedBufferRanges()).toEqual([
-              [
-                [2, 27],
-                [2, 33],
-              ],
-              [
-                [2, 34],
-                [2, 40],
-              ],
-            ]);
+            assert.equal(selections[0].getText(), "return");
+            assert.equal(selections[1].getText(), "items;");
+            assert.ok(
+              isEqual(editor.getSelectedBufferRanges(), [
+                [
+                  [2, 27],
+                  [2, 33],
+                ],
+                [
+                  [2, 34],
+                  [2, 40],
+                ],
+              ]),
+            );
           });
         });
       });
@@ -8833,7 +9466,7 @@ describe("TextEditor", () => {
       describe("without bypassReadOnly", () => {
         for (const { name, op } of modifications) {
           it(`throws an error on ${name}`, () => {
-            expect(op).toThrow();
+            assert.throws(op);
           });
         }
       });
@@ -8851,11 +9484,12 @@ describe("TextEditor", () => {
   describe("reading text", () => {
     it(".lineTextForScreenRow(row)", () => {
       editor.foldBufferRow(4);
-      expect(editor.lineTextForScreenRow(5)).toEqual(
+      assert.deepEqual(
+        editor.lineTextForScreenRow(5),
         "    return sort(left).concat(pivot).concat(sort(right));",
       );
-      expect(editor.lineTextForScreenRow(9)).toEqual("};");
-      expect(editor.lineTextForScreenRow(10)).toBeUndefined();
+      assert.deepEqual(editor.lineTextForScreenRow(9), "};");
+      assert.equal(editor.lineTextForScreenRow(10), undefined);
     });
   });
 
@@ -8864,21 +9498,21 @@ describe("TextEditor", () => {
       editor.getLastCursor().moveToTop();
       const line1 = buffer.lineForRow(1);
       const count = buffer.getLineCount();
-      expect(buffer.lineForRow(0)).not.toBe(line1);
+      assert.notEqual(buffer.lineForRow(0), line1);
       editor.deleteLine();
-      expect(buffer.lineForRow(0)).toBe(line1);
-      expect(buffer.getLineCount()).toBe(count - 1);
+      assert.equal(buffer.lineForRow(0), line1);
+      assert.equal(buffer.getLineCount(), count - 1);
     });
 
     it("deletes the last line when the cursor is there", () => {
       const count = buffer.getLineCount();
       const secondToLastLine = buffer.lineForRow(count - 2);
-      expect(buffer.lineForRow(count - 1)).not.toBe(secondToLastLine);
+      assert.notEqual(buffer.lineForRow(count - 1), secondToLastLine);
       editor.getLastCursor().moveToBottom();
       editor.deleteLine();
       const newCount = buffer.getLineCount();
-      expect(buffer.lineForRow(newCount - 1)).toBe(secondToLastLine);
-      expect(newCount).toBe(count - 1);
+      assert.equal(buffer.lineForRow(newCount - 1), secondToLastLine);
+      assert.equal(newCount, count - 1);
     });
 
     it("deletes whole lines when partial lines are selected", () => {
@@ -8888,11 +9522,11 @@ describe("TextEditor", () => {
       ]);
       const line2 = buffer.lineForRow(2);
       const count = buffer.getLineCount();
-      expect(buffer.lineForRow(0)).not.toBe(line2);
-      expect(buffer.lineForRow(1)).not.toBe(line2);
+      assert.notEqual(buffer.lineForRow(0), line2);
+      assert.notEqual(buffer.lineForRow(1), line2);
       editor.deleteLine();
-      expect(buffer.lineForRow(0)).toBe(line2);
-      expect(buffer.getLineCount()).toBe(count - 2);
+      assert.equal(buffer.lineForRow(0), line2);
+      assert.equal(buffer.getLineCount(), count - 2);
     });
 
     it("restores cursor position for multiple cursors", () => {
@@ -8903,9 +9537,9 @@ describe("TextEditor", () => {
       editor.deleteLine();
 
       const cursors = editor.getCursors();
-      expect(cursors.length).toBe(2);
-      expect(cursors[0].getScreenPosition()).toEqual([0, 5]);
-      expect(cursors[1].getScreenPosition()).toEqual([1, 8]);
+      assert.equal(cursors.length, 2);
+      assert.ok(isEqual(cursors[0].getScreenPosition(), [0, 5]));
+      assert.ok(isEqual(cursors[1].getScreenPosition(), [1, 8]));
     });
 
     it("restores cursor position for multiple selections", () => {
@@ -8924,9 +9558,9 @@ describe("TextEditor", () => {
       editor.deleteLine();
 
       const cursors = editor.getCursors();
-      expect(cursors.length).toBe(2);
-      expect(cursors[0].getScreenPosition()).toEqual([0, 5]);
-      expect(cursors[1].getScreenPosition()).toEqual([1, 4]);
+      assert.equal(cursors.length, 2);
+      assert.ok(isEqual(cursors[0].getScreenPosition(), [0, 5]));
+      assert.ok(isEqual(cursors[1].getScreenPosition(), [1, 4]));
     });
 
     it("deletes a line only once when multiple selections are on the same line", () => {
@@ -8942,12 +9576,12 @@ describe("TextEditor", () => {
           [0, 5],
         ],
       ]);
-      expect(buffer.lineForRow(0)).not.toBe(line1);
+      assert.notEqual(buffer.lineForRow(0), line1);
 
       editor.deleteLine();
 
-      expect(buffer.lineForRow(0)).toBe(line1);
-      expect(buffer.getLineCount()).toBe(count - 1);
+      assert.equal(buffer.lineForRow(0), line1);
+      assert.equal(buffer.getLineCount(), count - 1);
     });
 
     it("only deletes first line if only newline is selected on second line", () => {
@@ -8957,41 +9591,41 @@ describe("TextEditor", () => {
       ]);
       const line1 = buffer.lineForRow(1);
       const count = buffer.getLineCount();
-      expect(buffer.lineForRow(0)).not.toBe(line1);
+      assert.notEqual(buffer.lineForRow(0), line1);
       editor.deleteLine();
-      expect(buffer.lineForRow(0)).toBe(line1);
-      expect(buffer.getLineCount()).toBe(count - 1);
+      assert.equal(buffer.lineForRow(0), line1);
+      assert.equal(buffer.getLineCount(), count - 1);
     });
 
     it("deletes the entire region when invoke on a folded region", () => {
       editor.foldBufferRow(1);
       editor.getLastCursor().moveToTop();
       editor.getLastCursor().moveDown();
-      expect(buffer.getLineCount()).toBe(13);
+      assert.equal(buffer.getLineCount(), 13);
       editor.deleteLine();
-      expect(buffer.getLineCount()).toBe(4);
+      assert.equal(buffer.getLineCount(), 4);
     });
 
     it("deletes the entire file from the bottom up", () => {
       const count = buffer.getLineCount();
-      expect(count).toBeGreaterThan(0);
+      assert.ok(count > 0);
       for (let i = 0; i < count; i++) {
         editor.getLastCursor().moveToBottom();
         editor.deleteLine();
       }
-      expect(buffer.getLineCount()).toBe(1);
-      expect(buffer.getText()).toBe("");
+      assert.equal(buffer.getLineCount(), 1);
+      assert.equal(buffer.getText(), "");
     });
 
     it("deletes the entire file from the top down", () => {
       const count = buffer.getLineCount();
-      expect(count).toBeGreaterThan(0);
+      assert.ok(count > 0);
       for (let i = 0; i < count; i++) {
         editor.getLastCursor().moveToTop();
         editor.deleteLine();
       }
-      expect(buffer.getLineCount()).toBe(1);
-      expect(buffer.getText()).toBe("");
+      assert.equal(buffer.getLineCount(), 1);
+      assert.equal(buffer.getText(), "");
     });
 
     describe("when soft wrap is enabled", () => {
@@ -9002,10 +9636,10 @@ describe("TextEditor", () => {
 
         const line7 = buffer.lineForRow(7);
         const count = buffer.getLineCount();
-        expect(buffer.lineForRow(6)).not.toBe(line7);
+        assert.notEqual(buffer.lineForRow(6), line7);
         editor.deleteLine();
-        expect(buffer.lineForRow(6)).toBe(line7);
-        expect(buffer.getLineCount()).toBe(count - 1);
+        assert.equal(buffer.lineForRow(6), line7);
+        assert.equal(buffer.getLineCount(), count - 1);
       });
     });
 
@@ -9013,14 +9647,15 @@ describe("TextEditor", () => {
       it("restores the line and preserves the fold", () => {
         editor.setCursorBufferPosition([4]);
         editor.foldCurrentRow();
-        expect(editor.isFoldedAtScreenRow(4)).toBeTruthy();
+        assert.ok(editor.isFoldedAtScreenRow(4));
         editor.setCursorBufferPosition([3]);
         editor.deleteLine();
-        expect(editor.isFoldedAtScreenRow(3)).toBeTruthy();
-        expect(buffer.lineForRow(3)).toBe("    while(items.length > 0) {");
+        assert.ok(editor.isFoldedAtScreenRow(3));
+        assert.equal(buffer.lineForRow(3), "    while(items.length > 0) {");
         editor.undo();
-        expect(editor.isFoldedAtScreenRow(4)).toBeTruthy();
-        expect(buffer.lineForRow(3)).toBe(
+        assert.ok(editor.isFoldedAtScreenRow(4));
+        assert.equal(
+          buffer.lineForRow(3),
           "    var pivot = items.shift(), current, left = [], right = [];",
         );
       });
@@ -9031,15 +9666,15 @@ describe("TextEditor", () => {
     describe("when no text is selected", () => {
       it("inserts the text returned from the function at the cursor position", () => {
         editor.replaceSelectedText({}, () => "123");
-        expect(buffer.lineForRow(0)).toBe("123var quicksort = function () {");
+        assert.equal(buffer.lineForRow(0), "123var quicksort = function () {");
 
         editor.setCursorBufferPosition([0]);
         editor.replaceSelectedText({ selectWordIfEmpty: true }, () => "var");
-        expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
+        assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
 
         editor.setCursorBufferPosition([10]);
         editor.replaceSelectedText(null, () => "");
-        expect(buffer.lineForRow(10)).toBe("");
+        assert.equal(buffer.lineForRow(10), "");
       });
     });
 
@@ -9050,7 +9685,7 @@ describe("TextEditor", () => {
           [0, 3],
         ]);
         editor.replaceSelectedText({}, () => "ia");
-        expect(buffer.lineForRow(0)).toBe("via quicksort = function () {");
+        assert.equal(buffer.lineForRow(0), "via quicksort = function () {");
       });
 
       it("replaces the selected text and selects the replacement text", () => {
@@ -9059,11 +9694,13 @@ describe("TextEditor", () => {
           [0, 9],
         ]);
         editor.replaceSelectedText({}, () => "whatnot");
-        expect(buffer.lineForRow(0)).toBe("var whatnotsort = function () {");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 4],
-          [0, 11],
-        ]);
+        assert.equal(buffer.lineForRow(0), "var whatnotsort = function () {");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 4],
+            [0, 11],
+          ]),
+        );
       });
     });
   });
@@ -9073,7 +9710,7 @@ describe("TextEditor", () => {
       editor.buffer.setText("abc");
       editor.setCursorScreenPosition([0, 1]);
       editor.transpose();
-      expect(editor.lineTextForBufferRow(0)).toBe("bac");
+      assert.equal(editor.lineTextForBufferRow(0), "bac");
     });
 
     it("reverses a selection", () => {
@@ -9083,7 +9720,7 @@ describe("TextEditor", () => {
         [0, 4],
       ]);
       editor.transpose();
-      expect(editor.lineTextForBufferRow(0)).toBe("xcbaz");
+      assert.equal(editor.lineTextForBufferRow(0), "xcbaz");
     });
   });
 
@@ -9093,11 +9730,13 @@ describe("TextEditor", () => {
         editor.buffer.setText("aBc");
         editor.setCursorScreenPosition([0, 1]);
         editor.upperCase();
-        expect(editor.lineTextForBufferRow(0)).toBe("ABC");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 0],
-          [0, 3],
-        ]);
+        assert.equal(editor.lineTextForBufferRow(0), "ABC");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 0],
+            [0, 3],
+          ]),
+        );
       });
     });
 
@@ -9109,11 +9748,13 @@ describe("TextEditor", () => {
           [0, 2],
         ]);
         editor.upperCase();
-        expect(editor.lineTextForBufferRow(0)).toBe("ABc");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 0],
-          [0, 2],
-        ]);
+        assert.equal(editor.lineTextForBufferRow(0), "ABc");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 0],
+            [0, 2],
+          ]),
+        );
       });
     });
   });
@@ -9124,11 +9765,13 @@ describe("TextEditor", () => {
         editor.buffer.setText("aBC");
         editor.setCursorScreenPosition([0, 1]);
         editor.lowerCase();
-        expect(editor.lineTextForBufferRow(0)).toBe("abc");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 0],
-          [0, 3],
-        ]);
+        assert.equal(editor.lineTextForBufferRow(0), "abc");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 0],
+            [0, 3],
+          ]),
+        );
       });
     });
 
@@ -9140,67 +9783,68 @@ describe("TextEditor", () => {
           [0, 2],
         ]);
         editor.lowerCase();
-        expect(editor.lineTextForBufferRow(0)).toBe("abC");
-        expect(editor.getSelectedBufferRange()).toEqual([
-          [0, 0],
-          [0, 2],
-        ]);
+        assert.equal(editor.lineTextForBufferRow(0), "abC");
+        assert.ok(
+          isEqual(editor.getSelectedBufferRange(), [
+            [0, 0],
+            [0, 2],
+          ]),
+        );
       });
     });
   });
 
   describe(".setTabLength(tabLength)", () => {
-    it("clips atomic soft tabs to the given tab length", () => {
-      expect(editor.getTabLength()).toBe(2);
-      expect(editor.clipScreenPosition([5, 1], { clipDirection: "forward" })).toEqual([5, 2]);
+    it("clips atomic soft tabs to the given tab length", (t) => {
+      assert.equal(editor.getTabLength(), 2);
+      assert.ok(isEqual(editor.clipScreenPosition([5, 1], { clipDirection: "forward" }), [5, 2]));
 
       editor.setTabLength(6);
-      expect(editor.getTabLength()).toBe(6);
-      expect(editor.clipScreenPosition([5, 1], { clipDirection: "forward" })).toEqual([5, 6]);
+      assert.equal(editor.getTabLength(), 6);
+      assert.ok(isEqual(editor.clipScreenPosition([5, 1], { clipDirection: "forward" }), [5, 6]));
 
-      const changeHandler = jasmine.createSpy("changeHandler");
+      const changeHandler = t.mock.fn();
       editor.onDidChange(changeHandler);
       editor.setTabLength(6);
-      expect(changeHandler).not.toHaveBeenCalled();
+      assert.equal(changeHandler.mock.callCount(), 0);
     });
 
     it("does not change its tab length when the given tab length is null", () => {
       editor.setTabLength(4);
       editor.setTabLength(null);
-      expect(editor.getTabLength()).toBe(4);
+      assert.equal(editor.getTabLength(), 4);
     });
   });
 
   describe(".indentLevelForLine(line)", () => {
     it("returns the indent level when the line has only leading whitespace", () => {
-      expect(editor.indentLevelForLine("    hello")).toBe(2);
-      expect(editor.indentLevelForLine("   hello")).toBe(1.5);
+      assert.equal(editor.indentLevelForLine("    hello"), 2);
+      assert.equal(editor.indentLevelForLine("   hello"), 1.5);
     });
 
-    it("returns the indent level when the line has only leading tabs", () =>
-      expect(editor.indentLevelForLine("\t\thello")).toBe(2));
+    it("returns the indent level when the line has only leading tabs", () => {
+      return assert.equal(editor.indentLevelForLine("\t\thello"), 2);
+    });
 
     it("returns the indent level based on the character starting the line when the leading whitespace contains both spaces and tabs", () => {
-      expect(editor.indentLevelForLine("\t  hello")).toBe(2);
-      expect(editor.indentLevelForLine("  \thello")).toBe(2);
-      expect(editor.indentLevelForLine("  \t hello")).toBe(2.5);
-      expect(editor.indentLevelForLine("    \t \thello")).toBe(4);
-      expect(editor.indentLevelForLine("     \t \thello")).toBe(4);
-      expect(editor.indentLevelForLine("     \t \t hello")).toBe(4.5);
+      assert.equal(editor.indentLevelForLine("\t  hello"), 2);
+      assert.equal(editor.indentLevelForLine("  \thello"), 2);
+      assert.equal(editor.indentLevelForLine("  \t hello"), 2.5);
+      assert.equal(editor.indentLevelForLine("    \t \thello"), 4);
+      assert.equal(editor.indentLevelForLine("     \t \thello"), 4);
+      assert.equal(editor.indentLevelForLine("     \t \t hello"), 4.5);
     });
   });
 
   describe("when the buffer's language mode changes", () => {
     it("notifies onDidTokenize observers when retokenization is finished", async () => {
-      jasmine.useRealClock();
-
       const events = [];
       editor.onDidTokenize((event) => events.push(event));
 
       await lumine.packages.activatePackage("language-c");
-      expect(lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.c")).toBe(true);
+      assert.equal(lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.c"), true);
       await editor.getBuffer().getLanguageMode().ready;
-      expect(events.length).toBe(1);
+      assert.equal(events.length, 1);
     });
 
     it("notifies onDidChangeGrammar observers", async () => {
@@ -9208,9 +9852,9 @@ describe("TextEditor", () => {
       editor.onDidChangeGrammar((grammar) => events.push(grammar));
 
       await lumine.packages.activatePackage("language-c");
-      expect(lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.c")).toBe(true);
-      expect(events.length).toBe(1);
-      expect(events[0].name).toBe("C");
+      assert.equal(lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.c"), true);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].name, "C");
     });
   });
 
@@ -9303,59 +9947,59 @@ describe("TextEditor", () => {
 
     for (const operation of ["autoIndentBufferRow", "autoDecreaseIndentForBufferRow"]) {
       for (const invalidation of ["close", "language change"]) {
-        it(`ignores ${operation} after ${invalidation} without changing its shared buffer`, async () => {
+        it(`ignores ${operation} after ${invalidation} without changing its shared buffer`, async (t) => {
           const fixture = buildFixture();
-          spyOn(fixture.buffer, "groupLastChanges").and.callThrough();
+          t.mock.method(fixture.buffer, "groupLastChanges");
           const adjustment = fixture.editor[operation](1);
           if (invalidation === "close") fixture.editor.destroy();
           else fixture.buffer.setLanguageMode(new NullLanguageMode({ buffer: fixture.buffer }));
           fixture.mode.hints[0].resolve(2);
           await adjustment;
 
-          expect(fixture.buffer.isDestroyed()).toBe(false);
-          expect(fixture.buffer.getText()).toBe("first\nsecond");
-          expect(fixture.buffer.groupLastChanges).not.toHaveBeenCalled();
+          assert.equal(fixture.buffer.isDestroyed(), false);
+          assert.equal(fixture.buffer.getText(), "first\nsecond");
+          assert.equal(fixture.buffer.groupLastChanges.mock.callCount(), 0);
         });
       }
 
-      it(`applies the current ${operation} result and groups its undo history`, async () => {
+      it(`applies the current ${operation} result and groups its undo history`, async (t) => {
         const fixture = buildFixture();
-        spyOn(fixture.buffer, "groupLastChanges").and.callThrough();
+        t.mock.method(fixture.buffer, "groupLastChanges");
         const adjustment = fixture.editor[operation](1);
         fixture.mode.hints[0].resolve(2);
         await adjustment;
 
-        expect(fixture.buffer.getText()).toBe("first\n    second");
-        expect(fixture.buffer.groupLastChanges).toHaveBeenCalledTimes(1);
+        assert.equal(fixture.buffer.getText(), "first\n    second");
+        assert.equal(fixture.buffer.groupLastChanges.mock.callCount(), 1);
       });
     }
 
     for (const invalidation of ["close", "language change"]) {
-      it(`does not schedule fallback indentation after ${invalidation}`, async () => {
+      it(`does not schedule fallback indentation after ${invalidation}`, async (t) => {
         const fixture = buildFixture();
-        spyOn(fixture.editor, "scheduleIndentAdjustment").and.callThrough();
+        t.mock.method(fixture.editor, "scheduleIndentAdjustment");
         const adjustment = fixture.editor.autoIndentBufferRow(1);
         if (invalidation === "close") fixture.editor.destroy();
         else fixture.buffer.setLanguageMode(new DeferredIndentLanguageMode(fixture.buffer));
         fixture.mode.hints[0].resolve(undefined);
         await adjustment;
 
-        expect(fixture.editor.scheduleIndentAdjustment).not.toHaveBeenCalled();
-        expect(fixture.buffer.getText()).toBe("first\nsecond");
+        assert.equal(fixture.editor.scheduleIndentAdjustment.mock.callCount(), 0);
+        assert.equal(fixture.buffer.getText(), "first\nsecond");
       });
 
-      it(`does not apply a pending transaction's indentation after ${invalidation}`, async () => {
+      it(`does not apply a pending transaction's indentation after ${invalidation}`, async (t) => {
         const fixture = buildFixture();
-        spyOn(fixture.editor, "autoIndentBufferRows").and.callThrough();
+        t.mock.method(fixture.editor, "autoIndentBufferRows");
         const adjustment = fixture.editor.scheduleIndentAdjustment();
         if (invalidation === "close") fixture.editor.destroy();
         else fixture.buffer.setLanguageMode(new NullLanguageMode({ buffer: fixture.buffer }));
         fixture.mode.transactions[0].resolve(transaction());
         await adjustment;
 
-        expect(fixture.editor.autoIndentBufferRows).not.toHaveBeenCalled();
-        expect(fixture.buffer.getText()).toBe("first\nsecond");
-        expect(fixture.editor.autoIndentAtTransactionEndPromise).toBeNull();
+        assert.equal(fixture.editor.autoIndentBufferRows.mock.callCount(), 0);
+        assert.equal(fixture.buffer.getText(), "first\nsecond");
+        assert.equal(fixture.editor.autoIndentAtTransactionEndPromise, null);
       });
     }
 
@@ -9373,17 +10017,17 @@ describe("TextEditor", () => {
         } else {
           fixture.mode.transactions[0].resolve(transaction(0));
           await older;
-          expect(fixture.editor.autoIndentAtTransactionEndPromise).toBe(newer);
-          expect(fixture.editor.didAdjustIndent).toBe(previousFlag);
+          assert.equal(fixture.editor.autoIndentAtTransactionEndPromise, newer);
+          assert.equal(fixture.editor.didAdjustIndent, previousFlag);
           fixture.editor.scheduleIndentAdjustment();
-          expect(fixture.mode.transactions.length).toBe(2);
+          assert.equal(fixture.mode.transactions.length, 2);
           fixture.mode.transactions[1].resolve(transaction(1));
           await newer;
         }
 
-        expect(fixture.buffer.getText()).toBe("first\n    second");
-        expect(fixture.editor.autoIndentAtTransactionEndPromise).toBeNull();
-        expect(fixture.editor.didAdjustIndent).toBe(false);
+        assert.equal(fixture.buffer.getText(), "first\n    second");
+        assert.equal(fixture.editor.autoIndentAtTransactionEndPromise, null);
+        assert.equal(fixture.editor.didAdjustIndent, false);
       });
     }
 
@@ -9392,10 +10036,10 @@ describe("TextEditor", () => {
       "autoDecreaseIndentForBufferRow",
       "scheduleIndentAdjustment",
     ]) {
-      it(`preserves and reports the current ${operation} failure`, async () => {
+      it(`preserves and reports the current ${operation} failure`, async (t) => {
         const fixture = buildFixture();
         const failure = new Error("Indentation failed");
-        spyOn(console, "error");
+        t.mock.method(console, "error", () => {});
         const adjustment = fixture.editor[operation](1);
         const request =
           operation === "scheduleIndentAdjustment"
@@ -9403,17 +10047,17 @@ describe("TextEditor", () => {
             : fixture.mode.hints[0];
         request.reject(failure);
 
-        await expectAsync(adjustment).toBeRejectedWith(failure);
-        expect(console.error).toHaveBeenCalledOnceWith(
-          "Failed to adjust editor indentation",
-          failure,
+        await assert.rejects(adjustment, (thrown) => thrown === failure);
+        assert.deepEqual(
+          console.error.mock.calls.map((call) => call.arguments),
+          [["Failed to adjust editor indentation", failure]],
         );
-        expect(fixture.buffer.getText()).toBe("first\nsecond");
+        assert.equal(fixture.buffer.getText(), "first\nsecond");
       });
 
-      it(`ignores the obsolete ${operation} failure after closing its editor`, async () => {
+      it(`ignores the obsolete ${operation} failure after closing its editor`, async (t) => {
         const fixture = buildFixture();
-        spyOn(console, "error");
+        t.mock.method(console, "error", () => {});
         const adjustment = fixture.editor[operation](1);
         fixture.editor.destroy();
         const request =
@@ -9423,8 +10067,8 @@ describe("TextEditor", () => {
         request.reject(new Error("Old indentation failed"));
 
         await adjustment;
-        expect(console.error).not.toHaveBeenCalled();
-        expect(fixture.buffer.getText()).toBe("first\nsecond");
+        assert.equal(console.error.mock.callCount(), 0);
+        assert.equal(fixture.buffer.getText(), "first\nsecond");
       });
     }
   });
@@ -9435,27 +10079,29 @@ describe("TextEditor", () => {
         it("does not auto-indent the line", () => {
           editor.setCursorBufferPosition([1, 30]);
           editor.insertText("\n ");
-          expect(editor.lineTextForBufferRow(2)).toBe(" ");
+          assert.equal(editor.lineTextForBufferRow(2), " ");
 
           editor.update({ autoIndent: false });
           editor.indent();
-          expect(editor.lineTextForBufferRow(2)).toBe("  ");
+          assert.equal(editor.lineTextForBufferRow(2), "  ");
         });
       });
     });
 
     describe("when editor.autoIndent is true", () => {
-      beforeEach(() => editor.update({ autoIndent: true }));
+      beforeEach(() => {
+        return editor.update({ autoIndent: true });
+      });
 
       describe("when `indent` is triggered", () => {
         it("auto-indents the line", () => {
           editor.setCursorBufferPosition([1, 30]);
           editor.insertText("\n ");
-          expect(editor.lineTextForBufferRow(2)).toBe(" ");
+          assert.equal(editor.lineTextForBufferRow(2), " ");
 
           editor.update({ autoIndent: true });
           editor.indent();
-          expect(editor.lineTextForBufferRow(2)).toBe("    ");
+          assert.equal(editor.lineTextForBufferRow(2), "    ");
         });
       });
 
@@ -9464,7 +10110,7 @@ describe("TextEditor", () => {
           it("indents the newline to one additional level of indentation beyond the preceding line", () => {
             editor.setCursorBufferPosition([1, Infinity]);
             editor.insertText("\n");
-            expect(editor.indentationForBufferRow(2)).toBe(editor.indentationForBufferRow(1) + 1);
+            assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
           });
         });
 
@@ -9472,7 +10118,7 @@ describe("TextEditor", () => {
           it("indents the new line to the same level as the preceding line", () => {
             editor.setCursorBufferPosition([5, 14]);
             editor.insertText("\n");
-            expect(editor.indentationForBufferRow(6)).toBe(editor.indentationForBufferRow(5));
+            assert.equal(editor.indentationForBufferRow(6), editor.indentationForBufferRow(5));
           });
         });
 
@@ -9482,7 +10128,7 @@ describe("TextEditor", () => {
             editor.insertText("    //");
             editor.setCursorBufferPosition([0, Infinity]);
             editor.insertText("\n");
-            expect(editor.indentationForBufferRow(1)).toBe(2);
+            assert.equal(editor.indentationForBufferRow(1), 2);
           });
         });
 
@@ -9490,23 +10136,23 @@ describe("TextEditor", () => {
           it("bases the new line's indentation on only the preceding line", () => {
             editor.setCursorBufferPosition([6, Infinity]);
             editor.insertText("\n  ");
-            expect(editor.getCursorBufferPosition()).toEqual([7, 2]);
+            assert.ok(isEqual(editor.getCursorBufferPosition(), [7, 2]));
 
             editor.insertNewline();
-            expect(editor.lineTextForBufferRow(8)).toBe("  ");
+            assert.equal(editor.lineTextForBufferRow(8), "  ");
           });
         });
 
         it("does not indent the line preceding the newline", () => {
           editor.setCursorBufferPosition([2, 0]);
           editor.insertText("  var this-line-should-be-indented-more\n");
-          expect(editor.indentationForBufferRow(1)).toBe(1);
+          assert.equal(editor.indentationForBufferRow(1), 1);
 
           editor.update({ autoIndent: true });
           editor.setCursorBufferPosition([2, Infinity]);
           editor.insertText("\n");
-          expect(editor.indentationForBufferRow(1)).toBe(1);
-          expect(editor.indentationForBufferRow(2)).toBe(1);
+          assert.equal(editor.indentationForBufferRow(1), 1);
+          assert.equal(editor.indentationForBufferRow(2), 1);
         });
 
         describe("when the cursor is before whitespace", () => {
@@ -9515,9 +10161,9 @@ describe("TextEditor", () => {
             editor.setCursorScreenPosition([0, 12]);
             editor.insertNewline();
 
-            expect(buffer.lineForRow(0)).toBe("  var sort =");
-            expect(buffer.lineForRow(1)).toBe("   function() {}");
-            expect(editor.getCursorScreenPosition()).toEqual([1, 2]);
+            assert.equal(buffer.lineForRow(0), "  var sort =");
+            assert.equal(buffer.lineForRow(1), "   function() {}");
+            assert.ok(isEqual(editor.getCursorScreenPosition(), [1, 2]));
           });
         });
       });
@@ -9527,9 +10173,9 @@ describe("TextEditor", () => {
           it("decreases the indentation to match that of the preceding line", () => {
             editor.setCursorBufferPosition([1, Infinity]);
             editor.insertText("\n");
-            expect(editor.indentationForBufferRow(2)).toBe(editor.indentationForBufferRow(1) + 1);
+            assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
             editor.insertText("}");
-            expect(editor.indentationForBufferRow(2)).toBe(editor.indentationForBufferRow(1));
+            assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1));
           });
         });
 
@@ -9537,15 +10183,15 @@ describe("TextEditor", () => {
           it("decreases the indentation to be one level below that of the preceding line", () => {
             editor.setCursorBufferPosition([3, Infinity]);
             editor.insertText("\n    ");
-            expect(editor.indentationForBufferRow(4)).toBe(editor.indentationForBufferRow(3));
+            assert.equal(editor.indentationForBufferRow(4), editor.indentationForBufferRow(3));
             editor.insertText("}");
-            expect(editor.indentationForBufferRow(4)).toBe(editor.indentationForBufferRow(3) - 1);
+            assert.equal(editor.indentationForBufferRow(4), editor.indentationForBufferRow(3) - 1);
           });
 
           it("doesn't break when decreasing the indentation on a row that has no indentation", () => {
             editor.setCursorBufferPosition([12, Infinity]);
             editor.insertText("\n}; # too many closing brackets!");
-            expect(editor.lineTextForBufferRow(13)).toBe("}; # too many closing brackets!");
+            assert.equal(editor.lineTextForBufferRow(13), "}; # too many closing brackets!");
           });
         });
       });
@@ -9554,18 +10200,18 @@ describe("TextEditor", () => {
         it("does not decrease the indentation", () => {
           editor.setCursorBufferPosition([12, 0]);
           editor.insertText("  ");
-          expect(editor.lineTextForBufferRow(12)).toBe("  };");
+          assert.equal(editor.lineTextForBufferRow(12), "  };");
           editor.insertText("\t\t");
-          expect(editor.lineTextForBufferRow(12)).toBe("  \t\t};");
+          assert.equal(editor.lineTextForBufferRow(12), "  \t\t};");
         });
       });
 
       describe("when the current line does not contain a dedented syntax node", () => {
         it("leaves the line unchanged", () => {
           editor.setCursorBufferPosition([2, 4]);
-          expect(editor.indentationForBufferRow(2)).toBe(editor.indentationForBufferRow(1) + 1);
+          assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
           editor.insertText("foo");
-          expect(editor.indentationForBufferRow(2)).toBe(editor.indentationForBufferRow(1) + 1);
+          assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
         });
       });
     });
@@ -9576,15 +10222,15 @@ describe("TextEditor", () => {
       editor.update({ tabLength: 4, atomicSoftTabs: true });
 
       editor.setCursorScreenPosition([2, 3]);
-      expect(editor.getCursorScreenPosition()).toEqual([2, 4]);
+      assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 4]));
 
       editor.update({ atomicSoftTabs: false });
       editor.setCursorScreenPosition([2, 3]);
-      expect(editor.getCursorScreenPosition()).toEqual([2, 3]);
+      assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 3]));
 
       editor.update({ atomicSoftTabs: true });
       editor.setCursorScreenPosition([2, 3]);
-      expect(editor.getCursorScreenPosition()).toEqual([2, 4]);
+      assert.ok(isEqual(editor.getCursorScreenPosition(), [2, 4]));
     });
   });
 
@@ -9594,8 +10240,8 @@ describe("TextEditor", () => {
       const selectionsMarkerLayerId = editor.selectionsMarkerLayer.id;
       const foldsMarkerLayerId = editor.displayLayer.foldsMarkerLayer.id;
       editor.destroy();
-      expect(buffer.getMarkerLayer(selectionsMarkerLayerId)).toBeUndefined();
-      expect(buffer.getMarkerLayer(foldsMarkerLayerId)).toBeUndefined();
+      assert.equal(buffer.getMarkerLayer(selectionsMarkerLayerId), undefined);
+      assert.equal(buffer.getMarkerLayer(foldsMarkerLayerId), undefined);
       buffer.release();
     });
 
@@ -9604,7 +10250,7 @@ describe("TextEditor", () => {
       editor.onDidDestroy(() => (destroyObserverCalled = true));
 
       editor.destroy();
-      expect(destroyObserverCalled).toBe(true);
+      assert.equal(destroyObserverCalled, true);
     });
 
     it("does not blow up when query methods are called afterward", () => {
@@ -9617,15 +10263,15 @@ describe("TextEditor", () => {
     it("emits the destroy event after destroying the editor's buffer", () => {
       const events = [];
       editor.getBuffer().onDidDestroy(() => {
-        expect(editor.isDestroyed()).toBe(true);
+        assert.equal(editor.isDestroyed(), true);
         events.push("buffer-destroyed");
       });
       editor.onDidDestroy(() => {
-        expect(buffer.isDestroyed()).toBe(true);
+        assert.equal(buffer.isDestroyed(), true);
         events.push("editor-destroyed");
       });
       editor.destroy();
-      expect(events).toEqual(["buffer-destroyed", "editor-destroyed"]);
+      assert.ok(isEqual(events, ["buffer-destroyed", "editor-destroyed"]));
     });
   });
 
@@ -9636,9 +10282,9 @@ describe("TextEditor", () => {
 
       editor.collapseBlankLines();
 
-      expect(buffer.getText()).toBe("one\r\n\r\ntwo\r\n\r\nthree\r\n");
+      assert.equal(buffer.getText(), "one\r\n\r\ntwo\r\n\r\nthree\r\n");
       editor.undo();
-      expect(buffer.getText()).toBe("one\r\n\r\n\r\n\r\ntwo\r\n\r\n\r\nthree\r\n");
+      assert.equal(buffer.getText(), "one\r\n\r\n\r\n\r\ntwo\r\n\r\n\r\nthree\r\n");
     });
 
     it("does not rewrite a single blank CRLF line or move its cursor", () => {
@@ -9650,10 +10296,10 @@ describe("TextEditor", () => {
 
       editor.collapseBlankLines();
 
-      expect(buffer.getText()).toBe("one\r\n\r\ntwo\r\n");
-      expect(editor.getCursorBufferPosition()).toEqual([1, 0]);
-      expect(changes).toEqual([]);
-      expect(buffer.undo()).toBe(false);
+      assert.equal(buffer.getText(), "one\r\n\r\ntwo\r\n");
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
+      assert.ok(isEqual(changes, []));
+      assert.equal(buffer.undo(), false);
     });
   });
 
@@ -9664,9 +10310,9 @@ describe("TextEditor", () => {
 
       editor.collapseContentSpaces();
 
-      expect(buffer.getText()).toBe("  one two\n \t  three four\nfive\t six\n    \n");
+      assert.equal(buffer.getText(), "  one two\n \t  three four\nfive\t six\n    \n");
       editor.undo();
-      expect(buffer.getText()).toBe("  one    two\n \t  three  four\nfive\t  six\n    \n");
+      assert.equal(buffer.getText(), "  one    two\n \t  three  four\nfive\t  six\n    \n");
     });
   });
 
@@ -9677,8 +10323,8 @@ describe("TextEditor", () => {
 
       editor.deleteToNextLineContent();
 
-      expect(buffer.getText()).toBe("onetwo\nthree");
-      expect(editor.getCursorBufferPosition()).toEqual([0, 3]);
+      assert.equal(buffer.getText(), "onetwo\nthree");
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 3]));
     });
 
     it("uses the logical selection range regardless of selection direction", () => {
@@ -9693,7 +10339,7 @@ describe("TextEditor", () => {
 
       editor.deleteToNextLineContent();
 
-      expect(buffer.getText()).toBe("zetwo\nthree");
+      assert.equal(buffer.getText(), "zetwo\nthree");
     });
 
     it("treats a selection ending at column zero as ending on the preceding line", () => {
@@ -9705,7 +10351,7 @@ describe("TextEditor", () => {
 
       editor.deleteToNextLineContent();
 
-      expect(buffer.getText()).toBe("zeone\n  two\nthree");
+      assert.equal(buffer.getText(), "zeone\n  two\nthree");
     });
 
     it("handles multiple selections in one transaction", () => {
@@ -9724,9 +10370,9 @@ describe("TextEditor", () => {
 
       editor.deleteToNextLineContent();
 
-      expect(buffer.getText()).toBe("ab\ncd\ne");
+      assert.equal(buffer.getText(), "ab\ncd\ne");
       editor.undo();
-      expect(buffer.getText()).toBe("a tail\n  b\nc tail\n\td\ne");
+      assert.equal(buffer.getText(), "a tail\n  b\nc tail\n\td\ne");
     });
 
     it("does nothing for an empty selection on the final line", () => {
@@ -9735,7 +10381,7 @@ describe("TextEditor", () => {
 
       editor.deleteToNextLineContent();
 
-      expect(buffer.getText()).toBe("one\ntwo");
+      assert.equal(buffer.getText(), "one\ntwo");
     });
 
     it("deletes a non-empty final-line selection through the end of the buffer", () => {
@@ -9747,7 +10393,7 @@ describe("TextEditor", () => {
 
       editor.deleteToNextLineContent();
 
-      expect(buffer.getText()).toBe("one\nt");
+      assert.equal(buffer.getText(), "one\nt");
     });
   });
 
@@ -9759,10 +10405,11 @@ describe("TextEditor", () => {
           editor.insertText("  ");
           editor.setCursorBufferPosition([0]);
           editor.joinLines();
-          expect(editor.lineTextForBufferRow(0)).toBe(
+          assert.equal(
+            editor.lineTextForBufferRow(0),
             "var quicksort = function () { var sort = function(items) {",
           );
-          expect(editor.getCursorBufferPosition()).toEqual([0, 29]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 29]));
         });
       });
 
@@ -9770,11 +10417,12 @@ describe("TextEditor", () => {
         it("deletes the line below and moves the cursor to the end of the line", () => {
           editor.setCursorBufferPosition([9]);
           editor.joinLines();
-          expect(editor.lineTextForBufferRow(9)).toBe("  };");
-          expect(editor.lineTextForBufferRow(10)).toBe(
+          assert.equal(editor.lineTextForBufferRow(9), "  };");
+          assert.equal(
+            editor.lineTextForBufferRow(10),
             "  return sort(Array.apply(this, arguments));",
           );
-          expect(editor.getCursorBufferPosition()).toEqual([9, 4]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [9, 4]));
         });
       });
 
@@ -9782,7 +10430,7 @@ describe("TextEditor", () => {
         it("does nothing", () => {
           editor.setCursorBufferPosition([Infinity, Infinity]);
           editor.joinLines();
-          expect(editor.lineTextForBufferRow(12)).toBe("};");
+          assert.equal(editor.lineTextForBufferRow(12), "};");
         });
       });
 
@@ -9790,10 +10438,11 @@ describe("TextEditor", () => {
         it("joins the line below with the current line with no added space", () => {
           editor.setCursorBufferPosition([10]);
           editor.joinLines();
-          expect(editor.lineTextForBufferRow(10)).toBe(
+          assert.equal(
+            editor.lineTextForBufferRow(10),
             "return sort(Array.apply(this, arguments));",
           );
-          expect(editor.getCursorBufferPosition()).toEqual([10, 0]);
+          assert.ok(isEqual(editor.getCursorBufferPosition(), [10, 0]));
         });
       });
     });
@@ -9806,13 +10455,16 @@ describe("TextEditor", () => {
             [0, 3],
           ]);
           editor.joinLines();
-          expect(editor.lineTextForBufferRow(0)).toBe(
+          assert.equal(
+            editor.lineTextForBufferRow(0),
             "var quicksort = function () { var sort = function(items) {",
           );
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [0, 1],
-            [0, 3],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [0, 1],
+              [0, 3],
+            ]),
+          );
         });
       });
 
@@ -9823,13 +10475,16 @@ describe("TextEditor", () => {
             [12, 1],
           ]);
           editor.joinLines();
-          expect(editor.lineTextForBufferRow(9)).toBe(
+          assert.equal(
+            editor.lineTextForBufferRow(9),
             "  }; return sort(Array.apply(this, arguments)); };",
           );
-          expect(editor.getSelectedBufferRange()).toEqual([
-            [9, 3],
-            [9, 49],
-          ]);
+          assert.ok(
+            isEqual(editor.getSelectedBufferRange(), [
+              [9, 3],
+              [9, 49],
+            ]),
+          );
         });
       });
     });
@@ -9851,12 +10506,11 @@ describe("TextEditor", () => {
 
       editor.duplicateLines();
 
-      expect(
+      assert.equal(
         editor.getTextInBufferRange([
           [2, 0],
           [13, 5],
         ]),
-      ).toBe(
         dedent`
         if (items.length <= 1) return items;
         if (items.length <= 1) return items;
@@ -9875,24 +10529,28 @@ describe("TextEditor", () => {
           .map((l) => `    ${l}`)
           .join("\n"),
       );
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [3, 5],
-          [3, 5],
-        ],
-        [
-          [9, 0],
-          [14, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [3, 5],
+            [3, 5],
+          ],
+          [
+            [9, 0],
+            [14, 0],
+          ],
+        ]),
+      );
 
       // folds are also duplicated
-      expect(editor.isFoldedAtScreenRow(5)).toBe(true);
-      expect(editor.isFoldedAtScreenRow(7)).toBe(true);
-      expect(editor.lineTextForScreenRow(7)).toBe(
+      assert.equal(editor.isFoldedAtScreenRow(5), true);
+      assert.equal(editor.isFoldedAtScreenRow(7), true);
+      assert.equal(
+        editor.lineTextForScreenRow(7),
         `    while(items.length > 0) {${editor.displayLayer.foldCharacter}}`,
       );
-      expect(editor.lineTextForScreenRow(8)).toBe(
+      assert.equal(
+        editor.lineTextForScreenRow(8),
         "    return sort(left).concat(pivot).concat(sort(right));",
       );
     });
@@ -9903,12 +10561,11 @@ describe("TextEditor", () => {
 
       editor.duplicateLines();
 
-      expect(
+      assert.equal(
         editor.getTextInBufferRange([
           [2, 0],
           [11, 5],
         ]),
-      ).toBe(
         dedent`
         if (items.length <= 1) return items;
         var pivot = items.shift(), current, left = [], right = [];
@@ -9925,10 +10582,12 @@ describe("TextEditor", () => {
           .map((l) => `    ${l}`)
           .join("\n"),
       );
-      expect(editor.getSelectedBufferRange()).toEqual([
-        [8, 0],
-        [8, 0],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRange(), [
+          [8, 0],
+          [8, 0],
+        ]),
+      );
     });
 
     it("can duplicate the last line of the buffer", () => {
@@ -9937,12 +10596,11 @@ describe("TextEditor", () => {
         [12, 2],
       ]);
       editor.duplicateLines();
-      expect(
+      assert.equal(
         editor.getTextInBufferRange([
           [11, 0],
           [14, 2],
         ]),
-      ).toBe(
         "  " +
           dedent`
           return sort(Array.apply(this, arguments));
@@ -9951,10 +10609,12 @@ describe("TextEditor", () => {
         };
       `.trim(),
       );
-      expect(editor.getSelectedBufferRange()).toEqual([
-        [13, 0],
-        [14, 2],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRange(), [
+          [13, 0],
+          [14, 2],
+        ]),
+      );
     });
 
     it("only duplicates lines containing multiple selections once", () => {
@@ -9987,7 +10647,9 @@ describe("TextEditor", () => {
         ],
       ]);
       editor.duplicateLines();
-      expect(editor.getText()).toBe(dedent`
+      assert.equal(
+        editor.getText(),
+        dedent`
         aaaaaa
         aaaaaa
         bbbbbb
@@ -9995,29 +10657,32 @@ describe("TextEditor", () => {
         dddddd
         cccccc
         dddddd
-      `);
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [1, 1],
-          [1, 2],
-        ],
-        [
-          [1, 3],
-          [1, 4],
-        ],
-        [
-          [5, 1],
-          [5, 2],
-        ],
-        [
-          [5, 3],
-          [6, 1],
-        ],
-        [
-          [6, 3],
-          [6, 4],
-        ],
-      ]);
+      `,
+      );
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [1, 1],
+            [1, 2],
+          ],
+          [
+            [1, 3],
+            [1, 4],
+          ],
+          [
+            [5, 1],
+            [5, 2],
+          ],
+          [
+            [5, 3],
+            [6, 1],
+          ],
+          [
+            [6, 3],
+            [6, 4],
+          ],
+        ]),
+      );
     });
   });
 
@@ -10026,43 +10691,43 @@ describe("TextEditor", () => {
       editor.setText("\uD835\uDF97\uD835\uDF97\uD835\uDF97");
       editor.moveToBottom();
       editor.backspace();
-      expect(editor.getText()).toBe("\uD835\uDF97\uD835\uDF97");
+      assert.equal(editor.getText(), "\uD835\uDF97\uD835\uDF97");
       editor.backspace();
-      expect(editor.getText()).toBe("\uD835\uDF97");
+      assert.equal(editor.getText(), "\uD835\uDF97");
       editor.backspace();
-      expect(editor.getText()).toBe("");
+      assert.equal(editor.getText(), "");
     });
 
     it("correctly deletes over them", () => {
       editor.setText("\uD835\uDF97\uD835\uDF97\uD835\uDF97");
       editor.moveToTop();
       editor.delete();
-      expect(editor.getText()).toBe("\uD835\uDF97\uD835\uDF97");
+      assert.equal(editor.getText(), "\uD835\uDF97\uD835\uDF97");
       editor.delete();
-      expect(editor.getText()).toBe("\uD835\uDF97");
+      assert.equal(editor.getText(), "\uD835\uDF97");
       editor.delete();
-      expect(editor.getText()).toBe("");
+      assert.equal(editor.getText(), "");
     });
 
     it("correctly moves over them", () => {
       editor.setText("\uD835\uDF97\uD835\uDF97\uD835\uDF97\n");
       editor.moveToTop();
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 6]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 6]));
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([1, 0]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 6]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 6]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
     });
   });
 
@@ -10071,43 +10736,43 @@ describe("TextEditor", () => {
       editor.setText("\u2714\uFE0E\u2714\uFE0E\u2714\uFE0E");
       editor.moveToBottom();
       editor.backspace();
-      expect(editor.getText()).toBe("\u2714\uFE0E\u2714\uFE0E");
+      assert.equal(editor.getText(), "\u2714\uFE0E\u2714\uFE0E");
       editor.backspace();
-      expect(editor.getText()).toBe("\u2714\uFE0E");
+      assert.equal(editor.getText(), "\u2714\uFE0E");
       editor.backspace();
-      expect(editor.getText()).toBe("");
+      assert.equal(editor.getText(), "");
     });
 
     it("correctly deletes over them", () => {
       editor.setText("\u2714\uFE0E\u2714\uFE0E\u2714\uFE0E");
       editor.moveToTop();
       editor.delete();
-      expect(editor.getText()).toBe("\u2714\uFE0E\u2714\uFE0E");
+      assert.equal(editor.getText(), "\u2714\uFE0E\u2714\uFE0E");
       editor.delete();
-      expect(editor.getText()).toBe("\u2714\uFE0E");
+      assert.equal(editor.getText(), "\u2714\uFE0E");
       editor.delete();
-      expect(editor.getText()).toBe("");
+      assert.equal(editor.getText(), "");
     });
 
     it("correctly moves over them", () => {
       editor.setText("\u2714\uFE0E\u2714\uFE0E\u2714\uFE0E\n");
       editor.moveToTop();
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 6]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 6]));
       editor.moveRight();
-      expect(editor.getCursorBufferPosition()).toEqual([1, 0]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [1, 0]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 6]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 6]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 4]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 4]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 2]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 2]));
       editor.moveLeft();
-      expect(editor.getCursorBufferPosition()).toEqual([0, 0]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [0, 0]));
     });
   });
 
@@ -10118,7 +10783,7 @@ describe("TextEditor", () => {
         editor.setText("\t1\n\t2");
         editor.setCursorBufferPosition([0, 0]);
         editor.setIndentationForBufferRow(0, 2);
-        expect(editor.getText()).toBe("    1\n\t2");
+        assert.equal(editor.getText(), "    1\n\t2");
       });
     });
 
@@ -10128,7 +10793,7 @@ describe("TextEditor", () => {
         editor.setText("\t1\n\t2");
         editor.setCursorBufferPosition([0, 0]);
         editor.setIndentationForBufferRow(0, 2.1);
-        expect(editor.getText()).toBe("    1\n\t2");
+        assert.equal(editor.getText(), "    1\n\t2");
       });
     });
   });
@@ -10142,21 +10807,21 @@ describe("TextEditor", () => {
         [0, 0],
         [0, 1],
       ]);
-      expect(editor.getText()).toBe(" \t\t");
+      assert.equal(editor.getText(), " \t\t");
 
       editor.setTabLength(2);
       editor.normalizeTabsInBufferRange([
         [0, 0],
         [Infinity, Infinity],
       ]);
-      expect(editor.getText()).toBe("     ");
+      assert.equal(editor.getText(), "     ");
 
       editor.setSoftTabs(false);
       editor.normalizeTabsInBufferRange([
         [0, 0],
         [Infinity, Infinity],
       ]);
-      expect(editor.getText()).toBe("     ");
+      assert.equal(editor.getText(), "     ");
     });
   });
 
@@ -10165,7 +10830,7 @@ describe("TextEditor", () => {
     // buffer rows even when the spec window is too narrow for sample.js.
     editor.update({ autoHeight: false, softWrapped: false });
     const element = editor.getElement();
-    jasmine.attachToDOM(element);
+    globalThis.attachToDOM(element);
     element.measureDimensions();
     const { component } = element;
     const scrollbarHeight = component.canScrollHorizontally()
@@ -10179,181 +10844,186 @@ describe("TextEditor", () => {
   describe(".pageUp/Down()", () => {
     it("moves the cursor down one page length", () => {
       attachEditorWithFiveRowsPerPage();
-      expect(editor.getCursorBufferPosition().row).toBe(0);
+      assert.equal(editor.getCursorBufferPosition().row, 0);
 
-      expect(editor.getRowsPerPage()).toBe(5);
-
-      editor.pageDown();
-      expect(editor.getCursorBufferPosition().row).toBe(5);
+      assert.equal(editor.getRowsPerPage(), 5);
 
       editor.pageDown();
-      expect(editor.getCursorBufferPosition().row).toBe(10);
+      assert.equal(editor.getCursorBufferPosition().row, 5);
+
+      editor.pageDown();
+      assert.equal(editor.getCursorBufferPosition().row, 10);
 
       editor.pageUp();
-      expect(editor.getCursorBufferPosition().row).toBe(5);
+      assert.equal(editor.getCursorBufferPosition().row, 5);
 
       editor.pageUp();
-      expect(editor.getCursorBufferPosition().row).toBe(0);
+      assert.equal(editor.getCursorBufferPosition().row, 0);
     });
   });
 
   describe(".selectPageUp/Down()", () => {
     it("selects one screen height of text up or down", () => {
       attachEditorWithFiveRowsPerPage();
-      expect(editor.getCursorBufferPosition().row).toBe(0);
+      assert.equal(editor.getCursorBufferPosition().row, 0);
 
       editor.selectPageDown();
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [0, 0],
-          [5, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [0, 0],
+            [5, 0],
+          ],
+        ]),
+      );
 
       editor.selectPageDown();
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [0, 0],
-          [10, 0],
-        ],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [0, 0],
+            [10, 0],
+          ],
+        ]),
+      );
 
       editor.selectPageDown();
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [0, 0],
-          [12, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [0, 0],
+            [12, 2],
+          ],
+        ]),
+      );
 
       editor.moveToBottom();
       editor.selectPageUp();
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [7, 0],
-          [12, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [7, 0],
+            [12, 2],
+          ],
+        ]),
+      );
 
       editor.selectPageUp();
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [2, 0],
-          [12, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [2, 0],
+            [12, 2],
+          ],
+        ]),
+      );
 
       editor.selectPageUp();
-      expect(editor.getSelectedBufferRanges()).toEqual([
-        [
-          [0, 0],
-          [12, 2],
-        ],
-      ]);
+      assert.ok(
+        isEqual(editor.getSelectedBufferRanges(), [
+          [
+            [0, 0],
+            [12, 2],
+          ],
+        ]),
+      );
     });
   });
 
   describe("::scrollToScreenPosition(position, [options])", () => {
-    it("triggers ::onDidRequestAutoscroll with the logical coordinates along with the options", () => {
-      const scrollSpy = jasmine.createSpy("::onDidRequestAutoscroll");
+    it("triggers ::onDidRequestAutoscroll with the logical coordinates along with the options", (t) => {
+      const scrollSpy = t.mock.fn();
       editor.onDidRequestAutoscroll(scrollSpy);
 
       editor.scrollToScreenPosition([8, 20]);
       editor.scrollToScreenPosition([8, 20], { mode: "center" });
       editor.scrollToScreenPosition([8, 20], { mode: "nearest", reversed: true });
 
-      expect(scrollSpy).toHaveBeenCalledWith({
-        screenRange: [
-          [8, 20],
-          [8, 20],
+      const screenRange = [
+        [8, 20],
+        [8, 20],
+      ];
+      assert.deepEqual(
+        scrollSpy.mock.calls.map((call) =>
+          call.arguments.map((event) => ({ ...event, screenRange: event.screenRange.serialize() })),
+        ),
+        [
+          [{ screenRange, options: { mode: [0, 100] } }],
+          [{ screenRange, options: { mode: [50, 50] } }],
+          [{ screenRange, options: { mode: [0, 100], reversed: true } }],
         ],
-        options: { mode: [0, 100] },
-      });
-      expect(scrollSpy).toHaveBeenCalledWith({
-        screenRange: [
-          [8, 20],
-          [8, 20],
-        ],
-        options: { mode: [50, 50] },
-      });
-      expect(scrollSpy).toHaveBeenCalledWith({
-        screenRange: [
-          [8, 20],
-          [8, 20],
-        ],
-        options: { mode: [0, 100], reversed: true },
-      });
+      );
     });
 
-    it("normalizes an explicit numeric mode to a pair of percentages without reordering it", () => {
-      const scrollSpy = jasmine.createSpy("::onDidRequestAutoscroll");
+    it("normalizes an explicit numeric mode to a pair of percentages without reordering it", (t) => {
+      const scrollSpy = t.mock.fn();
       editor.onDidRequestAutoscroll(scrollSpy);
 
       editor.scrollToScreenPosition([8, 20], { mode: 25 });
-      expect(scrollSpy.calls.mostRecent().args[0].options.mode).toEqual([25, 25]);
+      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [25, 25]));
 
       // An inverted pair is the maximum-scroll form, not a mistake to fix up.
       editor.scrollToScreenPosition([8, 20], { mode: [75, 10] });
-      expect(scrollSpy.calls.mostRecent().args[0].options.mode).toEqual([75, 10]);
+      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [75, 10]));
 
       editor.scrollToScreenPosition([8, 20], { mode: [-5, 150] });
-      expect(scrollSpy.calls.mostRecent().args[0].options.mode).toEqual([0, 100]);
+      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [0, 100]));
     });
 
     it("does not mutate the options object it was given", () => {
       const options = { mode: 25 };
       editor.scrollToScreenPosition([8, 20], options);
-      expect(options).toEqual({ mode: 25 });
+      assert.ok(isEqual(options, { mode: 25 }));
     });
   });
 
   describe("::scrollToCursorPosition([options])", () => {
-    it("defaults to nearest and resolves explicit center mode", () => {
-      const scrollSpy = jasmine.createSpy("::onDidRequestAutoscroll");
+    it("defaults to nearest and resolves explicit center mode", (t) => {
+      const scrollSpy = t.mock.fn();
       editor.onDidRequestAutoscroll(scrollSpy);
       editor.scrollToCursorPosition();
-      expect(scrollSpy.calls.mostRecent().args[0].options.mode).toEqual([0, 100]);
+      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [0, 100]));
       editor.scrollToCursorPosition({ mode: "center" });
-      expect(scrollSpy.calls.mostRecent().args[0].options.mode).toEqual([50, 50]);
+      assert.ok(isEqual(scrollSpy.mock.calls.at(-1).arguments[0].options.mode, [50, 50]));
     });
   });
 
   describe("scroll past end", () => {
     it("returns true by default but can be customized", () => {
-      expect(editor.getScrollPastEnd()).toBe(true);
+      assert.equal(editor.getScrollPastEnd(), true);
       editor.update({ scrollPastEnd: false });
-      expect(editor.getScrollPastEnd()).toBe(false);
+      assert.equal(editor.getScrollPastEnd(), false);
       editor.update({ scrollPastEnd: true });
-      expect(editor.getScrollPastEnd()).toBe(true);
+      assert.equal(editor.getScrollPastEnd(), true);
     });
 
     it("always returns false when autoHeight is on", () => {
       editor.update({ autoHeight: true, scrollPastEnd: true });
-      expect(editor.getScrollPastEnd()).toBe(false);
+      assert.equal(editor.getScrollPastEnd(), false);
       editor.update({ autoHeight: false });
-      expect(editor.getScrollPastEnd()).toBe(true);
+      assert.equal(editor.getScrollPastEnd(), true);
     });
   });
 
   describe("auto height", () => {
     it("returns true by default but can be customized", () => {
       editor = new TextEditor();
-      expect(editor.getAutoHeight()).toBe(true);
+      assert.equal(editor.getAutoHeight(), true);
       editor.update({ autoHeight: false });
-      expect(editor.getAutoHeight()).toBe(false);
+      assert.equal(editor.getAutoHeight(), false);
       editor.update({ autoHeight: true });
-      expect(editor.getAutoHeight()).toBe(true);
+      assert.equal(editor.getAutoHeight(), true);
       editor.destroy();
     });
   });
 
   describe("auto width", () => {
     it("returns false by default but can be customized", () => {
-      expect(editor.getAutoWidth()).toBe(false);
+      assert.equal(editor.getAutoWidth(), false);
       editor.update({ autoWidth: true });
-      expect(editor.getAutoWidth()).toBe(true);
+      assert.equal(editor.getAutoWidth(), true);
       editor.update({ autoWidth: false });
-      expect(editor.getAutoWidth()).toBe(false);
+      assert.equal(editor.getAutoWidth(), false);
     });
   });
 
@@ -10363,71 +11033,71 @@ describe("TextEditor", () => {
         mini: true,
         placeholderText: "yep",
       });
-      expect(newEditor.getPlaceholderText()).toBe("yep");
+      assert.equal(newEditor.getPlaceholderText(), "yep");
     });
 
-    it("models placeholderText and emits an event when changed", () => {
+    it("models placeholderText and emits an event when changed", (t) => {
       let handler;
-      editor.onDidChangePlaceholderText((handler = jasmine.createSpy()));
+      editor.onDidChangePlaceholderText((handler = t.mock.fn()));
 
-      expect(editor.getPlaceholderText()).toBeUndefined();
+      assert.equal(editor.getPlaceholderText(), undefined);
 
       editor.setPlaceholderText("OK");
-      expect(handler).toHaveBeenCalledWith("OK");
-      expect(editor.getPlaceholderText()).toBe("OK");
+      assert.ok(handler.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["OK"])));
+      assert.equal(editor.getPlaceholderText(), "OK");
     });
   });
 
   describe("gutters", () => {
     describe("the TextEditor constructor", () => {
       it("creates a line-number gutter", () => {
-        expect(editor.getGutters().length).toBe(1);
+        assert.equal(editor.getGutters().length, 1);
         const lineNumberGutter = editor.gutterWithName("line-number");
-        expect(lineNumberGutter.name).toBe("line-number");
-        expect(lineNumberGutter.priority).toBe(0);
+        assert.equal(lineNumberGutter.name, "line-number");
+        assert.equal(lineNumberGutter.priority, 0);
       });
     });
 
     describe("::addGutter", () => {
       it("can add a gutter", () => {
-        expect(editor.getGutters().length).toBe(1); // line-number gutter
+        assert.equal(editor.getGutters().length, 1); // line-number gutter
         const options = {
           name: "test-gutter",
           priority: 1,
         };
         const gutter = editor.addGutter(options);
-        expect(editor.getGutters().length).toBe(2);
-        expect(editor.getGutters()[1]).toBe(gutter);
-        expect(gutter.type).toBe("decorated");
+        assert.equal(editor.getGutters().length, 2);
+        assert.equal(editor.getGutters()[1], gutter);
+        assert.equal(gutter.type, "decorated");
       });
 
       it("can add a custom line-number gutter", () => {
-        expect(editor.getGutters().length).toBe(1);
+        assert.equal(editor.getGutters().length, 1);
         const options = {
           name: "another-gutter",
           priority: 2,
           type: "line-number",
         };
         const gutter = editor.addGutter(options);
-        expect(editor.getGutters().length).toBe(2);
-        expect(editor.getGutters()[1]).toBe(gutter);
-        expect(gutter.type).toBe("line-number");
+        assert.equal(editor.getGutters().length, 2);
+        assert.equal(editor.getGutters()[1], gutter);
+        assert.equal(gutter.type, "line-number");
       });
 
-      it("does not allow a custom gutter with the 'line-number' name.", () =>
-        expect(editor.addGutter.bind(editor, { name: "line-number" })).toThrow());
+      it("does not allow a custom gutter with the 'line-number' name.", () => {
+        return assert.throws(editor.addGutter.bind(editor, { name: "line-number" }));
+      });
     });
 
     describe("::decorateMarker", () => {
       let marker;
 
-      beforeEach(
-        () =>
-          (marker = editor.markBufferRange([
-            [1, 0],
-            [1, 0],
-          ])),
-      );
+      beforeEach(() => {
+        return (marker = editor.markBufferRange([
+          [1, 0],
+          [1, 0],
+        ]));
+      });
 
       it("reflects an added decoration when one of its custom gutters is decorated.", () => {
         const gutter = editor.addGutter({ name: "custom-gutter" });
@@ -10439,8 +11109,8 @@ describe("TextEditor", () => {
           gutterName: "custom-gutter",
           class: "custom-class",
         });
-        expect(gutterDecorations.length).toBe(1);
-        expect(gutterDecorations[0]).toBe(decoration);
+        assert.equal(gutterDecorations.length, 1);
+        assert.equal(gutterDecorations[0], decoration);
       });
 
       it("reflects an added decoration when its line-number gutter is decorated.", () => {
@@ -10452,8 +11122,8 @@ describe("TextEditor", () => {
           gutterName: "line-number",
           class: "test-class",
         });
-        expect(gutterDecorations.length).toBe(1);
-        expect(gutterDecorations[0]).toBe(decoration);
+        assert.equal(gutterDecorations.length, 1);
+        assert.equal(gutterDecorations[0], decoration);
       });
     });
 
@@ -10468,11 +11138,11 @@ describe("TextEditor", () => {
       it("calls the callback immediately with each existing gutter, and with each added gutter after that.", () => {
         const lineNumberGutter = editor.gutterWithName("line-number");
         editor.observeGutters(callback);
-        expect(payloads).toEqual([lineNumberGutter]);
+        assert.ok(isEqual(payloads, [lineNumberGutter]));
         const gutter1 = editor.addGutter({ name: "test-gutter-1" });
-        expect(payloads).toEqual([lineNumberGutter, gutter1]);
+        assert.ok(isEqual(payloads, [lineNumberGutter, gutter1]));
         const gutter2 = editor.addGutter({ name: "test-gutter-2" });
-        expect(payloads).toEqual([lineNumberGutter, gutter1, gutter2]);
+        assert.ok(isEqual(payloads, [lineNumberGutter, gutter1, gutter2]));
       });
 
       it("does not call the callback when a gutter is removed.", () => {
@@ -10480,7 +11150,7 @@ describe("TextEditor", () => {
         editor.observeGutters(callback);
         payloads = [];
         gutter.destroy();
-        expect(payloads).toEqual([]);
+        assert.ok(isEqual(payloads, []));
       });
 
       it("does not call the callback after the subscription has been disposed.", () => {
@@ -10488,7 +11158,7 @@ describe("TextEditor", () => {
         payloads = [];
         subscription.dispose();
         editor.addGutter({ name: "test-gutter" });
-        expect(payloads).toEqual([]);
+        assert.ok(isEqual(payloads, []));
       });
     });
 
@@ -10502,9 +11172,9 @@ describe("TextEditor", () => {
 
       it("calls the callback with each newly-added gutter, but not with existing gutters.", () => {
         editor.onDidAddGutter(callback);
-        expect(payloads).toEqual([]);
+        assert.ok(isEqual(payloads, []));
         const gutter = editor.addGutter({ name: "test-gutter" });
-        expect(payloads).toEqual([gutter]);
+        assert.ok(isEqual(payloads, [gutter]));
       });
 
       it("does not call the callback after the subscription has been disposed.", () => {
@@ -10512,7 +11182,7 @@ describe("TextEditor", () => {
         payloads = [];
         subscription.dispose();
         editor.addGutter({ name: "test-gutter" });
-        expect(payloads).toEqual([]);
+        assert.ok(isEqual(payloads, []));
       });
     });
 
@@ -10527,9 +11197,9 @@ describe("TextEditor", () => {
       it("calls the callback when a gutter is removed.", () => {
         const gutter = editor.addGutter({ name: "test-gutter" });
         editor.onDidRemoveGutter(callback);
-        expect(payloads).toEqual([]);
+        assert.ok(isEqual(payloads, []));
         gutter.destroy();
-        expect(payloads).toEqual(["test-gutter"]);
+        assert.ok(isEqual(payloads, ["test-gutter"]));
       });
 
       it("does not call the callback after the subscription has been disposed.", () => {
@@ -10537,7 +11207,7 @@ describe("TextEditor", () => {
         const subscription = editor.onDidRemoveGutter(callback);
         subscription.dispose();
         gutter.destroy();
-        expect(payloads).toEqual([]);
+        assert.ok(isEqual(payloads, []));
       });
     });
   });
@@ -10553,17 +11223,19 @@ describe("TextEditor", () => {
           type: "highlight",
           class: "foo",
         });
-        expect(editor.decorationsStateForScreenRowRange(0, 5)[decoration.id]).toEqual({
-          properties: {
-            id: decoration.id,
-            order: Infinity,
-            type: "highlight",
-            class: "foo",
-          },
-          screenRange: marker.getScreenRange(),
-          bufferRange: marker.getBufferRange(),
-          rangeIsReversed: false,
-        });
+        assert.ok(
+          isEqual(editor.decorationsStateForScreenRowRange(0, 5)[decoration.id], {
+            properties: {
+              id: decoration.id,
+              order: Infinity,
+              type: "highlight",
+              class: "foo",
+            },
+            screenRange: marker.getScreenRange(),
+            bufferRange: marker.getBufferRange(),
+            rangeIsReversed: false,
+          }),
+        );
       });
 
       it("does not throw errors after the marker's containing layer is destroyed", () => {
@@ -10610,81 +11282,101 @@ describe("TextEditor", () => {
 
         let decorationState = editor.decorationsStateForScreenRowRange(0, 13);
 
-        expect(decorationState[`${layer1Decoration1.id}-${marker1.id}`]).toEqual({
-          properties: { type: "highlight", class: "foo" },
-          screenRange: marker1.getRange(),
-          bufferRange: marker1.getRange(),
-          rangeIsReversed: false,
-        });
-        expect(decorationState[`${layer1Decoration1.id}-${marker2.id}`]).toEqual({
-          properties: { type: "highlight", class: "foo" },
-          screenRange: marker2.getRange(),
-          bufferRange: marker2.getRange(),
-          rangeIsReversed: false,
-        });
-        expect(decorationState[`${layer1Decoration2.id}-${marker1.id}`]).toEqual({
-          properties: { type: "highlight", class: "bar" },
-          screenRange: marker1.getRange(),
-          bufferRange: marker1.getRange(),
-          rangeIsReversed: false,
-        });
-        expect(decorationState[`${layer1Decoration2.id}-${marker2.id}`]).toEqual({
-          properties: { type: "highlight", class: "bar" },
-          screenRange: marker2.getRange(),
-          bufferRange: marker2.getRange(),
-          rangeIsReversed: false,
-        });
-        expect(decorationState[`${layer2Decoration.id}-${marker3.id}`]).toEqual({
-          properties: { type: "highlight", class: "baz" },
-          screenRange: marker3.getRange(),
-          bufferRange: marker3.getRange(),
-          rangeIsReversed: false,
-        });
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration1.id}-${marker1.id}`], {
+            properties: { type: "highlight", class: "foo" },
+            screenRange: marker1.getRange(),
+            bufferRange: marker1.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration1.id}-${marker2.id}`], {
+            properties: { type: "highlight", class: "foo" },
+            screenRange: marker2.getRange(),
+            bufferRange: marker2.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+            properties: { type: "highlight", class: "bar" },
+            screenRange: marker1.getRange(),
+            bufferRange: marker1.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration2.id}-${marker2.id}`], {
+            properties: { type: "highlight", class: "bar" },
+            screenRange: marker2.getRange(),
+            bufferRange: marker2.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
+        assert.ok(
+          isEqual(decorationState[`${layer2Decoration.id}-${marker3.id}`], {
+            properties: { type: "highlight", class: "baz" },
+            screenRange: marker3.getRange(),
+            bufferRange: marker3.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
 
         layer1Decoration1.destroy();
 
         decorationState = editor.decorationsStateForScreenRowRange(0, 12);
-        expect(decorationState[`${layer1Decoration1.id}-${marker1.id}`]).toBeUndefined();
-        expect(decorationState[`${layer1Decoration1.id}-${marker2.id}`]).toBeUndefined();
-        expect(decorationState[`${layer1Decoration2.id}-${marker1.id}`]).toEqual({
-          properties: { type: "highlight", class: "bar" },
-          screenRange: marker1.getRange(),
-          bufferRange: marker1.getRange(),
-          rangeIsReversed: false,
-        });
-        expect(decorationState[`${layer1Decoration2.id}-${marker2.id}`]).toEqual({
-          properties: { type: "highlight", class: "bar" },
-          screenRange: marker2.getRange(),
-          bufferRange: marker2.getRange(),
-          rangeIsReversed: false,
-        });
-        expect(decorationState[`${layer2Decoration.id}-${marker3.id}`]).toEqual({
-          properties: { type: "highlight", class: "baz" },
-          screenRange: marker3.getRange(),
-          bufferRange: marker3.getRange(),
-          rangeIsReversed: false,
-        });
+        assert.equal(decorationState[`${layer1Decoration1.id}-${marker1.id}`], undefined);
+        assert.equal(decorationState[`${layer1Decoration1.id}-${marker2.id}`], undefined);
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+            properties: { type: "highlight", class: "bar" },
+            screenRange: marker1.getRange(),
+            bufferRange: marker1.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration2.id}-${marker2.id}`], {
+            properties: { type: "highlight", class: "bar" },
+            screenRange: marker2.getRange(),
+            bufferRange: marker2.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
+        assert.ok(
+          isEqual(decorationState[`${layer2Decoration.id}-${marker3.id}`], {
+            properties: { type: "highlight", class: "baz" },
+            screenRange: marker3.getRange(),
+            bufferRange: marker3.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
 
         layer1Decoration2.setPropertiesForMarker(marker1, {
           type: "highlight",
           class: "quux",
         });
         decorationState = editor.decorationsStateForScreenRowRange(0, 12);
-        expect(decorationState[`${layer1Decoration2.id}-${marker1.id}`]).toEqual({
-          properties: { type: "highlight", class: "quux" },
-          screenRange: marker1.getRange(),
-          bufferRange: marker1.getRange(),
-          rangeIsReversed: false,
-        });
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+            properties: { type: "highlight", class: "quux" },
+            screenRange: marker1.getRange(),
+            bufferRange: marker1.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
 
         layer1Decoration2.setPropertiesForMarker(marker1, null);
         decorationState = editor.decorationsStateForScreenRowRange(0, 12);
-        expect(decorationState[`${layer1Decoration2.id}-${marker1.id}`]).toEqual({
-          properties: { type: "highlight", class: "bar" },
-          screenRange: marker1.getRange(),
-          bufferRange: marker1.getRange(),
-          rangeIsReversed: false,
-        });
+        assert.ok(
+          isEqual(decorationState[`${layer1Decoration2.id}-${marker1.id}`], {
+            properties: { type: "highlight", class: "bar" },
+            screenRange: marker1.getRange(),
+            bufferRange: marker1.getRange(),
+            rangeIsReversed: false,
+          }),
+        );
       });
     });
   });
@@ -10697,17 +11389,17 @@ describe("TextEditor", () => {
     it("substitutes invisible characters according to the given rules", () => {
       const previousLineText = editor.lineTextForScreenRow(0);
       editor.update({ invisibles: { eol: "?" } });
-      expect(editor.lineTextForScreenRow(0)).not.toBe(previousLineText);
-      expect(editor.lineTextForScreenRow(0).endsWith("?")).toBe(true);
-      expect(editor.getInvisibles()).toEqual({ eol: "?" });
+      assert.notEqual(editor.lineTextForScreenRow(0), previousLineText);
+      assert.equal(editor.lineTextForScreenRow(0).endsWith("?"), true);
+      assert.ok(isEqual(editor.getInvisibles(), { eol: "?" }));
     });
 
     it("does not use invisibles if showInvisibles is set to false", () => {
       editor.update({ invisibles: { eol: "?" } });
-      expect(editor.lineTextForScreenRow(0).endsWith("?")).toBe(true);
+      assert.equal(editor.lineTextForScreenRow(0).endsWith("?"), true);
 
       editor.update({ showInvisibles: false });
-      expect(editor.lineTextForScreenRow(0).endsWith("?")).toBe(false);
+      assert.equal(editor.lineTextForScreenRow(0).endsWith("?"), false);
     });
   });
 
@@ -10719,13 +11411,13 @@ describe("TextEditor", () => {
         softWrapMaxColumn: 20,
       });
 
-      expect(editor.lineTextForScreenRow(0)).toBe("var quicksort = ");
+      assert.equal(editor.lineTextForScreenRow(0), "var quicksort = ");
 
       editor.update({ editorWidthInChars: 10 });
-      expect(editor.lineTextForScreenRow(0)).toBe("var ");
+      assert.equal(editor.lineTextForScreenRow(0), "var ");
 
       editor.update({ mini: true });
-      expect(editor.lineTextForScreenRow(0)).toBe("var quicksort = function () {");
+      assert.equal(editor.lineTextForScreenRow(0), "var quicksort = function () {");
     });
 
     it("keeps the minimum in a narrow editor and treats zero limits as unrestricted", () => {
@@ -10734,13 +11426,13 @@ describe("TextEditor", () => {
         softWrapped: true,
         softWrapMinColumn: 20,
       });
-      expect(editor.getSoftWrapColumn()).toBe(20);
-      expect(editor.lineTextForScreenRow(0)).toBe("var quicksort = ");
+      assert.equal(editor.getSoftWrapColumn(), 20);
+      assert.equal(editor.lineTextForScreenRow(0), "var quicksort = ");
 
       editor.update({ softWrapMinColumn: 0, softWrapMaxColumn: 0 });
-      expect(editor.getSoftWrapColumn()).toBe(10);
+      assert.equal(editor.getSoftWrapColumn(), 10);
       editor.update({ editorWidthInChars: 120 });
-      expect(editor.getSoftWrapColumn()).toBe(120);
+      assert.equal(editor.getSoftWrapColumn(), 120);
     });
 
     it("keeps a fixed width when both limits match and lets the maximum win conflicts", () => {
@@ -10750,14 +11442,14 @@ describe("TextEditor", () => {
         softWrapMinColumn: 80,
         softWrapMaxColumn: 80,
       });
-      expect(editor.getSoftWrapColumn()).toBe(80);
+      assert.equal(editor.getSoftWrapColumn(), 80);
       editor.update({ editorWidthInChars: 120 });
-      expect(editor.getSoftWrapColumn()).toBe(80);
+      assert.equal(editor.getSoftWrapColumn(), 80);
 
       editor.update({ softWrapMinColumn: 100, softWrapMaxColumn: 40 });
-      expect(editor.getSoftWrapColumn()).toBe(40);
+      assert.equal(editor.getSoftWrapColumn(), 40);
       editor.setSoftWrapped(false);
-      expect(editor.getSoftWrapColumn()).toBe(editor.unwrappedLineLengthLimit);
+      assert.equal(editor.getSoftWrapColumn(), editor.unwrappedLineLengthLimit);
     });
 
     it("keeps formatting preferences independent and copies the column limits", () => {
@@ -10768,17 +11460,17 @@ describe("TextEditor", () => {
         softWrapMaxColumn: 80,
       });
       editor.update({ preferredLineLength: 40 });
-      expect(editor.getSoftWrapColumn()).toBe(80);
-      expect(editor.getPreferredLineLength()).toBe(40);
+      assert.equal(editor.getSoftWrapColumn(), 80);
+      assert.equal(editor.getPreferredLineLength(), 40);
 
       const copy = editor.copy();
-      expect(copy.getSoftWrapMinColumn()).toBe(20);
-      expect(copy.getSoftWrapMaxColumn()).toBe(80);
-      expect(copy.getSoftWrapColumn()).toBe(80);
+      assert.equal(copy.getSoftWrapMinColumn(), 20);
+      assert.equal(copy.getSoftWrapMaxColumn(), 80);
+      assert.equal(copy.getSoftWrapColumn(), 80);
       copy.destroy();
     });
 
-    it("publishes preferred length changes without changing soft wrap or document text", () => {
+    it("publishes preferred length changes without changing soft wrap or document text", (t) => {
       editor.update({
         preferredLineLength: 80,
         editorWidthInChars: 120,
@@ -10787,24 +11479,24 @@ describe("TextEditor", () => {
       });
       const text = editor.getText();
       const columns = [];
-      const softWrapChanged = jasmine.createSpy("softWrapChanged");
+      const softWrapChanged = t.mock.fn();
       const wrapSubscription = editor.onDidChangeSoftWrapColumn(softWrapChanged);
       const subscription = editor.onDidChangePreferredLineLength((column) => {
-        expect(editor.getPreferredLineLength()).toBe(column);
+        assert.equal(editor.getPreferredLineLength(), column);
         columns.push(column);
       });
 
       editor.update({ preferredLineLength: 60 });
       editor.update({ preferredLineLength: 60 });
       editor.update({ preferredLineLength: 90 });
-      expect(columns).toEqual([60, 90]);
-      expect(editor.getSoftWrapColumn()).toBe(100);
-      expect(softWrapChanged).not.toHaveBeenCalled();
-      expect(editor.getText()).toBe(text);
+      assert.ok(isEqual(columns, [60, 90]));
+      assert.equal(editor.getSoftWrapColumn(), 100);
+      assert.equal(softWrapChanged.mock.callCount(), 0);
+      assert.equal(editor.getText(), text);
 
       subscription.dispose();
       editor.update({ preferredLineLength: 70 });
-      expect(columns).toEqual([60, 90]);
+      assert.ok(isEqual(columns, [60, 90]));
       wrapSubscription.dispose();
     });
 
@@ -10817,7 +11509,7 @@ describe("TextEditor", () => {
       });
       const columns = [];
       const subscription = editor.onDidChangeSoftWrapColumn((column) => {
-        expect(editor.displayLayer.softWrapColumn).toBe(column);
+        assert.equal(editor.displayLayer.softWrapColumn, column);
         columns.push(column);
       });
 
@@ -10828,7 +11520,7 @@ describe("TextEditor", () => {
       editor.setSoftWrapped(false);
       editor.update({ softWrapMinColumn: 30 });
       editor.setSoftWrapped(true);
-      expect(columns).toEqual([70, 20, editor.unwrappedLineLengthLimit, 30]);
+      assert.ok(isEqual(columns, [70, 20, editor.unwrappedLineLengthLimit, 30]));
       subscription.dispose();
     });
 
@@ -10836,14 +11528,14 @@ describe("TextEditor", () => {
       editor.update({ editorWidthInChars: 80, softWrapped: true });
       const columns = [];
       const subscription = editor.onDidChangeSoftWrapColumn((column) => {
-        expect(editor.getSoftWrapColumn()).toBe(column);
-        expect(editor.displayLayer.softWrapColumn).toBe(column);
+        assert.equal(editor.getSoftWrapColumn(), column);
+        assert.equal(editor.displayLayer.softWrapColumn, column);
         columns.push(column);
       });
 
       editor.setText("x\n".repeat(LARGE_DOCUMENT_ROWS - 1));
       editor.setText("small");
-      expect(columns).toEqual([Infinity, 80]);
+      assert.ok(isEqual(columns, [Infinity, 80]));
       subscription.dispose();
     });
 
@@ -10854,15 +11546,15 @@ describe("TextEditor", () => {
         softWrapped: true,
         softWrapMaxColumn: 20,
       });
-      expect(editor.lineTextForScreenRow(0)).not.toBe(fullLine);
+      assert.notEqual(editor.lineTextForScreenRow(0), fullLine);
 
       editor.update({ autoWidth: true });
-      expect(editor.displayLayer.softWrapColumn).toBe(editor.unwrappedLineLengthLimit);
-      expect(editor.lineTextForScreenRow(0)).toBe(fullLine);
+      assert.equal(editor.displayLayer.softWrapColumn, editor.unwrappedLineLengthLimit);
+      assert.equal(editor.lineTextForScreenRow(0), fullLine);
 
       editor.update({ autoWidth: false });
-      expect(editor.displayLayer.softWrapColumn).toBe(10);
-      expect(editor.lineTextForScreenRow(0)).not.toBe(fullLine);
+      assert.equal(editor.displayLayer.softWrapColumn, 10);
+      assert.notEqual(editor.lineTextForScreenRow(0), fullLine);
     });
   });
 
@@ -10874,25 +11566,27 @@ describe("TextEditor", () => {
         softWrapped: true,
         softWrapHangingIndentLength: 2,
       });
-      expect(editor.lineTextForScreenRow(1)).toEqual("  9");
+      assert.deepEqual(editor.lineTextForScreenRow(1), "  9");
 
       editor.update({ softWrapHangingIndentLength: 4 });
-      expect(editor.lineTextForScreenRow(1)).toEqual("    9");
+      assert.deepEqual(editor.lineTextForScreenRow(1), "    9");
     });
   });
 
   describe("::getElement", () => {
-    it("returns an element", () => expect(editor.getElement() instanceof HTMLElement).toBe(true));
+    it("returns an element", () => {
+      return assert.equal(editor.getElement() instanceof HTMLElement, true);
+    });
   });
 
   describe("unwrappedLineLengthLimit", () => {
     it("sets the maximum line length in the editor before soft wrapping is forced", () => {
       editor.setSoftWrapped(false);
-      expect(editor.getSoftWrapColumn()).toBe(500);
+      assert.equal(editor.getSoftWrapColumn(), 500);
       editor.update({
         unwrappedLineLengthLimit: 1500,
       });
-      expect(editor.getSoftWrapColumn()).toBe(1500);
+      assert.equal(editor.getSoftWrapColumn(), 1500);
     });
   });
 });
@@ -10908,7 +11602,7 @@ describe("TextEditor advanced behavior", () => {
     it("returns the null grammar scope before a language package is active", () => {
       editor = new TextEditor({ buffer: new TextBuffer() });
       const scopeDescriptor = editor.scopeDescriptorForBufferPosition([0, 0]);
-      expect(scopeDescriptor.getScopesArray()).toEqual(["text.plain.null-grammar"]);
+      assert.ok(isEqual(scopeDescriptor.getScopesArray(), ["text.plain.null-grammar"]));
     });
   });
 
@@ -10917,14 +11611,12 @@ describe("TextEditor advanced behavior", () => {
       editor = new TextEditor({ buffer: new TextBuffer() });
       lumine.config.set("editor.nonWordCharacters", "");
 
-      expect(editor.getNonWordCharacters([0, 0])).toBe("");
+      assert.equal(editor.getNonWordCharacters([0, 0]), "");
     });
   });
 
   describe(".getCommentDelimitersForBufferPosition", () => {
     it("returns comment delimiters on a Tree-sitter grammar", async () => {
-      jasmine.useRealClock();
-
       editor = await lumine.workspace.open("sample.js", { autoIndent: false });
       await lumine.packages.activatePackage("language-javascript");
 
@@ -10943,16 +11635,17 @@ describe("TextEditor advanced behavior", () => {
       await languageMode.ready;
 
       let delimiters = editor.getCommentDelimitersForBufferPosition([8, 0]);
-      expect(delimiters).toEqual({
-        line: "//",
-        block: ["/*", "*/"],
-      });
+      assert.ok(
+        isEqual(delimiters, {
+          line: "//",
+          block: ["/*", "*/"],
+        }),
+      );
     });
   });
 
   describe(".syntaxTreeScopeDescriptorForBufferPosition(position)", () => {
     it("returns the Tree-sitter syntax path", async () => {
-      jasmine.useRealClock();
       editor = await lumine.workspace.open("sample.js", { autoIndent: false });
       await lumine.packages.activatePackage("language-javascript");
 
@@ -10971,23 +11664,25 @@ describe("TextEditor advanced behavior", () => {
       await languageMode.ready;
 
       const syntaxTreeeScopeDescriptor = editor.syntaxTreeScopeDescriptorForBufferPosition([4, 17]);
-      expect(syntaxTreeeScopeDescriptor.getScopesArray()).toEqual([
-        "source.js",
-        "program",
-        "variable_declaration",
-        "variable_declarator",
-        "function_expression",
-        "statement_block",
-        "variable_declaration",
-        "variable_declarator",
-        "function_expression",
-        "statement_block",
-        "while_statement",
-        "parenthesized_expression",
-        "binary_expression",
-        "member_expression",
-        "property_identifier",
-      ]);
+      assert.ok(
+        isEqual(syntaxTreeeScopeDescriptor.getScopesArray(), [
+          "source.js",
+          "program",
+          "variable_declaration",
+          "variable_declarator",
+          "function_expression",
+          "statement_block",
+          "variable_declaration",
+          "variable_declarator",
+          "function_expression",
+          "statement_block",
+          "while_statement",
+          "parenthesized_expression",
+          "binary_expression",
+          "member_expression",
+          "property_identifier",
+        ]),
+      );
     });
   });
 
@@ -10995,7 +11690,6 @@ describe("TextEditor advanced behavior", () => {
     let buffer, languageMode;
 
     beforeEach(async () => {
-      jasmine.useRealClock();
       editor = await lumine.workspace.open("sample.js", { autoIndent: false });
       await lumine.packages.activatePackage("language-javascript");
       buffer = editor.getBuffer();
@@ -11014,14 +11708,13 @@ describe("TextEditor advanced behavior", () => {
     }
 
     it("resolves true for ready and null language modes", async () => {
-      expect(await editor.whenGrammarSettled()).toBe(true);
+      assert.equal(await editor.whenGrammarSettled(), true);
 
       buffer.setLanguageMode(null);
-      expect(await editor.whenGrammarSettled()).toBe(true);
+      assert.equal(await editor.whenGrammarSettled(), true);
     });
 
     it("waits for a real cold Tree-sitter parse", async () => {
-      jasmine.useRealClock();
       const coldBuffer = new TextBuffer({ text: "const cold = true;" });
       const coldLanguageMode = new TreeSitterLanguageMode({
         buffer: coldBuffer,
@@ -11036,47 +11729,51 @@ describe("TextEditor advanced behavior", () => {
         settled = true;
         return value;
       });
-      expect(settled).toBe(false);
-      expect(await result).toBe(true);
-      expect(coldLanguageMode.rootLanguageLayer.tree).not.toBeNull();
+      assert.equal(settled, false);
+      assert.equal(await result, true);
+      assert.notEqual(coldLanguageMode.rootLanguageLayer.tree, null);
 
       coldEditor.destroy();
       coldBuffer.destroy();
     });
 
-    it("prefers the complete grammar-settlement hook", async () => {
+    it("prefers the complete grammar-settlement hook", async (t) => {
       const grammarSettlement = defer();
-      const atGrammarSettlement = spyOn(languageMode, "atGrammarSettlement").and.returnValue(
-        grammarSettlement.promise,
+      const atGrammarSettlement = t.mock.method(
+        languageMode,
+        "atGrammarSettlement",
+        () => grammarSettlement.promise,
       );
-      const atTransactionEnd = spyOn(languageMode, "atTransactionEnd").and.throwError(
-        "must use complete grammar settlement",
-      );
+      const atTransactionEnd = t.mock.method(languageMode, "atTransactionEnd", () => {
+        throw new Error("must use complete grammar settlement");
+      });
 
       const settled = editor.whenGrammarSettled();
       grammarSettlement.resolve({ parseError: null });
 
-      expect(await settled).toBe(true);
-      expect(atGrammarSettlement).toHaveBeenCalledTimes(1);
-      expect(atTransactionEnd).not.toHaveBeenCalled();
+      assert.equal(await settled, true);
+      assert.equal(atGrammarSettlement.mock.callCount(), 1);
+      assert.equal(atTransactionEnd.mock.callCount(), 0);
     });
 
-    it("falls back to ready and the current transaction without a settlement hook", async () => {
+    it("falls back to ready and the current transaction without a settlement hook", async (t) => {
       const ready = defer();
       const transaction = defer();
       languageMode.atGrammarSettlement = undefined;
       languageMode.ready = ready.promise;
-      const atTransactionEnd = spyOn(languageMode, "atTransactionEnd").and.returnValue(
-        transaction.promise,
+      const atTransactionEnd = t.mock.method(
+        languageMode,
+        "atTransactionEnd",
+        () => transaction.promise,
       );
 
       const settled = editor.whenGrammarSettled();
-      expect(atTransactionEnd).not.toHaveBeenCalled();
+      assert.equal(atTransactionEnd.mock.callCount(), 0);
 
       ready.resolve();
-      await conditionPromise(() => atTransactionEnd.calls.count() === 1);
+      await conditionPromise(() => atTransactionEnd.mock.callCount() === 1);
       transaction.resolve({ parseError: null });
-      expect(await settled).toBe(true);
+      assert.equal(await settled, true);
     });
 
     it("resolves false when the grammar changes while waiting", async () => {
@@ -11086,7 +11783,7 @@ describe("TextEditor advanced behavior", () => {
       const settled = editor.whenGrammarSettled();
       buffer.setLanguageMode(null);
 
-      expect(await settled).toBe(false);
+      assert.equal(await settled, false);
       ready.resolve();
       await ready.promise;
     });
@@ -11096,63 +11793,67 @@ describe("TextEditor advanced behavior", () => {
       languageMode.ready = readyForDestroy.promise;
       const destroyedResult = editor.whenGrammarSettled();
       editor.destroy();
-      expect(await destroyedResult).toBe(false);
+      assert.equal(await destroyedResult, false);
       readyForDestroy.resolve();
       await readyForDestroy.promise;
     });
 
-    it("resolves false when aborted while waiting", async () => {
+    it("resolves false when aborted while waiting", async (t) => {
       const readyForAbort = defer();
-      const settlement = spyOn(languageMode, "atGrammarSettlement").and.returnValue(
-        readyForAbort.promise,
+      const settlement = t.mock.method(
+        languageMode,
+        "atGrammarSettlement",
+        () => readyForAbort.promise,
       );
       const controller = new AbortController();
       const abortedResult = editor.whenGrammarSettled({ signal: controller.signal });
       controller.abort();
-      expect(await abortedResult).toBe(false);
-      expect(settlement.calls.mostRecent().args[0].aborted).toBeTrue();
+      assert.equal(await abortedResult, false);
+      assert.equal(settlement.mock.calls.at(-1).arguments[0].aborted, true);
       readyForAbort.resolve();
       await readyForAbort.promise;
     });
 
-    it("keeps a completed transaction when the caller aborts in the next microtask", async () => {
+    it("keeps a completed transaction when the caller aborts in the next microtask", async (t) => {
       const transaction = defer();
-      const settlement = spyOn(languageMode, "atGrammarSettlement").and.returnValue(
-        transaction.promise,
+      const settlement = t.mock.method(
+        languageMode,
+        "atGrammarSettlement",
+        () => transaction.promise,
       );
       const controller = new AbortController();
       const result = editor.whenGrammarSettled({ signal: controller.signal });
       transaction.resolve({});
       await transaction.promise;
       controller.abort();
-      expect(await result).toBeTrue();
-      expect(settlement.calls.mostRecent().args[0].aborted).toBeFalse();
+      assert.equal(await result, true);
+      assert.equal(settlement.mock.calls.at(-1).arguments[0].aborted, false);
     });
 
-    it("cancels a settlement hook that replaces its mode before returning", async () => {
+    it("cancels a settlement hook that replaces its mode before returning", async (t) => {
       const pending = defer();
-      const settlement = spyOn(languageMode, "atGrammarSettlement").and.callFake(() => {
+      const settlement = t.mock.method(languageMode, "atGrammarSettlement", () => {
         buffer.setLanguageMode(null);
         return pending.promise;
       });
 
-      expect(await editor.whenGrammarSettled()).toBeFalse();
-      expect(settlement.calls.mostRecent().args[0].aborted).toBeTrue();
+      assert.equal(await editor.whenGrammarSettled(), false);
+      assert.equal(settlement.mock.calls.at(-1).arguments[0].aborted, true);
       pending.reject(new Error("Retired grammar"));
     });
 
-    it("resolves false for a transaction parse error", async () => {
-      spyOn(languageMode, "atTransactionEnd").and.resolveTo({
+    it("resolves false for a transaction parse error", async (t) => {
+      t.mock.method(languageMode, "atTransactionEnd", async () => ({
         parseError: new Error("broken incremental parse"),
-      });
+      }));
 
-      expect(await editor.whenGrammarSettled()).toBe(false);
+      assert.equal(await editor.whenGrammarSettled(), false);
     });
 
     it("rejects a parser-loading failure while the grammar remains current", async () => {
       languageMode.ready = Promise.reject(new Error("parser load failed"));
 
-      await expectAsync(editor.whenGrammarSettled()).toBeRejectedWithError("parser load failed");
+      await assert.rejects(editor.whenGrammarSettled(), { message: "parser load failed" });
     });
   });
 
@@ -11160,11 +11861,10 @@ describe("TextEditor advanced behavior", () => {
     it("returns null in the null language mode", () => {
       editor = new TextEditor({ buffer: new TextBuffer({ text: "plain text" }) });
 
-      expect(editor.getSyntaxNodeAtBufferPosition([0, 2])).toBeNull();
+      assert.equal(editor.getSyntaxNodeAtBufferPosition([0, 2]), null);
     });
 
     it("returns null before the first parse is ready", async () => {
-      jasmine.useRealClock();
       await lumine.packages.activatePackage("language-javascript");
       const buffer = new TextBuffer({ text: "const value = 1;" });
       const languageMode = new TreeSitterLanguageMode({
@@ -11175,26 +11875,27 @@ describe("TextEditor advanced behavior", () => {
       buffer.setLanguageMode(languageMode);
       editor = new TextEditor({ buffer });
 
-      expect(editor.getSyntaxNodeAtBufferPosition([0, 6])).toBeNull();
-      expect(
+      assert.equal(editor.getSyntaxNodeAtBufferPosition([0, 6]), null);
+      assert.equal(
         editor.getSyntaxNodeContainingBufferRange([
           [0, 6],
           [0, 7],
         ]),
-      ).toBeNull();
+        null,
+      );
 
       await languageMode.ready;
-      expect(editor.getSyntaxNodeAtBufferPosition([0, 6]).type).toBe("identifier");
-      expect(
+      assert.equal(editor.getSyntaxNodeAtBufferPosition([0, 6]).type, "identifier");
+      assert.equal(
         editor.getSyntaxNodeContainingBufferRange([
           [0, 6],
           [0, 7],
         ]).type,
-      ).toBe("identifier");
+        "identifier",
+      );
     });
 
     it("chooses the smallest node across layers, using depth only as a tie-breaker", async () => {
-      jasmine.useRealClock();
       await lumine.packages.activatePackage("language-html");
       await lumine.packages.activatePackage("language-javascript");
       editor = await lumine.workspace.open();
@@ -11217,11 +11918,11 @@ describe("TextEditor advanced behavior", () => {
         (_node, grammar) => grammar.scopeName === "source.js",
       );
 
-      expect(smallest.id).toBe(sectionHtmlNode.id);
-      expect(sectionHtmlNode.type).toBe("tag_name");
-      expect(sectionHtmlNode.text).toBe("section");
-      expect(sectionJavascriptNode.type).toBe("string_fragment");
-      expect(nodeBreadth(sectionHtmlNode)).toBeLessThan(nodeBreadth(sectionJavascriptNode));
+      assert.equal(smallest.id, sectionHtmlNode.id);
+      assert.equal(sectionHtmlNode.type, "tag_name");
+      assert.equal(sectionHtmlNode.text, "section");
+      assert.equal(sectionJavascriptNode.type, "string_fragment");
+      assert.ok(nodeBreadth(sectionHtmlNode) < nodeBreadth(sectionJavascriptNode));
 
       const tiedPosition = editor
         .getBuffer()
@@ -11236,10 +11937,10 @@ describe("TextEditor advanced behavior", () => {
         (_node, grammar) => grammar.scopeName === "source.js",
       );
 
-      expect(nodeBreadth(tiedHtmlNode)).toBe(nodeBreadth(tiedJavascriptNode));
-      expect(tiedSmallest.id).toBe(tiedHtmlNode.id);
-      expect(tiedHtmlNode.type).toBe("text");
-      expect(tiedJavascriptNode.type).toBe("string_fragment");
+      assert.equal(nodeBreadth(tiedHtmlNode), nodeBreadth(tiedJavascriptNode));
+      assert.equal(tiedSmallest.id, tiedHtmlNode.id);
+      assert.equal(tiedHtmlNode.type, "text");
+      assert.equal(tiedJavascriptNode.type, "string_fragment");
     });
   });
 
@@ -11247,23 +11948,23 @@ describe("TextEditor advanced behavior", () => {
     it("returns null in the null language mode", () => {
       editor = new TextEditor({ buffer: new TextBuffer({ text: "plain text" }) });
 
-      expect(
+      assert.equal(
         editor.getSyntaxNodeContainingBufferRange([
           [0, 1],
           [0, 3],
         ]),
-      ).toBeNull();
+        null,
+      );
     });
 
     it("uses only layers shared by both endpoints and passes their grammar to the predicate", async () => {
-      jasmine.useRealClock();
       await lumine.packages.activatePackage("language-html");
       await lumine.packages.activatePackage("language-javascript");
       editor = await lumine.workspace.open();
       const text = "const view = html`<section>Body</section>`;";
       editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
       editor.setText(text);
-      expect(await editor.whenGrammarSettled()).toBe(true);
+      assert.equal(await editor.whenGrammarSettled(), true);
 
       const sectionIndex = text.indexOf("section");
       const sectionRange = [
@@ -11274,7 +11975,7 @@ describe("TextEditor advanced behavior", () => {
         sectionRange,
         (_node, grammar) => grammar.scopeName === "text.html.basic",
       );
-      expect(htmlNode.type).toBe("tag_name");
+      assert.equal(htmlNode.type, "tag_name");
 
       const crossLayerRange = [
         editor.getBuffer().positionForCharacterIndex(text.indexOf("html")),
@@ -11289,10 +11990,10 @@ describe("TextEditor advanced behavior", () => {
         crossLayerRange,
         (_node, grammar) => grammar.scopeName === "text.html.basic",
       );
-      expect(sharedNode.id).toBe(javascriptNode.id);
-      expect(javascriptNode.startIndex).toBeLessThanOrEqual(text.indexOf("html"));
-      expect(javascriptNode.endIndex).toBeGreaterThan(sectionIndex + 2);
-      expect(injectedNode).toBeNull();
+      assert.equal(sharedNode.id, javascriptNode.id);
+      assert.ok(javascriptNode.startIndex <= text.indexOf("html"));
+      assert.ok(javascriptNode.endIndex > sectionIndex + 2);
+      assert.equal(injectedNode, null);
     });
   });
 
@@ -11306,7 +12007,6 @@ describe("TextEditor advanced behavior", () => {
     }
 
     beforeEach(async () => {
-      jasmine.useRealClock();
       editor = await lumine.workspace.open("sample.js", { autoIndent: false });
       await lumine.packages.activatePackage("language-javascript");
       buffer = editor.getBuffer();
@@ -11314,12 +12014,19 @@ describe("TextEditor advanced behavior", () => {
       await languageMode.ready;
     });
 
+    let testMocks;
+    beforeEach((t) => {
+      testMocks = t.mock;
+    });
+
     async function startHangingCaptureRequest(options) {
-      const getGroups = spyOn(languageMode, "getQueryCaptureGroups").and.returnValue(
-        new Promise(() => {}),
+      const getGroups = testMocks.method(
+        languageMode,
+        "getQueryCaptureGroups",
+        _.constant(new Promise(() => {})),
       );
       const request = editor.getGrammarQueryCaptureGroups("tagsQuery", options);
-      await conditionPromise(() => getGroups.calls.count() === 1);
+      await conditionPromise(() => getGroups.mock.callCount() === 1);
       return { request };
     }
 
@@ -11327,76 +12034,77 @@ describe("TextEditor advanced behavior", () => {
       editor.setText("function alpha() { return alpha; }");
       await languageMode.atTransactionEnd();
 
-      expect(editor.hasGrammarQuery("tagsQuery")).toBe(true);
-      expect(editor.hasGrammarQuery("missingQuery")).toBe(false);
+      assert.equal(editor.hasGrammarQuery("tagsQuery"), true);
+      assert.equal(editor.hasGrammarQuery("missingQuery"), false);
 
       const groups = await editor.getGrammarQueryCaptureGroups("tagsQuery");
       const javascriptGroup = groups.find(({ grammar }) => grammar.scopeName === "source.js");
-      expect(javascriptGroup).toBeDefined();
-      expect(javascriptGroup.captures.length).toBeGreaterThan(0);
+      assert.notEqual(javascriptGroup, undefined);
+      assert.ok(javascriptGroup.captures.length > 0);
     });
 
-    it("waits for topology work scheduled between public settlement and capture", async () => {
+    it("waits for topology work scheduled between public settlement and capture", async (t) => {
       const firstDrain = defer();
       const secondDrain = defer();
       const rootLayer = languageMode.rootLanguageLayer;
       const originalSettlement = languageMode.atGrammarSettlement.bind(languageMode);
       let settlementCount = 0;
-      const atGrammarSettlement = spyOn(languageMode, "atGrammarSettlement").and.callFake(
-        async () => {
-          const transaction = await originalSettlement();
-          settlementCount++;
-          if (settlementCount === 1) {
-            rootLayer.injectionPopulationDrainPromise = firstDrain.promise;
-          } else if (settlementCount === 2) {
-            rootLayer.injectionPopulationDrainPromise = secondDrain.promise;
-          } else if (settlementCount === 3) {
-            languageMode.refreshNextTransactionPromise();
-          }
-          return transaction;
-        },
-      );
+      const atGrammarSettlement = t.mock.method(languageMode, "atGrammarSettlement", async () => {
+        const transaction = await originalSettlement();
+        settlementCount++;
+        if (settlementCount === 1) {
+          rootLayer.injectionPopulationDrainPromise = firstDrain.promise;
+        } else if (settlementCount === 2) {
+          rootLayer.injectionPopulationDrainPromise = secondDrain.promise;
+        } else if (settlementCount === 3) {
+          languageMode.refreshNextTransactionPromise();
+        }
+        return transaction;
+      });
       let resolved = false;
 
       const request = editor.getGrammarQueryCaptureGroups("tagsQuery").then((groups) => {
         resolved = true;
         return groups;
       });
-      await conditionPromise(() => atGrammarSettlement.calls.count() >= 2);
-      expect(resolved).toBe(false);
+      await conditionPromise(() => atGrammarSettlement.mock.callCount() >= 2);
+      assert.equal(resolved, false);
 
       rootLayer.injectionPopulationDrainPromise = null;
       firstDrain.resolve();
-      await conditionPromise(() => atGrammarSettlement.calls.count() >= 3);
-      expect(resolved).toBe(false);
+      await conditionPromise(() => atGrammarSettlement.mock.callCount() >= 3);
+      assert.equal(resolved, false);
 
       rootLayer.injectionPopulationDrainPromise = null;
       secondDrain.resolve();
-      await conditionPromise(() => atGrammarSettlement.calls.count() >= 4);
-      expect(resolved).toBe(false);
+      await conditionPromise(() => atGrammarSettlement.mock.callCount() >= 4);
+      assert.equal(resolved, false);
 
       languageMode.resolveNextTransactionPromise();
       const groups = await request;
-      expect(groups.length).toBeGreaterThan(0);
+      assert.ok(groups.length > 0);
     });
 
     it("returns safe empty results for null and already-aborted requests", async () => {
       const controller = new AbortController();
       controller.abort();
-      expect(
-        await editor.getGrammarQueryCaptureGroups("tagsQuery", { signal: controller.signal }),
-      ).toEqual([]);
+      assert.ok(
+        isEqual(
+          await editor.getGrammarQueryCaptureGroups("tagsQuery", { signal: controller.signal }),
+          [],
+        ),
+      );
 
       buffer.setLanguageMode(null);
-      expect(editor.hasGrammarQuery("tagsQuery")).toBe(false);
-      expect(await editor.getGrammarQueryCaptureGroups("tagsQuery")).toEqual([]);
+      assert.equal(editor.hasGrammarQuery("tagsQuery"), false);
+      assert.ok(isEqual(await editor.getGrammarQueryCaptureGroups("tagsQuery"), []));
     });
 
     it("cancels capture collection when the language mode changes", async () => {
       const { request } = await startHangingCaptureRequest();
       buffer.setLanguageMode(null);
 
-      expect(await request).toEqual([]);
+      assert.ok(isEqual(await request, []));
     });
 
     it("cancels capture collection when its signal is aborted", async () => {
@@ -11404,24 +12112,24 @@ describe("TextEditor advanced behavior", () => {
       const { request } = await startHangingCaptureRequest({ signal: controller.signal });
       controller.abort();
 
-      expect(await request).toEqual([]);
+      assert.ok(isEqual(await request, []));
     });
 
     it("cancels capture collection when the editor is destroyed", async () => {
       const { request } = await startHangingCaptureRequest();
       editor.destroy();
 
-      expect(await request).toEqual([]);
+      assert.ok(isEqual(await request, []));
     });
 
-    it("rejects a query failure while the grammar remains current", async () => {
-      spyOn(languageMode, "getQueryCaptureGroups").and.rejectWith(
-        new Error("capture query failed"),
-      );
+    it("rejects a query failure while the grammar remains current", async (t) => {
+      t.mock.method(languageMode, "getQueryCaptureGroups", async () => {
+        throw new Error("capture query failed");
+      });
 
-      await expectAsync(editor.getGrammarQueryCaptureGroups("tagsQuery")).toBeRejectedWithError(
-        "capture query failed",
-      );
+      await assert.rejects(editor.getGrammarQueryCaptureGroups("tagsQuery"), {
+        message: "capture query failed",
+      });
     });
   });
 
@@ -11429,12 +12137,18 @@ describe("TextEditor advanced behavior", () => {
     let destination;
     let disposables;
     let promptOnSaveConflictedFileOutcome;
-    beforeEach(async () => {
-      jasmine.useRealClock();
+    beforeEach(async (t) => {
       lumine.config.set("core.promptOnSaveConflictedFile", true);
       let projectPath = temp.mkdirSync("project-with-file-modification");
       destination = path.resolve(projectPath, "sample.js");
-      fs.copyFileSync(path.resolve(__dirname, "fixtures", "sample.js"), destination);
+      fs.copyFileSync(
+        path.resolve(
+          require("node:path").resolve(__dirname, "../../spec"),
+          "fixtures",
+          "sample.js",
+        ),
+        destination,
+      );
       disposables?.dispose();
       disposables = new CompositeDisposable();
       lumine.project.setPaths([projectPath]);
@@ -11450,7 +12164,7 @@ describe("TextEditor advanced behavior", () => {
       // finally asks for it.
       promptOnSaveConflictedFileOutcome = () => Promise.resolve();
       if (!Pane.prototype.promptOnSaveConflictedFile.calls) {
-        spyOn(Pane.prototype, "promptOnSaveConflictedFile").and.callFake(() =>
+        t.mock.method(Pane.prototype, "promptOnSaveConflictedFile", () =>
           promptOnSaveConflictedFileOutcome(),
         );
       }
@@ -11475,7 +12189,7 @@ describe("TextEditor advanced behavior", () => {
         ],
         "let",
       );
-      expect(editor.getFileState()).toBe("modified");
+      assert.equal(editor.getFileState(), "modified");
 
       // …then change the file on disk so that our modifications are orphaned.
       fs.writeFileSync(destination, `${contents}\n\n// changed`);
@@ -11490,13 +12204,15 @@ describe("TextEditor advanced behavior", () => {
       // condition is met; it's the job of `TextBuffer`’s specs to prove that
       // file-watching produces that condition.
       editor.buffer.setFileState("conflicted");
-      expect(editor.getFileState()).toBe("conflicted");
+      assert.equal(editor.getFileState(), "conflicted");
     });
 
-    afterEach(() => disposables?.dispose());
+    afterEach(() => {
+      return disposables?.dispose();
+    });
 
     it("is considered to be in a conflicted state, but will overwrite with user confirmation", async () => {
-      expect(editor.getFileState()).toBe("conflicted");
+      assert.equal(editor.getFileState(), "conflicted");
 
       let uncommittedContents = editor.getText();
 
@@ -11507,22 +12223,22 @@ describe("TextEditor advanced behavior", () => {
 
       // User should be shown the dialog…
       await conditionPromise(() => {
-        return Pane.prototype.promptOnSaveConflictedFile.calls.count() > 0;
+        return Pane.prototype.promptOnSaveConflictedFile.mock.callCount() > 0;
       });
 
       await conditionPromise(() => editor.getFileState() === "unmodified");
 
       // …and whatever was in the buffer when we chose to overwrite should
       // match what's now present on disk.
-      expect(fs.readFileSync(destination, "utf8").toString()).toBe(uncommittedContents);
+      assert.equal(fs.readFileSync(destination, "utf8").toString(), uncommittedContents);
 
       // Now that we've written to disk, there's no longer a conflict.
-      expect(editor.getFileState()).toBe("unmodified");
+      assert.equal(editor.getFileState(), "unmodified");
     });
 
     it("is considered to be in conflicted state and will not overwrite if user declines", async () => {
       let contentsOnDisk = fs.readFileSync(destination, "utf8").toString();
-      expect(editor.getFileState()).toBe("conflicted");
+      assert.equal(editor.getFileState(), "conflicted");
 
       const rejection = new Pane.SaveConflictedError("Save cancelled due to conflict");
       rejection.path = destination;
@@ -11532,17 +12248,17 @@ describe("TextEditor advanced behavior", () => {
       let activePane = lumine.workspace.getActivePane();
       const save = activePane.saveItem(editor);
       await conditionPromise(() => {
-        return Pane.prototype.promptOnSaveConflictedFile.calls.count() > 0;
+        return Pane.prototype.promptOnSaveConflictedFile.mock.callCount() > 0;
       });
 
-      expect(fs.readFileSync(destination, "utf8").toString()).toBe(contentsOnDisk);
+      assert.equal(fs.readFileSync(destination, "utf8").toString(), contentsOnDisk);
 
-      expect(editor.getText()).toBe(uncommittedContents);
+      assert.equal(editor.getText(), uncommittedContents);
 
       // Since we cancelled the write, the conflict state should still be
       // present and unresolved.
-      expect(editor.getFileState()).toBe("conflicted");
-      await expectAsync(save).toBeRejectedWith(rejection);
+      assert.equal(editor.getFileState(), "conflicted");
+      await assert.rejects(save, (thrown) => thrown === rejection);
     });
 
     describe("but core.promptOnSaveConflictedFile is false", () => {
@@ -11551,8 +12267,8 @@ describe("TextEditor advanced behavior", () => {
       });
 
       it("is considered to be in a conflicted state, but will not prompt the user", async () => {
-        expect(editor.getFileState()).toBe("conflicted");
-        expect(lumine.config.get("core.promptOnSaveConflictedFile")).toBe(false);
+        assert.equal(editor.getFileState(), "conflicted");
+        assert.equal(lumine.config.get("core.promptOnSaveConflictedFile"), false);
 
         let uncommittedContents = editor.getText();
 
@@ -11564,30 +12280,29 @@ describe("TextEditor advanced behavior", () => {
         await conditionPromise(() => editor.getFileState() === "unmodified");
 
         // User should not have been shown the dialog…
-        expect(Pane.prototype.promptOnSaveConflictedFile).not.toHaveBeenCalled();
+        assert.equal(Pane.prototype.promptOnSaveConflictedFile.mock.callCount(), 0);
 
         // …yet whatever was in the buffer when we chose to overwrite should
         // match what's now present on disk.
-        expect(fs.readFileSync(destination, "utf8").toString()).toBe(uncommittedContents);
+        assert.equal(fs.readFileSync(destination, "utf8").toString(), uncommittedContents);
 
         // Now that we've written to disk, there's no longer a conflict.
-        expect(editor.getFileState()).toBe("unmodified");
+        assert.equal(editor.getFileState(), "unmodified");
       });
     });
   });
 
   describe(".shouldPromptToSave()", () => {
-    beforeEach(async () => {
-      jasmine.useRealClock();
+    beforeEach(async (t) => {
       editor = await lumine.workspace.open("sample.js");
-      jasmine.unspy(editor, "shouldPromptToSave");
-      spyOn(lumine.stateStore, "isConnected").and.returnValue(true);
+      editor.shouldPromptToSave.mock.restore();
+      t.mock.method(lumine.stateStore, "isConnected", () => true);
     });
 
     it("returns true when buffer has unsaved changes", () => {
-      expect(editor.shouldPromptToSave()).toBeFalsy();
+      assert.ok(!editor.shouldPromptToSave());
       editor.setText("changed");
-      expect(editor.shouldPromptToSave()).toBeTruthy();
+      assert.ok(editor.shouldPromptToSave());
     });
 
     it("returns false when an editor's buffer is in use by more than one buffer", async () => {
@@ -11597,17 +12312,17 @@ describe("TextEditor advanced behavior", () => {
       const editor2 = await lumine.workspace.open("sample.js", {
         autoIndent: false,
       });
-      expect(editor.shouldPromptToSave()).toBeFalsy();
+      assert.ok(!editor.shouldPromptToSave());
 
       editor2.destroy();
-      expect(editor.shouldPromptToSave()).toBeTruthy();
+      assert.ok(editor.shouldPromptToSave());
     });
 
     describe("when core.promptOnCloseDirtyBuffer is configured", () => {
       it("prompts for every dirty file state by default", () => {
         for (const fileState of ["modified", "conflicted", "removed"]) {
           editor.buffer.setFileState(fileState);
-          expect(editor.shouldPromptToSave()).toBeTruthy();
+          assert.ok(editor.shouldPromptToSave());
         }
       });
 
@@ -11615,18 +12330,16 @@ describe("TextEditor advanced behavior", () => {
         lumine.config.set("core.promptOnCloseDirtyBuffer", false);
         for (const fileState of ["modified", "conflicted", "removed"]) {
           editor.buffer.setFileState(fileState);
-          expect(editor.shouldPromptToSave()).toBeFalsy();
+          assert.ok(!editor.shouldPromptToSave());
         }
       });
     });
 
     it("returns true when the window is closing if the file has changed on disk", async () => {
-      jasmine.useRealClock();
-
       editor.setText("initial stuff");
       let destination = temp.openSync("test-file").path;
       await editor.saveAs(destination);
-      expect(fs.readFileSync(destination, "utf8").toString()).toBe("initial stuff");
+      assert.equal(fs.readFileSync(destination, "utf8").toString(), "initial stuff");
 
       editor.setText("other stuff");
       let promise = new Promise((resolve) =>
@@ -11639,50 +12352,50 @@ describe("TextEditor advanced behavior", () => {
       // conflict is never observed.
       await editor.getBuffer().getFileWatchStartPromise();
       fs.writeFileSync(editor.getPath(), "new stuff");
-      expect(
-        editor.shouldPromptToSave({
+      assert.ok(
+        !editor.shouldPromptToSave({
           windowCloseRequested: true,
           projectHasPaths: true,
         }),
-      ).toBeFalsy();
+      );
 
       await promise;
-      expect(
+      assert.ok(
         editor.shouldPromptToSave({
           windowCloseRequested: true,
           projectHasPaths: true,
         }),
-      ).toBeTruthy();
+      );
     });
 
     it("returns true when the window is closing after the file was removed", () => {
       editor.buffer.setFileState("removed");
-      expect(
+      assert.ok(
         editor.shouldPromptToSave({
           windowCloseRequested: true,
           projectHasPaths: true,
         }),
-      ).toBeTruthy();
+      );
     });
 
     it("returns false when the window is closing and the project has one or more directory paths", () => {
       editor.setText("changed");
-      expect(
-        editor.shouldPromptToSave({
+      assert.ok(
+        !editor.shouldPromptToSave({
           windowCloseRequested: true,
           projectHasPaths: true,
         }),
-      ).toBeFalsy();
+      );
     });
 
     it("returns false when the window is closing and the project has no directory paths", () => {
       editor.setText("changed");
-      expect(
+      assert.ok(
         editor.shouldPromptToSave({
           windowCloseRequested: true,
           projectHasPaths: false,
         }),
-      ).toBeTruthy();
+      );
     });
   });
 
@@ -11699,24 +12412,28 @@ describe("TextEditor advanced behavior", () => {
       ]);
       editor.toggleLineCommentsInSelection();
 
-      expect(editor.lineTextForBufferRow(4)).toBe("    // while(items.length > 0) {");
-      expect(editor.lineTextForBufferRow(5)).toBe("    //   current = items.shift();");
-      expect(editor.lineTextForBufferRow(6)).toBe(
+      assert.equal(editor.lineTextForBufferRow(4), "    // while(items.length > 0) {");
+      assert.equal(editor.lineTextForBufferRow(5), "    //   current = items.shift();");
+      assert.equal(
+        editor.lineTextForBufferRow(6),
         "    //   current < pivot ? left.push(current) : right.push(current);",
       );
-      expect(editor.lineTextForBufferRow(7)).toBe("    // }");
-      expect(editor.getSelectedBufferRange()).toEqual([
-        [4, 8],
-        [7, 8],
-      ]);
+      assert.equal(editor.lineTextForBufferRow(7), "    // }");
+      assert.ok(
+        isEqual(editor.getSelectedBufferRange(), [
+          [4, 8],
+          [7, 8],
+        ]),
+      );
 
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
-      expect(editor.lineTextForBufferRow(5)).toBe("      current = items.shift();");
-      expect(editor.lineTextForBufferRow(6)).toBe(
+      assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
+      assert.equal(editor.lineTextForBufferRow(5), "      current = items.shift();");
+      assert.equal(
+        editor.lineTextForBufferRow(6),
         "      current < pivot ? left.push(current) : right.push(current);",
       );
-      expect(editor.lineTextForBufferRow(7)).toBe("    }");
+      assert.equal(editor.lineTextForBufferRow(7), "    }");
     });
 
     it("does not comment the last line of a non-empty selection if it ends at column 0", () => {
@@ -11725,12 +12442,13 @@ describe("TextEditor advanced behavior", () => {
         [7, 0],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(4)).toBe("    // while(items.length > 0) {");
-      expect(editor.lineTextForBufferRow(5)).toBe("    //   current = items.shift();");
-      expect(editor.lineTextForBufferRow(6)).toBe(
+      assert.equal(editor.lineTextForBufferRow(4), "    // while(items.length > 0) {");
+      assert.equal(editor.lineTextForBufferRow(5), "    //   current = items.shift();");
+      assert.equal(
+        editor.lineTextForBufferRow(6),
         "    //   current < pivot ? left.push(current) : right.push(current);",
       );
-      expect(editor.lineTextForBufferRow(7)).toBe("    }");
+      assert.equal(editor.lineTextForBufferRow(7), "    }");
     });
 
     it("uncomments lines if all lines match the comment regex", () => {
@@ -11739,32 +12457,32 @@ describe("TextEditor advanced behavior", () => {
         [0, 1],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(0)).toBe("// var quicksort = function () {");
+      assert.equal(editor.lineTextForBufferRow(0), "// var quicksort = function () {");
 
       editor.setSelectedBufferRange([
         [0, 0],
         [2, Infinity],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(0)).toBe("// // var quicksort = function () {");
-      expect(editor.lineTextForBufferRow(1)).toBe("//   var sort = function(items) {");
-      expect(editor.lineTextForBufferRow(2)).toBe("//     if (items.length <= 1) return items;");
+      assert.equal(editor.lineTextForBufferRow(0), "// // var quicksort = function () {");
+      assert.equal(editor.lineTextForBufferRow(1), "//   var sort = function(items) {");
+      assert.equal(editor.lineTextForBufferRow(2), "//     if (items.length <= 1) return items;");
 
       editor.setSelectedBufferRange([
         [0, 0],
         [2, Infinity],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(0)).toBe("// var quicksort = function () {");
-      expect(editor.lineTextForBufferRow(1)).toBe("  var sort = function(items) {");
-      expect(editor.lineTextForBufferRow(2)).toBe("    if (items.length <= 1) return items;");
+      assert.equal(editor.lineTextForBufferRow(0), "// var quicksort = function () {");
+      assert.equal(editor.lineTextForBufferRow(1), "  var sort = function(items) {");
+      assert.equal(editor.lineTextForBufferRow(2), "    if (items.length <= 1) return items;");
 
       editor.setSelectedBufferRange([
         [0, 0],
         [0, Infinity],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(0)).toBe("var quicksort = function () {");
+      assert.equal(editor.lineTextForBufferRow(0), "var quicksort = function () {");
     });
 
     it("uncomments commented lines separated by an empty line", () => {
@@ -11773,8 +12491,8 @@ describe("TextEditor advanced behavior", () => {
         [1, Infinity],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(0)).toBe("// var quicksort = function () {");
-      expect(editor.lineTextForBufferRow(1)).toBe("//   var sort = function(items) {");
+      assert.equal(editor.lineTextForBufferRow(0), "// var quicksort = function () {");
+      assert.equal(editor.lineTextForBufferRow(1), "//   var sort = function(items) {");
 
       editor.getBuffer().insert([0, Infinity], "\n");
 
@@ -11783,15 +12501,15 @@ describe("TextEditor advanced behavior", () => {
         [2, Infinity],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(0)).toBe("var quicksort = function () {");
-      expect(editor.lineTextForBufferRow(1)).toBe("");
-      expect(editor.lineTextForBufferRow(2)).toBe("  var sort = function(items) {");
+      assert.equal(editor.lineTextForBufferRow(0), "var quicksort = function () {");
+      assert.equal(editor.lineTextForBufferRow(1), "");
+      assert.equal(editor.lineTextForBufferRow(2), "  var sort = function(items) {");
     });
 
     it("preserves selection emptiness", () => {
       editor.setCursorBufferPosition([4, 0]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.getLastSelection().isEmpty()).toBeTruthy();
+      assert.ok(editor.getLastSelection().isEmpty());
     });
 
     it("does not explode if the current language mode has no comment regex", () => {
@@ -11803,41 +12521,45 @@ describe("TextEditor advanced behavior", () => {
         [0, 5],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(0)).toBe("hello");
+      assert.equal(editor.lineTextForBufferRow(0), "hello");
     });
 
     it("does nothing for empty lines and null grammar", () => {
       lumine.grammars.assignLanguageMode(editor, "text.plain.null-grammar");
       editor.setCursorBufferPosition([10, 0]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(10)).toBe("");
+      assert.equal(editor.lineTextForBufferRow(10), "");
     });
 
     it("uncomments when the line lacks the trailing whitespace in the comment regex", () => {
       editor.setCursorBufferPosition([10, 0]);
       editor.toggleLineCommentsInSelection();
 
-      expect(editor.lineTextForBufferRow(10)).toBe("// ");
-      expect(editor.getSelectedBufferRange()).toEqual([
-        [10, 3],
-        [10, 3],
-      ]);
+      assert.equal(editor.lineTextForBufferRow(10), "// ");
+      assert.ok(
+        isEqual(editor.getSelectedBufferRange(), [
+          [10, 3],
+          [10, 3],
+        ]),
+      );
       editor.backspace();
-      expect(editor.lineTextForBufferRow(10)).toBe("//");
+      assert.equal(editor.lineTextForBufferRow(10), "//");
 
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(10)).toBe("");
-      expect(editor.getSelectedBufferRange()).toEqual([
-        [10, 0],
-        [10, 0],
-      ]);
+      assert.equal(editor.lineTextForBufferRow(10), "");
+      assert.ok(
+        isEqual(editor.getSelectedBufferRange(), [
+          [10, 0],
+          [10, 0],
+        ]),
+      );
     });
 
     it("uncomments when the line has leading whitespace", () => {
       editor.setCursorBufferPosition([10, 0]);
       editor.toggleLineCommentsInSelection();
 
-      expect(editor.lineTextForBufferRow(10)).toBe("// ");
+      assert.equal(editor.lineTextForBufferRow(10), "// ");
       editor.moveToBeginningOfLine();
       editor.insertText("  ");
       editor.setSelectedBufferRange([
@@ -11845,7 +12567,7 @@ describe("TextEditor advanced behavior", () => {
         [10, 0],
       ]);
       editor.toggleLineCommentsInSelection();
-      expect(editor.lineTextForBufferRow(10)).toBe("  ");
+      assert.equal(editor.lineTextForBufferRow(10), "  ");
     });
   });
 
@@ -11859,7 +12581,7 @@ describe("TextEditor advanced behavior", () => {
 
       it("removes the leading whitespace from the comment end pattern match when uncommenting lines", () => {
         editor.toggleLineCommentsForBufferRows(0, 0);
-        expect(editor.lineTextForBufferRow(0)).toBe("test");
+        assert.equal(editor.lineTextForBufferRow(0), "test");
       });
 
       it("does not select the new delimiters", () => {
@@ -11874,16 +12596,16 @@ describe("TextEditor advanced behavior", () => {
           selection.toggleLineComments();
 
           const range = selection.getBufferRange();
-          expect(range.isEmpty()).toBe(true);
-          expect(range.start.column).toBe(0);
+          assert.equal(range.isEmpty(), true);
+          assert.equal(range.start.column, 0);
         }
 
         {
           selection.toggleLineComments();
 
           const range = selection.getBufferRange();
-          expect(range.isEmpty()).toBe(true);
-          expect(range.start.column).toBe(delimLength + 1);
+          assert.equal(range.isEmpty(), true);
+          assert.equal(range.start.column, delimLength + 1);
         }
 
         {
@@ -11894,16 +12616,16 @@ describe("TextEditor advanced behavior", () => {
           selection.toggleLineComments();
 
           const range = selection.getBufferRange();
-          expect(range.start.column).toBe(0);
-          expect(range.end.column).toBe("test".length);
+          assert.equal(range.start.column, 0);
+          assert.equal(range.end.column, "test".length);
         }
 
         {
           selection.toggleLineComments();
 
           const range = selection.getBufferRange();
-          expect(range.start.column).toBe(delimLength + 1);
-          expect(range.end.column).toBe(delimLength + 1 + "test".length);
+          assert.equal(range.start.column, delimLength + 1);
+          assert.equal(range.end.column, delimLength + 1 + "test".length);
         }
 
         {
@@ -11915,8 +12637,8 @@ describe("TextEditor advanced behavior", () => {
           selection.toggleLineComments();
 
           const range = selection.getBufferRange();
-          expect(range.isEmpty()).toBe(true);
-          expect(range.start.column).toBe(4 + delimLength + 1);
+          assert.equal(range.isEmpty(), true);
+          assert.equal(range.start.column, 4 + delimLength + 1);
         }
 
         {
@@ -11929,8 +12651,8 @@ describe("TextEditor advanced behavior", () => {
           selection.toggleLineComments();
 
           const range = selection.getBufferRange();
-          expect(range.start.column).toBe(4 + delimLength + 1);
-          expect(range.end.column).toBe(4 + delimLength + 1 + 4);
+          assert.equal(range.start.column, 4 + delimLength + 1);
+          assert.equal(range.end.column, 4 + delimLength + 1 + 4);
         }
       });
     });
@@ -11944,7 +12666,7 @@ describe("TextEditor advanced behavior", () => {
 
       it("only uses the `commentEnd` pattern if it comes from the same grammar as the `commentStart` when commenting lines", () => {
         editor.toggleLineCommentsForBufferRows(0, 0);
-        expect(editor.lineTextForBufferRow(0)).toBe("// var quicksort = function () {");
+        assert.equal(editor.lineTextForBufferRow(0), "// var quicksort = function () {");
       });
     });
 
@@ -11956,22 +12678,22 @@ describe("TextEditor advanced behavior", () => {
 
       it("comments/uncomments lines in the given range", () => {
         editor.toggleLineCommentsForBufferRows(0, 1);
-        expect(editor.lineTextForBufferRow(0)).toBe("/* body {");
-        expect(editor.lineTextForBufferRow(1)).toBe("  font-size: 1234px; */");
-        expect(editor.lineTextForBufferRow(2)).toBe("  width: 110%;");
-        expect(editor.lineTextForBufferRow(3)).toBe("  font-weight: bold !important;");
+        assert.equal(editor.lineTextForBufferRow(0), "/* body {");
+        assert.equal(editor.lineTextForBufferRow(1), "  font-size: 1234px; */");
+        assert.equal(editor.lineTextForBufferRow(2), "  width: 110%;");
+        assert.equal(editor.lineTextForBufferRow(3), "  font-weight: bold !important;");
 
         editor.toggleLineCommentsForBufferRows(2, 2);
-        expect(editor.lineTextForBufferRow(0)).toBe("/* body {");
-        expect(editor.lineTextForBufferRow(1)).toBe("  font-size: 1234px; */");
-        expect(editor.lineTextForBufferRow(2)).toBe("  /* width: 110%; */");
-        expect(editor.lineTextForBufferRow(3)).toBe("  font-weight: bold !important;");
+        assert.equal(editor.lineTextForBufferRow(0), "/* body {");
+        assert.equal(editor.lineTextForBufferRow(1), "  font-size: 1234px; */");
+        assert.equal(editor.lineTextForBufferRow(2), "  /* width: 110%; */");
+        assert.equal(editor.lineTextForBufferRow(3), "  font-weight: bold !important;");
 
         editor.toggleLineCommentsForBufferRows(0, 1);
-        expect(editor.lineTextForBufferRow(0)).toBe("body {");
-        expect(editor.lineTextForBufferRow(1)).toBe("  font-size: 1234px;");
-        expect(editor.lineTextForBufferRow(2)).toBe("  /* width: 110%; */");
-        expect(editor.lineTextForBufferRow(3)).toBe("  font-weight: bold !important;");
+        assert.equal(editor.lineTextForBufferRow(0), "body {");
+        assert.equal(editor.lineTextForBufferRow(1), "  font-size: 1234px;");
+        assert.equal(editor.lineTextForBufferRow(2), "  /* width: 110%; */");
+        assert.equal(editor.lineTextForBufferRow(3), "  font-weight: bold !important;");
       });
 
       it("uncomments lines with leading whitespace", () => {
@@ -11983,7 +12705,7 @@ describe("TextEditor advanced behavior", () => {
           "  /* width: 110%; */",
         );
         editor.toggleLineCommentsForBufferRows(2, 2);
-        expect(editor.lineTextForBufferRow(2)).toBe("  width: 110%;");
+        assert.equal(editor.lineTextForBufferRow(2), "  width: 110%;");
       });
 
       it("uncomments lines with trailing whitespace", () => {
@@ -11995,7 +12717,7 @@ describe("TextEditor advanced behavior", () => {
           "/* width: 110%; */  ",
         );
         editor.toggleLineCommentsForBufferRows(2, 2);
-        expect(editor.lineTextForBufferRow(2)).toBe("width: 110%;  ");
+        assert.equal(editor.lineTextForBufferRow(2), "width: 110%;  ");
       });
 
       it("uncomments lines with leading and trailing whitespace", () => {
@@ -12007,7 +12729,7 @@ describe("TextEditor advanced behavior", () => {
           "   /* width: 110%; */ ",
         );
         editor.toggleLineCommentsForBufferRows(2, 2);
-        expect(editor.lineTextForBufferRow(2)).toBe("   width: 110%; ");
+        assert.equal(editor.lineTextForBufferRow(2), "   width: 110%; ");
       });
     });
 
@@ -12019,28 +12741,28 @@ describe("TextEditor advanced behavior", () => {
 
       it("comments/uncomments lines in the given range", () => {
         editor.toggleLineCommentsForBufferRows(4, 6);
-        expect(editor.lineTextForBufferRow(4)).toBe("    # pivot = items.pop(0)");
-        expect(editor.lineTextForBufferRow(5)).toBe("    # left = []");
-        expect(editor.lineTextForBufferRow(6)).toBe("    # right = []");
+        assert.equal(editor.lineTextForBufferRow(4), "    # pivot = items.pop(0)");
+        assert.equal(editor.lineTextForBufferRow(5), "    # left = []");
+        assert.equal(editor.lineTextForBufferRow(6), "    # right = []");
 
         editor.toggleLineCommentsForBufferRows(4, 5);
-        expect(editor.lineTextForBufferRow(4)).toBe("    pivot = items.pop(0)");
-        expect(editor.lineTextForBufferRow(5)).toBe("    left = []");
-        expect(editor.lineTextForBufferRow(6)).toBe("    # right = []");
+        assert.equal(editor.lineTextForBufferRow(4), "    pivot = items.pop(0)");
+        assert.equal(editor.lineTextForBufferRow(5), "    left = []");
+        assert.equal(editor.lineTextForBufferRow(6), "    # right = []");
       });
 
       it("comments/uncomments empty lines", () => {
         editor.toggleLineCommentsForBufferRows(4, 7);
-        expect(editor.lineTextForBufferRow(4)).toBe("    # pivot = items.pop(0)");
-        expect(editor.lineTextForBufferRow(5)).toBe("    # left = []");
-        expect(editor.lineTextForBufferRow(6)).toBe("    # right = []");
-        expect(editor.lineTextForBufferRow(7)).toBe("    # ");
+        assert.equal(editor.lineTextForBufferRow(4), "    # pivot = items.pop(0)");
+        assert.equal(editor.lineTextForBufferRow(5), "    # left = []");
+        assert.equal(editor.lineTextForBufferRow(6), "    # right = []");
+        assert.equal(editor.lineTextForBufferRow(7), "    # ");
 
         editor.toggleLineCommentsForBufferRows(4, 5);
-        expect(editor.lineTextForBufferRow(4)).toBe("    pivot = items.pop(0)");
-        expect(editor.lineTextForBufferRow(5)).toBe("    left = []");
-        expect(editor.lineTextForBufferRow(6)).toBe("    # right = []");
-        expect(editor.lineTextForBufferRow(7)).toBe("    # ");
+        assert.equal(editor.lineTextForBufferRow(4), "    pivot = items.pop(0)");
+        assert.equal(editor.lineTextForBufferRow(5), "    left = []");
+        assert.equal(editor.lineTextForBufferRow(6), "    # right = []");
+        assert.equal(editor.lineTextForBufferRow(7), "    # ");
       });
     });
 
@@ -12052,47 +12774,49 @@ describe("TextEditor advanced behavior", () => {
 
       it("comments/uncomments lines in the given range", () => {
         editor.toggleLineCommentsForBufferRows(4, 7);
-        expect(editor.lineTextForBufferRow(4)).toBe("    // while(items.length > 0) {");
-        expect(editor.lineTextForBufferRow(5)).toBe("    //   current = items.shift();");
-        expect(editor.lineTextForBufferRow(6)).toBe(
+        assert.equal(editor.lineTextForBufferRow(4), "    // while(items.length > 0) {");
+        assert.equal(editor.lineTextForBufferRow(5), "    //   current = items.shift();");
+        assert.equal(
+          editor.lineTextForBufferRow(6),
           "    //   current < pivot ? left.push(current) : right.push(current);",
         );
-        expect(editor.lineTextForBufferRow(7)).toBe("    // }");
+        assert.equal(editor.lineTextForBufferRow(7), "    // }");
 
         editor.toggleLineCommentsForBufferRows(4, 5);
-        expect(editor.lineTextForBufferRow(4)).toBe("    while(items.length > 0) {");
-        expect(editor.lineTextForBufferRow(5)).toBe("      current = items.shift();");
-        expect(editor.lineTextForBufferRow(6)).toBe(
+        assert.equal(editor.lineTextForBufferRow(4), "    while(items.length > 0) {");
+        assert.equal(editor.lineTextForBufferRow(5), "      current = items.shift();");
+        assert.equal(
+          editor.lineTextForBufferRow(6),
           "    //   current < pivot ? left.push(current) : right.push(current);",
         );
-        expect(editor.lineTextForBufferRow(7)).toBe("    // }");
+        assert.equal(editor.lineTextForBufferRow(7), "    // }");
 
         editor.setText("\tvar i;");
         editor.toggleLineCommentsForBufferRows(0, 0);
-        expect(editor.lineTextForBufferRow(0)).toBe("\t// var i;");
+        assert.equal(editor.lineTextForBufferRow(0), "\t// var i;");
 
         editor.setText("var i;");
         editor.toggleLineCommentsForBufferRows(0, 0);
-        expect(editor.lineTextForBufferRow(0)).toBe("// var i;");
+        assert.equal(editor.lineTextForBufferRow(0), "// var i;");
 
         editor.setText(" var i;");
         editor.toggleLineCommentsForBufferRows(0, 0);
-        expect(editor.lineTextForBufferRow(0)).toBe(" // var i;");
+        assert.equal(editor.lineTextForBufferRow(0), " // var i;");
 
         editor.setText("  ");
         editor.toggleLineCommentsForBufferRows(0, 0);
-        expect(editor.lineTextForBufferRow(0)).toBe("  // ");
+        assert.equal(editor.lineTextForBufferRow(0), "  // ");
 
         editor.setText("    a\n  \n    b");
         editor.toggleLineCommentsForBufferRows(0, 2);
-        expect(editor.lineTextForBufferRow(0)).toBe("    // a");
-        expect(editor.lineTextForBufferRow(1)).toBe("    // ");
-        expect(editor.lineTextForBufferRow(2)).toBe("    // b");
+        assert.equal(editor.lineTextForBufferRow(0), "    // a");
+        assert.equal(editor.lineTextForBufferRow(1), "    // ");
+        assert.equal(editor.lineTextForBufferRow(2), "    // b");
 
         editor.setText("    \n    // var i;");
         editor.toggleLineCommentsForBufferRows(0, 1);
-        expect(editor.lineTextForBufferRow(0)).toBe("    ");
-        expect(editor.lineTextForBufferRow(1)).toBe("    var i;");
+        assert.equal(editor.lineTextForBufferRow(0), "    ");
+        assert.equal(editor.lineTextForBufferRow(1), "    var i;");
       });
     });
   });
@@ -12103,17 +12827,17 @@ describe("TextEditor advanced behavior", () => {
     });
 
     describe(".getFoldableRangeAtBufferRow(bufferRow)", () => {
-      it("returns only a fold that starts on the requested row", async () => {
+      it("returns only a fold that starts on the requested row", async (t) => {
         editor = await lumine.workspace.open("sample.js", { autoIndent: false });
         await languageModeReady(editor);
         const languageMode = editor.getBuffer().getLanguageMode();
-        spyOn(languageMode, "getFoldableRangeContainingPoint").and.throwError(
-          "must not search backwards",
-        );
+        t.mock.method(languageMode, "getFoldableRangeContainingPoint", () => {
+          throw new Error("must not search backwards");
+        });
 
         const range = editor.getFoldableRangeAtBufferRow(1);
-        expect([range.start.row, range.end.row]).toEqual([1, 9]);
-        expect(editor.getFoldableRangeAtBufferRow(8)).toBeNull();
+        assert.ok(isEqual([range.start.row, range.end.row], [1, 9]));
+        assert.equal(editor.getFoldableRangeAtBufferRow(8), null);
       });
 
       it("preserves exact-row indentation folds in the null language mode", () => {
@@ -12123,8 +12847,8 @@ describe("TextEditor advanced behavior", () => {
         editor.setTabLength(2);
 
         const range = editor.getFoldableRangeAtBufferRow(0);
-        expect([range.start.row, range.end.row]).toEqual([0, 2]);
-        expect(editor.getFoldableRangeAtBufferRow(1)).toBeNull();
+        assert.ok(isEqual([range.start.row, range.end.row], [0, 2]));
+        assert.equal(editor.getFoldableRangeAtBufferRow(1), null);
       });
     });
 
@@ -12132,7 +12856,7 @@ describe("TextEditor advanced behavior", () => {
       editor = await lumine.workspace.open("sample.js", { autoIndent: false });
       editor.setCursorBufferPosition([5, 5]);
       editor.foldAll();
-      expect(editor.getCursorBufferPosition()).toEqual([5, 5]);
+      assert.ok(isEqual(editor.getCursorBufferPosition(), [5, 5]));
     });
 
     describe(".unfoldAll()", () => {
@@ -12143,9 +12867,9 @@ describe("TextEditor advanced behavior", () => {
         const initialScreenLineCount = editor.getScreenLineCount();
         editor.foldBufferRow(0);
         editor.foldBufferRow(1);
-        expect(editor.getScreenLineCount()).toBeLessThan(initialScreenLineCount);
+        assert.ok(editor.getScreenLineCount() < initialScreenLineCount);
         editor.unfoldAll();
-        expect(editor.getScreenLineCount()).toBe(initialScreenLineCount);
+        assert.equal(editor.getScreenLineCount(), initialScreenLineCount);
       });
 
       it("unfolds every folded line with comments", async () => {
@@ -12157,9 +12881,9 @@ describe("TextEditor advanced behavior", () => {
         const initialScreenLineCount = editor.getScreenLineCount();
         editor.foldBufferRow(0);
         editor.foldBufferRow(5);
-        expect(editor.getScreenLineCount()).toBeLessThan(initialScreenLineCount);
+        assert.ok(editor.getScreenLineCount() < initialScreenLineCount);
         editor.unfoldAll();
-        expect(editor.getScreenLineCount()).toBe(initialScreenLineCount);
+        assert.equal(editor.getScreenLineCount(), initialScreenLineCount);
       });
     });
 
@@ -12170,9 +12894,9 @@ describe("TextEditor advanced behavior", () => {
 
         editor.foldAll();
         const [fold1, fold2, fold3] = editor.unfoldAll();
-        expect([fold1.start.row, fold1.end.row]).toEqual([0, 12]);
-        expect([fold2.start.row, fold2.end.row]).toEqual([1, 9]);
-        expect([fold3.start.row, fold3.end.row]).toEqual([4, 7]);
+        assert.ok(isEqual([fold1.start.row, fold1.end.row], [0, 12]));
+        assert.ok(isEqual([fold2.start.row, fold2.end.row], [1, 9]));
+        assert.ok(isEqual([fold3.start.row, fold3.end.row], [4, 7]));
       });
     });
 
@@ -12186,7 +12910,7 @@ describe("TextEditor advanced behavior", () => {
         it("creates a fold based on the syntactic region starting at the given row", () => {
           editor.foldBufferRow(1);
           const [fold] = editor.unfoldAll();
-          expect([fold.start.row, fold.end.row]).toEqual([1, 9]);
+          assert.ok(isEqual([fold.start.row, fold.end.row], [1, 9]));
         });
       });
 
@@ -12194,18 +12918,18 @@ describe("TextEditor advanced behavior", () => {
         it("searches upward for the first row that begins a syntactic region containing the given buffer row (and folds it)", () => {
           editor.foldBufferRow(8);
           const [fold] = editor.unfoldAll();
-          expect([fold.start.row, fold.end.row]).toEqual([1, 9]);
+          assert.ok(isEqual([fold.start.row, fold.end.row], [1, 9]));
         });
       });
 
       describe("when the bufferRow is already folded", () => {
         it("searches upward for the first row that begins a syntactic region containing the folded row (and folds it)", () => {
           editor.foldBufferRow(2);
-          expect(editor.isFoldedAtBufferRow(0)).toBe(false);
-          expect(editor.isFoldedAtBufferRow(1)).toBe(true);
+          assert.equal(editor.isFoldedAtBufferRow(0), false);
+          assert.equal(editor.isFoldedAtBufferRow(1), true);
 
           editor.foldBufferRow(1);
-          expect(editor.isFoldedAtBufferRow(0)).toBe(true);
+          assert.equal(editor.isFoldedAtBufferRow(0), true);
         });
       });
 
@@ -12214,7 +12938,7 @@ describe("TextEditor advanced behavior", () => {
           editor.buffer.insert([1, 0], "  //this is a single line comment\n");
           await editor.foldBufferRow(1);
           const [fold] = editor.unfoldAll();
-          expect([fold.start.row, fold.end.row]).toEqual([0, 13]);
+          assert.ok(isEqual([fold.start.row, fold.end.row], [0, 13]));
         });
       });
     });
@@ -12222,22 +12946,22 @@ describe("TextEditor advanced behavior", () => {
     describe(".foldCurrentRow()", () => {
       it("creates a fold at the location of the last cursor", async () => {
         editor = await lumine.workspace.open();
-        expect(lumine.grammars.assignLanguageMode(editor, "source.js")).toBe(true);
+        assert.equal(lumine.grammars.assignLanguageMode(editor, "source.js"), true);
         editor.setText("\nif (x) {\n  y()\n}");
         await editor.getBuffer().getLanguageMode().ready;
         editor.setCursorBufferPosition([1, 0]);
-        expect(editor.getScreenLineCount()).toBe(4);
+        assert.equal(editor.getScreenLineCount(), 4);
         editor.foldCurrentRow();
-        expect(editor.getScreenLineCount()).toBe(2);
+        assert.equal(editor.getScreenLineCount(), 2);
       });
 
       it("does nothing when the current row cannot be folded", async () => {
         editor = await lumine.workspace.open();
         editor.setText("var x;\nx++\nx++");
         editor.setCursorBufferPosition([0, 0]);
-        expect(editor.getScreenLineCount()).toBe(3);
+        assert.equal(editor.getScreenLineCount(), 3);
         editor.foldCurrentRow();
-        expect(editor.getScreenLineCount()).toBe(3);
+        assert.equal(editor.getScreenLineCount(), 3);
       });
     });
 
@@ -12247,23 +12971,25 @@ describe("TextEditor advanced behavior", () => {
         await languageModeReady(editor);
 
         editor.foldAllAtIndentLevel(0);
-        expect(editor.lineTextForScreenRow(0)).toBe(
+        assert.equal(
+          editor.lineTextForScreenRow(0),
           `var quicksort = function () {${editor.displayLayer.foldCharacter}};`,
         );
-        expect(editor.getLastScreenRow()).toBe(0);
+        assert.equal(editor.getLastScreenRow(), 0);
 
         editor.foldAllAtIndentLevel(1);
-        expect(editor.lineTextForScreenRow(0)).toBe("var quicksort = function () {");
-        expect(editor.lineTextForScreenRow(1)).toBe(
+        assert.equal(editor.lineTextForScreenRow(0), "var quicksort = function () {");
+        assert.equal(
+          editor.lineTextForScreenRow(1),
           `  var sort = function(items) {${editor.displayLayer.foldCharacter}};`,
         );
-        expect(editor.getLastScreenRow()).toBe(4);
+        assert.equal(editor.getLastScreenRow(), 4);
 
         editor.foldAllAtIndentLevel(2);
-        expect(editor.lineTextForScreenRow(0)).toBe("var quicksort = function () {");
-        expect(editor.lineTextForScreenRow(1)).toBe("  var sort = function(items) {");
-        expect(editor.lineTextForScreenRow(2)).toBe("    if (items.length <= 1) return items;");
-        expect(editor.getLastScreenRow()).toBe(9);
+        assert.equal(editor.lineTextForScreenRow(0), "var quicksort = function () {");
+        assert.equal(editor.lineTextForScreenRow(1), "  var sort = function(items) {");
+        assert.equal(editor.lineTextForScreenRow(2), "    if (items.length <= 1) return items;");
+        assert.equal(editor.getLastScreenRow(), 9);
       });
 
       it("does not fold anything but the indentLevel", async () => {
@@ -12274,8 +13000,8 @@ describe("TextEditor advanced behavior", () => {
 
         editor.foldAllAtIndentLevel(0);
         const folds = editor.unfoldAll();
-        expect(folds.length).toBe(1);
-        expect([folds[0].start.row, folds[0].end.row]).toEqual([0, 30]);
+        assert.equal(folds.length, 1);
+        assert.ok(isEqual([folds[0].start.row, folds[0].end.row], [0, 30]));
       });
     });
   });

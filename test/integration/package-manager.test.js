@@ -1,14 +1,22 @@
+const { describe, beforeEach, it, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant } = require("@lumine-code/underscore-plus");
+const {
+  snapshotDeprecations,
+  restoreDeprecationsSnapshot,
+} = require("../../spec/helpers/deprecation-snapshots");
 const path = require("path");
-const Package = require("../src/package");
-const PackageManager = require("../src/package-manager");
+const Package = require("../../src/package");
+const PackageManager = require("../../src/package-manager");
 const temp = require("@lumine-code/fs-temp").track();
 const fs = require("@lumine-code/fs-plus");
 const { Disposable } = require("lumine");
-const { buildKeydownEvent } = require("../src/keymap-extensions");
-const { mockLocalStorage } = require("./helpers/mock-local-storage");
-const ModuleCache = require("../src/module-cache");
-const { PieceTree } = require("../src/text-model");
-const { portableSessionSnapshot } = require("../src/serialized-text");
+const { buildKeydownEvent } = require("../../src/keymap-extensions");
+const { mockLocalStorage } = require("../../spec/helpers/mock-local-storage");
+const ModuleCache = require("../../src/module-cache");
+const { PieceTree } = require("../../src/text-model");
+const { portableSessionSnapshot } = require("../../src/serialized-text");
 
 describe("PackageManager", () => {
   function createTestElement(className) {
@@ -17,13 +25,13 @@ describe("PackageManager", () => {
     return element;
   }
 
-  beforeEach(() => {
-    spyOn(ModuleCache, "add");
+  beforeEach((t) => {
+    t.mock.method(ModuleCache, "add", () => {});
   });
 
-  it("measures entrypoint loading separately from later initialization", () => {
+  it("measures entrypoint loading separately from later initialization", (t) => {
     let now = 0;
-    spyOn(window.performance, "now").and.callFake(() => now);
+    t.mock.method(window.performance, "now", () => now);
     const pack = {
       name: "startup-timing-spec",
       measure: Package.prototype.measure,
@@ -42,13 +50,13 @@ describe("PackageManager", () => {
       emitter: { emit() {} },
     };
     PackageManager.prototype.initializePackages.call(manager);
-    expect(pack.mainModuleLoadTime).toBe(9);
-    expect(now).toBe(32);
+    assert.equal(pack.mainModuleLoadTime, 9);
+    assert.equal(now, 32);
   });
 
   describe("initial package failure isolation", () => {
     let directory, packs, originalFlags;
-    beforeEach(() => {
+    beforeEach((t) => {
       directory = temp.mkdirSync("native-bootstrap-isolation");
       packs = [];
       originalFlags = {
@@ -57,8 +65,8 @@ describe("PackageManager", () => {
       };
       lumine.packages.initialPackagesLoaded = true;
       lumine.packages.initialPackagesInitialized = false;
-      spyOn(lumine.packages, "getLoadedPackagesForTypes").and.returnValue(packs);
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
+      t.mock.method(lumine.packages, "getLoadedPackagesForTypes", () => packs);
+      t.mock.method(lumine.window, "isSpecMode", () => false);
     });
     afterEach(async () => {
       for (const pack of packs) await lumine.packages.unloadPackage(pack.name);
@@ -89,10 +97,10 @@ describe("PackageManager", () => {
       packs.push(pack);
       return pack;
     }
-    it("withdraws early directory providers from packages that fail initialization", () => {
+    it("withdraws early directory providers from packages that fail initialization", (t) => {
       const manager = lumine.packages;
       const service = "project.directory-provider";
-      const release = jasmine.createSpy("release");
+      const release = t.mock.fn();
       const subscription = manager.serviceHub.consume(
         service,
         "^1.0.0",
@@ -107,22 +115,22 @@ describe("PackageManager", () => {
           };`,
           { providedServices: { [service]: { versions: { "1.0.0": "provideDirectory" } } } },
         );
-        expect(manager.serviceHub.hasProvider(service, "^1.0.0")).toBeTrue();
+        assert.equal(manager.serviceHub.hasProvider(service, "^1.0.0"), true);
         manager.initializePackages();
-        expect(pack.loadError.message).toBe("Cannot initialize directory provider");
-        expect(manager.serviceHub.hasProvider(service, "^1.0.0")).toBeFalse();
-        expect(release).toHaveBeenCalledTimes(1);
+        assert.equal(pack.loadError.message, "Cannot initialize directory provider");
+        assert.equal(manager.serviceHub.hasProvider(service, "^1.0.0"), false);
+        assert.equal(release.mock.callCount(), 1);
       } finally {
         subscription.dispose();
       }
     });
 
     for (const phase of ["entrypoint", "initialize", "activate"]) {
-      it(`isolates an actual native binding failure during ${phase} and starts the remaining packages`, async () => {
+      it(`isolates an actual native binding failure during ${phase} and starts the remaining packages`, async (t) => {
         const nativeRequire = 'require("./node_modules/unused-native/build/Release/binding.node");';
         const partialCommand = "spec:native-partial-" + phase;
         const deserializerName = "StartupBadNative-" + phase;
-        const addViewProvider = spyOn(lumine.views, "addViewProvider").and.callThrough();
+        const addViewProvider = t.mock.method(lumine.views, "addViewProvider");
         const bad = createPackage(
           "startup-bad-native-" + phase,
           phase === "entrypoint"
@@ -141,7 +149,7 @@ describe("PackageManager", () => {
             viewProviders: ["provideView"],
           },
         );
-        const provideView = addViewProvider.calls.mostRecent().args[0];
+        const provideView = addViewProvider.mock.calls.at(-1).arguments[0];
         const nativeRoot = path.join(bad.path, "node_modules", "unused-native");
         fs.makeTreeSync(path.join(nativeRoot, "build", "Release"));
         fs.writeFileSync(
@@ -158,40 +166,41 @@ describe("PackageManager", () => {
           initialize() { this.initialized = true; }, activate() { this.activated = true; }
         };`,
         );
-        const notified = jasmine.createSpy("native startup notification");
+        const notified = t.mock.fn();
         const subscription = lumine.notifications.onDidAddNotification(notified);
         try {
-          expect(() => lumine.packages.initializePackages()).not.toThrow();
-          expect(Number.isFinite(bad.mainModuleLoadTime)).toBeTrue();
-          await expectAsync(Promise.all(lumine.packages.activatePackages(packs))).toBeResolved();
+          assert.doesNotThrow(() => lumine.packages.initializePackages());
+          assert.equal(Number.isFinite(bad.mainModuleLoadTime), true);
+          await assert.doesNotReject(Promise.all(lumine.packages.activatePackages(packs)));
           const failure = phase === "activate" ? bad.activationError : bad.loadError;
-          expect(failure.code).toBe("ERR_DLOPEN_FAILED");
+          assert.equal(failure.code, "ERR_DLOPEN_FAILED");
           if (phase !== "activate") {
-            expect(
+            assert.equal(
               lumine.deserializers.deserialize({ deserializer: deserializerName }),
-            ).toBeUndefined();
-            expect(provideView({})).toBeUndefined();
-            expect(bad.loadError).toBe(failure);
+              undefined,
+            );
+            assert.equal(provideView({}), undefined);
+            assert.equal(bad.loadError, failure);
           }
-          expect(lumine.packages.isPackageActive(bad.name)).toBeFalse();
-          expect(lumine.packages.getPackageLifecycleState(bad.name)).toBe("loaded");
-          expect(lumine.packages.isPackageActive(healthy.name)).toBeTrue();
-          expect(healthy.mainModule.initialized).toBeTrue();
-          expect(healthy.mainModule.activated).toBeTrue();
-          expect(
+          assert.equal(lumine.packages.isPackageActive(bad.name), false);
+          assert.equal(lumine.packages.getPackageLifecycleState(bad.name), "loaded");
+          assert.equal(lumine.packages.isPackageActive(healthy.name), true);
+          assert.equal(healthy.mainModule.initialized, true);
+          assert.equal(healthy.mainModule.activated, true);
+          assert.equal(
             lumine.commands
               .findCommands({ target: lumine.workspace.getElement() })
               .some(({ name }) => name === partialCommand),
-          ).toBeFalse();
-          expect(notified.calls.count()).toBe(1);
-          expect(notified.calls.first().args[0].options.packageName).toBe(bad.name);
-          await expectAsync(lumine.packages.activatePackage(bad.name)).toBeRejectedWith(
-            phase === "activate"
-              ? jasmine.objectContaining({ code: "ERR_DLOPEN_FAILED" })
-              : failure,
+            false,
           );
-          expect(lumine.packages.isPackageActive(healthy.name)).toBeTrue();
-          expect(notified.calls.count()).toBe(phase === "activate" ? 2 : 1);
+          assert.equal(notified.mock.callCount(), 1);
+          assert.equal(notified.mock.calls[0].arguments[0].options.packageName, bad.name);
+          await assert.rejects(
+            lumine.packages.activatePackage(bad.name),
+            phase === "activate" ? { code: "ERR_DLOPEN_FAILED" } : (error) => error === failure,
+          );
+          assert.equal(lumine.packages.isPackageActive(healthy.name), true);
+          assert.equal(notified.mock.callCount(), phase === "activate" ? 2 : 1);
         } finally {
           subscription.dispose();
         }
@@ -199,33 +208,33 @@ describe("PackageManager", () => {
     }
   });
 
-  it("completes reset after a service cleanup error and unloads every package", async () => {
+  it("completes reset after a service cleanup error and unloads every package", async (t) => {
     const primary = new Error("Service cleanup failed during reset");
     const provider = await lumine.packages.activatePackage("package-with-provided-services");
     const consumer = lumine.packages.loadPackage("package-with-consumed-services");
     consumer.requireMainModule();
-    const cleanup = jasmine.createSpy("cleanup").and.callFake(() => {
+    const cleanup = t.mock.fn(() => {
       throw primary;
     });
-    spyOn(consumer.mainModule, "consumeFirstServiceV4").and.callFake(() => new Disposable(cleanup));
+    t.mock.method(consumer.mainModule, "consumeFirstServiceV4", () => new Disposable(cleanup));
     await lumine.packages.activatePackage(consumer.name);
-    spyOn(provider.mainModule, "deactivate").and.callThrough();
-    spyOn(consumer.mainModule, "deactivate").and.callThrough();
-    const oldHook = jasmine.createSpy("oldHook");
+    t.mock.method(provider.mainModule, "deactivate");
+    t.mock.method(consumer.mainModule, "deactivate");
+    const oldHook = t.mock.fn();
     lumine.packages.hooks.on("spec:after-package-reset", oldHook);
 
-    await expectAsync(lumine.packages.reset()).toBeRejectedWith(primary);
+    await assert.rejects(lumine.packages.reset(), (thrown) => thrown === primary);
 
-    expect(cleanup).toHaveBeenCalledTimes(1);
-    expect(provider.mainModule.deactivate).toHaveBeenCalledTimes(1);
-    expect(consumer.mainModule.deactivate).toHaveBeenCalledTimes(1);
-    expect(lumine.packages.getLoadedPackages()).toEqual([]);
-    expect(lumine.packages.getActivePackages()).toEqual([]);
-    expect(lumine.packages.serviceHub.hasProvider("service-1", "^0.4.1")).toBe(false);
-    expect(provider.lifecycleState).toBe("unloaded");
-    expect(consumer.lifecycleState).toBe("unloaded");
+    assert.equal(cleanup.mock.callCount(), 1);
+    assert.equal(provider.mainModule.deactivate.mock.callCount(), 1);
+    assert.equal(consumer.mainModule.deactivate.mock.callCount(), 1);
+    assert.deepEqual(lumine.packages.getLoadedPackages(), []);
+    assert.deepEqual(lumine.packages.getActivePackages(), []);
+    assert.equal(lumine.packages.serviceHub.hasProvider("service-1", "^0.4.1"), false);
+    assert.equal(provider.lifecycleState, "unloaded");
+    assert.equal(consumer.lifecycleState, "unloaded");
     await lumine.packages.hooks.trigger("spec:after-package-reset");
-    expect(oldHook).not.toHaveBeenCalled();
+    assert.equal(oldHook.mock.callCount(), 0);
   });
 
   describe("initialize", () => {
@@ -233,8 +242,8 @@ describe("PackageManager", () => {
       const packageManger = new PackageManager({});
       const configDirPath = path.join("~", "someConfig");
       packageManger.initialize({ configDirPath });
-      expect(packageManger.packageDirPaths.length).toBe(1);
-      expect(packageManger.packageDirPaths[0]).toBe(path.join(configDirPath, "packages"));
+      assert.equal(packageManger.packageDirPaths.length, 1);
+      assert.equal(packageManger.packageDirPaths[0], path.join(configDirPath, "packages"));
     });
 
     it("adds the dev package path in dev mode; bundled packages come from node_modules", () => {
@@ -242,9 +251,9 @@ describe("PackageManager", () => {
       const configDirPath = path.join("~", "someConfig");
       const resourcePath = path.join("~", "/lumine");
       packageManger.initialize({ configDirPath, resourcePath, devMode: true });
-      expect(packageManger.packageDirPaths.length).toBe(2);
-      expect(packageManger.packageDirPaths).toContain(path.join(configDirPath, "packages"));
-      expect(packageManger.packageDirPaths).toContain(path.join(configDirPath, "packages-dev"));
+      assert.equal(packageManger.packageDirPaths.length, 2);
+      assert.ok(packageManger.packageDirPaths.includes(path.join(configDirPath, "packages")));
+      assert.ok(packageManger.packageDirPaths.includes(path.join(configDirPath, "packages-dev")));
     });
 
     it("orders package paths so dev packages shadow user packages", () => {
@@ -252,18 +261,21 @@ describe("PackageManager", () => {
       const configDirPath = path.join("~", "someConfig");
       const resourcePath = path.join("~", "/lumine");
       packageManger.initialize({ configDirPath, resourcePath, devMode: true });
-      expect(packageManger.packageDirPaths).toEqual([
+      assert.deepEqual(packageManger.packageDirPaths, [
         path.join(configDirPath, "packages-dev"),
         path.join(configDirPath, "packages"),
       ]);
-      expect(
+      assert.deepEqual(
         packageManger.packageDirPaths.map((p) => packageManger.inventory.getPackageDirTier(p)),
-      ).toEqual(["dev", "installed"]);
+        ["dev", "installed"],
+      );
     });
   });
 
   describe("::loadPackages()", () => {
-    beforeEach(() => spyOn(lumine.packages, "loadAvailablePackage"));
+    beforeEach((t) => {
+      return t.mock.method(lumine.packages, "loadAvailablePackage", () => {});
+    });
 
     afterEach(async () => {
       await lumine.packages.deactivatePackages();
@@ -271,101 +283,109 @@ describe("PackageManager", () => {
     });
 
     it("sets hasLoadedInitialPackages", () => {
-      expect(lumine.packages.hasLoadedInitialPackages()).toBe(false);
+      assert.equal(lumine.packages.hasLoadedInitialPackages(), false);
       lumine.packages.loadPackages();
-      expect(lumine.packages.hasLoadedInitialPackages()).toBe(true);
+      assert.equal(lumine.packages.hasLoadedInitialPackages(), true);
     });
 
-    it("reuses its package index for lookups made while packages load", async () => {
-      const scan = spyOn(lumine.packages.inventory, "scanAvailablePackages").and.callThrough();
-      lumine.packages.loadAvailablePackage.and.callFake(() => {
-        expect(lumine.packages.getAvailablePackage("status-bar")).toBeDefined();
-        expect(lumine.packages.getAvailablePackage("definitely-not-a-package")).toBeUndefined();
+    it("reuses its package index for lookups made while packages load", async (t) => {
+      const scan = t.mock.method(lumine.packages.inventory, "scanAvailablePackages");
+      lumine.packages.loadAvailablePackage.mock.mockImplementation(() => {
+        assert.notEqual(lumine.packages.getAvailablePackage("status-bar"), undefined);
+        assert.equal(lumine.packages.getAvailablePackage("definitely-not-a-package"), undefined);
       });
 
       lumine.packages.loadPackages();
 
-      expect(scan.calls.count()).toBe(1);
+      assert.equal(scan.mock.callCount(), 1);
       await Promise.resolve();
-      expect(lumine.packages.inventory.availablePackageIndex).toBeNull();
+      assert.equal(lumine.packages.inventory.availablePackageIndex, null);
     });
   });
 
   describe("::loadPackage(name)", () => {
-    beforeEach(() => lumine.config.set("core.disabledPackages", []));
+    beforeEach(() => {
+      return lumine.config.set("core.disabledPackages", []);
+    });
 
     it("returns the package", () => {
       const pack = lumine.packages.loadPackage("package-with-index");
-      expect(pack instanceof Package).toBe(true);
-      expect(pack.metadata.name).toBe("package-with-index");
+      assert.equal(pack instanceof Package, true);
+      assert.equal(pack.metadata.name, "package-with-index");
     });
 
-    it("returns the package if it has an invalid keymap", () => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
+    it("returns the package if it has an invalid keymap", (t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
       const pack = lumine.packages.loadPackage("package-with-broken-keymap");
-      expect(pack instanceof Package).toBe(true);
-      expect(pack.metadata.name).toBe("package-with-broken-keymap");
+      assert.equal(pack instanceof Package, true);
+      assert.equal(pack.metadata.name, "package-with-broken-keymap");
     });
 
-    it("returns the package if a stylesheet cannot be read", () => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
+    it("returns the package if a stylesheet cannot be read", (t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
       const pack = lumine.packages.loadPackage("package-with-invalid-styles");
-      expect(pack instanceof Package).toBe(true);
-      expect(pack.metadata.name).toBe("package-with-invalid-styles");
-      expect(pack.stylesheets.length).toBe(0);
+      assert.equal(pack instanceof Package, true);
+      assert.equal(pack.metadata.name, "package-with-invalid-styles");
+      assert.equal(pack.stylesheets.length, 0);
 
-      const addErrorHandler = jasmine.createSpy();
+      const addErrorHandler = t.mock.fn();
       lumine.notifications.onDidAddNotification(addErrorHandler);
-      expect(() => pack.reloadStylesheets()).not.toThrow();
-      expect(addErrorHandler.calls.count()).toBe(1);
-      expect(addErrorHandler.calls.argsFor(0)[0].message).toContain(
-        "Failed to reload the package-with-invalid-styles package stylesheets",
+      assert.doesNotThrow(() => pack.reloadStylesheets());
+      assert.equal(addErrorHandler.mock.callCount(), 1);
+      assert.ok(
+        addErrorHandler.mock.calls[0].arguments[0].message.includes(
+          "Failed to reload the package-with-invalid-styles package stylesheets",
+        ),
       );
-      expect(addErrorHandler.calls.argsFor(0)[0].options.packageName).toEqual(
+      assert.deepEqual(
+        addErrorHandler.mock.calls[0].arguments[0].options.packageName,
         "package-with-invalid-styles",
       );
     });
 
-    it("returns null if the package has an invalid package.json", () => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
-      const addErrorHandler = jasmine.createSpy();
+    it("returns null if the package has an invalid package.json", (t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
+      const addErrorHandler = t.mock.fn();
       lumine.notifications.onDidAddNotification(addErrorHandler);
-      expect(lumine.packages.loadPackage("package-with-broken-package-json")).toBeNull();
-      expect(addErrorHandler.calls.count()).toBe(1);
-      expect(addErrorHandler.calls.argsFor(0)[0].message).toContain(
-        "Failed to load the package-with-broken-package-json package",
+      assert.equal(lumine.packages.loadPackage("package-with-broken-package-json"), null);
+      assert.equal(addErrorHandler.mock.callCount(), 1);
+      assert.ok(
+        addErrorHandler.mock.calls[0].arguments[0].message.includes(
+          "Failed to load the package-with-broken-package-json package",
+        ),
       );
-      expect(addErrorHandler.calls.argsFor(0)[0].options.packageName).toEqual(
+      assert.deepEqual(
+        addErrorHandler.mock.calls[0].arguments[0].options.packageName,
         "package-with-broken-package-json",
       );
     });
 
     it("returns null if the package name or path starts with a dot", () => {
-      expect(lumine.packages.loadPackage("/Users/user/.lumine/packages/.git")).toBeNull();
+      assert.equal(lumine.packages.loadPackage("/Users/user/.lumine/packages/.git"), null);
     });
 
     it("normalizes short repository urls in package.json", () => {
       let { metadata } = lumine.packages.loadPackage("package-with-short-url-package-json");
-      expect(metadata.repository.type).toBe("git");
-      expect(metadata.repository.url).toBe("https://github.com/example/repo");
+      assert.equal(metadata.repository.type, "git");
+      assert.equal(metadata.repository.url, "https://github.com/example/repo");
       ({ metadata } = lumine.packages.loadPackage("package-with-invalid-url-package-json"));
-      expect(metadata.repository.type).toBe("git");
-      expect(metadata.repository.url).toBe("foo");
+      assert.equal(metadata.repository.type, "git");
+      assert.equal(metadata.repository.url, "foo");
     });
 
     it("trims git+ from the beginning and .git from the end of repository URLs, even if npm already normalized them ", () => {
       // The fixture lives in a directory named after what it tests; the package
       // is called what its manifest says, which is the only name that loads it.
       const { metadata } = lumine.packages.loadPackage("package-with-a-git-prefixed-git-repo-url");
-      expect(metadata.repository.type).toBe("git");
-      expect(metadata.repository.url).toBe("https://github.com/example/repo");
+      assert.equal(metadata.repository.type, "git");
+      assert.equal(metadata.repository.url, "https://github.com/example/repo");
     });
 
-    it("returns null if the package is not found in any package directory", () => {
-      spyOn(console, "warn");
-      expect(lumine.packages.loadPackage("this-package-cannot-be-found")).toBeNull();
-      expect(console.warn.calls.count()).toBe(1);
-      expect(console.warn.calls.argsFor(0)[0]).toContain("Could not resolve");
+    it("returns null if the package is not found in any package directory", (t) => {
+      t.mock.method(console, "warn", () => {});
+      assert.equal(lumine.packages.loadPackage("this-package-cannot-be-found"), null);
+      assert.equal(console.warn.mock.callCount(), 1);
+      assert.ok(console.warn.mock.calls[0].arguments[0].includes("Could not resolve"));
     });
 
     it("invokes ::onDidLoadPackage listeners with the loaded package", () => {
@@ -377,30 +397,28 @@ describe("PackageManager", () => {
 
       lumine.packages.loadPackage("package-with-main");
 
-      expect(loadedPackage.name).toBe("package-with-main");
+      assert.equal(loadedPackage.name, "package-with-main");
     });
 
     it("registers any deserializers specified in the package's package.json", () => {
       lumine.packages.loadPackage("package-with-deserializers");
 
       const state1 = { deserializer: "Deserializer1", a: "b" };
-      expect(lumine.deserializers.deserialize(state1)).toEqual({
+      assert.deepEqual(lumine.deserializers.deserialize(state1), {
         wasDeserializedBy: "deserializeMethod1",
         state: state1,
       });
 
       const state2 = { deserializer: "Deserializer2", c: "d" };
-      expect(lumine.deserializers.deserialize(state2)).toEqual({
+      assert.deepEqual(lumine.deserializers.deserialize(state2), {
         wasDeserializedBy: "deserializeMethod2",
         state: state2,
       });
     });
 
-    it("owns early project directory providers in the package load scope", async () => {
-      jasmine.useRealClock();
-
+    it("owns early project directory providers in the package load scope", async (t) => {
       const providers = [];
-      const released = jasmine.createSpy("release provider");
+      const released = t.mock.fn();
       const subscription = lumine.packages.serviceHub.consume(
         "project.directory-provider",
         "^1.0.0",
@@ -411,29 +429,35 @@ describe("PackageManager", () => {
       );
 
       const pack = lumine.packages.loadPackage("package-with-directory-provider");
-      expect(providers.map((p) => p.name)).toEqual([
-        "directory provider from package-with-directory-provider",
-      ]);
-      expect(lumine.packages.serviceHub.hasProvider("project.directory-provider", "^1.0.0")).toBe(
+      assert.deepEqual(
+        providers.map((p) => p.name),
+        ["directory provider from package-with-directory-provider"],
+      );
+      assert.equal(
+        lumine.packages.serviceHub.hasProvider("project.directory-provider", "^1.0.0"),
         true,
       );
 
       await lumine.packages.activatePackage(pack.name);
       await lumine.packages.deactivatePackage(pack.name);
       await lumine.packages.activatePackage(pack.name);
-      expect(providers).toHaveLength(1);
-      expect(released).not.toHaveBeenCalled();
+      assert.equal(providers.length, 1);
+      assert.equal(released.mock.callCount(), 0);
       await lumine.packages.unloadPackage(pack.name);
-      expect(released).toHaveBeenCalledOnceWith(providers[0]);
-      expect(lumine.packages.serviceHub.hasProvider("project.directory-provider", "^1.0.0")).toBe(
+      assert.deepEqual(
+        released.mock.calls.map((call) => call.arguments),
+        [[providers[0]]],
+      );
+      assert.equal(
+        lumine.packages.serviceHub.hasProvider("project.directory-provider", "^1.0.0"),
         false,
       );
       const replacement = await lumine.packages.activatePackage(pack.name);
-      expect(replacement).not.toBe(pack);
-      expect(providers).toHaveLength(2);
-      expect(providers[1]).not.toBe(providers[0]);
+      assert.notEqual(replacement, pack);
+      assert.equal(providers.length, 2);
+      assert.notEqual(providers[1], providers[0]);
       await lumine.packages.unloadPackage(replacement.name);
-      expect(released).toHaveBeenCalledTimes(2);
+      assert.equal(released.mock.callCount(), 2);
       subscription.dispose();
     });
 
@@ -451,13 +475,13 @@ describe("PackageManager", () => {
       it("registers lazy owner-aware view-provider proxies at load", async () => {
         const providerCount = lumine.views.getViewProviderCount();
         const pack = lumine.packages.loadPackage("package-with-view-providers");
-        expect(pack.mainModule).toBeNull();
-        expect(lumine.views.getViewProviderCount()).toBe(providerCount + 2);
+        assert.equal(pack.mainModule, null);
+        assert.equal(lumine.views.getViewProviderCount(), providerCount + 2);
 
         const element1 = lumine.views.getView(model1);
-        expect(element1.dataset.createdBy).toBe("view-provider-1");
+        assert.equal(element1.dataset.createdBy, "view-provider-1");
         await lumine.packages.activatePackage(pack.name);
-        expect(lumine.packages.isPackageActive(pack.name)).toBe(true);
+        assert.equal(lumine.packages.isPackageActive(pack.name), true);
       });
 
       it("registers the view providers when the package is activated", async () => {
@@ -466,79 +490,79 @@ describe("PackageManager", () => {
         await lumine.packages.activatePackage("package-with-view-providers");
 
         const element1 = lumine.views.getView(model1);
-        expect(element1 instanceof HTMLDivElement).toBe(true);
-        expect(element1.dataset.createdBy).toBe("view-provider-1");
+        assert.equal(element1 instanceof HTMLDivElement, true);
+        assert.equal(element1.dataset.createdBy, "view-provider-1");
 
         const element2 = lumine.views.getView(model2);
-        expect(element2 instanceof HTMLDivElement).toBe(true);
-        expect(element2.dataset.createdBy).toBe("view-provider-2");
+        assert.equal(element2 instanceof HTMLDivElement, true);
+        assert.equal(element2.dataset.createdBy, "view-provider-2");
       });
 
       it("shares readiness with a view-provider request that re-enters synchronous activation", async () => {
-        const mainModule = require("./fixtures/packages/package-with-view-providers");
+        const mainModule = require("../../spec/fixtures/packages/package-with-view-providers");
         mainModule.createViewDuringActivation = true;
         mainModule.viewCreatedDuringActivation = null;
         lumine.packages.loadPackage("package-with-view-providers");
 
         await lumine.packages.activatePackage("package-with-view-providers");
 
-        expect(mainModule.viewCreatedDuringActivation.dataset.createdBy).toBe("view-provider-1");
-        expect(lumine.packages.isPackageActive("package-with-view-providers")).toBe(true);
+        assert.equal(mainModule.viewCreatedDuringActivation.dataset.createdBy, "view-provider-1");
+        assert.equal(lumine.packages.isPackageActive("package-with-view-providers"), true);
         mainModule.createViewDuringActivation = false;
       });
 
-      it("registers the view providers when any of the package's deserializers are used", () => {
+      it("registers the view providers when any of the package's deserializers are used", (t) => {
         lumine.packages.loadPackage("package-with-view-providers");
 
-        spyOn(lumine.views, "addViewProvider").and.callThrough();
+        t.mock.method(lumine.views, "addViewProvider");
         lumine.deserializers.deserialize({
           deserializer: "DeserializerFromPackageWithViewProviders",
           a: "b",
         });
-        expect(lumine.views.addViewProvider.calls.count()).toBe(0);
+        assert.equal(lumine.views.addViewProvider.mock.callCount(), 0);
 
         lumine.deserializers.deserialize({
           deserializer: "DeserializerFromPackageWithViewProviders",
           a: "b",
         });
-        expect(lumine.views.addViewProvider.calls.count()).toBe(0);
+        assert.equal(lumine.views.addViewProvider.mock.callCount(), 0);
 
         const element1 = lumine.views.getView(model1);
-        expect(element1 instanceof HTMLDivElement).toBe(true);
-        expect(element1.dataset.createdBy).toBe("view-provider-1");
+        assert.equal(element1 instanceof HTMLDivElement, true);
+        assert.equal(element1.dataset.createdBy, "view-provider-1");
 
         const element2 = lumine.views.getView(model2);
-        expect(element2 instanceof HTMLDivElement).toBe(true);
-        expect(element2.dataset.createdBy).toBe("view-provider-2");
+        assert.equal(element2 instanceof HTMLDivElement, true);
+        assert.equal(element2.dataset.createdBy, "view-provider-2");
       });
 
-      it("keeps proxies across deactivation, blocks them while disabled, and removes them on unload", async () => {
+      it("keeps proxies across deactivation, blocks them while disabled, and removes them on unload", async (t) => {
         const providerCount = lumine.views.getViewProviderCount();
         const pack = lumine.packages.loadPackage("package-with-view-providers");
         await lumine.packages.activatePackage(pack.name);
         await lumine.packages.deactivatePackage(pack.name);
 
         const reactivatedView = lumine.views.getView({ worksWithViewProvider2: true });
-        expect(reactivatedView.dataset.createdBy).toBe("view-provider-2");
+        assert.equal(reactivatedView.dataset.createdBy, "view-provider-2");
         await lumine.packages.activatePackage(pack.name);
-        spyOn(pack.mainModule, "theDeserializerMethod").and.callThrough();
+        t.mock.method(pack.mainModule, "theDeserializerMethod");
 
         await lumine.packages.disablePackage(pack.name);
-        expect(() => lumine.views.getView({ worksWithViewProvider1: true })).toThrow();
+        assert.throws(() => lumine.views.getView({ worksWithViewProvider1: true }));
         lumine.deserializers.deserialize({
           deserializer: "DeserializerFromPackageWithViewProviders",
         });
-        expect(pack.mainModule.theDeserializerMethod).not.toHaveBeenCalled();
-        expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
+        assert.equal(pack.mainModule.theDeserializerMethod.mock.callCount(), 0);
+        assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
 
         await lumine.packages.unloadPackage(pack.name);
-        expect(lumine.views.getViewProviderCount()).toBe(providerCount);
+        assert.equal(lumine.views.getViewProviderCount(), providerCount);
       });
     });
 
     it("registers the config schema in the package's metadata, if present", async () => {
       let pack = lumine.packages.loadPackage("package-with-json-config-schema");
-      expect(lumine.config.getSchema("package-with-json-config-schema")).toEqual({
+      assert.deepEqual(lumine.config.getSchema("package-with-json-config-schema"), {
         type: "object",
         properties: {
           a: { type: "number", default: 5 },
@@ -546,13 +570,13 @@ describe("PackageManager", () => {
         },
       });
 
-      expect(pack.mainModule).toBeNull();
+      assert.equal(pack.mainModule, null);
 
       await lumine.packages.unloadPackage("package-with-json-config-schema");
       lumine.config.clear();
 
       lumine.packages.loadPackage("package-with-json-config-schema");
-      expect(lumine.config.getSchema("package-with-json-config-schema")).toEqual({
+      assert.deepEqual(lumine.config.getSchema("package-with-json-config-schema"), {
         type: "object",
         properties: {
           a: { type: "number", default: 5 },
@@ -561,32 +585,35 @@ describe("PackageManager", () => {
       });
     });
 
-    it("loads main-module config at explicit initialization", () => {
-      mockLocalStorage();
+    it("loads main-module config at explicit initialization", (t) => {
+      mockLocalStorage(t.mock);
 
       const pack = lumine.packages.loadPackage("package-with-config-schema");
 
-      expect(pack.mainModule).toBeNull();
+      assert.equal(pack.mainModule, null);
       pack.initializeForExternalUse("spec");
-      expect(lumine.config.getSchema("package-with-config-schema.numbers.one")).toEqual(
-        jasmine.objectContaining({ type: "integer", default: 1 }),
+      assert.partialDeepStrictEqual(
+        lumine.config.getSchema("package-with-config-schema.numbers.one"),
+        { type: "integer", default: 1 },
       );
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
     });
 
     describe("when a package has no load-time registrations", () => {
-      beforeEach(() => mockLocalStorage());
+      beforeEach((t) => {
+        return mockLocalStorage(t.mock);
+      });
 
       it("keeps the main module out of the metadata load", () => {
         const pack = lumine.packages.loadPackage("package-with-main");
-        expect(pack.mainModule).toBeNull();
+        assert.equal(pack.mainModule, null);
       });
 
       it("requires and initializes the main module at the explicit bootstrap boundary", () => {
         const pack = lumine.packages.loadPackage("package-with-main");
         pack.initializeForExternalUse("spec");
-        expect(pack.mainModule).not.toBeNull();
-        expect(pack.mainInitialized).toBe(true);
+        assert.notEqual(pack.mainModule, null);
+        assert.equal(pack.mainInitialized, true);
       });
     });
   });
@@ -599,7 +626,11 @@ describe("PackageManager", () => {
       availablePackage.isBundled = true;
       const metadata = lumine.packages.loadPackageMetadata(availablePackage);
       lumine.packages.loadAvailablePackage(availablePackage);
-      expect(ModuleCache.add).toHaveBeenCalledWith(availablePackage.path, metadata);
+      assert.ok(
+        ModuleCache.add.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [availablePackage.path, metadata]),
+        ),
+      );
     });
   });
 
@@ -607,30 +638,30 @@ describe("PackageManager", () => {
     describe("when the package is active", () => {
       it("deactivates and unloads it atomically", async () => {
         const pack = await lumine.packages.activatePackage("package-with-main");
-        expect(lumine.packages.isPackageLoaded(pack.name)).toBeTruthy();
-        expect(lumine.packages.isPackageActive(pack.name)).toBeTruthy();
+        assert.ok(lumine.packages.isPackageLoaded(pack.name));
+        assert.ok(lumine.packages.isPackageActive(pack.name));
 
         await lumine.packages.unloadPackage(pack.name);
-        expect(lumine.packages.isPackageLoaded(pack.name)).toBeFalsy();
-        expect(lumine.packages.isPackageActive(pack.name)).toBeFalsy();
-        expect(pack.lifecycleState).toBe("unloaded");
+        assert.ok(!lumine.packages.isPackageLoaded(pack.name));
+        assert.ok(!lumine.packages.isPackageActive(pack.name));
+        assert.equal(pack.lifecycleState, "unloaded");
       });
     });
 
     describe("when the package is not loaded", () => {
       it("rejects with an error", async () => {
-        expect(lumine.packages.isPackageLoaded("unloaded")).toBeFalsy();
-        await expectAsync(lumine.packages.unloadPackage("unloaded")).toBeRejected();
-        expect(lumine.packages.isPackageLoaded("unloaded")).toBeFalsy();
+        assert.ok(!lumine.packages.isPackageLoaded("unloaded"));
+        await assert.rejects(lumine.packages.unloadPackage("unloaded"));
+        assert.ok(!lumine.packages.isPackageLoaded("unloaded"));
       });
     });
 
     describe("when the package is loaded", () => {
       it("no longer reports it as being loaded", async () => {
         const pack = lumine.packages.loadPackage("package-with-main");
-        expect(lumine.packages.isPackageLoaded(pack.name)).toBeTruthy();
+        assert.ok(lumine.packages.isPackageLoaded(pack.name));
         await lumine.packages.unloadPackage(pack.name);
-        expect(lumine.packages.isPackageLoaded(pack.name)).toBeFalsy();
+        assert.ok(!lumine.packages.isPackageLoaded(pack.name));
       });
 
       it("shares concurrent unload requests", async () => {
@@ -639,12 +670,12 @@ describe("PackageManager", () => {
         const first = lumine.packages.unloadPackage(pack.name);
         const second = lumine.packages.unloadPackage(pack.name);
 
-        expect(second).toBe(first);
+        assert.equal(second, first);
         await first;
-        expect(pack.lifecycleState).toBe("unloaded");
+        assert.equal(pack.lifecycleState, "unloaded");
       });
 
-      it("shares the final unload failure with a service disposer reentering teardown", async () => {
+      it("shares the final unload failure with a service disposer reentering teardown", async (t) => {
         const manager = lumine.packages;
         const pack = await manager.activatePackage("package-with-provided-services");
         const failure = new Error("Unload listener failed");
@@ -660,29 +691,31 @@ describe("PackageManager", () => {
         const observer = manager.onDidUnloadPackage((unloaded) => {
           if (unloaded === pack) throw failure;
         });
-        const prepare = spyOn(pack, "prepareToUnload").and.callThrough();
+        const prepare = t.mock.method(pack, "prepareToUnload");
         try {
           const unloading = manager.unloadPackage(pack.name);
-          expect(nested).toBe(unloading);
-          expect(prepare).toHaveBeenCalledTimes(1);
-          await expectAsync(unloading).toBeRejectedWith(failure);
-          await expectAsync(nested).toBeRejectedWith(failure);
-          expect(manager.isPackageLoaded(pack.name)).toBeFalse();
-          expect(manager.serviceHub.hasProvider("service-1", "^0.4.1")).toBeFalse();
+          assert.equal(nested, unloading);
+          assert.equal(prepare.mock.callCount(), 1);
+          await assert.rejects(unloading, (thrown) => thrown === failure);
+          await assert.rejects(nested, (thrown) => thrown === failure);
+          assert.equal(manager.isPackageLoaded(pack.name), false);
+          assert.equal(manager.serviceHub.hasProvider("service-1", "^0.4.1"), false);
         } finally {
           observer.dispose();
           consumer.dispose();
         }
       });
 
-      it("finishes unloading and releases providers when resource preparation rejects", async () => {
+      it("finishes unloading and releases providers when resource preparation rejects", async (t) => {
         const manager = lumine.packages;
         const pack = await manager.activatePackage("package-with-provided-services");
         const failure = new Error("Resource preparation failed");
-        spyOn(pack, "prepareToUnload").and.rejectWith(failure);
-        await expectAsync(manager.unloadPackage(pack.name)).toBeRejectedWith(failure);
-        expect(manager.isPackageLoaded(pack.name)).toBeFalse();
-        expect(manager.serviceHub.hasProvider("service-1", "^0.4.1")).toBeFalse();
+        t.mock.method(pack, "prepareToUnload", async () => {
+          throw failure;
+        });
+        await assert.rejects(manager.unloadPackage(pack.name), (thrown) => thrown === failure);
+        assert.equal(manager.isPackageLoaded(pack.name), false);
+        assert.equal(manager.serviceHub.hasProvider("service-1", "^0.4.1"), false);
       });
 
       it("cancels and awaits load-scope resource work before discarding the instance", async () => {
@@ -696,24 +729,24 @@ describe("PackageManager", () => {
         const unload = lumine.packages.unloadPackage(pack.name).then(() => (unloaded = true));
         await Promise.resolve();
 
-        expect(settingsLoad.cancelled).toBe(true);
-        expect(unloaded).toBe(false);
-        expect(lumine.packages.isPackageLoaded(pack.name)).toBe(true);
+        assert.equal(settingsLoad.cancelled, true);
+        assert.equal(unloaded, false);
+        assert.equal(lumine.packages.isPackageLoaded(pack.name), true);
 
         finishSettingsLoad();
         await unload;
-        expect(unloaded).toBe(true);
-        expect(lumine.packages.isPackageLoaded(pack.name)).toBe(false);
+        assert.equal(unloaded, true);
+        assert.equal(lumine.packages.isPackageLoaded(pack.name), false);
       });
 
       it("removes its configuration schema", async () => {
         const pack = lumine.packages.loadPackage("package-with-json-config-schema");
-        expect(lumine.config.getSchema(pack.name)).toBeDefined();
+        assert.notEqual(lumine.config.getSchema(pack.name), undefined);
 
         await lumine.packages.unloadPackage(pack.name);
 
-        expect(Object.hasOwn(lumine.config.schema.properties, pack.name)).toBe(false);
-        expect(lumine.config.getSchema(pack.name)).toEqual({ type: "any" });
+        assert.equal(Object.hasOwn(lumine.config.schema.properties, pack.name), false);
+        assert.deepEqual(lumine.config.getSchema(pack.name), { type: "any" });
       });
 
       it("reloads code swapped in place at the same path", async () => {
@@ -725,13 +758,13 @@ describe("PackageManager", () => {
         const mainPath = path.join(packagePath, "index.js");
         fs.writeFileSync(mainPath, "module.exports = { value: 1 }");
         let pack = await lumine.packages.activatePackage(packagePath);
-        expect(pack.mainModule.value).toBe(1);
+        assert.equal(pack.mainModule.value, 1);
         await lumine.packages.unloadPackage(pack.name);
 
         fs.writeFileSync(mainPath, "module.exports = { value: 2 }");
         pack = await lumine.packages.activatePackage(packagePath);
 
-        expect(pack.mainModule.value).toBe(2);
+        assert.equal(pack.mainModule.value, 2);
       });
 
       it("can preserve module identities for a restart-required replacement rollback", async () => {
@@ -753,8 +786,8 @@ describe("PackageManager", () => {
         fs.writeFileSync(mainPath, "module.exports = { value: 2 }");
         pack = await lumine.packages.activatePackage(packagePath);
 
-        expect(pack.mainModule).toBe(originalMainModule);
-        expect(pack.mainModule.value).toBe(1);
+        assert.equal(pack.mainModule, originalMainModule);
+        assert.equal(pack.mainModule.value, 1);
       });
     });
 
@@ -765,15 +798,15 @@ describe("PackageManager", () => {
         unloadedPackage = pack;
       });
       await lumine.packages.unloadPackage("package-with-main");
-      expect(unloadedPackage.name).toBe("package-with-main");
+      assert.equal(unloadedPackage.name, "package-with-main");
     });
 
-    it("preserves deactivation, unload and observer failures after removing all package ownership", async () => {
+    it("preserves deactivation, unload and observer failures after removing all package ownership", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-view-providers");
       const primary = new Error("Main teardown failed");
       const proxyCleanup = new Error("View proxy cleanup failed");
       const observer = new Error("Unload observer failed");
-      spyOn(pack.mainModule, "deactivate").and.callFake(() => {
+      t.mock.method(pack.mainModule, "deactivate", () => {
         throw primary;
       });
       pack.viewProviderDisposables.add(
@@ -787,18 +820,19 @@ describe("PackageManager", () => {
 
       const failure = await lumine.packages.unloadPackage(pack.name).catch((error) => error);
 
-      expect(failure.errors).toEqual([primary, proxyCleanup, observer]);
-      expect(failure.cause).toBe(primary);
-      expect(pack.mainModule.deactivate).toHaveBeenCalledTimes(1);
-      expect(lumine.packages.isPackageLoaded(pack.name)).toBe(false);
-      expect(lumine.packages.isPackageActive(pack.name)).toBe(false);
-      expect(pack.lifecycleState).toBe("unloaded");
-      expect(
+      assert.deepEqual(failure.errors, [primary, proxyCleanup, observer]);
+      assert.equal(failure.cause, primary);
+      assert.equal(pack.mainModule.deactivate.mock.callCount(), 1);
+      assert.equal(lumine.packages.isPackageLoaded(pack.name), false);
+      assert.equal(lumine.packages.isPackageActive(pack.name), false);
+      assert.equal(pack.lifecycleState, "unloaded");
+      assert.equal(
         lumine.deserializers.deserialize({
           deserializer: "DeserializerFromPackageWithViewProviders",
         }),
-      ).toBeUndefined();
-      expect(() => lumine.views.getView({ worksWithViewProvider1: true })).toThrow();
+        undefined,
+      );
+      assert.throws(() => lumine.views.getView({ worksWithViewProvider1: true }));
       subscription.dispose();
     });
   });
@@ -806,117 +840,126 @@ describe("PackageManager", () => {
   describe("::activatePackage(id)", () => {
     describe("when called multiple times", () => {
       for (const resourcesFail of [false, true]) {
-        it(`shares pending resource readiness when discovery ${resourcesFail ? "rejects" : "resolves"}`, async () => {
+        it(`shares pending resource readiness when discovery ${resourcesFail ? "rejects" : "resolves"}`, async (t) => {
           const pack = lumine.packages.loadPackage("package-with-main");
           await pack.settingsPromise;
           const primary = new Error("Grammar discovery failed");
           let finishResources;
-          spyOn(pack, "loadGrammars").and.returnValue(
-            new Promise((resolve, reject) => {
-              finishResources = () => (resourcesFail ? reject(primary) : resolve());
-            }),
+          t.mock.method(
+            pack,
+            "loadGrammars",
+            constant(
+              new Promise((resolve, reject) => {
+                finishResources = () => (resourcesFail ? reject(primary) : resolve());
+              }),
+            ),
           );
-          spyOn(pack, "handleError");
+          t.mock.method(pack, "handleError", () => {});
           const first = lumine.packages.activatePackage(pack.name);
           const second = lumine.packages.activatePackage(pack.name);
           const third = lumine.packages.activatePackage(pack.name);
-          expect(second).toBe(first);
-          expect(third).toBe(first);
+          assert.equal(second, first);
+          assert.equal(third, first);
           let settled = false;
           second.then(
             () => (settled = true),
             () => (settled = true),
           );
           await Promise.resolve();
-          expect(settled).toBe(false);
+          assert.equal(settled, false);
 
           finishResources();
           if (resourcesFail) {
-            await expectAsync(first).toBeRejectedWith(primary);
-            await expectAsync(second).toBeRejectedWith(primary);
-            expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
+            await assert.rejects(first, (thrown) => thrown === primary);
+            await assert.rejects(second, (thrown) => thrown === primary);
+            assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
           } else {
-            expect(await first).toBe(pack);
-            expect(await second).toBe(pack);
+            assert.equal(await first, pack);
+            assert.equal(await second, pack);
           }
         });
       }
 
-      it("it only calls activate on the package once", async () => {
-        spyOn(Package.prototype, "activateMain").and.callThrough();
+      it("it only calls activate on the package once", async (t) => {
+        t.mock.method(Package.prototype, "activateMain");
         await lumine.packages.activatePackage("package-with-index");
         await lumine.packages.activatePackage("package-with-index");
         await lumine.packages.activatePackage("package-with-index");
 
-        expect(Package.prototype.activateMain.calls.count()).toBe(1);
+        assert.equal(Package.prototype.activateMain.mock.callCount(), 1);
       });
     });
 
     describe("when the package has a main module", () => {
-      beforeEach(() => {
-        spyOn(Package.prototype, "requireMainModule").and.callThrough();
+      beforeEach((t) => {
+        t.mock.method(Package.prototype, "requireMainModule");
       });
 
       describe("when the metadata specifies a main module path˜", () => {
-        it("requires the module at the specified path", async () => {
-          const mainModule = require("./fixtures/packages/package-with-main/main-module");
-          spyOn(mainModule, "activate");
+        it("requires the module at the specified path", async (t) => {
+          const mainModule = require("../../spec/fixtures/packages/package-with-main/main-module");
+          t.mock.method(mainModule, "activate", () => {});
 
           const pack = await lumine.packages.activatePackage("package-with-main");
-          expect(mainModule.activate).toHaveBeenCalled();
-          expect(pack.mainModule).toBe(mainModule);
+          assert.notEqual(mainModule.activate.mock.callCount(), 0);
+          assert.equal(pack.mainModule, mainModule);
         });
       });
 
       describe("when the metadata does not specify a main module", () => {
-        it("requires index.js", async () => {
-          const indexModule = require("./fixtures/packages/package-with-index/index");
-          spyOn(indexModule, "activate");
+        it("requires index.js", async (t) => {
+          const indexModule = require("../../spec/fixtures/packages/package-with-index/index");
+          t.mock.method(indexModule, "activate", () => {});
 
           const pack = await lumine.packages.activatePackage("package-with-index");
-          expect(indexModule.activate).toHaveBeenCalled();
-          expect(pack.mainModule).toBe(indexModule);
+          assert.notEqual(indexModule.activate.mock.callCount(), 0);
+          assert.equal(pack.mainModule, indexModule);
         });
       });
 
       it("assigns config schema, including defaults when package contains a schema", async () => {
-        expect(lumine.config.get("package-with-config-schema.numbers.one")).toBeUndefined();
+        assert.equal(lumine.config.get("package-with-config-schema.numbers.one"), undefined);
 
         await lumine.packages.activatePackage("package-with-config-schema");
-        expect(lumine.config.get("package-with-config-schema.numbers.one")).toBe(1);
-        expect(lumine.config.get("package-with-config-schema.numbers.two")).toBe(2);
-        expect(lumine.config.set("package-with-config-schema.numbers.one", "nope")).toBe(false);
-        expect(lumine.config.set("package-with-config-schema.numbers.one", "10")).toBe(true);
-        expect(lumine.config.get("package-with-config-schema.numbers.one")).toBe(10);
+        assert.equal(lumine.config.get("package-with-config-schema.numbers.one"), 1);
+        assert.equal(lumine.config.get("package-with-config-schema.numbers.two"), 2);
+        assert.equal(lumine.config.set("package-with-config-schema.numbers.one", "nope"), false);
+        assert.equal(lumine.config.set("package-with-config-schema.numbers.one", "10"), true);
+        assert.equal(lumine.config.get("package-with-config-schema.numbers.one"), 10);
       });
 
       it("keeps main-module config in load scope and removes it on unload", async () => {
         await lumine.packages.activatePackage("package-with-config-schema");
         await lumine.packages.deactivatePackage("package-with-config-schema");
-        expect(lumine.config.getSchema("package-with-config-schema.numbers.one")).toEqual(
-          jasmine.objectContaining({ type: "integer" }),
+        assert.partialDeepStrictEqual(
+          lumine.config.getSchema("package-with-config-schema.numbers.one"),
+          { type: "integer" },
         );
 
         await lumine.packages.unloadPackage("package-with-config-schema");
 
-        expect(Object.hasOwn(lumine.config.schema.properties, "package-with-config-schema")).toBe(
+        assert.equal(
+          Object.hasOwn(lumine.config.schema.properties, "package-with-config-schema"),
           false,
         );
       });
 
       describe("activation error reporting", () => {
-        it("adds a notification when the context menu is invalid", async () => {
-          spyOn(lumine.window, "isSpecMode").and.returnValue(false);
-          const addErrorHandler = jasmine.createSpy();
+        it("adds a notification when the context menu is invalid", async (t) => {
+          t.mock.method(lumine.window, "isSpecMode", () => false);
+          const addErrorHandler = t.mock.fn();
           lumine.notifications.onDidAddNotification(addErrorHandler);
-          await expectAsync(
+          await assert.rejects(
             lumine.packages.activatePackage("package-with-invalid-context-menu"),
-          ).toBeRejected();
-          expect(addErrorHandler.calls.count()).toBe(1);
-          expect(addErrorHandler.calls.argsFor(0)[0].message).toContain(
-            "Failed to activate the package-with-invalid-context-menu package",
           );
-          expect(addErrorHandler.calls.argsFor(0)[0].options.packageName).toEqual(
+          assert.equal(addErrorHandler.mock.callCount(), 1);
+          assert.ok(
+            addErrorHandler.mock.calls[0].arguments[0].message.includes(
+              "Failed to activate the package-with-invalid-context-menu package",
+            ),
+          );
+          assert.deepEqual(
+            addErrorHandler.mock.calls[0].arguments[0].options.packageName,
             "package-with-invalid-context-menu",
           );
         });
@@ -934,10 +977,12 @@ describe("PackageManager", () => {
             lumine.packages.activatePackage("package-with-invalid-grammar");
           });
 
-          expect(notificationEvent.message).toContain(
-            "Failed to load a package-with-invalid-grammar package grammar",
+          assert.ok(
+            notificationEvent.message.includes(
+              "Failed to load a package-with-invalid-grammar package grammar",
+            ),
           );
-          expect(notificationEvent.options.packageName).toEqual("package-with-invalid-grammar");
+          assert.deepEqual(notificationEvent.options.packageName, "package-with-invalid-grammar");
         });
 
         it("adds a notification when the settings are invalid", async () => {
@@ -953,51 +998,56 @@ describe("PackageManager", () => {
             lumine.packages.activatePackage("package-with-invalid-settings");
           });
 
-          expect(notificationEvent.message).toContain(
-            "Failed to load the package-with-invalid-settings package settings",
+          assert.ok(
+            notificationEvent.message.includes(
+              "Failed to load the package-with-invalid-settings package settings",
+            ),
           );
-          expect(notificationEvent.options.packageName).toEqual("package-with-invalid-settings");
+          assert.deepEqual(notificationEvent.options.packageName, "package-with-invalid-settings");
         });
       });
 
       describe("direct lifecycle", () => {
         it("starts a package without an intermediate lifecycle state", async () => {
           const pack = await lumine.packages.startPackage("package-with-main");
-          expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("active");
-          expect(pack.mainInitialized).toBe(true);
-          expect(pack.mainActivated).toBe(true);
+          assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "active");
+          assert.equal(pack.mainInitialized, true);
+          assert.equal(pack.mainActivated, true);
         });
       });
     });
     describe("when the package has no main module", () => {
-      it("does not throw an exception", async () => {
-        spyOn(console, "error");
-        spyOn(console, "warn").and.callThrough();
-        await expectAsync(lumine.packages.activatePackage("package-without-module")).toBeResolved();
-        expect(console.error).not.toHaveBeenCalled();
-        expect(console.warn).not.toHaveBeenCalled();
+      it("does not throw an exception", async (t) => {
+        t.mock.method(console, "error", () => {});
+        t.mock.method(console, "warn");
+        await assert.doesNotReject(lumine.packages.activatePackage("package-without-module"));
+        assert.equal(console.error.mock.callCount(), 0);
+        assert.equal(console.warn.mock.callCount(), 0);
       });
     });
 
     describe("when the package does not export an activate function", () => {
-      it("activates the package and does not throw an exception or log a warning", async () => {
-        spyOn(console, "warn");
+      it("activates the package and does not throw an exception or log a warning", async (t) => {
+        t.mock.method(console, "warn", () => {});
         await lumine.packages.activatePackage("package-with-no-activate");
-        expect(console.warn).not.toHaveBeenCalled();
+        assert.equal(console.warn.mock.callCount(), 0);
       });
     });
 
-    it("restores document recovery data before reactivating a package", async () => {
+    it("restores document recovery data before reactivating a package", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-serialization");
-      expect(pack.mainModule.someNumber).not.toBe(77);
+      assert.notEqual(pack.mainModule.someNumber, 77);
       pack.mainModule.someNumber = 77;
       lumine.packages.serializePackageSessionState(pack);
       await lumine.packages.deactivatePackage("package-with-serialization");
 
-      spyOn(pack.mainModule, "restoreSessionState").and.callThrough();
+      t.mock.method(pack.mainModule, "restoreSessionState");
       await lumine.packages.activatePackage("package-with-serialization");
-      expect(pack.mainModule.restoreSessionState).toHaveBeenCalledOnceWith({ someNumber: 77 });
-      expect(pack.mainModule.someNumber).toBe(77);
+      assert.deepEqual(
+        pack.mainModule.restoreSessionState.mock.calls.map((call) => call.arguments),
+        [[{ someNumber: 77 }]],
+      );
+      assert.equal(pack.mainModule.someNumber, 77);
     });
 
     it("invokes ::onDidActivatePackage listeners with the activated package", async () => {
@@ -1007,60 +1057,62 @@ describe("PackageManager", () => {
       });
 
       await lumine.packages.activatePackage("package-with-main");
-      expect(activatedPackage.name).toBe("package-with-main");
+      assert.equal(activatedPackage.name, "package-with-main");
     });
 
     describe("when the package's main module throws an error on load", () => {
-      it("adds a notification and rejects activation", async () => {
-        spyOn(lumine.window, "isSpecMode").and.returnValue(false);
+      it("adds a notification and rejects activation", async (t) => {
+        t.mock.method(lumine.window, "isSpecMode", () => false);
         lumine.config.set("core.disabledPackages", []);
-        const addErrorHandler = jasmine.createSpy();
+        const addErrorHandler = t.mock.fn();
         lumine.notifications.onDidAddNotification(addErrorHandler);
-        await expectAsync(
-          lumine.packages.activatePackage("package-that-throws-an-exception"),
-        ).toBeRejected();
-        expect(addErrorHandler.calls.count()).toBe(1);
-        expect(addErrorHandler.calls.argsFor(0)[0].message).toContain(
-          "Failed to activate the package-that-throws-an-exception package",
+        await assert.rejects(lumine.packages.activatePackage("package-that-throws-an-exception"));
+        assert.equal(addErrorHandler.mock.callCount(), 1);
+        assert.ok(
+          addErrorHandler.mock.calls[0].arguments[0].message.includes(
+            "Failed to activate the package-that-throws-an-exception package",
+          ),
         );
-        expect(addErrorHandler.calls.argsFor(0)[0].options.packageName).toEqual(
+        assert.deepEqual(
+          addErrorHandler.mock.calls[0].arguments[0].options.packageName,
           "package-that-throws-an-exception",
         );
       });
 
       it("rejects with the exception in test mode", async () => {
         lumine.config.set("core.disabledPackages", []);
-        await expectAsync(
-          lumine.packages.activatePackage("package-that-throws-an-exception"),
-        ).toBeRejectedWithError("This package throws an exception");
+        await assert.rejects(lumine.packages.activatePackage("package-that-throws-an-exception"), {
+          message: "This package throws an exception",
+        });
       });
     });
 
-    it("rolls initialization failure back instead of publishing the package", async () => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
-      const notifications = jasmine.createSpy("notifications");
+    it("rolls initialization failure back instead of publishing the package", async (t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
+      const notifications = t.mock.fn();
       lumine.notifications.onDidAddNotification(notifications);
 
-      await expectAsync(
-        lumine.packages.activatePackage("package-that-throws-on-initialize"),
-      ).toBeRejectedWithError("Initialization failed");
+      await assert.rejects(lumine.packages.activatePackage("package-that-throws-on-initialize"), {
+        message: "Initialization failed",
+      });
 
-      expect(lumine.packages.getPackageLifecycleState("package-that-throws-on-initialize")).toBe(
+      assert.equal(
+        lumine.packages.getPackageLifecycleState("package-that-throws-on-initialize"),
         "loaded",
       );
-      expect(lumine.packages.isPackageActive("package-that-throws-on-initialize")).toBe(false);
-      expect(notifications.calls.count()).toBe(1);
+      assert.equal(lumine.packages.isPackageActive("package-that-throws-on-initialize"), false);
+      assert.equal(notifications.mock.callCount(), 1);
     });
 
-    it("preserves activation and cleanup failures and rejects a reentrant teardown with its cleanup error", async () => {
+    it("preserves activation and cleanup failures and rejects a reentrant teardown with its cleanup error", async (t) => {
       const pack = lumine.packages.loadPackage("package-with-view-providers");
       pack.requireMainModule();
       const primary = Object.freeze(new Error("Activation failed"));
       const cleanup = new Error("Initialization subscription failed");
       let reentrantDeactivation;
-      const laterCleanup = jasmine.createSpy("laterCleanup");
-      const deactivated = jasmine.createSpy("deactivated");
-      spyOn(pack.mainModule, "initialize").and.callFake((context) => {
+      const laterCleanup = t.mock.fn();
+      const deactivated = t.mock.fn();
+      t.mock.method(pack.mainModule, "initialize", (context) => {
         context.subscriptions.add(
           new Disposable(() => {
             reentrantDeactivation = lumine.packages.deactivatePackage(pack.name, {
@@ -1071,64 +1123,67 @@ describe("PackageManager", () => {
           new Disposable(laterCleanup),
         );
       });
-      spyOn(pack.mainModule, "activate").and.callFake(() => {
+      t.mock.method(pack.mainModule, "activate", () => {
         throw primary;
       });
-      spyOn(pack.mainModule, "deactivate").and.callThrough();
-      spyOn(pack, "handleError");
+      t.mock.method(pack.mainModule, "deactivate");
+      t.mock.method(pack, "handleError", () => {});
       const subscription = lumine.packages.onDidDeactivatePackage(deactivated);
 
       const failure = await lumine.packages.activatePackage(pack.name).catch((error) => error);
-      await expectAsync(reentrantDeactivation).toBeRejectedWith(cleanup);
+      await assert.rejects(reentrantDeactivation, (thrown) => thrown === cleanup);
 
-      expect(failure.errors).toEqual([primary, cleanup]);
-      expect(failure.cause).toBe(primary);
-      expect(laterCleanup).toHaveBeenCalledTimes(1);
-      expect(pack.mainModule.deactivate).toHaveBeenCalledTimes(1);
-      expect(deactivated).toHaveBeenCalledTimes(1);
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
-      expect(lumine.packages.getActivePackage(pack.name)).toBeUndefined();
+      assert.deepEqual(failure.errors, [primary, cleanup]);
+      assert.equal(failure.cause, primary);
+      assert.equal(laterCleanup.mock.callCount(), 1);
+      assert.equal(pack.mainModule.deactivate.mock.callCount(), 1);
+      assert.equal(deactivated.mock.callCount(), 1);
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
+      assert.equal(lumine.packages.getActivePackage(pack.name), undefined);
       subscription.dispose();
     });
 
-    it("retains a resource failure and its reporter failure without reporting it twice", async () => {
+    it("retains a resource failure and its reporter failure without reporting it twice", async (t) => {
       const pack = lumine.packages.loadPackage("package-with-main");
       const primary = new Error("Grammar discovery failed");
       const reporting = new Error("Resource notification failed");
-      spyOn(pack, "loadGrammars").and.returnValue(Promise.reject(primary));
-      spyOn(pack, "handleError").and.callFake(() => {
+      t.mock.method(pack, "loadGrammars", constant(Promise.reject(primary)));
+      t.mock.method(pack, "handleError", () => {
         throw reporting;
       });
 
       const failure = await lumine.packages.activatePackage(pack.name).catch((error) => error);
 
-      expect(failure.errors).toEqual([primary, reporting]);
-      expect(failure.cause).toBe(primary);
-      expect(pack.handleError).toHaveBeenCalledTimes(1);
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
+      assert.deepEqual(failure.errors, [primary, reporting]);
+      assert.equal(failure.cause, primary);
+      assert.equal(pack.handleError.mock.callCount(), 1);
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
     });
 
-    it("rolls back a registered grammar when a later grammar activation fails", async () => {
+    it("rolls back a registered grammar when a later grammar activation fails", async (t) => {
       const pack = lumine.packages.loadPackage("package-with-grammars");
       await pack.loadGrammars();
       const [firstGrammar, secondGrammar] = pack.grammars;
       const primary = new Error("Second grammar activation failed");
-      spyOn(firstGrammar, "deactivate").and.callThrough();
-      spyOn(secondGrammar, "activate").and.callFake(() => {
-        expect(lumine.grammars.grammarForScopeName(firstGrammar.scopeName)).toBe(firstGrammar);
+      t.mock.method(firstGrammar, "deactivate");
+      t.mock.method(secondGrammar, "activate", () => {
+        assert.equal(lumine.grammars.grammarForScopeName(firstGrammar.scopeName), firstGrammar);
         throw primary;
       });
-      spyOn(pack, "handleError");
+      t.mock.method(pack, "handleError", () => {});
 
-      await expectAsync(lumine.packages.activatePackage(pack.name)).toBeRejectedWith(primary);
+      await assert.rejects(
+        lumine.packages.activatePackage(pack.name),
+        (thrown) => thrown === primary,
+      );
 
-      expect(firstGrammar.deactivate).toHaveBeenCalledTimes(1);
-      expect(lumine.grammars.grammarForScopeName(firstGrammar.scopeName)).toBeUndefined();
-      expect(pack.grammarsActivated).toBe(false);
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
+      assert.equal(firstGrammar.deactivate.mock.callCount(), 1);
+      assert.equal(lumine.grammars.grammarForScopeName(firstGrammar.scopeName), undefined);
+      assert.equal(pack.grammarsActivated, false);
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
     });
 
-    it("rolls back scoped settings when a later settings activation fails", async () => {
+    it("rolls back scoped settings when a later settings activation fails", async (t) => {
       const pack = lumine.packages.loadPackage("package-with-settings");
       await pack.settingsPromise;
       const [firstSettings] = pack.settings;
@@ -1137,32 +1192,35 @@ describe("PackageManager", () => {
       });
       pack.settings.push(secondSettings);
       const primary = new Error("Second settings activation failed");
-      spyOn(firstSettings, "deactivate").and.callThrough();
-      spyOn(secondSettings, "activate").and.callFake(() => {
-        expect(lumine.config.get("editor.commentStart", { scope: [".source.omg"] })).toBe("//");
+      t.mock.method(firstSettings, "deactivate");
+      t.mock.method(secondSettings, "activate", () => {
+        assert.equal(lumine.config.get("editor.commentStart", { scope: [".source.omg"] }), "//");
         throw primary;
       });
-      spyOn(pack, "handleError");
+      t.mock.method(pack, "handleError", () => {});
 
-      await expectAsync(lumine.packages.activatePackage(pack.name)).toBeRejectedWith(primary);
+      await assert.rejects(
+        lumine.packages.activatePackage(pack.name),
+        (thrown) => thrown === primary,
+      );
 
-      expect(firstSettings.deactivate).toHaveBeenCalledTimes(1);
-      expect(lumine.config.get("editor.commentStart", { scope: [".source.omg"] })).toBeUndefined();
-      expect(pack.settingsActivated).toBe(false);
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
+      assert.equal(firstSettings.deactivate.mock.callCount(), 1);
+      assert.equal(lumine.config.get("editor.commentStart", { scope: [".source.omg"] }), undefined);
+      assert.equal(pack.settingsActivated, false);
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
     });
 
     describe("when the package is not found", () => {
-      it("rejects the promise", async () => {
-        spyOn(console, "warn");
+      it("rejects the promise", async (t) => {
+        t.mock.method(console, "warn", () => {});
         lumine.config.set("core.disabledPackages", []);
 
         try {
           await lumine.packages.activatePackage("this-doesnt-exist");
-          expect("Error to be thrown").toBe("");
+          assert.equal("Error to be thrown", "");
         } catch (error) {
-          expect(console.warn.calls.count()).toBe(1);
-          expect(error.message).toContain("Failed to load package 'this-doesnt-exist'");
+          assert.equal(console.warn.mock.callCount(), 1);
+          assert.ok(error.message.includes("Failed to load package 'this-doesnt-exist'"));
         }
       });
     });
@@ -1170,35 +1228,37 @@ describe("PackageManager", () => {
     describe("when the package is disabled", () => {
       it("rejects the promise without loading or activating the package", async () => {
         lumine.config.set("core.disabledPackages", ["package-with-main"]);
-        expect(lumine.packages.isPackageDisabled("package-with-main")).toBe(true);
+        assert.equal(lumine.packages.isPackageDisabled("package-with-main"), true);
 
         let rejection;
         try {
           await lumine.packages.activatePackage("package-with-main");
-          expect("Error to be thrown").toBe("");
+          assert.equal("Error to be thrown", "");
         } catch (error) {
           rejection = error;
         }
 
-        expect(rejection.message).toContain("Cannot activate disabled package 'package-with-main'");
-        expect(lumine.packages.isPackageLoaded("package-with-main")).toBe(false);
-        expect(lumine.packages.isPackageActive("package-with-main")).toBe(false);
+        assert.ok(
+          rejection.message.includes("Cannot activate disabled package 'package-with-main'"),
+        );
+        assert.equal(lumine.packages.isPackageLoaded("package-with-main"), false);
+        assert.equal(lumine.packages.isPackageActive("package-with-main"), false);
       });
 
-      it("still surfaces unrelated load failures when the package is not disabled", async () => {
-        spyOn(console, "warn");
+      it("still surfaces unrelated load failures when the package is not disabled", async (t) => {
+        t.mock.method(console, "warn", () => {});
         lumine.config.set("core.disabledPackages", ["some-other-package"]);
-        expect(lumine.packages.isPackageDisabled("this-doesnt-exist")).toBe(false);
+        assert.equal(lumine.packages.isPackageDisabled("this-doesnt-exist"), false);
 
         let rejection;
         try {
           await lumine.packages.activatePackage("this-doesnt-exist");
-          expect("Error to be thrown").toBe("");
+          assert.equal("Error to be thrown", "");
         } catch (error) {
           rejection = error;
         }
 
-        expect(rejection.message).toContain("Failed to load package 'this-doesnt-exist'");
+        assert.ok(rejection.message.includes("Failed to load package 'this-doesnt-exist'"));
       });
     });
 
@@ -1208,44 +1268,50 @@ describe("PackageManager", () => {
           const element1 = createTestElement("test-1");
           const element2 = createTestElement("test-2");
           const element3 = createTestElement("test-3");
-          expect(
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
-            }),
-          ).toHaveLength(0);
-          expect(
+            }).length,
+            0,
+          );
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element2,
-            }),
-          ).toHaveLength(0);
-          expect(
+            }).length,
+            0,
+          );
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element3,
-            }),
-          ).toHaveLength(0);
+            }).length,
+            0,
+          );
 
           await lumine.packages.activatePackage("package-with-keymaps");
-          expect(
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
             })[0].command,
-          ).toBe("test-1");
-          expect(
+            "test-1",
+          );
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element2,
             })[0].command,
-          ).toBe("test-2");
-          expect(
+            "test-2",
+          );
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element3,
-            }),
-          ).toHaveLength(0);
+            }).length,
+            0,
+          );
         });
       });
 
@@ -1253,60 +1319,66 @@ describe("PackageManager", () => {
         it("loads only the keymaps specified by the manifest, in the specified order", async () => {
           const element1 = createTestElement("test-1");
           const element3 = createTestElement("test-3");
-          expect(
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
-            }),
-          ).toHaveLength(0);
+            }).length,
+            0,
+          );
 
           await lumine.packages.activatePackage("package-with-keymaps-manifest");
-          expect(
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
             })[0].command,
-          ).toBe("keymap-1");
-          expect(
+            "keymap-1",
+          );
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-n",
               target: element1,
             })[0].command,
-          ).toBe("keymap-2");
-          expect(
+            "keymap-2",
+          );
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-y",
               target: element3,
-            }),
-          ).toHaveLength(0);
+            }).length,
+            0,
+          );
         });
       });
 
       describe("when the keymap file is empty", () => {
         it("does not throw an error on activation", async () => {
           await lumine.packages.activatePackage("package-with-empty-keymap");
-          expect(lumine.packages.isPackageActive("package-with-empty-keymap")).toBe(true);
+          assert.equal(lumine.packages.isPackageActive("package-with-empty-keymap"), true);
         });
       });
 
       describe("when the package's keymaps have been disabled", () => {
         it("does not add the keymaps", async () => {
           const element1 = createTestElement("test-1");
-          expect(
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
-            }),
-          ).toHaveLength(0);
+            }).length,
+            0,
+          );
 
           lumine.config.set("core.packagesWithKeymapsDisabled", ["package-with-keymaps-manifest"]);
           await lumine.packages.activatePackage("package-with-keymaps-manifest");
-          expect(
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
-            }),
-          ).toHaveLength(0);
+            }).length,
+            0,
+          );
         });
       });
 
@@ -1314,51 +1386,53 @@ describe("PackageManager", () => {
         it("ignores package names in the array that aren't loaded", () => {
           lumine.packages.observePackagesWithKeymapsDisabled();
 
-          expect(() =>
+          assert.doesNotThrow(() =>
             lumine.config.set("core.packagesWithKeymapsDisabled", ["package-does-not-exist"]),
-          ).not.toThrow();
-          expect(() => lumine.config.set("core.packagesWithKeymapsDisabled", [])).not.toThrow();
+          );
+          assert.doesNotThrow(() => lumine.config.set("core.packagesWithKeymapsDisabled", []));
         });
       });
 
       describe("when the package's keymaps are disabled and re-enabled after it is activated", () => {
-        it("removes and re-adds the keymaps", async () => {
+        it("removes and re-adds the keymaps", async (t) => {
           const element1 = createTestElement("test-1");
           lumine.config.set("core.packagesWithKeymapsDisabled", []);
           lumine.packages.observePackagesWithKeymapsDisabled();
-          expect(lumine.config.transactDepth).toBe(0);
+          assert.equal(lumine.config.transactDepth, 0);
 
           const pack = await lumine.packages.activatePackage("package-with-keymaps-manifest");
-          spyOn(pack, "deactivateKeymaps").and.callThrough();
+          t.mock.method(pack, "deactivateKeymaps");
 
           lumine.config.set("core.packagesWithKeymapsDisabled", ["package-with-keymaps-manifest"]);
-          expect(pack.deactivateKeymaps).toHaveBeenCalled();
-          expect(
+          assert.notEqual(pack.deactivateKeymaps.mock.callCount(), 0);
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
-            }),
-          ).toHaveLength(0);
+            }).length,
+            0,
+          );
 
           lumine.config.set("core.packagesWithKeymapsDisabled", []);
-          expect(
+          assert.equal(
             lumine.keymaps.findKeyBindings({
               keystrokes: "ctrl-z",
               target: element1,
             })[0].command,
-          ).toBe("keymap-1");
+            "keymap-1",
+          );
         });
       });
 
       describe("when the package is de-activated and re-activated", () => {
         let element, events, userKeymapPath;
 
-        beforeEach(() => {
+        beforeEach((t) => {
           userKeymapPath = path.join(temp.mkdirSync(), "user-keymaps.json");
-          spyOn(lumine.keymaps, "getUserKeymapPath").and.returnValue(userKeymapPath);
+          t.mock.method(lumine.keymaps, "getUserKeymapPath", () => userKeymapPath);
 
           element = createTestElement("test-1");
-          jasmine.attachToDOM(element);
+          globalThis.attachToDOM(element);
 
           events = [];
           element.addEventListener("user-command", (e) => events.push(e));
@@ -1383,16 +1457,16 @@ describe("PackageManager", () => {
           lumine.keymaps.handleKeyboardEvent(
             buildKeydownEvent("z", { ctrl: true, target: element }),
           );
-          expect(events.length).toBe(1);
-          expect(events[0].type).toBe("user-command");
+          assert.equal(events.length, 1);
+          assert.equal(events[0].type, "user-command");
 
           await lumine.packages.deactivatePackage("package-with-keymaps");
           await lumine.packages.activatePackage("package-with-keymaps");
           lumine.keymaps.handleKeyboardEvent(
             buildKeydownEvent("z", { ctrl: true, target: element }),
           );
-          expect(events.length).toBe(2);
-          expect(events[1].type).toBe("user-command");
+          assert.equal(events.length, 2);
+          assert.equal(events[1].type, "user-command");
         });
       });
     });
@@ -1406,36 +1480,36 @@ describe("PackageManager", () => {
       describe("when the metadata does not contain a 'menus' manifest", () => {
         it("loads all supported object files in the menus directory", async () => {
           const element = createTestElement("test-1");
-          expect(lumine.contextMenu.templateForElement(element)).toEqual([]);
+          assert.deepEqual(lumine.contextMenu.templateForElement(element), []);
 
           await lumine.packages.activatePackage("package-with-menus");
-          expect(lumine.menu.template.length).toBe(2);
-          expect(lumine.menu.template[0].label).toBe("Second to Last");
-          expect(lumine.menu.template[1].label).toBe("Last");
-          expect(lumine.contextMenu.templateForElement(element)[0].label).toBe("Menu item 1");
-          expect(lumine.contextMenu.templateForElement(element)[1].label).toBe("Menu item 2");
-          expect(lumine.contextMenu.templateForElement(element)[2].label).toBe("Menu item 3");
+          assert.equal(lumine.menu.template.length, 2);
+          assert.equal(lumine.menu.template[0].label, "Second to Last");
+          assert.equal(lumine.menu.template[1].label, "Last");
+          assert.equal(lumine.contextMenu.templateForElement(element)[0].label, "Menu item 1");
+          assert.equal(lumine.contextMenu.templateForElement(element)[1].label, "Menu item 2");
+          assert.equal(lumine.contextMenu.templateForElement(element)[2].label, "Menu item 3");
         });
       });
 
       describe("when the metadata contains a 'menus' manifest", () => {
         it("loads only the menus specified by the manifest, in the specified order", async () => {
           const element = createTestElement("test-1");
-          expect(lumine.contextMenu.templateForElement(element)).toEqual([]);
+          assert.deepEqual(lumine.contextMenu.templateForElement(element), []);
 
           await lumine.packages.activatePackage("package-with-menus-manifest");
-          expect(lumine.menu.template[0].label).toBe("Second to Last");
-          expect(lumine.menu.template[1].label).toBe("Last");
-          expect(lumine.contextMenu.templateForElement(element)[0].label).toBe("Menu item 2");
-          expect(lumine.contextMenu.templateForElement(element)[1].label).toBe("Menu item 1");
-          expect(lumine.contextMenu.templateForElement(element)[2]).toBeUndefined();
+          assert.equal(lumine.menu.template[0].label, "Second to Last");
+          assert.equal(lumine.menu.template[1].label, "Last");
+          assert.equal(lumine.contextMenu.templateForElement(element)[0].label, "Menu item 2");
+          assert.equal(lumine.contextMenu.templateForElement(element)[1].label, "Menu item 1");
+          assert.equal(lumine.contextMenu.templateForElement(element)[2], undefined);
         });
       });
 
       describe("when the menu file is empty", () => {
         it("does not throw an error on activation", async () => {
           await lumine.packages.activatePackage("package-with-empty-menu");
-          expect(lumine.packages.isPackageActive("package-with-empty-menu")).toBe(true);
+          assert.equal(lumine.packages.isPackageActive("package-with-empty-menu"), true);
         });
       });
     });
@@ -1444,43 +1518,46 @@ describe("PackageManager", () => {
       describe("when the metadata contains a 'styleSheets' manifest", () => {
         it("loads style sheets from the styles directory as specified by the manifest", async () => {
           const one =
-            require.resolve("./fixtures/packages/package-with-style-sheets-manifest/styles/1.css");
+            require.resolve("../../spec/fixtures/packages/package-with-style-sheets-manifest/styles/1.css");
           const two =
-            require.resolve("./fixtures/packages/package-with-style-sheets-manifest/styles/2.css");
+            require.resolve("../../spec/fixtures/packages/package-with-style-sheets-manifest/styles/2.css");
           const three =
-            require.resolve("./fixtures/packages/package-with-style-sheets-manifest/styles/3.css");
+            require.resolve("../../spec/fixtures/packages/package-with-style-sheets-manifest/styles/3.css");
 
-          expect(lumine.themes.stylesheetElementForId(one)).toBeNull();
-          expect(lumine.themes.stylesheetElementForId(two)).toBeNull();
-          expect(lumine.themes.stylesheetElementForId(three)).toBeNull();
+          assert.equal(lumine.themes.stylesheetElementForId(one), null);
+          assert.equal(lumine.themes.stylesheetElementForId(two), null);
+          assert.equal(lumine.themes.stylesheetElementForId(three), null);
 
           await lumine.packages.activatePackage("package-with-style-sheets-manifest");
-          expect(lumine.themes.stylesheetElementForId(one)).not.toBeNull();
-          expect(lumine.themes.stylesheetElementForId(two)).not.toBeNull();
-          expect(lumine.themes.stylesheetElementForId(three)).toBeNull();
-          expect(getComputedStyle(document.querySelector("#jasmine-content")).fontSize).toBe("1px");
+          assert.notEqual(lumine.themes.stylesheetElementForId(one), null);
+          assert.notEqual(lumine.themes.stylesheetElementForId(two), null);
+          assert.equal(lumine.themes.stylesheetElementForId(three), null);
+          assert.equal(getComputedStyle(document.querySelector("#test-content")).fontSize, "1px");
         });
       });
 
       describe("when the metadata does not contain a 'styleSheets' manifest", () => {
         it("loads all style sheets from the styles directory", async () => {
-          const one = require.resolve("./fixtures/packages/package-with-styles/styles/1.css");
-          const two = require.resolve("./fixtures/packages/package-with-styles/styles/2.css");
+          const one =
+            require.resolve("../../spec/fixtures/packages/package-with-styles/styles/1.css");
+          const two =
+            require.resolve("../../spec/fixtures/packages/package-with-styles/styles/2.css");
           const three =
-            require.resolve("./fixtures/packages/package-with-styles/styles/3.test-context.css");
-          const four = require.resolve("./fixtures/packages/package-with-styles/styles/4.css");
+            require.resolve("../../spec/fixtures/packages/package-with-styles/styles/3.test-context.css");
+          const four =
+            require.resolve("../../spec/fixtures/packages/package-with-styles/styles/4.css");
 
-          expect(lumine.themes.stylesheetElementForId(one)).toBeNull();
-          expect(lumine.themes.stylesheetElementForId(two)).toBeNull();
-          expect(lumine.themes.stylesheetElementForId(three)).toBeNull();
-          expect(lumine.themes.stylesheetElementForId(four)).toBeNull();
+          assert.equal(lumine.themes.stylesheetElementForId(one), null);
+          assert.equal(lumine.themes.stylesheetElementForId(two), null);
+          assert.equal(lumine.themes.stylesheetElementForId(three), null);
+          assert.equal(lumine.themes.stylesheetElementForId(four), null);
 
           await lumine.packages.activatePackage("package-with-styles");
-          expect(lumine.themes.stylesheetElementForId(one)).not.toBeNull();
-          expect(lumine.themes.stylesheetElementForId(two)).not.toBeNull();
-          expect(lumine.themes.stylesheetElementForId(three)).not.toBeNull();
-          expect(lumine.themes.stylesheetElementForId(four)).not.toBeNull();
-          expect(getComputedStyle(document.querySelector("#jasmine-content")).fontSize).toBe("3px");
+          assert.notEqual(lumine.themes.stylesheetElementForId(one), null);
+          assert.notEqual(lumine.themes.stylesheetElementForId(two), null);
+          assert.notEqual(lumine.themes.stylesheetElementForId(three), null);
+          assert.notEqual(lumine.themes.stylesheetElementForId(four), null);
+          assert.equal(getComputedStyle(document.querySelector("#test-content")).fontSize, "3px");
         });
       });
 
@@ -1490,27 +1567,27 @@ describe("PackageManager", () => {
         let count = 0;
         for (let styleElement of lumine.styles.getStyleElements()) {
           if (styleElement.sourcePath.match(/1.css/)) {
-            expect(styleElement.context).toBe(undefined);
+            assert.equal(styleElement.context, undefined);
             count++;
           }
 
           if (styleElement.sourcePath.match(/2.css/)) {
-            expect(styleElement.context).toBe(undefined);
+            assert.equal(styleElement.context, undefined);
             count++;
           }
 
           if (styleElement.sourcePath.match(/3.test-context.css/)) {
-            expect(styleElement.context).toBe("test-context");
+            assert.equal(styleElement.context, "test-context");
             count++;
           }
 
           if (styleElement.sourcePath.match(/4.css/)) {
-            expect(styleElement.context).toBe(undefined);
+            assert.equal(styleElement.context, undefined);
             count++;
           }
         }
 
-        expect(count).toBe(4);
+        assert.equal(count, 4);
       });
     });
 
@@ -1518,17 +1595,17 @@ describe("PackageManager", () => {
       it("loads the package's grammars", async () => {
         const pack = await lumine.packages.activatePackage("package-with-grammars");
         await pack.grammarsPromise;
-        expect(lumine.grammars.selectGrammar("a.alot").name).toBe("Alot");
-        expect(lumine.grammars.selectGrammar("a.alittle").name).toBe("Alittle");
+        assert.equal(lumine.grammars.selectGrammar("a.alot").name, "Alot");
+        assert.equal(lumine.grammars.selectGrammar("a.alittle").name, "Alittle");
       });
 
       it("loads any tree-sitter grammars defined in the package", async () => {
         const pack = await lumine.packages.activatePackage("package-with-tree-sitter-grammar");
         await pack.grammarsPromise;
         const grammar = lumine.grammars.selectGrammar("test.somelang");
-        expect(grammar.name).toBe("Some Language");
+        assert.equal(grammar.name, "Some Language");
         await grammar.getQuery("highlightsQuery");
-        expect(grammar.highlightsQuery.includes("(empty)")).toBe(true);
+        assert.equal(grammar.highlightsQuery.includes("(empty)"), true);
       });
     });
 
@@ -1536,81 +1613,90 @@ describe("PackageManager", () => {
       it("loads the scoped properties", async () => {
         const pack = await lumine.packages.activatePackage("package-with-settings");
         await pack.settingsPromise;
-        expect(
+        assert.equal(
           lumine.config.get("editor.commentStart", {
             scope: [".source.omg"],
           }),
-        ).toBe("//");
-        expect(
+          "//",
+        );
+        assert.equal(
           lumine.config.get("editor.commentEnd", {
             scope: [".source.omg"],
           }),
-        ).toBe("*/");
-        expect(
+          "*/",
+        );
+        assert.equal(
           lumine.config.get("editor.commentStart", {
             scope: [".source.wow"],
           }),
-        ).toBe("//");
+          "//",
+        );
       });
     });
 
     describe("URI handler registration", () => {
-      it("registers the package's specified URI handler", async () => {
+      it("registers the package's specified URI handler", async (t) => {
         const uri = "lumine://package-with-uri-handler/some/url?with=args";
-        const mod = require("./fixtures/packages/package-with-uri-handler");
-        spyOn(mod, "handleURI");
-        spyOn(lumine.packages, "hasLoadedInitialPackages").and.returnValue(true);
+        const mod = require("../../spec/fixtures/packages/package-with-uri-handler");
+        t.mock.method(mod, "handleURI", () => {});
+        t.mock.method(lumine.packages, "hasLoadedInitialPackages", () => true);
         await lumine.packages.startPackage("package-with-uri-handler");
         await lumine.uriHandlers.handleURI(uri);
-        expect(mod.handleURI).toHaveBeenCalledWith(
-          {
-            protocol: "lumine:",
-            slashes: true,
-            auth: null,
-            host: "package-with-uri-handler",
-            port: null,
-            hostname: "package-with-uri-handler",
-            hash: null,
-            search: "?with=args",
-            // Like legacy `url.parse(uri, true)`, `query` has a null prototype.
-            query: Object.assign(Object.create(null), { with: "args" }),
-            pathname: "/some/url",
-            path: "/some/url?with=args",
-            href: uri,
-          },
-          uri,
+        assert.ok(
+          mod.handleURI.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [
+              {
+                protocol: "lumine:",
+                slashes: true,
+                auth: null,
+                host: "package-with-uri-handler",
+                port: null,
+                hostname: "package-with-uri-handler",
+                hash: null,
+                search: "?with=args",
+                // Like legacy `url.parse(uri, true)`, `query` has a null prototype.
+                query: Object.assign(Object.create(null), { with: "args" }),
+                pathname: "/some/url",
+                path: "/some/url?with=args",
+                href: uri,
+              },
+              uri,
+            ]),
+          ),
         );
       });
 
-      it("re-registers the URI proxy after deactivate and direct reactivation", async () => {
+      it("re-registers the URI proxy after deactivate and direct reactivation", async (t) => {
         const uri = "lumine://package-with-uri-handler/again";
-        const mod = require("./fixtures/packages/package-with-uri-handler");
-        spyOn(mod, "handleURI");
+        const mod = require("../../spec/fixtures/packages/package-with-uri-handler");
+        t.mock.method(mod, "handleURI", () => {});
 
         await lumine.packages.startPackage("package-with-uri-handler");
         await lumine.uriHandlers.handleURI(uri);
         await lumine.packages.deactivatePackage("package-with-uri-handler");
-        expect(lumine.uriHandlers.registrations.has("package-with-uri-handler")).toBe(false);
+        assert.equal(lumine.uriHandlers.registrations.has("package-with-uri-handler"), false);
 
         await lumine.packages.startPackage("package-with-uri-handler");
-        expect(lumine.uriHandlers.registrations.has("package-with-uri-handler")).toBe(true);
+        assert.equal(lumine.uriHandlers.registrations.has("package-with-uri-handler"), true);
         await lumine.uriHandlers.handleURI(uri);
-        expect(mod.handleURI.calls.count()).toBe(2);
+        assert.equal(mod.handleURI.mock.callCount(), 2);
       });
     });
 
     describe("service registration", () => {
-      it("keeps accepted dependencies and stops new delivery while preparing state", async () => {
+      it("keeps accepted dependencies and stops new delivery while preparing state", async (t) => {
         const manager = lumine.packages;
         const hub = manager.serviceHub;
         const dependency = hub.provide("service-1", "0.4.1", "dependency");
         const pack = manager.loadPackage("package-with-service-dependency");
         pack.requireMainModule();
-        const releaseConsumed = jasmine.createSpy("releaseConsumed");
-        const consumeDependency = spyOn(pack.mainModule, "consumeDependency").and.callFake(
+        const releaseConsumed = t.mock.fn();
+        const consumeDependency = t.mock.method(
+          pack.mainModule,
+          "consumeDependency",
           () => new Disposable(releaseConsumed),
         );
-        spyOn(pack.mainModule, "provideDependentService").and.returnValue("facade");
+        t.mock.method(pack.mainModule, "provideDependentService", () => "facade");
         const preparing = Promise.withResolvers();
         const preparation = Promise.withResolvers();
         pack.mainModule.prepareToSerialize = () => {
@@ -1620,54 +1706,59 @@ describe("PackageManager", () => {
 
         const disposalError = new Error("Published service cleanup failed");
         const preparationError = new Error("Preparing package state failed");
-        const releasePublished = jasmine
-          .createSpy("releasePublished")
-          .and.throwError(disposalError);
+        const releasePublished = t.mock.fn(() => {
+          throw disposalError;
+        });
         const subscriber = hub.consume(
           "dependent-service",
           "^1.0.0",
           () => new Disposable(releasePublished),
         );
         await manager.activatePackage(pack.name);
-        expect(await manager.requestService("dependent-service", "^1.0.0")).toBeTrue();
+        assert.equal(await manager.requestService("dependent-service", "^1.0.0"), true);
 
         const stopping = manager.deactivatePackage(pack.name).catch((error) => error);
         await preparing.promise;
-        expect(manager.getPackageLifecycleState(pack.name)).toBe("deactivating");
-        expect(releasePublished).toHaveBeenCalledTimes(1);
-        expect(releaseConsumed).not.toHaveBeenCalled();
-        expect(await manager.requestService("dependent-service", "^1.0.0")).toBeFalse();
-        const lateDelivery = jasmine.createSpy("lateDelivery");
+        assert.equal(manager.getPackageLifecycleState(pack.name), "deactivating");
+        assert.equal(releasePublished.mock.callCount(), 1);
+        assert.equal(releaseConsumed.mock.callCount(), 0);
+        assert.equal(await manager.requestService("dependent-service", "^1.0.0"), false);
+        const lateDelivery = t.mock.fn();
         const lateSubscriber = hub.consume("dependent-service", "^1.0.0", lateDelivery);
-        expect(lateDelivery).not.toHaveBeenCalled();
+        assert.equal(lateDelivery.mock.callCount(), 0);
         const laterDependency = hub.provide("service-1", "0.4.1", "later dependency");
-        expect(consumeDependency).toHaveBeenCalledOnceWith("dependency");
-        expect(releaseConsumed).not.toHaveBeenCalled();
+        assert.deepEqual(
+          consumeDependency.mock.calls.map((call) => call.arguments),
+          [["dependency"]],
+        );
+        assert.equal(releaseConsumed.mock.callCount(), 0);
 
         preparation.reject(preparationError);
         const failure = await stopping;
-        expect(failure.errors).toEqual([disposalError, preparationError]);
-        expect(releaseConsumed).toHaveBeenCalledTimes(1);
-        expect(manager.getPackageLifecycleState(pack.name)).toBe("loaded");
+        assert.deepEqual(failure.errors, [disposalError, preparationError]);
+        assert.equal(releaseConsumed.mock.callCount(), 1);
+        assert.equal(manager.getPackageLifecycleState(pack.name), "loaded");
 
-        releasePublished.and.stub();
+        releasePublished.mock.mockImplementation(() => {});
         await manager.activatePackage(pack.name);
-        expect(lateDelivery).toHaveBeenCalledOnceWith("facade");
-        expect(consumeDependency.calls.allArgs()).toEqual([
-          ["dependency"],
-          ["dependency"],
-          ["later dependency"],
-        ]);
+        assert.deepEqual(
+          lateDelivery.mock.calls.map((call) => call.arguments),
+          [["facade"]],
+        );
+        assert.deepEqual(
+          consumeDependency.mock.calls.map((call) => call.arguments),
+          [["dependency"], ["dependency"], ["later dependency"]],
+        );
         await manager.unloadPackage(pack.name, { serialize: false });
-        expect(releasePublished).toHaveBeenCalledTimes(2);
-        expect(releaseConsumed).toHaveBeenCalledTimes(3);
+        assert.equal(releasePublished.mock.callCount(), 2);
+        assert.equal(releaseConsumed.mock.callCount(), 3);
         subscriber.dispose();
         lateSubscriber.dispose();
         laterDependency.dispose();
         dependency.dispose();
       });
 
-      it("ends consumed delivery when the first callback reentrantly stops activation", async () => {
+      it("ends consumed delivery when the first callback reentrantly stops activation", async (t) => {
         const manager = lumine.packages;
         const hub = manager.serviceHub;
         const pack = manager.loadPackage("package-with-consumed-services");
@@ -1676,46 +1767,59 @@ describe("PackageManager", () => {
         const laterProvider = hub.provide("service-1", "0.4.1", "later");
         const otherProvider = hub.provide("service-2", "0.2.1", "other");
         const releaseError = new Error("Failed late consumer cleanup");
-        const release = jasmine.createSpy("release").and.throwError(releaseError);
+        const release = t.mock.fn(() => {
+          throw releaseError;
+        });
         let stopping;
-        const consume = spyOn(pack.mainModule, "consumeFirstServiceV4").and.callFake((service) => {
+        const consume = t.mock.method(pack.mainModule, "consumeFirstServiceV4", (service) => {
           if (service !== "first") return;
           stopping = manager
             .deactivatePackage(pack.name, { serialize: false })
             .catch((error) => error);
           return new Disposable(release);
         });
-        const consumeOther = spyOn(pack.mainModule, "consumeSecondService");
+        const consumeOther = t.mock.method(pack.mainModule, "consumeSecondService", () => {});
 
-        await expectAsync(manager.activatePackage(pack.name)).toBeRejectedWith(
-          jasmine.objectContaining({ code: "PACKAGE_ACTIVATION_CANCELLED" }),
+        await assert.rejects(manager.activatePackage(pack.name), {
+          code: "PACKAGE_ACTIVATION_CANCELLED",
+        });
+        assert.equal(await stopping, releaseError);
+        assert.deepEqual(
+          consume.mock.calls.map((call) => call.arguments),
+          [["first"]],
         );
-        expect(await stopping).toBe(releaseError);
-        expect(consume).toHaveBeenCalledOnceWith("first");
-        expect(consumeOther).not.toHaveBeenCalled();
-        expect(release).toHaveBeenCalledTimes(1);
-        expect(manager.getPackageLifecycleState(pack.name)).toBe("loaded");
+        assert.equal(consumeOther.mock.callCount(), 0);
+        assert.equal(release.mock.callCount(), 1);
+        assert.equal(manager.getPackageLifecycleState(pack.name), "loaded");
 
-        consume.and.stub();
-        consume.calls.reset();
+        consume.mock.mockImplementation(() => {});
+        consume.mock.resetCalls();
         await manager.activatePackage(pack.name);
-        expect(consume.calls.allArgs()).toEqual([["first"], ["later"]]);
-        expect(consumeOther).toHaveBeenCalledOnceWith("other");
+        assert.deepEqual(
+          consume.mock.calls.map((call) => call.arguments),
+          [["first"], ["later"]],
+        );
+        assert.deepEqual(
+          consumeOther.mock.calls.map((call) => call.arguments),
+          [["other"]],
+        );
         await manager.unloadPackage(pack.name, { serialize: false });
         firstProvider.dispose();
         laterProvider.dispose();
         otherProvider.dispose();
       });
 
-      it("stops publishing on reentrant cancellation and reports late cleanup failures during deactivation", async () => {
+      it("stops publishing on reentrant cancellation and reports late cleanup failures during deactivation", async (t) => {
         const manager = lumine.packages;
         const hub = manager.serviceHub;
         const pack = manager.loadPackage("package-with-provided-services");
         pack.requireMainModule();
-        const provideSecond = spyOn(pack.mainModule, "provideSecondService").and.callThrough();
+        const provideSecond = t.mock.method(pack.mainModule, "provideSecondService");
         const releaseError = new Error("Failed reentrant release");
-        const release = jasmine.createSpy("release").and.throwError(releaseError);
-        const lateDelivery = jasmine.createSpy("lateDelivery");
+        const release = t.mock.fn(() => {
+          throw releaseError;
+        });
+        const lateDelivery = t.mock.fn();
         let stopping, lateSubscriber, stillPublished;
         const first = hub.consume("service-1", "^0.4.1", () => {
           stopping = manager
@@ -1725,60 +1829,63 @@ describe("PackageManager", () => {
           lateSubscriber = hub.consume("service-1", "^0.4.1", lateDelivery);
           return new Disposable(release);
         });
-        const subsequentDelivery = jasmine.createSpy("subsequentDelivery");
+        const subsequentDelivery = t.mock.fn();
         const subsequent = hub.consume("service-1", "^0.4.1", subsequentDelivery);
 
-        await expectAsync(manager.activatePackage(pack.name)).toBeRejectedWith(
-          jasmine.objectContaining({ code: "PACKAGE_ACTIVATION_CANCELLED" }),
-        );
-        expect(await stopping).toBe(releaseError);
+        await assert.rejects(manager.activatePackage(pack.name), {
+          code: "PACKAGE_ACTIVATION_CANCELLED",
+        });
+        assert.equal(await stopping, releaseError);
 
-        expect(stillPublished).toBeFalse();
-        expect(lateDelivery).not.toHaveBeenCalled();
-        expect(subsequentDelivery).not.toHaveBeenCalled();
-        expect(provideSecond).not.toHaveBeenCalled();
-        expect(release).toHaveBeenCalledTimes(1);
-        expect(manager.getPackageLifecycleState(pack.name)).toBe("loaded");
+        assert.equal(stillPublished, false);
+        assert.equal(lateDelivery.mock.callCount(), 0);
+        assert.equal(subsequentDelivery.mock.callCount(), 0);
+        assert.equal(provideSecond.mock.callCount(), 0);
+        assert.equal(release.mock.callCount(), 1);
+        assert.equal(manager.getPackageLifecycleState(pack.name), "loaded");
         first.dispose();
         subsequent.dispose();
         lateSubscriber.dispose();
       });
 
-      it("unpublishes its own services and finishes unload when a consumed service disposer throws", async () => {
+      it("unpublishes its own services and finishes unload when a consumed service disposer throws", async (t) => {
         const dependency = lumine.packages.serviceHub.provide("service-1", "0.4.1", "dependency");
         const pack = lumine.packages.loadPackage("package-with-service-dependency");
         pack.requireMainModule();
         const primary = new Error("Consumed service cleanup failed");
-        const consumerCleanup = jasmine.createSpy("consumerCleanup").and.callFake(() => {
-          expect(pack.activationDisposables).toBeNull();
+        const consumerCleanup = t.mock.fn(() => {
+          assert.equal(pack.activationDisposables, null);
           throw primary;
         });
-        spyOn(pack.mainModule, "consumeDependency").and.callFake(() => {
+        t.mock.method(pack.mainModule, "consumeDependency", () => {
           return new Disposable(consumerCleanup);
         });
         // This fixture only needs consumption for its usual tests. Register
         // the dependent facade from the same delivered dependency here.
-        spyOn(pack.mainModule, "provideDependentService").and.returnValue("dependent-service");
-        pack.mainModule.deactivate = jasmine.createSpy("deactivate");
+        t.mock.method(pack.mainModule, "provideDependentService", () => "dependent-service");
+        pack.mainModule.deactivate = t.mock.fn();
         await lumine.packages.activatePackage(pack.name);
-        expect(lumine.packages.serviceHub.hasProvider("dependent-service", "^1.0.0")).toBe(true);
+        assert.equal(lumine.packages.serviceHub.hasProvider("dependent-service", "^1.0.0"), true);
 
-        await expectAsync(lumine.packages.unloadPackage(pack.name)).toBeRejectedWith(primary);
+        await assert.rejects(
+          lumine.packages.unloadPackage(pack.name),
+          (thrown) => thrown === primary,
+        );
 
-        expect(consumerCleanup).toHaveBeenCalledTimes(1);
-        expect(pack.mainModule.deactivate).toHaveBeenCalledTimes(1);
-        expect(lumine.packages.serviceHub.hasProvider("dependent-service", "^1.0.0")).toBe(false);
-        expect(lumine.packages.isPackageLoaded(pack.name)).toBe(false);
+        assert.equal(consumerCleanup.mock.callCount(), 1);
+        assert.equal(pack.mainModule.deactivate.mock.callCount(), 1);
+        assert.equal(lumine.packages.serviceHub.hasProvider("dependent-service", "^1.0.0"), false);
+        assert.equal(lumine.packages.isPackageLoaded(pack.name), false);
         const currentPackage = await lumine.packages.activatePackage(pack.name);
-        expect(currentPackage).not.toBe(pack);
-        expect(currentPackage.mainModule).not.toBe(pack.mainModule);
-        expect(lumine.packages.serviceHub.hasProvider("dependent-service", "^1.0.0")).toBe(true);
+        assert.notEqual(currentPackage, pack);
+        assert.notEqual(currentPackage.mainModule, pack.mainModule);
+        assert.equal(lumine.packages.serviceHub.hasProvider("dependent-service", "^1.0.0"), true);
         await lumine.packages.unloadPackage(currentPackage.name);
         dependency.dispose();
       });
 
-      it("consumes a package's dependencies before publishing its services", async () => {
-        const consumeDependentService = jasmine.createSpy("consumeDependentService");
+      it("consumes a package's dependencies before publishing its services", async (t) => {
+        const consumeDependentService = t.mock.fn();
         const subscription = lumine.packages.serviceHub.consume(
           "dependent-service",
           "^1.0.0",
@@ -1788,69 +1895,89 @@ describe("PackageManager", () => {
         await lumine.packages.activatePackage("package-with-provided-services");
         await lumine.packages.activatePackage("package-with-service-dependency");
 
-        expect(consumeDependentService).toHaveBeenCalledWith("first-service-v4");
+        assert.ok(
+          consumeDependentService.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, ["first-service-v4"]),
+          ),
+        );
         subscription.dispose();
       });
 
       for (const first of ["provider", "consumer"]) {
-        it(`registers the highest compatible service version with the ${first} activated first`, async () => {
+        it(`registers the highest compatible service version with the ${first} activated first`, async (t) => {
           const providerName = "package-with-provided-services";
           const consumerName = "package-with-consumed-services";
           const consumer = lumine.packages.loadPackage(consumerName);
           consumer.requireMainModule();
-          const disposeFirst = jasmine.createSpy("disposeFirst");
-          const disposeSecond = jasmine.createSpy("disposeSecond");
-          const consumeV3 = spyOn(consumer.mainModule, "consumeFirstServiceV3");
-          const consumeV4 = spyOn(consumer.mainModule, "consumeFirstServiceV4").and.returnValue({
-            dispose: disposeFirst,
-          });
-          const consumeSecond = spyOn(consumer.mainModule, "consumeSecondService").and.returnValue({
-            dispose: disposeSecond,
-          });
+          const disposeFirst = t.mock.fn();
+          const disposeSecond = t.mock.fn();
+          const consumeV3 = t.mock.method(consumer.mainModule, "consumeFirstServiceV3", () => {});
+          const consumeV4 = t.mock.method(
+            consumer.mainModule,
+            "consumeFirstServiceV4",
+            constant({
+              dispose: disposeFirst,
+            }),
+          );
+          const consumeSecond = t.mock.method(
+            consumer.mainModule,
+            "consumeSecondService",
+            constant({
+              dispose: disposeSecond,
+            }),
+          );
 
           const activationOrder =
             first === "provider" ? [providerName, consumerName] : [consumerName, providerName];
           await lumine.packages.activatePackage(activationOrder[0]);
-          expect(consumeV3).not.toHaveBeenCalled();
-          expect(consumeV4).not.toHaveBeenCalled();
-          expect(consumeSecond).not.toHaveBeenCalled();
+          assert.equal(consumeV3.mock.callCount(), 0);
+          assert.equal(consumeV4.mock.callCount(), 0);
+          assert.equal(consumeSecond.mock.callCount(), 0);
           if (first === "consumer") {
-            expect(lumine.packages.isPackageActive(providerName)).toBeFalse();
+            assert.equal(lumine.packages.isPackageActive(providerName), false);
           }
           await lumine.packages.activatePackage(activationOrder[1]);
-          expect(consumeV3).not.toHaveBeenCalled();
-          expect(consumeV4).toHaveBeenCalledOnceWith("first-service-v4");
-          expect(consumeSecond).toHaveBeenCalledOnceWith("second-service");
+          assert.equal(consumeV3.mock.callCount(), 0);
+          assert.deepEqual(
+            consumeV4.mock.calls.map((call) => call.arguments),
+            [["first-service-v4"]],
+          );
+          assert.deepEqual(
+            consumeSecond.mock.calls.map((call) => call.arguments),
+            [["second-service"]],
+          );
 
           await lumine.packages.deactivatePackage(providerName);
-          expect(disposeFirst).toHaveBeenCalledTimes(1);
-          expect(disposeSecond).toHaveBeenCalledTimes(1);
+          assert.equal(disposeFirst.mock.callCount(), 1);
+          assert.equal(disposeSecond.mock.callCount(), 1);
 
           await lumine.packages.deactivatePackage(consumerName);
           await lumine.packages.activatePackage(providerName);
-          expect(consumeV3).not.toHaveBeenCalled();
-          expect(consumeV4).toHaveBeenCalledTimes(1);
-          expect(consumeSecond).toHaveBeenCalledTimes(1);
-          expect(disposeFirst).toHaveBeenCalledTimes(1);
-          expect(disposeSecond).toHaveBeenCalledTimes(1);
+          assert.equal(consumeV3.mock.callCount(), 0);
+          assert.equal(consumeV4.mock.callCount(), 1);
+          assert.equal(consumeSecond.mock.callCount(), 1);
+          assert.equal(disposeFirst.mock.callCount(), 1);
+          assert.equal(disposeSecond.mock.callCount(), 1);
         });
       }
 
-      it("tears services down again after a deactivate/reactivate cycle", async () => {
-        const consumerModule = require("./fixtures/packages/package-with-consumed-services");
+      it("tears services down again after a deactivate/reactivate cycle", async (t) => {
+        const consumerModule = require("../../spec/fixtures/packages/package-with-consumed-services");
 
         // A fresh disposable per consume: the same object would dispose once
         // and silently absorb the second cycle this spec exists to pin.
         let disposalCount = 0;
-        spyOn(consumerModule, "consumeFirstServiceV4").and.callFake(
+        t.mock.method(
+          consumerModule,
+          "consumeFirstServiceV4",
           () => new Disposable(() => disposalCount++),
         );
-        spyOn(consumerModule, "consumeSecondService");
+        t.mock.method(consumerModule, "consumeSecondService", () => {});
 
         await lumine.packages.activatePackage("package-with-consumed-services");
         await lumine.packages.activatePackage("package-with-provided-services");
         await lumine.packages.deactivatePackage("package-with-provided-services");
-        expect(disposalCount).toBe(1);
+        assert.equal(disposalCount, 1);
 
         // Re-activation must register the new service disposables somewhere a
         // second deactivation still reaches. A disposed CompositeDisposable
@@ -1859,123 +1986,136 @@ describe("PackageManager", () => {
         // stayed in the chain after one off/on cycle.
         await lumine.packages.activatePackage("package-with-provided-services");
         await lumine.packages.deactivatePackage("package-with-provided-services");
-        expect(disposalCount).toBe(2);
+        assert.equal(disposalCount, 2);
       });
 
-      it("ignores provided and consumed services that do not exist", async () => {
-        const addErrorHandler = jasmine.createSpy();
+      it("ignores provided and consumed services that do not exist", async (t) => {
+        const addErrorHandler = t.mock.fn();
         lumine.notifications.onDidAddNotification(addErrorHandler);
 
         await lumine.packages.activatePackage("package-with-missing-consumed-services");
         await lumine.packages.activatePackage("package-with-missing-provided-services");
-        expect(lumine.packages.isPackageActive("package-with-missing-consumed-services")).toBe(
+        assert.equal(
+          lumine.packages.isPackageActive("package-with-missing-consumed-services"),
           true,
         );
-        expect(lumine.packages.isPackageActive("package-with-missing-provided-services")).toBe(
+        assert.equal(
+          lumine.packages.isPackageActive("package-with-missing-provided-services"),
           true,
         );
-        expect(addErrorHandler.calls.count()).toBe(0);
+        assert.equal(addErrorHandler.mock.callCount(), 0);
       });
     });
   });
 
   describe("::restoreDocumentStates", () => {
-    it("hydrates initialized document owners and replaces detached inactive recovery data", async () => {
+    it("hydrates initialized document owners and replaces detached inactive recovery data", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-serialization");
       const inactive = lumine.packages.loadPackage("package-with-deactivate");
       inactive.initializeForExternalUse("spec");
-      spyOn(pack.mainModule, "restoreSessionState").and.callThrough();
-      spyOn(inactive, "restoreSessionState").and.callThrough();
-      const activate = spyOn(lumine.packages, "activatePackage").and.callThrough();
-      const serialize = spyOn(pack, "serializeSessionState").and.callThrough();
+      t.mock.method(pack.mainModule, "restoreSessionState");
+      t.mock.method(inactive, "restoreSessionState");
+      const activate = t.mock.method(lumine.packages, "activatePackage");
+      const serialize = t.mock.method(pack, "serializeSessionState");
       lumine.packages.documentStates = { absent: { value: "outgoing" } };
       const incoming = {
         [pack.name]: { someNumber: 42 },
         [inactive.name]: { someNumber: 99 },
         unloaded: { nested: ["incoming"] },
       };
-      expect(lumine.packages.restoreDocumentStates(incoming)).toBeUndefined();
-      expect(pack.mainModule.restoreSessionState).toHaveBeenCalledWith(incoming[pack.name]);
-      expect(pack.mainModule.someNumber).toBe(42);
-      expect(inactive.restoreSessionState).toHaveBeenCalledOnceWith(incoming[inactive.name]);
-      expect(activate).not.toHaveBeenCalled();
-      expect(serialize).not.toHaveBeenCalled();
-      expect(lumine.packages.documentStates).not.toBe(incoming);
-      expect(lumine.packages.getDocumentState("absent")).toBeUndefined();
+      assert.equal(lumine.packages.restoreDocumentStates(incoming), undefined);
+      assert.ok(
+        pack.mainModule.restoreSessionState.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [incoming[pack.name]]),
+        ),
+      );
+      assert.equal(pack.mainModule.someNumber, 42);
+      assert.deepEqual(
+        inactive.restoreSessionState.mock.calls.map((call) => call.arguments),
+        [[incoming[inactive.name]]],
+      );
+      assert.equal(activate.mock.callCount(), 0);
+      assert.equal(serialize.mock.callCount(), 0);
+      assert.notEqual(lumine.packages.documentStates, incoming);
+      assert.equal(lumine.packages.getDocumentState("absent"), undefined);
       incoming.unloaded.nested.push("mutated");
-      expect(lumine.packages.getDocumentState("unloaded")).toEqual({ nested: ["incoming"] });
-      expect(lumine.packages.getActivePackage(pack.name)).toBe(pack);
+      assert.deepEqual(lumine.packages.getDocumentState("unloaded"), { nested: ["incoming"] });
+      assert.equal(lumine.packages.getActivePackage(pack.name), pack);
     });
 
-    it("resets omitted namespaces and propagates failures to the restoration caller", async () => {
+    it("resets omitted namespaces and propagates failures to the restoration caller", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-serialization");
-      spyOn(pack.mainModule, "restoreSessionState").and.callThrough();
+      t.mock.method(pack.mainModule, "restoreSessionState");
       lumine.packages.restoreDocumentStates({ [pack.name]: null });
-      expect(pack.mainModule.restoreSessionState).toHaveBeenCalledWith({});
-      pack.mainModule.restoreSessionState.and.throwError("Restore failed");
-      expect(() => lumine.packages.restoreDocumentStates({})).toThrowError("Restore failed");
+      assert.ok(
+        pack.mainModule.restoreSessionState.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [{}]),
+        ),
+      );
+      pack.mainModule.restoreSessionState.mock.mockImplementation(() => {
+        throw new Error("Restore failed");
+      });
+      assert.throws(() => lumine.packages.restoreDocumentStates({}), { message: "Restore failed" });
     });
 
-    it("rejects asynchronous document hydration instead of allowing a partial restore", async () => {
+    it("rejects asynchronous document hydration instead of allowing a partial restore", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-serialization");
-      spyOn(pack.mainModule, "restoreSessionState").and.resolveTo();
-      expect(() => lumine.packages.restoreDocumentStates({})).toThrowError(
-        TypeError,
-        /must be synchronous/,
+      t.mock.method(pack.mainModule, "restoreSessionState", async () => undefined);
+      assert.throws(
+        () => lumine.packages.restoreDocumentStates({}),
+        (error) => error instanceof TypeError && /must be synchronous/.test(error.message),
       );
     });
 
-    it("skips uninitialized packages while replacing the state they will receive", () => {
+    it("skips uninitialized packages while replacing the state they will receive", (t) => {
       const pack = lumine.packages.loadPackage("package-with-serialization");
-      spyOn(pack, "restoreSessionState").and.callThrough();
+      t.mock.method(pack, "restoreSessionState");
       lumine.packages.restoreDocumentStates({ [pack.name]: { someNumber: 99 } });
-      expect(pack.restoreSessionState).not.toHaveBeenCalled();
+      assert.equal(pack.restoreSessionState.mock.callCount(), 0);
       pack.initializeForExternalUse("spec");
-      expect(pack.mainModule.someNumber).toBe(99);
+      assert.equal(pack.mainModule.someNumber, 99);
     });
 
-    it("skips a package generation withdrawn by an earlier recovery hook", async () => {
+    it("skips a package generation withdrawn by an earlier recovery hook", async (t) => {
       const first = await lumine.packages.activatePackage("package-with-serialization");
       const second = await lumine.packages.activatePackage("package-with-deactivate");
       let withdrawn = false;
       const getLoadedPackage = lumine.packages.getLoadedPackage.bind(lumine.packages);
-      spyOn(lumine.packages, "getLoadedPackage").and.callFake((name) =>
+      t.mock.method(lumine.packages, "getLoadedPackage", (name) =>
         withdrawn && name === second.name ? undefined : getLoadedPackage(name),
       );
-      spyOn(first.mainModule, "restoreSessionState").and.callFake(() => {
+      t.mock.method(first.mainModule, "restoreSessionState", () => {
         withdrawn = true;
       });
-      spyOn(second, "restoreSessionState").and.callThrough();
+      t.mock.method(second, "restoreSessionState");
       lumine.packages.restoreDocumentStates({});
-      expect(first.mainModule.restoreSessionState).toHaveBeenCalled();
-      expect(second.restoreSessionState).not.toHaveBeenCalled();
+      assert.notEqual(first.mainModule.restoreSessionState.mock.callCount(), 0);
+      assert.equal(second.restoreSessionState.mock.callCount(), 0);
       withdrawn = false;
     });
   });
 
   describe("::serializeSessionState", () => {
-    it("does not serialize packages that threw an error during activation", async () => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
-      spyOn(console, "warn");
+    it("does not serialize packages that threw an error during activation", async (t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
+      t.mock.method(console, "warn", () => {});
 
       const badPack = lumine.packages.loadPackage("package-that-throws-on-activate");
-      await expectAsync(
-        lumine.packages.activatePackage("package-that-throws-on-activate"),
-      ).toBeRejected();
-      spyOn(badPack.mainModule, "serializeSessionState").and.callThrough();
+      await assert.rejects(lumine.packages.activatePackage("package-that-throws-on-activate"));
+      t.mock.method(badPack.mainModule, "serializeSessionState");
 
       lumine.packages.serializeSessionState();
-      expect(badPack.mainModule.serializeSessionState).not.toHaveBeenCalled();
+      assert.equal(badPack.mainModule.serializeSessionState.mock.callCount(), 0);
     });
 
-    it("rejects an incomplete snapshot when a package cannot serialize", async () => {
+    it("rejects an incomplete snapshot when a package cannot serialize", async (t) => {
       const broken = await lumine.packages.activatePackage("package-with-serialize-error");
       await lumine.packages.activatePackage("package-with-serialization");
-      expect(() => lumine.packages.serializeSessionState()).toThrow();
-      expect(lumine.packages.documentStates["package-with-serialize-error"]).toBeUndefined();
-      spyOn(broken.mainModule, "serializeSessionState").and.returnValue({ recovered: true });
+      assert.throws(() => lumine.packages.serializeSessionState());
+      assert.equal(lumine.packages.documentStates["package-with-serialize-error"], undefined);
+      t.mock.method(broken.mainModule, "serializeSessionState", constant({ recovered: true }));
       lumine.packages.serializeSessionState();
-      expect(lumine.packages.documentStates["package-with-serialization"]).toEqual({
+      assert.deepEqual(lumine.packages.documentStates["package-with-serialization"], {
         someNumber: 1,
       });
     });
@@ -1986,161 +2126,170 @@ describe("PackageManager", () => {
       pack.mainModule.someNumber = 7;
       lumine.packages.setDocumentState("unloaded", { nested: ["saved"] });
       const outgoing = lumine.packages.serializeSessionState();
-      expect(outgoing[pack.name]).toEqual({ someNumber: 7 });
+      assert.deepEqual(outgoing[pack.name], { someNumber: 7 });
       pack.mainModule.someNumber = 9;
       lumine.packages.getDocumentState("unloaded").nested.push("later");
       const current = lumine.packages.serializeSessionState();
-      expect(current[pack.name]).toEqual({ someNumber: 9 });
-      expect(outgoing[pack.name]).toEqual({ someNumber: 7 });
-      expect(outgoing.unloaded).toEqual({ nested: ["saved"] });
-      expect(outgoing).not.toBe(lumine.packages.documentStates);
+      assert.deepEqual(current[pack.name], { someNumber: 9 });
+      assert.deepEqual(outgoing[pack.name], { someNumber: 7 });
+      assert.deepEqual(outgoing.unloaded, { nested: ["saved"] });
+      assert.notEqual(outgoing, lumine.packages.documentStates);
     });
 
-    it("keeps package document text roots through capture and portable restoration", () => {
+    it("keeps package document text roots through capture and portable restoration", (t) => {
       const pack = lumine.packages.loadPackage("package-with-serialization");
       pack.initializeForExternalUse("spec");
       const content = "unsaved notebook source\r\n".repeat(2000);
       const text = new PieceTree(content);
       const state = { cells: [{ sourceSnapshot: text }] };
-      spyOn(pack, "serializeSessionState").and.returnValue(state);
+      t.mock.method(pack, "serializeSessionState", () => state);
 
       const outgoing = lumine.packages.serializeSessionState();
-      expect(outgoing[pack.name]).not.toBe(state);
-      expect(outgoing[pack.name].cells[0].sourceSnapshot).toBe(text);
+      assert.notEqual(outgoing[pack.name], state);
+      assert.equal(outgoing[pack.name].cells[0].sourceSnapshot, text);
 
       const portable = JSON.parse(JSON.stringify(portableSessionSnapshot(outgoing)));
-      expect(portable[pack.name].cells[0].sourceSnapshot.type).toBe("LumineText");
-      const restore = spyOn(pack, "restoreSessionState");
+      assert.equal(portable[pack.name].cells[0].sourceSnapshot.type, "LumineText");
+      const restore = t.mock.method(pack, "restoreSessionState", () => {});
       lumine.packages.restoreDocumentStates(portable);
 
-      const [restored] = restore.calls.argsFor(0);
+      const [restored] = restore.mock.calls[0].arguments;
       const restoredText = restored.cells[0].sourceSnapshot;
-      expect(restoredText instanceof PieceTree).toBe(true);
-      expect(restoredText.toString()).toBe(content);
-      expect(lumine.packages.getDocumentState(pack.name)).toBe(restored);
+      assert.equal(restoredText instanceof PieceTree, true);
+      assert.equal(restoredText.toString(), content);
+      assert.equal(lumine.packages.getDocumentState(pack.name), restored);
     });
   });
 
   describe("::deactivatePackages()", () => {
-    it("publishes menu removals once after all package teardown finishes", async () => {
+    it("publishes menu removals once after all package teardown finishes", async (t) => {
       const first = await lumine.packages.activatePackage("package-with-deactivate");
       const second = await lumine.packages.activatePackage("package-with-serialization");
       first.activationDisposables.add(lumine.menu.add([{ label: "Bulk teardown first" }]));
       second.activationDisposables.add(lumine.menu.add([{ label: "Bulk teardown second" }]));
       let finish, started;
       const teardownStarted = new Promise((resolve) => (started = resolve));
-      spyOn(first.mainModule, "deactivate").and.callFake(() => {
+      t.mock.method(first.mainModule, "deactivate", () => {
         started();
         return new Promise((resolve) => (finish = resolve));
       });
-      const changed = jasmine.createSpy("changed");
+      const changed = t.mock.fn();
       const subscription = lumine.menu.onDidChange(changed);
       const deactivation = lumine.packages.deactivatePackages();
       try {
         await teardownStarted;
-        expect(changed).not.toHaveBeenCalled();
-        expect(
+        assert.equal(changed.mock.callCount(), 0);
+        assert.equal(
           lumine.menu.getTemplate().some((item) => item.label.startsWith("Bulk teardown")),
-        ).toBe(false);
+          false,
+        );
       } finally {
         finish();
         await deactivation;
         subscription.dispose();
       }
-      expect(changed).toHaveBeenCalledOnceWith(lumine.menu.getTemplate());
-      expect(lumine.packages.isPackageActive(first.name)).toBe(false);
-      expect(lumine.packages.isPackageActive(second.name)).toBe(false);
+      assert.deepEqual(
+        changed.mock.calls.map((call) => call.arguments),
+        [[lumine.menu.getTemplate()]],
+      );
+      assert.equal(lumine.packages.isPackageActive(first.name), false);
+      assert.equal(lumine.packages.isPackageActive(second.name), false);
     });
 
-    it("deactivates all packages but does not serialize them", async () => {
+    it("deactivates all packages but does not serialize them", async (t) => {
       const pack1 = await lumine.packages.activatePackage("package-with-deactivate");
       const pack2 = await lumine.packages.activatePackage("package-with-serialization");
 
-      spyOn(pack1.mainModule, "deactivate");
-      spyOn(pack2.mainModule, "serializeSessionState");
+      t.mock.method(pack1.mainModule, "deactivate", () => {});
+      t.mock.method(pack2.mainModule, "serializeSessionState", () => {});
       await lumine.packages.deactivatePackages();
-      expect(pack1.mainModule.deactivate).toHaveBeenCalled();
-      expect(pack2.mainModule.serializeSessionState).not.toHaveBeenCalled();
+      assert.notEqual(pack1.mainModule.deactivate.mock.callCount(), 0);
+      assert.equal(pack2.mainModule.serializeSessionState.mock.callCount(), 0);
     });
 
     // The window is going away, and the main process is waiting on the reply
     // before it may reload or close it. A package that will not finish gets
     // left behind rather than holding that open for good.
-    it("bounds teardown even when the hidden document's timers do not advance", async () => {
+    it("bounds teardown even when the hidden document's timers do not advance", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-deactivate");
       const other = await lumine.packages.activatePackage("package-with-serialization");
       let finishDeactivation;
-      spyOn(pack.mainModule, "deactivate").and.returnValue(
-        new Promise((resolve) => (finishDeactivation = resolve)),
+      t.mock.method(
+        pack.mainModule,
+        "deactivate",
+        constant(new Promise((resolve) => (finishDeactivation = resolve))),
       );
-      spyOn(console, "warn");
+      t.mock.method(console, "warn", () => {});
 
       const deactivation = lumine.packages.deactivatePackages({ timeout: 20 });
       await deactivation;
 
-      expect(console.warn.calls.argsFor(0)[0]).toContain("package-with-deactivate");
+      assert.ok(console.warn.mock.calls[0].arguments[0].includes("package-with-deactivate"));
       // It stops being publicly active immediately even though its cleanup is
       // still running in the background.
-      expect(lumine.packages.isPackageActive("package-with-deactivate")).toBe(false);
-      expect(lumine.packages.getPackageLifecycleState("package-with-deactivate")).toBe(
+      assert.equal(lumine.packages.isPackageActive("package-with-deactivate"), false);
+      assert.equal(
+        lumine.packages.getPackageLifecycleState("package-with-deactivate"),
         "deactivating",
       );
-      expect(lumine.packages.isPackageActive(other.name)).toBe(false);
+      assert.equal(lumine.packages.isPackageActive(other.name), false);
 
       finishDeactivation();
       await lumine.packages.deactivatePackage(pack.name);
-      expect(lumine.packages.getPackageLifecycleState("package-with-deactivate")).toBe("loaded");
+      assert.equal(lumine.packages.getPackageLifecycleState("package-with-deactivate"), "loaded");
     });
 
     // One package refusing to deactivate must not answer for the rest: the
     // reply this feeds decides whether the window may unload at all. Spied on
     // the {Package} rather than its main module to cover rejection from any
     // stage of teardown.
-    it("deactivates the rest when one rejects", async () => {
+    it("deactivates the rest when one rejects", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-deactivate");
       const other = await lumine.packages.activatePackage("package-with-serialization");
-      spyOn(pack, "deactivate").and.returnValue(Promise.reject(new Error("nope")));
-      spyOn(console, "error");
+      t.mock.method(pack, "deactivate", constant(Promise.reject(new Error("nope"))));
+      t.mock.method(console, "error", () => {});
 
       await lumine.packages.deactivatePackages();
 
-      expect(console.error).toHaveBeenCalled();
-      expect(lumine.packages.isPackageActive(other.name)).toBe(false);
-      expect(lumine.packages.isPackageActive(pack.name)).toBe(false);
+      assert.notEqual(console.error.mock.callCount(), 0);
+      assert.equal(lumine.packages.isPackageActive(other.name), false);
+      assert.equal(lumine.packages.isPackageActive(pack.name), false);
     });
   });
 
   describe("::deactivatePackage() serialization", () => {
-    it("honors the public serialize option", async () => {
+    it("honors the public serialize option", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-serialization");
-      spyOn(pack.mainModule, "serializeSessionState").and.callThrough();
+      t.mock.method(pack.mainModule, "serializeSessionState");
 
       await lumine.packages.deactivatePackage(pack.name, { serialize: false });
 
-      expect(pack.mainModule.serializeSessionState).not.toHaveBeenCalled();
+      assert.equal(pack.mainModule.serializeSessionState.mock.callCount(), 0);
     });
   });
 
   describe("::deactivatePackage(id)", () => {
-    afterEach(async () => lumine.packages.unloadPackages());
+    afterEach(async () => {
+      return lumine.packages.unloadPackages();
+    });
 
-    it("calls `deactivate` on the package's main module if activate was successful", async () => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
+    it("calls `deactivate` on the package's main module if activate was successful", async (t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
 
       const pack = await lumine.packages.activatePackage("package-with-deactivate");
-      expect(lumine.packages.isPackageActive("package-with-deactivate")).toBeTruthy();
-      spyOn(pack.mainModule, "deactivate").and.callThrough();
+      assert.ok(lumine.packages.isPackageActive("package-with-deactivate"));
+      t.mock.method(pack.mainModule, "deactivate");
 
       await lumine.packages.deactivatePackage("package-with-deactivate");
-      expect(pack.mainModule.deactivate).toHaveBeenCalled();
-      expect(lumine.packages.isPackageActive("package-with-module")).toBeFalsy();
+      assert.notEqual(pack.mainModule.deactivate.mock.callCount(), 0);
+      assert.ok(!lumine.packages.isPackageActive("package-with-module"));
     });
 
     it("rolls a failed activation back to loaded", async () => {
       const pack = lumine.packages.loadPackage("package-that-throws-on-activate");
-      await expectAsync(lumine.packages.activatePackage(pack.name)).toBeRejected();
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
-      expect(lumine.packages.isPackageActive(pack.name)).toBe(false);
+      await assert.rejects(lumine.packages.activatePackage(pack.name));
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
+      assert.equal(lumine.packages.isPackageActive(pack.name), false);
     });
 
     for (const listenerThrows of [false, true]) {
@@ -2150,63 +2299,64 @@ describe("PackageManager", () => {
         const subscription = lumine.packages.onDidDeactivatePackage((deactivatedPackage) => {
           if (deactivatedPackage !== pack) return;
           subscription.dispose();
-          expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
-          expect(lumine.packages.getActivePackages()).not.toContain(pack);
+          assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
+          assert.ok(!lumine.packages.getActivePackages().includes(pack));
           reactivation = lumine.packages.activatePackage(pack.name);
           if (listenerThrows) throw new Error("Deactivation listener failed");
         });
 
         const deactivation = lumine.packages.deactivatePackage(pack.name);
         if (listenerThrows) {
-          await expectAsync(deactivation).toBeRejectedWithError("Deactivation listener failed");
+          await assert.rejects(deactivation, { message: "Deactivation listener failed" });
         } else {
           await deactivation;
         }
         await reactivation;
 
-        expect(lumine.packages.getActivePackage(pack.name)).toBe(pack);
-        expect(lumine.packages.getActivePackages()).toContain(pack);
+        assert.equal(lumine.packages.getActivePackage(pack.name), pack);
+        assert.ok(lumine.packages.getActivePackages().includes(pack));
       });
     }
 
-    it("preserves reactivation from a failed activation's rollback listener", async () => {
+    it("preserves reactivation from a failed activation's rollback listener", async (t) => {
       const pack = lumine.packages.loadPackage("package-with-deactivate");
       const activationError = new Error("First activation failed");
       const activateMain = pack.activateMain.bind(pack);
       let firstActivation = true;
-      spyOn(pack, "activateMain").and.callFake((...args) => {
+      t.mock.method(pack, "activateMain", (...args) => {
         if (firstActivation) {
           firstActivation = false;
           throw activationError;
         }
         return activateMain(...args);
       });
-      spyOn(pack, "handleError");
+      t.mock.method(pack, "handleError", () => {});
       let reactivation;
       const subscription = lumine.packages.onDidDeactivatePackage((deactivatedPackage) => {
         if (deactivatedPackage !== pack) return;
         subscription.dispose();
-        expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
-        expect(lumine.packages.getActivePackages()).not.toContain(pack);
+        assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
+        assert.ok(!lumine.packages.getActivePackages().includes(pack));
         reactivation = lumine.packages.activatePackage(pack.name);
       });
 
-      await expectAsync(lumine.packages.activatePackage(pack.name)).toBeRejectedWith(
-        activationError,
+      await assert.rejects(
+        lumine.packages.activatePackage(pack.name),
+        (thrown) => thrown === activationError,
       );
       await reactivation;
 
-      expect(lumine.packages.getActivePackage(pack.name)).toBe(pack);
-      expect(lumine.packages.getActivePackages()).toContain(pack);
+      assert.equal(lumine.packages.getActivePackage(pack.name), pack);
+      assert.ok(lumine.packages.getActivePackages().includes(pack));
     });
 
-    it("tears down a self-cancelled activation once when its bootstrap also throws", async () => {
+    it("tears down a self-cancelled activation once when its bootstrap also throws", async (t) => {
       const pack = lumine.packages.loadPackage("package-with-deactivate");
       const activateMain = pack.activateMain.bind(pack);
       let firstActivation = true;
       let deactivation, reactivation, finishTeardown;
       let teardownCalls = 0;
-      spyOn(pack, "activateMain").and.callFake((...args) => {
+      t.mock.method(pack, "activateMain", (...args) => {
         if (firstActivation) {
           firstActivation = false;
           deactivation = lumine.packages.deactivatePackage(pack.name, { serialize: false });
@@ -2214,12 +2364,12 @@ describe("PackageManager", () => {
         }
         return activateMain(...args);
       });
-      spyOn(pack, "deactivate").and.callFake(() => {
+      t.mock.method(pack, "deactivate", () => {
         teardownCalls++;
         if (teardownCalls > 1) return Promise.resolve();
         return new Promise((resolve) => (finishTeardown = resolve));
       });
-      spyOn(pack, "handleError");
+      t.mock.method(pack, "handleError", () => {});
       let deactivationEvents = 0;
       const subscription = lumine.packages.onDidDeactivatePackage((deactivatedPackage) => {
         if (deactivatedPackage !== pack) return;
@@ -2227,60 +2377,68 @@ describe("PackageManager", () => {
         if (deactivationEvents === 1) reactivation = lumine.packages.activatePackage(pack.name);
       });
 
-      await expectAsync(lumine.packages.activatePackage(pack.name)).toBeRejectedWith(
-        jasmine.objectContaining({ code: "PACKAGE_ACTIVATION_CANCELLED" }),
-      );
-      expect(teardownCalls).toBe(1);
+      await assert.rejects(lumine.packages.activatePackage(pack.name), {
+        code: "PACKAGE_ACTIVATION_CANCELLED",
+      });
+      assert.equal(teardownCalls, 1);
       finishTeardown();
       await deactivation;
       await reactivation;
 
-      expect(deactivationEvents).toBe(1);
-      expect(lumine.packages.getActivePackage(pack.name)).toBe(pack);
-      expect(lumine.packages.getActivePackages()).toContain(pack);
+      assert.equal(deactivationEvents, 1);
+      assert.equal(lumine.packages.getActivePackage(pack.name), pack);
+      assert.ok(lumine.packages.getActivePackages().includes(pack));
       subscription.dispose();
     });
 
     for (const resourcesFail of [false, true]) {
-      it(`finishes deactivation after an activation observer throws and resources ${resourcesFail ? "reject" : "resolve"}`, async () => {
+      it(`finishes deactivation after an activation observer throws and resources ${resourcesFail ? "reject" : "resolve"}`, async (t) => {
         const pack = lumine.packages.loadPackage("package-with-deactivate");
         let finishResources;
         const resourceError = new Error("Resource discovery failed");
-        spyOn(pack, "loadGrammars").and.returnValue(
-          new Promise((resolve, reject) => {
-            finishResources = () => (resourcesFail ? reject(resourceError) : resolve());
-          }),
+        t.mock.method(
+          pack,
+          "loadGrammars",
+          constant(
+            new Promise((resolve, reject) => {
+              finishResources = () => (resourcesFail ? reject(resourceError) : resolve());
+            }),
+          ),
         );
-        spyOn(pack, "deactivate").and.callThrough();
-        spyOn(pack, "handleError");
+        t.mock.method(pack, "deactivate");
+        t.mock.method(pack, "handleError", () => {});
         const subscription = lumine.packages.onDidActivatePackage((activatedPackage) => {
           if (activatedPackage !== pack) return;
           subscription.dispose();
           throw new Error("Activation observer failed");
         });
 
-        expect(() => lumine.packages.activatePackage(pack.name)).toThrowError(
-          "Activation observer failed",
-        );
+        assert.throws(() => lumine.packages.activatePackage(pack.name), {
+          message: "Activation observer failed",
+        });
         const deactivation = lumine.packages.deactivatePackage(pack.name, { serialize: false });
         await Promise.resolve();
-        expect(pack.deactivate).not.toHaveBeenCalled();
+        assert.equal(pack.deactivate.mock.callCount(), 0);
         finishResources();
         await deactivation;
 
-        expect(pack.deactivate).toHaveBeenCalledTimes(1);
-        expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
-        expect(lumine.packages.getActivePackages()).not.toContain(pack);
+        assert.equal(pack.deactivate.mock.callCount(), 1);
+        assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
+        assert.ok(!lumine.packages.getActivePackages().includes(pack));
         if (resourcesFail) {
-          expect(pack.handleError).toHaveBeenCalledWith(
-            `Failed to finish loading the ${pack.name} package resources`,
-            resourceError,
+          assert.ok(
+            pack.handleError.mock.calls.some((call) =>
+              isDeepStrictEqual(call.arguments, [
+                `Failed to finish loading the ${pack.name} package resources`,
+                resourceError,
+              ]),
+            ),
           );
         }
       });
     }
 
-    it("does not withdraw a replacement package when an old generation finishes deactivating", async () => {
+    it("does not withdraw a replacement package when an old generation finishes deactivating", async (t) => {
       const manager = new PackageManager({});
       let finishTeardown;
       const pack = {
@@ -2290,7 +2448,7 @@ describe("PackageManager", () => {
         disposeProvidedServices() {},
         disposeActivationEntryPoints() {},
         deactivate: () => new Promise((resolve) => (finishTeardown = resolve)),
-        finishDeactivation: jasmine.createSpy("finishDeactivation"),
+        finishDeactivation: t.mock.fn(),
       };
       const record = manager.registerPackageLifecycle(pack);
       manager.loadedPackages[pack.name] = pack;
@@ -2306,77 +2464,77 @@ describe("PackageManager", () => {
       finishTeardown();
       await deactivation;
 
-      expect(pack.finishDeactivation).toHaveBeenCalledTimes(1);
-      expect(manager.getActivePackage(pack.name)).toBe(replacement);
-      expect(manager.getActivePackages()).toEqual([replacement]);
+      assert.equal(pack.finishDeactivation.mock.callCount(), 1);
+      assert.equal(manager.getActivePackage(pack.name), replacement);
+      assert.deepEqual(manager.getActivePackages(), [replacement]);
     });
 
     it("propagates a main module's deactivate exception after finalizing the lifecycle", async () => {
       const pack = await lumine.packages.activatePackage("package-that-throws-on-deactivate");
-      await expectAsync(lumine.packages.deactivatePackage(pack.name)).toBeRejectedWithError(
-        "Top that",
-      );
-      expect(pack.mainInitialized).toBe(false);
-      expect(pack.mainActivated).toBe(false);
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
-      expect(lumine.packages.isPackageActive(pack.name)).toBe(false);
+      await assert.rejects(lumine.packages.deactivatePackage(pack.name), { message: "Top that" });
+      assert.equal(pack.mainInitialized, false);
+      assert.equal(pack.mainActivated, false);
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
+      assert.equal(lumine.packages.isPackageActive(pack.name), false);
     });
 
     // Nothing retries a failed teardown, so a package left listed
     // as active would stay that way for the session — refused by
     // `unloadPackage` and handed straight back by `activatePackage`.
-    it("stops treating a package as active when deactivation itself fails", async () => {
+    it("stops treating a package as active when deactivation itself fails", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-deactivate");
       const deactivated = [];
       const subscription = lumine.packages.onDidDeactivatePackage((p) => deactivated.push(p.name));
-      spyOn(pack, "deactivate").and.throwError("nope");
+      t.mock.method(pack, "deactivate", () => {
+        throw new Error("nope");
+      });
 
-      await expectAsync(lumine.packages.deactivatePackage(pack.name)).toBeRejected();
+      await assert.rejects(lumine.packages.deactivatePackage(pack.name));
 
-      expect(lumine.packages.isPackageActive(pack.name)).toBe(false);
-      expect(deactivated).toContain(pack.name);
+      assert.equal(lumine.packages.isPackageActive(pack.name), false);
+      assert.ok(deactivated.includes(pack.name));
       subscription.dispose();
       // No longer refused, which is the state this is really about.
       await lumine.packages.unloadPackage(pack.name);
     });
 
-    it("keeps the activation signal alive until its generation is deactivated", async () => {
+    it("keeps the activation signal alive until its generation is deactivated", async (t) => {
       const pack = lumine.packages.loadPackage("package-with-view-providers");
       pack.requireMainModule();
       let activationSignal;
-      spyOn(pack.mainModule, "activate").and.callFake(({ signal }) => {
+      t.mock.method(pack.mainModule, "activate", ({ signal }) => {
         activationSignal = signal;
       });
       await lumine.packages.activatePackage(pack.name);
-      expect(activationSignal.aborted).toBe(false);
+      assert.equal(activationSignal.aborted, false);
 
       await lumine.packages.deactivatePackage(pack.name);
 
-      expect(activationSignal.aborted).toBe(true);
+      assert.equal(activationSignal.aborted, true);
     });
 
-    it("shares teardown ownership before calling a reentrant serializer", async () => {
+    it("shares teardown ownership before calling a reentrant serializer", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-serialization");
       let reentrantDeactivation;
-      spyOn(pack.mainModule, "serializeSessionState").and.callFake(() => {
+      t.mock.method(pack.mainModule, "serializeSessionState", () => {
         reentrantDeactivation = lumine.packages.deactivatePackage(pack.name);
         return { someNumber: 77 };
       });
-      spyOn(pack, "deactivate").and.callThrough();
+      t.mock.method(pack, "deactivate");
 
       await lumine.packages.deactivatePackage(pack.name);
       await reentrantDeactivation;
 
-      expect(pack.mainModule.serializeSessionState).toHaveBeenCalledTimes(1);
-      expect(pack.deactivate).toHaveBeenCalledTimes(1);
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
+      assert.equal(pack.mainModule.serializeSessionState.mock.callCount(), 1);
+      assert.equal(pack.deactivate.mock.callCount(), 1);
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
     });
 
-    it("preserves main teardown and observer failures while withdrawing the active package", async () => {
+    it("preserves main teardown and observer failures while withdrawing the active package", async (t) => {
       const pack = await lumine.packages.activatePackage("package-with-view-providers");
       const primary = new Error("Main teardown failed");
       const observer = new Error("Deactivation observer failed");
-      spyOn(pack.mainModule, "deactivate").and.callFake(() => {
+      t.mock.method(pack.mainModule, "deactivate", () => {
         throw primary;
       });
       const subscription = lumine.packages.onDidDeactivatePackage((deactivated) => {
@@ -2385,35 +2543,37 @@ describe("PackageManager", () => {
 
       const failure = await lumine.packages.deactivatePackage(pack.name).catch((error) => error);
 
-      expect(failure.errors).toEqual([primary, observer]);
-      expect(failure.cause).toBe(primary);
-      expect(lumine.packages.getPackageLifecycleState(pack.name)).toBe("loaded");
-      expect(lumine.packages.isPackageActive(pack.name)).toBe(false);
+      assert.deepEqual(failure.errors, [primary, observer]);
+      assert.equal(failure.cause, primary);
+      assert.equal(lumine.packages.getPackageLifecycleState(pack.name), "loaded");
+      assert.equal(lumine.packages.isPackageActive(pack.name), false);
       subscription.dispose();
     });
 
     it("removes the package's grammars", async () => {
       await lumine.packages.activatePackage("package-with-grammars");
       await lumine.packages.deactivatePackage("package-with-grammars");
-      expect(lumine.grammars.selectGrammar("a.alot").name).toBe("None");
-      expect(lumine.grammars.selectGrammar("a.alittle").name).toBe("None");
+      assert.equal(lumine.grammars.selectGrammar("a.alot").name, "None");
+      assert.equal(lumine.grammars.selectGrammar("a.alittle").name, "None");
     });
 
     it("removes the package's keymaps", async () => {
       await lumine.packages.activatePackage("package-with-keymaps");
       await lumine.packages.deactivatePackage("package-with-keymaps");
-      expect(
+      assert.equal(
         lumine.keymaps.findKeyBindings({
           keystrokes: "ctrl-z",
           target: createTestElement("test-1"),
-        }),
-      ).toHaveLength(0);
-      expect(
+        }).length,
+        0,
+      );
+      assert.equal(
         lumine.keymaps.findKeyBindings({
           keystrokes: "ctrl-z",
           target: createTestElement("test-2"),
-        }),
-      ).toHaveLength(0);
+        }).length,
+        0,
+      );
     });
 
     it("removes the package's stylesheets", async () => {
@@ -2421,31 +2581,33 @@ describe("PackageManager", () => {
       await lumine.packages.deactivatePackage("package-with-styles");
 
       const one =
-        require.resolve("./fixtures/packages/package-with-style-sheets-manifest/styles/1.css");
+        require.resolve("../../spec/fixtures/packages/package-with-style-sheets-manifest/styles/1.css");
       const two =
-        require.resolve("./fixtures/packages/package-with-style-sheets-manifest/styles/2.css");
+        require.resolve("../../spec/fixtures/packages/package-with-style-sheets-manifest/styles/2.css");
       const three =
-        require.resolve("./fixtures/packages/package-with-style-sheets-manifest/styles/3.css");
-      expect(lumine.themes.stylesheetElementForId(one)).not.toExist();
-      expect(lumine.themes.stylesheetElementForId(two)).not.toExist();
-      expect(lumine.themes.stylesheetElementForId(three)).not.toExist();
+        require.resolve("../../spec/fixtures/packages/package-with-style-sheets-manifest/styles/3.css");
+      assert.ok(!lumine.themes.stylesheetElementForId(one));
+      assert.ok(!lumine.themes.stylesheetElementForId(two));
+      assert.ok(!lumine.themes.stylesheetElementForId(three));
     });
 
     it("removes the package's scoped-properties", async () => {
       const pack = await lumine.packages.activatePackage("package-with-settings");
       await pack.settingsPromise;
-      expect(
+      assert.equal(
         lumine.config.get("editor.commentStart", {
           scope: [".source.omg"],
         }),
-      ).toBe("//");
+        "//",
+      );
 
       await lumine.packages.deactivatePackage("package-with-settings");
-      expect(
+      assert.equal(
         lumine.config.get("editor.commentStart", {
           scope: [".source.omg"],
         }),
-      ).toBeUndefined();
+        undefined,
+      );
     });
 
     it("invokes ::onDidDeactivatePackage listeners with the deactivated package", async () => {
@@ -2457,69 +2619,67 @@ describe("PackageManager", () => {
       });
 
       await lumine.packages.deactivatePackage("package-with-main");
-      expect(deactivatedPackage.name).toBe("package-with-main");
+      assert.equal(deactivatedPackage.name, "package-with-main");
     });
   });
 
   describe("::activate()", () => {
-    beforeEach(() => {
-      spyOn(lumine.window, "isSpecMode").and.returnValue(false);
-      jasmine.snapshotDeprecations();
-      spyOn(console, "warn");
+    beforeEach((t) => {
+      t.mock.method(lumine.window, "isSpecMode", () => false);
+      snapshotDeprecations();
+      t.mock.method(console, "warn", () => {});
       lumine.packages.loadPackages();
 
       const loadedPackages = lumine.packages.getLoadedPackages();
-      expect(loadedPackages.length).toBeGreaterThan(0);
+      assert.ok(loadedPackages.length > 0);
     });
 
     afterEach(async () => {
       await lumine.packages.deactivatePackages();
       await lumine.packages.unloadPackages();
-      jasmine.restoreDeprecationsSnapshot();
+      restoreDeprecationsSnapshot();
     });
 
-    it("sets hasActivatedInitialPackages", async () => {
-      jasmine.useRealClock();
-      spyOn(lumine.styles, "getUserStyleSheetPath").and.returnValue(null);
-      spyOn(lumine.packages, "activatePackages");
-      expect(lumine.packages.hasActivatedInitialPackages()).toBe(false);
+    it("sets hasActivatedInitialPackages", async (t) => {
+      t.mock.method(lumine.styles, "getUserStyleSheetPath", () => null);
+      t.mock.method(lumine.packages, "activatePackages", () => {});
+      assert.equal(lumine.packages.hasActivatedInitialPackages(), false);
 
       await lumine.packages.activate();
-      expect(lumine.packages.hasActivatedInitialPackages()).toBe(true);
+      assert.equal(lumine.packages.hasActivatedInitialPackages(), true);
     });
 
-    it("activates all the packages, and none of the themes", () => {
-      const packageActivator = spyOn(lumine.packages, "activatePackages");
-      const themeActivator = spyOn(lumine.themes, "activatePackages");
+    it("activates all the packages, and none of the themes", (t) => {
+      const packageActivator = t.mock.method(lumine.packages, "activatePackages", () => {});
+      const themeActivator = t.mock.method(lumine.themes, "activatePackages", () => {});
 
       lumine.packages.activate();
 
-      expect(packageActivator).toHaveBeenCalled();
-      expect(themeActivator).toHaveBeenCalled();
+      assert.notEqual(packageActivator.mock.callCount(), 0);
+      assert.notEqual(themeActivator.mock.callCount(), 0);
 
-      const packages = packageActivator.calls.mostRecent().args[0];
+      const packages = packageActivator.mock.calls.at(-1).arguments[0];
       for (let pack of packages) {
-        expect(pack.getType()).toBe("lumine");
+        assert.equal(pack.getType(), "lumine");
       }
 
-      const themes = themeActivator.calls.mostRecent().args[0];
-      themes.map((theme) => expect(["theme"]).toContain(theme.getType()));
+      const themes = themeActivator.mock.calls.at(-1).arguments[0];
+      themes.map((theme) => assert.ok(["theme"].includes(theme.getType())));
     });
 
-    it("calls callbacks registered with ::onDidActivateInitialPackages", async () => {
-      jasmine.useRealClock();
+    it("calls callbacks registered with ::onDidActivateInitialPackages", async (t) => {
       const package1 = lumine.packages.loadPackage("package-with-main");
       const package2 = lumine.packages.loadPackage("package-with-index");
       const package3 = lumine.packages.loadPackage("package-with-main");
-      spyOn(lumine.packages, "getLoadedPackages").and.returnValue([package1, package2, package3]);
-      spyOn(lumine.themes, "activatePackages");
+      t.mock.method(lumine.packages, "getLoadedPackages", constant([package1, package2, package3]));
+      t.mock.method(lumine.themes, "activatePackages", () => {});
 
       await lumine.packages.activate();
 
-      jasmine.unspy(lumine.packages, "getLoadedPackages");
-      expect(lumine.packages.getActivePackages().includes(package1)).toBe(true);
-      expect(lumine.packages.getActivePackages().includes(package2)).toBe(true);
-      expect(lumine.packages.getActivePackages().includes(package3)).toBe(true);
+      lumine.packages.getLoadedPackages.mock.restore();
+      assert.equal(lumine.packages.getActivePackages().includes(package1), true);
+      assert.equal(lumine.packages.getActivePackages().includes(package2), true);
+      assert.equal(lumine.packages.getActivePackages().includes(package3), true);
     });
   });
 
@@ -2530,8 +2690,8 @@ describe("PackageManager", () => {
 
       lumine.packages.reorderActivePackages([pack.name]);
 
-      expect(lumine.packages.getActivePackages()).toContain(pack);
-      expect(lumine.packages.activePackages[pack.name].stale).toBeUndefined();
+      assert.ok(lumine.packages.getActivePackages().includes(pack));
+      assert.equal(lumine.packages.activePackages[pack.name].stale, undefined);
     });
   });
 
@@ -2541,14 +2701,14 @@ describe("PackageManager", () => {
         const packageName = "package-with-main";
         lumine.config.pushAtKeyPath("core.disabledPackages", packageName);
         lumine.packages.observeDisabledPackages();
-        expect(lumine.config.transactDepth).toBe(0);
-        expect(lumine.config.get("core.disabledPackages")).toContain(packageName);
+        assert.equal(lumine.config.transactDepth, 0);
+        assert.ok(lumine.config.get("core.disabledPackages").includes(packageName));
 
         const pack = await lumine.packages.enablePackage(packageName);
 
-        expect(lumine.packages.getLoadedPackages()).toContain(pack);
-        expect(lumine.packages.getActivePackages()).toContain(pack);
-        expect(lumine.config.get("core.disabledPackages")).not.toContain(packageName);
+        assert.ok(lumine.packages.getLoadedPackages().includes(pack));
+        assert.ok(lumine.packages.getActivePackages().includes(pack));
+        assert.ok(!lumine.config.get("core.disabledPackages").includes(packageName));
       });
 
       it("disables an enabled package", async () => {
@@ -2556,66 +2716,57 @@ describe("PackageManager", () => {
         const pack = await lumine.packages.activatePackage(packageName);
 
         lumine.packages.observeDisabledPackages();
-        expect(lumine.config.get("core.disabledPackages")).not.toContain(packageName);
+        assert.ok(!lumine.config.get("core.disabledPackages").includes(packageName));
         await lumine.packages.disablePackage(packageName);
 
-        expect(lumine.packages.getActivePackages()).not.toContain(pack);
-        expect(lumine.config.get("core.disabledPackages")).toContain(packageName);
+        assert.ok(!lumine.packages.getActivePackages().includes(pack));
+        assert.ok(lumine.config.get("core.disabledPackages").includes(packageName));
       });
 
-      it("returns null if the package cannot be loaded", async () => {
-        spyOn(console, "warn");
-        expect(await lumine.packages.enablePackage("this-doesnt-exist")).toBeNull();
-        expect(console.warn.calls.count()).toBe(1);
+      it("returns null if the package cannot be loaded", async (t) => {
+        t.mock.method(console, "warn", () => {});
+        assert.equal(await lumine.packages.enablePackage("this-doesnt-exist"), null);
+        assert.equal(console.warn.mock.callCount(), 1);
       });
 
       it("does not disable an already disabled package", async () => {
         const packageName = "package-with-main";
         lumine.config.pushAtKeyPath("core.disabledPackages", packageName);
         lumine.packages.observeDisabledPackages();
-        expect(lumine.config.get("core.disabledPackages")).toContain(packageName);
+        assert.ok(lumine.config.get("core.disabledPackages").includes(packageName));
 
         await lumine.packages.disablePackage(packageName);
         const packagesDisabled = lumine.config
           .get("core.disabledPackages")
           .filter((pack) => pack === packageName);
-        expect(packagesDisabled.length).toEqual(1);
+        assert.deepEqual(packagesDisabled.length, 1);
       });
     });
 
     describe("with themes", () => {
       beforeEach(async () => {
-        jasmine.useRealClock();
         await lumine.themes.activateThemes();
       });
       afterEach(async () => {
-        jasmine.useRealClock();
         await lumine.themes.deactivateThemes();
       });
 
       it("enables and disables a theme", async () => {
-        jasmine.useRealClock();
         const packageName = "theme-with-package-file";
-        expect(lumine.config.get(lumine.themes.getActiveThemesKeyPath())).not.toContain(
-          packageName,
-        );
-        expect(lumine.config.get("core.disabledPackages")).not.toContain(packageName);
+        assert.ok(!lumine.config.get(lumine.themes.getActiveThemesKeyPath()).includes(packageName));
+        assert.ok(!lumine.config.get("core.disabledPackages").includes(packageName));
 
         const pack = await lumine.packages.enablePackage(packageName);
-        expect(lumine.packages.isPackageActive(packageName)).toBe(true);
-        expect(lumine.config.get(lumine.themes.getActiveThemesKeyPath())).toContain(packageName);
-        expect(lumine.config.get("core.disabledPackages")).not.toContain(packageName);
+        assert.equal(lumine.packages.isPackageActive(packageName), true);
+        assert.ok(lumine.config.get(lumine.themes.getActiveThemesKeyPath()).includes(packageName));
+        assert.ok(!lumine.config.get("core.disabledPackages").includes(packageName));
 
         await lumine.packages.disablePackage(packageName);
 
-        expect(lumine.packages.getActivePackages()).not.toContain(pack);
-        expect(lumine.config.get(lumine.themes.getActiveThemesKeyPath())).not.toContain(
-          packageName,
-        );
-        expect(lumine.config.get(lumine.themes.getActiveThemesKeyPath())).not.toContain(
-          packageName,
-        );
-        expect(lumine.config.get("core.disabledPackages")).not.toContain(packageName);
+        assert.ok(!lumine.packages.getActivePackages().includes(pack));
+        assert.ok(!lumine.config.get(lumine.themes.getActiveThemesKeyPath()).includes(packageName));
+        assert.ok(!lumine.config.get(lumine.themes.getActiveThemesKeyPath()).includes(packageName));
+        assert.ok(!lumine.config.get("core.disabledPackages").includes(packageName));
       });
     });
   });
@@ -2623,7 +2774,7 @@ describe("PackageManager", () => {
   describe("::getAvailablePackageNames", () => {
     it("detects a symlinked package", () => {
       const packageSymLinkedSource = path.join(
-        __dirname,
+        require("node:path").resolve(__dirname, "../../spec"),
         "fixtures",
         "packages",
         "folder",
@@ -2633,7 +2784,8 @@ describe("PackageManager", () => {
       // The fixture must be a real directory: a junction to a missing target is
       // not enumerated, so without this the symptom is an unexplained empty
       // result rather than the missing fixture.
-      expect(fs.isDirectorySync(packageSymLinkedSource)).toBe(
+      assert.equal(
+        fs.isDirectorySync(packageSymLinkedSource),
         true,
         `the ${path.basename(packageSymLinkedSource)} fixture is missing from the checkout`,
       );
@@ -2644,7 +2796,7 @@ describe("PackageManager", () => {
       fs.symlinkSync(packageSymLinkedSource, destination, "junction");
       try {
         const availablePackages = lumine.packages.getAvailablePackageNames();
-        expect(availablePackages.includes("package-symlinked")).toBe(true);
+        assert.equal(availablePackages.includes("package-symlinked"), true);
       } finally {
         removeLink(destination);
       }
@@ -2702,11 +2854,11 @@ describe("PackageManager", () => {
         fs.removeSync(directory);
       };
       try {
-        expect(lumine.packages.resolvePackagePath(relative)).toBe(directory);
-        expect(lumine.packages.inventory.describePackagePath(relative).path).toBe(directory);
+        assert.equal(lumine.packages.resolvePackagePath(relative), directory);
+        assert.equal(lumine.packages.inventory.describePackagePath(relative).path, directory);
         const pack = await lumine.packages.activatePackage(relative);
-        expect(pack.path).toBe(directory);
-        expect(pack.mainModule.value).toBe(42);
+        assert.equal(pack.path, directory);
+        assert.equal(pack.mainModule.value, 42);
       } finally {
         if (lumine.packages.getLoadedPackage(relative))
           await lumine.packages.unloadPackage(relative);
@@ -2717,14 +2869,14 @@ describe("PackageManager", () => {
     it("identifies a package by its manifest name, not by its directory", async () => {
       const packagePath = writePackage("some-checkout", { name: "renamed-package" });
 
-      expect(lumine.packages.getAvailablePackageNames()).toContain("renamed-package");
-      expect(lumine.packages.getAvailablePackageNames()).not.toContain("some-checkout");
-      expect(lumine.packages.resolvePackagePath("renamed-package")).toBe(packagePath);
-      expect(lumine.packages.resolvePackagePath("some-checkout")).toBeNull();
+      assert.ok(lumine.packages.getAvailablePackageNames().includes("renamed-package"));
+      assert.ok(!lumine.packages.getAvailablePackageNames().includes("some-checkout"));
+      assert.equal(lumine.packages.resolvePackagePath("renamed-package"), packagePath);
+      assert.equal(lumine.packages.resolvePackagePath("some-checkout"), null);
 
       const pack = lumine.packages.loadPackage("renamed-package");
-      expect(pack.name).toBe("renamed-package");
-      expect(pack.path).toBe(packagePath);
+      assert.equal(pack.name, "renamed-package");
+      assert.equal(pack.path, packagePath);
       await lumine.packages.unloadPackage("renamed-package");
     });
 
@@ -2732,81 +2884,95 @@ describe("PackageManager", () => {
       writePackage("nameless-package", { version: "1.0.0" });
 
       const available = lumine.packages.getAvailablePackage("nameless-package");
-      expect(available.name).toBe("nameless-package");
-      expect(available.nameSource).toBe("dirname");
+      assert.equal(available.name, "nameless-package");
+      assert.equal(available.nameSource, "dirname");
     });
 
-    it("loads only the first directory providing a name, and reports the rest", async () => {
+    it("loads only the first directory providing a name, and reports the rest", async (t) => {
       const winnerPath = writePackage("aaa-copy", { name: "duplicated-package" });
       const loserPath = writePackage("zzz-copy", { name: "duplicated-package" });
       const disabledName = "package-identity-disabled";
       writePackage(disabledName, { name: disabledName });
-      const readRoot = spyOn(lumine.packages.inventory, "readPackageRootEntries").and.callThrough();
+      const readRoot = t.mock.method(lumine.packages.inventory, "readPackageRootEntries");
 
       const winners = lumine.packages
         .getAvailablePackages()
         .filter((pack) => pack.name === "duplicated-package");
-      expect(winners.map((pack) => pack.path)).toEqual([winnerPath]);
+      assert.deepEqual(
+        winners.map((pack) => pack.path),
+        [winnerPath],
+      );
 
       const everyCopy = lumine.packages
         .getAvailablePackages({ includeShadowed: true })
         .filter((pack) => pack.name === "duplicated-package");
-      expect(everyCopy.map((pack) => pack.path)).toEqual([winnerPath, loserPath]);
-      expect(everyCopy.map((pack) => pack.isWinner)).toEqual([true, false]);
-      expect(everyCopy[1].shadowedBy.path).toBe(winnerPath);
-      expect(readRoot).not.toHaveBeenCalled();
+      assert.deepEqual(
+        everyCopy.map((pack) => pack.path),
+        [winnerPath, loserPath],
+      );
+      assert.deepEqual(
+        everyCopy.map((pack) => pack.isWinner),
+        [true, false],
+      );
+      assert.equal(everyCopy[1].shadowedBy.path, winnerPath);
+      assert.equal(readRoot.mock.callCount(), 0);
 
       const disabled = lumine.packages.getAvailablePackage(disabledName);
-      expect(lumine.packages.loadAvailablePackage(disabled, new Set([disabledName]))).toBeNull();
-      expect(readRoot).not.toHaveBeenCalled();
+      assert.equal(lumine.packages.loadAvailablePackage(disabled, new Set([disabledName])), null);
+      assert.equal(readRoot.mock.callCount(), 0);
 
-      expect(lumine.packages.loadPackage("duplicated-package").path).toBe(winnerPath);
-      expect(readRoot.calls.allArgs()).toEqual([[winnerPath, false]]);
-      expect(everyCopy[1].packageRootEntries).toEqual(new Set(["package.json"]));
+      assert.equal(lumine.packages.loadPackage("duplicated-package").path, winnerPath);
+      assert.deepEqual(
+        readRoot.mock.calls.map((call) => call.arguments),
+        [[winnerPath, false]],
+      );
+      assert.deepEqual(everyCopy[1].packageRootEntries, new Set(["package.json"]));
       await lumine.packages.unloadPackage("duplicated-package");
     });
 
-    it("shares discovery during a lookup batch and only invalidates the edited manifest", () => {
+    it("shares discovery during a lookup batch and only invalidates the edited manifest", (t) => {
       const edited = writePackage("package-identity-edited", { version: "1.0.0" });
       writePackage("package-identity-stable", { version: "1.0.0" });
-      const scan = spyOn(lumine.packages.inventory, "scanAvailablePackages").and.callThrough();
+      const scan = t.mock.method(lumine.packages.inventory, "scanAvailablePackages");
       const index = lumine.packages.getAvailablePackageIndex();
       const stable = lumine.packages.getAvailablePackage("package-identity-stable");
-      expect(lumine.packages.getAvailablePackages()).toContain(stable);
-      expect(index.get("package-identity-stable")).toBe(stable);
-      expect(Object.isFrozen(stable)).toBe(true);
-      expect(scan).toHaveBeenCalledTimes(1);
+      assert.ok(lumine.packages.getAvailablePackages().includes(stable));
+      assert.equal(index.get("package-identity-stable"), stable);
+      assert.equal(Object.isFrozen(stable), true);
+      assert.equal(scan.mock.callCount(), 1);
 
       fs.writeFileSync(path.join(edited, "package.json"), JSON.stringify({ version: "2.0.0" }));
       lumine.packages.refreshPackageIndex(edited);
-      expect(lumine.packages.getAvailablePackage("package-identity-edited").metadata.version).toBe(
+      assert.equal(
+        lumine.packages.getAvailablePackage("package-identity-edited").metadata.version,
         "2.0.0",
       );
-      expect(lumine.packages.getAvailablePackage("package-identity-stable").metadata).toBe(
+      assert.equal(
+        lumine.packages.getAvailablePackage("package-identity-stable").metadata,
         stable.metadata,
       );
-      expect(index.get("package-identity-edited").metadata.version).toBe("1.0.0");
-      expect(scan).toHaveBeenCalledTimes(2);
+      assert.equal(index.get("package-identity-edited").metadata.version, "1.0.0");
+      assert.equal(scan.mock.callCount(), 2);
     });
 
     it("picks up external directory changes after the current lookup batch", async () => {
       const name = "package-identity-external";
-      expect(lumine.packages.getAvailablePackage(name)).toBeUndefined();
+      assert.equal(lumine.packages.getAvailablePackage(name), undefined);
       const external = path.join(packagesDirPath, name);
       fs.makeTreeSync(external);
       fs.writeFileSync(path.join(external, "package.json"), JSON.stringify({ name }));
       await Promise.resolve();
-      expect(lumine.packages.getAvailablePackage(name).path).toBe(external);
+      assert.equal(lumine.packages.getAvailablePackage(name).path, external);
     });
 
-    it("retries background discovery when a package copy changes during the read", async () => {
+    it("retries background discovery when a package copy changes during the read", async (t) => {
       const oldPath = writePackage("package-identity-old", { name: "indexed-copy" });
       const staleEntries = fs.readdirSync(packagesDirPath, { withFileTypes: true });
       const reading = Promise.withResolvers();
       const release = Promise.withResolvers();
       const read = fs.promises.readdir.bind(fs.promises);
       let reads = 0;
-      spyOn(fs.promises, "readdir").and.callFake((directory, options) => {
+      t.mock.method(fs.promises, "readdir", (directory, options) => {
         if (directory === packagesDirPath && ++reads === 1) {
           reading.resolve();
           return release.promise;
@@ -2821,9 +2987,12 @@ describe("PackageManager", () => {
         lumine.packages.refreshPackageIndex(oldPath);
         release.resolve(staleEntries);
         const index = await loading;
-        expect(index.get("indexed-copy").path).toBe(newPath);
-        expect(index.copies.some((pack) => pack.path === oldPath)).toBe(false);
-        expect(reads).toBe(2);
+        assert.equal(index.get("indexed-copy").path, newPath);
+        assert.equal(
+          index.copies.some((pack) => pack.path === oldPath),
+          false,
+        );
+        assert.equal(reads, 2);
       } finally {
         release.resolve(staleEntries);
         await loading;
@@ -2838,7 +3007,7 @@ describe("PackageManager", () => {
         writePackage("aaa-lower-priority", { name: "tiered-package" }, otherDirPath);
 
         const winner = lumine.packages.getAvailablePackage("tiered-package");
-        expect(winner.dirname).toBe("zzz-higher-priority");
+        assert.equal(winner.dirname, "zzz-higher-priority");
       } finally {
         const index = lumine.packages.packageDirPaths.indexOf(otherDirPath);
         if (index > -1) lumine.packages.packageDirPaths.splice(index, 1);
@@ -2852,31 +3021,31 @@ describe("PackageManager", () => {
         const winnerPath = writePackage("aaa-copy", { name: "duplicated-package" });
         const loserPath = writePackage("zzz-copy", { name: "duplicated-package" });
 
-        expect(lumine.packages.loadPackage("duplicated-package").path).toBe(winnerPath);
+        assert.equal(lumine.packages.loadPackage("duplicated-package").path, winnerPath);
 
         fs.removeSync(winnerPath);
         const pack = await lumine.packages.reconcilePackage("duplicated-package");
 
-        expect(pack.path).toBe(loserPath);
-        expect(lumine.packages.getLoadedPackage("duplicated-package").path).toBe(loserPath);
+        assert.equal(pack.path, loserPath);
+        assert.equal(lumine.packages.getLoadedPackage("duplicated-package").path, loserPath);
         await lumine.packages.unloadPackage("duplicated-package");
       });
 
       it("unloads the package when nothing on disk provides its name any more", async () => {
         const packagePath = writePackage("only-copy", { name: "solo-package" });
-        expect(lumine.packages.loadPackage("solo-package").path).toBe(packagePath);
+        assert.equal(lumine.packages.loadPackage("solo-package").path, packagePath);
 
         fs.removeSync(packagePath);
-        expect(await lumine.packages.reconcilePackage("solo-package")).toBeNull();
-        expect(lumine.packages.isPackageLoaded("solo-package")).toBe(false);
+        assert.equal(await lumine.packages.reconcilePackage("solo-package"), null);
+        assert.equal(lumine.packages.isPackageLoaded("solo-package"), false);
       });
 
       it("keeps the loaded package when it still owns the name", async () => {
         const packagePath = writePackage("only-copy", { name: "solo-package" });
         const loaded = lumine.packages.loadPackage("solo-package");
 
-        expect(await lumine.packages.reconcilePackage("solo-package")).toBe(loaded);
-        expect(lumine.packages.getLoadedPackage("solo-package").path).toBe(packagePath);
+        assert.equal(await lumine.packages.reconcilePackage("solo-package"), loaded);
+        assert.equal(lumine.packages.getLoadedPackage("solo-package").path, packagePath);
         await lumine.packages.unloadPackage("solo-package");
       });
     });

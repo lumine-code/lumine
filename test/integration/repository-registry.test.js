@@ -1,14 +1,18 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
 
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
 const temp = require("@lumine-code/fs-temp").track();
 
-const RepositoryRegistry = require("../src/repository-registry");
-const RepositoryDiscovery = require("../src/repository-discovery");
-const ServiceHub = require("../src/service-hub");
-const GitRepository = require("../src/git-repository");
-const GitRepositoryProvider = require("../src/git-repository-provider");
+const RepositoryRegistry = require("../../src/repository-registry");
+const RepositoryDiscovery = require("../../src/repository-discovery");
+const ServiceHub = require("../../src/service-hub");
+const GitRepository = require("../../src/git-repository");
+const GitRepositoryProvider = require("../../src/git-repository-provider");
 
 class FakeRepository {
   // A linked worktree's Git directory is not `<workdir>/.git` but a directory
@@ -274,9 +278,9 @@ function config(values = {}) {
 
 function deferred() {
   let resolve, reject;
-  const promise = new Promise((complete, fail) => {
+  const promise = new Promise((complete, failRequest) => {
     resolve = complete;
-    reject = fail;
+    reject = failRequest;
   });
   return { promise, resolve, reject };
 }
@@ -328,57 +332,59 @@ describe("RepositoryRegistry", () => {
     registry = new RepositoryRegistry({ project, config: config() });
   });
 
-  afterEach(() => registry.destroy());
+  afterEach(() => {
+    return registry.destroy();
+  });
 
-  it("forwards passive repository state and detaches it when an entry is removed", async () => {
+  it("forwards passive repository state and detaches it when an entry is removed", async (t) => {
     const repository = new FakeRepository(temp.mkdirSync("passive-repository-state"));
-    const status = spyOn(repository, "scheduleStatusSnapshotRefresh").and.callThrough();
-    const refs = spyOn(repository, "scheduleRefsSnapshotRefresh").and.callThrough();
-    const changed = jasmine.createSpy("repository state");
+    const status = t.mock.method(repository, "scheduleStatusSnapshotRefresh");
+    const refs = t.mock.method(repository, "scheduleRefsSnapshotRefresh");
+    const changed = t.mock.fn();
     const subscription = registry.onDidChangeRepositoryState(changed);
     const entry = registry.register(repository);
     await Promise.resolve();
-    expect(status).not.toHaveBeenCalled();
-    expect(refs).not.toHaveBeenCalled();
-    expect(changed).not.toHaveBeenCalled();
+    assert.equal(status.mock.callCount(), 0);
+    assert.equal(refs.mock.callCount(), 0);
+    assert.equal(changed.mock.callCount(), 0);
     repository.emitter.emit("did-change-cached-state", { kind: "status" });
     repository.emitter.emit("did-change-cached-state", { kind: "refs" });
-    expect(changed).toHaveBeenCalledTimes(2);
-    expect(changed.calls.mostRecent().args[0]).toEqual({ repository });
-    expect(Object.isFrozen(changed.calls.mostRecent().args[0])).toBe(true);
+    assert.equal(changed.mock.callCount(), 2);
+    assert.deepEqual(changed.mock.calls.at(-1).arguments[0], { repository });
+    assert.equal(Object.isFrozen(changed.mock.calls.at(-1).arguments[0]), true);
     registry.removeEntry(entry, { destroy: false });
     repository.emitter.emit("did-change-cached-state", { kind: "status" });
-    expect(changed).toHaveBeenCalledTimes(2);
+    assert.equal(changed.mock.callCount(), 2);
     subscription.dispose();
     repository.destroy();
   });
 
-  it("withdraws passive repository listeners when the registry is destroyed", () => {
+  it("withdraws passive repository listeners when the registry is destroyed", (t) => {
     const repository = new FakeRepository(temp.mkdirSync("passive-registry-destroy"));
     const entry = registry.register(repository);
-    const dispose = spyOn(entry.cachedStateSubscription, "dispose").and.callThrough();
+    const dispose = t.mock.method(entry.cachedStateSubscription, "dispose");
     registry.destroy();
-    expect(dispose).toHaveBeenCalledTimes(1);
+    assert.equal(dispose.mock.callCount(), 1);
   });
 
-  it("notifies operation provider availability without creating implementations or reading snapshots", () => {
+  it("notifies operation provider availability without creating implementations or reading snapshots", (t) => {
     const repository = new FakeRepository(temp.mkdirSync("passive-provider-state"));
     registry.register(repository);
-    const create = jasmine.createSpy("create implementation").and.returnValue({ commit() {} });
-    const changed = jasmine.createSpy("provider availability");
+    const create = t.mock.fn(constant({ commit() {} }));
+    const changed = t.mock.fn();
     registry.onDidChangeRepositoryState(changed);
     const provider = registry.addOperationProvider({ createRepositoryOperations: create });
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(changed.calls.mostRecent().args[0]).toEqual({ repository });
+    assert.equal(changed.mock.callCount(), 1);
+    assert.deepEqual(changed.mock.calls.at(-1).arguments[0], { repository });
     provider.dispose();
-    expect(changed).toHaveBeenCalledTimes(2);
-    expect(create).not.toHaveBeenCalled();
-    expect(repository.refreshStatusSnapshotCount).toBe(0);
-    expect(repository.refreshRefsSnapshotCount).toBe(0);
+    assert.equal(changed.mock.callCount(), 2);
+    assert.equal(create.mock.callCount(), 0);
+    assert.equal(repository.refreshStatusSnapshotCount, 0);
+    assert.equal(repository.refreshRefsSnapshotCount, 0);
   });
 
-  it("announces provider changes in an empty registry without invalidating routing or discovering paths", () => {
-    const lookup = jasmine.createSpy("repository lookup");
+  it("announces provider changes in an empty registry without invalidating routing or discovering paths", (t) => {
+    const lookup = t.mock.fn();
     const discovery = new RepositoryDiscovery({
       registry,
       providers: [{ repositoryForPath: lookup }],
@@ -388,35 +394,36 @@ describe("RepositoryRegistry", () => {
     discovery.repositoryPromisesByPath.set(cachedPath, cached);
     project.invalidateRepositoryPathCache = (prefixes) =>
       discovery.invalidateRepositoryPathCache(prefixes);
-    const update = jasmine.createSpy("buffer routing update");
+    const update = t.mock.fn();
     registry.bufferOwners.set(bufferFor(cachedPath), { update, subscriptions: new Disposable() });
-    const activeItem = jasmine.createSpy("active item read");
+    const activeItem = t.mock.fn();
     registry.workspace = { getCenter: () => ({ getActivePaneItem: activeItem }) };
-    const changed = jasmine.createSpy("global availability");
+    const changed = t.mock.fn();
     registry.onDidChange(changed);
-    expect(registry.canPerformWorkspaceOperation("initialize")).toBe(false);
+    assert.equal(registry.canPerformWorkspaceOperation("initialize"), false);
 
     const provider = registry.addOperationProvider({ initializeRepository() {} });
-    expect(registry.canPerformWorkspaceOperation("initialize")).toBe(true);
-    expect(changed).toHaveBeenCalledTimes(1);
+    assert.equal(registry.canPerformWorkspaceOperation("initialize"), true);
+    assert.equal(changed.mock.callCount(), 1);
     provider.dispose();
-    expect(registry.canPerformWorkspaceOperation("initialize")).toBe(false);
-    expect(changed).toHaveBeenCalledTimes(2);
-    for (const call of changed.calls.all()) {
-      expect(call.args[0].updated).toEqual([]);
-      expect(call.args[0].routingChangedPrefixes).toEqual([]);
+    assert.equal(registry.canPerformWorkspaceOperation("initialize"), false);
+    assert.equal(changed.mock.callCount(), 2);
+    for (const call of changed.mock.calls) {
+      assert.deepEqual(call.arguments[0].updated, []);
+      assert.deepEqual(call.arguments[0].routingChangedPrefixes, []);
     }
-    expect(discovery.repositoryPromisesByPath.get(cachedPath)).toBe(cached);
-    expect(lookup).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
-    expect(activeItem).not.toHaveBeenCalled();
+    assert.equal(discovery.repositoryPromisesByPath.get(cachedPath), cached);
+    assert.equal(lookup.mock.callCount(), 0);
+    assert.equal(update.mock.callCount(), 0);
+    assert.equal(activeItem.mock.callCount(), 0);
   });
 
   it("treats the filesystem root as containing its descendants", () => {
     const rootPath = path.parse(process.cwd()).root;
-    expect(
+    assert.equal(
       RepositoryRegistry.pathContains(rootPath, path.join(rootPath, "nested", "file.txt")),
-    ).toBe(true);
+      true,
+    );
   });
 
   it("finds a repository containing a project root", () => {
@@ -426,8 +433,8 @@ describe("RepositoryRegistry", () => {
 
     registry.setProjectRoots([directoryFor(rootPath)]);
 
-    expect(registry.getRepositories()).toEqual(repositories);
-    expect(registry.getForPath(path.join(rootPath, "src", "main.js"))).toBe(repositories[0]);
+    assert.deepEqual(registry.getRepositories(), repositories);
+    assert.equal(registry.getForPath(path.join(rootPath, "src", "main.js")), repositories[0]);
   });
 
   it("registers and routes a bare repository by its Git directory", () => {
@@ -436,9 +443,10 @@ describe("RepositoryRegistry", () => {
 
     const entry = registry.register(repository);
 
-    expect(entry.workingDirectory).toBe(gitDirectory);
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(registry.getForPath(path.join(gitDirectory, "objects", "ab", "object"))).toBe(
+    assert.equal(entry.workingDirectory, gitDirectory);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.equal(
+      registry.getForPath(path.join(gitDirectory, "objects", "ab", "object")),
       repository,
     );
   });
@@ -453,8 +461,8 @@ describe("RepositoryRegistry", () => {
     registry.setProjectRoots([directoryFor(outerPath)]);
     registry.register(nested);
 
-    expect(registry.getForPath(path.join(outerPath, "README.md"))).toBe(outer);
-    expect(registry.getForPath(path.join(nestedPath, "src", "main.js"))).toBe(nested);
+    assert.equal(registry.getForPath(path.join(outerPath, "README.md")), outer);
+    assert.equal(registry.getForPath(path.join(nestedPath, "src", "main.js")), nested);
   });
 
   it("prefers a deeper registered repository over a stale provider cache result", async () => {
@@ -466,25 +474,26 @@ describe("RepositoryRegistry", () => {
     registry.register(nested);
     project.repositoryForPathFromProviders = async () => outer;
 
-    expect(
+    assert.equal(
       await registry.resolveForPath(path.join(nestedPath, "src", "main.js"), {
         refresh: false,
       }),
-    ).toBe(nested);
+      nested,
+    );
   });
 
-  it("routes cached paths without filesystem calls", () => {
+  it("routes cached paths without filesystem calls", (t) => {
     const workdir = temp.mkdirSync("cached-routing-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
-    spyOn(fs.realpathSync, "native").and.callThrough();
+    t.mock.method(fs.realpathSync, "native");
 
     for (let index = 0; index < 1000; index++) {
       registry.getForPath(path.join(workdir, "src", `file-${index}.js`));
     }
 
-    expect(fs.realpathSync.native).not.toHaveBeenCalled();
+    assert.equal(fs.realpathSync.native.mock.callCount(), 0);
   });
 
   it("reports every routing alias when a repository is added or removed", () => {
@@ -499,17 +508,19 @@ describe("RepositoryRegistry", () => {
     registry.onDidChange((change) => changes.push(change));
 
     const entry = registry.register(repository);
-    expect(changes[0].routingChangedPrefixes).toEqual([
+    assert.deepEqual(changes[0].routingChangedPrefixes, [
       ...entry.routingDirectories,
       ...entry.gitDirectoryAliases,
     ]);
     const normalizedAlias = path.resolve(repository.openedWorkingDirectoryPath);
-    expect(entry.routingDirectories).toContain(
-      process.platform === "win32" ? normalizedAlias.toLowerCase() : normalizedAlias,
+    assert.ok(
+      entry.routingDirectories.includes(
+        process.platform === "win32" ? normalizedAlias.toLowerCase() : normalizedAlias,
+      ),
     );
 
     repository.destroy();
-    expect(changes.at(-1).routingChangedPrefixes).toEqual([
+    assert.deepEqual(changes.at(-1).routingChangedPrefixes, [
       ...entry.routingDirectories,
       ...entry.gitDirectoryAliases,
     ]);
@@ -526,11 +537,11 @@ describe("RepositoryRegistry", () => {
     changes.length = 0;
     registry.setProjectRoots([directoryFor(path.join(workdir, "backend"))]);
 
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(repository.isDestroyed()).toBe(false);
-    expect(changes.length).toBe(1);
-    expect(changes[0].added).toEqual([]);
-    expect(changes[0].removed).toEqual([]);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.equal(repository.isDestroyed(), false);
+    assert.equal(changes.length, 1);
+    assert.deepEqual(changes[0].added, []);
+    assert.deepEqual(changes[0].removed, []);
   });
 
   it("adds a newly discovered alias to an existing routing entry", () => {
@@ -538,12 +549,12 @@ describe("RepositoryRegistry", () => {
     const aliasPath = path.join(path.dirname(workdir), "late-routing-alias");
     const repository = new FakeRepository(workdir);
     registry.register(repository);
-    expect(registry.getForPath(path.join(aliasPath, "file.txt"))).toBeNull();
+    assert.equal(registry.getForPath(path.join(aliasPath, "file.txt")), null);
 
     repository.addWorkingDirectoryAlias(aliasPath);
     registry.register(repository);
 
-    expect(registry.getForPath(path.join(aliasPath, "file.txt"))).toBe(repository);
+    assert.equal(registry.getForPath(path.join(aliasPath, "file.txt")), repository);
   });
 
   it("classifies ref changes through a newly discovered Git-directory alias", () => {
@@ -556,7 +567,7 @@ describe("RepositoryRegistry", () => {
     registry.register(repository);
     const changedPath = path.join(aliasPath, ".git", "refs", "heads", "main");
 
-    expect(registry.changeContextsFor(changedPath, path.dirname(changedPath))).toEqual([
+    assert.deepEqual(registry.changeContextsFor(changedPath, path.dirname(changedPath)), [
       { repository, gitRelativeDirectory: "refs/heads" },
     ]);
   });
@@ -571,13 +582,13 @@ describe("RepositoryRegistry", () => {
     const secondHold = registry.retain(second);
     first.addWorkingDirectoryAlias(aliasPath);
     registry.register(first);
-    expect(registry.getForPath(path.join(aliasPath, "file.txt"))).toBe(first);
+    assert.equal(registry.getForPath(path.join(aliasPath, "file.txt")), first);
 
     second.addWorkingDirectoryAlias(aliasPath);
     registry.register(second);
 
-    expect(registry.getForPath(path.join(aliasPath, "file.txt"))).toBe(second);
-    expect(first.getWorkingDirectoryAliases()).not.toContain(aliasPath);
+    assert.equal(registry.getForPath(path.join(aliasPath, "file.txt")), second);
+    assert.ok(!first.getWorkingDirectoryAliases().includes(aliasPath));
     firstHold.dispose();
     secondHold.dispose();
   });
@@ -596,15 +607,15 @@ describe("RepositoryRegistry", () => {
       contains(aliasPath, filePath) ? repository : null;
 
     registry.setProjectRoots([directoryFor(aliasPath)]);
-    expect(repository.isDestroyed()).toBe(false);
-    expect(registry.getRepositories()).toEqual([repository]);
+    assert.equal(repository.isDestroyed(), false);
+    assert.deepEqual(registry.getRepositories(), [repository]);
 
     project.directories = [directoryFor(aliasPath)];
     await registry.rescan();
-    expect(repository.isDestroyed()).toBe(false);
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(changes.flatMap(({ added }) => added)).not.toContain(repository);
-    expect(changes.flatMap(({ removed }) => removed)).not.toContain(repository);
+    assert.equal(repository.isDestroyed(), false);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.ok(!changes.flatMap(({ added }) => added).includes(repository));
+    assert.ok(!changes.flatMap(({ removed }) => removed).includes(repository));
   });
 
   it("releases a pending root reconciliation lease when the project detaches", () => {
@@ -614,11 +625,11 @@ describe("RepositoryRegistry", () => {
     registry.setProjectRoots([directoryFor(workdir)]);
 
     registry.setProjectRoots([directoryFor(temp.mkdirSync("replacement-root"))]);
-    expect(registry.entryByRepository.get(repository).pendingRootReconciliation).toBe(true);
+    assert.equal(registry.entryByRepository.get(repository).pendingRootReconciliation, true);
     registry.detachProject(project);
 
-    expect(repository.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.equal(repository.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
   it("keeps a repository until its last root owner is removed", () => {
@@ -632,12 +643,12 @@ describe("RepositoryRegistry", () => {
     ]);
     registry.setProjectRoots([directoryFor(path.join(workdir, "backend"))]);
 
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(repository.isDestroyed()).toBe(false);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.equal(repository.isDestroyed(), false);
 
     registry.setProjectRoots([]);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(repository.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   it("reports repository aliases when a root change removes its last owner", () => {
@@ -652,10 +663,10 @@ describe("RepositoryRegistry", () => {
     changes.length = 0;
 
     registry.setProjectRoots([]);
-    expect(changes).toHaveSize(1);
-    expect(changes[0].removed).toEqual([repository]);
+    assert.equal(changes.length, 1);
+    assert.deepEqual(changes[0].removed, [repository]);
     for (const prefix of entry.routingDirectories) {
-      expect(changes[0].routingChangedPrefixes).toContain(prefix);
+      assert.ok(changes[0].routingChangedPrefixes.includes(prefix));
     }
   });
 
@@ -668,12 +679,12 @@ describe("RepositoryRegistry", () => {
     const pin = registry.retain(repository);
     registry.setProjectRoots([]);
 
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(repository.isDestroyed()).toBe(false);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.equal(repository.isDestroyed(), false);
 
     pin.dispose();
-    expect(registry.getRepositories()).toEqual([]);
-    expect(repository.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   it("keeps a repository alive until an operation completes", async () => {
@@ -688,14 +699,14 @@ describe("RepositoryRegistry", () => {
       () => new Promise((resolve) => (completeOperation = resolve)),
     );
     registry.setProjectRoots([]);
-    expect(repository.isDestroyed()).toBe(false);
+    assert.equal(repository.isDestroyed(), false);
 
     completeOperation("done");
-    expect(await operation).toBe("done");
-    expect(repository.isDestroyed()).toBe(true);
+    assert.equal(await operation, "done");
+    assert.equal(repository.isDestroyed(), true);
   });
 
-  it("preserves a generic operation failure alongside an error pruning its last repository lease", async () => {
+  it("preserves a generic operation failure alongside an error pruning its last repository lease", async (t) => {
     const workdir = temp.mkdirSync("failed-generic-operation-prune");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
@@ -703,7 +714,7 @@ describe("RepositoryRegistry", () => {
     const operationFailure = Object.freeze(new Error("Generic operation failed"));
     const pruneFailure = new Error("Repository destruction failed");
     const destroy = repository.destroy.bind(repository);
-    spyOn(repository, "destroy").and.callFake(() => {
+    t.mock.method(repository, "destroy", () => {
       destroy();
       throw pruneFailure;
     });
@@ -715,14 +726,14 @@ describe("RepositoryRegistry", () => {
       })
       .catch((error) => error);
 
-    expect(failure instanceof AggregateError).toBe(true);
-    expect(failure.errors).toEqual([operationFailure, pruneFailure]);
-    expect(failure.errors[0]).toBe(operationFailure);
-    expect(failure.cause).toBe(operationFailure);
-    expect(repository.destroy).toHaveBeenCalledTimes(1);
-    expect(repository.isDestroyed()).toBe(true);
-    expect(repository.getOperations()).toBeNull();
-    expect(registry.getRepositories()).toEqual([]);
+    assert.equal(failure instanceof AggregateError, true);
+    assert.deepEqual(failure.errors, [operationFailure, pruneFailure]);
+    assert.equal(failure.errors[0], operationFailure);
+    assert.equal(failure.cause, operationFailure);
+    assert.equal(repository.destroy.mock.callCount(), 1);
+    assert.equal(repository.isDestroyed(), true);
+    assert.equal(repository.getOperations(), null);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
   it("assigns a stable write facade when a repository is registered", () => {
@@ -732,8 +743,8 @@ describe("RepositoryRegistry", () => {
 
     registry.setProjectRoots([directoryFor(workdir)]);
 
-    expect(repository.getOperations()).toBe(registry.getOperations(repository));
-    expect(repository.getOperations().isAvailable()).toBe(false);
+    assert.equal(repository.getOperations(), registry.getOperations(repository));
+    assert.equal(repository.getOperations().isAvailable(), false);
   });
 
   it("consumes operation providers directly from the package service hub", async () => {
@@ -763,9 +774,9 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    expect(consumeService).toBe("repositories.operations-provider");
-    expect(consumeVersion).toBe("^1.0.0");
-    expect(await repository.getOperations().commit("Subject")).toBe("service-commit");
+    assert.equal(consumeService, "repositories.operations-provider");
+    assert.equal(consumeVersion, "^1.0.0");
+    assert.equal(await repository.getOperations().commit("Subject"), "service-commit");
   });
 
   it("fully releases a workspace-only provider when it is disposed", () => {
@@ -776,24 +787,24 @@ describe("RepositoryRegistry", () => {
     registry.setProjectRoots([directoryFor(workdir)]);
     const providerDisposable = registry.addOperationProvider(provider);
 
-    expect(repository.getOperations().isAvailable("commit")).toBe(false);
+    assert.equal(repository.getOperations().isAvailable("commit"), false);
     const entry = registry.entryByRepository.get(repository);
-    expect(entry.operationImplementations.has(provider)).toBe(false);
+    assert.equal(entry.operationImplementations.has(provider), false);
 
     providerDisposable.dispose();
-    expect(entry.operationImplementations.has(provider)).toBe(false);
+    assert.equal(entry.operationImplementations.has(provider), false);
   });
 
   describe("operation provider registration failures", () => {
     let repository, operations, fallbackCommit, fallbackDestroy;
 
-    beforeEach(() => {
+    beforeEach((t) => {
       repository = new FakeRepository(temp.mkdirSync("failed-provider-registration"));
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(repository.getWorkingDirectory())]);
       operations = repository.getOperations();
-      fallbackCommit = jasmine.createSpy("fallback commit").and.resolveTo("fallback");
-      fallbackDestroy = jasmine.createSpy("fallback implementation cleanup");
+      fallbackCommit = t.mock.fn(async () => "fallback");
+      fallbackDestroy = t.mock.fn();
       registry.addOperationProvider(
         {
           createRepositoryOperations: () => ({
@@ -806,11 +817,11 @@ describe("RepositoryRegistry", () => {
       registry.operationManager.findOperationImplementation(repository, "commit");
     });
 
-    it("rolls a throwing registration observer back, disposes its implementation once, and restores fallback", async () => {
-      expect(await operations.commit("before")).toBe("fallback");
+    it("rolls a throwing registration observer back, disposes its implementation once, and restores fallback", async (t) => {
+      assert.equal(await operations.commit("before"), "fallback");
       const original = Object.freeze(new Error("Provider registration observer failed"));
-      const destroy = jasmine.createSpy("failed provider cleanup");
-      const commit = jasmine.createSpy("failed provider commit").and.resolveTo("must not run");
+      const destroy = t.mock.fn();
+      const commit = t.mock.fn(async () => "must not run");
       const subscription = registry.onDidChange(() => {
         registry.operationManager.findOperationImplementation(repository, "commit");
         subscription.dispose();
@@ -825,16 +836,16 @@ describe("RepositoryRegistry", () => {
         failure = error;
       }
 
-      expect(failure).toBe(original);
-      expect(registration).toBeUndefined();
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(commit).not.toHaveBeenCalled();
-      expect(fallbackDestroy).not.toHaveBeenCalled();
-      expect(await operations.commit("after")).toBe("fallback");
-      expect(destroy).toHaveBeenCalledTimes(1);
+      assert.equal(failure, original);
+      assert.equal(registration, undefined);
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.equal(commit.mock.callCount(), 0);
+      assert.equal(fallbackDestroy.mock.callCount(), 0);
+      assert.equal(await operations.commit("after"), "fallback");
+      assert.equal(destroy.mock.callCount(), 1);
     });
 
-    it("attempts every failed registration cleanup and preserves the observer before both destructor errors", async () => {
+    it("attempts every failed registration cleanup and preserves the observer before both destructor errors", async (t) => {
       const second = new FakeRepository(temp.mkdirSync("failed-provider-registration-second"));
       repositories.push(second);
       registry.setProjectRoots([
@@ -844,8 +855,12 @@ describe("RepositoryRegistry", () => {
       const original = Object.freeze(new Error("Provider registration observer failed"));
       const firstFailure = new Error("First implementation cleanup failed");
       const secondFailure = new Error("Second implementation cleanup failed");
-      const firstDestroy = jasmine.createSpy("first cleanup").and.throwError(firstFailure);
-      const secondDestroy = jasmine.createSpy("second cleanup").and.throwError(secondFailure);
+      const firstDestroy = t.mock.fn(() => {
+        throw firstFailure;
+      });
+      const secondDestroy = t.mock.fn(() => {
+        throw secondFailure;
+      });
       const subscription = registry.onDidChange(() => {
         registry.operationManager.findOperationImplementation(repository, "commit");
         registry.operationManager.findOperationImplementation(second, "commit");
@@ -864,21 +879,21 @@ describe("RepositoryRegistry", () => {
         failure = error;
       }
 
-      expect(failure instanceof AggregateError).toBe(true);
-      expect(failure.errors).toEqual([original, firstFailure, secondFailure]);
-      expect(failure.errors[0]).toBe(original);
-      expect(failure.cause).toBe(original);
-      expect(firstDestroy).toHaveBeenCalledTimes(1);
-      expect(secondDestroy).toHaveBeenCalledTimes(1);
-      expect(await operations.commit("after")).toBe("fallback");
-      expect(await second.getOperations().commit("after")).toBe("fallback");
-      expect(fallbackDestroy).not.toHaveBeenCalled();
+      assert.equal(failure instanceof AggregateError, true);
+      assert.deepEqual(failure.errors, [original, firstFailure, secondFailure]);
+      assert.equal(failure.errors[0], original);
+      assert.equal(failure.cause, original);
+      assert.equal(firstDestroy.mock.callCount(), 1);
+      assert.equal(secondDestroy.mock.callCount(), 1);
+      assert.equal(await operations.commit("after"), "fallback");
+      assert.equal(await second.getOperations().commit("after"), "fallback");
+      assert.equal(fallbackDestroy.mock.callCount(), 0);
     });
 
-    it("uses fallback for a public write queued reentrantly by the observer that rejects a provider", async () => {
+    it("uses fallback for a public write queued reentrantly by the observer that rejects a provider", async (t) => {
       const original = new Error("Provider registration observer failed");
-      const destroy = jasmine.createSpy("failed provider cleanup");
-      const commit = jasmine.createSpy("failed provider commit").and.resolveTo("must not run");
+      const destroy = t.mock.fn();
+      const commit = t.mock.fn(async () => "must not run");
       let writing;
       const subscription = registry.onDidChange(() => {
         registry.operationManager.findOperationImplementation(repository, "commit");
@@ -895,24 +910,24 @@ describe("RepositoryRegistry", () => {
         failure = error;
       }
 
-      expect(failure).toBe(original);
-      expect(await writing).toBe("fallback");
-      expect(commit).not.toHaveBeenCalled();
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(operations.getPendingOperations()).toEqual([]);
+      assert.equal(failure, original);
+      assert.equal(await writing, "fallback");
+      assert.equal(commit.mock.callCount(), 0);
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.deepEqual(operations.getPendingOperations(), []);
     });
 
-    it("defers registration rollback disposal until a real internal execution and status refresh finish", async () => {
+    it("defers registration rollback disposal until a real internal execution and status refresh finish", async (t) => {
       const original = new Error("Provider registration observer failed");
       let finishWrite, startRefresh, finishRefresh;
       const writing = new Promise((resolve) => (finishWrite = resolve));
       const refreshStarted = new Promise((resolve) => (startRefresh = resolve));
-      spyOn(repository, "refreshStatusSnapshot").and.callFake(() => {
+      t.mock.method(repository, "refreshStatusSnapshot", () => {
         startRefresh();
         return new Promise((resolve) => (finishRefresh = resolve));
       });
-      const commit = jasmine.createSpy("active provider commit").and.returnValue(writing);
-      const destroy = jasmine.createSpy("active provider cleanup");
+      const commit = t.mock.fn(() => writing);
+      const destroy = t.mock.fn();
       let execution;
       const subscription = registry.onDidChange(() => {
         subscription.dispose();
@@ -938,21 +953,21 @@ describe("RepositoryRegistry", () => {
         failure = error;
       }
 
-      expect(failure).toBe(original);
-      expect(commit).toHaveBeenCalledTimes(1);
-      expect(destroy).not.toHaveBeenCalled();
+      assert.equal(failure, original);
+      assert.equal(commit.mock.callCount(), 1);
+      assert.equal(destroy.mock.callCount(), 0);
       finishWrite("completed write");
       await refreshStarted;
-      expect(destroy).not.toHaveBeenCalled();
+      assert.equal(destroy.mock.callCount(), 0);
       finishRefresh();
-      expect(await execution).toBe("completed write");
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(operations.isAvailable("commit")).toBe(true);
+      assert.equal(await execution, "completed write");
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.equal(operations.isAvailable("commit"), true);
     });
 
-    it("preserves the registration observer error after that observer destroys the registry", () => {
+    it("preserves the registration observer error after that observer destroys the registry", (t) => {
       const original = Object.freeze(new Error("Observer failed after registry destruction"));
-      const destroy = jasmine.createSpy("failed provider cleanup");
+      const destroy = t.mock.fn();
       const subscription = registry.onDidChange(() => {
         registry.operationManager.findOperationImplementation(repository, "commit");
         subscription.dispose();
@@ -968,25 +983,23 @@ describe("RepositoryRegistry", () => {
         failure = error;
       }
 
-      expect(failure).toBe(original);
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(fallbackDestroy).toHaveBeenCalledTimes(1);
-      expect(repository.isDestroyed()).toBe(true);
-      expect(repository.getOperations()).toBeNull();
-      expect(registry.getRepositories()).toEqual([]);
+      assert.equal(failure, original);
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.equal(fallbackDestroy.mock.callCount(), 1);
+      assert.equal(repository.isDestroyed(), true);
+      assert.equal(repository.getOperations(), null);
+      assert.deepEqual(registry.getRepositories(), []);
       registry.destroy();
-      expect(destroy).toHaveBeenCalledTimes(1);
+      assert.equal(destroy.mock.callCount(), 1);
     });
 
-    it("preserves an earlier same-object registration and cached implementation after a failed duplicate", async () => {
-      const commit = jasmine.createSpy("shared provider commit").and.resolveTo("shared");
-      const destroy = jasmine.createSpy("shared provider cleanup");
-      const create = jasmine
-        .createSpy("shared provider factory")
-        .and.returnValue({ commit, destroy });
+    it("preserves an earlier same-object registration and cached implementation after a failed duplicate", async (t) => {
+      const commit = t.mock.fn(async () => "shared");
+      const destroy = t.mock.fn();
+      const create = t.mock.fn(constant({ commit, destroy }));
       const shared = { createRepositoryOperations: create };
       const earlier = registry.addOperationProvider(shared);
-      expect(await operations.commit("before")).toBe("shared");
+      assert.equal(await operations.commit("before"), "shared");
       const original = new Error("Duplicate provider observer failed");
       const subscription = registry.onDidChange(() => {
         registry.operationManager.findOperationImplementation(repository, "commit");
@@ -1000,28 +1013,26 @@ describe("RepositoryRegistry", () => {
         failure = error;
       }
 
-      expect(failure).toBe(original);
-      expect(destroy).not.toHaveBeenCalled();
-      expect(await operations.commit("after")).toBe("shared");
-      expect(create).toHaveBeenCalledTimes(1);
+      assert.equal(failure, original);
+      assert.equal(destroy.mock.callCount(), 0);
+      assert.equal(await operations.commit("after"), "shared");
+      assert.equal(create.mock.callCount(), 1);
       earlier.dispose();
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(await operations.commit("after last registration")).toBe("fallback");
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.equal(await operations.commit("after last registration"), "fallback");
     });
 
-    it("keeps a reentrant newer same-object registration at its own priority after an older rollback", async () => {
-      const sharedCommit = jasmine.createSpy("shared provider commit").and.resolveTo("shared");
-      const destroy = jasmine.createSpy("shared provider cleanup");
-      const create = jasmine
-        .createSpy("shared provider factory")
-        .and.returnValue({ commit: sharedCommit, destroy });
+    it("keeps a reentrant newer same-object registration at its own priority after an older rollback", async (t) => {
+      const sharedCommit = t.mock.fn(async () => "shared");
+      const destroy = t.mock.fn();
+      const create = t.mock.fn(constant({ commit: sharedCommit, destroy }));
       const shared = { createRepositoryOperations: create };
       const earlier = registry.addOperationProvider(shared);
-      expect(await operations.commit("before")).toBe("shared");
+      assert.equal(await operations.commit("before"), "shared");
       registry.addOperationProvider({
         createRepositoryOperations: () => ({ commit: async () => "other" }),
       });
-      expect(await operations.commit("before duplicate")).toBe("other");
+      assert.equal(await operations.commit("before duplicate"), "other");
       const original = new Error("Older duplicate registration failed");
       let newer;
       const subscription = registry.onDidChange(() => {
@@ -1036,15 +1047,15 @@ describe("RepositoryRegistry", () => {
         failure = error;
       }
 
-      expect(failure).toBe(original);
-      expect(await operations.commit("after rollback")).toBe("shared");
+      assert.equal(failure, original);
+      assert.equal(await operations.commit("after rollback"), "shared");
       earlier.dispose();
-      expect(await operations.commit("newer still registered")).toBe("shared");
-      expect(create).toHaveBeenCalledTimes(1);
-      expect(destroy).not.toHaveBeenCalled();
+      assert.equal(await operations.commit("newer still registered"), "shared");
+      assert.equal(create.mock.callCount(), 1);
+      assert.equal(destroy.mock.callCount(), 0);
       newer.dispose();
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(await operations.commit("after shared registrations")).toBe("other");
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.equal(await operations.commit("after shared registrations"), "other");
     });
   });
 
@@ -1070,44 +1081,42 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    expect(operations.isAvailable("commit")).toBe(true);
-    expect(operations.getCapabilities()).toContain("commit");
-    expect(await operations.commit("Subject", { amend: true })).toBe("created-commit");
-    expect(providerContext).toEqual({
+    assert.equal(operations.isAvailable("commit"), true);
+    assert.ok(operations.getCapabilities().includes("commit"));
+    assert.equal(await operations.commit("Subject", { amend: true }), "created-commit");
+    assert.deepEqual(providerContext, {
       repository,
       workingDirectory: workdir,
       gitDirectory: repository.getPath(),
     });
-    expect(commits).toEqual([{ message: "Subject", options: { amend: true } }]);
-    expect(repository.refreshStatusSnapshotCount).toBe(1);
-    expect(repository.refreshRefsSnapshotCount).toBe(1);
+    assert.deepEqual(commits, [{ message: "Subject", options: { amend: true } }]);
+    assert.equal(repository.refreshStatusSnapshotCount, 1);
+    assert.equal(repository.refreshRefsSnapshotCount, 1);
   });
 
-  it("queries declared operation capabilities without creating or caching an implementation", async () => {
+  it("queries declared operation capabilities without creating or caching an implementation", async (t) => {
     const workdir = temp.mkdirSync("passive-operation-capabilities");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
-    const create = jasmine
-      .createSpy("lazy operation factory")
-      .and.returnValue({ commit: async () => "created" });
+    const create = t.mock.fn(constant({ commit: async () => "created" }));
     const provider = {
       getRepositoryOperationCapabilities: () => ["commit"],
       createRepositoryOperations: create,
     };
     registry.addOperationProvider(provider);
     const operations = repository.getOperations();
-    expect(operations.isAvailable("commit")).toBe(true);
-    expect(operations.isAvailable("push")).toBe(false);
-    expect(operations.getCapabilities()).toEqual(["commit"]);
-    expect(create).not.toHaveBeenCalled();
-    expect(registry.entryByRepository.get(repository).operationImplementations.size).toBe(0);
+    assert.equal(operations.isAvailable("commit"), true);
+    assert.equal(operations.isAvailable("push"), false);
+    assert.deepEqual(operations.getCapabilities(), ["commit"]);
+    assert.equal(create.mock.callCount(), 0);
+    assert.equal(registry.entryByRepository.get(repository).operationImplementations.size, 0);
 
-    expect(await operations.commit("Subject")).toBe("created");
-    expect(create).toHaveBeenCalledTimes(1);
+    assert.equal(await operations.commit("Subject"), "created");
+    assert.equal(create.mock.callCount(), 1);
   });
 
-  it("removes a stale entry when a manual mutation reports its descriptor unavailable", async () => {
+  it("removes a stale entry when a manual mutation reports its descriptor unavailable", async (t) => {
     const workdir = temp.mkdirSync("unavailable-operation-repository");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
@@ -1115,8 +1124,8 @@ describe("RepositoryRegistry", () => {
     const error = new Error("Git repository is unavailable");
     error.code = "ERR_GIT_REPOSITORY_UNAVAILABLE";
     error.reason = "worktree-marker-missing";
-    const removed = jasmine.createSpy("removed");
-    const unavailable = jasmine.createSpy("unavailable").and.callFake((unavailableError) => {
+    const removed = t.mock.fn();
+    const unavailable = t.mock.fn((unavailableError) => {
       try {
         repository.becomeUnavailable(unavailableError);
       } catch {
@@ -1138,12 +1147,21 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    await expectAsync(repository.getOperations().commit("Subject")).toBeRejectedWith(error);
+    await assert.rejects(
+      repository.getOperations().commit("Subject"),
+      (thrown) => thrown === error,
+    );
 
-    expect(removed).toHaveBeenCalledOnceWith(repository);
-    expect(unavailable).toHaveBeenCalledOnceWith(error);
-    expect(repository.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.deepEqual(
+      removed.mock.calls.map((call) => call.arguments),
+      [[repository]],
+    );
+    assert.deepEqual(
+      unavailable.mock.calls.map((call) => call.arguments),
+      [[error]],
+    );
+    assert.equal(repository.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
   it("right-sizes the post-operation refresh from the implementation's hint", async () => {
@@ -1172,27 +1190,27 @@ describe("RepositoryRegistry", () => {
 
     hint = "none";
     await operations.commit("Subject");
-    expect(counts()).toEqual([0, 0]);
+    assert.deepEqual(counts(), [0, 0]);
 
     hint = "status";
     await operations.commit("Subject");
-    expect(counts()).toEqual([1, 0]);
+    assert.deepEqual(counts(), [1, 0]);
 
     hint = "refs";
     await operations.commit("Subject");
-    expect(counts()).toEqual([1, 1]);
+    assert.deepEqual(counts(), [1, 1]);
 
     hint = "both";
     await operations.commit("Subject");
-    expect(counts()).toEqual([2, 2]);
+    assert.deepEqual(counts(), [2, 2]);
 
     // Unknown hint values refresh both snapshots — the safe default.
     hint = "everything";
     await operations.commit("Subject");
-    expect(counts()).toEqual([3, 3]);
+    assert.deepEqual(counts(), [3, 3]);
 
-    expect(hintCalls[0][0]).toBe("commit");
-    expect(hintCalls[0][1][0]).toBe("Subject");
+    assert.equal(hintCalls[0][0], "commit");
+    assert.equal(hintCalls[0][1][0], "Subject");
   });
 
   it("refreshes both snapshots when the refresh hint getter throws", async () => {
@@ -1211,9 +1229,9 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    expect(await repository.getOperations().commit("Subject")).toBe("created-commit");
-    expect(repository.refreshStatusSnapshotCount).toBe(1);
-    expect(repository.refreshRefsSnapshotCount).toBe(1);
+    assert.equal(await repository.getOperations().commit("Subject"), "created-commit");
+    assert.equal(repository.refreshStatusSnapshotCount, 1);
+    assert.equal(repository.refreshRefsSnapshotCount, 1);
   });
 
   it("waits for refs freshness before resolving a completed write", async () => {
@@ -1239,13 +1257,13 @@ describe("RepositoryRegistry", () => {
         return value;
       });
     await refsStarted.promise;
-    expect(resolved).toBe(false);
-    expect(repository.refreshStatusSnapshotCount).toBe(1);
+    assert.equal(resolved, false);
+    assert.equal(repository.refreshStatusSnapshotCount, 1);
     refsFinished.resolve();
-    expect(await operation).toBe("created-commit");
+    assert.equal(await operation, "created-commit");
   });
 
-  it("does not merge refs into a pending post-operation status refresh", async () => {
+  it("does not merge refs into a pending post-operation status refresh", async (t) => {
     const workdir = temp.mkdirSync("pending-status-refresh");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
@@ -1255,7 +1273,7 @@ describe("RepositoryRegistry", () => {
       new Promise((resolve) => {
         releaseStatus = resolve;
       });
-    repository.refreshRefsSnapshot = jasmine.createSpy("refreshRefsSnapshot").and.resolveTo();
+    repository.refreshRefsSnapshot = t.mock.fn(async () => undefined);
     registry.addOperationProvider({
       createRepositoryOperations() {
         return { commit: async () => "created-commit" };
@@ -1267,11 +1285,11 @@ describe("RepositoryRegistry", () => {
       () => typeof releaseStatus === "function",
       "post-operation status refresh",
     );
-    expect(repository.refreshRefsSnapshot).not.toHaveBeenCalled();
+    assert.equal(repository.refreshRefsSnapshot.mock.callCount(), 0);
 
     releaseStatus();
-    expect(await operation).toBe("created-commit");
-    expect(repository.refreshRefsSnapshot).toHaveBeenCalled();
+    assert.equal(await operation, "created-commit");
+    assert.notEqual(repository.refreshRefsSnapshot.mock.callCount(), 0);
   });
 
   it("reports a failed awaited refs refresh without changing write success", async () => {
@@ -1293,9 +1311,9 @@ describe("RepositoryRegistry", () => {
     const operation = repository.getOperations().commit("Subject");
     await started.promise;
     completed.reject(new Error("refs refresh failed"));
-    expect(await operation).toBe("created-commit");
-    expect(warnings.length).toBe(1);
-    expect(warnings[0][1].detail).toBe("refs refresh failed");
+    assert.equal(await operation, "created-commit");
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0][1].detail, "refs refresh failed");
   });
 
   it("routes post-operation refresh failures through the repository dedupe gate", async () => {
@@ -1322,11 +1340,11 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    expect(await repository.getOperations().commit("Subject")).toBe("created-commit");
+    assert.equal(await repository.getOperations().commit("Subject"), "created-commit");
     await Promise.resolve();
     await Promise.resolve();
-    expect(reports).toEqual([refreshError]);
-    expect(warnings).toEqual([]);
+    assert.deepEqual(reports, [refreshError]);
+    assert.deepEqual(warnings, []);
   });
 
   it("uses service providers before the built-in fallback provider", async () => {
@@ -1348,9 +1366,9 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    expect(await repository.getOperations().commit("Subject")).toBe("override");
+    assert.equal(await repository.getOperations().commit("Subject"), "override");
     override.dispose();
-    expect(await repository.getOperations().commit("Subject")).toBe("fallback");
+    assert.equal(await repository.getOperations().commit("Subject"), "fallback");
   });
 
   it("does not report a successful write as failed when cache refresh fails", async () => {
@@ -1367,25 +1385,27 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    expect(await repository.getOperations().commit("Subject")).toBe("created-commit");
+    assert.equal(await repository.getOperations().commit("Subject"), "created-commit");
   });
 
   for (const reporter of ["repository", "notification"]) {
-    it(`preserves a successful write when both the read cache and its ${reporter} reporter fail`, async () => {
+    it(`preserves a successful write when both the read cache and its ${reporter} reporter fail`, async (t) => {
       const workdir = temp.mkdirSync("throwing-cache-refresh-reporter");
       const repository = new FakeRepository(workdir);
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(workdir)]);
       const cacheFailure = new Error("Status cache refresh failed");
       const reporterFailure = new Error("Refresh failure reporter failed");
-      spyOn(repository, "refreshStatusSnapshot").and.callFake(async () => {
+      t.mock.method(repository, "refreshStatusSnapshot", async () => {
         throw cacheFailure;
       });
-      const report = jasmine.createSpy("refresh reporter").and.throwError(reporterFailure);
+      const report = t.mock.fn(() => {
+        throw reporterFailure;
+      });
       if (reporter === "repository") repository.reportBackgroundSnapshotError = report;
       else registry.notificationManager = { addWarning: report };
-      const logError = spyOn(console, "error");
-      const commit = jasmine.createSpy("commit").and.resolveTo("created-commit");
+      const logError = t.mock.method(console, "error", () => {});
+      const commit = t.mock.fn(async () => "created-commit");
       registry.addOperationProvider({
         createRepositoryOperations: () => ({
           commit,
@@ -1396,20 +1416,20 @@ describe("RepositoryRegistry", () => {
       const finished = [];
       operations.onDidFinishOperation((event) => finished.push(event));
 
-      expect(await operations.commit("Subject")).toBe("created-commit");
+      assert.equal(await operations.commit("Subject"), "created-commit");
 
-      expect(commit).toHaveBeenCalledTimes(1);
-      expect(report).toHaveBeenCalledTimes(1);
-      expect(logError).toHaveBeenCalledTimes(1);
+      assert.equal(commit.mock.callCount(), 1);
+      assert.equal(report.mock.callCount(), 1);
+      assert.equal(logError.mock.callCount(), 1);
       const [message, reportedCacheFailure, reportedReporterFailure] =
-        logError.calls.mostRecent().args;
-      expect(typeof message).toBe("string");
-      expect(reportedCacheFailure).toBe(cacheFailure);
-      expect(reportedReporterFailure).toBe(reporterFailure);
-      expect(finished.length).toBe(1);
-      expect(finished[0].status).toBe("succeeded");
-      expect(finished[0].error).toBeNull();
-      expect(operations.getPendingOperations()).toEqual([]);
+        logError.mock.calls.at(-1).arguments;
+      assert.equal(typeof message, "string");
+      assert.equal(reportedCacheFailure, cacheFailure);
+      assert.equal(reportedReporterFailure, reporterFailure);
+      assert.equal(finished.length, 1);
+      assert.equal(finished[0].status, "succeeded");
+      assert.equal(finished[0].error, null);
+      assert.deepEqual(operations.getPendingOperations(), []);
     });
   }
 
@@ -1426,8 +1446,8 @@ describe("RepositoryRegistry", () => {
       error = caughtError;
     }
 
-    expect(error.code).toBe("ERR_REPOSITORY_OPERATION_UNAVAILABLE");
-    expect(error.operation).toBe("push");
+    assert.equal(error.code, "ERR_REPOSITORY_OPERATION_UNAVAILABLE");
+    assert.equal(error.operation, "push");
   });
 
   it("only exposes explicitly declared provider extensions", async () => {
@@ -1447,9 +1467,9 @@ describe("RepositoryRegistry", () => {
     });
 
     const operations = repository.getOperations();
-    expect(operations.getCapabilities()).toContain("customWrite");
-    expect(await operations.execute("customWrite")).toBe("custom-result");
-    expect(operations.isAvailable("internalHelper")).toBe(false);
+    assert.ok(operations.getCapabilities().includes("customWrite"));
+    assert.equal(await operations.execute("customWrite"), "custom-result");
+    assert.equal(operations.isAvailable("internalHelper"), false);
   });
 
   it("keeps an active provider implementation alive until its write completes", async () => {
@@ -1476,13 +1496,13 @@ describe("RepositoryRegistry", () => {
     await conditionPromise(() => typeof finishCommit === "function", "active provider write");
     registry.setProjectRoots([]);
     providerDisposable.dispose();
-    expect(repository.isDestroyed()).toBe(false);
-    expect(destroyCount).toBe(0);
+    assert.equal(repository.isDestroyed(), false);
+    assert.equal(destroyCount, 0);
 
     finishCommit("done");
-    expect(await commit).toBe("done");
-    expect(destroyCount).toBe(1);
-    expect(repository.isDestroyed()).toBe(true);
+    assert.equal(await commit, "done");
+    assert.equal(destroyCount, 1);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   it("serializes writes to one repository and emits operation lifecycle events", async () => {
@@ -1515,17 +1535,17 @@ describe("RepositoryRegistry", () => {
     const second = operations.commit("second");
     await conditionPromise(() => typeof finishFirst === "function", "first serialized write");
 
-    expect(calls).toEqual(["first"]);
-    expect(operations.getPendingOperations().map((operation) => operation.status)).toEqual([
-      "running",
-      "queued",
-    ]);
+    assert.deepEqual(calls, ["first"]);
+    assert.deepEqual(
+      operations.getPendingOperations().map((operation) => operation.status),
+      ["running", "queued"],
+    );
 
     finishFirst("first");
-    expect(await first).toBe("first");
-    expect(await second).toBe("second");
-    expect(calls).toEqual(["first", "second"]);
-    expect(events).toEqual([
+    assert.equal(await first, "first");
+    assert.equal(await second, "second");
+    assert.deepEqual(calls, ["first", "second"]);
+    assert.deepEqual(events, [
       "queued:1",
       "queued:2",
       "started:1",
@@ -1533,7 +1553,7 @@ describe("RepositoryRegistry", () => {
       "started:2",
       "succeeded:2",
     ]);
-    expect(operations.getPendingOperations()).toEqual([]);
+    assert.deepEqual(operations.getPendingOperations(), []);
   });
 
   it("continues a repository queue after a failed write", async () => {
@@ -1560,21 +1580,19 @@ describe("RepositoryRegistry", () => {
       .catch((error) => error.message);
     const second = repository.getOperations().commit("second");
 
-    expect(await first).toBe("commit failed");
-    expect(await second).toBe("second-commit");
+    assert.equal(await first, "commit failed");
+    assert.equal(await second, "second-commit");
   });
 
   for (const stage of ["Queue", "Start", "Finish"]) {
-    it(`cleans up a throwing ${stage.toLowerCase()} observer and permits the next repository write`, async () => {
+    it(`cleans up a throwing ${stage.toLowerCase()} observer and permits the next repository write`, async (t) => {
       const workdir = temp.mkdirSync("throwing-operation-observer");
       const repository = new FakeRepository(workdir);
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(workdir)]);
-      const commit = jasmine.createSpy("commit").and.callFake(async (message) => message);
-      const destroy = jasmine.createSpy("destroy implementation");
-      const create = jasmine
-        .createSpy("create implementation")
-        .and.returnValue({ commit, destroy });
+      const commit = t.mock.fn(async (message) => message);
+      const destroy = t.mock.fn();
+      const create = t.mock.fn(constant({ commit, destroy }));
       registry.addOperationProvider({ createRepositoryOperations: create });
       const operations = repository.getOperations();
       const completions = [];
@@ -1591,37 +1609,38 @@ describe("RepositoryRegistry", () => {
         throw failure;
       });
 
-      expect(await operations.commit("fault").catch((error) => error)).toBe(
+      assert.equal(
+        await operations.commit("fault").catch((error) => error),
         stage === "Finish" ? "fault" : failure,
       );
 
-      expect(operations.getPendingOperations()).toEqual([]);
-      expect(completions.length).toBe(1);
-      expect(completions[0].pending).toEqual([]);
-      expect(completions[0].destroyed).toBe(false);
-      expect(completions[0].operation.status).toBe(stage === "Finish" ? "succeeded" : "failed");
-      expect(completions[0].operation.error).toBe(stage === "Finish" ? null : failure);
+      assert.deepEqual(operations.getPendingOperations(), []);
+      assert.equal(completions.length, 1);
+      assert.deepEqual(completions[0].pending, []);
+      assert.equal(completions[0].destroyed, false);
+      assert.equal(completions[0].operation.status, stage === "Finish" ? "succeeded" : "failed");
+      assert.equal(completions[0].operation.error, stage === "Finish" ? null : failure);
       if (stage !== "Finish") {
-        expect(create).not.toHaveBeenCalled();
-        expect(commit).not.toHaveBeenCalled();
+        assert.equal(create.mock.callCount(), 0);
+        assert.equal(commit.mock.callCount(), 0);
       }
-      expect(await operations.commit("recovery")).toBe("recovery");
-      expect(operations.getPendingOperations()).toEqual([]);
+      assert.equal(await operations.commit("recovery"), "recovery");
+      assert.deepEqual(operations.getPendingOperations(), []);
       registry.setProjectRoots([]);
-      expect(repository.isDestroyed()).toBe(true);
-      expect(destroy).toHaveBeenCalledTimes(1);
+      assert.equal(repository.isDestroyed(), true);
+      assert.equal(destroy.mock.callCount(), 1);
     });
   }
 
-  it("selects the current provider when a queued write starts after its predecessor's provider was removed", async () => {
+  it("selects the current provider when a queued write starts after its predecessor's provider was removed", async (t) => {
     const workdir = temp.mkdirSync("provider-changed-before-queued-write");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
     let finishFirst, startFirst;
     const started = new Promise((resolve) => (startFirst = resolve));
-    const destroy = jasmine.createSpy("destroy old implementation");
-    const oldCommit = jasmine.createSpy("old commit").and.callFake(() => {
+    const destroy = t.mock.fn();
+    const oldCommit = t.mock.fn(() => {
       startFirst();
       return new Promise((resolve) => (finishFirst = resolve));
     });
@@ -1633,22 +1652,28 @@ describe("RepositoryRegistry", () => {
     await started;
     const second = operations.commit("second");
     oldProvider.dispose();
-    const currentCommit = jasmine.createSpy("current commit").and.resolveTo("current-provider");
+    const currentCommit = t.mock.fn(async () => "current-provider");
     registry.addOperationProvider({
       createRepositoryOperations: () => ({ commit: currentCommit }),
     });
-    expect(destroy).not.toHaveBeenCalled();
+    assert.equal(destroy.mock.callCount(), 0);
     finishFirst("old-provider");
 
-    expect(await first).toBe("old-provider");
-    expect(await second).toBe("current-provider");
-    expect(oldCommit).toHaveBeenCalledOnceWith("first", undefined);
-    expect(currentCommit).toHaveBeenCalledOnceWith("second", undefined);
-    expect(destroy).toHaveBeenCalledTimes(1);
-    expect(operations.getPendingOperations()).toEqual([]);
+    assert.equal(await first, "old-provider");
+    assert.equal(await second, "current-provider");
+    assert.deepEqual(
+      oldCommit.mock.calls.map((call) => call.arguments),
+      [["first", undefined]],
+    );
+    assert.deepEqual(
+      currentCommit.mock.calls.map((call) => call.arguments),
+      [["second", undefined]],
+    );
+    assert.equal(destroy.mock.callCount(), 1);
+    assert.deepEqual(operations.getPendingOperations(), []);
   });
 
-  it("preserves a write failure alongside a failing deferred provider destructor", async () => {
+  it("preserves a write failure alongside a failing deferred provider destructor", async (t) => {
     const workdir = temp.mkdirSync("failed-deferred-provider-cleanup");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
@@ -1657,7 +1682,9 @@ describe("RepositoryRegistry", () => {
     const cleanupFailure = new Error("Provider cleanup failed");
     let startWrite, rejectWrite;
     const started = new Promise((resolve) => (startWrite = resolve));
-    const destroy = jasmine.createSpy("destroy implementation").and.throwError(cleanupFailure);
+    const destroy = t.mock.fn(() => {
+      throw cleanupFailure;
+    });
     const provider = registry.addOperationProvider({
       createRepositoryOperations: () => ({
         commit() {
@@ -1671,30 +1698,30 @@ describe("RepositoryRegistry", () => {
     const failed = operations.commit("fault").catch((error) => error);
     await started;
     provider.dispose();
-    expect(destroy).not.toHaveBeenCalled();
+    assert.equal(destroy.mock.callCount(), 0);
     rejectWrite(writeFailure);
 
     const failure = await failed;
 
-    expect(failure instanceof AggregateError).toBe(true);
-    expect(failure.errors).toEqual([writeFailure, cleanupFailure]);
-    expect(failure.errors[0]).toBe(writeFailure);
-    expect(failure.cause).toBe(writeFailure);
-    expect(destroy).toHaveBeenCalledTimes(1);
-    expect(operations.getPendingOperations()).toEqual([]);
+    assert.equal(failure instanceof AggregateError, true);
+    assert.deepEqual(failure.errors, [writeFailure, cleanupFailure]);
+    assert.equal(failure.errors[0], writeFailure);
+    assert.equal(failure.cause, writeFailure);
+    assert.equal(destroy.mock.callCount(), 1);
+    assert.deepEqual(operations.getPendingOperations(), []);
     registry.setProjectRoots([]);
-    expect(repository.isDestroyed()).toBe(true);
-    expect(destroy).toHaveBeenCalledTimes(1);
+    assert.equal(repository.isDestroyed(), true);
+    assert.equal(destroy.mock.callCount(), 1);
   });
 
-  it("defers active provider disposal when the entire registry is destroyed", async () => {
+  it("defers active provider disposal when the entire registry is destroyed", async (t) => {
     const workdir = temp.mkdirSync("destroyed-registry-active-provider");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
     let startWrite, finishWrite;
     const started = new Promise((resolve) => (startWrite = resolve));
-    const destroy = jasmine.createSpy("destroy implementation");
+    const destroy = t.mock.fn();
     registry.addOperationProvider({
       createRepositoryOperations: () => ({
         commit() {
@@ -1707,22 +1734,22 @@ describe("RepositoryRegistry", () => {
     const operation = repository.getOperations().commit("active");
     await started;
     registry.destroy();
-    expect(destroy).not.toHaveBeenCalled();
+    assert.equal(destroy.mock.callCount(), 0);
     finishWrite("completed write");
 
-    expect(await operation).toBe("completed write");
-    expect(destroy).toHaveBeenCalledTimes(1);
+    assert.equal(await operation, "completed write");
+    assert.equal(destroy.mock.callCount(), 1);
     registry.destroy();
-    expect(destroy).toHaveBeenCalledTimes(1);
+    assert.equal(destroy.mock.callCount(), 1);
   });
 
-  it("disposes and never executes an implementation whose factory unregisters its own provider", async () => {
+  it("disposes and never executes an implementation whose factory unregisters its own provider", async (t) => {
     const workdir = temp.mkdirSync("self-unregistered-operation-provider");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
-    const commit = jasmine.createSpy("obsolete commit").and.resolveTo("must not run");
-    const destroy = jasmine.createSpy("destroy obsolete implementation");
+    const commit = t.mock.fn(async () => "must not run");
+    const destroy = t.mock.fn();
     let provider;
     provider = registry.addOperationProvider({
       createRepositoryOperations() {
@@ -1733,17 +1760,17 @@ describe("RepositoryRegistry", () => {
     const operations = repository.getOperations();
     const failure = await operations.commit("obsolete").catch((error) => error);
 
-    expect(failure.code).toBe("ERR_REPOSITORY_OPERATION_UNAVAILABLE");
-    expect(commit).not.toHaveBeenCalled();
-    expect(destroy).toHaveBeenCalledTimes(1);
-    expect(operations.getPendingOperations()).toEqual([]);
+    assert.equal(failure.code, "ERR_REPOSITORY_OPERATION_UNAVAILABLE");
+    assert.equal(commit.mock.callCount(), 0);
+    assert.equal(destroy.mock.callCount(), 1);
+    assert.deepEqual(operations.getPendingOperations(), []);
     registry.setProjectRoots([]);
-    expect(repository.isDestroyed()).toBe(true);
-    expect(destroy).toHaveBeenCalledTimes(1);
+    assert.equal(repository.isDestroyed(), true);
+    assert.equal(destroy.mock.callCount(), 1);
   });
 
   for (const multipleFailures of [false, true]) {
-    it(`destroys every repository and facade after ${multipleFailures ? "multiple provider destructors throw" : "the first provider destructor throws"}`, () => {
+    it(`destroys every repository and facade after ${multipleFailures ? "multiple provider destructors throw" : "the first provider destructor throws"}`, (t) => {
       const first = new FakeRepository(temp.mkdirSync("destroy-all-first"));
       const second = new FakeRepository(temp.mkdirSync("destroy-all-second"));
       repositories.push(first, second);
@@ -1753,8 +1780,10 @@ describe("RepositoryRegistry", () => {
       ]);
       const firstFailure = new Error("First implementation cleanup failed");
       const secondFailure = new Error("Second implementation cleanup failed");
-      const firstCleanup = jasmine.createSpy("first cleanup").and.throwError(firstFailure);
-      const secondCleanup = jasmine.createSpy("second cleanup").and.callFake(() => {
+      const firstCleanup = t.mock.fn(() => {
+        throw firstFailure;
+      });
+      const secondCleanup = t.mock.fn(() => {
         if (multipleFailures) throw secondFailure;
       });
       registry.addOperationProvider({
@@ -1764,11 +1793,11 @@ describe("RepositoryRegistry", () => {
         }),
       });
       registry.operationManager.findOperationImplementation(first, "commit");
-      expect(first.getOperations().getCapabilities()).toContain("commit");
+      assert.ok(first.getOperations().getCapabilities().includes("commit"));
       registry.operationManager.findOperationImplementation(second, "commit");
-      expect(second.getOperations().getCapabilities()).toContain("commit");
-      const firstDestroyed = jasmine.createSpy("first repository destroyed");
-      const secondDestroyed = jasmine.createSpy("second repository destroyed");
+      assert.ok(second.getOperations().getCapabilities().includes("commit"));
+      const firstDestroyed = t.mock.fn();
+      const secondDestroyed = t.mock.fn();
       first.onDidDestroy(firstDestroyed);
       second.onDidDestroy(secondDestroyed);
       let failure;
@@ -1779,54 +1808,56 @@ describe("RepositoryRegistry", () => {
       }
 
       if (multipleFailures) {
-        expect(failure instanceof AggregateError).toBe(true);
-        expect(failure.errors).toEqual([firstFailure, secondFailure]);
-        expect(failure.cause).toBe(firstFailure);
+        assert.equal(failure instanceof AggregateError, true);
+        assert.deepEqual(failure.errors, [firstFailure, secondFailure]);
+        assert.equal(failure.cause, firstFailure);
       } else {
-        expect(failure).toBe(firstFailure);
+        assert.equal(failure, firstFailure);
       }
-      expect(firstCleanup).toHaveBeenCalledTimes(1);
-      expect(secondCleanup).toHaveBeenCalledTimes(1);
-      expect(firstDestroyed).toHaveBeenCalledTimes(1);
-      expect(secondDestroyed).toHaveBeenCalledTimes(1);
-      expect(first.isDestroyed()).toBe(true);
-      expect(second.isDestroyed()).toBe(true);
-      expect(first.getOperations()).toBeNull();
-      expect(second.getOperations()).toBeNull();
-      expect(registry.getRepositories()).toEqual([]);
-      expect(registry.getForPath(path.join(first.getWorkingDirectory(), "file.txt"))).toBeNull();
-      expect(registry.getForPath(path.join(second.getWorkingDirectory(), "file.txt"))).toBeNull();
+      assert.equal(firstCleanup.mock.callCount(), 1);
+      assert.equal(secondCleanup.mock.callCount(), 1);
+      assert.equal(firstDestroyed.mock.callCount(), 1);
+      assert.equal(secondDestroyed.mock.callCount(), 1);
+      assert.equal(first.isDestroyed(), true);
+      assert.equal(second.isDestroyed(), true);
+      assert.equal(first.getOperations(), null);
+      assert.equal(second.getOperations(), null);
+      assert.deepEqual(registry.getRepositories(), []);
+      assert.equal(registry.getForPath(path.join(first.getWorkingDirectory(), "file.txt")), null);
+      assert.equal(registry.getForPath(path.join(second.getWorkingDirectory(), "file.txt")), null);
       registry.destroy();
-      expect(firstCleanup).toHaveBeenCalledTimes(1);
+      assert.equal(firstCleanup.mock.callCount(), 1);
     });
   }
 
-  it("removes every implementation and facade and publishes change even when cleanup and removal observers throw", () => {
+  it("removes every implementation and facade and publishes change even when cleanup and removal observers throw", (t) => {
     const workdir = temp.mkdirSync("failed-entry-cleanup-notifications");
     const repository = new FakeRepository(workdir);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workdir)]);
     const cleanupFailure = new Error("Implementation cleanup failed");
     const observerFailure = new Error("Removal observer failed");
-    const laterCleanup = jasmine.createSpy("later implementation cleanup");
+    const laterCleanup = t.mock.fn();
     const laterProvider = {
       createRepositoryOperations: () => ({ commit: async () => "unused", destroy: laterCleanup }),
     };
     registry.addOperationProvider(laterProvider);
-    const firstCleanup = jasmine
-      .createSpy("first implementation cleanup")
-      .and.throwError(cleanupFailure);
+    const firstCleanup = t.mock.fn(() => {
+      throw cleanupFailure;
+    });
     const firstProvider = {
       createRepositoryOperations: () => ({ commit: async () => "unused", destroy: firstCleanup }),
     };
     registry.addOperationProvider(firstProvider);
     registry.operationManager.getOperationImplementation(repository, laterProvider);
     registry.operationManager.getOperationImplementation(repository, firstProvider);
-    expect(repository.getOperations().getCapabilities()).toContain("commit");
+    assert.ok(repository.getOperations().getCapabilities().includes("commit"));
     registry.setActiveRepository(repository, { pin: true });
-    const activeChanged = jasmine.createSpy("active repository cleared");
-    const changed = jasmine.createSpy("routing changed");
-    const removed = jasmine.createSpy("repository removed").and.throwError(observerFailure);
+    const activeChanged = t.mock.fn();
+    const changed = t.mock.fn();
+    const removed = t.mock.fn(() => {
+      throw observerFailure;
+    });
     registry.onDidChangeActiveRepository(activeChanged);
     registry.onDidRemoveRepository(removed);
     registry.onDidChange(changed);
@@ -1837,24 +1868,27 @@ describe("RepositoryRegistry", () => {
       failure = error;
     }
 
-    expect(failure instanceof AggregateError).toBe(true);
-    expect(failure.errors).toEqual([cleanupFailure, observerFailure]);
-    expect(failure.cause).toBe(cleanupFailure);
-    expect(firstCleanup).toHaveBeenCalledTimes(1);
-    expect(laterCleanup).toHaveBeenCalledTimes(1);
-    expect(repository.getOperations()).toBeNull();
-    expect(repository.isDestroyed()).toBe(true);
-    expect(registry.getActiveRepository()).toBeNull();
-    expect(activeChanged).toHaveBeenCalledTimes(1);
-    expect(activeChanged.calls.mostRecent().args[0].repository).toBeNull();
-    expect(removed).toHaveBeenCalledOnceWith(repository);
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(changed.calls.mostRecent().args[0].removed).toEqual([repository]);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(registry.getForPath(path.join(workdir, "file.txt"))).toBeNull();
+    assert.equal(failure instanceof AggregateError, true);
+    assert.deepEqual(failure.errors, [cleanupFailure, observerFailure]);
+    assert.equal(failure.cause, cleanupFailure);
+    assert.equal(firstCleanup.mock.callCount(), 1);
+    assert.equal(laterCleanup.mock.callCount(), 1);
+    assert.equal(repository.getOperations(), null);
+    assert.equal(repository.isDestroyed(), true);
+    assert.equal(registry.getActiveRepository(), null);
+    assert.equal(activeChanged.mock.callCount(), 1);
+    assert.equal(activeChanged.mock.calls.at(-1).arguments[0].repository, null);
+    assert.deepEqual(
+      removed.mock.calls.map((call) => call.arguments),
+      [[repository]],
+    );
+    assert.equal(changed.mock.callCount(), 1);
+    assert.deepEqual(changed.mock.calls.at(-1).arguments[0].removed, [repository]);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(registry.getForPath(path.join(workdir, "file.txt")), null);
   });
 
-  it("removes a provider from every entry and publishes its removal after the first destructor throws", () => {
+  it("removes a provider from every entry and publishes its removal after the first destructor throws", (t) => {
     const first = new FakeRepository(temp.mkdirSync("remove-provider-first"));
     const second = new FakeRepository(temp.mkdirSync("remove-provider-second"));
     repositories.push(first, second);
@@ -1863,8 +1897,10 @@ describe("RepositoryRegistry", () => {
       directoryFor(second.getWorkingDirectory()),
     ]);
     const cleanupFailure = new Error("First implementation cleanup failed");
-    const firstCleanup = jasmine.createSpy("first cleanup").and.throwError(cleanupFailure);
-    const secondCleanup = jasmine.createSpy("second cleanup");
+    const firstCleanup = t.mock.fn(() => {
+      throw cleanupFailure;
+    });
+    const secondCleanup = t.mock.fn();
     const provider = registry.addOperationProvider({
       createRepositoryOperations: ({ repository }) => ({
         commit: async () => "unused",
@@ -1874,10 +1910,10 @@ describe("RepositoryRegistry", () => {
     const firstOperations = first.getOperations();
     const secondOperations = second.getOperations();
     registry.operationManager.findOperationImplementation(first, "commit");
-    expect(firstOperations.getCapabilities()).toContain("commit");
+    assert.ok(firstOperations.getCapabilities().includes("commit"));
     registry.operationManager.findOperationImplementation(second, "commit");
-    expect(secondOperations.getCapabilities()).toContain("commit");
-    const changed = jasmine.createSpy("provider removal published");
+    assert.ok(secondOperations.getCapabilities().includes("commit"));
+    const changed = t.mock.fn();
     registry.onDidChange(changed);
     let failure;
     try {
@@ -1886,19 +1922,19 @@ describe("RepositoryRegistry", () => {
       failure = error;
     }
 
-    expect(failure).toBe(cleanupFailure);
-    expect(firstCleanup).toHaveBeenCalledTimes(1);
-    expect(secondCleanup).toHaveBeenCalledTimes(1);
-    expect(firstOperations.getCapabilities()).toEqual([]);
-    expect(secondOperations.getCapabilities()).toEqual([]);
-    expect(first.isDestroyed()).toBe(false);
-    expect(second.isDestroyed()).toBe(false);
-    expect(first.getOperations()).toBe(firstOperations);
-    expect(second.getOperations()).toBe(secondOperations);
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(changed.calls.mostRecent().args[0].updated).toEqual([first, second]);
+    assert.equal(failure, cleanupFailure);
+    assert.equal(firstCleanup.mock.callCount(), 1);
+    assert.equal(secondCleanup.mock.callCount(), 1);
+    assert.deepEqual(firstOperations.getCapabilities(), []);
+    assert.deepEqual(secondOperations.getCapabilities(), []);
+    assert.equal(first.isDestroyed(), false);
+    assert.equal(second.isDestroyed(), false);
+    assert.equal(first.getOperations(), firstOperations);
+    assert.equal(second.getOperations(), secondOperations);
+    assert.equal(changed.mock.callCount(), 1);
+    assert.deepEqual(changed.mock.calls.at(-1).arguments[0].updated, [first, second]);
     provider.dispose();
-    expect(firstCleanup).toHaveBeenCalledTimes(1);
+    assert.equal(firstCleanup.mock.callCount(), 1);
   });
 
   it("runs writes to different repositories in parallel", async () => {
@@ -1928,8 +1964,8 @@ describe("RepositoryRegistry", () => {
     const second = secondRepository.getOperations().commit("second");
     await conditionPromise(() => started.length === 2, "parallel provider writes");
 
-    expect(started).toEqual([firstPath, secondPath]);
-    expect(operationIds).toEqual([1, 2]);
+    assert.deepEqual(started, [firstPath, secondPath]);
+    assert.deepEqual(operationIds, [1, 2]);
     finishWrites();
     await Promise.all([first, second]);
   });
@@ -1968,34 +2004,35 @@ describe("RepositoryRegistry", () => {
       });
       await staged.promise;
       const separate = operations.commit("separate commit");
-      expect(calls).toEqual(["stage"]);
+      assert.deepEqual(calls, ["stage"]);
       continueWorkflow.resolve();
-      expect(await workflow).toBe("workflow commit");
-      expect(await separate).toBe("separate commit");
-      expect(calls).toEqual(["stage", "workflow commit", "separate commit"]);
+      assert.equal(await workflow, "workflow commit");
+      assert.equal(await separate, "separate commit");
+      assert.deepEqual(calls, ["stage", "workflow commit", "separate commit"]);
     });
 
-    it("rejects a saved direct facade after its callback has closed", async () => {
-      const commit = jasmine.createSpy("commit").and.resolveTo("created");
+    it("rejects a saved direct facade after its callback has closed", async (t) => {
+      const commit = t.mock.fn(async () => "created");
       registry.addOperationProvider({ createRepositoryOperations: () => ({ commit }) });
       let saved;
-      expect(
+      assert.equal(
         await operations.runWorkflow("capture", (direct) => {
           saved = direct;
           return "captured";
         }),
-      ).toBe("captured");
-      expect(saved.isAvailable("commit")).toBe(false);
+        "captured",
+      );
+      assert.equal(saved.isAvailable("commit"), false);
       for (const invoke of [
         () => saved.commit("escaped"),
         () => saved.execute("commit", "escaped"),
       ]) {
         const failure = await invoke().catch((error) => error);
-        expect(failure.code).toBe("ERR_GIT_WORKFLOW_CLOSED");
-        expect(failure.outcome).toBe("not-started");
+        assert.equal(failure.code, "ERR_GIT_WORKFLOW_CLOSED");
+        assert.equal(failure.outcome, "not-started");
       }
-      expect(commit).not.toHaveBeenCalled();
-      expect(await operations.commit("normal queued write")).toBe("created");
+      assert.equal(commit.mock.callCount(), 0);
+      assert.equal(await operations.commit("normal queued write"), "created");
     });
 
     it("keeps an unawaited accepted step in the write turn until its backend finishes", async () => {
@@ -2028,13 +2065,13 @@ describe("RepositoryRegistry", () => {
         });
       await started.promise;
       const following = operations.commit("following");
-      expect(saved.isAvailable("commit")).toBe(false);
-      expect(settled).toBe(false);
-      expect(calls).toEqual(["stage"]);
+      assert.equal(saved.isAvailable("commit"), false);
+      assert.equal(settled, false);
+      assert.deepEqual(calls, ["stage"]);
       completed.resolve("staged");
-      expect(await workflow).toBe("callback completed");
-      expect(await following).toBe("committed");
-      expect(calls).toEqual(["stage", "commit"]);
+      assert.equal(await workflow, "callback completed");
+      assert.equal(await following, "committed");
+      assert.deepEqual(calls, ["stage", "commit"]);
     });
 
     it("reports an unawaited failed step with its original error before any completed write", async () => {
@@ -2052,14 +2089,16 @@ describe("RepositoryRegistry", () => {
           return "must not succeed";
         })
         .catch((error) => error);
-      expect(result).toBe(failure);
-      expect(operations.getPendingOperations()).toEqual([]);
+      assert.equal(result, failure);
+      assert.deepEqual(operations.getPendingOperations(), []);
     });
 
-    it("reports a failed accepted step after a completed commit as partial without replay", async () => {
+    it("reports a failed accepted step after a completed commit as partial without replay", async (t) => {
       const failure = new Error("Push failed");
-      const commit = jasmine.createSpy("commit").and.resolveTo("created");
-      const push = jasmine.createSpy("push").and.rejectWith(failure);
+      const commit = t.mock.fn(async () => "created");
+      const push = t.mock.fn(async () => {
+        throw failure;
+      });
       registry.addOperationProvider({ createRepositoryOperations: () => ({ commit, push }) });
       const result = await operations
         .runWorkflow("unawaited-push", async (direct) => {
@@ -2067,11 +2106,11 @@ describe("RepositoryRegistry", () => {
           void direct.push("origin", "main");
         })
         .catch((error) => error);
-      expect(result.code).toBe("ERR_GIT_WORKFLOW_PARTIAL");
-      expect(result.completedSteps).toEqual(["commit"]);
-      expect(result.cause).toBe(failure);
-      expect(commit).toHaveBeenCalledTimes(1);
-      expect(push).toHaveBeenCalledTimes(1);
+      assert.equal(result.code, "ERR_GIT_WORKFLOW_PARTIAL");
+      assert.deepEqual(result.completedSteps, ["commit"]);
+      assert.equal(result.cause, failure);
+      assert.equal(commit.mock.callCount(), 1);
+      assert.equal(push.mock.callCount(), 1);
     });
 
     it("preserves an unknown outcome from an unawaited accepted write", async () => {
@@ -2093,8 +2132,8 @@ describe("RepositoryRegistry", () => {
           void direct.push("origin", "main");
         })
         .catch((error) => error);
-      expect(result).toBe(failure);
-      expect(result.outcome).toBe("unknown");
+      assert.equal(result, failure);
+      assert.equal(result.outcome, "unknown");
     });
 
     it("serializes direct steps submitted concurrently", async () => {
@@ -2117,18 +2156,18 @@ describe("RepositoryRegistry", () => {
         Promise.all([direct.stageFiles(["a.txt"]), direct.commit("Subject")]),
       );
       await started.promise;
-      expect(calls).toEqual(["stage"]);
+      assert.deepEqual(calls, ["stage"]);
       completed.resolve("staged");
-      expect(await workflow).toEqual(["staged", "committed"]);
-      expect(calls).toEqual(["stage", "commit"]);
+      assert.deepEqual(await workflow, ["staged", "committed"]);
+      assert.deepEqual(calls, ["stage", "commit"]);
     });
 
-    it("drains accepted steps on cancellation and prevents a later queued mutation", async () => {
+    it("drains accepted steps on cancellation and prevents a later queued mutation", async (t) => {
       const started = deferred();
       const completed = deferred();
       const controller = new AbortController();
       const failure = new Error("Workflow cancelled");
-      const stageFiles = jasmine.createSpy("stage").and.resolveTo("must not stage");
+      const stageFiles = t.mock.fn(async () => "must not stage");
       registry.addOperationProvider({
         createRepositoryOperations: () => ({
           commit: () => {
@@ -2154,19 +2193,19 @@ describe("RepositoryRegistry", () => {
         });
       await started.promise;
       controller.abort(failure);
-      expect(settled).toBe(false);
+      assert.equal(settled, false);
       completed.resolve("created despite cancellation");
       const result = await workflow;
-      expect(result.code).toBe("ERR_GIT_WORKFLOW_PARTIAL");
-      expect(result.cause).toBe(failure);
-      expect(result.completedSteps).toEqual(["commit"]);
-      expect(stageFiles).not.toHaveBeenCalled();
-      expect(operations.getPendingOperations()).toEqual([]);
+      assert.equal(result.code, "ERR_GIT_WORKFLOW_PARTIAL");
+      assert.equal(result.cause, failure);
+      assert.deepEqual(result.completedSteps, ["commit"]);
+      assert.equal(stageFiles.mock.callCount(), 0);
+      assert.deepEqual(operations.getPendingOperations(), []);
     });
 
-    it("does not start an accepted successor after its predecessor fails", async () => {
+    it("does not start an accepted successor after its predecessor fails", async (t) => {
       const failure = new Error("Stage failed");
-      const commit = jasmine.createSpy("commit").and.resolveTo("must not commit");
+      const commit = t.mock.fn(async () => "must not commit");
       registry.addOperationProvider({
         createRepositoryOperations: () => ({
           stageFiles: async () => {
@@ -2181,25 +2220,31 @@ describe("RepositoryRegistry", () => {
           void direct.commit("Subject");
         })
         .catch((error) => error);
-      expect(result).toBe(failure);
-      expect(commit).not.toHaveBeenCalled();
+      assert.equal(result, failure);
+      assert.equal(commit.mock.callCount(), 0);
     });
 
-    it("keeps a successful workflow successful when its final refresh fails", async () => {
+    it("keeps a successful workflow successful when its final refresh fails", async (t) => {
       const failure = new Error("Refresh failed");
-      const warning = spyOn(registry.operationManager, "reportRefreshFailure");
-      spyOn(registry.operationManager, "refreshRepositoryAfterOperation").and.rejectWith(failure);
+      const warning = t.mock.method(registry.operationManager, "reportRefreshFailure", () => {});
+      t.mock.method(registry.operationManager, "refreshRepositoryAfterOperation", async () => {
+        throw failure;
+      });
       registry.addOperationProvider({
         createRepositoryOperations: () => ({ commit: async () => "created" }),
       });
-      expect(
+      assert.equal(
         await operations.runWorkflow("refresh-failure", (direct) => direct.commit("Subject")),
-      ).toBe("created");
-      expect(warning).toHaveBeenCalledOnceWith(repository, failure);
+        "created",
+      );
+      assert.deepEqual(
+        warning.mock.calls.map((call) => call.arguments),
+        [[repository, failure]],
+      );
     });
 
-    it("reports completed steps after a later capability is unavailable without replaying them", async () => {
-      const commit = jasmine.createSpy("commit").and.resolveTo("created commit");
+    it("reports completed steps after a later capability is unavailable without replaying them", async (t) => {
+      const commit = t.mock.fn(async () => "created commit");
       registry.addOperationProvider({ createRepositoryOperations: () => ({ commit }) });
       const failure = await operations
         .runWorkflow("commit-and-push", async (direct) => {
@@ -2207,49 +2252,54 @@ describe("RepositoryRegistry", () => {
           await direct.push("origin", "main");
         })
         .catch((error) => error);
-      expect(failure.code).toBe("ERR_GIT_WORKFLOW_PARTIAL");
-      expect(failure.outcome).toBe("partial");
-      expect(failure.retriable).toBe(false);
-      expect(failure.completedSteps).toEqual(["commit"]);
-      expect(failure.cause.code).toBe("ERR_REPOSITORY_OPERATION_UNAVAILABLE");
-      expect(commit).toHaveBeenCalledOnceWith("Subject", {});
-      expect(operations.getPendingOperations()).toEqual([]);
-      expect(await operations.commit("later")).toBe("created commit");
-      expect(commit.calls.count()).toBe(2);
+      assert.equal(failure.code, "ERR_GIT_WORKFLOW_PARTIAL");
+      assert.equal(failure.outcome, "partial");
+      assert.equal(failure.retriable, false);
+      assert.deepEqual(failure.completedSteps, ["commit"]);
+      assert.equal(failure.cause.code, "ERR_REPOSITORY_OPERATION_UNAVAILABLE");
+      assert.deepEqual(
+        commit.mock.calls.map((call) => call.arguments),
+        [["Subject", {}]],
+      );
+      assert.deepEqual(operations.getPendingOperations(), []);
+      assert.equal(await operations.commit("later"), "created commit");
+      assert.equal(commit.mock.callCount(), 2);
     });
 
-    it("refuses an expected HEAD mismatch before invoking a write", async () => {
+    it("refuses an expected HEAD mismatch before invoking a write", async (t) => {
       repository.statusSnapshot.head = { name: "main", oid: "a".repeat(40) };
-      const commit = jasmine.createSpy("commit").and.resolveTo("must not commit");
+      const commit = t.mock.fn(async () => "must not commit");
       registry.addOperationProvider({ createRepositoryOperations: () => ({ commit }) });
       const failure = await operations
         .commit("Subject", {
           expectedHead: { name: "feature", oid: "b".repeat(40) },
         })
         .catch((error) => error);
-      expect(failure.code).toBe("ERR_GIT_CONTEXT_CHANGED");
-      expect(failure.outcome).toBe("not-started");
-      expect(commit).not.toHaveBeenCalled();
+      assert.equal(failure.code, "ERR_GIT_CONTEXT_CHANGED");
+      assert.equal(failure.outcome, "not-started");
+      assert.equal(commit.mock.callCount(), 0);
     });
 
-    it("checks the fresh HEAD for protected writes without refreshing status", async () => {
+    it("checks the fresh HEAD for protected writes without refreshing status", async (t) => {
       repository.statusSnapshot.head = { name: "feature", oid: "a".repeat(40) };
-      repository.readHead = jasmine
-        .createSpy("fresh HEAD")
-        .and.resolveTo({ name: "main", oid: "b".repeat(40) });
+      repository.readHead = t.mock.fn(async () => ({ name: "main", oid: "b".repeat(40) }));
       const values = { "git.protectCommits": true, "git.protectedBranches": ["main"] };
-      spyOn(registry.config, "get").and.callFake((key) => values[key]);
-      const commit = jasmine.createSpy("commit");
+      t.mock.method(registry.config, "get", (key) => values[key]);
+      const commit = t.mock.fn();
       registry.addOperationProvider({ createRepositoryOperations: () => ({ commit }) });
 
       const signal = new AbortController().signal;
-      await expectAsync(operations.commit("Subject", { signal })).toBeRejectedWith(
-        jasmine.objectContaining({ code: "ERR_GIT_OPERATION_BLOCKED", outcome: "not-started" }),
-      );
+      await assert.rejects(operations.commit("Subject", { signal }), {
+        code: "ERR_GIT_OPERATION_BLOCKED",
+        outcome: "not-started",
+      });
 
-      expect(repository.readHead).toHaveBeenCalledOnceWith({ priority: "interactive", signal });
-      expect(repository.refreshStatusSnapshotCount).toBe(0);
-      expect(commit).not.toHaveBeenCalled();
+      assert.deepEqual(
+        repository.readHead.mock.calls.map((call) => call.arguments),
+        [[{ priority: "interactive", signal }]],
+      );
+      assert.equal(repository.refreshStatusSnapshotCount, 0);
+      assert.equal(commit.mock.callCount(), 0);
     });
 
     it("checks the captured HEAD once before a workflow that creates its own commit", async () => {
@@ -2268,7 +2318,7 @@ describe("RepositoryRegistry", () => {
           },
         }),
       });
-      expect(
+      assert.equal(
         await operations.runWorkflow(
           "commit-and-push",
           async (direct) => {
@@ -2277,21 +2327,22 @@ describe("RepositoryRegistry", () => {
           },
           { expectedHead: capturedHead },
         ),
-      ).toBe("pushed");
-      expect(calls).toEqual(["commit", "push"]);
+        "pushed",
+      );
+      assert.deepEqual(calls, ["commit", "push"]);
     });
 
     for (const name of ["commit", "push"]) {
-      it(`protects ${name} through every named and raw write facade`, async () => {
+      it(`protects ${name} through every named and raw write facade`, async (t) => {
         repository.statusSnapshot.head = { name: "main", oid: "a".repeat(40) };
         const values = {
           "git.protectCommits": true,
           "git.protectPushes": true,
           "git.protectedBranches": ["main"],
         };
-        spyOn(registry.config, "get").and.callFake((key) => values[key]);
-        const named = jasmine.createSpy(name).and.resolveTo("must not write");
-        const raw = jasmine.createSpy("raw Git").and.resolveTo("must not write");
+        t.mock.method(registry.config, "get", (key) => values[key]);
+        const named = t.mock.fn(async () => "must not write");
+        const raw = t.mock.fn(async () => "must not write");
         registry.addOperationProvider({
           executeGit: raw,
           createRepositoryOperations: () => ({ [name]: named, executeGit: raw }),
@@ -2316,20 +2367,18 @@ describe("RepositoryRegistry", () => {
             ]),
         ]) {
           const failure = await invoke().catch((error) => error);
-          expect(failure.code).toBe("ERR_GIT_OPERATION_BLOCKED");
-          expect(failure.outcome).toBe("not-started");
+          assert.equal(failure.code, "ERR_GIT_OPERATION_BLOCKED");
+          assert.equal(failure.outcome, "not-started");
         }
-        expect(named).not.toHaveBeenCalled();
-        expect(raw).not.toHaveBeenCalled();
+        assert.equal(named.mock.callCount(), 0);
+        assert.equal(raw.mock.callCount(), 0);
       });
     }
 
-    it("confirms raw force pushes before invoking the transport", async () => {
-      spyOn(registry.config, "get").and.callFake((key) => key === "git.confirmForcePush");
-      registry.operationManager.workflowPolicy.confirm = jasmine
-        .createSpy("confirm force push")
-        .and.resolveTo(1);
-      const executeGit = jasmine.createSpy("raw transport").and.resolveTo("must not push");
+    it("confirms raw force pushes before invoking the transport", async (t) => {
+      t.mock.method(registry.config, "get", (key) => key === "git.confirmForcePush");
+      registry.operationManager.workflowPolicy.confirm = t.mock.fn(async () => 1);
+      const executeGit = t.mock.fn(async () => "must not push");
       registry.addOperationProvider({
         executeGit,
         createRepositoryOperations: () => ({ executeGit }),
@@ -2337,36 +2386,38 @@ describe("RepositoryRegistry", () => {
       const failure = await operations
         .executeGit(["-c", "color.ui=false", "push", "--force", "origin", "main"])
         .catch((error) => error);
-      expect(failure.code).toBe("ERR_GIT_OPERATION_CANCELLED");
-      expect(registry.operationManager.workflowPolicy.confirm).toHaveBeenCalledTimes(1);
-      expect(executeGit).not.toHaveBeenCalled();
+      assert.equal(failure.code, "ERR_GIT_OPERATION_CANCELLED");
+      assert.equal(registry.operationManager.workflowPolicy.confirm.mock.callCount(), 1);
+      assert.equal(executeGit.mock.callCount(), 0);
     });
 
-    it("rechecks the fresh HEAD after force-push confirmation", async () => {
+    it("rechecks the fresh HEAD after force-push confirmation", async (t) => {
       const head = { name: "feature", oid: "a".repeat(40) };
-      repository.readHead = jasmine
-        .createSpy("fresh HEAD")
-        .and.returnValues(Promise.resolve(head), Promise.resolve({ ...head, oid: "b".repeat(40) }));
-      spyOn(registry.config, "get").and.callFake((key) => key === "git.confirmForcePush");
-      registry.operationManager.workflowPolicy.confirm = jasmine
-        .createSpy("confirm force push")
-        .and.resolveTo(0);
-      const push = jasmine.createSpy("push");
+      repository.readHead = t.mock.fn(
+        (
+          (values) => () =>
+            values.shift()
+        )([Promise.resolve(head), Promise.resolve({ ...head, oid: "b".repeat(40) })]),
+      );
+      t.mock.method(registry.config, "get", (key) => key === "git.confirmForcePush");
+      registry.operationManager.workflowPolicy.confirm = t.mock.fn(async () => 0);
+      const push = t.mock.fn();
       registry.addOperationProvider({ createRepositoryOperations: () => ({ push }) });
 
-      await expectAsync(operations.push("origin", "feature", { force: true })).toBeRejectedWith(
-        jasmine.objectContaining({ code: "ERR_GIT_CONTEXT_CHANGED", outcome: "not-started" }),
-      );
-      expect(repository.readHead).toHaveBeenCalledTimes(2);
-      expect(registry.operationManager.workflowPolicy.confirm).toHaveBeenCalledTimes(1);
-      expect(repository.refreshStatusSnapshotCount).toBe(0);
-      expect(push).not.toHaveBeenCalled();
+      await assert.rejects(operations.push("origin", "feature", { force: true }), {
+        code: "ERR_GIT_CONTEXT_CHANGED",
+        outcome: "not-started",
+      });
+      assert.equal(repository.readHead.mock.callCount(), 2);
+      assert.equal(registry.operationManager.workflowPolicy.confirm.mock.callCount(), 1);
+      assert.equal(repository.refreshStatusSnapshotCount, 0);
+      assert.equal(push.mock.callCount(), 0);
     });
 
-    it("queues raw repository writes behind named writes", async () => {
+    it("queues raw repository writes behind named writes", async (t) => {
       const writing = deferred();
       const completeWrite = deferred();
-      const executeGit = jasmine.createSpy("raw transport").and.callFake(async () => {
+      const executeGit = t.mock.fn(async () => {
         calls.push("raw");
         return "raw result";
       });
@@ -2387,11 +2438,11 @@ describe("RepositoryRegistry", () => {
         ["config", "core.filemode", "true"],
         repository.getWorkingDirectory(),
       );
-      expect(calls).toEqual(["commit"]);
+      assert.deepEqual(calls, ["commit"]);
       completeWrite.resolve("commit result");
-      expect(await committing).toBe("commit result");
-      expect(await raw).toBe("raw result");
-      expect(calls).toEqual(["commit", "raw"]);
+      assert.equal(await committing, "commit result");
+      assert.equal(await raw, "raw result");
+      assert.deepEqual(calls, ["commit", "raw"]);
     });
   });
 
@@ -2430,13 +2481,13 @@ describe("RepositoryRegistry", () => {
     const two = second.getOperations().commit("second");
     const three = third.getOperations().commit("third");
     await entered.promise;
-    expect(started).toEqual([firstPath, thirdPath]);
+    assert.deepEqual(started, [firstPath, thirdPath]);
     firstFinished.resolve("first");
-    expect(await one).toBe("first");
-    expect(await two).toBe("second");
-    expect(started).toEqual([firstPath, thirdPath, secondPath]);
+    assert.equal(await one, "first");
+    assert.equal(await two, "second");
+    assert.deepEqual(started, [firstPath, thirdPath, secondPath]);
     thirdFinished.resolve("third");
-    expect(await three).toBe("third");
+    assert.equal(await three, "third");
   });
 
   it("refreshes initialized peer worktrees after a shared ref mutation", async () => {
@@ -2458,28 +2509,28 @@ describe("RepositoryRegistry", () => {
       }),
     });
     await first.getOperations().fetch("origin", "main");
-    expect(first.refreshRefsSnapshotCount).toBe(1);
-    expect(second.refreshRefsSnapshotCount).toBe(1);
-    expect(second.refreshStatusSnapshotCount).toBe(0);
-    expect(unrelated.refreshRefsSnapshotCount).toBe(0);
+    assert.equal(first.refreshRefsSnapshotCount, 1);
+    assert.equal(second.refreshRefsSnapshotCount, 1);
+    assert.equal(second.refreshStatusSnapshotCount, 0);
+    assert.equal(unrelated.refreshRefsSnapshotCount, 0);
     hint = "both";
     await first.getOperations().fetch("origin", "main");
-    expect(second.refreshRefsSnapshotCount).toBe(2);
-    expect(second.refreshStatusSnapshotCount).toBe(1);
+    assert.equal(second.refreshRefsSnapshotCount, 2);
+    assert.equal(second.refreshStatusSnapshotCount, 1);
     second.refsSnapshot.initialized = false;
     second.statusSnapshot.initialized = false;
     await first.getOperations().fetch("origin", "main");
-    expect(second.refreshRefsSnapshotCount).toBe(2);
-    expect(second.refreshStatusSnapshotCount).toBe(1);
+    assert.equal(second.refreshRefsSnapshotCount, 2);
+    assert.equal(second.refreshStatusSnapshotCount, 1);
     hint = "status";
     second.refsSnapshot.initialized = true;
     second.statusSnapshot.initialized = true;
     await first.getOperations().stageFiles(["a.txt"]);
-    expect(second.refreshRefsSnapshotCount).toBe(2);
-    expect(second.refreshStatusSnapshotCount).toBe(1);
+    assert.equal(second.refreshRefsSnapshotCount, 2);
+    assert.equal(second.refreshStatusSnapshotCount, 1);
   });
 
-  it("keeps primary snapshot readiness without waiting on peer worktree refreshes", async () => {
+  it("keeps primary snapshot readiness without waiting on peer worktree refreshes", async (t) => {
     const primary = new FakeRepository(temp.mkdirSync("primary-operation-refresh"));
     const peer = new FakeRepository(temp.mkdirSync("background-peer-operation-refresh"));
     peer.getCommonDirectory = () => primary.getPath();
@@ -2490,13 +2541,13 @@ describe("RepositoryRegistry", () => {
     const primaryRefreshStarted = deferred();
     const primaryRefreshed = deferred();
     const peerRefreshed = deferred();
-    const primaryRefs = spyOn(primary, "refreshRefsSnapshot").and.callFake(() => {
+    const primaryRefs = t.mock.method(primary, "refreshRefsSnapshot", () => {
       primaryRefreshStarted.resolve();
       return primaryRefreshed.promise;
     });
-    const peerRefs = spyOn(peer, "refreshRefsSnapshot").and.returnValue(peerRefreshed.promise);
-    const peerStatus = spyOn(peer, "refreshStatusSnapshot").and.returnValue(peerRefreshed.promise);
-    const stageFiles = jasmine.createSpy("stageFiles").and.resolveTo("staged");
+    const peerRefs = t.mock.method(peer, "refreshRefsSnapshot", () => peerRefreshed.promise);
+    const peerStatus = t.mock.method(peer, "refreshStatusSnapshot", () => peerRefreshed.promise);
+    const stageFiles = t.mock.fn(async () => "staged");
     registry.addOperationProvider({
       createRepositoryOperations: () => ({
         fetch: async () => "fetched",
@@ -2509,15 +2560,24 @@ describe("RepositoryRegistry", () => {
     try {
       await primaryRefreshStarted.promise;
       const second = peer.getOperations().stageFiles(["a.txt"]);
-      expect(stageFiles).not.toHaveBeenCalled();
-      expect(primaryRefs).toHaveBeenCalledOnceWith({ priority: "interactive" });
+      assert.equal(stageFiles.mock.callCount(), 0);
+      assert.deepEqual(
+        primaryRefs.mock.calls.map((call) => call.arguments),
+        [[{ priority: "interactive" }]],
+      );
       const backgroundOptions = { priority: "background", debounce: true };
-      expect(peerRefs).toHaveBeenCalledOnceWith(backgroundOptions);
-      expect(peerStatus).toHaveBeenCalledOnceWith(backgroundOptions);
+      assert.deepEqual(
+        peerRefs.mock.calls.map((call) => call.arguments),
+        [[backgroundOptions]],
+      );
+      assert.deepEqual(
+        peerStatus.mock.calls.map((call) => call.arguments),
+        [[backgroundOptions]],
+      );
 
       primaryRefreshed.resolve();
-      expect(await first).toBe("fetched");
-      expect(await second).toBe("staged");
+      assert.equal(await first, "fetched");
+      assert.equal(await second, "staged");
     } finally {
       primaryRefreshed.resolve();
       peerRefreshed.resolve();
@@ -2534,17 +2594,17 @@ describe("RepositoryRegistry", () => {
       },
     });
 
-    expect(registry.canPerformWorkspaceOperation("initialize")).toBe(true);
-    expect(registry.getWorkspaceOperationCapabilities()).toEqual(["initialize"]);
+    assert.equal(registry.canPerformWorkspaceOperation("initialize"), true);
+    assert.deepEqual(registry.getWorkspaceOperationCapabilities(), ["initialize"]);
     const repository = await registry.initialize(workdir, { initialBranch: "main" });
 
-    expect(repository).toBe(repositories[0]);
-    expect(initializeOptions).toEqual({ initialBranch: "main" });
-    expect(registry.getRepositories()).toEqual([repository]);
+    assert.equal(repository, repositories[0]);
+    assert.deepEqual(initializeOptions, { initialBranch: "main" });
+    assert.deepEqual(registry.getRepositories(), [repository]);
     registry.setProjectRoots([]);
-    expect(repository.isDestroyed()).toBe(false);
+    assert.equal(repository.isDestroyed(), false);
     registry.forget(repository);
-    expect(repository.isDestroyed()).toBe(true);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   it("clones and registers a repository through a workspace provider", async () => {
@@ -2561,13 +2621,13 @@ describe("RepositoryRegistry", () => {
       branch: "main",
     });
 
-    expect(cloneArguments).toEqual({
+    assert.deepEqual(cloneArguments, {
       remoteUrl: "https://example.com/repository.git",
       workdir: destinationPath,
       options: { branch: "main" },
     });
-    expect(repository).toBe(repositories[0]);
-    expect(registry.getForPath(path.join(destinationPath, "README.md"))).toBe(repository);
+    assert.equal(repository, repositories[0]);
+    assert.equal(registry.getForPath(path.join(destinationPath, "README.md")), repository);
   });
 
   describe("workspace operation queues", () => {
@@ -2582,12 +2642,12 @@ describe("RepositoryRegistry", () => {
       return { promise, resolve, reject };
     };
 
-    beforeEach(() => {
+    beforeEach((t) => {
       destination = path.join(temp.mkdirSync("queued-workspace-operations"), "repository");
       created = { created: true };
-      spyOn(registry.operationManager, "registerCreatedRepository").and.resolveTo(created);
-      initialize = jasmine.createSpy("initialize provider").and.resolveTo();
-      clone = jasmine.createSpy("clone provider").and.resolveTo();
+      t.mock.method(registry.operationManager, "registerCreatedRepository", async () => created);
+      initialize = t.mock.fn(async () => undefined);
+      clone = t.mock.fn(async () => undefined);
       provider = registry.addOperationProvider({
         initializeRepository: initialize,
         cloneRepository: clone,
@@ -2606,31 +2666,33 @@ describe("RepositoryRegistry", () => {
           throw failure;
         });
 
-        expect(await registry.initialize(destination).catch((error) => error)).toBe(
+        assert.equal(
+          await registry.initialize(destination).catch((error) => error),
           stage === "Finish" ? created : failure,
         );
 
-        expect(registry.getPendingOperations()).toEqual([]);
-        expect(initialize.calls.count()).toBe(stage === "Finish" ? 1 : 0);
-        expect(registry.operationManager.registerCreatedRepository.calls.count()).toBe(
+        assert.deepEqual(registry.getPendingOperations(), []);
+        assert.equal(initialize.mock.callCount(), stage === "Finish" ? 1 : 0);
+        assert.equal(
+          registry.operationManager.registerCreatedRepository.mock.callCount(),
           stage === "Finish" ? 1 : 0,
         );
-        expect(finished.length).toBe(1);
-        expect(finished[0].operation.repository).toBeNull();
-        expect(finished[0].operation.workingDirectory).toBe(destination);
-        expect(finished[0].operation.status).toBe(stage === "Finish" ? "succeeded" : "failed");
-        expect(finished[0].operation.error).toBe(stage === "Finish" ? null : failure);
-        expect(finished[0].pending).toEqual([]);
-        expect(await registry.clone("remote", destination)).toBe(created);
-        expect(clone.calls.count()).toBe(1);
-        expect(registry.getPendingOperations()).toEqual([]);
+        assert.equal(finished.length, 1);
+        assert.equal(finished[0].operation.repository, null);
+        assert.equal(finished[0].operation.workingDirectory, destination);
+        assert.equal(finished[0].operation.status, stage === "Finish" ? "succeeded" : "failed");
+        assert.equal(finished[0].operation.error, stage === "Finish" ? null : failure);
+        assert.deepEqual(finished[0].pending, []);
+        assert.equal(await registry.clone("remote", destination), created);
+        assert.equal(clone.mock.callCount(), 1);
+        assert.deepEqual(registry.getPendingOperations(), []);
       });
     }
 
     it("keeps reentrant initialize and clone calls at aliased destinations in FIFO order", async () => {
       const alias = `${destination}${path.sep}child${path.sep}..`;
       const firstWrite = deferred();
-      initialize.and.callFake(() => firstWrite.promise);
+      initialize.mock.mockImplementation(() => firstWrite.promise);
       let cloning;
       registry.onDidQueueOperation((operation) => {
         if (operation.name === "initialize") cloning = registry.clone("remote", alias);
@@ -2638,21 +2700,26 @@ describe("RepositoryRegistry", () => {
       const initializing = registry.initialize(destination);
       await flushMicrotasks();
 
-      expect(initialize.calls.count()).toBe(1);
-      expect(clone).not.toHaveBeenCalled();
+      assert.equal(initialize.mock.callCount(), 1);
+      assert.equal(clone.mock.callCount(), 0);
       firstWrite.resolve();
-      expect(await initializing).toBe(created);
-      expect(await cloning).toBe(created);
-      expect(clone.calls.mostRecent().args).toEqual(["remote", alias, undefined]);
-      expect(registry.operationManager.registerCreatedRepository.calls.allArgs()).toEqual([
-        [destination, "initialize"],
-        [alias, "clone"],
-      ]);
+      assert.equal(await initializing, created);
+      assert.equal(await cloning, created);
+      assert.deepEqual(clone.mock.calls.at(-1).arguments, ["remote", alias, undefined]);
+      assert.deepEqual(
+        registry.operationManager.registerCreatedRepository.mock.calls.map(
+          (call) => call.arguments,
+        ),
+        [
+          [destination, "initialize"],
+          [alias, "clone"],
+        ],
+      );
     });
 
     it("does not let a failed queued slot release a path queue or overtake an active initialize", async () => {
       const firstWrite = deferred();
-      initialize.and.callFake(() => firstWrite.promise);
+      initialize.mock.mockImplementation(() => firstWrite.promise);
       const initializing = registry.initialize(destination);
       await flushMicrotasks();
       const failure = new Error("Queued workspace observer failed");
@@ -2669,58 +2736,62 @@ describe("RepositoryRegistry", () => {
       const successor = registry.clone("successor", destination);
       await flushMicrotasks();
 
-      expect(rejected).toBe(true);
-      expect(clone).not.toHaveBeenCalled();
-      expect(registry.operationManager.registerCreatedRepository).not.toHaveBeenCalled();
+      assert.equal(rejected, true);
+      assert.equal(clone.mock.callCount(), 0);
+      assert.equal(registry.operationManager.registerCreatedRepository.mock.callCount(), 0);
       firstWrite.resolve();
-      expect(await failed).toBe(failure);
-      expect(await initializing).toBe(created);
-      expect(await successor).toBe(created);
-      expect(clone.calls.count()).toBe(1);
-      expect(clone.calls.mostRecent().args[0]).toBe("successor");
+      assert.equal(await failed, failure);
+      assert.equal(await initializing, created);
+      assert.equal(await successor, created);
+      assert.equal(clone.mock.callCount(), 1);
+      assert.equal(clone.mock.calls.at(-1).arguments[0], "successor");
     });
 
     it("runs repository creation at different destinations in parallel", async () => {
       const writes = deferred();
-      initialize.and.callFake(() => writes.promise);
-      clone.and.callFake(() => writes.promise);
+      initialize.mock.mockImplementation(() => writes.promise);
+      clone.mock.mockImplementation(() => writes.promise);
       const other = path.join(temp.mkdirSync("parallel-workspace-operation"), "repository");
       const first = registry.initialize(destination);
       const second = registry.clone("remote", other);
       await flushMicrotasks();
 
-      expect(initialize.calls.count()).toBe(1);
-      expect(clone.calls.count()).toBe(1);
-      expect(registry.getPendingOperations().map(({ status }) => status)).toEqual([
-        "running",
-        "running",
-      ]);
+      assert.equal(initialize.mock.callCount(), 1);
+      assert.equal(clone.mock.callCount(), 1);
+      assert.deepEqual(
+        registry.getPendingOperations().map(({ status }) => status),
+        ["running", "running"],
+      );
       writes.resolve();
-      expect(await first).toBe(created);
-      expect(await second).toBe(created);
+      assert.equal(await first, created);
+      assert.equal(await second, created);
     });
 
-    it("selects the provider when a queued workspace operation starts", async () => {
+    it("selects the provider when a queued workspace operation starts", async (t) => {
       const firstWrite = deferred();
-      initialize.and.callFake(() => firstWrite.promise);
+      initialize.mock.mockImplementation(() => firstWrite.promise);
       const initializing = registry.initialize(destination);
       await flushMicrotasks();
       const cloning = registry.clone("remote", destination);
       provider.dispose();
-      const currentClone = jasmine.createSpy("current clone provider").and.resolveTo();
+      const currentClone = t.mock.fn(async () => undefined);
       registry.addOperationProvider({ cloneRepository: currentClone });
       firstWrite.resolve();
 
-      expect(await initializing).toBe(created);
-      expect(await cloning).toBe(created);
-      expect(clone).not.toHaveBeenCalled();
-      expect(currentClone.calls.count()).toBe(1);
-      expect(currentClone.calls.mostRecent().args).toEqual(["remote", destination, undefined]);
+      assert.equal(await initializing, created);
+      assert.equal(await cloning, created);
+      assert.equal(clone.mock.callCount(), 0);
+      assert.equal(currentClone.mock.callCount(), 1);
+      assert.deepEqual(currentClone.mock.calls.at(-1).arguments, [
+        "remote",
+        destination,
+        undefined,
+      ]);
     });
 
     it("rejects active late success and queued creation after destroy without executing or registering more work", async () => {
       const firstWrite = deferred();
-      initialize.and.callFake(() => firstWrite.promise);
+      initialize.mock.mockImplementation(() => firstWrite.promise);
       const initializing = registry.initialize(destination).catch((error) => error);
       await flushMicrotasks();
       const cloning = registry.clone("remote", destination).catch((error) => error);
@@ -2729,32 +2800,32 @@ describe("RepositoryRegistry", () => {
 
       const firstFailure = await initializing;
       const queuedFailure = await cloning;
-      expect(firstFailure.message).toContain("destroyed RepositoryRegistry");
-      expect(queuedFailure.message).toContain("destroyed RepositoryRegistry");
-      expect(initialize.calls.count()).toBe(1);
-      expect(clone).not.toHaveBeenCalled();
-      expect(registry.operationManager.registerCreatedRepository).not.toHaveBeenCalled();
-      expect(registry.getPendingOperations()).toEqual([]);
+      assert.ok(firstFailure.message.includes("destroyed RepositoryRegistry"));
+      assert.ok(queuedFailure.message.includes("destroyed RepositoryRegistry"));
+      assert.equal(initialize.mock.callCount(), 1);
+      assert.equal(clone.mock.callCount(), 0);
+      assert.equal(registry.operationManager.registerCreatedRepository.mock.callCount(), 0);
+      assert.deepEqual(registry.getPendingOperations(), []);
     });
 
     it("preserves a provider's actual rejection after the registry is destroyed", async () => {
       const write = deferred();
       const original = Object.freeze(new Error("Initialize provider failed during shutdown"));
-      initialize.and.callFake(() => write.promise);
+      initialize.mock.mockImplementation(() => write.promise);
       const initializing = registry.initialize(destination).catch((error) => error);
       await flushMicrotasks();
       registry.destroy();
       write.reject(original);
 
-      expect(await initializing).toBe(original);
-      expect(registry.operationManager.registerCreatedRepository).not.toHaveBeenCalled();
-      expect(registry.getPendingOperations()).toEqual([]);
+      assert.equal(await initializing, original);
+      assert.equal(registry.operationManager.registerCreatedRepository.mock.callCount(), 0);
+      assert.deepEqual(registry.getPendingOperations(), []);
     });
 
     it("preserves shared ids and insertion order across workspace keys and each original aliased path", async () => {
       const writes = deferred();
-      initialize.and.callFake(() => writes.promise);
-      clone.and.callFake(() => writes.promise);
+      initialize.mock.mockImplementation(() => writes.promise);
+      clone.mock.mockImplementation(() => writes.promise);
       const repository = new FakeRepository(temp.mkdirSync("shared-operation-ids"));
       repositories.push(repository);
       registry.setProjectRoots([directoryFor(repository.getWorkingDirectory())]);
@@ -2780,41 +2851,45 @@ describe("RepositoryRegistry", () => {
       const pending = registry.getPendingOperations();
       const workspacePending = pending.filter(({ repository }) => repository === null);
 
-      expect(pending.map(({ id }) => id)).toEqual([1, 2, 3, 4]);
-      expect(workspacePending.map(({ id }) => id)).toEqual([2, 3, 4]);
-      expect(workspacePending.map(({ workingDirectory }) => workingDirectory)).toEqual([
-        destination,
-        other,
-        alias,
-      ]);
-      expect(workspacePending.map(({ status }) => status)).toEqual([
-        "running",
-        "running",
-        "queued",
-      ]);
+      assert.deepEqual(
+        pending.map(({ id }) => id),
+        [1, 2, 3, 4],
+      );
+      assert.deepEqual(
+        workspacePending.map(({ id }) => id),
+        [2, 3, 4],
+      );
+      assert.deepEqual(
+        workspacePending.map(({ workingDirectory }) => workingDirectory),
+        [destination, other, alias],
+      );
+      assert.deepEqual(
+        workspacePending.map(({ status }) => status),
+        ["running", "running", "queued"],
+      );
       writes.resolve();
-      expect(await repositoryWrite).toBe("repo-write");
+      assert.equal(await repositoryWrite, "repo-write");
       await Promise.all([first, second, third]);
       for (const operation of events.filter(({ repository }) => repository === null)) {
-        expect(operation.workingDirectory).toBe([destination, other, alias][operation.id - 2]);
+        assert.equal(operation.workingDirectory, [destination, other, alias][operation.id - 2]);
       }
-      expect(registry.getPendingOperations()).toEqual([]);
+      assert.deepEqual(registry.getPendingOperations(), []);
     });
 
     it("returns rejected Promises for invalid destination paths without pending work", async () => {
       for (const invalid of [null, undefined, 42]) {
         let initializing, cloning;
-        expect(() => {
+        assert.doesNotThrow(() => {
           initializing = registry.initialize(invalid);
           cloning = registry.clone("remote", invalid);
-        }).not.toThrow();
-        await expectAsync(initializing).toBeRejected();
-        await expectAsync(cloning).toBeRejected();
-        expect(registry.getPendingOperations()).toEqual([]);
+        });
+        await assert.rejects(initializing);
+        await assert.rejects(cloning);
+        assert.deepEqual(registry.getPendingOperations(), []);
       }
-      expect(initialize).not.toHaveBeenCalled();
-      expect(clone).not.toHaveBeenCalled();
-      expect(registry.operationManager.registerCreatedRepository).not.toHaveBeenCalled();
+      assert.equal(initialize.mock.callCount(), 0);
+      assert.equal(clone.mock.callCount(), 0);
+      assert.equal(registry.operationManager.registerCreatedRepository.mock.callCount(), 0);
     });
 
     for (const stage of ["provider", "discovery"]) {
@@ -2823,7 +2898,7 @@ describe("RepositoryRegistry", () => {
         const finishFailure = new Error("Workspace finish observer failed");
         const failing =
           stage === "provider" ? initialize : registry.operationManager.registerCreatedRepository;
-        failing.and.callFake(async () => {
+        failing.mock.mockImplementation(async () => {
           throw original;
         });
         registry.onDidFinishOperation(() => {
@@ -2832,14 +2907,15 @@ describe("RepositoryRegistry", () => {
 
         const failure = await registry.initialize(destination).catch((error) => error);
 
-        expect(failure.errors).toEqual([original, finishFailure]);
-        expect(failure.errors[0]).toBe(original);
-        expect(failure.cause).toBe(original);
-        expect(initialize.calls.count()).toBe(1);
-        expect(registry.operationManager.registerCreatedRepository.calls.count()).toBe(
+        assert.deepEqual(failure.errors, [original, finishFailure]);
+        assert.equal(failure.errors[0], original);
+        assert.equal(failure.cause, original);
+        assert.equal(initialize.mock.callCount(), 1);
+        assert.equal(
+          registry.operationManager.registerCreatedRepository.mock.callCount(),
           stage === "provider" ? 0 : 1,
         );
-        expect(registry.getPendingOperations()).toEqual([]);
+        assert.deepEqual(registry.getPendingOperations(), []);
       });
     }
   });
@@ -2850,10 +2926,10 @@ describe("RepositoryRegistry", () => {
     repositories.push(repository);
     registry.onDidAddRepository(() => queueMicrotask(() => registry.destroy()));
 
-    expect(await registry.add(workdir)).toBeNull();
-    expect(repository.isDestroyed()).toBe(true);
-    expect(repository.getOperations()).toBeNull();
-    expect(registry.getRepositories()).toEqual([]);
+    assert.equal(await registry.add(workdir), null);
+    assert.equal(repository.isDestroyed(), true);
+    assert.equal(repository.getOperations(), null);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
   it("reports shutdown during real creation discovery without a missing-entry TypeError or discovery error", async () => {
@@ -2867,11 +2943,11 @@ describe("RepositoryRegistry", () => {
 
     const failure = await registry.initialize(workdir).catch((error) => error);
 
-    expect(failure.message).toContain("destroyed RepositoryRegistry");
-    expect(failure.code).not.toBe("ERR_REPOSITORY_DISCOVERY_FAILED");
-    expect(repositories[0].isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(registry.getPendingOperations()).toEqual([]);
+    assert.ok(failure.message.includes("destroyed RepositoryRegistry"));
+    assert.notEqual(failure.code, "ERR_REPOSITORY_DISCOVERY_FAILED");
+    assert.equal(repositories[0].isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.deepEqual(registry.getPendingOperations(), []);
   });
 
   it("executes raw Git commands through the preferred transport provider", async () => {
@@ -2892,13 +2968,13 @@ describe("RepositoryRegistry", () => {
     });
     const workingDirectory = temp.mkdirSync("raw-git-transport");
 
-    expect(registry.canExecuteGitCommands()).toBe(true);
-    expect(await registry.executeGit(["status"], workingDirectory, { stdin: "input" })).toEqual({
+    assert.equal(registry.canExecuteGitCommands(), true);
+    assert.deepEqual(await registry.executeGit(["status"], workingDirectory, { stdin: "input" }), {
       exitCode: 0,
       stdout: "ok",
       stderr: "",
     });
-    expect(calls).toEqual([
+    assert.deepEqual(calls, [
       {
         args: ["status"],
         workingDirectory,
@@ -2908,32 +2984,32 @@ describe("RepositoryRegistry", () => {
   });
 
   for (const asynchronous of [false, true]) {
-    it(`returns a rejected Promise with the original raw Git ${asynchronous ? "Promise rejection" : "synchronous exception"}`, async () => {
+    it(`returns a rejected Promise with the original raw Git ${asynchronous ? "Promise rejection" : "synchronous exception"}`, async (t) => {
       const original = Object.freeze(new Error("Raw Git execution failed"));
-      const execute = jasmine.createSpy("execute Git").and.callFake(() => {
+      const execute = t.mock.fn(() => {
         if (asynchronous) return Promise.reject(original);
         throw original;
       });
       registry.addOperationProvider({ executeGit: execute });
       let execution;
 
-      expect(() => {
+      assert.doesNotThrow(() => {
         execution = registry.executeGit(["status"], temp.dir);
-      }).not.toThrow();
-      expect(typeof execution?.then).toBe("function");
-      expect(await Promise.resolve(execution).catch((error) => error)).toBe(original);
-      expect(execute).toHaveBeenCalledTimes(1);
-      expect(registry.getPendingOperations()).toEqual([]);
+      });
+      assert.equal(typeof execution?.then, "function");
+      assert.equal(await Promise.resolve(execution).catch((error) => error), original);
+      assert.equal(execute.mock.callCount(), 1);
+      assert.deepEqual(registry.getPendingOperations(), []);
     });
   }
 
-  it("queues a synchronous raw Git provider and preserves its context and result", async () => {
+  it("queues a synchronous raw Git provider and preserves its context and result", async (t) => {
     const args = ["status", "--short"];
     const workingDirectory = temp.mkdirSync("synchronous-raw-git-result");
     const options = { stdin: "input", customOption: true };
     const result = { exitCode: 0, stdout: "ok", stderr: "" };
     let receiver, forwarded;
-    const execute = jasmine.createSpy("execute Git").and.callFake(function (...values) {
+    const execute = t.mock.fn(function (...values) {
       receiver = this;
       forwarded = values;
       return result;
@@ -2943,33 +3019,33 @@ describe("RepositoryRegistry", () => {
 
     const execution = registry.executeGit(args, workingDirectory, options);
 
-    expect(typeof execution?.then).toBe("function");
-    expect(await execution).toBe(result);
-    expect(execute).toHaveBeenCalledTimes(1);
-    expect(receiver).toBe(provider);
-    expect(forwarded[0]).toBe(args);
-    expect(forwarded[1]).toBe(workingDirectory);
-    expect(forwarded[2]).toBe(options);
+    assert.equal(typeof execution?.then, "function");
+    assert.equal(await execution, result);
+    assert.equal(execute.mock.callCount(), 1);
+    assert.equal(receiver, provider);
+    assert.equal(forwarded[0], args);
+    assert.equal(forwarded[1], workingDirectory);
+    assert.equal(forwarded[2], options);
   });
 
-  it("keeps raw Git unavailable, argument validation, and destroyed-registry failures as Promise rejections", async () => {
+  it("keeps raw Git unavailable, argument validation, and destroyed-registry failures as Promise rejections", async (t) => {
     const unavailable = await registry.executeGit(["status"], temp.dir).catch((error) => error);
-    expect(unavailable.code).toBe("ERR_GIT_EXECUTION_UNAVAILABLE");
-    const execute = jasmine.createSpy("execute Git").and.resolveTo("must not run");
+    assert.equal(unavailable.code, "ERR_GIT_EXECUTION_UNAVAILABLE");
+    const execute = t.mock.fn(async () => "must not run");
     registry.addOperationProvider({ executeGit: execute });
     let invalid;
-    expect(() => {
+    assert.doesNotThrow(() => {
       invalid = registry.executeGit("status", temp.dir);
-    }).not.toThrow();
-    expect(typeof invalid?.then).toBe("function");
+    });
+    assert.equal(typeof invalid?.then, "function");
     const invalidFailure = await invalid.catch((error) => error);
-    expect(invalidFailure.message).toBe("Git arguments must be an array");
-    expect(execute).not.toHaveBeenCalled();
+    assert.equal(invalidFailure.message, "Git arguments must be an array");
+    assert.equal(execute.mock.callCount(), 0);
     registry.destroy();
     const destroyed = await registry.executeGit(["status"], temp.dir).catch((error) => error);
-    expect(destroyed.message).toContain("destroyed RepositoryRegistry");
-    expect(execute).not.toHaveBeenCalled();
-    expect(registry.getPendingOperations()).toEqual([]);
+    assert.ok(destroyed.message.includes("destroyed RepositoryRegistry"));
+    assert.equal(execute.mock.callCount(), 0);
+    assert.deepEqual(registry.getPendingOperations(), []);
   });
 
   describe("command context", () => {
@@ -2977,8 +3053,8 @@ describe("RepositoryRegistry", () => {
       const globalEditor = { getPath: () => path.join(temp.dir, "global.txt") };
       registry.workspace = { getActiveTextEditor: () => globalEditor };
       const context = registry.getCommandContext({ context: {} }, { scope: "file" });
-      expect(context).toEqual({ repository: null, editor: null, path: null });
-      expect(registry.getCommandContext(undefined, { scope: "file" }).editor).toBe(globalEditor);
+      assert.deepEqual(context, { repository: null, editor: null, path: null });
+      assert.equal(registry.getCommandContext(undefined, { scope: "file" }).editor, globalEditor);
     });
 
     it("uses the captured window editor when dispatch comes from a local non-editor surface", () => {
@@ -2999,8 +3075,8 @@ describe("RepositoryRegistry", () => {
         },
         { scope: "file" },
       );
-      expect(context.editor).toBe(local);
-      expect(context.repository).toBe(first);
+      assert.equal(context.editor, local);
+      assert.equal(context.repository, first);
     });
 
     it("keeps repository commands on pinned B while file commands follow focused A or originating C", () => {
@@ -3015,21 +3091,21 @@ describe("RepositoryRegistry", () => {
       const originating = { getPath: () => path.join(origin.getWorkingDirectory(), "origin.txt") };
       registry.workspace = { getActiveTextEditor: () => focused };
       registry.setActiveRepository(pinned, { pin: true });
-      expect(registry.getCommandContext().repository).toBe(pinned);
-      expect(registry.getCommandContext(undefined, { scope: "file" }).repository).toBe(first);
+      assert.equal(registry.getCommandContext().repository, pinned);
+      assert.equal(registry.getCommandContext(undefined, { scope: "file" }).repository, first);
       const element = document.createElement("lumine-text-editor");
       element.getModel = () => originating;
       const child = document.createElement("span");
       element.append(child);
       const event = { target: child };
-      expect(registry.getCommandContext(event).repository).toBe(pinned);
-      expect(registry.getCommandContext(event, { scope: "file" })).toEqual({
+      assert.equal(registry.getCommandContext(event).repository, pinned);
+      assert.deepEqual(registry.getCommandContext(event, { scope: "file" }), {
         repository: origin,
         editor: originating,
         path: originating.getPath(),
       });
       element.setAttribute("mini", "");
-      expect(registry.getCommandContext(event, { scope: "file" }).repository).toBe(first);
+      assert.equal(registry.getCommandContext(event, { scope: "file" }).repository, first);
     });
   });
 
@@ -3092,43 +3168,46 @@ describe("RepositoryRegistry", () => {
       registry.attachWorkspace(workspace);
 
       // Registering the project roots already adopted the first repository.
-      expect(registry.getActiveRepository()).toBe(repoA);
-      expect(registry.isActiveRepositoryPinned()).toBe(false);
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(workdirA);
+      assert.equal(registry.getActiveRepository(), repoA);
+      assert.equal(registry.isActiveRepositoryPinned(), false);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, workdirA);
 
       workspace.setActiveItem(itemFor(path.join(workdirB, "file.txt")));
-      expect(registry.getActiveRepository()).toBe(repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
 
       // Items without a path (settings tabs) keep the current selection.
       workspace.setActiveItem({});
-      expect(registry.getActiveRepository()).toBe(repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
 
       // A path outside every repository clears the repository but keeps a
       // working directory, so consumers can offer initialize and clone.
       const outsideDir = temp.mkdirSync("active-outside");
       workspace.setActiveItem(itemFor(path.join(outsideDir, "loose.txt")));
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(outsideDir);
+      assert.equal(registry.getActiveRepository(), null);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, outsideDir);
 
       // Path-less items also keep a null-repository context.
       workspace.setActiveItem({});
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(outsideDir);
+      assert.equal(registry.getActiveRepository(), null);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, outsideDir);
 
       // Directory-backed items use their working directory as-is.
       const terminalDir = temp.mkdirSync("active-terminal");
       workspace.setActiveItem({ getWorkingDirectory: () => terminalDir });
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(terminalDir);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, terminalDir);
 
       workspace.setActiveItem(itemFor(path.join(workdirA, "back.txt")));
-      expect(registry.getActiveRepository()).toBe(repoA);
+      assert.equal(registry.getActiveRepository(), repoA);
 
-      expect(events.map((event) => [event.repository, event.workingDirectory])).toEqual([
-        [repoB, workdirB],
-        [null, outsideDir],
-        [null, terminalDir],
-        [repoA, workdirA],
-      ]);
+      assert.deepEqual(
+        events.map((event) => [event.repository, event.workingDirectory]),
+        [
+          [repoB, workdirB],
+          [null, outsideDir],
+          [null, terminalDir],
+          [repoA, workdirA],
+        ],
+      );
     });
 
     it("follows a new resource in the same active item and ignores inactive resources", () => {
@@ -3136,18 +3215,18 @@ describe("RepositoryRegistry", () => {
       let filePath = path.join(workdirA, "first.png");
       const item = { getPath: () => filePath };
       workspace.setActiveItem(item);
-      expect(registry.getActiveRepository()).toBe(repoA);
+      assert.equal(registry.getActiveRepository(), repoA);
 
       const oldURI = filePath;
       filePath = path.join(workdirB, "second.png");
       workspace.emitter.emit("did-change-pane-item-uri", { item, oldURI, newURI: filePath });
-      expect(registry.getActiveRepository()).toBe(repoB);
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(workdirB);
+      assert.equal(registry.getActiveRepository(), repoB);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, workdirB);
 
       workspace.emitter.emit("did-change-pane-item-uri", {
         item: itemFor(path.join(workdirA, "inactive.png")),
       });
-      expect(registry.getActiveRepository()).toBe(repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
     });
 
     it("anchors an out-of-repository path inside a project root to that root", () => {
@@ -3156,8 +3235,8 @@ describe("RepositoryRegistry", () => {
       registry.setProjectRoots([directoryFor(workdirA), directoryFor(bareRoot)]);
 
       workspace.setActiveItem(itemFor(path.join(bareRoot, "nested", "file.txt")));
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(bareRoot);
+      assert.equal(registry.getActiveRepository(), null);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, bareRoot);
     });
 
     it("pins a manual selection until it is cleared", () => {
@@ -3165,16 +3244,16 @@ describe("RepositoryRegistry", () => {
       workspace.setActiveItem(itemFor(path.join(workdirA, "file.txt")));
 
       registry.setActiveRepository(repoB, { pin: true });
-      expect(registry.getActiveRepository()).toBe(repoB);
-      expect(registry.isActiveRepositoryPinned()).toBe(true);
+      assert.equal(registry.getActiveRepository(), repoB);
+      assert.equal(registry.isActiveRepositoryPinned(), true);
 
       workspace.setActiveItem(itemFor(path.join(workdirA, "other.txt")));
-      expect(registry.getActiveRepository()).toBe(repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
 
       registry.setActiveRepository(null);
-      expect(registry.isActiveRepositoryPinned()).toBe(false);
+      assert.equal(registry.isActiveRepositoryPinned(), false);
       // Recomputed from the workspace's current active item.
-      expect(registry.getActiveRepository()).toBe(repoA);
+      assert.equal(registry.getActiveRepository(), repoA);
     });
 
     it("releases a pin and emits the change when the focused item keeps the same repository", () => {
@@ -3186,10 +3265,10 @@ describe("RepositoryRegistry", () => {
 
       registry.setActiveRepository(null);
 
-      expect(registry.getActiveRepository()).toBe(repoA);
-      expect(events).toEqual([{ repository: repoA, workingDirectory: workdirA, pinned: false }]);
+      assert.equal(registry.getActiveRepository(), repoA);
+      assert.deepEqual(events, [{ repository: repoA, workingDirectory: workdirA, pinned: false }]);
       registry.setProjectRoots([]);
-      expect(repoA.isDestroyed()).toBe(true);
+      assert.equal(repoA.isDestroyed(), true);
     });
 
     it("does not reselect a repository pruned when its active pin is released", async () => {
@@ -3203,21 +3282,21 @@ describe("RepositoryRegistry", () => {
       registry.setActiveRepository(null);
       await flushMicrotasks();
 
-      expect(repository.isDestroyed()).toBe(true);
-      expect(registry.getRepositories()).not.toContain(repository);
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(events).toEqual([{ repository: null, workingDirectory: null, pinned: false }]);
+      assert.equal(repository.isDestroyed(), true);
+      assert.ok(!registry.getRepositories().includes(repository));
+      assert.equal(registry.getActiveRepository(), null);
+      assert.deepEqual(events, [{ repository: null, workingDirectory: null, pinned: false }]);
     });
 
     it("allows an unpinned manual selection to be superseded by the next item change", () => {
       registry.attachWorkspace(workspace);
 
       registry.setActiveRepository(repoB);
-      expect(registry.getActiveRepository()).toBe(repoB);
-      expect(registry.isActiveRepositoryPinned()).toBe(false);
+      assert.equal(registry.getActiveRepository(), repoB);
+      assert.equal(registry.isActiveRepositoryPinned(), false);
 
       workspace.setActiveItem(itemFor(path.join(workdirA, "file.txt")));
-      expect(registry.getActiveRepository()).toBe(repoA);
+      assert.equal(registry.getActiveRepository(), repoA);
     });
 
     it("moves the active context when a deeper repository is registered", () => {
@@ -3225,12 +3304,12 @@ describe("RepositoryRegistry", () => {
       const nested = new FakeRepository(nestedPath);
       registry.attachWorkspace(workspace);
       workspace.setActiveItem(itemFor(path.join(nestedPath, "file.txt")));
-      expect(registry.getActiveRepository()).toBe(repoA);
+      assert.equal(registry.getActiveRepository(), repoA);
 
       repositories.push(nested);
       registry.register(nested);
 
-      expect(registry.getActiveRepository()).toBe(nested);
+      assert.equal(registry.getActiveRepository(), nested);
     });
 
     it("ignores an asynchronous repository result for a stale active item", async () => {
@@ -3248,12 +3327,12 @@ describe("RepositoryRegistry", () => {
       resolvers.get(firstPath)(firstRepository);
       await flushMicrotasks();
 
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(registry.getRepositories()).not.toContain(firstRepository);
+      assert.equal(registry.getActiveRepository(), null);
+      assert.ok(!registry.getRepositories().includes(firstRepository));
 
       resolvers.get(secondPath)(secondRepository);
       await flushMicrotasks();
-      expect(registry.getActiveRepository()).toBe(secondRepository);
+      assert.equal(registry.getActiveRepository(), secondRepository);
     });
 
     it("does not destroy a shared repository returned by stale and current discovery", async () => {
@@ -3269,12 +3348,12 @@ describe("RepositoryRegistry", () => {
       workspace.setActiveItem(itemFor(secondPath));
       resolvers.get(firstPath)(sharedRepository);
       await flushMicrotasks();
-      expect(sharedRepository.isDestroyed()).toBe(false);
+      assert.equal(sharedRepository.isDestroyed(), false);
 
       resolvers.get(secondPath)(sharedRepository);
       await flushMicrotasks();
-      expect(registry.getActiveRepository()).toBe(sharedRepository);
-      expect(sharedRepository.isDestroyed()).toBe(false);
+      assert.equal(registry.getActiveRepository(), sharedRepository);
+      assert.equal(sharedRepository.isDestroyed(), false);
     });
 
     it("ignores an asynchronous repository result after the project is detached", async () => {
@@ -3290,15 +3369,15 @@ describe("RepositoryRegistry", () => {
       resolveRepository(repository);
       await flushMicrotasks();
 
-      expect(registry.getRepositories()).toEqual([]);
-      expect(registry.getActiveRepository()).toBeNull();
+      assert.deepEqual(registry.getRepositories(), []);
+      assert.equal(registry.getActiveRepository(), null);
     });
 
     it("keeps a null-repository context on the focused item when its repository is removed", async () => {
       const events = [];
       registry.attachWorkspace(workspace);
       workspace.setActiveItem(itemFor(path.join(workdirB, "file.txt")));
-      expect(registry.getActiveRepository()).toBe(repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
       registry.onDidChangeActiveRepository((event) => events.push(event));
 
       repositories.splice(repositories.indexOf(repoB), 1);
@@ -3307,17 +3386,17 @@ describe("RepositoryRegistry", () => {
 
       // The focused file is still inside workdirB, so the context stays there
       // instead of jumping to an unrelated repository.
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(workdirB);
-      expect(events.at(-1).repository).toBeNull();
-      expect(events.at(-1).workingDirectory).toBe(workdirB);
+      assert.equal(registry.getActiveRepository(), null);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, workdirB);
+      assert.equal(events.at(-1).repository, null);
+      assert.equal(events.at(-1).workingDirectory, workdirB);
     });
 
     it("clears the active repository when the active one is removed and a path-less item is focused", async () => {
       registry.attachWorkspace(workspace);
       workspace.setActiveItem(itemFor(path.join(workdirB, "file.txt")));
       workspace.setActiveItem({});
-      expect(registry.getActiveRepository()).toBe(repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
 
       repositories.splice(repositories.indexOf(repoB), 1);
       repoB.destroy();
@@ -3326,21 +3405,21 @@ describe("RepositoryRegistry", () => {
       // A focused path-less item means the workspace center is not empty, so the
       // registry does not adopt an unrelated repository; it goes neutral. A
       // repository is only adopted as a default when the center is empty.
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBeNull();
+      assert.equal(registry.getActiveRepository(), null);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, null);
     });
 
     it("adopts a repository when the active one is removed and the center is empty", async () => {
       registry.attachWorkspace(workspace);
       workspace.setActiveItem(itemFor(path.join(workdirB, "file.txt")));
       workspace.setActiveItem(null);
-      expect(registry.getActiveRepository()).toBe(repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
 
       repositories.splice(repositories.indexOf(repoB), 1);
       repoB.destroy();
       await flushMicrotasks();
 
-      expect(registry.getActiveRepository()).toBe(repoA);
+      assert.equal(registry.getActiveRepository(), repoA);
     });
 
     it("gives a window whose roots hold no repositories an initialize context", async () => {
@@ -3350,8 +3429,8 @@ describe("RepositoryRegistry", () => {
       await registry.scanProjectRoots({ depth: 0, generation: registry.scanGeneration });
       await flushMicrotasks();
 
-      expect(registry.getActiveRepository()).toBeNull();
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(bareRoot);
+      assert.equal(registry.getActiveRepository(), null);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, bareRoot);
 
       // A repository appearing at the context directory becomes active, as
       // after an initialize or clone operation completes there.
@@ -3360,9 +3439,9 @@ describe("RepositoryRegistry", () => {
       const registration = await registry.add(path.join(bareRoot, "file.txt"));
       await flushMicrotasks();
 
-      expect(registration.repository).toBe(created);
-      expect(registry.getActiveRepository()).toBe(created);
-      expect(registry.getActiveRepositoryContext().workingDirectory).toBe(bareRoot);
+      assert.equal(registration.repository, created);
+      assert.equal(registry.getActiveRepository(), created);
+      assert.equal(registry.getActiveRepositoryContext().workingDirectory, bareRoot);
     });
 
     it("keeps a pinned out-of-project repository alive until it is deactivated", () => {
@@ -3373,10 +3452,10 @@ describe("RepositoryRegistry", () => {
       registry.register(repoC);
 
       registry.setActiveRepository(repoC, { pin: true });
-      expect(registry.getRepositories()).toContain(repoC);
+      assert.ok(registry.getRepositories().includes(repoC));
 
       registry.setActiveRepository(repoA);
-      expect(repoC.isDestroyed()).toBe(true);
+      assert.equal(repoC.isDestroyed(), true);
     });
 
     it("resolves and activates a repository by path", async () => {
@@ -3385,9 +3464,9 @@ describe("RepositoryRegistry", () => {
         path.join(workdirB, "deep", "file.txt"),
         { pin: true },
       );
-      expect(repository).toBe(repoB);
-      expect(registry.getActiveRepository()).toBe(repoB);
-      expect(registry.isActiveRepositoryPinned()).toBe(true);
+      assert.equal(repository, repoB);
+      assert.equal(registry.getActiveRepository(), repoB);
+      assert.equal(registry.isActiveRepositoryPinned(), true);
     });
   });
 
@@ -3409,12 +3488,12 @@ describe("RepositoryRegistry", () => {
     const initialize = registry.initialize(destinationPath).catch((error) => error);
     const clone = registry.clone("https://example.com/repository.git", destinationPath);
     await Promise.resolve();
-    expect(calls).toEqual(["initialize"]);
+    assert.deepEqual(calls, ["initialize"]);
 
     finishInitialize();
     await initialize;
     await clone;
-    expect(calls).toEqual(["initialize", "clone"]);
+    assert.deepEqual(calls, ["initialize", "clone"]);
   });
 
   it("rejects workspace operations after the registry is destroyed", async () => {
@@ -3427,7 +3506,7 @@ describe("RepositoryRegistry", () => {
     } catch (caughtError) {
       error = caughtError;
     }
-    expect(error.message).toContain("destroyed RepositoryRegistry");
+    assert.ok(error.message.includes("destroyed RepositoryRegistry"));
   });
 
   it("keeps a repository until its last open buffer is destroyed", async () => {
@@ -3440,16 +3519,16 @@ describe("RepositoryRegistry", () => {
     project.addBuffer(buffer);
     registry.setProjectRoots([]);
 
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(repository.isDestroyed()).toBe(false);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.equal(repository.isDestroyed(), false);
 
     buffer.destroy();
     await Promise.resolve();
-    expect(registry.getRepositories()).toEqual([]);
-    expect(repository.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(repository.isDestroyed(), true);
   });
 
-  it("subscribes once per buffer and refreshes only its current owner", async () => {
+  it("subscribes once per buffer and refreshes only its current owner", async (t) => {
     const ownerPath = temp.mkdirSync("buffer-refresh-owner");
     const nextOwnerPath = temp.mkdirSync("buffer-refresh-next-owner");
     const ownerRepository = new FakeRepository(ownerPath);
@@ -3466,31 +3545,31 @@ describe("RepositoryRegistry", () => {
     for (const repository of repositories) registry.register(repository);
 
     const buffer = bufferFor(path.join(ownerPath, "file.txt"));
-    spyOn(buffer, "onDidSave").and.callThrough();
-    spyOn(buffer, "onDidReload").and.callThrough();
-    spyOn(buffer, "onDidChangePath").and.callThrough();
+    t.mock.method(buffer, "onDidSave");
+    t.mock.method(buffer, "onDidReload");
+    t.mock.method(buffer, "onDidChangePath");
     project.addBuffer(buffer);
     for (let index = 0; index < 8; index++) await Promise.resolve();
 
-    expect(buffer.onDidSave.calls.count()).toBe(1);
-    expect(buffer.onDidReload.calls.count()).toBe(1);
-    expect(buffer.onDidChangePath.calls.count()).toBe(1);
+    assert.equal(buffer.onDidSave.mock.callCount(), 1);
+    assert.equal(buffer.onDidReload.mock.callCount(), 1);
+    assert.equal(buffer.onDidChangePath.mock.callCount(), 1);
 
     buffer.save();
     buffer.reload();
-    expect(ownerRepository.scheduledStatusSnapshotRefreshCount).toBe(2);
-    expect(nextOwnerRepository.scheduledStatusSnapshotRefreshCount).toBe(0);
+    assert.equal(ownerRepository.scheduledStatusSnapshotRefreshCount, 2);
+    assert.equal(nextOwnerRepository.scheduledStatusSnapshotRefreshCount, 0);
     for (const repository of repositories.slice(2)) {
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
     }
 
     buffer.setPath(path.join(nextOwnerPath, "moved.txt"));
     for (let index = 0; index < 8; index++) await Promise.resolve();
 
-    expect(ownerRepository.scheduledStatusSnapshotRefreshCount).toBe(2);
-    expect(nextOwnerRepository.scheduledStatusSnapshotRefreshCount).toBe(1);
+    assert.equal(ownerRepository.scheduledStatusSnapshotRefreshCount, 2);
+    assert.equal(nextOwnerRepository.scheduledStatusSnapshotRefreshCount, 1);
     for (const repository of repositories.slice(2)) {
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
     }
   });
 
@@ -3504,15 +3583,15 @@ describe("RepositoryRegistry", () => {
     const buffer = bufferFor(path.join(nestedPath, "file.txt"));
     project.addBuffer(buffer);
     for (let index = 0; index < 8; index++) await Promise.resolve();
-    expect(registry.bufferOwners.get(buffer).entry.repository).toBe(outer);
+    assert.equal(registry.bufferOwners.get(buffer).entry.repository, outer);
 
     repositories.push(nested);
     registry.register(nested);
-    expect(registry.bufferOwners.get(buffer).entry.repository).toBe(nested);
+    assert.equal(registry.bufferOwners.get(buffer).entry.repository, nested);
 
     buffer.save();
-    expect(nested.scheduledStatusSnapshotRefreshCount).toBe(1);
-    expect(outer.scheduledStatusSnapshotRefreshCount).toBe(0);
+    assert.equal(nested.scheduledStatusSnapshotRefreshCount, 1);
+    assert.equal(outer.scheduledStatusSnapshotRefreshCount, 0);
   });
 
   it("does not refresh a stale owner after rapid buffer path changes", async () => {
@@ -3534,16 +3613,16 @@ describe("RepositoryRegistry", () => {
 
     resolvers.get(firstFile)(firstRepository);
     for (let index = 0; index < 8; index++) await Promise.resolve();
-    expect(firstRepository.scheduledStatusSnapshotRefreshCount).toBe(0);
-    expect(secondRepository.scheduledStatusSnapshotRefreshCount).toBe(0);
+    assert.equal(firstRepository.scheduledStatusSnapshotRefreshCount, 0);
+    assert.equal(secondRepository.scheduledStatusSnapshotRefreshCount, 0);
 
     resolvers.get(secondFile)(secondRepository);
     for (let index = 0; index < 8; index++) await Promise.resolve();
-    expect(firstRepository.scheduledStatusSnapshotRefreshCount).toBe(0);
-    expect(secondRepository.scheduledStatusSnapshotRefreshCount).toBe(1);
+    assert.equal(firstRepository.scheduledStatusSnapshotRefreshCount, 0);
+    assert.equal(secondRepository.scheduledStatusSnapshotRefreshCount, 1);
   });
 
-  it("reports only discovery failures for the current buffer path", async () => {
+  it("reports only discovery failures for the current buffer path", async (t) => {
     const root = temp.mkdirSync("buffer-discovery-errors");
     const firstPath = path.join(root, "first.txt");
     const nextPath = path.join(root, "next.txt");
@@ -3553,21 +3632,21 @@ describe("RepositoryRegistry", () => {
       pending.set(filePath, discovery);
       return discovery.promise;
     };
-    const logError = spyOn(console, "error");
+    const logError = t.mock.method(console, "error", () => {});
     const buffer = bufferFor(firstPath);
     project.addBuffer(buffer);
     buffer.setPath(nextPath);
 
     pending.get(firstPath).reject(new Error("The earlier lookup failed"));
     await flushMicrotasks();
-    expect(logError).not.toHaveBeenCalled();
+    assert.equal(logError.mock.callCount(), 0);
 
     const currentError = new Error("Current lookup failed");
     pending.get(nextPath).reject(currentError);
     await flushMicrotasks();
-    expect(logError).toHaveBeenCalledOnceWith(
-      `Unable to resolve Git repository for ${nextPath}`,
-      currentError,
+    assert.deepEqual(
+      logError.mock.calls.map((call) => call.arguments),
+      [[`Unable to resolve Git repository for ${nextPath}`, currentError]],
     );
   });
 
@@ -3580,11 +3659,11 @@ describe("RepositoryRegistry", () => {
     registry.setProjectRoots([directoryFor(workdir)]);
     project.addBuffer(buffer);
     registry.setProjectRoots([]);
-    buffer.onDidChangePath(() => expect(repository.isDestroyed()).toBe(false));
+    buffer.onDidChangePath(() => assert.equal(repository.isDestroyed(), false));
     buffer.setPath(path.join(temp.mkdirSync("outside-repository"), "main.js"));
 
     await Promise.resolve();
-    expect(repository.isDestroyed()).toBe(true);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   it("discovers repositories below a project root to the requested depth", async () => {
@@ -3597,7 +3676,7 @@ describe("RepositoryRegistry", () => {
     registry.setProjectRoots([directoryFor(rootPath)]);
     await registry.scanProjectRoots({ depth: 2 });
 
-    expect(registry.getRepositories()).toContain(nested);
+    assert.ok(registry.getRepositories().includes(nested));
   });
 
   it("treats a maximum repository count of zero as unlimited", async () => {
@@ -3615,7 +3694,7 @@ describe("RepositoryRegistry", () => {
     registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
     await registry.scanProjectRoots({ depth: 1 });
 
-    expect(registry.getRepositories()).toEqual(repositories);
+    assert.deepEqual(registry.getRepositories(), repositories);
   });
 
   it("overlaps sibling discovery with a bounded batch and accepts repositories in scan order", async () => {
@@ -3646,13 +3725,13 @@ describe("RepositoryRegistry", () => {
 
     const discovered = await registry.scanProjectRoots({ depth: 1 });
 
-    expect(maximumActive).toBeGreaterThan(1);
-    expect(maximumActive).toBeLessThanOrEqual(4);
-    expect(discovered).toEqual(repositories);
-    expect(registry.getRepositories()).toEqual(repositories);
+    assert.ok(maximumActive > 1);
+    assert.ok(maximumActive <= 4);
+    assert.deepEqual(discovered, repositories);
+    assert.deepEqual(registry.getRepositories(), repositories);
   });
 
-  it("releases every pending scan discovery when its generation becomes stale", async () => {
+  it("releases every pending scan discovery when its generation becomes stale", async (t) => {
     const rootPath = temp.mkdirSync("parallel-stale-scanned-root");
     for (let index = 0; index < 4; index++) {
       repositories.push(new FakeRepository(path.join(rootPath, `repo-${index}`)));
@@ -3662,35 +3741,36 @@ describe("RepositoryRegistry", () => {
     const allProvidersStarted = new Promise((resolve) => {
       releaseProviders = resolve;
     });
-    const abandoned = spyOn(project, "repositoryForPathFromProviders").and.callFake(
-      async (filePath) => {
-        if (filePath === rootPath) return null;
-        const repository = repositories.find(
-          (candidate) => candidate.getWorkingDirectory() === filePath,
-        );
-        // A sibling can still be reading its directory after others reach the
-        // provider. Invalidate only after all four discoveries are pending.
-        if (++startedProviders === repositories.length) releaseProviders();
-        await allProvidersStarted;
-        if (repository === repositories[0]) registry.setProjectRoots([], { scan: false });
-        return repository;
-      },
-    );
-    project.abandonRepositoryForPath = jasmine.createSpy("abandonRepositoryForPath");
+    const abandoned = t.mock.method(project, "repositoryForPathFromProviders", async (filePath) => {
+      if (filePath === rootPath) return null;
+      const repository = repositories.find(
+        (candidate) => candidate.getWorkingDirectory() === filePath,
+      );
+      // A sibling can still be reading its directory after others reach the
+      // provider. Invalidate only after all four discoveries are pending.
+      if (++startedProviders === repositories.length) releaseProviders();
+      await allProvidersStarted;
+      if (repository === repositories[0]) registry.setProjectRoots([], { scan: false });
+      return repository;
+    });
+    project.abandonRepositoryForPath = t.mock.fn();
     registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
 
     await registry.scanProjectRoots({ depth: 1 });
     await Promise.resolve();
 
-    expect(abandoned.calls.count()).toBe(5);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(project.abandonRepositoryForPath.calls.count()).toBe(4);
-    expect(
-      project.abandonRepositoryForPath.calls.allArgs().map(([repository]) => repository),
-    ).toEqual(repositories);
+    assert.equal(abandoned.mock.callCount(), 5);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(project.abandonRepositoryForPath.mock.callCount(), 4);
+    assert.deepEqual(
+      project.abandonRepositoryForPath.mock.calls
+        .map((call) => call.arguments)
+        .map(([repository]) => repository),
+      repositories,
+    );
   });
 
-  it("releases sibling discoveries when a provider fails in the same scan batch", async () => {
+  it("releases sibling discoveries when a provider fails in the same scan batch", async (t) => {
     const rootPath = temp.mkdirSync("parallel-failed-scanned-root");
     for (let index = 0; index < 4; index++) {
       repositories.push(new FakeRepository(path.join(rootPath, `repo-${index}`)));
@@ -3701,36 +3781,42 @@ describe("RepositoryRegistry", () => {
       if (filePath === repositories[0].getWorkingDirectory()) throw failure;
       return repositories.find((candidate) => candidate.getWorkingDirectory() === filePath);
     };
-    project.abandonRepositoryForPath = jasmine.createSpy("abandonRepositoryForPath");
+    project.abandonRepositoryForPath = t.mock.fn();
     registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
 
-    await expectAsync(registry.scanProjectRoots({ depth: 1 })).toBeRejectedWith(failure);
+    await assert.rejects(registry.scanProjectRoots({ depth: 1 }), (thrown) => thrown === failure);
     await Promise.resolve();
 
-    expect(registry.getRepositories()).toEqual([]);
-    expect(
-      project.abandonRepositoryForPath.calls.allArgs().map(([repository]) => repository),
-    ).toEqual(repositories.slice(1));
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.deepEqual(
+      project.abandonRepositoryForPath.mock.calls
+        .map((call) => call.arguments)
+        .map(([repository]) => repository),
+      repositories.slice(1),
+    );
   });
 
-  it("keeps the repository count cap while releasing surplus speculative discoveries", async () => {
+  it("keeps the repository count cap while releasing surplus speculative discoveries", async (t) => {
     registry.destroy();
     registry = new RepositoryRegistry({ project, config: config({ "git.maxCount": 2 }) });
     const rootPath = temp.mkdirSync("parallel-limited-scanned-root");
     for (let index = 0; index < 4; index++) {
       repositories.push(new FakeRepository(path.join(rootPath, `repo-${index}`)));
     }
-    project.abandonRepositoryForPath = jasmine.createSpy("abandonRepositoryForPath");
+    project.abandonRepositoryForPath = t.mock.fn();
     registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
 
     const discovered = await registry.scanProjectRoots({ depth: 1 });
     await Promise.resolve();
 
-    expect(discovered).toEqual(repositories.slice(0, 2));
-    expect(registry.getRepositories()).toEqual(repositories.slice(0, 2));
-    expect(
-      project.abandonRepositoryForPath.calls.allArgs().map(([repository]) => repository),
-    ).toEqual(repositories.slice(2));
+    assert.deepEqual(discovered, repositories.slice(0, 2));
+    assert.deepEqual(registry.getRepositories(), repositories.slice(0, 2));
+    assert.deepEqual(
+      project.abandonRepositoryForPath.mock.calls
+        .map((call) => call.arguments)
+        .map(([repository]) => repository),
+      repositories.slice(2),
+    );
   });
 
   it("rescans known repositories and removes vanished ones after reaching the count cap", async () => {
@@ -3743,7 +3829,7 @@ describe("RepositoryRegistry", () => {
     project.directories = [directoryFor(rootPath)];
     registry.setProjectRoots(project.directories, { scan: false });
     await registry.scanProjectRoots({ depth: 1 });
-    expect(registry.getRepositories()).toEqual(repositories);
+    assert.deepEqual(registry.getRepositories(), repositories);
     // A new, earlier candidate must not stop reconciliation of old entries.
     const surplus = new FakeRepository(path.join(rootPath, "a-new"));
     repositories.push(surplus);
@@ -3751,12 +3837,12 @@ describe("RepositoryRegistry", () => {
 
     await registry.rescan();
 
-    expect(registry.getRepositories()).toEqual([repositories[0], surplus]);
-    expect(repositories[1].isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toContain(surplus);
+    assert.deepEqual(registry.getRepositories(), [repositories[0], surplus]);
+    assert.equal(repositories[1].isDestroyed(), true);
+    assert.ok(registry.getRepositories().includes(surplus));
   });
 
-  it("cancels count-cap slot refilling when the scan generation changes", async () => {
+  it("cancels count-cap slot refilling when the scan generation changes", async (t) => {
     registry.destroy();
     registry = new RepositoryRegistry({ project, config: config({ "git.maxCount": 1 }) });
     const rootPath = temp.mkdirSync("limited-stale-refill-root");
@@ -3782,17 +3868,18 @@ describe("RepositoryRegistry", () => {
       }
       return null;
     };
-    project.abandonRepositoryForPath = jasmine.createSpy("abandonRepositoryForPath");
+    project.abandonRepositoryForPath = t.mock.fn();
 
     await registry.rescan();
     await Promise.resolve();
 
-    expect(firstDiscoveries).toBe(2);
-    expect(secondDiscoveries).toBe(1);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(project.abandonRepositoryForPath).toHaveBeenCalledWith(
-      first,
-      first.getWorkingDirectory(),
+    assert.equal(firstDiscoveries, 2);
+    assert.equal(secondDiscoveries, 1);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.ok(
+      project.abandonRepositoryForPath.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [first, first.getWorkingDirectory()]),
+      ),
     );
   });
 
@@ -3813,9 +3900,9 @@ describe("RepositoryRegistry", () => {
 
     await registry.rescan();
 
-    expect(registry.getRepositories()).toEqual([surviving, replacement]);
-    expect(removed.isDestroyed()).toBe(true);
-    expect(surviving.isDestroyed()).toBe(false);
+    assert.deepEqual(registry.getRepositories(), [surviving, replacement]);
+    assert.equal(removed.isDestroyed(), true);
+    assert.equal(surviving.isDestroyed(), false);
   });
 
   it("removes repositories that disappeared during a manual rescan", async () => {
@@ -3828,8 +3915,8 @@ describe("RepositoryRegistry", () => {
     fs.rmSync(repository.getPath(), { recursive: true });
     await registry.rescan();
 
-    expect(registry.getRepositories()).toEqual([]);
-    expect(repository.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   it("emits lifecycle events around a manual rescan", async () => {
@@ -3839,10 +3926,13 @@ describe("RepositoryRegistry", () => {
 
     const repositories = await registry.rescan();
 
-    expect(events.map(({ phase }) => phase)).toEqual(["start", "finish"]);
-    expect(events[1].event.id).toBe(events[0].event.id);
-    expect(events[1].event.repositories).toEqual(repositories);
-    expect(events[1].event.error).toBeNull();
+    assert.deepEqual(
+      events.map(({ phase }) => phase),
+      ["start", "finish"],
+    );
+    assert.equal(events[1].event.id, events[0].event.id);
+    assert.deepEqual(events[1].event.repositories, repositories);
+    assert.equal(events[1].event.error, null);
   });
 
   it("rescans and refreshes every initialized repository cache on update", async () => {
@@ -3853,11 +3943,11 @@ describe("RepositoryRegistry", () => {
 
     const result = await registry.update();
 
-    expect(result).toEqual([repository]);
-    expect(repository.refreshIndexCount).toBe(1);
-    expect(repository.refreshStatusCount).toBe(1);
-    expect(repository.refreshStatusSnapshotCount).toBe(1);
-    expect(repository.refreshRefsSnapshotCount).toBe(1);
+    assert.deepEqual(result, [repository]);
+    assert.equal(repository.refreshIndexCount, 1);
+    assert.equal(repository.refreshStatusCount, 1);
+    assert.equal(repository.refreshStatusSnapshotCount, 1);
+    assert.equal(repository.refreshRefsSnapshotCount, 1);
   });
 
   it("keeps uninitialized repository snapshots lazy on update", async () => {
@@ -3870,10 +3960,10 @@ describe("RepositoryRegistry", () => {
 
     await registry.update();
 
-    expect(repository.refreshIndexCount).toBe(1);
-    expect(repository.refreshStatusCount).toBe(1);
-    expect(repository.refreshStatusSnapshotCount).toBe(0);
-    expect(repository.refreshRefsSnapshotCount).toBe(0);
+    assert.equal(repository.refreshIndexCount, 1);
+    assert.equal(repository.refreshStatusCount, 1);
+    assert.equal(repository.refreshStatusSnapshotCount, 0);
+    assert.equal(repository.refreshRefsSnapshotCount, 0);
   });
 
   it("optionally detects repositories added and removed below a root", async () => {
@@ -3893,12 +3983,12 @@ describe("RepositoryRegistry", () => {
     const repository = new FakeRepository(nestedPath);
     repositories.push(repository);
     await registry.discoverRepositoriesForFileChanges([{ path: repository.getPath() }]);
-    expect(registry.getForPath(nestedPath)).toBe(repository);
+    assert.equal(registry.getForPath(nestedPath), repository);
 
     fs.rmSync(repository.getPath(), { recursive: true });
     await registry.discoverRepositoriesForFileChanges([{ path: repository.getPath() }]);
-    expect(registry.getForPath(nestedPath)).toBeNull();
-    expect(repository.isDestroyed()).toBe(true);
+    assert.equal(registry.getForPath(nestedPath), null);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   // A watcher reports whichever spelling the OS handed it and a registered
@@ -3918,15 +4008,15 @@ describe("RepositoryRegistry", () => {
     const repository = new FakeRepository(canonicalPath);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(canonicalPath)]);
-    expect(registry.getRepositories()).toEqual([repository]);
+    assert.deepEqual(registry.getRepositories(), [repository]);
 
     fs.rmSync(repository.getPath(), { recursive: true, maxRetries: 10, retryDelay: 50 });
     await registry.discoverRepositoriesForFileChanges([
       { action: "deleted", path: path.join(rawPath, ".git") },
     ]);
 
-    expect(registry.getRepositories()).toEqual([]);
-    expect(repository.isDestroyed()).toBe(true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(repository.isDestroyed(), true);
   });
 
   it("removes a moved repository even while roots, buffers, and a pin own it", async () => {
@@ -3953,16 +4043,16 @@ describe("RepositoryRegistry", () => {
       const sameRootRescan = registry.rescan();
       await Promise.all([removal, laterUnrelatedBatch, sameRootRescan]);
 
-      expect(removed).toEqual([repository]);
-      expect(repository.isDestroyed()).toBe(true);
-      expect(registry.getRepositories()).toEqual([]);
-      expect(registry.getForPath(path.join(workingDirectory, "open.txt"))).toBeNull();
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.deepEqual(removed, [repository]);
+      assert.equal(repository.isDestroyed(), true);
+      assert.deepEqual(registry.getRepositories(), []);
+      assert.equal(registry.getForPath(path.join(workingDirectory, "open.txt")), null);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
 
       registry.handleWindowFocus();
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
     } finally {
       pin.dispose();
       if (fs.existsSync(movedDirectory)) fs.renameSync(movedDirectory, workingDirectory);
@@ -4003,34 +4093,34 @@ describe("RepositoryRegistry", () => {
       const { rename, transaction } = begin();
       await transaction.ready;
       const copied = copyRepository();
-      expect(copied.getGitDirectoryIdentity()).not.toEqual(original.getGitDirectoryIdentity());
+      assert.notDeepEqual(copied.getGitDirectoryIdentity(), original.getGitDirectoryIdentity());
       await registry.handleProjectFileChanges([
         { action: "created", kind: "directory", path: destinationPath },
       ]);
       await registry.rescan();
-      expect(registry.getForPath(destinationPath)).toBeNull();
-      expect(registry.getRepositories()).toEqual([original]);
+      assert.equal(registry.getForPath(destinationPath), null);
+      assert.deepEqual(registry.getRepositories(), [original]);
 
       registry.config = config({ "git.watchDiscovery": false, "git.scanDepth": 0 });
       fs.rmSync(originalPath, { recursive: true });
       await transaction.complete([rename]);
-      expect(original.isDestroyed()).toBe(true);
-      expect(registry.getRepositories()).toEqual([copied]);
-      expect(registry.getForPath(destinationPath)).toBe(copied);
-      expect(registry.fileMoves.size).toBe(0);
+      assert.equal(original.isDestroyed(), true);
+      assert.deepEqual(registry.getRepositories(), [copied]);
+      assert.equal(registry.getForPath(destinationPath), copied);
+      assert.equal(registry.fileMoves.size, 0);
     });
 
     it("keeps the original repository on cancellation and releases destination suppression", async () => {
       const { transaction } = begin();
       await transaction.ready;
-      expect(registry.isFileMoveDestination(destinationPath)).toBe(true);
+      assert.equal(registry.isFileMoveDestination(destinationPath), true);
       await transaction.complete([]);
-      expect(registry.getRepositories()).toEqual([original]);
-      expect(original.isDestroyed()).toBe(false);
-      expect(registry.isFileMoveDestination(destinationPath)).toBe(false);
+      assert.deepEqual(registry.getRepositories(), [original]);
+      assert.equal(original.isDestroyed(), false);
+      assert.equal(registry.isFileMoveDestination(destinationPath), false);
     });
 
-    it("registers the confirmed copy when destination creation notices arrive during discovery", async () => {
+    it("registers the confirmed copy when destination creation notices arrive during discovery", async (t) => {
       registry.config = config({ "git.watchDiscovery": false, "git.scanDepth": 0 });
       const { rename, transaction } = begin();
       await transaction.ready;
@@ -4039,7 +4129,7 @@ describe("RepositoryRegistry", () => {
 
       const lookup = project.repositoryForPathFromProviders.bind(project);
       const lateCreated = [destinationPath, path.join(destinationPath, ".git")];
-      spyOn(project, "repositoryForPathFromProviders").and.callFake(async (filePath, options) => {
+      t.mock.method(project, "repositoryForPathFromProviders", async (filePath, options) => {
         const repository = await lookup(filePath, options);
         if (filePath === destinationPath && lateCreated.length) {
           await registry.handleProjectFileChanges([
@@ -4050,13 +4140,13 @@ describe("RepositoryRegistry", () => {
       });
 
       await transaction.complete([rename]);
-      expect(lateCreated).toHaveSize(1);
-      expect(original.isDestroyed()).toBe(true);
-      expect(registry.getForPath(destinationPath)).toBe(copied);
-      expect(registry.isFileMoveDestination(destinationPath)).toBe(false);
+      assert.equal(lateCreated.length, 1);
+      assert.equal(original.isDestroyed(), true);
+      assert.equal(registry.getForPath(destinationPath), copied);
+      assert.equal(registry.isFileMoveDestination(destinationPath), false);
     });
 
-    it("does not register a copied repository removed during explicit discovery", async () => {
+    it("does not register a copied repository removed during explicit discovery", async (t) => {
       registry.config = config({ "git.watchDiscovery": false, "git.scanDepth": 0 });
       const { rename, transaction } = begin();
       await transaction.ready;
@@ -4064,7 +4154,7 @@ describe("RepositoryRegistry", () => {
       fs.rmSync(originalPath, { recursive: true });
 
       const lookup = project.repositoryForPathFromProviders.bind(project);
-      spyOn(project, "repositoryForPathFromProviders").and.callFake(async (filePath, options) => {
+      t.mock.method(project, "repositoryForPathFromProviders", async (filePath, options) => {
         const repository = await lookup(filePath, options);
         if (filePath === destinationPath && repository === copied) {
           fs.rmSync(destinationPath, { recursive: true });
@@ -4076,10 +4166,10 @@ describe("RepositoryRegistry", () => {
       });
 
       await transaction.complete([rename]);
-      expect(fs.existsSync(destinationPath)).toBe(false);
-      expect(original.isDestroyed()).toBe(true);
-      expect(registry.getForPath(destinationPath)).toBeNull();
-      expect(registry.isFileMoveDestination(destinationPath)).toBe(false);
+      assert.equal(fs.existsSync(destinationPath), false);
+      assert.equal(original.isDestroyed(), true);
+      assert.equal(registry.getForPath(destinationPath), null);
+      assert.equal(registry.isFileMoveDestination(destinationPath), false);
     });
 
     it("discovers a surviving destination copy after partial cleanup leaves the source", async () => {
@@ -4090,7 +4180,7 @@ describe("RepositoryRegistry", () => {
         { action: "created", kind: "directory", path: destinationPath },
       ]);
       await transaction.complete([]);
-      expect(registry.getRepositories()).toEqual([original, copied]);
+      assert.deepEqual(registry.getRepositories(), [original, copied]);
     });
 
     it("discovers an unknown moved repository after releasing its suppressed events", async () => {
@@ -4107,9 +4197,9 @@ describe("RepositoryRegistry", () => {
       await registry.handleProjectFileChanges([
         { action: "created", kind: "directory", path: destinationPath },
       ]);
-      expect(registry.getForPath(destinationPath)).toBeNull();
+      assert.equal(registry.getForPath(destinationPath), null);
       await transaction.complete([rename]);
-      expect(registry.getForPath(destinationPath)).toBe(copied);
+      assert.equal(registry.getForPath(destinationPath), copied);
     });
 
     it("keeps concurrent destinations suppressed until their own transaction completes", async () => {
@@ -4120,10 +4210,10 @@ describe("RepositoryRegistry", () => {
       ]);
       await Promise.all([first.transaction.ready, second.ready]);
       await first.transaction.complete([]);
-      expect(registry.isFileMoveDestination(destinationPath)).toBe(false);
-      expect(registry.isFileMoveDestination(otherDestination)).toBe(true);
+      assert.equal(registry.isFileMoveDestination(destinationPath), false);
+      assert.equal(registry.isFileMoveDestination(otherDestination), true);
       await second.complete([]);
-      expect(registry.fileMoves.size).toBe(0);
+      assert.equal(registry.fileMoves.size, 0);
     });
 
     it("discovers unknown nested destination repositories within the configured watch depth", async () => {
@@ -4139,9 +4229,9 @@ describe("RepositoryRegistry", () => {
       repositories.push(nested, deeper);
       fs.rmSync(originalPath, { recursive: true });
       await transaction.complete([rename]);
-      expect(registry.getRepositories()).toEqual([copied, nested]);
-      expect(registry.getForPath(nested.getWorkingDirectory())).toBe(nested);
-      expect(registry.getRepositories()).not.toContain(deeper);
+      assert.deepEqual(registry.getRepositories(), [copied, nested]);
+      assert.equal(registry.getForPath(nested.getWorkingDirectory()), nested);
+      assert.ok(!registry.getRepositories().includes(deeper));
     });
 
     it("resolves confirmed child moves through a source directory alias", async () => {
@@ -4161,12 +4251,12 @@ describe("RepositoryRegistry", () => {
           isDirectory: true,
         },
       ]);
-      expect(original.isDestroyed()).toBe(true);
-      expect(registry.getForPath(destinationPath)).toBe(copied);
+      assert.equal(original.isDestroyed(), true);
+      assert.equal(registry.getForPath(destinationPath), copied);
     });
   });
 
-  it("replaces a repository moved within one watched project root", async () => {
+  it("replaces a repository moved within one watched project root", async (t) => {
     registry.destroy();
     const rootPath = temp.mkdirSync("moved-within-root");
     const originalPath = path.join(rootPath, "original");
@@ -4177,7 +4267,7 @@ describe("RepositoryRegistry", () => {
     registry = new RepositoryRegistry({
       project,
       config: config(),
-      notificationManager: { addWarning: jasmine.createSpy("warning") },
+      notificationManager: { addWarning: t.mock.fn() },
     });
     registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
     registry.register(original);
@@ -4194,12 +4284,12 @@ describe("RepositoryRegistry", () => {
       { action: "created", kind: "directory", path: movedPath },
     ]);
 
-    expect(removed).toEqual([original]);
-    expect(added).toEqual([moved]);
-    expect(original.isDestroyed()).toBe(true);
-    expect(moved.isDestroyed()).toBe(false);
-    expect(registry.getRepositories()).toEqual([moved]);
-    expect(registry.notificationManager.addWarning).not.toHaveBeenCalled();
+    assert.deepEqual(removed, [original]);
+    assert.deepEqual(added, [moved]);
+    assert.equal(original.isDestroyed(), true);
+    assert.equal(moved.isDestroyed(), false);
+    assert.deepEqual(registry.getRepositories(), [moved]);
+    assert.equal(registry.notificationManager.addWarning.mock.callCount(), 0);
   });
 
   it("reconciles a created path after background refresh removes the old repository", async () => {
@@ -4224,20 +4314,29 @@ describe("RepositoryRegistry", () => {
     await Promise.resolve();
     await registry.fileChangeValidationTail;
 
-    expect(original.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([moved]);
+    assert.equal(original.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), [moved]);
   });
 
-  it("moves a real GitRepository through provider, registry, and cache lifecycle", async () => {
+  it("moves a real GitRepository through provider, registry, and cache lifecycle", async (t) => {
     registry.destroy();
     const rootPath = temp.mkdirSync("real-moved-repository-root");
     const originalPath = path.join(rootPath, "packages", "original");
     const movedPath = path.join(rootPath, "packages", "renamed");
-    fs.cpSync(path.join(__dirname, "fixtures", "git", "working-dir"), originalPath, {
-      recursive: true,
-    });
+    fs.cpSync(
+      path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "git",
+        "working-dir",
+      ),
+      originalPath,
+      {
+        recursive: true,
+      },
+    );
     fs.renameSync(path.join(originalPath, "git.git"), path.join(originalPath, ".git"));
-    const notificationManager = { addWarning: jasmine.createSpy("warning") };
+    const notificationManager = { addWarning: t.mock.fn() };
     project = new FakeProject([]);
     let provider;
     registry = new RepositoryRegistry({ project, config: config(), notificationManager });
@@ -4262,24 +4361,26 @@ describe("RepositoryRegistry", () => {
     await registry.handleProjectFileChanges([
       { action: "deleted", kind: "directory", path: originalPath },
     ]);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.deepEqual(registry.getRepositories(), []);
     await registry.handleProjectFileChanges([
       { action: "created", kind: "directory", path: movedPath },
     ]);
 
     const moved = registry.getForPath(movedPath);
-    expect(removed).toEqual([original]);
-    expect(added).toEqual([moved]);
-    expect(original.isDestroyed()).toBe(true);
-    expect(moved).toEqual(jasmine.any(GitRepository));
-    expect(moved).not.toBe(original);
-    expect(fs.realpathSync.native(moved.getWorkingDirectory())).toBe(
+    assert.deepEqual(removed, [original]);
+    assert.deepEqual(added, [moved]);
+    assert.equal(original.isDestroyed(), true);
+    assert.ok(moved instanceof GitRepository);
+    assert.notEqual(moved, original);
+    assert.equal(
+      fs.realpathSync.native(moved.getWorkingDirectory()),
       fs.realpathSync.native(movedPath),
     );
-    expect(fs.realpathSync.native(moved.getHostDescriptor().worktreeGitMarker.path)).toBe(
+    assert.equal(
+      fs.realpathSync.native(moved.getHostDescriptor().worktreeGitMarker.path),
       fs.realpathSync.native(path.join(movedPath, ".git")),
     );
-    expect(notificationManager.addWarning).not.toHaveBeenCalled();
+    assert.equal(notificationManager.addWarning.mock.callCount(), 0);
   });
 
   it("rediscovers a nested repository from condensed parent move events", async () => {
@@ -4305,10 +4406,10 @@ describe("RepositoryRegistry", () => {
       { action: "deleted", kind: "directory", path: originalParentPath },
     ]);
 
-    expect(original.isDestroyed()).toBe(true);
-    expect(moved.isDestroyed()).toBe(false);
-    expect(registry.getRepositories()).toEqual([moved]);
-    expect(registry.getForPath(movedNestedPath)).toBe(moved);
+    assert.equal(original.isDestroyed(), true);
+    assert.equal(moved.isDestroyed(), false);
+    assert.deepEqual(registry.getRepositories(), [moved]);
+    assert.equal(registry.getForPath(movedNestedPath), moved);
   });
 
   it("enriches an unavailable tombstone with a later condensed parent deletion", async () => {
@@ -4333,9 +4434,9 @@ describe("RepositoryRegistry", () => {
       { action: "deleted", kind: "directory", path: originalParentPath },
     ]);
 
-    expect(original.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([moved]);
-    expect(registry.getForPath(movedNestedPath)).toBe(moved);
+    assert.equal(original.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), [moved]);
+    assert.equal(registry.getForPath(movedNestedPath), moved);
   });
 
   it("does not commit a moved repository outside every project root", async () => {
@@ -4358,12 +4459,12 @@ describe("RepositoryRegistry", () => {
       { action: "created", kind: "directory", path: movedPath },
     ]);
 
-    expect(original.isDestroyed()).toBe(true);
-    expect(moved.isDestroyed()).toBe(false);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.equal(original.isDestroyed(), true);
+    assert.equal(moved.isDestroyed(), false);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
-  it("rediscovers a moved markerless core.worktree from its known Git directory", async () => {
+  it("rediscovers a moved markerless core.worktree from its known Git directory", async (t) => {
     registry.destroy();
     const rootPath = temp.mkdirSync("moved-configured-worktree-root");
     const originalPath = path.join(rootPath, "original");
@@ -4381,22 +4482,28 @@ describe("RepositoryRegistry", () => {
     repositories.push(moved);
     project.repositoryForPathFromProviders = async (filePath) =>
       normalize(filePath) === normalize(gitDirectory) ? moved : null;
-    const added = jasmine.createSpy("added");
-    const removed = jasmine.createSpy("removed");
+    const added = t.mock.fn();
+    const removed = t.mock.fn();
     registry.onDidAddRepository(added);
     registry.onDidRemoveRepository(removed);
 
     await registry.handleProjectFileChanges([
       { action: "created", kind: "directory", path: movedPath },
     ]);
-    expect(registry.getRepositories()).toEqual([original]);
+    assert.deepEqual(registry.getRepositories(), [original]);
     await registry.handleProjectFileChanges([
       { action: "deleted", kind: "directory", path: originalPath },
     ]);
 
-    expect(removed).toHaveBeenCalledOnceWith(original);
-    expect(added).toHaveBeenCalledOnceWith(moved);
-    expect(registry.getRepositories()).toEqual([moved]);
+    assert.deepEqual(
+      removed.mock.calls.map((call) => call.arguments),
+      [[original]],
+    );
+    assert.deepEqual(
+      added.mock.calls.map((call) => call.arguments),
+      [[moved]],
+    );
+    assert.deepEqual(registry.getRepositories(), [moved]);
   });
 
   it("moves a real markerless core.worktree across split events and path aliases", async () => {
@@ -4406,9 +4513,19 @@ describe("RepositoryRegistry", () => {
     const movedPath = path.join(rootPath, "renamed");
     const gitDirectory = path.join(temp.mkdirSync("real-moved-markerless-gitdir"), "repo.git");
     fs.mkdirSync(originalPath);
-    fs.cpSync(path.join(__dirname, "fixtures", "git", "working-dir", "git.git"), gitDirectory, {
-      recursive: true,
-    });
+    fs.cpSync(
+      path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "git",
+        "working-dir",
+        "git.git",
+      ),
+      gitDirectory,
+      {
+        recursive: true,
+      },
+    );
     const writeWorktreeConfig = (workingDirectory) =>
       fs.writeFileSync(
         path.join(gitDirectory, "config"),
@@ -4440,10 +4557,11 @@ describe("RepositoryRegistry", () => {
     ]);
 
     const moved = registry.getForPath(movedPath);
-    expect(original.isDestroyed()).toBe(true);
-    expect(moved).toEqual(jasmine.any(GitRepository));
-    expect(moved).not.toBe(original);
-    expect(fs.realpathSync.native(moved.getWorkingDirectory())).toBe(
+    assert.equal(original.isDestroyed(), true);
+    assert.ok(moved instanceof GitRepository);
+    assert.notEqual(moved, original);
+    assert.equal(
+      fs.realpathSync.native(moved.getWorkingDirectory()),
       fs.realpathSync.native(movedPath),
     );
   });
@@ -4455,9 +4573,19 @@ describe("RepositoryRegistry", () => {
     const movedPath = path.join(rootPath, "renamed");
     const gitDirectory = path.join(temp.mkdirSync("late-markerless-move-gitdir"), "repo.git");
     fs.mkdirSync(originalPath);
-    fs.cpSync(path.join(__dirname, "fixtures", "git", "working-dir", "git.git"), gitDirectory, {
-      recursive: true,
-    });
+    fs.cpSync(
+      path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "git",
+        "working-dir",
+        "git.git",
+      ),
+      gitDirectory,
+      {
+        recursive: true,
+      },
+    );
     const writeWorktreeConfig = (workingDirectory) =>
       fs.writeFileSync(
         path.join(gitDirectory, "config"),
@@ -4486,7 +4614,7 @@ describe("RepositoryRegistry", () => {
     await registry.handleProjectFileChanges([
       { action: "deleted", kind: "directory", path: originalPath },
     ]);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.deepEqual(registry.getRepositories(), []);
 
     writeWorktreeConfig(movedPath);
     await registry.handleProjectFileChanges([
@@ -4494,9 +4622,10 @@ describe("RepositoryRegistry", () => {
     ]);
 
     const moved = registry.getForPath(movedPath);
-    expect(original.isDestroyed()).toBe(true);
-    expect(moved).toEqual(jasmine.any(GitRepository));
-    expect(fs.realpathSync.native(moved.getWorkingDirectory())).toBe(
+    assert.equal(original.isDestroyed(), true);
+    assert.ok(moved instanceof GitRepository);
+    assert.equal(
+      fs.realpathSync.native(moved.getWorkingDirectory()),
       fs.realpathSync.native(movedPath),
     );
   });
@@ -4520,7 +4649,7 @@ describe("RepositoryRegistry", () => {
       { action: "created", kind: "directory", path: movedPath },
     ]);
 
-    expect(registry.getRepositories()).toEqual([]);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
   it("retains a later move candidate when the correlation ledger is full", async () => {
@@ -4544,14 +4673,15 @@ describe("RepositoryRegistry", () => {
       generation,
     );
 
-    expect(registry.repositoryMoveCreatedPaths.size).toBe(4096);
-    expect(registry.repositoryMoveCreatedPaths.has(normalize(laterPath))).toBe(true);
-    expect(registry.repositoryMoveCreatedPaths.has(normalize(path.join("C:\\ledger", "0")))).toBe(
+    assert.equal(registry.repositoryMoveCreatedPaths.size, 4096);
+    assert.equal(registry.repositoryMoveCreatedPaths.has(normalize(laterPath)), true);
+    assert.equal(
+      registry.repositoryMoveCreatedPaths.has(normalize(path.join("C:\\ledger", "0"))),
       false,
     );
   });
 
-  it("does not pair a removed repository with an unrelated created repository", async () => {
+  it("does not pair a removed repository with an unrelated created repository", async (t) => {
     registry.destroy();
     const rootPath = temp.mkdirSync("unrelated-repository-correlation-root");
     const removedPath = path.join(rootPath, "removed");
@@ -4564,7 +4694,7 @@ describe("RepositoryRegistry", () => {
     registry = new RepositoryRegistry({ project, config: config() });
     registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
     registry.register(removedRepository);
-    const added = jasmine.createSpy("added");
+    const added = t.mock.fn();
     registry.onDidAddRepository(added);
 
     fs.rmSync(removedPath, { recursive: true });
@@ -4573,12 +4703,12 @@ describe("RepositoryRegistry", () => {
       { action: "created", kind: "directory", path: createdPath },
     ]);
 
-    expect(removedRepository.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(added).not.toHaveBeenCalled();
+    assert.equal(removedRepository.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(added.mock.callCount(), 0);
   });
 
-  it("does not rediscover a Git directory renamed away from its .git marker", async () => {
+  it("does not rediscover a Git directory renamed away from its .git marker", async (t) => {
     registry.destroy();
     const workingDirectory = temp.mkdirSync("renamed-marker-worktree");
     const markerPath = path.join(workingDirectory, ".git");
@@ -4588,7 +4718,7 @@ describe("RepositoryRegistry", () => {
     registry = new RepositoryRegistry({ project, config: config() });
     registry.setProjectRoots([directoryFor(workingDirectory)], { scan: false });
     registry.register(original);
-    const added = jasmine.createSpy("added");
+    const added = t.mock.fn();
     registry.onDidAddRepository(added);
 
     fs.writeFileSync(path.join(markerPath, "HEAD"), "ref: refs/heads/main\n");
@@ -4603,30 +4733,30 @@ describe("RepositoryRegistry", () => {
       { action: "renamed", oldPath: markerPath, path: renamedMarkerPath },
     ]);
 
-    expect(original.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([]);
-    expect(added).not.toHaveBeenCalled();
+    assert.equal(original.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(added.mock.callCount(), 0);
   });
 
-  it("does not run repository discovery for an ordinary created directory", async () => {
+  it("does not run repository discovery for an ordinary created directory", async (t) => {
     registry.destroy();
     const rootPath = temp.mkdirSync("ordinary-created-directory-root");
     const repository = new FakeRepository(rootPath);
     repositories.push(repository);
-    const discover = spyOn(project, "repositoryForPathFromProviders").and.callThrough();
+    const discover = t.mock.method(project, "repositoryForPathFromProviders");
     registry = new RepositoryRegistry({
       project,
       config: config({ "git.watchDiscovery": true, "git.watchDepth": 1 }),
     });
     registry.setProjectRoots([directoryFor(rootPath)], { scan: false });
     registry.register(repository);
-    discover.calls.reset();
+    discover.mock.resetCalls();
     const ordinaryDirectory = path.join(rootPath, "ordinary");
     fs.mkdirSync(ordinaryDirectory);
 
     await registry.handleProjectFileChanges([{ action: "created", path: ordinaryDirectory }]);
 
-    expect(discover).not.toHaveBeenCalled();
+    assert.equal(discover.mock.callCount(), 0);
   });
 
   it("removes a nested repository from one condensed parent-directory event", async () => {
@@ -4644,10 +4774,10 @@ describe("RepositoryRegistry", () => {
       fs.renameSync(parentPath, movedParentPath);
       await registry.handleProjectFileChanges([{ action: "deleted", path: parentPath }]);
 
-      expect(repository.isDestroyed()).toBe(true);
-      expect(registry.getForPath(workingDirectory)).toBeNull();
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.isDestroyed(), true);
+      assert.equal(registry.getForPath(workingDirectory), null);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
     } finally {
       pin.dispose();
       if (fs.existsSync(movedParentPath)) fs.renameSync(movedParentPath, parentPath);
@@ -4662,8 +4792,8 @@ describe("RepositoryRegistry", () => {
 
     repository.becomeUnavailable();
 
-    expect(repository.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.equal(repository.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), []);
   });
 
   it("removes a repository when its gitfile marker is retargeted in place", async () => {
@@ -4688,8 +4818,8 @@ describe("RepositoryRegistry", () => {
     fs.writeFileSync(markerPath, `gitdir: ${replacementGitDirectory}\n`);
     await registry.handleProjectFileChanges([{ action: "modified", path: markerPath }]);
 
-    expect(repository.isDestroyed()).toBe(true);
-    expect(registry.getRepositories()).toEqual([]);
+    assert.equal(repository.isDestroyed(), true);
+    assert.deepEqual(registry.getRepositories(), []);
     pin.dispose();
   });
 
@@ -4716,18 +4846,18 @@ describe("RepositoryRegistry", () => {
       { action: "deleted", path: path.join(workingDirectory, "removed.txt") },
     ]);
 
-    expect(repository.isDestroyed()).toBe(false);
-    expect(registry.getRepositories()).toEqual([repository]);
-    expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
+    assert.equal(repository.isDestroyed(), false);
+    assert.deepEqual(registry.getRepositories(), [repository]);
+    assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
   });
 
-  it("validates a repository once for a large batch of deleted paths", async () => {
+  it("validates a repository once for a large batch of deleted paths", async (t) => {
     const workingDirectory = temp.mkdirSync("deleted-path-batch-repository");
     const repository = new FakeRepository(workingDirectory);
     repositories.push(repository);
     registry.setProjectRoots([directoryFor(workingDirectory)], { scan: false });
     repository.scheduledStatusSnapshotRefreshCount = 0;
-    const stat = spyOn(fs.promises, "stat").and.callThrough();
+    const stat = t.mock.method(fs.promises, "stat");
 
     await registry.handleProjectFileChanges(
       Array.from({ length: 2000 }, (_, index) => ({
@@ -4736,13 +4866,13 @@ describe("RepositoryRegistry", () => {
       })),
     );
 
-    const repositoryStats = stat.calls
-      .allArgs()
+    const repositoryStats = stat.mock.calls
+      .map((call) => call.arguments)
       .map(([filePath]) => filePath)
       .filter((filePath) => contains(workingDirectory, filePath));
-    expect(repositoryStats).toEqual([workingDirectory, repository.getPath()]);
-    expect(repository.isDestroyed()).toBe(false);
-    expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
+    assert.deepEqual(repositoryStats, [workingDirectory, repository.getPath()]);
+    assert.equal(repository.isDestroyed(), false);
+    assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
   });
 
   // A repository refreshes on window focus, on a buffer save, and after its own
@@ -4774,8 +4904,8 @@ describe("RepositoryRegistry", () => {
       ]);
       await registry.fileChangeValidationTail;
 
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
     });
 
     it("refreshes the status alone when the index moves", async () => {
@@ -4786,8 +4916,8 @@ describe("RepositoryRegistry", () => {
       ]);
       await registry.fileChangeValidationTail;
 
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
     });
 
     it("refreshes a submodule and its superproject when the submodule index moves", () => {
@@ -4804,9 +4934,9 @@ describe("RepositoryRegistry", () => {
           oldPath: path.join(moduleGitDir, "index.lock"),
         },
       ]);
-      expect(plan.pending.get(submodule)).toBe("status");
-      expect(plan.pending.get(repository)).toBe("status");
-      expect(plan.pending.size).toBe(2);
+      assert.equal(plan.pending.get(submodule), "status");
+      assert.equal(plan.pending.get(repository), "status");
+      assert.equal(plan.pending.size, 2);
     });
 
     it("refreshes the refs too when a ref moves", async () => {
@@ -4816,8 +4946,8 @@ describe("RepositoryRegistry", () => {
       ]);
       await registry.fileChangeValidationTail;
 
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(1);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 1);
     });
 
     for (const name of ["config", "config.worktree"]) {
@@ -4826,8 +4956,8 @@ describe("RepositoryRegistry", () => {
           { action: "updated", path: path.join(repository.getPath(), name) },
         ]);
         await registry.fileChangeValidationTail;
-        expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
-        expect(repository.scheduledRefsSnapshotRefreshCount).toBe(1);
+        assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
+        assert.equal(repository.scheduledRefsSnapshotRefreshCount, 1);
       });
     }
 
@@ -4836,8 +4966,8 @@ describe("RepositoryRegistry", () => {
         { action: "updated", path: path.join(repository.getPath(), "reftable", "tables.list") },
       ]);
       await registry.fileChangeValidationTail;
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(1);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 1);
     });
 
     for (const action of ["created", "updated", "deleted"]) {
@@ -4845,7 +4975,7 @@ describe("RepositoryRegistry", () => {
         const plan = registry.repositoryRefreshPlanForFileChanges([
           { action, path: path.join(repository.getPath(), "reftable") },
         ]);
-        expect(plan.pending.get(repository)).toBe("both");
+        assert.equal(plan.pending.get(repository), "both");
       });
     }
 
@@ -4859,8 +4989,8 @@ describe("RepositoryRegistry", () => {
         },
       ]);
       await registry.fileChangeValidationTail;
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
     });
 
     // A fetch writes thousands of loose objects and every Git write pairs with
@@ -4879,8 +5009,8 @@ describe("RepositoryRegistry", () => {
       ]);
       await registry.fileChangeValidationTail;
 
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
     });
 
     it("ignores changes outside every repository", async () => {
@@ -4888,8 +5018,8 @@ describe("RepositoryRegistry", () => {
       project.emitFileChanges([{ action: "modified", path: path.join(outsidePath, "one.txt") }]);
       await registry.fileChangeValidationTail;
 
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-      expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+      assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
     });
 
     // A linked worktree's Git directory lives under its main repository's, so
@@ -4916,12 +5046,12 @@ describe("RepositoryRegistry", () => {
         ]);
         await registry.fileChangeValidationTail;
 
-        expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(1);
-        expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(1);
+        assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 1);
+        assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 1);
         // The main repository's own working tree and index cannot have moved;
         // only the worktree list it reports carries that worktree's HEAD.
-        expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-        expect(repository.scheduledRefsSnapshotRefreshCount).toBe(1);
+        assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+        assert.equal(repository.scheduledRefsSnapshotRefreshCount, 1);
       });
 
       it("keeps private config.worktree changes distinct from shared metadata", async () => {
@@ -4930,10 +5060,10 @@ describe("RepositoryRegistry", () => {
           { action: "updated", path: path.join(worktreeGitDirectory, "config.worktree") },
         ]);
         await registry.fileChangeValidationTail;
-        expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(1);
-        expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(1);
-        expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-        expect(repository.scheduledRefsSnapshotRefreshCount).toBe(1);
+        assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 1);
+        assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 1);
+        assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+        assert.equal(repository.scheduledRefsSnapshotRefreshCount, 1);
       });
 
       for (const indexName of ["index", "sharedindex." + "a".repeat(40)]) {
@@ -4950,9 +5080,9 @@ describe("RepositoryRegistry", () => {
                 oldPath: path.join(gitDirectory, indexName + ".lock"),
               },
             ]);
-            expect(plan.pending.get(owner)).toBe("status");
-            expect(plan.pending.has(other)).toBe(false);
-            expect(plan.deletedRepositories.has(other)).toBe(false);
+            assert.equal(plan.pending.get(owner), "status");
+            assert.equal(plan.pending.has(other), false);
+            assert.equal(plan.deletedRepositories.has(other), false);
           }
         });
       }
@@ -4970,8 +5100,8 @@ describe("RepositoryRegistry", () => {
             path: path.join(commonAlias, "worktrees", "feature", "index"),
           },
         ]);
-        expect(plan.pending.get(worktree)).toBe("status");
-        expect(plan.pending.has(repository)).toBe(false);
+        assert.equal(plan.pending.get(worktree), "status");
+        assert.equal(plan.pending.has(repository), false);
       });
 
       it("still refreshes all worktrees for shared files in the same batch as a private index", () => {
@@ -4980,8 +5110,8 @@ describe("RepositoryRegistry", () => {
           { action: "updated", path: path.join(repository.getPath(), "index") },
           { action: "updated", path: path.join(repository.getPath(), "config") },
         ]);
-        expect(plan.pending.get(repository)).toBe("both");
-        expect(plan.pending.get(worktree)).toBe("both");
+        assert.equal(plan.pending.get(repository), "both");
+        assert.equal(plan.pending.get(worktree), "both");
       });
 
       it("routes private and common metadata through a discovered main-root alias without claiming shared ownership", () => {
@@ -4994,15 +5124,16 @@ describe("RepositoryRegistry", () => {
         const plan = registry.repositoryRefreshPlanForFileChanges([
           { action: "updated", path: path.join(privateAlias, "HEAD") },
         ]);
-        expect(plan.pending.get(worktree)).toBe("both");
-        expect(plan.pending.get(repository)).toBe("refs");
-        expect(
+        assert.equal(plan.pending.get(worktree), "both");
+        assert.equal(plan.pending.get(repository), "refs");
+        assert.equal(
           registry.watcherCovers(registry.entryByRepository.get(worktree), [
             normalize(workingDirectory),
             normalize(worktreePath),
           ]),
-        ).toBe(true);
-        expect(registry.gitDirectoryOwners.get(normalize(privateAlias))).toBeUndefined();
+          true,
+        );
+        assert.equal(registry.gitDirectoryOwners.get(normalize(privateAlias)), undefined);
       });
 
       it("refreshes the main repository's refs when a worktree is created", async () => {
@@ -5014,9 +5145,9 @@ describe("RepositoryRegistry", () => {
         ]);
         await registry.fileChangeValidationTail;
 
-        expect(repository.scheduledStatusSnapshotRefreshCount).toBe(0);
-        expect(repository.scheduledRefsSnapshotRefreshCount).toBe(1);
-        expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(0);
+        assert.equal(repository.scheduledStatusSnapshotRefreshCount, 0);
+        assert.equal(repository.scheduledRefsSnapshotRefreshCount, 1);
+        assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 0);
       });
 
       it("still routes each working tree to its own repository", async () => {
@@ -5026,10 +5157,10 @@ describe("RepositoryRegistry", () => {
         ]);
         await registry.fileChangeValidationTail;
 
-        expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(1);
-        expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(0);
-        expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
-        expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+        assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 1);
+        assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 0);
+        assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
+        assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
       });
 
       for (const relative of [
@@ -5044,13 +5175,15 @@ describe("RepositoryRegistry", () => {
           ]);
           await registry.fileChangeValidationTail;
           for (const each of [repository, worktree]) {
-            expect(each.scheduledStatusSnapshotRefreshCount).toBe(1);
-            expect(each.scheduledRefsSnapshotRefreshCount).toBe(1);
+            assert.equal(each.scheduledStatusSnapshotRefreshCount, 1);
+            assert.equal(each.scheduledRefsSnapshotRefreshCount, 1);
           }
-          expect(registry.gitDirectoryOwners.get(normalize(repository.getPath()))?.repository).toBe(
+          assert.equal(
+            registry.gitDirectoryOwners.get(normalize(repository.getPath()))?.repository,
             repository,
           );
-          expect(registry.gitDirectoryOwners.get(normalize(worktreeGitDirectory))?.repository).toBe(
+          assert.equal(
+            registry.gitDirectoryOwners.get(normalize(worktreeGitDirectory))?.repository,
             worktree,
           );
         });
@@ -5063,9 +5196,9 @@ describe("RepositoryRegistry", () => {
         ]);
         await registry.fileChangeValidationTail;
 
-        expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(0);
-        expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(0);
-        expect(repository.scheduledRefsSnapshotRefreshCount).toBe(0);
+        assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 0);
+        assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 0);
+        assert.equal(repository.scheduledRefsSnapshotRefreshCount, 0);
       });
 
       it("removes a linked worktree when its .git marker disappears", async () => {
@@ -5082,10 +5215,10 @@ describe("RepositoryRegistry", () => {
         fs.rmSync(markerPath);
         await registry.handleProjectFileChanges([{ action: "deleted", path: markerPath }]);
 
-        expect(worktree.isDestroyed()).toBe(true);
-        expect(registry.getForPath(worktreePath)).toBeNull();
-        expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(0);
-        expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(0);
+        assert.equal(worktree.isDestroyed(), true);
+        assert.equal(registry.getForPath(worktreePath), null);
+        assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 0);
+        assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 0);
         pin.dispose();
       });
 
@@ -5105,11 +5238,11 @@ describe("RepositoryRegistry", () => {
           { action: "deleted", path: worktreeGitDirectory },
         ]);
 
-        expect(worktree.isDestroyed()).toBe(true);
-        expect(registry.getForPath(worktreePath)).toBeNull();
-        expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(0);
-        expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(0);
-        expect(repository.scheduledRefsSnapshotRefreshCount).toBe(1);
+        assert.equal(worktree.isDestroyed(), true);
+        assert.equal(registry.getForPath(worktreePath), null);
+        assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 0);
+        assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 0);
+        assert.equal(repository.scheduledRefsSnapshotRefreshCount, 1);
         pin.dispose();
       });
     });
@@ -5117,14 +5250,14 @@ describe("RepositoryRegistry", () => {
     // Discovery is opt-in and expensive; keeping a window's colours honest is
     // neither, so it must not ride on the same switch.
     it("does not depend on git.watchDiscovery", async () => {
-      expect(registry.config.get("git.watchDiscovery")).toBeFalsy();
+      assert.ok(!registry.config.get("git.watchDiscovery"));
 
       project.emitFileChanges([
         { action: "modified", path: path.join(workingDirectory, "one.txt") },
       ]);
       await registry.fileChangeValidationTail;
 
-      expect(repository.scheduledStatusSnapshotRefreshCount).toBe(1);
+      assert.equal(repository.scheduledStatusSnapshotRefreshCount, 1);
     });
   });
 
@@ -5155,10 +5288,10 @@ describe("RepositoryRegistry", () => {
 
       registry.handleWindowFocus();
 
-      expect(active.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(active.scheduledRefsSnapshotRefreshCount).toBe(1);
-      expect(idle.scheduledStatusSnapshotRefreshCount).toBe(0);
-      expect(idle.scheduledRefsSnapshotRefreshCount).toBe(0);
+      assert.equal(active.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(active.scheduledRefsSnapshotRefreshCount, 1);
+      assert.equal(idle.scheduledStatusSnapshotRefreshCount, 0);
+      assert.equal(idle.scheduledRefsSnapshotRefreshCount, 0);
     });
 
     it("refreshes a repository outside every project root even when not active", () => {
@@ -5174,8 +5307,8 @@ describe("RepositoryRegistry", () => {
 
       registry.handleWindowFocus();
 
-      expect(outside.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(outside.scheduledRefsSnapshotRefreshCount).toBe(1);
+      assert.equal(outside.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(outside.scheduledRefsSnapshotRefreshCount, 1);
     });
 
     // A linked worktree inside the roots can still commit through a Git
@@ -5197,8 +5330,8 @@ describe("RepositoryRegistry", () => {
 
       registry.handleWindowFocus();
 
-      expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(1);
+      assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 1);
     });
 
     it("uses focus fallback if common metadata lies outside covered private and working roots", () => {
@@ -5213,8 +5346,8 @@ describe("RepositoryRegistry", () => {
       registry.setActiveRepository(active);
       resetCounts(active, worktree);
       registry.handleWindowFocus();
-      expect(worktree.scheduledStatusSnapshotRefreshCount).toBe(1);
-      expect(worktree.scheduledRefsSnapshotRefreshCount).toBe(1);
+      assert.equal(worktree.scheduledStatusSnapshotRefreshCount, 1);
+      assert.equal(worktree.scheduledRefsSnapshotRefreshCount, 1);
     });
   });
 
@@ -5231,7 +5364,7 @@ describe("RepositoryRegistry", () => {
       const provider = fakeProvider();
 
       serviceHub.provide("repositories.operations-provider", "1.0.0", provider);
-      expect(registry.findWorkspaceOperationProvider("initialize")).toBe(provider);
+      assert.equal(registry.findWorkspaceOperationProvider("initialize"), provider);
 
       registry.destroy();
     });
@@ -5245,7 +5378,7 @@ describe("RepositoryRegistry", () => {
       registry.consumeServices({ serviceHub });
       serviceHub.provide("repositories.operations-provider", "1.0.0", provider);
 
-      expect(registry.findWorkspaceOperationProvider("initialize")).toBe(provider);
+      assert.equal(registry.findWorkspaceOperationProvider("initialize"), provider);
 
       registry.destroy();
     });

@@ -1,6 +1,9 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const specClock = require("../../spec/helpers/test-clock")();
 const { CompositeDisposable } = require("lumine");
-const TooltipManager = require("../src/tooltip-manager");
-const Tooltip = require("../src/tooltip");
+const TooltipManager = require("../../src/tooltip-manager");
+const Tooltip = require("../../src/tooltip");
 const _ = require("@lumine-code/underscore-plus");
 
 describe("TooltipManager", () => {
@@ -11,10 +14,10 @@ describe("TooltipManager", () => {
 
   const hover = function (element, fn) {
     mouseEnter(element);
-    advanceClock(manager.hoverDefaults.delay.show);
+    specClock.tick(manager.hoverDefaults.delay.show);
     fn();
     mouseLeave(element);
-    advanceClock(manager.hoverDefaults.delay.hide);
+    specClock.tick(manager.hoverDefaults.delay.hide);
   };
 
   beforeEach(function () {
@@ -30,7 +33,7 @@ describe("TooltipManager", () => {
   });
 
   it("disposes a tooltip after its target's auxiliary window closes", async () => {
-    jasmine.useRealClock();
+    specClock.useRealClock();
     const disposable = manager.add(element, { title: "Title" });
     const extra = await lumine.workspace.openEditorWindow({ show: false });
     const child = extra.getDOMWindow();
@@ -44,39 +47,39 @@ describe("TooltipManager", () => {
       "the closed auxiliary window's document to detach",
     );
 
-    expect(element.ownerDocument.defaultView).toBeNull();
-    expect(() => disposable.dispose()).not.toThrow();
-    expect(manager.findTooltips(element)).toEqual([]);
+    assert.equal(element.ownerDocument.defaultView, null);
+    assert.doesNotThrow(() => disposable.dispose());
+    assert.deepEqual(manager.findTooltips(element), []);
   });
 
   describe("while a menu suspends tooltips", () => {
     it("cancels visible and pending tooltips without a follow-through after closing", () => {
       manager.add(element, { title: "Title" });
       mouseEnter(element);
-      advanceClock(manager.hoverDefaults.delay.show);
-      expect(document.body.querySelector(".tooltip")).toHaveText("Title");
+      specClock.tick(manager.hoverDefaults.delay.show);
+      assert.equal(document.body.querySelector(".tooltip").textContent, "Title");
 
       const suspension = manager.suspend(document);
-      expect(document.body.querySelector(".tooltip")).toBeNull();
+      assert.equal(document.body.querySelector(".tooltip"), null);
       mouseEnter(element);
       mouseLeave(element);
-      advanceClock(manager.hoverDefaults.delay.hide);
+      specClock.tick(manager.hoverDefaults.delay.hide);
       suspension.dispose();
-      expect(document.body.querySelector(".tooltip")).toBeNull();
+      assert.equal(document.body.querySelector(".tooltip"), null);
 
       mouseEnter(element);
-      expect(document.body.querySelector(".tooltip")).toBeNull();
-      advanceClock(manager.hoverDefaults.delay.show);
-      expect(document.body.querySelector(".tooltip")).toHaveText("Title");
+      assert.equal(document.body.querySelector(".tooltip"), null);
+      specClock.tick(manager.hoverDefaults.delay.show);
+      assert.equal(document.body.querySelector(".tooltip").textContent, "Title");
       mouseLeave(element);
-      advanceClock(manager.hoverDefaults.delay.hide);
-      advanceClock(Tooltip.FOLLOW_THROUGH_DURATION);
+      specClock.tick(manager.hoverDefaults.delay.hide);
+      specClock.tick(Tooltip.FOLLOW_THROUGH_DURATION);
 
       mouseEnter(element);
       const pendingSuspension = manager.suspend(document);
       pendingSuspension.dispose();
-      advanceClock(manager.hoverDefaults.delay.show);
-      expect(document.body.querySelector(".tooltip")).toBeNull();
+      specClock.tick(manager.hoverDefaults.delay.show);
+      assert.equal(document.body.querySelector(".tooltip"), null);
     });
 
     it("suppresses newly registered manual, click and focus tooltips", () => {
@@ -85,20 +88,20 @@ describe("TooltipManager", () => {
         const disposable = manager.add(element, { title: trigger, trigger });
         element.click();
         element.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
         disposable.dispose();
       }
       suspension.dispose();
       manager.add(element, { title: "Hover" });
       mouseEnter(element);
-      expect(document.body.querySelector(".tooltip")).toBeNull();
-      advanceClock(manager.hoverDefaults.delay.show);
-      expect(document.body.querySelector(".tooltip")).toHaveText("Hover");
+      assert.equal(document.body.querySelector(".tooltip"), null);
+      specClock.tick(manager.hoverDefaults.delay.show);
+      assert.equal(document.body.querySelector(".tooltip").textContent, "Hover");
       mouseLeave(element);
-      advanceClock(manager.hoverDefaults.delay.hide);
+      specClock.tick(manager.hoverDefaults.delay.hide);
       manager.add(element, { title: "Click", trigger: "click" });
       element.click();
-      expect(document.body.querySelector(".tooltip")).toHaveText("Click");
+      assert.equal(document.body.querySelector(".tooltip").textContent, "Click");
     });
 
     it("stays suspended when one of two overlapping menus closes", () => {
@@ -106,14 +109,16 @@ describe("TooltipManager", () => {
       const first = manager.suspend(document);
       const second = manager.suspend(document);
       first.dispose();
-      hover(element, () => expect(document.body.querySelector(".tooltip")).toBeNull());
+      hover(element, () => assert.equal(document.body.querySelector(".tooltip"), null));
       second.dispose();
-      hover(element, () => expect(document.body.querySelector(".tooltip")).toHaveText("Title"));
+      hover(element, () =>
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Title"),
+      );
     });
 
     it("only suppresses the document that owns the menu", () => {
       const frame = document.createElement("iframe");
-      jasmine.attachToDOM(frame);
+      globalThis.attachToDOM(frame);
       const otherDocument = frame.contentDocument;
       const otherElement = otherDocument.createElement("button");
       otherDocument.body.appendChild(otherElement);
@@ -122,8 +127,8 @@ describe("TooltipManager", () => {
       try {
         manager.add(element, { title: "Main", trigger: "manual" });
         manager.add(otherElement, { title: "Other", trigger: "manual" });
-        expect(document.body.querySelector(".tooltip")).toBeNull();
-        expect(otherDocument.body.querySelector(".tooltip").textContent).toBe("Other");
+        assert.equal(document.body.querySelector(".tooltip"), null);
+        assert.equal(otherDocument.body.querySelector(".tooltip").textContent, "Other");
       } finally {
         suspension.dispose();
         attachedWindow.dispose();
@@ -143,10 +148,10 @@ describe("TooltipManager", () => {
           keyBindingCommand: "tooltip-spec:primary",
           keyBindingTarget: element,
         });
-        expect(options.html).toBe(true);
-        expect(options.title()).toContain("&lt;File&gt;");
-        expect(options.title()).toContain('class="key-bindings"');
-        expect(options.title()).toContain(ctrlX);
+        assert.equal(options.html, true);
+        assert.ok(options.title().includes("&lt;File&gt;"));
+        assert.ok(options.title().includes('class="key-bindings"'));
+        assert.ok(options.title().includes(ctrlX));
       } finally {
         binding.dispose();
       }
@@ -165,12 +170,12 @@ describe("TooltipManager", () => {
           keyBindingCommand: "tooltip-spec:primary",
           keyBindingTarget: () => target,
         });
-        expect(options.title()).toContain(ctrlX);
+        assert.ok(options.title().includes(ctrlX));
         target = other;
-        expect(options.title()).toContain(ctrlY);
-        expect(options.title()).not.toContain(ctrlX);
+        assert.ok(options.title().includes(ctrlY));
+        assert.ok(!options.title().includes(ctrlX));
         target = null;
-        expect(options.title()).toBe("Primary");
+        assert.equal(options.title(), "Primary");
       } finally {
         binding.dispose();
         other.remove();
@@ -180,7 +185,9 @@ describe("TooltipManager", () => {
     describe("when the trigger is 'hover' (the default)", () => {
       it("creates a tooltip when hovering over the target element", () => {
         manager.add(element, { title: "Title" });
-        hover(element, () => expect(document.body.querySelector(".tooltip")).toHaveText("Title"));
+        hover(element, () =>
+          assert.equal(document.body.querySelector(".tooltip").textContent, "Title"),
+        );
       });
 
       it("displays tooltips immediately when hovering over new elements once a tooltip has been displayed once", () => {
@@ -193,19 +200,19 @@ describe("TooltipManager", () => {
         disposables.add(manager.add(element3, { title: "Title" }));
 
         hover(element1, () => {});
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
 
         mouseEnter(element2);
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
         mouseLeave(element2);
-        advanceClock(manager.hoverDefaults.delay.hide);
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        specClock.tick(manager.hoverDefaults.delay.hide);
+        assert.equal(document.body.querySelector(".tooltip"), null);
 
-        advanceClock(Tooltip.FOLLOW_THROUGH_DURATION);
+        specClock.tick(Tooltip.FOLLOW_THROUGH_DURATION);
         mouseEnter(element3);
-        expect(document.body.querySelector(".tooltip")).toBeNull();
-        advanceClock(manager.hoverDefaults.delay.show);
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
 
         disposables.dispose();
       });
@@ -221,14 +228,14 @@ describe("TooltipManager", () => {
         // Clear any follow-through state left by an earlier tooltip before
         // setting up the handoff being tested below.
         mouseEnter(element1);
-        advanceClock(manager.hoverDefaults.delay.show);
+        specClock.tick(manager.hoverDefaults.delay.show);
         mouseLeave(element1);
-        advanceClock(manager.hoverDefaults.delay.hide);
-        advanceClock(Tooltip.FOLLOW_THROUGH_DURATION);
+        specClock.tick(manager.hoverDefaults.delay.hide);
+        specClock.tick(Tooltip.FOLLOW_THROUGH_DURATION);
 
         mouseEnter(element1);
-        advanceClock(manager.hoverDefaults.delay.show);
-        expect(document.body.querySelector(".tooltip")).toHaveText("Title 1");
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Title 1");
 
         mouseLeave(element1);
         mouseEnter(element2);
@@ -236,15 +243,15 @@ describe("TooltipManager", () => {
         // The handoff is immediate in both directions: the second tooltip
         // shows without waiting for the show delay, and the first goes at
         // once rather than sitting on screen beside it for the hide delay.
-        expect(document.body.querySelectorAll(".tooltip").length).toBe(1);
-        expect(document.body.querySelector(".tooltip")).toHaveText("Title 2");
+        assert.equal(document.body.querySelectorAll(".tooltip").length, 1);
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Title 2");
 
-        advanceClock(manager.hoverDefaults.delay.hide);
-        expect(document.body.querySelectorAll(".tooltip").length).toBe(1);
-        expect(document.body.querySelector(".tooltip")).toHaveText("Title 2");
+        specClock.tick(manager.hoverDefaults.delay.hide);
+        assert.equal(document.body.querySelectorAll(".tooltip").length, 1);
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Title 2");
 
         mouseLeave(element2);
-        advanceClock(manager.hoverDefaults.delay.hide);
+        specClock.tick(manager.hoverDefaults.delay.hide);
         disposables.dispose();
       });
 
@@ -260,18 +267,18 @@ describe("TooltipManager", () => {
         );
 
         mouseEnter(elements[0]);
-        advanceClock(manager.hoverDefaults.delay.show);
+        specClock.tick(manager.hoverDefaults.delay.show);
 
         for (let index = 1; index < elements.length; index++) {
           mouseLeave(elements[index - 1]);
           mouseEnter(elements[index]);
-          expect(document.body.querySelectorAll(".tooltip").length).toBe(1);
-          expect(document.body.querySelector(".tooltip")).toHaveText(`Title ${index + 1}`);
+          assert.equal(document.body.querySelectorAll(".tooltip").length, 1);
+          assert.equal(document.body.querySelector(".tooltip").textContent, `Title ${index + 1}`);
         }
 
         mouseLeave(elements[elements.length - 1]);
-        advanceClock(manager.hoverDefaults.delay.hide);
-        expect(document.body.querySelectorAll(".tooltip").length).toBe(0);
+        specClock.tick(manager.hoverDefaults.delay.hide);
+        assert.equal(document.body.querySelectorAll(".tooltip").length, 0);
 
         disposables.dispose();
       });
@@ -291,32 +298,32 @@ describe("TooltipManager", () => {
         // outlives a spec, while the fake clock its timer was scheduled on is
         // reset, so only a fresh cycle can retire it.
         mouseEnter(element1);
-        advanceClock(manager.hoverDefaults.delay.show);
+        specClock.tick(manager.hoverDefaults.delay.show);
         mouseLeave(element1);
-        advanceClock(manager.hoverDefaults.delay.hide);
-        advanceClock(Tooltip.FOLLOW_THROUGH_DURATION);
+        specClock.tick(manager.hoverDefaults.delay.hide);
+        specClock.tick(Tooltip.FOLLOW_THROUGH_DURATION);
 
         // Nothing has been on screen recently, so this one arrives from nothing.
         mouseEnter(element1);
-        advanceClock(manager.hoverDefaults.delay.show);
-        expect(document.body.querySelector(".tooltip")).not.toHaveClass("follow-through");
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.ok(!document.body.querySelector(".tooltip").classList.contains("follow-through"));
 
         // Sweeping straight on: a continuation of what is already showing.
         mouseLeave(element1);
         mouseEnter(element2);
-        expect(document.body.querySelector(".tooltip")).toHaveClass("follow-through");
+        assert.ok(document.body.querySelector(".tooltip").classList.contains("follow-through"));
 
         // The same tooltip entered cold again is an appearance once more, so
         // the mark has to come back off the element it is reused on.
         mouseLeave(element2);
-        advanceClock(manager.hoverDefaults.delay.hide);
-        advanceClock(Tooltip.FOLLOW_THROUGH_DURATION);
+        specClock.tick(manager.hoverDefaults.delay.hide);
+        specClock.tick(Tooltip.FOLLOW_THROUGH_DURATION);
         mouseEnter(element2);
-        advanceClock(manager.hoverDefaults.delay.show);
-        expect(document.body.querySelector(".tooltip")).not.toHaveClass("follow-through");
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.ok(!document.body.querySelector(".tooltip").classList.contains("follow-through"));
 
         mouseLeave(element2);
-        advanceClock(manager.hoverDefaults.delay.hide);
+        specClock.tick(manager.hoverDefaults.delay.hide);
         disposables.dispose();
       });
 
@@ -326,13 +333,13 @@ describe("TooltipManager", () => {
           trigger: "hover",
         });
         hover(element, function () {
-          expect(document.body.querySelector(".tooltip")).not.toBeNull();
+          assert.notEqual(document.body.querySelector(".tooltip"), null);
           window.dispatchEvent(
             new CustomEvent("keydown", {
               bubbles: true,
             }),
           );
-          expect(document.body.querySelector(".tooltip")).toBeNull();
+          assert.equal(document.body.querySelector(".tooltip"), null);
           disposable.dispose();
         });
       });
@@ -342,16 +349,16 @@ describe("TooltipManager", () => {
 
         mouseEnter(element);
         element.click();
-        advanceClock(manager.hoverDefaults.delay.show);
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.equal(document.body.querySelector(".tooltip"), null);
 
         mouseLeave(element);
         mouseEnter(element);
-        expect(document.body.querySelector(".tooltip")).toBeNull();
-        advanceClock(manager.hoverDefaults.delay.show);
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
         document.body.click();
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
         disposable.dispose();
       });
 
@@ -359,14 +366,14 @@ describe("TooltipManager", () => {
         const disposable = manager.add(element, { title: "Title" });
         element.addEventListener("contextmenu", (event) => event.stopPropagation());
         mouseEnter(element);
-        advanceClock(manager.hoverDefaults.delay.show);
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
 
         element.dispatchEvent(
           new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
         );
 
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
         disposable.dispose();
       });
 
@@ -378,11 +385,11 @@ describe("TooltipManager", () => {
           trigger: "hover",
         });
         hover(element, function () {
-          expect(document.body.querySelector(".tooltip")).not.toBeNull();
+          assert.notEqual(document.body.querySelector(".tooltip"), null);
           element.style.position = "relative";
           element.style.top = "40px";
           scroll(element);
-          expect(document.body.querySelector(".tooltip")).toBeNull();
+          assert.equal(document.body.querySelector(".tooltip"), null);
           disposable.dispose();
         });
       });
@@ -393,64 +400,66 @@ describe("TooltipManager", () => {
           trigger: "hover",
         });
         hover(element, function () {
-          expect(document.body.querySelector(".tooltip")).not.toBeNull();
+          assert.notEqual(document.body.querySelector(".tooltip"), null);
           scroll(element);
-          expect(document.body.querySelector(".tooltip")).not.toBeNull();
+          assert.notEqual(document.body.querySelector(".tooltip"), null);
           disposable.dispose();
         });
       });
     });
 
-    describe("when the trigger is 'manual'", () =>
+    describe("when the trigger is 'manual'", () => {
       it("creates a tooltip immediately and hides it on click", () => {
         const disposable = manager.add(element, {
           title: "Title",
           trigger: "manual",
         });
-        expect(document.body.querySelector(".tooltip")).toHaveText("Title");
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Title");
         document.body.click();
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
         disposable.dispose();
-        expect(document.body.querySelector(".tooltip")).toBeNull();
-      }));
+        assert.equal(document.body.querySelector(".tooltip"), null);
+      });
+    });
 
-    describe("when the trigger is 'click'", () =>
+    describe("when the trigger is 'click'", () => {
       it("shows and hides the tooltip when the target element is clicked", () => {
         manager.add(element, { title: "Title", trigger: "click" });
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
         element.click();
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
         element.click();
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
 
         // Any click outside the trigger hides the tooltip, including a click
         // inside the tooltip itself.
         element.click();
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
         document.body.querySelector(".tooltip").click();
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
         element.click();
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
         document.body.click();
-        expect(document.body.querySelector(".tooltip")).toBeNull();
+        assert.equal(document.body.querySelector(".tooltip"), null);
 
         // Tooltip can show again after hiding due to clicking outside of the tooltip
         element.click();
-        expect(document.body.querySelector(".tooltip")).not.toBeNull();
+        assert.notEqual(document.body.querySelector(".tooltip"), null);
         element.click();
-        expect(document.body.querySelector(".tooltip")).toBeNull();
-      }));
+        assert.equal(document.body.querySelector(".tooltip"), null);
+      });
+    });
 
     it("does not hide the tooltip on keyboard input", () => {
       manager.add(element, { title: "Title", trigger: "click" });
       element.click();
-      expect(document.body.querySelector(".tooltip")).not.toBeNull();
+      assert.notEqual(document.body.querySelector(".tooltip"), null);
       window.dispatchEvent(
         new CustomEvent("keydown", {
           bubbles: true,
         }),
       );
-      expect(document.body.querySelector(".tooltip")).not.toBeNull();
+      assert.notEqual(document.body.querySelector(".tooltip"), null);
       // click again to hide the tooltip because otherwise state leaks
       // into other tests.
       element.click();
@@ -464,32 +473,33 @@ describe("TooltipManager", () => {
         title: "Title",
         trigger: "manual",
       });
-      expect(document.body.querySelector(".tooltip")).not.toBeNull();
+      assert.notEqual(document.body.querySelector(".tooltip"), null);
       element.style.position = "relative";
       element.style.top = "40px";
       scroll(element);
-      expect(document.body.querySelector(".tooltip")).not.toBeNull();
+      assert.notEqual(document.body.querySelector(".tooltip"), null);
       disposable.dispose();
     });
 
     it("allows a custom item to be specified for the content of the tooltip", () => {
       const tooltipElement = document.createElement("div");
       manager.add(element, { item: { element: tooltipElement } });
-      hover(element, () => expect(tooltipElement.closest(".tooltip")).not.toBeNull());
+      hover(element, () => assert.notEqual(tooltipElement.closest(".tooltip"), null));
     });
 
     it("allows a custom class to be specified for the tooltip", () => {
       manager.add(element, { title: "Title", class: "custom-tooltip-class" });
       hover(element, () =>
-        expect(
+        assert.equal(
           document.body.querySelector(".tooltip").classList.contains("custom-tooltip-class"),
-        ).toBe(true),
+          true,
+        ),
       );
     });
 
     it("allows jQuery elements to be passed as the target", () => {
       const element2 = document.createElement("div");
-      jasmine.attachToDOM(element2);
+      globalThis.attachToDOM(element2);
 
       const fakeJqueryWrapper = {
         0: element,
@@ -499,19 +509,23 @@ describe("TooltipManager", () => {
       };
       const disposable = manager.add(fakeJqueryWrapper, { title: "Title" });
 
-      hover(element, () => expect(document.body.querySelector(".tooltip")).toHaveText("Title"));
-      expect(document.body.querySelector(".tooltip")).toBeNull();
-      hover(element2, () => expect(document.body.querySelector(".tooltip")).toHaveText("Title"));
-      expect(document.body.querySelector(".tooltip")).toBeNull();
+      hover(element, () =>
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Title"),
+      );
+      assert.equal(document.body.querySelector(".tooltip"), null);
+      hover(element2, () =>
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Title"),
+      );
+      assert.equal(document.body.querySelector(".tooltip"), null);
 
       disposable.dispose();
 
-      hover(element, () => expect(document.body.querySelector(".tooltip")).toBeNull());
-      hover(element2, () => expect(document.body.querySelector(".tooltip")).toBeNull());
+      hover(element, () => assert.equal(document.body.querySelector(".tooltip"), null));
+      hover(element2, () => assert.equal(document.body.querySelector(".tooltip"), null));
     });
 
     describe("when a keyBindingCommand is specified", () => {
-      describe("when a title is specified", () =>
+      describe("when a title is specified", () => {
         it("appends the key binding corresponding to the command to the title", () => {
           lumine.keymaps.add("test", {
             ".foo": { "ctrl-x ctrl-y": "test-command" },
@@ -525,11 +539,12 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement).toHaveText(`Title ${ctrlX} ${ctrlY}`);
+            assert.equal(tooltipElement.textContent, `Title ${ctrlX} ${ctrlY}`);
           });
-        }));
+        });
+      });
 
-      describe("when no title is specified", () =>
+      describe("when no title is specified", () => {
         it("shows the key binding corresponding to the command alone", () => {
           lumine.keymaps.add("test", {
             ".foo": { "ctrl-x ctrl-y": "test-command" },
@@ -539,9 +554,10 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement).toHaveText(`${ctrlX} ${ctrlY}`);
+            assert.equal(tooltipElement.textContent, `${ctrlX} ${ctrlY}`);
           });
-        }));
+        });
+      });
 
       describe("when the title is a function", () => {
         it("calls the function and appends the key binding to the result", () => {
@@ -556,7 +572,7 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement).toHaveText(`Title ${ctrlX} ${ctrlY}`);
+            assert.equal(tooltipElement.textContent, `Title ${ctrlX} ${ctrlY}`);
           });
         });
 
@@ -568,7 +584,7 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement.textContent).toBe("Title");
+            assert.equal(tooltipElement.textContent, "Title");
           });
         });
       });
@@ -591,7 +607,7 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement).toHaveText(`Title ${ctrlX} ${ctrlY}`);
+            assert.equal(tooltipElement.textContent, `Title ${ctrlX} ${ctrlY}`);
           });
         });
 
@@ -609,7 +625,7 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement).toHaveText(`${ctrlX} ${ctrlY}`);
+            assert.equal(tooltipElement.textContent, `${ctrlX} ${ctrlY}`);
           });
         });
 
@@ -630,7 +646,7 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement).toHaveText(`Title ${ctrlX} ${ctrlY}`);
+            assert.equal(tooltipElement.textContent, `Title ${ctrlX} ${ctrlY}`);
           });
         });
       });
@@ -649,7 +665,7 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement).toHaveText(`${ctrlX} ${ctrlY}`);
+            assert.equal(tooltipElement.textContent, `${ctrlX} ${ctrlY}`);
           });
         });
 
@@ -662,7 +678,7 @@ describe("TooltipManager", () => {
 
           hover(element, function () {
             const tooltipElement = document.body.querySelector(".tooltip");
-            expect(tooltipElement.textContent).toBe("A Title");
+            assert.equal(tooltipElement.textContent, "A Title");
           });
         });
       });
@@ -688,17 +704,17 @@ describe("TooltipManager", () => {
         ]);
 
         hover(element, function () {
-          expect(document.body.querySelector(".tooltip-composite")).not.toBeNull();
+          assert.notEqual(document.body.querySelector(".tooltip-composite"), null);
           const rows = document.body.querySelectorAll(".tooltip-composite-item");
-          expect(rows.length).toBe(3);
-          expect(rows[0].textContent).toBe("Column selection");
-          expect(rows[0].classList.contains("has-key-binding")).toBe(false);
-          expect(rows[1].textContent).toBe(`Toggle sticky mode LMB ${ctrlX}`);
-          expect(rows[1].classList.contains("has-key-binding")).toBe(true);
-          expect(rows[1].querySelector(".key-bindings")).not.toBeNull();
-          expect(rows[1].querySelectorAll(".keystroke").length).toBe(2);
-          expect(rows[2].textContent).toBe(`Toggle picker mode ${ctrlY}`);
-          expect(rows[2].classList.contains("has-key-binding")).toBe(true);
+          assert.equal(rows.length, 3);
+          assert.equal(rows[0].textContent, "Column selection");
+          assert.equal(rows[0].classList.contains("has-key-binding"), false);
+          assert.equal(rows[1].textContent, `Toggle sticky mode LMB ${ctrlX}`);
+          assert.equal(rows[1].classList.contains("has-key-binding"), true);
+          assert.notEqual(rows[1].querySelector(".key-bindings"), null);
+          assert.equal(rows[1].querySelectorAll(".keystroke").length, 2);
+          assert.equal(rows[2].textContent, `Toggle picker mode ${ctrlY}`);
+          assert.equal(rows[2].classList.contains("has-key-binding"), true);
         });
       });
 
@@ -707,8 +723,11 @@ describe("TooltipManager", () => {
 
         hover(element, function () {
           const rows = document.body.querySelectorAll(".tooltip-composite-item");
-          expect(Array.from(rows, (row) => row.textContent)).toEqual(["First hint", "Second hint"]);
-          expect(document.body.querySelector(".key-bindings")).toBeNull();
+          assert.deepEqual(
+            Array.from(rows, (row) => row.textContent),
+            ["First hint", "Second hint"],
+          );
+          assert.equal(document.body.querySelector(".key-bindings"), null);
         });
       });
 
@@ -723,7 +742,7 @@ describe("TooltipManager", () => {
             document.body.querySelectorAll(".keystroke"),
             (element) => element.textContent,
           );
-          expect(keystrokes).toEqual([
+          assert.deepEqual(keystrokes, [
             _.humanizeKeystroke("cmdorctrl-RMB"),
             _.humanizeKeystroke("shift-LMB"),
           ]);
@@ -731,53 +750,57 @@ describe("TooltipManager", () => {
       });
 
       it("requires at least one entry", () => {
-        expect(() => manager.addComposite(element, [])).toThrowError(
-          "`entries` must be a non-empty array of tooltip options.",
-        );
+        assert.throws(() => manager.addComposite(element, []), {
+          message: "`entries` must be a non-empty array of tooltip options.",
+        });
       });
     });
 
-    describe("when .dispose() is called on the returned disposable", () =>
+    describe("when .dispose() is called on the returned disposable", () => {
       it("no longer displays the tooltip on hover", () => {
         const disposable = manager.add(element, { title: "Title" });
 
-        hover(element, () => expect(document.body.querySelector(".tooltip")).toHaveText("Title"));
+        hover(element, () =>
+          assert.equal(document.body.querySelector(".tooltip").textContent, "Title"),
+        );
 
         disposable.dispose();
 
-        hover(element, () => expect(document.body.querySelector(".tooltip")).toBeNull());
-      }));
+        hover(element, () => assert.equal(document.body.querySelector(".tooltip"), null));
+      });
+    });
 
-    describe("when the window is resized", () =>
+    describe("when the window is resized", () => {
       it("hides the tooltips", () => {
         const disposable = manager.add(element, { title: "Title" });
         hover(element, function () {
-          expect(document.body.querySelector(".tooltip")).not.toBeNull();
+          assert.notEqual(document.body.querySelector(".tooltip"), null);
           window.dispatchEvent(new CustomEvent("resize"));
-          expect(document.body.querySelector(".tooltip")).toBeNull();
+          assert.equal(document.body.querySelector(".tooltip"), null);
           disposable.dispose();
         });
-      }));
+      });
+    });
 
     describe("findTooltips", () => {
       it("adds and remove tooltips correctly", () => {
-        expect(manager.findTooltips(element).length).toBe(0);
+        assert.equal(manager.findTooltips(element).length, 0);
         const disposable1 = manager.add(element, { title: "elem1" });
-        expect(manager.findTooltips(element).length).toBe(1);
+        assert.equal(manager.findTooltips(element).length, 1);
         const disposable2 = manager.add(element, { title: "elem2" });
-        expect(manager.findTooltips(element).length).toBe(2);
+        assert.equal(manager.findTooltips(element).length, 2);
         disposable1.dispose();
-        expect(manager.findTooltips(element).length).toBe(1);
+        assert.equal(manager.findTooltips(element).length, 1);
         disposable2.dispose();
-        expect(manager.findTooltips(element).length).toBe(0);
+        assert.equal(manager.findTooltips(element).length, 0);
       });
 
       it("lets us hide tooltips programmatically", () => {
         const disposable = manager.add(element, { title: "Title" });
         hover(element, function () {
-          expect(document.body.querySelector(".tooltip")).not.toBeNull();
+          assert.notEqual(document.body.querySelector(".tooltip"), null);
           manager.findTooltips(element)[0].hide();
-          expect(document.body.querySelector(".tooltip")).toBeNull();
+          assert.equal(document.body.querySelector(".tooltip"), null);
           disposable.dispose();
         });
       });
@@ -788,7 +811,7 @@ describe("TooltipManager", () => {
 function createElement(className) {
   const el = document.createElement("div");
   el.classList.add(className);
-  jasmine.attachToDOM(el);
+  globalThis.attachToDOM(el);
   return el;
 }
 

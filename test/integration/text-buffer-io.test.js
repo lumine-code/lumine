@@ -1,20 +1,26 @@
+const { describe, before, afterEach, it, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { isEqual } = require("@lumine-code/underscore-plus");
+let testMocks;
+beforeEach((t) => {
+  testMocks = t.mock;
+});
 const fs = require("@lumine-code/fs-plus");
 const path = require("path");
 const { Writable, Transform } = require("stream");
-const temp = require("./text-buffer-helpers/temp");
+const temp = require("../../spec/text-buffer-helpers/temp");
 const { Disposable } = require("@lumine-code/event-kit");
-const Point = require("../src/point");
-const Range = require("../src/range");
-const TextBuffer = require("../src/text-buffer");
-const { SaveCancelledError } = require("../src/save-errors");
-const TextBufferFile = require("../src/text-buffer-file");
-const TextStore = require("../src/text-store");
+const Point = require("../../src/point");
+const Range = require("../../src/range");
+const TextBuffer = require("../../src/text-buffer");
+const { SaveCancelledError } = require("../../src/save-errors");
+const TextBufferFile = require("../../src/text-buffer-file");
+const TextStore = require("../../src/text-store");
 const fsAdmin = require("@lumine-code/fs-admin");
-const { conditionPromise } = require("./helpers/async-spec-helpers");
+const { conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 
 let winattr = null;
-
-process.on("unhandledRejection", console.error);
 
 async function wait(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -23,13 +29,9 @@ async function wait(ms) {
 describe("TextBuffer IO", () => {
   let buffer, buffer2;
 
-  beforeAll(async () => {
+  before(async () => {
     if (process.platform === "win32") winattr = await import("winattr");
   });
-
-  // These specs use real timers (`wait`, the buffer's debounced file-change
-  // handling). Lumine's harness installs a fake clock by default.
-  beforeEach(() => jasmine.useRealClock());
 
   afterEach(async () => {
     if (buffer) buffer.destroy();
@@ -39,57 +41,44 @@ describe("TextBuffer IO", () => {
   });
 
   describe(".load", () => {
-    it("resolves with a buffer containing the given file's text", async (done) => {
+    it("resolves with a buffer containing the given file's text", async () => {
       const filePath = temp.openSync("lumine").path;
       fs.writeFileSync(filePath, "abc");
 
       buffer = await TextBuffer.load(filePath);
-      expect(buffer.getText()).toBe("abc");
-      expect(buffer.getFileState()).toBe("unmodified");
-      expect(buffer.undo()).toBe(false);
-      expect(buffer.getText()).toBe("abc");
-      done();
+      assert.equal(buffer.getText(), "abc");
+      assert.equal(buffer.getFileState(), "unmodified");
+      assert.equal(buffer.undo(), false);
+      assert.equal(buffer.getText(), "abc");
     });
 
-    it("resolves with an empty buffer if there is no file at the given path", async (done) => {
+    it("resolves with an empty buffer if there is no file at the given path", async () => {
       const filePath = "does-not-exist.txt";
       buffer = await TextBuffer.load(filePath);
-      expect(buffer.getText()).toBe("");
-      expect(buffer.getFileState()).toBe("unmodified");
-      expect(buffer.undo()).toBe(false);
-      expect(buffer.getText()).toBe("");
-      done();
+      assert.equal(buffer.getText(), "");
+      assert.equal(buffer.getFileState(), "unmodified");
+      assert.equal(buffer.undo(), false);
+      assert.equal(buffer.getText(), "");
     });
 
-    it("rejects if the given path is a directory", async (done) => {
+    it("rejects if the given path is a directory", async () => {
       const dirPath = temp.mkdirSync("lumine");
-      try {
-        await TextBuffer.load(dirPath);
-      } catch (error) {
-        expect(error.code).toBe("EISDIR");
-        done();
-      }
+      await assert.rejects(TextBuffer.load(dirPath), { code: "EISDIR" });
     });
 
-    it("optionally rejects with an ENOENT if there is no file at the given path", async (done) => {
+    it("optionally rejects with an ENOENT if there is no file at the given path", async () => {
       const filePath = "does-not-exist.txt";
-      try {
-        await TextBuffer.load(filePath, { mustExist: true });
-      } catch (error) {
-        expect(error.code).toBe("ENOENT");
-        done();
-      }
+      await assert.rejects(TextBuffer.load(filePath, { mustExist: true }), { code: "ENOENT" });
     });
 
     describe("when a custom File object is given in place of the file path", () => {
-      it("loads the buffer using the file's createReadStream method", async (done) => {
+      it("loads the buffer using the file's createReadStream method", async () => {
         const filePath = temp.openSync("lumine").path;
         fs.writeFileSync(filePath, "abc\ndef");
 
         buffer = await TextBuffer.load(new ReverseCaseFile(filePath));
-        expect(buffer.getText()).toBe("ABC\nDEF");
-        expect(buffer.getFileState()).toBe("unmodified");
-        done();
+        assert.equal(buffer.getText(), "ABC\nDEF");
+        assert.equal(buffer.getFileState(), "unmodified");
       });
     });
   });
@@ -100,31 +89,31 @@ describe("TextBuffer IO", () => {
       fs.writeFileSync(filePath, "abc");
 
       buffer = TextBuffer.loadSync(filePath);
-      expect(buffer.getText()).toBe("abc");
-      expect(buffer.getFileState()).toBe("unmodified");
+      assert.equal(buffer.getText(), "abc");
+      assert.equal(buffer.getFileState(), "unmodified");
     });
 
     it("returns an empty buffer if the file does not exist", () => {
       buffer = TextBuffer.loadSync("/this/does/not/exist");
-      expect(buffer.getText()).toBe("");
+      assert.equal(buffer.getText(), "");
     });
 
     it("throws EISDIR if the path is a directory", () => {
       const dirPath = temp.mkdirSync("lumine");
       try {
         TextBuffer.loadSync(dirPath);
-        expect("Did not fail with EISDIR").toBeUndefined();
+        assert.equal("Did not fail with EISDIR", undefined);
       } catch (e) {
-        expect(e.code).toBe("EISDIR");
+        assert.equal(e.code, "EISDIR");
       }
     });
 
     it("optionally throws ENOENT if there is no file at the given path", () => {
       try {
         TextBuffer.loadSync("/does-not-exist.txt", { mustExist: true });
-        expect("Did not fail with mustExist: true").toBeUndefined();
+        assert.equal("Did not fail with mustExist: true", undefined);
       } catch (e) {
-        expect(e.code).toBe("ENOENT");
+        assert.equal(e.code, "ENOENT");
       }
     });
   });
@@ -132,19 +121,18 @@ describe("TextBuffer IO", () => {
   describe(".reload", () => {
     let filePath;
 
-    beforeEach(async (done) => {
+    beforeEach(async () => {
       filePath = temp.openSync("lumine").path;
       fs.writeFileSync(filePath, "abcdefg");
       buffer = await TextBuffer.load(filePath);
-      done();
     });
 
-    it("it updates the buffer even if it is modified", async (done) => {
+    it("it updates the buffer even if it is modified", async () => {
       buffer.delete([
         [0, 0],
         [0, 2],
       ]);
-      expect(buffer.getText()).toBe("cdefg");
+      assert.equal(buffer.getText(), "cdefg");
 
       const marker = buffer.markRange([
         [0, 3],
@@ -158,17 +146,16 @@ describe("TextBuffer IO", () => {
       buffer.onDidReload(() => events.push("did-reload"));
 
       await buffer.reload();
-      expect(events).toEqual(["will-reload", "did-reload"]);
-      expect(buffer.getText()).toBe("123abcdefg");
-      expect(marker.getRange()).toEqual(Range(Point(0, 8), Point(0, 9)));
+      assert.ok(isEqual(events, ["will-reload", "did-reload"]));
+      assert.equal(buffer.getText(), "123abcdefg");
+      assert.ok(isEqual(marker.getRange(), Range(Point(0, 8), Point(0, 9))));
 
       buffer.undo();
-      expect(buffer.getText()).toBe("cdefg");
-      expect(marker.getRange()).toEqual(Range(Point(0, 3), Point(0, 4)));
-      done();
+      assert.equal(buffer.getText(), "cdefg");
+      assert.ok(isEqual(marker.getRange(), Range(Point(0, 3), Point(0, 4))));
     });
 
-    it("notifies decoration layers and display layers of the change", async (done) => {
+    it("notifies decoration layers and display layers of the change", async () => {
       fs.writeFileSync(filePath, "abcdefGHIJK", "utf8");
 
       const events = [];
@@ -189,32 +176,33 @@ describe("TextBuffer IO", () => {
       });
 
       await buffer.reload();
-      expect(events).toEqual([
-        [
-          "decoration-layer",
-          {
-            origin: "reload",
-            oldRange: Range(Point(0, 6), Point(0, 7)),
-            newRange: Range(Point(0, 6), Point(0, 11)),
-            oldText: "g",
-            newText: "GHIJK",
-          },
-        ],
-        [
-          "display-layer",
+      assert.ok(
+        isEqual(events, [
           [
+            "decoration-layer",
             {
-              oldRange: Range(Point(0, 0), Point(1, 0)),
-              newRange: Range(Point(0, 0), Point(1, 0)),
               origin: "reload",
+              oldRange: Range(Point(0, 6), Point(0, 7)),
+              newRange: Range(Point(0, 6), Point(0, 11)),
+              oldText: "g",
+              newText: "GHIJK",
             },
           ],
-        ],
-      ]);
-      done();
+          [
+            "display-layer",
+            [
+              {
+                oldRange: Range(Point(0, 0), Point(1, 0)),
+                newRange: Range(Point(0, 0), Point(1, 0)),
+                origin: "reload",
+              },
+            ],
+          ],
+        ]),
+      );
     });
 
-    it("clears the contents of the buffer when the file doesn\t exist", async (done) => {
+    it("clears the contents of the buffer when the file doesn\t exist", async () => {
       buffer.delete([
         [0, 0],
         [0, 2],
@@ -226,26 +214,26 @@ describe("TextBuffer IO", () => {
 
       buffer.setPath("does-not-exist");
       await buffer.reload();
-      expect(events).toEqual(["will-reload", "did-reload"]);
-      expect(buffer.getText()).toBe("");
-      expect(buffer.getFileState()).toBe("modified");
+      assert.ok(isEqual(events, ["will-reload", "did-reload"]));
+      assert.equal(buffer.getText(), "");
+      assert.equal(buffer.getFileState(), "modified");
 
       buffer.undo();
-      expect(buffer.getText()).toBe("cdefg");
-      expect(buffer.getFileState()).toBe("modified");
-      done();
+      assert.equal(buffer.getText(), "cdefg");
+      assert.equal(buffer.getFileState(), "modified");
     });
 
-    it("emits reload events even if nothing has changed", async (done) => {
+    it("emits reload events even if nothing has changed", async () => {
       const events = [];
       buffer.onWillReload((_event) => events.push("will-reload"));
       buffer.onDidReload((_event) => events.push("did-reload"));
       await buffer.reload();
-      expect(events).toEqual(["will-reload", "did-reload"]);
-      done();
+      assert.ok(isEqual(events, ["will-reload", "did-reload"]));
     });
 
-    it("gracefully handles edits performed in onDidChange listeners that are called on reload", async (done) => {
+    it("gracefully handles edits performed in onDidChange listeners that are called on reload", async () => {
+      const finished = Promise.withResolvers();
+
       fs.writeFileSync(filePath, "abcdXefg", "utf8");
 
       {
@@ -253,14 +241,14 @@ describe("TextBuffer IO", () => {
           subscription.dispose();
 
           // Legacy properties
-          expect(event.oldRange).toEqual(Range(Point(0, 4), Point(0, 4)));
-          expect(event.newRange).toEqual(Range(Point(0, 4), Point(0, 5)));
-          expect(event.oldText).toBe("");
-          expect(event.newText).toBe("X");
+          assert.ok(isEqual(event.oldRange, Range(Point(0, 4), Point(0, 4))));
+          assert.ok(isEqual(event.newRange, Range(Point(0, 4), Point(0, 5))));
+          assert.equal(event.oldText, "");
+          assert.equal(event.newText, "X");
 
-          expect(event.changes.length).toBe(1);
-          expect(event.changes[0].oldText).toBe("");
-          expect(event.changes[0].newText).toBe("X");
+          assert.equal(event.changes.length, 1);
+          assert.equal(event.changes[0].oldText, "");
+          assert.equal(event.changes[0].newText, "X");
           buffer.setText("");
         });
       }
@@ -269,23 +257,25 @@ describe("TextBuffer IO", () => {
         const subscription = buffer.onDidStopChanging(({ changes }) => {
           subscription.dispose();
 
-          expect(changes.length).toBe(1);
-          expect(changes[0].oldText).toBe("abcdefg");
-          expect(changes[0].newText).toBe("");
+          assert.equal(changes.length, 1);
+          assert.equal(changes[0].oldText, "abcdefg");
+          assert.equal(changes[0].newText, "");
 
-          expect(buffer.getText()).toBe("");
-
-          buffer.undo();
-          expect(buffer.getText()).toBe("abcdXefg");
+          assert.equal(buffer.getText(), "");
 
           buffer.undo();
-          expect(buffer.getText()).toBe("abcdefg");
+          assert.equal(buffer.getText(), "abcdXefg");
 
-          done();
+          buffer.undo();
+          assert.equal(buffer.getText(), "abcdefg");
+
+          finished.resolve();
         });
       }
 
       buffer.reload();
+
+      await finished.promise;
     });
   });
 
@@ -300,30 +290,27 @@ describe("TextBuffer IO", () => {
       buffer.setPath(filePath);
     });
 
-    it("saves the contents of the buffer to the path", async (done) => {
+    it("saves the contents of the buffer to the path", async () => {
       buffer.setText("Buffer contents");
       await buffer.save();
-      expect(fs.readFileSync(filePath, "utf8")).toEqual("Buffer contents");
-      expect(buffer.undo()).toBe(true);
-      expect(buffer.getText()).toBe("");
-      done();
+      assert.deepEqual(fs.readFileSync(filePath, "utf8"), "Buffer contents");
+      assert.equal(buffer.undo(), true);
+      assert.equal(buffer.getText(), "");
     });
 
-    it("does not emit a change event", async (done) => {
+    it("does not emit a change event", async () => {
       buffer.setText("Buffer contents");
-      expect(buffer.getFileState()).toBe("modified");
+      assert.equal(buffer.getFileState(), "modified");
 
       const changeEvents = [];
       buffer.onWillChange(() => changeEvents.push(["will-change"]));
       buffer.onDidChange((event) => changeEvents.push(["did-change", event]));
 
       await buffer.save();
-      expect(buffer.getFileState()).toBe("unmodified");
+      assert.equal(buffer.getFileState(), "unmodified");
 
-      setTimeout(() => {
-        expect(changeEvents).toEqual([]);
-        done();
-      }, 250);
+      await wait(250);
+      assert.ok(isEqual(changeEvents, []));
     });
 
     it("does not emit a conflict event due to the save", async () => {
@@ -339,7 +326,7 @@ describe("TextBuffer IO", () => {
 
       // Wait long enough for the file watcher to (not) react to our own writes.
       await wait(buffer.fileChangeDelay + 250);
-      expect(events.length).toBe(0);
+      assert.equal(events.length, 0);
     });
 
     it("does not emit a reload event due to the save", async () => {
@@ -352,10 +339,10 @@ describe("TextBuffer IO", () => {
 
       // Wait long enough for the file watcher to (not) react to our own write.
       await wait(buffer.fileChangeDelay + 250);
-      expect(events.length).toBe(0);
+      assert.equal(events.length, 0);
     });
 
-    it("notifies ::onWillSave and ::onDidSave observers", async (done) => {
+    it("notifies ::onWillSave and ::onDidSave observers", async () => {
       const events = [];
       buffer.onWillSave((event) =>
         events.push(["will-save", event, fs.readFileSync(filePath, "utf8")]),
@@ -367,14 +354,15 @@ describe("TextBuffer IO", () => {
       buffer.setText("Buffer contents");
       await buffer.save();
       const path = buffer.getPath();
-      expect(events).toEqual([
-        ["will-save", { path }, ""],
-        ["did-save", { path }, "Buffer contents"],
-      ]);
-      done();
+      assert.ok(
+        isEqual(events, [
+          ["will-save", { path }, ""],
+          ["did-save", { path }, "Buffer contents"],
+        ]),
+      );
     });
 
-    it("waits for any promises returned by ::onWillSave observers", async (done) => {
+    it("waits for any promises returned by ::onWillSave observers", async () => {
       buffer.onWillSave(
         () =>
           new Promise((resolve) => {
@@ -387,35 +375,38 @@ describe("TextBuffer IO", () => {
 
       buffer.setText("Buffer contents");
       await buffer.save();
-      expect(fs.readFileSync(filePath, "utf8")).toBe("Buffer contents - updated");
-      done();
+      assert.equal(fs.readFileSync(filePath, "utf8"), "Buffer contents - updated");
     });
 
     describe("with the global event handler exception reporter installed", () => {
       let registration, reportError;
 
-      beforeEach(() => {
-        reportError = spyOn(window, "reportError");
+      beforeEach((t) => {
+        reportError = t.mock.method(window, "reportError", () => {});
         registration = lumine.installEventHandlerExceptionHandler();
         fs.writeFileSync(filePath, "Original contents");
       });
 
-      afterEach(() => registration.dispose());
+      afterEach(() => {
+        return registration.dispose();
+      });
 
       for (const kind of ["synchronous", "asynchronous"]) {
-        it(`rejects ${kind} hook failures before writing or retaining a recovery copy`, async () => {
+        it(`rejects ${kind} hook failures before writing or retaining a recovery copy`, async (t) => {
           buffer.destroy();
           buffer = await lumine.project.bufferForPath(filePath);
           buffer.setText("Unsaved contents");
-          const retainRecovery = spyOn(
+          const retainRecovery = t.mock.method(
             lumine.applicationDelegate,
             "emitWillSavePath",
-          ).and.resolveTo(1);
-          const releaseRecovery = spyOn(
+            async () => 1,
+          );
+          const releaseRecovery = t.mock.method(
             lumine.applicationDelegate,
             "emitDidSavePath",
-          ).and.resolveTo();
-          const didSave = jasmine.createSpy("did-save");
+            async () => undefined,
+          );
+          const didSave = t.mock.fn();
           buffer.onDidSave(didSave);
           const failure = new Error("Save hook failed");
           const throwFailure = () => {
@@ -425,13 +416,13 @@ describe("TextBuffer IO", () => {
             kind === "synchronous" ? throwFailure : async () => throwFailure(),
           );
 
-          await expectAsync(buffer.save()).toBeRejectedWith(failure);
-          expect(reportError).not.toHaveBeenCalled();
-          expect(fs.readFileSync(filePath, "utf8")).toBe("Original contents");
-          expect(buffer.getFileState()).toBe("modified");
-          expect(buffer.outstandingSaveCount).toBe(0);
-          expect(retainRecovery).not.toHaveBeenCalled();
-          expect(didSave).not.toHaveBeenCalled();
+          await assert.rejects(buffer.save(), (thrown) => thrown === failure);
+          assert.equal(reportError.mock.callCount(), 0);
+          assert.equal(fs.readFileSync(filePath, "utf8"), "Original contents");
+          assert.equal(buffer.getFileState(), "modified");
+          assert.equal(buffer.outstandingSaveCount, 0);
+          assert.equal(retainRecovery.mock.callCount(), 0);
+          assert.equal(didSave.mock.callCount(), 0);
 
           failedHook.dispose();
           buffer.onWillSave(() => buffer.append(" - sync"));
@@ -441,19 +432,28 @@ describe("TextBuffer IO", () => {
           });
 
           await buffer.save();
-          expect(fs.readFileSync(filePath, "utf8")).toBe("Unsaved contents - sync - async");
-          expect(retainRecovery).toHaveBeenCalledOnceWith(buffer.getPath());
-          expect(releaseRecovery).toHaveBeenCalledOnceWith(buffer.getPath(), 1);
-          expect(didSave).toHaveBeenCalledOnceWith({ path: buffer.getPath() });
+          assert.equal(fs.readFileSync(filePath, "utf8"), "Unsaved contents - sync - async");
+          assert.deepEqual(
+            retainRecovery.mock.calls.map((call) => call.arguments),
+            [[buffer.getPath()]],
+          );
+          assert.deepEqual(
+            releaseRecovery.mock.calls.map((call) => call.arguments),
+            [[buffer.getPath(), 1]],
+          );
+          assert.deepEqual(
+            didSave.mock.calls.map((call) => call.arguments),
+            [[{ path: buffer.getPath() }]],
+          );
         });
       }
 
-      it("opens a custom write stream only after the hooks have succeeded", async () => {
+      it("opens a custom write stream only after the hooks have succeeded", async (t) => {
         const file = new ReverseCaseFile(filePath);
         buffer.setFile(file);
         buffer.setText("Unsaved contents");
         let stream;
-        const createWriteStream = spyOn(file, "createWriteStream").and.callFake(() => {
+        const createWriteStream = t.mock.method(file, "createWriteStream", () => {
           stream = fs.createWriteStream(filePath, { fd: fs.openSync(filePath, "w") });
           return stream;
         });
@@ -462,18 +462,18 @@ describe("TextBuffer IO", () => {
 
         try {
           const save = buffer.save();
-          expect(createWriteStream).not.toHaveBeenCalled();
+          assert.equal(createWriteStream.mock.callCount(), 0);
           const failure = new Error("Save hook failed");
           hook.reject(failure);
-          await expectAsync(save).toBeRejectedWith(failure);
-          expect(createWriteStream).not.toHaveBeenCalled();
-          expect(fs.readFileSync(filePath, "utf8")).toBe("Original contents");
+          await assert.rejects(save, (thrown) => thrown === failure);
+          assert.equal(createWriteStream.mock.callCount(), 0);
+          assert.equal(fs.readFileSync(filePath, "utf8"), "Original contents");
 
           stream?.destroy();
           subscription.dispose();
           await buffer.save();
-          expect(createWriteStream).toHaveBeenCalledTimes(1);
-          expect(fs.readFileSync(filePath, "utf8")).toBe("Unsaved contents");
+          assert.equal(createWriteStream.mock.callCount(), 1);
+          assert.equal(fs.readFileSync(filePath, "utf8"), "Unsaved contents");
         } finally {
           stream?.destroy();
         }
@@ -494,28 +494,29 @@ describe("TextBuffer IO", () => {
         const saving = buffer.save();
         await started.promise;
         buffer.destroy();
-        expect(buffer.getText()).toBe("Unsaved contents");
+        assert.equal(buffer.getText(), "Unsaved contents");
 
         const failure = new Error("Save hook failed");
         hook.reject(failure);
-        await expectAsync(saving).toBeRejectedWith(failure);
-        expect(buffer.getText()).toBe("");
-        expect(fs.readFileSync(filePath, "utf8")).toBe("Original contents");
+        await assert.rejects(saving, (thrown) => thrown === failure);
+        assert.equal(buffer.getText(), "");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "Original contents");
       });
 
-      it("saves the current contents of the buffer to the path", (done) => {
+      it("saves the current contents of the buffer to the path", async () => {
         buffer.setText("hello\n");
-        buffer.save().then(() => {
-          expect(buffer.getText()).toBe("");
-          expect(fs.readFileSync(filePath, "utf8")).toBe("hello\n");
-          done();
-        });
+        const saving = buffer.save();
         buffer.destroy();
+        await saving;
+        assert.equal(buffer.getText(), "");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "hello\n");
       });
     });
 
     describe("when a conflict is created", () => {
-      beforeEach(async (done) => {
+      beforeEach(async () => {
+        const finished = Promise.withResolvers();
+
         buffer.setText("a");
         await buffer.save();
         await buffer.getFileWatchStartPromise();
@@ -530,7 +531,7 @@ describe("TextBuffer IO", () => {
           if (fileState === "conflicted") {
             subscription.dispose();
             clearInterval(probeTimer);
-            done();
+            finished.resolve();
           }
         });
         const probe = () => {
@@ -539,31 +540,29 @@ describe("TextBuffer IO", () => {
         };
         probeTimer = setInterval(probe, 500);
         probe();
+
+        await finished.promise;
       });
 
-      it("no longer reports being in conflict when the buffer is saved again", async (done) => {
-        expect(buffer.getFileState()).toBe("conflicted");
+      it("no longer reports being in conflict when the buffer is saved again", async () => {
+        assert.equal(buffer.getFileState(), "conflicted");
         await buffer.save();
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
         // Ensure we don't get flipped into conflicted status after the
         // `onDidChange` handler comes through…
         await wait(1000);
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
         buffer.setText("q");
         // …and the buffer is modified again.
-        expect(buffer.getFileState()).toBe("modified");
-        done();
+        assert.equal(buffer.getFileState(), "modified");
       });
     });
 
     describe("when the buffer has no path", () => {
-      it("throws an exception", (done) => {
+      it("throws an exception", async () => {
         buffer2 = new TextBuffer();
         buffer2.setText("hi");
-        buffer2.save().catch((error) => {
-          expect(error.message).toMatch(/Can't save a buffer with no file/);
-          done();
-        });
+        await assert.rejects(buffer2.save(), /Can't save a buffer with no file/);
       });
     });
 
@@ -574,12 +573,11 @@ describe("TextBuffer IO", () => {
         buffer.setFile(new ReverseCaseFile(filePath));
       });
 
-      it("saves the contents of the buffer to the given file", async (done) => {
+      it("saves the contents of the buffer to the given file", async () => {
         buffer.setText("abc DEF ghi JKL\n".repeat(10 * 1024));
         await buffer.save();
-        expect(fs.readFileSync(filePath, "utf8")).toBe("ABC def GHI jkl\n".repeat(10 * 1024));
-        expect(buffer.getFileState()).toBe("unmodified");
-        done();
+        assert.equal(fs.readFileSync(filePath, "utf8"), "ABC def GHI jkl\n".repeat(10 * 1024));
+        assert.equal(buffer.getFileState(), "unmodified");
       });
 
       it("does not emit a conflict event due to the save", async () => {
@@ -601,16 +599,16 @@ describe("TextBuffer IO", () => {
 
         // Wait long enough for the file watcher to (not) react to our own write.
         await wait(buffer.fileChangeDelay + 250);
-        expect(events.length).toBe(0);
+        assert.equal(events.length, 0);
       });
     });
 
     if (process.platform !== "win32")
       describe("when a permission error occurs (not Windows)", () => {
-        beforeEach(() => {
+        beforeEach((t) => {
           const save = TextStore.prototype.save;
 
-          spyOn(TextStore.prototype, "save").and.callFake(function (destination, ...options) {
+          t.mock.method(TextStore.prototype, "save", function (destination, ...options) {
             if (destination === filePath) {
               return Promise.reject(
                 Object.assign(new Error("Permission denied"), { code: "EACCES" }),
@@ -621,75 +619,70 @@ describe("TextBuffer IO", () => {
           });
         });
 
-        it("requests escalated privileges to save the file", async (done) => {
-          spyOn(fsAdmin, "createWriteStream").and.callFake(() => fs.createWriteStream(filePath));
+        it("requests escalated privileges to save the file", async (t) => {
+          t.mock.method(fsAdmin, "createWriteStream", () => fs.createWriteStream(filePath));
 
           buffer.setText("Buffer contents\n".repeat(100));
 
           await buffer.save();
-          expect(fs.readFileSync(filePath, "utf8")).toEqual(buffer.getText());
-          expect(fsAdmin.createWriteStream).toHaveBeenCalled();
-          expect(buffer.outstandingSaveCount).toBe(0);
-          done();
+          assert.deepEqual(fs.readFileSync(filePath, "utf8"), buffer.getText());
+          assert.notEqual(fsAdmin.createWriteStream.mock.callCount(), 0);
+          assert.equal(buffer.outstandingSaveCount, 0);
         });
 
-        it("rejects if writing to the file fails", async (done) => {
+        it("rejects if writing to the file fails", async (t) => {
           const stream = new Writable({
             write(chunk, encoding, callback) {
               process.nextTick(() => callback(new Error("Could not write to stream")));
             },
           });
 
-          spyOn(fsAdmin, "createWriteStream").and.callFake(() => stream);
+          t.mock.method(fsAdmin, "createWriteStream", () => stream);
 
           buffer.setText("Buffer contents\n".repeat(100));
-          buffer.save().catch((error) => {
-            expect(error.code).toBe("EACCES");
-            expect(error.message).toBe("Permission denied");
-            expect(buffer.getFileState()).toBe("modified");
-            expect(buffer.outstandingSaveCount).toBe(0);
-            done();
-          });
+          await assert.rejects(buffer.save(), { code: "EACCES", message: "Permission denied" });
+          assert.equal(buffer.getFileState(), "modified");
+          assert.equal(buffer.outstandingSaveCount, 0);
         });
       });
 
     if (process.platform === "win32")
       describe("when a permission error occurs (Windows)", () => {
-        it("restores the hidden attribute when the save retry fails", async () => {
+        it("restores the hidden attribute when the save retry fails", async (t) => {
           winattr.setAttributesSync(filePath, { hidden: true });
           const permissionError = Object.assign(new Error("Permission denied"), { code: "EACCES" });
           let saveAttempts = 0;
-          spyOn(TextStore.prototype, "save").and.callFake(() => {
+          t.mock.method(TextStore.prototype, "save", () => {
             saveAttempts++;
             if (saveAttempts === 1) return Promise.reject(permissionError);
 
-            expect(winattr.getAttributesSync(filePath).hidden).toBe(false);
+            assert.equal(winattr.getAttributesSync(filePath).hidden, false);
             return Promise.reject(new Error("Save retry failed"));
           });
-          const didSave = jasmine.createSpy("didSave");
+          const didSave = t.mock.fn();
           buffer.onDidSave(didSave);
           buffer.setText("Unsaved changes");
 
-          await expectAsync(buffer.save()).toBeRejectedWith(permissionError);
+          await assert.rejects(buffer.save(), (thrown) => thrown === permissionError);
 
-          expect(saveAttempts).toBe(2);
-          expect(winattr.getAttributesSync(filePath).hidden).toBe(true);
-          expect(buffer.getFileState()).toBe("modified");
-          expect(buffer.outstandingSaveCount).toBe(0);
-          expect(didSave).not.toHaveBeenCalled();
+          assert.equal(saveAttempts, 2);
+          assert.equal(winattr.getAttributesSync(filePath).hidden, true);
+          assert.equal(buffer.getFileState(), "modified");
+          assert.equal(buffer.outstandingSaveCount, 0);
+          assert.equal(didSave.mock.callCount(), 0);
         });
 
-        it("can bypass hidden files", async (done) => {
+        it("can bypass hidden files", async () => {
           winattr.setAttributesSync(filePath, { hidden: true });
 
           buffer.setText("I just wrote to a hidden file in Windows!");
           await buffer.save();
 
-          expect(fs.readFileSync(filePath, "utf8")).toBe(
+          assert.equal(
+            fs.readFileSync(filePath, "utf8"),
             "I just wrote to a hidden file in Windows!",
           );
-          expect(winattr.getAttributesSync(filePath).hidden).toBe(true);
-          done();
+          assert.equal(winattr.getAttributesSync(filePath).hidden, true);
         });
       });
   });
@@ -697,92 +690,93 @@ describe("TextBuffer IO", () => {
   describe(".saveAs", () => {
     let filePath;
 
-    beforeEach(async (done) => {
+    beforeEach(async () => {
       filePath = temp.openSync("lumine").path;
       fs.writeFileSync(filePath, "a");
       buffer = await TextBuffer.load(filePath);
-      done();
     });
 
-    it("saves the contents of the buffer to the new path", async (done) => {
-      const didChangePathHandler = jasmine.createSpy("didChangePathHandler");
+    it("saves the contents of the buffer to the new path", async (t) => {
+      const didChangePathHandler = t.mock.fn();
       buffer.onDidChangePath(didChangePathHandler);
 
       const newPath = temp.openSync("lumine").path;
       buffer.setText("b");
       await buffer.saveAs(newPath);
-      expect(fs.readFileSync(newPath, "utf8")).toEqual("b");
-      expect(didChangePathHandler).toHaveBeenCalledWith(newPath);
-      done();
+      assert.deepEqual(fs.readFileSync(newPath, "utf8"), "b");
+      assert.ok(
+        didChangePathHandler.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [newPath]),
+        ),
+      );
     });
 
-    it("can save to a file in a non-existent directory", async (done) => {
+    it("can save to a file in a non-existent directory", async () => {
       const directory = temp.mkdirSync("lumine");
       const newFilePath = path.join(directory, "a", "b", "c", "new-file");
 
       await buffer.saveAs(newFilePath);
-      expect(fs.readFileSync(newFilePath, "utf8")).toBe(buffer.getText());
-      expect(buffer.getPath()).toBe(newFilePath);
-      done();
+      assert.equal(fs.readFileSync(newFilePath, "utf8"), buffer.getText());
+      assert.equal(buffer.getPath(), newFilePath);
     });
 
-    it("stops listening for changes to the old path and starts listening for changes to the new path", async (done) => {
-      const didChangeHandler = jasmine.createSpy("didChangeHandler");
+    it("stops listening for changes to the old path and starts listening for changes to the new path", async (t) => {
+      const didChangeHandler = t.mock.fn();
       buffer.onDidChange(didChangeHandler);
 
       const newPath = temp.openSync("lumine").path;
       await buffer.saveAs(newPath);
       await buffer.getFileWatchStartPromise();
-      expect(didChangeHandler).not.toHaveBeenCalled();
+      assert.equal(didChangeHandler.mock.callCount(), 0);
 
       fs.writeFileSync(filePath, "does not trigger a buffer change");
       await timeoutPromise(100);
-      expect(didChangeHandler).not.toHaveBeenCalled();
-      expect(buffer.getText()).toBe("a");
+      assert.equal(didChangeHandler.mock.callCount(), 0);
+      assert.equal(buffer.getText(), "a");
 
       fs.writeFileSync(newPath, "does trigger a buffer change");
-      await conditionPromise(() => didChangeHandler.calls.any(), "the new path's external change");
+      await conditionPromise(
+        () => didChangeHandler.mock.callCount() > 0,
+        "the new path's external change",
+      );
 
-      expect(didChangeHandler).toHaveBeenCalled();
-      expect(buffer.getText()).toBe("does trigger a buffer change");
-      done();
+      assert.notEqual(didChangeHandler.mock.callCount(), 0);
+      assert.equal(buffer.getText(), "does trigger a buffer change");
     });
   });
 
   describe(".getFileState", () => {
     let filePath;
-    beforeEach(async (done) => {
+    beforeEach(async () => {
       filePath = temp.openSync("lumine").path;
       fs.writeFileSync(filePath, "");
       buffer = await TextBuffer.load(filePath);
       // Arm the file watcher before each spec so on-disk deletions are observed
       // through the live watcher rather than raced against its asynchronous arm.
       await buffer.getFileWatchStartPromise();
-      done();
     });
 
     describe("when the buffer is changed", () => {
-      it("reports state changes exactly once", async (done) => {
+      it("reports state changes exactly once", async () => {
         const fileStateChanges = [];
         buffer.onDidChangeFileState((fileState) => fileStateChanges.push(fileState));
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
 
         buffer.insert([0, 0], "hi");
-        expect(buffer.getFileState()).toBe("modified");
+        assert.equal(buffer.getFileState(), "modified");
         await stopChangingPromise();
-        expect(fileStateChanges).toEqual(["modified"]);
+        assert.ok(isEqual(fileStateChanges, ["modified"]));
 
         buffer.insert([0, 2], "ho");
-        expect(buffer.getFileState()).toBe("modified");
+        assert.equal(buffer.getFileState(), "modified");
         await stopChangingPromise();
-        expect(fileStateChanges).toEqual(["modified"]);
+        assert.ok(isEqual(fileStateChanges, ["modified"]));
 
         buffer.undo();
         buffer.undo();
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
         await stopChangingPromise();
-        expect(fileStateChanges).toEqual(["modified", "unmodified"]);
-        done();
+        assert.ok(isEqual(fileStateChanges, ["modified", "unmodified"]));
       });
 
       describe("and the file is deleted", () => {
@@ -792,24 +786,23 @@ describe("TextBuffer IO", () => {
           buffer.setText(`lorem ipsum dolor`);
           fs.unlinkSync(filePath);
           await wait(500);
-          expect(buffer.getFileState()).toBe("removed");
+          assert.equal(buffer.getFileState(), "removed");
         });
       });
     });
 
     describe("when the buffer is saved", () => {
-      it("reports the state changing to unmodified", async (done) => {
+      it("reports the state changing to unmodified", async () => {
         buffer.insert([0, 0], "hi");
-        expect(buffer.getFileState()).toBe("modified");
+        assert.equal(buffer.getFileState(), "modified");
 
         const fileStateChanges = [];
         buffer.onDidChangeFileState((fileState) => fileStateChanges.push(fileState));
 
         await buffer.save();
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
         await stopChangingPromise();
-        expect(fileStateChanges).toEqual(["unmodified"]);
-        done();
+        assert.ok(isEqual(fileStateChanges, ["unmodified"]));
       });
 
       describe("and the file is deleted", () => {
@@ -820,7 +813,7 @@ describe("TextBuffer IO", () => {
           const deleted = deletionPromise(buffer);
           fs.unlinkSync(filePath);
           await deleted;
-          expect(buffer.getFileState()).toBe("removed");
+          assert.equal(buffer.getFileState(), "removed");
         });
 
         it("keeps the removed state when the user makes further changes", async () => {
@@ -830,14 +823,14 @@ describe("TextBuffer IO", () => {
           const deleted = deletionPromise(buffer);
           fs.unlinkSync(filePath);
           await deleted;
-          expect(buffer.getFileState()).toBe("removed");
+          assert.equal(buffer.getFileState(), "removed");
 
           buffer.insert([0, 0], "! ");
-          expect(buffer.getFileState()).toBe("removed");
+          assert.equal(buffer.getFileState(), "removed");
 
           // Removal is sticky even if we restore the text from deletion time.
           buffer.setText(`lorem ipsum`);
-          expect(buffer.getFileState()).toBe("removed");
+          assert.equal(buffer.getFileState(), "removed");
         });
 
         describe("and re-saved", () => {
@@ -849,11 +842,11 @@ describe("TextBuffer IO", () => {
             fs.unlinkSync(filePath);
             await deleted;
             buffer.insert([0, 0], "! ");
-            expect(buffer.getFileState()).toBe("removed");
+            assert.equal(buffer.getFileState(), "removed");
 
             await buffer.saveAs(filePath);
 
-            expect(buffer.getFileState()).toBe("unmodified");
+            assert.equal(buffer.getFileState(), "unmodified");
           });
         });
       });
@@ -863,17 +856,17 @@ describe("TextBuffer IO", () => {
       it("reports removed regardless of whether it was modified at deletion", async () => {
         if (process.env.LUMINE_FILE_WATCH_TRACE)
           console.error("FILE_WATCH_SPEC_DELETE_RECREATE", filePath);
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
         const deleted = deletionPromise(buffer);
         fs.unlinkSync(filePath);
         await deleted;
-        expect(buffer.getFileState()).toBe("removed");
+        assert.equal(buffer.getFileState(), "removed");
 
         await buffer.save();
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
 
         buffer.insert([0, 0], "hi");
-        expect(buffer.getFileState()).toBe("modified");
+        assert.equal(buffer.getFileState(), "modified");
         // Let the watcher observe the file existing again before deleting it a
         // second time. Re-creating and re-deleting the same path within a single
         // watcher batch coalesces into no net change, so this transition has no
@@ -882,35 +875,35 @@ describe("TextBuffer IO", () => {
         const deletedAgain = deletionPromise(buffer);
         fs.unlinkSync(filePath);
         await deletedAgain;
-        expect(buffer.getFileState()).toBe("removed");
+        assert.equal(buffer.getFileState(), "removed");
       });
 
       it("clears the removed state when retargeted to a path that never existed", async () => {
         const deleted = deletionPromise(buffer);
         fs.unlinkSync(filePath);
         await deleted;
-        expect(buffer.getFileState()).toBe("removed");
+        assert.equal(buffer.getFileState(), "removed");
 
         const newPath = path.join(temp.mkdirSync("lumine"), "does-not-exist.txt");
         buffer.setPath(newPath);
 
-        expect(buffer.didHaveFileOnDisk).toBe(false);
-        expect(buffer.getFileState()).toBe("modified");
+        assert.equal(buffer.didHaveFileOnDisk, false);
+        assert.equal(buffer.getFileState(), "modified");
       });
     });
 
     describe("when the buffer is re-saved after deletion", () => {
-      it("stops reporting the file as deleted or modified", async (done) => {
+      it("stops reporting the file as deleted or modified", async () => {
         buffer.insert([0, 0], "hi");
-        expect(buffer.getFileState()).toBe("modified");
+        assert.equal(buffer.getFileState(), "modified");
 
         const deleted = deletionPromise(buffer);
         fs.unlinkSync(filePath);
         await deleted;
-        expect(buffer.getFileState()).toBe("removed");
+        assert.equal(buffer.getFileState(), "removed");
 
         await buffer.save();
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
 
         buffer.insert([0, 0], "hi");
         // Let the watcher observe the file existing again before deleting it a
@@ -921,8 +914,7 @@ describe("TextBuffer IO", () => {
         const deletedAgain = deletionPromise(buffer);
         fs.unlinkSync(filePath);
         await deletedAgain;
-        expect(buffer.getFileState()).toBe("removed");
-        done();
+        assert.equal(buffer.getFileState(), "removed");
       });
     });
 
@@ -932,45 +924,44 @@ describe("TextBuffer IO", () => {
         buffer.onDidChangeFileState((fileState) => fileStateChanges.push(fileState));
 
         buffer.insert([0, 0], "hi");
-        expect(buffer.getFileState()).toBe("modified");
-        expect(fileStateChanges).toEqual(["modified"]);
+        assert.equal(buffer.getFileState(), "modified");
+        assert.ok(isEqual(fileStateChanges, ["modified"]));
 
         await buffer.reload();
-        expect(buffer.getFileState()).toBe("unmodified");
-        expect(fileStateChanges).toEqual(["modified", "unmodified"]);
+        assert.equal(buffer.getFileState(), "unmodified");
+        assert.ok(isEqual(fileStateChanges, ["modified", "unmodified"]));
       });
     });
 
     it("returns false for an empty buffer with no path", () => {
       buffer2 = new TextBuffer();
-      expect(buffer2.getFileState()).toBe("unmodified");
+      assert.equal(buffer2.getFileState(), "unmodified");
       buffer2.append("hello");
-      expect(buffer2.getFileState()).toBe("modified");
+      assert.equal(buffer2.getFileState(), "modified");
     });
 
-    it("returns unmodified for an empty buffer at a path that never existed", async (done) => {
+    it("returns unmodified for an empty buffer at a path that never existed", async () => {
       buffer.destroy();
       const filePath = path.join(temp.mkdirSync(), "file-to-delete");
       buffer = await TextBuffer.load(filePath);
-      expect(buffer.getFileState()).toBe("unmodified");
-      done();
+      assert.equal(buffer.getFileState(), "unmodified");
     });
 
     it("returns true for a non-empty buffer with no path", () => {
       buffer2 = new TextBuffer({ text: "something" });
-      expect(buffer2.getFileState()).toBe("modified");
+      assert.equal(buffer2.getFileState(), "modified");
 
       buffer2.append("a");
-      expect(buffer2.getFileState()).toBe("modified");
+      assert.equal(buffer2.getFileState(), "modified");
 
       buffer2.setText("");
-      expect(buffer2.getFileState()).toBe("unmodified");
+      assert.equal(buffer2.getFileState(), "unmodified");
     });
   });
 
   describe(".serialize and .deserialize", () => {
     describe("when the disk contents have not changed since serialization", () => {
-      it("restores the previous unsaved state of the buffer, along with its markers and history", async (done) => {
+      it("restores the previous unsaved state of the buffer, along with its markers and history", async () => {
         const filePath = temp.openSync("lumine").path;
         fs.writeFileSync(filePath, "abc\ndef\n");
 
@@ -982,14 +973,13 @@ describe("TextBuffer IO", () => {
         buffer2 = await TextBuffer.deserialize(buffer.serialize());
         const markerLayer2 = buffer2.getMarkerLayer(markerLayer.id);
         const marker2 = markerLayer2.getMarker(marker.id);
-        expect(buffer2.getText()).toBe("abc\ndef\nghi\n");
-        expect(marker2.getRange()).toEqual(Range(Point(1, 2), Point(2, 1)));
-        expect(buffer2.undo()).toBe(true);
-        expect(buffer2.getText()).toBe("abc\ndef\n");
+        assert.equal(buffer2.getText(), "abc\ndef\nghi\n");
+        assert.ok(isEqual(marker2.getRange(), Range(Point(1, 2), Point(2, 1))));
+        assert.equal(buffer2.undo(), true);
+        assert.equal(buffer2.getText(), "abc\ndef\n");
 
-        expect(buffer2.markPosition(Point(0, 0)).id).toBe(buffer.markPosition(Point(0, 0)).id);
-        expect(buffer2.addMarkerLayer().id).toBe(buffer.addMarkerLayer().id);
-        done();
+        assert.equal(buffer2.markPosition(Point(0, 0)).id, buffer.markPosition(Point(0, 0)).id);
+        assert.equal(buffer2.addMarkerLayer().id, buffer.addMarkerLayer().id);
       });
     });
 
@@ -1008,21 +998,19 @@ describe("TextBuffer IO", () => {
           buffer2 = await TextBuffer.deserialize(snapshot);
           await buffer2.getFileWatchStartPromise();
           await buffer2.reconcileWatchedFile();
-          expect(buffer2.getFileState()).toBe("conflicted");
-          expect(buffer2.getText()).toBe("unpublished draft");
-          expect(buffer2.canSaveAutomatically()).toBeFalse();
-          await expectAsync(buffer2.save({ autoSave: true })).toBeRejectedWithError(
-            SaveCancelledError,
-          );
-          expect(fs.readFileSync(filePath, "utf8")).toBe("external revision");
+          assert.equal(buffer2.getFileState(), "conflicted");
+          assert.equal(buffer2.getText(), "unpublished draft");
+          assert.equal(buffer2.canSaveAutomatically(), false);
+          await assert.rejects(buffer2.save({ autoSave: true }), SaveCancelledError);
+          assert.equal(fs.readFileSync(filePath, "utf8"), "external revision");
           snapshot = buffer2.serialize({ textSnapshots: true, history: true });
-          expect(snapshot.digestWhenLastPersisted).toBe(digest);
+          assert.equal(snapshot.digestWhenLastPersisted, digest);
           if (i === 0) buffer2.destroy();
         }
         await buffer2.reload();
-        expect(buffer2.getText()).toBe("external revision");
-        expect(buffer2.getFileState()).toBe("unmodified");
-        expect(buffer2.serialize().digestWhenLastPersisted).not.toBe(digest);
+        assert.equal(buffer2.getText(), "external revision");
+        assert.equal(buffer2.getFileState(), "unmodified");
+        assert.notEqual(buffer2.serialize().digestWhenLastPersisted, digest);
       });
 
       it("retains a removed file through repeated restores until the user recreates it", async () => {
@@ -1037,19 +1025,17 @@ describe("TextBuffer IO", () => {
         for (let i = 0; i < 2; i++) {
           buffer2 = await TextBuffer.deserialize(snapshot);
           await buffer2.getFileWatchStartPromise();
-          expect(buffer2.getFileState()).toBe("removed");
-          expect(buffer2.getText()).toBe("recovered");
-          expect(buffer2.canSaveAutomatically()).toBeFalse();
-          await expectAsync(buffer2.save({ autoSave: true })).toBeRejectedWithError(
-            SaveCancelledError,
-          );
-          expect(fs.existsSync(filePath)).toBeFalse();
+          assert.equal(buffer2.getFileState(), "removed");
+          assert.equal(buffer2.getText(), "recovered");
+          assert.equal(buffer2.canSaveAutomatically(), false);
+          await assert.rejects(buffer2.save({ autoSave: true }), SaveCancelledError);
+          assert.equal(fs.existsSync(filePath), false);
           snapshot = buffer2.serialize();
           if (i === 0) buffer2.destroy();
         }
         await buffer2.save();
-        expect(buffer2.getFileState()).toBe("unmodified");
-        expect(fs.readFileSync(filePath, "utf8")).toBe("recovered");
+        assert.equal(buffer2.getFileState(), "unmodified");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "recovered");
       });
 
       it("does not mistake an empty recovered edit for a clean file when a missing path reappears", async () => {
@@ -1063,12 +1049,12 @@ describe("TextBuffer IO", () => {
         fs.removeSync(filePath);
         buffer2 = await TextBuffer.deserialize(state);
         await buffer2.getFileWatchStartPromise();
-        expect(buffer2.getFileState()).toBe("removed");
+        assert.equal(buffer2.getFileState(), "removed");
         fs.writeFileSync(filePath, "external revision");
         await buffer2.reconcileWatchedFile();
-        expect(buffer2.getText()).toBe("");
-        expect(buffer2.getFileState()).toBe("conflicted");
-        expect(fs.readFileSync(filePath, "utf8")).toBe("external revision");
+        assert.equal(buffer2.getText(), "");
+        assert.equal(buffer2.getFileState(), "conflicted");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "external revision");
       });
 
       it("restores normal dirty status if the original disk base returns before the next start", async () => {
@@ -1082,14 +1068,14 @@ describe("TextBuffer IO", () => {
         fs.writeFileSync(filePath, "external");
         buffer2 = await TextBuffer.deserialize(state);
         await buffer2.getFileWatchStartPromise();
-        expect(buffer2.getFileState()).toBe("conflicted");
+        assert.equal(buffer2.getFileState(), "conflicted");
         const recovery = buffer2.serialize();
         buffer2.destroy();
         fs.writeFileSync(filePath, "original");
         buffer2 = await TextBuffer.deserialize(recovery);
         await buffer2.getFileWatchStartPromise();
-        expect(buffer2.getFileState()).toBe("modified");
-        expect(buffer2.getText()).toBe("my draft");
+        assert.equal(buffer2.getFileState(), "modified");
+        assert.equal(buffer2.getText(), "my draft");
       });
 
       it("keeps a recovered conflict through a move and a replacement on disk until an explicit save", async () => {
@@ -1109,7 +1095,7 @@ describe("TextBuffer IO", () => {
         try {
           fs.renameSync(before, after);
           await buffer2.relocateFile(after);
-          expect(buffer2.getFileState()).toBe("conflicted");
+          assert.equal(buffer2.getFileState(), "conflicted");
           fs.writeFileSync(after, "external!");
           buffer2.applyFileChanges({
             oldText: "external",
@@ -1119,17 +1105,17 @@ describe("TextBuffer IO", () => {
         } finally {
           await buffer2.endFileOperation();
         }
-        expect(buffer2.getText()).toBe("draft");
-        expect(buffer2.getFileState()).toBe("conflicted");
-        expect(buffer2.serialize().digestWhenLastPersisted).toBe(state.digestWhenLastPersisted);
-        expect(fs.readFileSync(after, "utf8")).toBe("external!");
+        assert.equal(buffer2.getText(), "draft");
+        assert.equal(buffer2.getFileState(), "conflicted");
+        assert.equal(buffer2.serialize().digestWhenLastPersisted, state.digestWhenLastPersisted);
+        assert.equal(fs.readFileSync(after, "utf8"), "external!");
         await buffer2.save();
-        expect(buffer2.getFileState()).toBe("unmodified");
-        expect(fs.readFileSync(after, "utf8")).toBe("draft");
-        expect(buffer2.serialize().digestWhenLastPersisted).not.toBe(state.digestWhenLastPersisted);
+        assert.equal(buffer2.getFileState(), "unmodified");
+        assert.equal(fs.readFileSync(after, "utf8"), "draft");
+        assert.notEqual(buffer2.serialize().digestWhenLastPersisted, state.digestWhenLastPersisted);
       });
 
-      it("preserves the unsaved text and marks it conflicted", async (done) => {
+      it("preserves the unsaved text and marks it conflicted", async () => {
         const filePath = temp.openSync("lumine").path;
         fs.writeFileSync(filePath, "abc\ndef\n");
 
@@ -1137,12 +1123,11 @@ describe("TextBuffer IO", () => {
         buffer.append("ghi\n");
         fs.writeFileSync(filePath, "DISK CHANGE");
         buffer2 = await TextBuffer.deserialize(buffer.serialize());
-        expect(buffer2.getPath()).toBe(buffer.getPath());
-        expect(buffer2.getText()).toBe("abc\ndef\nghi\n");
-        expect(buffer2.getFileState()).toBe("conflicted");
-        expect(buffer2.undo()).toBe(false);
-        expect(buffer2.getText()).toBe("abc\ndef\nghi\n");
-        done();
+        assert.equal(buffer2.getPath(), buffer.getPath());
+        assert.equal(buffer2.getText(), "abc\ndef\nghi\n");
+        assert.equal(buffer2.getFileState(), "conflicted");
+        assert.equal(buffer2.undo(), false);
+        assert.equal(buffer2.getText(), "abc\ndef\nghi\n");
       });
     });
 
@@ -1167,9 +1152,9 @@ describe("TextBuffer IO", () => {
       const state = buffer.serialize();
 
       buffer2 = await TextBuffer.deserialize(state);
-      expect(buffer2.getText()).toBe(expectedText);
-      expect(buffer2.getFileState()).toBe("removed");
-      expect(buffer2.undo()).toBe(false);
+      assert.equal(buffer2.getText(), expectedText);
+      assert.equal(buffer2.getFileState(), "removed");
+      assert.equal(buffer2.undo(), false);
     });
 
     it("restores a never-saved path as modified rather than removed", async () => {
@@ -1179,101 +1164,119 @@ describe("TextBuffer IO", () => {
 
       buffer2 = await TextBuffer.deserialize(buffer.serialize());
 
-      expect(buffer2.getPath()).toBe(filePath);
-      expect(buffer2.getText()).toBe("draft text");
-      expect(buffer2.getFileState()).toBe("modified");
-      expect(buffer2.undo()).toBe(true);
-      expect(buffer2.getText()).toBe("");
+      assert.equal(buffer2.getPath(), filePath);
+      assert.equal(buffer2.getText(), "draft text");
+      assert.equal(buffer2.getFileState(), "modified");
+      assert.equal(buffer2.undo(), true);
+      assert.equal(buffer2.getText(), "");
     });
 
-    it("serializes the encoding", async (done) => {
-      const filePath = path.join(__dirname, "fixtures", "win1251.txt");
+    it("serializes the encoding", async () => {
+      const filePath = path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "win1251.txt",
+      );
       buffer = await TextBuffer.load(filePath, { encoding: "WINDOWS-1251" });
       buffer2 = await TextBuffer.deserialize(buffer.serialize());
-      expect(buffer2.getEncoding()).toBe("WINDOWS-1251");
-      expect(buffer2.getText()).toBe("тест 1234 абвгдеёжз");
-      done();
+      assert.equal(buffer2.getEncoding(), "WINDOWS-1251");
+      assert.equal(buffer2.getText(), "тест 1234 абвгдеёжз");
     });
   });
 
   describe("encoding support", () => {
-    it("allows the encoding to be set on creation", async (done) => {
-      const filePath = path.join(__dirname, "fixtures", "win1251.txt");
+    it("allows the encoding to be set on creation", async () => {
+      const filePath = path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "win1251.txt",
+      );
       buffer = await TextBuffer.load(filePath, { encoding: "WINDOWS-1251" });
-      expect(buffer.getEncoding()).toBe("WINDOWS-1251");
-      expect(buffer.getText()).toBe("тест 1234 абвгдеёжз");
-      done();
+      assert.equal(buffer.getEncoding(), "WINDOWS-1251");
+      assert.equal(buffer.getText(), "тест 1234 абвгдеёжз");
     });
 
     describe("when the buffer is modified", () => {
       describe("when the encoding of the buffer is changed", () => {
         beforeEach(async () => {
-          const filePath = path.join(__dirname, "fixtures", "win1251.txt");
+          const filePath = path.join(
+            require("node:path").resolve(__dirname, "../../spec"),
+            "fixtures",
+            "win1251.txt",
+          );
           buffer = await TextBuffer.load(filePath);
         });
 
-        it("does not reload the contents from the disk", (done) => {
+        it("does not reload the contents from the disk", async () => {
           buffer.setText("ch ch changes");
           buffer.setEncoding("win1251");
-          setTimeout(() => {
-            expect(buffer.getText()).toBe("ch ch changes");
-            done();
-          }, 250);
+          await wait(250);
+          assert.equal(buffer.getText(), "ch ch changes");
         });
       });
     });
 
     describe("when the buffer is unmodified", () => {
       describe("when the encoding of the buffer is changed", () => {
-        beforeEach(async (done) => {
-          const filePath = path.join(__dirname, "fixtures", "win1251.txt");
+        beforeEach(async () => {
+          const filePath = path.join(
+            require("node:path").resolve(__dirname, "../../spec"),
+            "fixtures",
+            "win1251.txt",
+          );
           buffer = await TextBuffer.load(filePath);
           // Finish startup reconciliation before the encoding reload owns the buffer.
           await buffer.getFileWatchStartPromise();
-          done();
         });
 
         beforeEach(async () => {
-          expect(buffer.getEncoding()).toBe("utf8");
-          expect(buffer.getText()).not.toBe("тест 1234 абвгдеёжз");
+          assert.equal(buffer.getEncoding(), "utf8");
+          assert.notEqual(buffer.getText(), "тест 1234 абвгдеёжз");
 
           const changed = new Promise((resolve) => buffer.onDidChange(resolve));
           buffer.setEncoding("WINDOWS-1251");
-          expect(buffer.getEncoding()).toBe("WINDOWS-1251");
+          assert.equal(buffer.getEncoding(), "WINDOWS-1251");
           await changed;
         });
 
         it("reloads the contents from the disk", () => {
-          expect(buffer.getText()).toBe("тест 1234 абвгдеёжз");
+          assert.equal(buffer.getText(), "тест 1234 абвгдеёжз");
         });
       });
     });
 
-    it("emits an event when the encoding changes", async (done) => {
-      const filePath = path.join(__dirname, "fixtures", "win1251.txt");
+    it("emits an event when the encoding changes", async () => {
+      const filePath = path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "win1251.txt",
+      );
       const encodingChanges = [];
 
       buffer = await TextBuffer.load(filePath);
       buffer.onDidChangeEncoding((encoding) => encodingChanges.push(encoding));
       buffer.setEncoding("WINDOWS-1251");
-      expect(encodingChanges).toEqual(["WINDOWS-1251"]);
+      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251"]));
 
       buffer.setEncoding("WINDOWS-1251");
-      expect(encodingChanges).toEqual(["WINDOWS-1251"]);
+      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251"]));
 
       buffer2 = new TextBuffer();
       buffer2.onDidChangeEncoding((encoding) => encodingChanges.push(encoding));
       buffer2.setEncoding("WINDOWS-1251");
-      expect(encodingChanges).toEqual(["WINDOWS-1251", "WINDOWS-1251"]);
+      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251", "WINDOWS-1251"]));
 
       buffer2.setEncoding("WINDOWS-1251");
-      expect(encodingChanges).toEqual(["WINDOWS-1251", "WINDOWS-1251"]);
-      done();
+      assert.ok(isEqual(encodingChanges, ["WINDOWS-1251", "WINDOWS-1251"]));
     });
 
     describe("when a buffer's encoding is changed", () => {
       beforeEach(async () => {
-        const filePath = path.join(__dirname, "fixtures", "win1251.txt");
+        const filePath = path.join(
+          require("node:path").resolve(__dirname, "../../spec"),
+          "fixtures",
+          "win1251.txt",
+        );
         buffer = await TextBuffer.load(filePath);
         // Finish startup reconciliation before the encoding reload owns the buffer.
         await buffer.getFileWatchStartPromise();
@@ -1284,7 +1287,7 @@ describe("TextBuffer IO", () => {
 
       it("does not push the encoding change onto the undo stack", () => {
         buffer.undo();
-        expect(buffer.getText()).toBe("тест 1234 абвгдеёжз");
+        assert.equal(buffer.getText(), "тест 1234 абвгдеёжз");
       });
     });
   });
@@ -1292,31 +1295,34 @@ describe("TextBuffer IO", () => {
   describe("when the file changes on disk", () => {
     let filePath;
 
-    beforeEach(async (done) => {
+    beforeEach(async () => {
       filePath = temp.openSync("lumine").path;
       fs.writeFileSync(filePath, "abcde");
       buffer = await TextBuffer.load(filePath);
       // The watcher arms asynchronously; wait for it so external writes below
       // are reliably observed.
       await buffer.getFileWatchStartPromise();
-      done();
     });
 
-    it("enters conflicted if the buffer is modified", async (done) => {
+    it("enters conflicted if the buffer is modified", async () => {
+      const finished = Promise.withResolvers();
+
       buffer.append("f");
-      expect(buffer.getText()).toBe("abcdef");
-      expect(buffer.getFileState()).toBe("modified");
+      assert.equal(buffer.getText(), "abcdef");
+      assert.equal(buffer.getFileState(), "modified");
 
       fs.writeFileSync(buffer.getPath(), "  abc");
 
       const subscription = buffer.onDidChangeFileState((fileState) => {
         if (fileState === "conflicted") {
           subscription.dispose();
-          expect(buffer.getText()).toBe("abcdef");
-          expect(buffer.getFileState()).toBe("conflicted");
-          done();
+          assert.equal(buffer.getText(), "abcdef");
+          assert.equal(buffer.getFileState(), "conflicted");
+          finished.resolve();
         }
       });
+
+      await finished.promise;
     });
 
     for (const changedText of ["abc", "abcdef"]) {
@@ -1332,12 +1338,14 @@ describe("TextBuffer IO", () => {
           "changed disk length reported as a conflict",
         );
 
-        expect(buffer.getText()).toBe("abcde local");
-        expect(reloads).toEqual([]);
+        assert.equal(buffer.getText(), "abcde local");
+        assert.ok(isEqual(reloads, []));
       });
     }
 
-    it("enters conflicted if the buffer is modified and backed by a custom file", async (done) => {
+    it("enters conflicted if the buffer is modified and backed by a custom file", async () => {
+      const finished = Promise.withResolvers();
+
       fs.writeFileSync(buffer.getPath(), "abcde");
       const file = new ReverseCaseFile(filePath);
       buffer.setFile(file);
@@ -1347,23 +1355,27 @@ describe("TextBuffer IO", () => {
       await wait(process.env.CI ? 500 : 200);
 
       buffer.append("f");
-      expect(buffer.getText()).toBe("abcdef");
-      expect(buffer.getFileState()).toBe("modified");
+      assert.equal(buffer.getText(), "abcdef");
+      assert.equal(buffer.getFileState(), "modified");
 
       const subscription = buffer.onDidChangeFileState((fileState) => {
         if (fileState === "conflicted") {
           subscription.dispose();
-          expect(buffer.getText()).toBe("abcdef");
-          expect(buffer.getFileState()).toBe("conflicted");
-          done();
+          assert.equal(buffer.getText(), "abcdef");
+          assert.equal(buffer.getFileState(), "conflicted");
+          finished.resolve();
         }
       });
 
       fs.writeFileSync(buffer.getPath(), "  abc");
+
+      await finished.promise;
     });
 
-    it("updates the buffer and its markers and notifies change observers if the buffer is unmodified", async (done) => {
-      expect(buffer.getText()).toEqual("abcde");
+    it("updates the buffer and its markers and notifies change observers if the buffer is unmodified", async () => {
+      const finished = Promise.withResolvers();
+
+      assert.deepEqual(buffer.getText(), "abcde");
 
       const newTextSuffix = "!".repeat(1024);
       const newText = " abc" + newTextSuffix;
@@ -1371,7 +1383,7 @@ describe("TextBuffer IO", () => {
       const events = [];
       buffer.onWillReload((_event) => events.push(["will-reload"]));
       buffer.onWillChange(() => {
-        expect(buffer.getText()).toEqual("abcde");
+        assert.deepEqual(buffer.getText(), "abcde");
         events.push(["will-change"]);
       });
       buffer.onDidChange((event) => events.push(["did-change", event]));
@@ -1385,15 +1397,16 @@ describe("TextBuffer IO", () => {
       const subscription = buffer.onDidReload(() => {
         subscription.dispose();
 
-        expect(buffer.getFileState()).toBe("unmodified");
-        expect(buffer.getText()).toBe(newText);
+        assert.equal(buffer.getFileState(), "unmodified");
+        assert.equal(buffer.getText(), newText);
 
-        expect(markerB.getRange()).toEqual(Range(Point(0, 2), Point(0, 3)));
-        expect(markerD.getRange()).toEqual(Range(Point(0, 4), Point(0, newText.length)));
-        expect(markerB.isValid()).toBe(true);
-        expect(markerD.isValid()).toBe(false);
+        assert.ok(isEqual(markerB.getRange(), Range(Point(0, 2), Point(0, 3))));
+        assert.ok(isEqual(markerD.getRange(), Range(Point(0, 4), Point(0, newText.length))));
+        assert.equal(markerB.isValid(), true);
+        assert.equal(markerD.isValid(), false);
 
-        expect(toPlainObject(events)).toEqual(
+        assert.deepEqual(
+          toPlainObject(events),
           toPlainObject([
             ["will-reload"],
             ["will-change"],
@@ -1423,11 +1436,15 @@ describe("TextBuffer IO", () => {
           ]),
         );
 
-        done();
+        finished.resolve();
       });
+
+      await finished.promise;
     });
 
-    it("passes the smallest possible change event to onDidChange listeners", async (done) => {
+    it("passes the smallest possible change event to onDidChange listeners", async () => {
+      const finished = Promise.withResolvers();
+
       fs.writeFileSync(buffer.getPath(), "abc de ");
 
       const events = [];
@@ -1437,9 +1454,10 @@ describe("TextBuffer IO", () => {
       const subscription = buffer.onDidReload(() => {
         subscription.dispose();
 
-        expect(buffer.getText()).toBe("abc de ");
+        assert.equal(buffer.getText(), "abc de ");
 
-        expect(toPlainObject(events)).toEqual(
+        assert.deepEqual(
+          toPlainObject(events),
           toPlainObject([
             ["will-change"],
             [
@@ -1467,8 +1485,10 @@ describe("TextBuffer IO", () => {
           ]),
         );
 
-        done();
+        finished.resolve();
       });
+
+      await finished.promise;
     });
 
     it("does nothing when the file is rewritten with the same contents", async () => {
@@ -1482,16 +1502,16 @@ describe("TextBuffer IO", () => {
 
       // Wait for the watcher (or the arm-time reconcile) to process the write.
       await wait(buffer.fileChangeDelay + 250);
-      expect(buffer.getText()).toBe("abcde");
-      expect(events.length).toBe(0);
+      assert.equal(buffer.getText(), "abcde");
+      assert.equal(events.length, 0);
     });
 
-    it("reports a conflict when the buffer is edited during an automatic reload", async () => {
+    it("reports a conflict when the buffer is edited during an automatic reload", async (t) => {
       const controlledFile = new ControlledFile(filePath);
       buffer.setFile(controlledFile);
 
       const controlledLoad = pauseNextNativeLoad(buffer);
-      const loadSpy = spyOn(buffer, "load").and.callThrough();
+      const loadSpy = t.mock.method(buffer, "load");
       const events = [];
       buffer.onDidChangeFileState((fileState) => {
         if (fileState === "conflicted") events.push("conflicted");
@@ -1502,27 +1522,27 @@ describe("TextBuffer IO", () => {
       controlledFile.emitDidChange();
       await controlledLoad.started;
 
-      const automaticLoad = loadSpy.calls.mostRecent().returnValue;
+      const automaticLoad = loadSpy.mock.calls.at(-1).result;
       buffer.append("f");
       controlledLoad.release();
       await automaticLoad;
 
-      expect(events).toEqual(["conflicted"]);
-      expect(buffer.getText()).toBe("abcdef");
-      expect(buffer.getFileState()).toBe("conflicted");
+      assert.ok(isEqual(events, ["conflicted"]));
+      assert.equal(buffer.getText(), "abcdef");
+      assert.equal(buffer.getFileState(), "conflicted");
 
-      expect(buffer.undo()).toBe(true);
-      expect(buffer.getText()).toBe("abcde");
-      expect(buffer.getFileState()).toBe("conflicted");
-      expect(buffer.undo()).toBe(false);
+      assert.equal(buffer.undo(), true);
+      assert.equal(buffer.getText(), "abcde");
+      assert.equal(buffer.getFileState(), "conflicted");
+      assert.equal(buffer.undo(), false);
     });
 
-    it("does not report a conflict when the disk still matches the base after a cancelled reload", async () => {
+    it("does not report a conflict when the disk still matches the base after a cancelled reload", async (t) => {
       const controlledFile = new ControlledFile(filePath);
       buffer.setFile(controlledFile);
 
       const controlledLoad = pauseNextNativeLoad(buffer);
-      const loadSpy = spyOn(buffer, "load").and.callThrough();
+      const loadSpy = t.mock.method(buffer, "load");
       const events = [];
       buffer.onDidChangeFileState((fileState) => {
         if (fileState === "conflicted") events.push("conflicted");
@@ -1533,17 +1553,17 @@ describe("TextBuffer IO", () => {
       controlledFile.emitDidChange();
       await controlledLoad.started;
 
-      const automaticLoad = loadSpy.calls.mostRecent().returnValue;
+      const automaticLoad = loadSpy.mock.calls.at(-1).result;
       buffer.append("f");
       controlledLoad.release();
       await automaticLoad;
 
-      expect(events).toEqual([]);
-      expect(buffer.getText()).toBe("abcdef");
-      expect(buffer.getFileState()).toBe("modified");
+      assert.ok(isEqual(events, []));
+      assert.equal(buffer.getText(), "abcdef");
+      assert.equal(buffer.getFileState(), "modified");
     });
 
-    it("does not fire duplicate change events when multiple changes happen on disk", async () => {
+    it("does not fire duplicate change events when multiple changes happen on disk", async (t) => {
       // Drive the file notifications explicitly. The native file observation integration
       // is covered separately; this spec needs to control exactly when each
       // debounced load begins so it can exercise overlapping loads without
@@ -1567,7 +1587,7 @@ describe("TextBuffer IO", () => {
       const originalLoad = buffer.buffer.load;
       const pendingLoads = [];
       let resolveLoadStarted;
-      spyOn(TextStore.prototype, "load").and.callFake(function (pathToLoad, ...args) {
+      t.mock.method(TextStore.prototype, "load", function (pathToLoad, ...args) {
         const pathToLoadCopy = temp.openSync("lumine").path;
         fs.writeFileSync(pathToLoadCopy, fs.readFileSync(pathToLoad));
         const loadStarted = resolveLoadStarted;
@@ -1607,21 +1627,20 @@ describe("TextBuffer IO", () => {
       }
       await changed;
 
-      expect(buffer.getText()).toBe("abcdef");
-      expect(changeEvents).toEqual(["will-change", "did-change"]);
+      assert.equal(buffer.getText(), "abcdef");
+      assert.ok(isEqual(changeEvents, ["will-change", "did-change"]));
     });
   });
 
   describe("when the file is deleted", () => {
     let filePath;
 
-    beforeEach(async (done) => {
+    beforeEach(async () => {
       filePath = path.join(temp.mkdirSync(), "file-to-delete");
       fs.writeFileSync(filePath, "delete me");
       buffer = await TextBuffer.load(filePath);
       filePath = buffer.getPath(); // symlinks may have been converted
       await buffer.getFileWatchStartPromise();
-      done();
     });
 
     function recreateFile(contents) {
@@ -1642,9 +1661,9 @@ describe("TextBuffer IO", () => {
         fs.removeSync(filePath);
         await removed;
 
-        expect(buffer.getPath()).toBe(filePath);
-        expect(buffer.getFileState()).toBe("removed");
-        expect(buffer.isDestroyed()).toBe(false);
+        assert.equal(buffer.getPath(), filePath);
+        assert.equal(buffer.getFileState(), "removed");
+        assert.equal(buffer.isDestroyed(), false);
       });
     }
 
@@ -1654,7 +1673,7 @@ describe("TextBuffer IO", () => {
       const removed = fileStatePromise(buffer, "removed");
       fs.removeSync(filePath);
       await removed;
-      expect(states).toEqual(["removed"]);
+      assert.ok(isEqual(states, ["removed"]));
     });
 
     for (const recreatedText of ["delete me", "recreated on disk"]) {
@@ -1676,20 +1695,23 @@ describe("TextBuffer IO", () => {
           "recreated clean file reconciled",
         );
 
-        expect(states).toEqual(["removed", "unmodified"]);
-        expect(reloads).toEqual(recreatedText === "delete me" ? [] : ["will-reload", "did-reload"]);
+        assert.ok(isEqual(states, ["removed", "unmodified"]));
+        assert.deepEqual(
+          reloads,
+          recreatedText === "delete me" ? [] : ["will-reload", "did-reload"],
+        );
 
         fs.writeFileSync(filePath, "changed after recreation");
         await conditionPromise(
           () => buffer.getText() === "changed after recreation",
           "recreated file still watched",
         );
-        expect(buffer.getFileState()).toBe("unmodified");
+        assert.equal(buffer.getFileState(), "unmodified");
 
         const removedAgain = fileStatePromise(buffer, "removed");
         fs.removeSync(filePath);
         await removedAgain;
-        expect(states).toEqual(["removed", "unmodified", "removed"]);
+        assert.ok(isEqual(states, ["removed", "unmodified", "removed"]));
       });
     }
 
@@ -1701,7 +1723,7 @@ describe("TextBuffer IO", () => {
         fs.removeSync(filePath);
         await removed;
         buffer.setText("unsaved after deletion");
-        expect(buffer.getFileState()).toBe("removed");
+        assert.equal(buffer.getFileState(), "removed");
 
         const states = [];
         const reloads = [];
@@ -1715,9 +1737,9 @@ describe("TextBuffer IO", () => {
           "recreated modified file reconciled",
         );
 
-        expect(buffer.getText()).toBe("unsaved after deletion");
-        expect(states).toEqual([expectedState]);
-        expect(reloads).toEqual([]);
+        assert.equal(buffer.getText(), "unsaved after deletion");
+        assert.ok(isEqual(states, [expectedState]));
+        assert.ok(isEqual(reloads, []));
 
         // Returning the disk to the base contents clears a conflict without
         // reloading or replacing the user's unsaved text.
@@ -1727,29 +1749,33 @@ describe("TextBuffer IO", () => {
             () => buffer.getFileState() === "modified",
             "recreated file conflict resolved",
           );
-          expect(states).toEqual(["conflicted", "modified"]);
-          expect(buffer.getText()).toBe("unsaved after deletion");
-          expect(reloads).toEqual([]);
+          assert.ok(isEqual(states, ["conflicted", "modified"]));
+          assert.equal(buffer.getText(), "unsaved after deletion");
+          assert.ok(isEqual(reloads, []));
         }
       });
     }
 
-    it("resumes watching of the file when it is re-saved", async (done) => {
+    it("resumes watching of the file when it is re-saved", async () => {
+      const finished = Promise.withResolvers();
+
       if (process.env.LUMINE_FILE_WATCH_TRACE) console.error("FILE_WATCH_SPEC_RESAVE", filePath);
       const removed = fileStatePromise(buffer, "removed");
       fs.removeSync(filePath);
       await removed;
       await buffer.save();
-      expect(fs.existsSync(buffer.getPath())).toBeTruthy();
-      expect(buffer.getFileState()).toBe("unmodified");
+      assert.ok(fs.existsSync(buffer.getPath()));
+      assert.equal(buffer.getFileState(), "unmodified");
 
       buffer.onDidChange(() => {
-        expect(buffer.getText()).toBe("moo");
-        done();
+        assert.equal(buffer.getText(), "moo");
+        finished.resolve();
       });
       await buffer.getFileWatchStartPromise();
       await wait(process.env.CI ? 200 : 20);
       fs.writeFileSync(filePath, "moo");
+
+      await finished.promise;
     });
   });
 });
@@ -1813,7 +1839,7 @@ function pauseNextNativeLoad(buffer) {
     resolveLoadStarted = resolve;
   });
 
-  spyOn(TextStore.prototype, "load").and.callFake(function (pathToLoad, ...args) {
+  testMocks.method(TextStore.prototype, "load", function (pathToLoad, ...args) {
     const pathToLoadCopy = temp.openSync("lumine").path;
     fs.writeFileSync(pathToLoadCopy, fs.readFileSync(pathToLoad));
 

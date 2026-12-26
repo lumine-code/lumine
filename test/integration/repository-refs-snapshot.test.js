@@ -1,13 +1,15 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
 const temp = require("@lumine-code/fs-temp").track();
 
-const { EMPTY_REFS_SNAPSHOT, parseRefsSnapshot } = require("../src/repository-refs-snapshot");
-const GitRepositoryRefsProvider = require("../src/git-repository-refs-provider");
-const GitRepositoryOperationProvider = require("../src/git-repository-operation-provider");
-const GitRepository = require("../src/git-repository");
-const { discoverRepositoryDescriptorAsync } = require("../src/git-repository-descriptor");
+const { EMPTY_REFS_SNAPSHOT, parseRefsSnapshot } = require("../../src/repository-refs-snapshot");
+const GitRepositoryRefsProvider = require("../../src/git-repository-refs-provider");
+const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
+const GitRepository = require("../../src/git-repository");
+const { discoverRepositoryDescriptorAsync } = require("../../src/git-repository-descriptor");
 
 function refRecord({
   ref,
@@ -77,38 +79,38 @@ async function runFixtureGit(provider, args, workingDirectory, options) {
 describe("repository refs snapshot", () => {
   describe("parseRefsSnapshot", () => {
     it("starts from an immutable uninitialized snapshot", () => {
-      expect(EMPTY_REFS_SNAPSHOT.initialized).toBe(false);
-      expect(EMPTY_REFS_SNAPSHOT.generation).toBe(0);
-      expect(Object.isFrozen(EMPTY_REFS_SNAPSHOT)).toBe(true);
-      expect(Object.isFrozen(EMPTY_REFS_SNAPSHOT.branches)).toBe(true);
+      assert.equal(EMPTY_REFS_SNAPSHOT.initialized, false);
+      assert.equal(EMPTY_REFS_SNAPSHOT.generation, 0);
+      assert.equal(Object.isFrozen(EMPTY_REFS_SNAPSHOT), true);
+      assert.equal(Object.isFrozen(EMPTY_REFS_SNAPSHOT.branches), true);
     });
 
     it("parses a named head and freezes the result", () => {
       const snapshot = parseRefsSnapshot(rawBundle(), { generation: 3 });
 
-      expect(snapshot.initialized).toBe(true);
-      expect(snapshot.generation).toBe(3);
-      expect(snapshot.head.name).toBe("main");
-      expect(snapshot.head.ref).toBe("refs/heads/main");
-      expect(snapshot.head.oid).toBe("1111111111111111111111111111111111111111");
-      expect(snapshot.head.detached).toBe(false);
-      expect(snapshot.head.unborn).toBe(false);
-      expect(Object.isFrozen(snapshot)).toBe(true);
-      expect(Object.isFrozen(snapshot.head)).toBe(true);
-      expect(Object.isFrozen(snapshot.branches)).toBe(true);
+      assert.equal(snapshot.initialized, true);
+      assert.equal(snapshot.generation, 3);
+      assert.equal(snapshot.head.name, "main");
+      assert.equal(snapshot.head.ref, "refs/heads/main");
+      assert.equal(snapshot.head.oid, "1111111111111111111111111111111111111111");
+      assert.equal(snapshot.head.detached, false);
+      assert.equal(snapshot.head.unborn, false);
+      assert.equal(Object.isFrozen(snapshot), true);
+      assert.equal(Object.isFrozen(snapshot.head), true);
+      assert.equal(Object.isFrozen(snapshot.branches), true);
     });
 
     it("recognizes detached and unborn heads exactly", () => {
       const detached = parseRefsSnapshot(rawBundle({ symbolicHead: "" }));
-      expect(detached.head.detached).toBe(true);
-      expect(detached.head.name).toBeNull();
-      expect(detached.head.unborn).toBe(false);
+      assert.equal(detached.head.detached, true);
+      assert.equal(detached.head.name, null);
+      assert.equal(detached.head.unborn, false);
 
       const unborn = parseRefsSnapshot(rawBundle({ headOid: "" }));
-      expect(unborn.head.unborn).toBe(true);
-      expect(unborn.head.oid).toBeNull();
-      expect(unborn.head.name).toBe("main");
-      expect(unborn.head.detached).toBe(false);
+      assert.equal(unborn.head.unborn, true);
+      assert.equal(unborn.head.oid, null);
+      assert.equal(unborn.head.name, "main");
+      assert.equal(unborn.head.detached, false);
     });
 
     it("classifies branches with every upstream tracking state", () => {
@@ -143,33 +145,30 @@ describe("repository refs snapshot", () => {
 
       const { branches } = parseRefsSnapshot(rawBundle({ forEachRef }));
 
-      expect(branches.map((branch) => branch.name)).toEqual([
-        "main",
-        "feature",
-        "orphaned",
-        "local-only",
-      ]);
-      expect(branches[0].isHead).toBe(true);
-      expect(branches[0].upstream).toEqual(
-        jasmine.objectContaining({ name: "origin/main", ahead: 0, behind: 0, gone: false }),
+      assert.deepEqual(
+        branches.map((branch) => branch.name),
+        ["main", "feature", "orphaned", "local-only"],
       );
-      expect(branches[1].isHead).toBe(false);
-      expect(branches[1].upstream).toEqual(
-        jasmine.objectContaining({ ahead: 2, behind: 1, gone: false }),
-      );
-      expect(branches[2].upstream.gone).toBe(true);
-      expect(branches[3].upstream).toBeNull();
+      assert.equal(branches[0].isHead, true);
+      assert.partialDeepStrictEqual(branches[0].upstream, {
+        name: "origin/main",
+        ahead: 0,
+        behind: 0,
+        gone: false,
+      });
+      assert.equal(branches[1].isHead, false);
+      assert.partialDeepStrictEqual(branches[1].upstream, { ahead: 2, behind: 1, gone: false });
+      assert.equal(branches[2].upstream.gone, true);
+      assert.equal(branches[3].upstream, null);
 
       // Push tracking is parsed independently of upstream.
-      expect(branches[0].push).toBeNull();
-      expect(branches[1].push).toEqual(
-        jasmine.objectContaining({
-          ref: "refs/remotes/fork/feature",
-          name: "fork/feature",
-        }),
-      );
-      expect(branches[1].push.ahead).toBeUndefined();
-      expect(branches[3].push).toBeNull();
+      assert.equal(branches[0].push, null);
+      assert.partialDeepStrictEqual(branches[1].push, {
+        ref: "refs/remotes/fork/feature",
+        name: "fork/feature",
+      });
+      assert.equal(branches[1].push.ahead, undefined);
+      assert.equal(branches[3].push, null);
     });
 
     it("derives auxiliary ref names with Git lstrip semantics", () => {
@@ -192,8 +191,8 @@ describe("repository refs snapshot", () => {
 
       const { branches } = parseRefsSnapshot(rawBundle({ forEachRef, upstreamRefs, pushRefs }));
 
-      expect(branches[0].upstream.name).toBe("");
-      expect(branches[0].push.name).toBe("origin/main");
+      assert.equal(branches[0].upstream.name, "");
+      assert.equal(branches[0].push.name, "origin/main");
 
       const staleUpstreamRefs = upstreamRefs.replace(
         "1111111111111111111111111111111111111111",
@@ -202,7 +201,7 @@ describe("repository refs snapshot", () => {
       const stale = parseRefsSnapshot(
         rawBundle({ forEachRef, upstreamRefs: staleUpstreamRefs, pushRefs }),
       );
-      expect(stale.branches[0].upstream).toBeNull();
+      assert.equal(stale.branches[0].upstream, null);
       const stalePushRefs = pushRefs.replace(
         "1111111111111111111111111111111111111111",
         "2222222222222222222222222222222222222222",
@@ -210,7 +209,7 @@ describe("repository refs snapshot", () => {
       const stalePush = parseRefsSnapshot(
         rawBundle({ forEachRef, upstreamRefs, pushRefs: stalePushRefs }),
       );
-      expect(stalePush.branches[0].push).toBeNull();
+      assert.equal(stalePush.branches[0].push, null);
     });
 
     it("distinguishes annotated tags from lightweight tags", () => {
@@ -267,20 +266,20 @@ describe("repository refs snapshot", () => {
 
       const { tags } = parseRefsSnapshot(rawBundle({ forEachRef, tagObjects, commitMetadata }));
 
-      expect(tags[0].annotated).toBe(true);
-      expect(tags[0].targetOid).toBe("3333333333333333333333333333333333333333");
-      expect(tags[0].lastCommit).toEqual({
+      assert.equal(tags[0].annotated, true);
+      assert.equal(tags[0].targetOid, "3333333333333333333333333333333333333333");
+      assert.deepEqual(tags[0].lastCommit, {
         oid: "3333333333333333333333333333333333333333",
         parents: ["1111111111111111111111111111111111111111"],
         authorName: "Commit Author",
         committerDate: new Date(1710000000 * 1000),
         subject: "Release commit",
       });
-      expect(tags[1].annotated).toBe(false);
-      expect(tags[1].targetOid).toBe("4444444444444444444444444444444444444444");
-      expect(tags[1].lastCommit.authorName).toBe("Commit Author");
-      expect(Object.isFrozen(tags[0].lastCommit)).toBe(true);
-      expect(Object.isFrozen(tags[0].lastCommit.parents)).toBe(true);
+      assert.equal(tags[1].annotated, false);
+      assert.equal(tags[1].targetOid, "4444444444444444444444444444444444444444");
+      assert.equal(tags[1].lastCommit.authorName, "Commit Author");
+      assert.equal(Object.isFrozen(tags[0].lastCommit), true);
+      assert.equal(Object.isFrozen(tags[0].lastCommit.parents), true);
     });
 
     it("classifies remote branches and the origin/HEAD symref", () => {
@@ -296,10 +295,10 @@ describe("repository refs snapshot", () => {
 
       const { remoteBranches } = parseRefsSnapshot(rawBundle({ forEachRef }));
 
-      expect(remoteBranches[0].symrefTarget).toBe("refs/remotes/origin/main");
-      expect(remoteBranches[0].remoteName).toBe("origin");
-      expect(remoteBranches[1].symrefTarget).toBeNull();
-      expect(remoteBranches[2].remoteName).toBe("fork");
+      assert.equal(remoteBranches[0].symrefTarget, "refs/remotes/origin/main");
+      assert.equal(remoteBranches[0].remoteName, "origin");
+      assert.equal(remoteBranches[1].symrefTarget, null);
+      assert.equal(remoteBranches[2].remoteName, "fork");
     });
 
     it("merges fetch and push URLs per remote", () => {
@@ -313,7 +312,7 @@ describe("repository refs snapshot", () => {
 
       const snapshot = parseRefsSnapshot(rawBundle({ remotes }));
 
-      expect(snapshot.remotes).toEqual([
+      assert.deepEqual(snapshot.remotes, [
         {
           name: "origin",
           fetchUrl: "https://example.com/fetch.git",
@@ -342,18 +341,21 @@ describe("repository refs snapshot", () => {
 
       const snapshot = parseRefsSnapshot(rawBundle({ worktrees }));
 
-      expect(snapshot.worktrees.length).toBe(3);
-      expect(snapshot.worktrees[0]).toEqual(
-        jasmine.objectContaining({ path: "/repos/main", branch: "refs/heads/main" }),
-      );
-      expect(snapshot.worktrees[1]).toEqual(
-        jasmine.objectContaining({ detached: true, locked: true, lockedReason: "being repaired" }),
-      );
-      expect(snapshot.worktrees[2].bare).toBe(true);
+      assert.equal(snapshot.worktrees.length, 3);
+      assert.partialDeepStrictEqual(snapshot.worktrees[0], {
+        path: "/repos/main",
+        branch: "refs/heads/main",
+      });
+      assert.partialDeepStrictEqual(snapshot.worktrees[1], {
+        detached: true,
+        locked: true,
+        lockedReason: "being repaired",
+      });
+      assert.equal(snapshot.worktrees[2].bare, true);
     });
 
     it("rejects malformed for-each-ref records", () => {
-      expect(() => parseRefsSnapshot(rawBundle({ forEachRef: "refs/heads/main\0main" }))).toThrow();
+      assert.throws(() => parseRefsSnapshot(rawBundle({ forEachRef: "refs/heads/main\0main" })));
     });
   });
 
@@ -371,14 +373,14 @@ describe("repository refs snapshot", () => {
 
       const forEachRefArgs = calls.find((args) => args.includes("for-each-ref"));
       const format = forEachRefArgs.find((argument) => argument.startsWith("--format="));
-      expect(format).toContain("%(refname)");
-      expect(format).not.toContain("%(upstream)");
-      expect(format).not.toContain("%(push)");
-      expect(format).not.toContain(":short)");
+      assert.ok(format.includes("%(refname)"));
+      assert.ok(!format.includes("%(upstream)"));
+      assert.ok(!format.includes("%(push)"));
+      assert.ok(!format.includes(":short)"));
       const refCalls = calls.filter((args) => args.includes("for-each-ref"));
-      expect(refCalls.length).toBe(1);
-      expect(format).not.toContain("%(objecttype)");
-      expect(format).not.toContain("%(parent)");
+      assert.equal(refCalls.length, 1);
+      assert.ok(!format.includes("%(objecttype)"));
+      assert.ok(!format.includes("%(parent)"));
     });
 
     it("batches commit metadata and tag peeling by unique object id", async () => {
@@ -403,14 +405,14 @@ describe("repository refs snapshot", () => {
       await refsProvider.getRefs("repository");
 
       const logCall = calls.find(({ args }) => args.includes("log"));
-      expect(logCall.stdin).toBe(`${oid}\n`);
-      expect(logCall.args).toContain("--ignore-missing");
-      expect(logCall.args).toContain("--no-show-signature");
-      expect(logCall.args).toContain("--no-decorate");
-      expect(logCall.args).toContain("--no-use-mailmap");
-      expect(logCall.args).toContain("--encoding=UTF-8");
+      assert.equal(logCall.stdin, `${oid}\n`);
+      assert.ok(logCall.args.includes("--ignore-missing"));
+      assert.ok(logCall.args.includes("--no-show-signature"));
+      assert.ok(logCall.args.includes("--no-decorate"));
+      assert.ok(logCall.args.includes("--no-use-mailmap"));
+      assert.ok(logCall.args.includes("--encoding=UTF-8"));
       const catFileCall = calls.find(({ args }) => args.includes("cat-file"));
-      expect(catFileCall.stdin).toBe(`${oid} raw:${oid}\n${oid}^{} peeled:${oid}\n`);
+      assert.equal(catFileCall.stdin, `${oid} raw:${oid}\n${oid}^{} peeled:${oid}\n`);
     });
 
     it("queries configured upstreams and possible push targets separately", async () => {
@@ -444,22 +446,22 @@ describe("repository refs snapshot", () => {
       await refsProvider.getRefs("repository");
 
       const refCalls = calls.filter(({ args }) => args.includes("for-each-ref"));
-      expect(refCalls.length).toBe(3);
+      assert.equal(refCalls.length, 3);
       const upstreamCall = refCalls.find(({ args }) =>
         args.some(
           (argument) =>
             argument.startsWith("--format=") && argument.includes("%(upstream:track,nobracket)"),
         ),
       );
-      expect(upstreamCall.stdin).toBeUndefined();
-      expect(upstreamCall.args).toContain("refs/heads/topic.with.dots");
-      expect(upstreamCall.args).not.toContain("--stdin");
-      expect(upstreamCall.args.join(" ")).toContain("%(upstream:track,nobracket)");
+      assert.equal(upstreamCall.stdin, undefined);
+      assert.ok(upstreamCall.args.includes("refs/heads/topic.with.dots"));
+      assert.ok(!upstreamCall.args.includes("--stdin"));
+      assert.ok(upstreamCall.args.join(" ").includes("%(upstream:track,nobracket)"));
       const pushCall = refCalls.find(({ args }) =>
         args.some((argument) => argument.startsWith("--format=") && argument.includes("%(push)")),
       );
-      expect(pushCall.args.join(" ")).toContain("%(push)");
-      expect(pushCall.args.join(" ")).not.toContain("%(push:track");
+      assert.ok(pushCall.args.join(" ").includes("%(push)"));
+      assert.ok(!pushCall.args.join(" ").includes("%(push:track"));
     });
 
     it("skips all-branch push resolution when push.default is nothing", async () => {
@@ -487,7 +489,7 @@ describe("repository refs snapshot", () => {
 
       await refsProvider.getRefs("repository");
 
-      expect(
+      assert.equal(
         calls.some(
           (args) =>
             args.includes("for-each-ref") &&
@@ -495,7 +497,8 @@ describe("repository refs snapshot", () => {
               (argument) => argument.startsWith("--format=") && argument.includes("%(push)"),
             ),
         ),
-      ).toBe(false);
+        false,
+      );
     });
 
     it("falls back to one heads scan before configured upstream arguments grow too large", async () => {
@@ -528,8 +531,11 @@ describe("repository refs snapshot", () => {
               argument.startsWith("--format=") && argument.includes("%(upstream:track,nobracket)"),
           ),
       );
-      expect(upstreamCall.filter((argument) => argument === "refs/heads")).toEqual(["refs/heads"]);
-      expect(upstreamCall).not.toContain(`refs/heads/${branchNames[0]}`);
+      assert.deepEqual(
+        upstreamCall.filter((argument) => argument === "refs/heads"),
+        ["refs/heads"],
+      );
+      assert.ok(!upstreamCall.includes(`refs/heads/${branchNames[0]}`));
     });
 
     it("reads refs, remotes, worktrees, and head state from a real repository", async () => {
@@ -590,72 +596,67 @@ describe("repository refs snapshot", () => {
       const refsProvider = new GitRepositoryRefsProvider();
       const snapshot = parseRefsSnapshot(await refsProvider.getRefs(workingDirectory));
 
-      expect(snapshot.head.name).toBe("main");
-      expect(snapshot.head.detached).toBe(false);
-      expect(snapshot.head.unborn).toBe(false);
-      expect(snapshot.head.oid).toMatch(/^[0-9a-f]{40}$/);
+      assert.equal(snapshot.head.name, "main");
+      assert.equal(snapshot.head.detached, false);
+      assert.equal(snapshot.head.unborn, false);
+      assert.match(snapshot.head.oid, /^[0-9a-f]{40}$/);
 
       const branchNames = snapshot.branches.map((branch) => branch.name).sort();
-      expect(branchNames).toEqual(["feature", "main"]);
+      assert.deepEqual(branchNames, ["feature", "main"]);
       const mainBranch = snapshot.branches.find((branch) => branch.ref === "refs/heads/main");
       const featureBranch = snapshot.branches.find((branch) => branch.ref === "refs/heads/feature");
-      expect(mainBranch.isHead).toBe(true);
-      expect(mainBranch.upstream).toEqual(
-        jasmine.objectContaining({
-          ref: "refs/remotes/origin/main",
-          name: "origin/main",
-          ahead: 0,
-          behind: 0,
-          gone: false,
-        }),
-      );
-      expect(mainBranch.push).toEqual(
-        jasmine.objectContaining({ ref: "refs/remotes/origin/main", name: "origin/main" }),
-      );
-      expect(featureBranch.upstream).toEqual(
-        jasmine.objectContaining({
-          ref: "refs/heads/main",
-          name: "main",
-          ahead: 0,
-          behind: 0,
-          gone: false,
-        }),
-      );
-      expect(featureBranch.push).toEqual(
-        jasmine.objectContaining({
-          ref: "refs/remotes/origin/feature",
-          name: "origin/feature",
-        }),
-      );
-      expect(featureBranch.push.gone).toBeUndefined();
+      assert.equal(mainBranch.isHead, true);
+      assert.partialDeepStrictEqual(mainBranch.upstream, {
+        ref: "refs/remotes/origin/main",
+        name: "origin/main",
+        ahead: 0,
+        behind: 0,
+        gone: false,
+      });
+      assert.partialDeepStrictEqual(mainBranch.push, {
+        ref: "refs/remotes/origin/main",
+        name: "origin/main",
+      });
+      assert.partialDeepStrictEqual(featureBranch.upstream, {
+        ref: "refs/heads/main",
+        name: "main",
+        ahead: 0,
+        behind: 0,
+        gone: false,
+      });
+      assert.partialDeepStrictEqual(featureBranch.push, {
+        ref: "refs/remotes/origin/feature",
+        name: "origin/feature",
+      });
+      assert.equal(featureBranch.push.gone, undefined);
 
       // The full ref is the stable identity. A branch and tag with the same
       // display name remain distinct without Git's quadratic ambiguity scan.
       const featureTag = snapshot.tags.find((tag) => tag.ref === "refs/tags/feature");
-      expect(featureBranch.name).toBe("feature");
-      expect(featureTag.name).toBe("feature");
-      expect(featureBranch.ref).not.toBe(featureTag.ref);
+      assert.equal(featureBranch.name, "feature");
+      assert.equal(featureTag.name, "feature");
+      assert.notEqual(featureBranch.ref, featureTag.ref);
 
       const annotated = snapshot.tags.find((tag) => tag.name === "v1");
-      expect(annotated.annotated).toBe(true);
-      expect(annotated.targetOid).toBe(snapshot.head.oid);
-      expect(annotated.oid).not.toBe(annotated.targetOid);
-      expect(annotated.lastCommit.oid).toBe(snapshot.head.oid);
-      expect(annotated.lastCommit.authorName).toBe("Lumine Specs");
-      expect(annotated.lastCommit.subject).toBe("Initial café");
-      expect(annotated.lastCommit.committerDate instanceof Date).toBe(true);
+      assert.equal(annotated.annotated, true);
+      assert.equal(annotated.targetOid, snapshot.head.oid);
+      assert.notEqual(annotated.oid, annotated.targetOid);
+      assert.equal(annotated.lastCommit.oid, snapshot.head.oid);
+      assert.equal(annotated.lastCommit.authorName, "Lumine Specs");
+      assert.equal(annotated.lastCommit.subject, "Initial café");
+      assert.equal(annotated.lastCommit.committerDate instanceof Date, true);
       const lightweight = snapshot.tags.find((tag) => tag.name === "lightweight");
-      expect(lightweight.annotated).toBe(false);
-      expect(lightweight.targetOid).toBe(snapshot.head.oid);
-      expect(lightweight.lastCommit.oid).toBe(snapshot.head.oid);
+      assert.equal(lightweight.annotated, false);
+      assert.equal(lightweight.targetOid, snapshot.head.oid);
+      assert.equal(lightweight.lastCommit.oid, snapshot.head.oid);
       const blobTag = snapshot.tags.find((tag) => tag.name === "blob-v1");
-      expect(blobTag.annotated).toBe(true);
-      expect(blobTag.targetOid).toBe(blobOid);
-      expect(blobTag.lastCommit).toBeNull();
+      assert.equal(blobTag.annotated, true);
+      assert.equal(blobTag.targetOid, blobOid);
+      assert.equal(blobTag.lastCommit, null);
 
-      expect(mainBranch.lastCommit.subject).toBe("Initial café");
+      assert.equal(mainBranch.lastCommit.subject, "Initial café");
 
-      expect(snapshot.remotes).toEqual([
+      assert.deepEqual(snapshot.remotes, [
         {
           name: "origin",
           fetchUrl: "https://example.com/repo.git",
@@ -663,26 +664,27 @@ describe("repository refs snapshot", () => {
         },
       ]);
 
-      expect(snapshot.worktrees.length).toBe(2);
+      assert.equal(snapshot.worktrees.length, 2);
       const featureWorktree = snapshot.worktrees.find(
         (worktree) => worktree.branch === "refs/heads/feature",
       );
-      expect(featureWorktree).toBeDefined();
+      assert.notEqual(featureWorktree, undefined);
 
       // A user-supplied branch pattern is an operand even when it resembles a
       // command-line option.
-      expect(
+      assert.deepEqual(
         await refsProvider.getBranchesContaining(workingDirectory, snapshot.head.oid, {
           pattern: "--format=oops",
         }),
-      ).toEqual([]);
+        [],
+      );
 
       // A detached checkout is reported as detached, not as a branch head.
       await runFixtureGit(operationProvider, ["checkout", "--detach"], workingDirectory);
       const detachedSnapshot = parseRefsSnapshot(await refsProvider.getRefs(workingDirectory));
-      expect(detachedSnapshot.head.detached).toBe(true);
-      expect(detachedSnapshot.head.name).toBeNull();
-      expect(detachedSnapshot.head.oid).toBe(snapshot.head.oid);
+      assert.equal(detachedSnapshot.head.detached, true);
+      assert.equal(detachedSnapshot.head.name, null);
+      assert.equal(detachedSnapshot.head.oid, snapshot.head.oid);
       repository.destroy();
     });
 
@@ -694,10 +696,10 @@ describe("repository refs snapshot", () => {
       const refsProvider = new GitRepositoryRefsProvider();
       const snapshot = parseRefsSnapshot(await refsProvider.getRefs(workingDirectory));
 
-      expect(snapshot.head.unborn).toBe(true);
-      expect(snapshot.head.oid).toBeNull();
-      expect(snapshot.head.name).toBe("main");
-      expect(snapshot.branches).toEqual([]);
+      assert.equal(snapshot.head.unborn, true);
+      assert.equal(snapshot.head.oid, null);
+      assert.equal(snapshot.head.name, "main");
+      assert.deepEqual(snapshot.branches, []);
     });
   });
 });

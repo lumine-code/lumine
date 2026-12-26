@@ -1,9 +1,12 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { constant } = require("@lumine-code/underscore-plus");
 const fs = require("fs");
 const path = require("path");
-const EditorWindow = require("../src/editor-window");
-const TextBuffer = require("../src/text-buffer");
-const TextEditor = require("../src/text-editor");
-const { SaveCancelledError } = require("../src/pane");
+const EditorWindow = require("../../src/editor-window");
+const TextBuffer = require("../../src/text-buffer");
+const TextEditor = require("../../src/text-editor");
+const { SaveCancelledError } = require("../../src/pane");
 
 describe("Save confirmation", () => {
   const confirmation = {
@@ -16,13 +19,18 @@ describe("Save confirmation", () => {
   let editors, buffers, windows, subscriptions, operations;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     editors = [];
     buffers = [];
     windows = [];
     subscriptions = [];
     operations = [];
-    directory = fs.mkdtempSync(path.join(__dirname, "fixtures", "save-confirmation-"));
+    directory = fs.mkdtempSync(
+      path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "save-confirmation-",
+      ),
+    );
     filePath = path.join(directory, "example.py");
     fs.writeFileSync(filePath, originalText);
     editor = await lumine.workspace.open(filePath);
@@ -66,7 +74,7 @@ describe("Save confirmation", () => {
 
   function click(notification, text) {
     const button = notification.getOptions().buttons.find((entry) => entry.text === text);
-    expect(button).toBeDefined();
+    assert.notEqual(button, undefined);
     button.onDidClick();
   }
 
@@ -81,120 +89,120 @@ describe("Save confirmation", () => {
   }
 
   function expectOriginalFile() {
-    expect(fs.readFileSync(filePath, "utf8")).toBe(originalText);
+    assert.equal(fs.readFileSync(filePath, "utf8"), originalText);
   }
 
   it("shares a copied confirmation configuration between the editor and its buffer", () => {
-    expect(editor.canSaveAutomatically()).toBeFalse();
-    expect(buffer.canSaveAutomatically()).toBeFalse();
+    assert.equal(editor.canSaveAutomatically(), false);
+    assert.equal(buffer.canSaveAutomatically(), false);
     const configuration = { ...confirmation };
     editor.setSaveConfirmation(configuration);
     configuration.message = "Changed externally";
-    expect(editor.getSaveConfirmation()).toEqual(confirmation);
-    expect(buffer.getSaveConfirmation()).toEqual(confirmation);
+    assert.deepEqual(editor.getSaveConfirmation(), confirmation);
+    assert.deepEqual(buffer.getSaveConfirmation(), confirmation);
 
     editor.getSaveConfirmation().detail = "Changed externally";
     buffer.getSaveConfirmation().message = "Changed externally";
-    expect(editor.getSaveConfirmation()).toEqual(confirmation);
+    assert.deepEqual(editor.getSaveConfirmation(), confirmation);
 
     buffer.setSaveConfirmation({ message: "Confirm this save" });
-    expect(editor.getSaveConfirmation()).toEqual({ message: "Confirm this save" });
+    assert.deepEqual(editor.getSaveConfirmation(), { message: "Confirm this save" });
     editor.setSaveConfirmation(null);
-    expect(buffer.getSaveConfirmation()).toBeNull();
-    expect(editor.canSaveAutomatically()).toBeTrue();
-    expect(buffer.canSaveAutomatically()).toBeTrue();
+    assert.equal(buffer.getSaveConfirmation(), null);
+    assert.equal(editor.canSaveAutomatically(), true);
+    assert.equal(buffer.canSaveAutomatically(), true);
   });
 
   it("waits for Yes before writing and asks again on a later save", async () => {
     const first = startSave(() => editor.save());
     const notification = await first.notification;
-    expect(notification.getType()).toBe("warning");
-    expect(notification.getDetail()).toBe(confirmation.detail);
-    expect(notification.isDismissable()).toBeTrue();
-    expect(notification.getOptions().buttons.map((button) => button.text)).toEqual([
-      "Yes, remember",
-      "Yes",
-      "No",
-    ]);
-    expect(notification.getOptions().buttons[0].title).toBe(
+    assert.equal(notification.getType(), "warning");
+    assert.equal(notification.getDetail(), confirmation.detail);
+    assert.equal(notification.isDismissable(), true);
+    assert.deepEqual(
+      notification.getOptions().buttons.map((button) => button.text),
+      ["Yes, remember", "Yes", "No"],
+    );
+    assert.equal(
+      notification.getOptions().buttons[0].title,
       "Allow saving this buffer for this session.",
     );
     expectOriginalFile();
 
     click(notification, "Yes");
     await first.operation;
-    expect(notification.isDismissed()).toBeTrue();
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
-    expect(editor.getFileState()).toBe("unmodified");
-    expect(editor.getSaveConfirmation()).toEqual(confirmation);
-    expect(editor.canSaveAutomatically()).toBeFalse();
-    expect(buffer.canSaveAutomatically()).toBeFalse();
+    assert.equal(notification.isDismissed(), true);
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
+    assert.equal(editor.getFileState(), "unmodified");
+    assert.deepEqual(editor.getSaveConfirmation(), confirmation);
+    assert.equal(editor.canSaveAutomatically(), false);
+    assert.equal(buffer.canSaveAutomatically(), false);
 
     editor.setText("print('another change')\n");
     const second = startSave(() => editor.save());
     const secondNotification = await second.notification;
-    expect(secondNotification).not.toBe(notification);
+    assert.notEqual(secondNotification, notification);
     click(secondNotification, "No");
-    await expectAsync(second.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
+    await assert.rejects(second.operation, SaveCancelledError);
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
   });
 
-  it("remembers Yes, remember for this buffer and its copies until the warning changes", async () => {
+  it("remembers Yes, remember for this buffer and its copies until the warning changes", async (t) => {
     const copy = editor.copy();
     editors.push(copy);
     const saving = startSave(() => editor.save());
     const notification = await saving.notification;
     click(notification, "Yes, remember");
     await saving.operation;
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
-    expect(editor.canSaveAutomatically()).toBeTrue();
-    expect(buffer.canSaveAutomatically()).toBeTrue();
-    expect(copy.canSaveAutomatically()).toBeTrue();
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
+    assert.equal(editor.canSaveAutomatically(), true);
+    assert.equal(buffer.canSaveAutomatically(), true);
+    assert.equal(copy.canSaveAutomatically(), true);
 
     const independentBuffer = TextBuffer.loadSync(filePath);
     buffers.push(independentBuffer);
     independentBuffer.setSaveConfirmation(confirmation);
-    expect(independentBuffer.canSaveAutomatically()).toBeFalse();
+    assert.equal(independentBuffer.canSaveAutomatically(), false);
 
-    const added = jasmine.createSpy("added");
-    const saved = jasmine.createSpy("saved");
+    const added = t.mock.fn();
+    const saved = t.mock.fn();
     subscriptions.push(lumine.notifications.onDidAddNotification(added), editor.onDidSave(saved));
     copy.setSaveConfirmation({ ...confirmation });
-    expect(editor.canSaveAutomatically()).toBeTrue();
+    assert.equal(editor.canSaveAutomatically(), true);
     copy.setText("print('saved by the shared editor')\n");
     await copy.save({ autoSave: true });
-    expect(fs.readFileSync(filePath, "utf8")).toBe("print('saved by the shared editor')\n");
+    assert.equal(fs.readFileSync(filePath, "utf8"), "print('saved by the shared editor')\n");
     buffer.setText("print('saved directly by the buffer')\n");
     await buffer.save();
-    expect(fs.readFileSync(filePath, "utf8")).toBe("print('saved directly by the buffer')\n");
-    expect(saved.calls.allArgs()).toEqual([
-      [{ path: filePath, autoSave: true }],
-      [{ path: filePath }],
-    ]);
-    expect(added).not.toHaveBeenCalled();
+    assert.equal(fs.readFileSync(filePath, "utf8"), "print('saved directly by the buffer')\n");
+    assert.deepEqual(
+      saved.mock.calls.map((call) => call.arguments),
+      [[{ path: filePath, autoSave: true }], [{ path: filePath }]],
+    );
+    assert.equal(added.mock.callCount(), 0);
 
     const detail = "The example warning has changed.";
     editor.setSaveConfirmation({ ...confirmation, detail });
-    expect(editor.canSaveAutomatically()).toBeFalse();
-    expect(copy.canSaveAutomatically()).toBeFalse();
+    assert.equal(editor.canSaveAutomatically(), false);
+    assert.equal(copy.canSaveAutomatically(), false);
     const later = startSave(() => copy.save());
     const laterNotification = await later.notification;
-    expect(laterNotification.getDetail()).toBe(detail);
+    assert.equal(laterNotification.getDetail(), detail);
     click(laterNotification, "No");
-    await expectAsync(later.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(later.operation, SaveCancelledError);
   });
 
   it("cancels only the current save with No and asks again through the shared buffer", async () => {
     const saving = startSave(() => editor.save());
     const notification = await saving.notification;
     click(notification, "No");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(saving.operation, SaveCancelledError);
     expectOriginalFile();
-    expect(editor.getText()).toBe(changedText);
-    expect(editor.getFileState()).toBe("modified");
-    expect(notification.isDismissed()).toBeTrue();
-    expect(editor.canSaveAutomatically()).toBeFalse();
-    expect(buffer.canSaveAutomatically()).toBeFalse();
+    assert.equal(editor.getText(), changedText);
+    assert.equal(editor.getFileState(), "modified");
+    assert.equal(notification.isDismissed(), true);
+    assert.equal(editor.canSaveAutomatically(), false);
+    assert.equal(buffer.canSaveAutomatically(), false);
 
     const copy = editor.copy();
     editors.push(copy);
@@ -202,11 +210,11 @@ describe("Save confirmation", () => {
     for (const action of [() => copy.save(), () => buffer.save()]) {
       const retry = startSave(action);
       const retryNotification = await retry.notification;
-      expect(retryNotification).not.toBe(notification);
+      assert.notEqual(retryNotification, notification);
       click(retryNotification, "No");
-      await expectAsync(retry.operation).toBeRejectedWithError(SaveCancelledError);
+      await assert.rejects(retry.operation, SaveCancelledError);
     }
-    expect(copy.canSaveAutomatically()).toBeFalse();
+    assert.equal(copy.canSaveAutomatically(), false);
     expectOriginalFile();
   });
 
@@ -216,15 +224,15 @@ describe("Save confirmation", () => {
       const notification = await saving.notification;
       if (dismissal === "dismiss") notification.dismiss();
       else lumine.notifications.clear();
-      await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+      await assert.rejects(saving.operation, SaveCancelledError);
       expectOriginalFile();
-      expect(editor.getFileState()).toBe("modified");
-      expect(editor.canSaveAutomatically()).toBeFalse();
+      assert.equal(editor.getFileState(), "modified");
+      assert.equal(editor.canSaveAutomatically(), false);
 
       const retry = startSave(() => editor.save());
       const retryNotification = await retry.notification;
       retryNotification.dismiss();
-      await expectAsync(retry.operation).toBeRejectedWithError(SaveCancelledError);
+      await assert.rejects(retry.operation, SaveCancelledError);
     });
   }
 
@@ -236,53 +244,53 @@ describe("Save confirmation", () => {
     );
     const saving = startSave(() => editor.save());
     const notification = await saving.notification;
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(notification.isDismissed()).toBeTrue();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(notification.isDismissed(), true);
     expectOriginalFile();
-    expect(editor.getFileState()).toBe("modified");
-    expect(editor.getText()).toBe(changedText);
+    assert.equal(editor.getFileState(), "modified");
+    assert.equal(editor.getText(), changedText);
   });
 
-  it("allows ordinary saving after the confirmation is cleared", async () => {
+  it("allows ordinary saving after the confirmation is cleared", async (t) => {
     editor.setSaveConfirmation(null);
-    expect(editor.canSaveAutomatically()).toBeTrue();
-    const added = jasmine.createSpy("added");
+    assert.equal(editor.canSaveAutomatically(), true);
+    const added = t.mock.fn();
     subscriptions.push(lumine.notifications.onDidAddNotification(added));
     await editor.save();
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
-    expect(added).not.toHaveBeenCalled();
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
+    assert.equal(added.mock.callCount(), 0);
   });
 
-  it("protects direct buffer saves and falls back to the main window without focus", async () => {
-    spyOn(lumine.workspace, "getFocusedWindow").and.returnValue(null);
+  it("protects direct buffer saves and falls back to the main window without focus", async (t) => {
+    t.mock.method(lumine.workspace, "getFocusedWindow", () => null);
     const saving = startSave(() => buffer.save());
     const notification = await saving.notification;
-    expect(notification.getOptions().window).toBe(lumine.workspace.getMainWindow());
+    assert.equal(notification.getOptions().window, lumine.workspace.getMainWindow());
     expectOriginalFile();
     click(notification, "No");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(saving.operation, SaveCancelledError);
   });
 
-  it("routes direct buffer confirmation to the focused window", async () => {
+  it("routes direct buffer confirmation to the focused window", async (t) => {
     const focused = makeWindow();
-    spyOn(lumine.workspace, "getFocusedWindow").and.returnValue(focused);
+    t.mock.method(lumine.workspace, "getFocusedWindow", () => focused);
     const saving = startSave(() => buffer.save());
     const notification = await saving.notification;
-    expect(notification.getOptions().window).toBe(focused);
+    assert.equal(notification.getOptions().window, focused);
     click(notification, "No");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(saving.operation, SaveCancelledError);
     expectOriginalFile();
   });
 
-  it("routes editor confirmation to its owning window even when another is focused", async () => {
+  it("routes editor confirmation to its owning window even when another is focused", async (t) => {
     const owner = makeWindow();
-    spyOn(lumine.workspace.paneForItem(editor).getContainer(), "getWindow").and.returnValue(owner);
-    spyOn(lumine.workspace, "getFocusedWindow").and.returnValue(lumine.workspace.getMainWindow());
+    t.mock.method(lumine.workspace.paneForItem(editor).getContainer(), "getWindow", () => owner);
+    t.mock.method(lumine.workspace, "getFocusedWindow", constant(lumine.workspace.getMainWindow()));
     const saving = startSave(() => editor.save());
     const notification = await saving.notification;
-    expect(notification.getOptions().window).toBe(owner);
+    assert.equal(notification.getOptions().window, owner);
     click(notification, "No");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(saving.operation, SaveCancelledError);
     expectOriginalFile();
   });
 
@@ -290,21 +298,21 @@ describe("Save confirmation", () => {
     const copy = editor.copy();
     editors.push(copy);
     lumine.workspace.getActivePane().splitRight({ items: [copy] });
-    expect(copy.getBuffer()).toBe(buffer);
-    expect(copy.getSaveConfirmation()).toEqual(confirmation);
+    assert.equal(copy.getBuffer(), buffer);
+    assert.deepEqual(copy.getSaveConfirmation(), confirmation);
     const saving = startSave(() => copy.save());
     const notification = await saving.notification;
     click(notification, "No");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(saving.operation, SaveCancelledError);
     expectOriginalFile();
-    expect(editor.getFileState()).toBe("modified");
+    assert.equal(editor.getFileState(), "modified");
   });
 
-  it("coalesces concurrent editor and buffer saves into one confirmation and one write", async () => {
+  it("coalesces concurrent editor and buffer saves into one confirmation and one write", async (t) => {
     const copy = editor.copy();
     editors.push(copy);
-    const added = jasmine.createSpy("added");
-    const saved = jasmine.createSpy("saved");
+    const added = t.mock.fn();
+    const saved = t.mock.fn();
     subscriptions.push(lumine.notifications.onDidAddNotification(added), buffer.onDidSave(saved));
 
     const first = startSave(() => editor.save());
@@ -315,22 +323,25 @@ describe("Save confirmation", () => {
     third.catch(() => {});
     operations.push(second, third);
     await Promise.resolve();
-    expect(added).toHaveBeenCalledTimes(1);
+    assert.equal(added.mock.callCount(), 1);
     expectOriginalFile();
     click(notification, "Yes");
     await Promise.all([first.operation, second, third]);
-    expect(saved).toHaveBeenCalledOnceWith({ path: filePath });
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
+    assert.deepEqual(
+      saved.mock.calls.map((call) => call.arguments),
+      [[{ path: filePath }]],
+    );
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
   });
 
-  it("reports a shared save as manual when it joins an automatic save already writing", async () => {
+  it("reports a shared save as manual when it joins an automatic save already writing", async (t) => {
     const saving = startSave(() => editor.save());
     click(await saving.notification, "Yes, remember");
     await saving.operation;
-    expect(editor.canSaveAutomatically()).toBeTrue();
+    assert.equal(editor.canSaveAutomatically(), true);
     editor.setText("updated after confirmation");
 
-    const saved = jasmine.createSpy("saved");
+    const saved = t.mock.fn();
     const manualSaves = [];
     subscriptions.push(
       buffer.onDidSave(saved),
@@ -340,10 +351,13 @@ describe("Save confirmation", () => {
     );
 
     await editor.save({ autoSave: true });
-    expect(manualSaves).toHaveSize(1);
+    assert.equal(manualSaves.length, 1);
     await Promise.all(manualSaves);
-    expect(saved).toHaveBeenCalledOnceWith({ path: filePath });
-    expect(fs.readFileSync(filePath, "utf8")).toBe("updated after confirmation");
+    assert.deepEqual(
+      saved.mock.calls.map((call) => call.arguments),
+      [[{ path: filePath }]],
+    );
+    assert.equal(fs.readFileSync(filePath, "utf8"), "updated after confirmation");
   });
 
   it("preserves protection after serializing and restoring the buffer and editor", async () => {
@@ -356,13 +370,13 @@ describe("Save confirmation", () => {
       project: { bufferForIdSync: () => restoredBuffer },
     });
     editors.push(restoredEditor);
-    expect(restoredEditor.getSaveConfirmation()).toEqual(confirmation);
-    expect(restoredEditor.canSaveAutomatically()).toBeFalse();
-    expect(restoredEditor.getText()).toBe(changedText);
+    assert.deepEqual(restoredEditor.getSaveConfirmation(), confirmation);
+    assert.equal(restoredEditor.canSaveAutomatically(), false);
+    assert.equal(restoredEditor.getText(), changedText);
     const saving = startSave(() => restoredEditor.save());
     const notification = await saving.notification;
     click(notification, "No");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(saving.operation, SaveCancelledError);
     expectOriginalFile();
   });
 
@@ -382,17 +396,17 @@ describe("Save confirmation", () => {
       project: { bufferForIdSync: () => restoredBuffer },
     });
     editors.push(restoredEditor);
-    expect(editor.canSaveAutomatically()).toBeTrue();
-    expect(restoredBuffer.canSaveAutomatically()).toBeFalse();
-    expect(restoredEditor.canSaveAutomatically()).toBeFalse();
-    expect(restoredEditor.getSaveConfirmation()).toEqual(confirmation);
+    assert.equal(editor.canSaveAutomatically(), true);
+    assert.equal(restoredBuffer.canSaveAutomatically(), false);
+    assert.equal(restoredEditor.canSaveAutomatically(), false);
+    assert.deepEqual(restoredEditor.getSaveConfirmation(), confirmation);
 
     const restoredSave = startSave(() => restoredEditor.save());
     const restoredNotification = await restoredSave.notification;
     click(restoredNotification, "No");
-    await expectAsync(restoredSave.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
-    expect(restoredEditor.getText()).toBe("print('unsaved session changes')\n");
+    await assert.rejects(restoredSave.operation, SaveCancelledError);
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
+    assert.equal(restoredEditor.getText(), "print('unsaved session changes')\n");
   });
 
   it("also requires confirmation when Save As targets the original path", async () => {
@@ -400,40 +414,43 @@ describe("Save confirmation", () => {
     const notification = await saving.notification;
     expectOriginalFile();
     click(notification, "No");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(saving.operation, SaveCancelledError);
     expectOriginalFile();
-    expect(editor.getPath()).toBe(filePath);
-    expect(editor.getFileState()).toBe("modified");
+    assert.equal(editor.getPath(), filePath);
+    assert.equal(editor.getFileState(), "modified");
   });
 
-  it("saves a separate copy without confirmation and clears protection after success", async () => {
+  it("saves a separate copy without confirmation and clears protection after success", async (t) => {
     const copyPath = path.join(directory, "my-example.py");
-    const added = jasmine.createSpy("added");
-    const saved = jasmine.createSpy("saved");
+    const added = t.mock.fn();
+    const saved = t.mock.fn();
     subscriptions.push(lumine.notifications.onDidAddNotification(added), buffer.onDidSave(saved));
     await editor.saveAs(copyPath, { autoSave: true });
     expectOriginalFile();
-    expect(fs.readFileSync(copyPath, "utf8")).toBe(changedText);
-    expect(saved).toHaveBeenCalledOnceWith({ path: copyPath, autoSave: true });
-    expect(editor.getPath()).toBe(copyPath);
-    expect(editor.getSaveConfirmation()).toBeNull();
-    expect(editor.canSaveAutomatically()).toBeTrue();
-    expect(added).not.toHaveBeenCalled();
+    assert.equal(fs.readFileSync(copyPath, "utf8"), changedText);
+    assert.deepEqual(
+      saved.mock.calls.map((call) => call.arguments),
+      [[{ path: copyPath, autoSave: true }]],
+    );
+    assert.equal(editor.getPath(), copyPath);
+    assert.equal(editor.getSaveConfirmation(), null);
+    assert.equal(editor.canSaveAutomatically(), true);
+    assert.equal(added.mock.callCount(), 0);
 
     editor.setText("print('my own changes')\n");
     await editor.save();
-    expect(fs.readFileSync(copyPath, "utf8")).toBe("print('my own changes')\n");
-    expect(added).not.toHaveBeenCalled();
+    assert.equal(fs.readFileSync(copyPath, "utf8"), "print('my own changes')\n");
+    assert.equal(added.mock.callCount(), 0);
   });
 
   it("retains protection if saving a separate copy fails", async () => {
     const invalidPath = path.join(directory, "a-directory");
     fs.mkdirSync(invalidPath);
-    await expectAsync(editor.saveAs(invalidPath)).toBeRejected();
+    await assert.rejects(editor.saveAs(invalidPath));
     expectOriginalFile();
-    expect(editor.getPath()).toBe(filePath);
-    expect(editor.getSaveConfirmation()).toEqual(confirmation);
-    expect(editor.getFileState()).toBe("modified");
+    assert.equal(editor.getPath(), filePath);
+    assert.deepEqual(editor.getSaveConfirmation(), confirmation);
+    assert.equal(editor.getFileState(), "modified");
   });
 
   it("cancels a pending save when the backing path changes", async () => {
@@ -441,21 +458,25 @@ describe("Save confirmation", () => {
     const notification = await saving.notification;
     const newPath = path.join(directory, "renamed.py");
     buffer.setPath(newPath);
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(notification.isDismissed()).toBeTrue();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(notification.isDismissed(), true);
     click(notification, "Yes");
     expectOriginalFile();
-    expect(fs.existsSync(newPath)).toBeFalse();
+    assert.equal(fs.existsSync(newPath), false);
   });
 
-  it("releases the recovery copy when a confirmed save is cancelled during backup", async () => {
+  it("releases the recovery copy when a confirmed save is cancelled during backup", async (t) => {
     const started = Promise.withResolvers();
     const recovery = Promise.withResolvers();
-    spyOn(lumine.applicationDelegate, "emitWillSavePath").and.callFake(() => {
+    t.mock.method(lumine.applicationDelegate, "emitWillSavePath", () => {
       started.resolve();
       return recovery.promise;
     });
-    const releaseRecovery = spyOn(lumine.applicationDelegate, "emitDidSavePath").and.resolveTo();
+    const releaseRecovery = t.mock.method(
+      lumine.applicationDelegate,
+      "emitDidSavePath",
+      async () => undefined,
+    );
     const saving = startSave(() => editor.save());
     click(await saving.notification, "Yes");
     await started.promise;
@@ -463,8 +484,11 @@ describe("Save confirmation", () => {
     editor.setSaveConfirmation(null);
     recovery.resolve(1);
 
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(releaseRecovery).toHaveBeenCalledOnceWith(filePath, 1);
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.deepEqual(
+      releaseRecovery.mock.calls.map((call) => call.arguments),
+      [[filePath, 1]],
+    );
     expectOriginalFile();
   });
 
@@ -484,24 +508,24 @@ describe("Save confirmation", () => {
     await whenConflicted;
 
     click(notification, "Yes, remember");
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(fs.readFileSync(filePath, "utf8")).toBe(externalText);
-    expect(editor.getText()).toBe(changedText);
-    expect(editor.getFileState()).toBe("conflicted");
-    expect(editor.getSaveConfirmation()).toEqual(confirmation);
-    expect(editor.canSaveAutomatically()).toBeFalse();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(fs.readFileSync(filePath, "utf8"), externalText);
+    assert.equal(editor.getText(), changedText);
+    assert.equal(editor.getFileState(), "conflicted");
+    assert.deepEqual(editor.getSaveConfirmation(), confirmation);
+    assert.equal(editor.canSaveAutomatically(), false);
     const retry = startSave(() => buffer.save());
     const retryNotification = await retry.notification;
     click(retryNotification, "No");
-    await expectAsync(retry.operation).toBeRejectedWithError(SaveCancelledError);
+    await assert.rejects(retry.operation, SaveCancelledError);
   });
 
-  it("cancels confirmation opened while an external file reconciliation is reading", async () => {
+  it("cancels confirmation opened while an external file reconciliation is reading", async (t) => {
     const externalText = "print('changed while the file read was pending')\n";
     let saving, notification;
-    const matchesFile = spyOn(buffer.buffer, "baseTextMatchesFile");
-    matchesFile.and.callFake(async () => {
-      matchesFile.and.callThrough();
+    const matchesFile = t.mock.method(buffer.buffer, "baseTextMatchesFile", () => {});
+    matchesFile.mock.mockImplementation(async () => {
+      matchesFile.mock.restore();
       saving = startSave(() => editor.save());
       notification = await saving.notification;
       fs.writeFileSync(filePath, externalText);
@@ -509,24 +533,24 @@ describe("Save confirmation", () => {
     });
 
     await buffer.reconcileWatchedFile();
-    expect(editor.getFileState()).toBe("conflicted");
-    expect(notification.isDismissed()).toBeTrue();
+    assert.equal(editor.getFileState(), "conflicted");
+    assert.equal(notification.isDismissed(), true);
     click(notification, "Yes, remember");
 
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(fs.readFileSync(filePath, "utf8")).toBe(externalText);
-    expect(editor.getText()).toBe(changedText);
-    expect(editor.getFileState()).toBe("conflicted");
-    expect(editor.canSaveAutomatically()).toBeFalse();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(fs.readFileSync(filePath, "utf8"), externalText);
+    assert.equal(editor.getText(), changedText);
+    assert.equal(editor.getFileState(), "conflicted");
+    assert.equal(editor.canSaveAutomatically(), false);
   });
 
-  it("cancels confirmation opened while a cancelled load reconciles the backing file", async () => {
+  it("cancels confirmation opened while a cancelled load reconciles the backing file", async (t) => {
     const externalText = "print('changed while the cancelled load was reconciling')\n";
     let saving, notification;
-    spyOn(buffer.buffer, "load").and.resolveTo(null);
-    const matchesFile = spyOn(buffer.buffer, "baseTextMatchesFile");
-    matchesFile.and.callFake(async () => {
-      matchesFile.and.callThrough();
+    t.mock.method(buffer.buffer, "load", async () => null);
+    const matchesFile = t.mock.method(buffer.buffer, "baseTextMatchesFile", () => {});
+    matchesFile.mock.mockImplementation(async () => {
+      matchesFile.mock.restore();
       saving = startSave(() => editor.save());
       notification = await saving.notification;
       fs.writeFileSync(filePath, externalText);
@@ -534,23 +558,23 @@ describe("Save confirmation", () => {
     });
 
     await buffer.load({ internal: true });
-    expect(editor.getFileState()).toBe("conflicted");
-    expect(notification.isDismissed()).toBeTrue();
+    assert.equal(editor.getFileState(), "conflicted");
+    assert.equal(notification.isDismissed(), true);
     click(notification, "Yes, remember");
 
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(fs.readFileSync(filePath, "utf8")).toBe(externalText);
-    expect(editor.getText()).toBe(changedText);
-    expect(editor.getFileState()).toBe("conflicted");
-    expect(editor.canSaveAutomatically()).toBeFalse();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(fs.readFileSync(filePath, "utf8"), externalText);
+    assert.equal(editor.getText(), changedText);
+    assert.equal(editor.getFileState(), "conflicted");
+    assert.equal(editor.canSaveAutomatically(), false);
   });
 
-  it("cancels confirmation opened while a cancelled load discovers a deleted backing file", async () => {
+  it("cancels confirmation opened while a cancelled load discovers a deleted backing file", async (t) => {
     let saving, notification;
-    spyOn(buffer.buffer, "load").and.resolveTo(null);
-    const matchesFile = spyOn(buffer.buffer, "baseTextMatchesFile");
-    matchesFile.and.callFake(async () => {
-      matchesFile.and.callThrough();
+    t.mock.method(buffer.buffer, "load", async () => null);
+    const matchesFile = t.mock.method(buffer.buffer, "baseTextMatchesFile", () => {});
+    matchesFile.mock.mockImplementation(async () => {
+      matchesFile.mock.restore();
       saving = startSave(() => editor.save());
       notification = await saving.notification;
       fs.unlinkSync(filePath);
@@ -558,54 +582,54 @@ describe("Save confirmation", () => {
     });
 
     await buffer.load({ internal: true });
-    expect(editor.getFileState()).toBe("removed");
-    expect(notification.isDismissed()).toBeTrue();
+    assert.equal(editor.getFileState(), "removed");
+    assert.equal(notification.isDismissed(), true);
     click(notification, "Yes, remember");
 
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(fs.existsSync(filePath)).toBeFalse();
-    expect(editor.getText()).toBe(changedText);
-    expect(editor.getFileState()).toBe("removed");
-    expect(editor.canSaveAutomatically()).toBeFalse();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(fs.existsSync(filePath), false);
+    assert.equal(editor.getText(), changedText);
+    assert.equal(editor.getFileState(), "removed");
+    assert.equal(editor.canSaveAutomatically(), false);
   });
 
   it("cancels a pending save when its buffer is destroyed", async () => {
     const saving = startSave(() => buffer.save());
     const notification = await saving.notification;
     buffer.destroy();
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(notification.isDismissed()).toBeTrue();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(notification.isDismissed(), true);
     click(notification, "Yes");
     expectOriginalFile();
   });
 
-  it("cancels a pending save when the notification's window is destroyed", async () => {
+  it("cancels a pending save when the notification's window is destroyed", async (t) => {
     const owner = makeWindow();
-    spyOn(lumine.workspace.paneForItem(editor).getContainer(), "getWindow").and.returnValue(owner);
+    t.mock.method(lumine.workspace.paneForItem(editor).getContainer(), "getWindow", () => owner);
     const saving = startSave(() => editor.save());
     const notification = await saving.notification;
     owner.destroy();
-    await expectAsync(saving.operation).toBeRejectedWithError(SaveCancelledError);
-    expect(notification.isDismissed()).toBeTrue();
+    await assert.rejects(saving.operation, SaveCancelledError);
+    assert.equal(notification.isDismissed(), true);
     click(notification, "Yes");
     expectOriginalFile();
-    expect(editor.getFileState()).toBe("modified");
+    assert.equal(editor.getFileState(), "modified");
   });
 
   for (const command of ["core:save", "window:save-all"]) {
-    it(`quietly cancels ${command} while keeping the dirty item open`, async () => {
+    it(`quietly cancels ${command} while keeping the dirty item open`, async (t) => {
       const pane = lumine.workspace.paneForItem(editor);
-      spyOn(pane, "handleSaveError");
+      t.mock.method(pane, "handleSaveError", () => {});
       const saving = startSave(() =>
         lumine.commands.dispatch(lumine.workspace.getElement(), command),
       );
       const notification = await saving.notification;
       click(notification, "No");
-      await expectAsync(saving.operation).toBeResolved();
-      expect(pane.handleSaveError).not.toHaveBeenCalled();
+      await assert.doesNotReject(saving.operation);
+      assert.equal(pane.handleSaveError.mock.callCount(), 0);
       expectOriginalFile();
-      expect(pane.getItems()).toContain(editor);
-      expect(editor.getFileState()).toBe("modified");
+      assert.ok(pane.getItems().includes(editor));
+      assert.equal(editor.getFileState(), "modified");
     });
   }
 
@@ -620,57 +644,61 @@ describe("Save confirmation", () => {
     expectOriginalFile();
     click(notification, "Yes");
     await saving.operation;
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
-    expect(fs.readFileSync(ordinaryPath, "utf8")).toBe("ordinary changed\n");
-    expect(editor.getFileState()).toBe("unmodified");
-    expect(ordinary.getFileState()).toBe("unmodified");
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
+    assert.equal(fs.readFileSync(ordinaryPath, "utf8"), "ordinary changed\n");
+    assert.equal(editor.getFileState(), "unmodified");
+    assert.equal(ordinary.getFileState(), "unmodified");
   });
 
-  it("cancels Pane Save As without reporting a write error", async () => {
+  it("cancels Pane Save As without reporting a write error", async (t) => {
     const pane = lumine.workspace.paneForItem(editor);
     const owner = pane.getContainer().getWindow();
-    spyOn(owner, "showSaveDialog").and.returnValue(Promise.resolve({ canceled: false, filePath }));
-    spyOn(pane, "handleSaveError");
+    t.mock.method(
+      owner,
+      "showSaveDialog",
+      constant(Promise.resolve({ canceled: false, filePath })),
+    );
+    t.mock.method(pane, "handleSaveError", () => {});
     const saving = startSave(() => pane.saveItemAs(editor));
     const notification = await saving.notification;
     click(notification, "No");
-    await expectAsync(saving.operation).toBeResolved();
-    expect(pane.handleSaveError).not.toHaveBeenCalled();
+    await assert.doesNotReject(saving.operation);
+    assert.equal(pane.handleSaveError.mock.callCount(), 0);
     expectOriginalFile();
-    expect(pane.getItems()).toContain(editor);
-    expect(editor.getFileState()).toBe("modified");
+    assert.ok(pane.getItems().includes(editor));
+    assert.equal(editor.getFileState(), "modified");
   });
 
-  it("keeps a dirty item open when its save during close is cancelled", async () => {
+  it("keeps a dirty item open when its save during close is cancelled", async (t) => {
     const pane = lumine.workspace.paneForItem(editor);
     const owner = pane.getContainer().getWindow();
-    jasmine.unspy(TextEditor.prototype, "shouldPromptToSave");
-    spyOn(owner, "confirm").and.returnValue(Promise.resolve(0));
-    spyOn(pane, "handleSaveError");
+    TextEditor.prototype.shouldPromptToSave.mock.restore();
+    t.mock.method(owner, "confirm", constant(Promise.resolve(0)));
+    t.mock.method(pane, "handleSaveError", () => {});
     const closing = startSave(() => pane.destroyItem(editor));
     const notification = await closing.notification;
     click(notification, "No");
-    expect(await closing.operation).toBeFalse();
-    expect(owner.confirm).toHaveBeenCalledTimes(1);
-    expect(pane.handleSaveError).not.toHaveBeenCalled();
-    expect(pane.getItems()).toContain(editor);
-    expect(editor.isDestroyed()).toBeFalse();
-    expect(editor.getFileState()).toBe("modified");
+    assert.equal(await closing.operation, false);
+    assert.equal(owner.confirm.mock.callCount(), 1);
+    assert.equal(pane.handleSaveError.mock.callCount(), 0);
+    assert.ok(pane.getItems().includes(editor));
+    assert.equal(editor.isDestroyed(), false);
+    assert.equal(editor.getFileState(), "modified");
     expectOriginalFile();
   });
 
-  it("writes confirmed changes before closing a dirty item", async () => {
+  it("writes confirmed changes before closing a dirty item", async (t) => {
     const pane = lumine.workspace.paneForItem(editor);
     const owner = pane.getContainer().getWindow();
-    jasmine.unspy(TextEditor.prototype, "shouldPromptToSave");
-    spyOn(owner, "confirm").and.returnValue(Promise.resolve(0));
+    TextEditor.prototype.shouldPromptToSave.mock.restore();
+    t.mock.method(owner, "confirm", constant(Promise.resolve(0)));
     const closing = startSave(() => pane.destroyItem(editor));
     const notification = await closing.notification;
     expectOriginalFile();
     click(notification, "Yes");
-    expect(await closing.operation).toBeTrue();
-    expect(pane.getItems()).not.toContain(editor);
-    expect(editor.isDestroyed()).toBeTrue();
-    expect(fs.readFileSync(filePath, "utf8")).toBe(changedText);
+    assert.equal(await closing.operation, true);
+    assert.ok(!pane.getItems().includes(editor));
+    assert.equal(editor.isDestroyed(), true);
+    assert.equal(fs.readFileSync(filePath, "utf8"), changedText);
   });
 });

@@ -1,6 +1,9 @@
-const TextEditor = require("../src/text-editor");
-const TextBuffer = require("../src/text-buffer");
-const ScopeDescriptor = require("../src/scope-descriptor");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { constant } = require("@lumine-code/underscore-plus");
+const TextEditor = require("../../src/text-editor");
+const TextBuffer = require("../../src/text-buffer");
+const ScopeDescriptor = require("../../src/scope-descriptor");
 
 describe("Editor scroll modes", () => {
   let editor, requests;
@@ -11,7 +14,9 @@ describe("Editor scroll modes", () => {
     editor.onDidRequestAutoscroll((request) => requests.push(request));
   });
 
-  afterEach(() => editor.destroy());
+  afterEach(() => {
+    return editor.destroy();
+  });
 
   function requestedMode() {
     return requests.at(-1).options.mode;
@@ -20,11 +25,11 @@ describe("Editor scroll modes", () => {
   it("uses the current shared setting only for zone requests", () => {
     lumine.config.set("editor.scrollZone", [20, 70]);
     editor.scrollToZone();
-    expect(requestedMode()).toEqual([20, 70]);
+    assert.deepEqual(requestedMode(), [20, 70]);
     lumine.config.set("editor.scrollZone", [75, 10]);
-    expect(requests.length).toBe(1);
+    assert.equal(requests.length, 1);
     editor.scrollToZone();
-    expect(requestedMode()).toEqual([75, 10]);
+    assert.deepEqual(requestedMode(), [75, 10]);
     for (const [mode, bounds] of [
       ["nearest", [0, 100]],
       ["center", [50, 50]],
@@ -35,34 +40,36 @@ describe("Editor scroll modes", () => {
       ],
     ]) {
       editor.scrollToBufferPosition([10, 0], { mode });
-      expect(requestedMode()).toEqual(bounds);
+      assert.deepEqual(requestedMode(), bounds);
     }
   });
 
-  it("resolves zone at the target editor's root scope", () => {
+  it("resolves zone at the target editor's root scope", (t) => {
     lumine.config.set("editor.scrollZone", [0, 50]);
     lumine.config.set("editor.scrollZone", [30], { scopeSelector: ".source.python" });
-    spyOn(editor, "getRootScopeDescriptor").and.returnValue(
-      new ScopeDescriptor({ scopes: ["source.python"] }),
+    t.mock.method(
+      editor,
+      "getRootScopeDescriptor",
+      constant(new ScopeDescriptor({ scopes: ["source.python"] })),
     );
     editor.scrollToZone();
-    expect(requestedMode()).toEqual([30, 30]);
+    assert.deepEqual(requestedMode(), [30, 30]);
     editor.scrollToCursorPosition({ mode: "nearest" });
-    expect(requestedMode()).toEqual([0, 100]);
+    assert.deepEqual(requestedMode(), [0, 100]);
   });
 
   it("keeps ordinary and mini editor movement nearest while forwarding explicit modes", () => {
     lumine.config.set("editor.scrollZone", [25]);
     editor.setCursorBufferPosition([10, 0]);
-    expect(requestedMode()).toEqual([0, 100]);
+    assert.deepEqual(requestedMode(), [0, 100]);
     editor.setCursorBufferPosition([11, 0], { mode: "zone" });
-    expect(requestedMode()).toEqual([25, 25]);
+    assert.deepEqual(requestedMode(), [25, 25]);
     const count = requests.length;
     editor.setCursorBufferPosition([12, 0], { mode: "zone", autoscroll: false });
-    expect(requests.length).toBe(count);
+    assert.equal(requests.length, count);
     editor.update({ mini: true });
     editor.setCursorBufferPosition([13, 0]);
-    expect(requestedMode()).toEqual([0, 100]);
+    assert.deepEqual(requestedMode(), [0, 100]);
   });
 
   it("forwards the mode and active end for selection requests", () => {
@@ -73,9 +80,9 @@ describe("Editor scroll modes", () => {
       ],
       { mode: [80, 20], reversed: true },
     );
-    expect(requestedMode()).toEqual([80, 20]);
-    expect(requests.at(-1).options.reversed).toBe(true);
-    expect(requests.at(-1).screenRange).toEqual([
+    assert.deepEqual(requestedMode(), [80, 20]);
+    assert.equal(requests.at(-1).options.reversed, true);
+    assert.deepEqual(requests.at(-1).screenRange.serialize(), [
       [3, 0],
       [30, 0],
     ]);
@@ -93,8 +100,8 @@ describe("Editor scroll modes", () => {
       ],
       { mode: "zone" },
     );
-    expect(requestedMode()).toEqual([10, 60]);
-    expect(requests.at(-1).screenRange).toEqual([
+    assert.deepEqual(requestedMode(), [10, 60]);
+    assert.deepEqual(requests.at(-1).screenRange.serialize(), [
       [20, 0],
       [22, 0],
     ]);
@@ -103,28 +110,28 @@ describe("Editor scroll modes", () => {
   it("dispatches the zone command through the same request path", () => {
     lumine.config.set("editor.scrollZone", [15, 60]);
     const element = lumine.views.getView(editor);
-    jasmine.attachToDOM(element);
+    globalThis.attachToDOM(element);
     lumine.commands.dispatch(element, "editor:scroll-to-zone");
-    expect(requestedMode()).toEqual([15, 60]);
+    assert.deepEqual(requestedMode(), [15, 60]);
   });
 
   it("rejects unknown modes and removed option fields", () => {
     const sparsePair = [0, 50];
     delete sparsePair[0];
     for (const mode of ["unknown", NaN, Infinity, [], [0, 20, 80], new Array(2), sparsePair]) {
-      expect(() => editor.scrollToCursorPosition({ mode })).toThrowError(TypeError);
+      assert.throws(() => editor.scrollToCursorPosition({ mode }), TypeError);
     }
-    expect(() => editor.scrollToCursorPosition({ center: true })).toThrowError(TypeError);
-    expect(() => editor.scrollToCursorPosition({ zone: [0, 50] })).toThrowError(TypeError);
-    expect(requests.length).toBe(0);
+    assert.throws(() => editor.scrollToCursorPosition({ center: true }), TypeError);
+    assert.throws(() => editor.scrollToCursorPosition({ zone: [0, 50] }), TypeError);
+    assert.equal(requests.length, 0);
   });
 
   it("does not mutate cursor scroll options or explicit numeric bounds", () => {
     const mode = Object.freeze([80, 20]);
     const options = Object.freeze({ mode });
     editor.scrollToCursorPosition(options);
-    expect(requestedMode()).toEqual([80, 20]);
-    expect(options).toEqual({ mode: [80, 20] });
-    expect(requests.at(-1).options.mode).not.toBe(mode);
+    assert.deepEqual(requestedMode(), [80, 20]);
+    assert.deepEqual(options, { mode: [80, 20] });
+    assert.notEqual(requests.at(-1).options.mode, mode);
   });
 });

@@ -1,14 +1,11 @@
-exports.mockLocalStorage = function () {
-  const items = {};
-  spyOn(global.localStorage, "setItem").and.callFake(function (key, item) {
-    items[key] = item.toString();
-    return undefined;
+exports.mockLocalStorage = function (mock) {
+  const items = new Map();
+  const storage = global.localStorage;
+  mock.method(storage, "setItem", (key, item) => {
+    items.set(String(key), String(item));
   });
-  spyOn(global.localStorage, "getItem").and.callFake((key) =>
-    items[key] != null ? items[key] : null,
-  );
-  return spyOn(global.localStorage, "removeItem").and.callFake(function (key) {
-    delete items[key];
-    return undefined;
+  mock.method(storage, "getItem", (key) => items.get(String(key)) ?? null);
+  mock.method(storage, "removeItem", (key) => {
+    items.delete(String(key));
   });
 };

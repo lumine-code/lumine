@@ -1,6 +1,8 @@
-const TextEditor = require("../src/text-editor");
-const { Range } = require("../src/text-buffer");
-const { PieceTree } = require("../src/text-model");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const TextEditor = require("../../src/text-editor");
+const { Range } = require("../../src/text-buffer");
+const { PieceTree } = require("../../src/text-model");
 
 describe("Selection", () => {
   let buffer, editor, selection;
@@ -11,10 +13,12 @@ describe("Selection", () => {
     selection = editor.getLastSelection();
   });
 
-  afterEach(() => buffer.destroy());
+  afterEach(() => {
+    return buffer.destroy();
+  });
 
   describe(".copy() indentation metadata", () => {
-    it("copies a tiny fragment beyond the string limit without materializing its line prefix", () => {
+    it("copies a tiny fragment beyond the string limit without materializing its line prefix", (t) => {
       let source = new PieceTree("x".repeat(32768));
       while (source.length <= require("node:buffer").constants.MAX_STRING_LENGTH + 6) {
         source = source.replace(source.length, source.length, source);
@@ -22,23 +26,31 @@ describe("Selection", () => {
       source = source.replace(0, 0, " \t ");
       source = source.replace(source.length - 6, source.length, "needle");
       const range = new Range([0, source.length - 6], [0, source.length]);
-      spyOn(selection, "isEmpty").and.returnValue(false);
-      spyOn(selection, "getBufferRange").and.returnValue(range);
-      spyOn(buffer, "getTextSnapshot").and.returnValue(source);
-      const read = spyOn(editor, "getTextInRange").and.callFake((value) => {
+      t.mock.method(selection, "isEmpty", () => false);
+      t.mock.method(selection, "getBufferRange", () => range);
+      t.mock.method(buffer, "getTextSnapshot", () => source);
+      const read = t.mock.method(editor, "getTextInRange", (value) => {
         const requested = Range.fromObject(value);
-        expect(requested).toEqual(range);
+        assert.deepEqual(requested, range);
         return source.slice(requested.start.column, requested.end.column);
       });
-      const clipboard = { write: jasmine.createSpy("write") };
+      const clipboard = { write: t.mock.fn() };
 
       selection.copy(false, false, clipboard);
 
-      expect(read).toHaveBeenCalledTimes(1);
-      expect(clipboard.write).toHaveBeenCalledOnceWith("needle", {
-        indentBasis: 1.5,
-        fullLine: false,
-      });
+      assert.equal(read.mock.callCount(), 1);
+      assert.deepEqual(
+        clipboard.write.mock.calls.map((call) => call.arguments),
+        [
+          [
+            "needle",
+            {
+              indentBasis: 1.5,
+              fullLine: false,
+            },
+          ],
+        ],
+      );
     });
 
     for (const [text, start, end, expectedLevel] of [
@@ -47,21 +59,29 @@ describe("Selection", () => {
       ["  \t  tail", 2, 3, 0.5],
       [`${" ".repeat(4095)}\t  needle`, 4098, 4104, 1024.5],
     ]) {
-      it(`preserves exact indentation at columns ${start}–${end} with level ${expectedLevel}`, () => {
+      it(`preserves exact indentation at columns ${start}–${end} with level ${expectedLevel}`, (t) => {
         editor.setTabLength(4);
         buffer.setText(text);
         selection.setBufferRange([
           [0, start],
           [0, end],
         ]);
-        const clipboard = { write: jasmine.createSpy("write") };
+        const clipboard = { write: t.mock.fn() };
 
         selection.copy(false, false, clipboard);
 
-        expect(clipboard.write).toHaveBeenCalledOnceWith(text.slice(start, end), {
-          indentBasis: expectedLevel,
-          fullLine: false,
-        });
+        assert.deepEqual(
+          clipboard.write.mock.calls.map((call) => call.arguments),
+          [
+            [
+              text.slice(start, end),
+              {
+                indentBasis: expectedLevel,
+                fullLine: false,
+              },
+            ],
+          ],
+        );
       });
     }
   });
@@ -74,7 +94,7 @@ describe("Selection", () => {
           [0, 3],
         ]);
         selection.deleteSelectedText();
-        expect(buffer.lineForRow(0)).toBe("var quicksort = function () {");
+        assert.equal(buffer.lineForRow(0), "var quicksort = function () {");
       });
     });
 
@@ -85,7 +105,7 @@ describe("Selection", () => {
           [0, 14],
         ]);
         selection.deleteSelectedText();
-        expect(buffer.lineForRow(0)).toBe("var = function () {");
+        assert.equal(buffer.lineForRow(0), "var = function () {");
 
         const endOfLine = buffer.lineForRow(0).length;
         selection.setBufferRange([
@@ -93,9 +113,9 @@ describe("Selection", () => {
           [0, endOfLine],
         ]);
         selection.deleteSelectedText();
-        expect(buffer.lineForRow(0)).toBe("");
+        assert.equal(buffer.lineForRow(0), "");
 
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.ok(selection.isEmpty());
       });
     });
 
@@ -106,8 +126,8 @@ describe("Selection", () => {
           [2, 39],
         ]);
         selection.deleteSelectedText();
-        expect(buffer.lineForRow(0)).toBe("v;");
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.equal(buffer.lineForRow(0), "v;");
+        assert.ok(selection.isEmpty());
       });
     });
 
@@ -117,8 +137,8 @@ describe("Selection", () => {
         selection.selectToScreenPosition([0, 4]);
 
         selection.delete();
-        expect(buffer.lineForRow(0)).toBe("var  = function () {");
-        expect(selection.isEmpty()).toBeTruthy();
+        assert.equal(buffer.lineForRow(0), "var  = function () {");
+        assert.ok(selection.isEmpty());
       });
     });
   });
@@ -127,10 +147,10 @@ describe("Selection", () => {
     it("returns true if the cursor precedes the tail", () => {
       selection.cursor.setScreenPosition([0, 20]);
       selection.selectToScreenPosition([0, 10]);
-      expect(selection.isReversed()).toBeTruthy();
+      assert.ok(selection.isReversed());
 
       selection.selectToScreenPosition([0, 25]);
-      expect(selection.isReversed()).toBeFalsy();
+      assert.ok(!selection.isReversed());
     });
   });
 
@@ -142,7 +162,7 @@ describe("Selection", () => {
           [3, 4],
         ]);
         selection.selectLine(5);
-        expect(selection.getBufferRange()).toEqual([
+        assert.deepEqual(selection.getBufferRange().serialize(), [
           [5, 0],
           [6, 0],
         ]);
@@ -156,7 +176,7 @@ describe("Selection", () => {
           [3, 4],
         ]);
         selection.selectLine();
-        expect(selection.getBufferRange()).toEqual([
+        assert.deepEqual(selection.getBufferRange().serialize(), [
           [2, 0],
           [4, 0],
         ]);
@@ -165,47 +185,47 @@ describe("Selection", () => {
   });
 
   describe("when the selection's range is moved", () => {
-    it("does not report range changes for marker metadata or an empty marker's tail", () => {
+    it("does not report range changes for marker metadata or an empty marker's tail", (t) => {
       selection.cursor.setBufferPosition([0, 1]);
       selection.marker.clearTail();
-      const rangeChanged = jasmine.createSpy("rangeChanged");
-      const editorRangeChanged = jasmine.createSpy("editorRangeChanged");
+      const rangeChanged = t.mock.fn();
+      const editorRangeChanged = t.mock.fn();
       selection.onDidChangeRange(rangeChanged);
       editor.onDidChangeSelectionRange(editorRangeChanged);
 
       selection.marker.setProperties({ kind: "selection" });
       selection.marker.plantTail();
       selection.marker.clearTail();
-      expect(rangeChanged).not.toHaveBeenCalled();
-      expect(editorRangeChanged).not.toHaveBeenCalled();
+      assert.equal(rangeChanged.mock.callCount(), 0);
+      assert.equal(editorRangeChanged.mock.callCount(), 0);
 
       selection.cursor.setBufferPosition([0, 2]);
-      expect(rangeChanged.calls.count()).toBe(1);
-      expect(editorRangeChanged.calls.count()).toBe(1);
+      assert.equal(rangeChanged.mock.callCount(), 1);
+      assert.equal(editorRangeChanged.mock.callCount(), 1);
     });
 
-    it("continues to report a marker validity change with unchanged positions", () => {
-      const rangeChanged = jasmine.createSpy("rangeChanged");
+    it("continues to report a marker validity change with unchanged positions", (t) => {
+      const rangeChanged = t.mock.fn();
       selection.onDidChangeRange(rangeChanged);
       const marker = selection.marker.bufferMarker;
       marker.update(marker.getRange(), { valid: false });
 
-      expect(rangeChanged.calls.count()).toBe(1);
-      const event = rangeChanged.calls.mostRecent().args[0];
-      expect(event.newBufferRange).toEqual(event.oldBufferRange);
-      expect(selection.marker.isValid()).toBe(false);
+      assert.equal(rangeChanged.mock.callCount(), 1);
+      const event = rangeChanged.mock.calls.at(-1).arguments[0];
+      assert.deepEqual(event.newBufferRange, event.oldBufferRange);
+      assert.equal(selection.marker.isValid(), false);
     });
 
-    it("notifies ::onDidChangeRange observers", () => {
+    it("notifies ::onDidChangeRange observers", (t) => {
       selection.setBufferRange([
         [2, 0],
         [2, 10],
       ]);
-      const changeScreenRangeHandler = jasmine.createSpy("changeScreenRangeHandler");
+      const changeScreenRangeHandler = t.mock.fn();
       selection.onDidChangeRange(changeScreenRangeHandler);
       buffer.insert([2, 5], "abc");
-      expect(changeScreenRangeHandler).toHaveBeenCalled();
-      expect(changeScreenRangeHandler.calls.mostRecent().args[0]).not.toBeUndefined();
+      assert.notEqual(changeScreenRangeHandler.mock.callCount(), 0);
+      assert.notEqual(changeScreenRangeHandler.mock.calls.at(-1).arguments[0], undefined);
     });
 
     it("reports the final range after a cursor observer moves it reentrantly", () => {
@@ -225,11 +245,11 @@ describe("Selection", () => {
 
       selection.selectRight();
 
-      expect(selection.getBufferRange()).toEqual([
+      assert.deepEqual(selection.getBufferRange().serialize(), [
         [0, 0],
         [0, 2],
       ]);
-      expect(rangeEvents[rangeEvents.length - 1].newBufferRange).toEqual([
+      assert.deepEqual(rangeEvents[rangeEvents.length - 1].newBufferRange.serialize(), [
         [0, 0],
         [0, 2],
       ]);
@@ -237,7 +257,7 @@ describe("Selection", () => {
   });
 
   describe("when only the selection's tail is moved (regression)", () => {
-    it("notifies ::onDidChangeRange observers", () => {
+    it("notifies ::onDidChangeRange observers", (t) => {
       selection.setBufferRange(
         [
           [2, 0],
@@ -245,12 +265,12 @@ describe("Selection", () => {
         ],
         { reversed: true },
       );
-      const changeScreenRangeHandler = jasmine.createSpy("changeScreenRangeHandler");
+      const changeScreenRangeHandler = t.mock.fn();
       selection.onDidChangeRange(changeScreenRangeHandler);
 
       buffer.insert([2, 5], "abc");
-      expect(changeScreenRangeHandler).toHaveBeenCalled();
-      expect(changeScreenRangeHandler.calls.mostRecent().args[0]).not.toBeUndefined();
+      assert.notEqual(changeScreenRangeHandler.mock.callCount(), 0);
+      assert.notEqual(changeScreenRangeHandler.mock.calls.at(-1).arguments[0], undefined);
     });
   });
 
@@ -262,7 +282,7 @@ describe("Selection", () => {
       ]);
       const { marker } = selection;
       selection.destroy();
-      expect(marker.isDestroyed()).toBeTruthy();
+      assert.ok(marker.isDestroyed());
     });
   });
 
@@ -273,9 +293,9 @@ describe("Selection", () => {
         [0, 0],
       ]);
       selection.insertText("    \n    \n\n", { autoIndent: true });
-      expect(buffer.lineForRow(0)).toBe("    ");
-      expect(buffer.lineForRow(1)).toBe("    ");
-      expect(buffer.lineForRow(2)).toBe("");
+      assert.equal(buffer.lineForRow(0), "    ");
+      assert.equal(buffer.lineForRow(1), "    ");
+      assert.equal(buffer.lineForRow(2), "");
     });
 
     it("auto-indents if only a newline is inserted", () => {
@@ -284,7 +304,7 @@ describe("Selection", () => {
         [3, 0],
       ]);
       selection.insertText("\n", { autoIndent: true });
-      expect(buffer.lineForRow(2)).toBe("  ");
+      assert.equal(buffer.lineForRow(2), "  ");
     });
 
     it("auto-indents if only a carriage return + newline is inserted", () => {
@@ -293,7 +313,7 @@ describe("Selection", () => {
         [3, 0],
       ]);
       selection.insertText("\r\n", { autoIndent: true });
-      expect(buffer.lineForRow(2)).toBe("  ");
+      assert.equal(buffer.lineForRow(2), "  ");
     });
 
     it("does not adjust the indent of trailing lines if preserveTrailingLineIndentation is true", () => {
@@ -305,7 +325,7 @@ describe("Selection", () => {
         preserveTrailingLineIndentation: true,
         indentBasis: 1,
       });
-      expect(buffer.lineForRow(6)).toBe("    bar");
+      assert.equal(buffer.lineForRow(6), "    bar");
     });
   });
 
@@ -317,18 +337,19 @@ describe("Selection", () => {
       ]);
       selection.fold();
 
-      expect(selection.getScreenRange()).toEqual([
+      assert.deepEqual(selection.getScreenRange().serialize(), [
         [0, 4],
         [0, 4],
       ]);
-      expect(selection.getBufferRange()).toEqual([
+      assert.deepEqual(selection.getBufferRange().serialize(), [
         [1, 6],
         [1, 6],
       ]);
-      expect(editor.lineTextForScreenRow(0)).toBe(
+      assert.equal(
+        editor.lineTextForScreenRow(0),
         `var${editor.displayLayer.foldCharacter}sort = function(items) {`,
       );
-      expect(editor.isFoldedAtBufferRow(0)).toBe(true);
+      assert.equal(editor.isFoldedAtBufferRow(0), true);
     });
 
     it("doesn't create a fold when the selection is empty", () => {
@@ -338,16 +359,16 @@ describe("Selection", () => {
       ]);
       selection.fold();
 
-      expect(selection.getScreenRange()).toEqual([
+      assert.deepEqual(selection.getScreenRange().serialize(), [
         [0, 3],
         [0, 3],
       ]);
-      expect(selection.getBufferRange()).toEqual([
+      assert.deepEqual(selection.getBufferRange().serialize(), [
         [0, 3],
         [0, 3],
       ]);
-      expect(editor.lineTextForScreenRow(0)).toBe("var quicksort = function () {");
-      expect(editor.isFoldedAtBufferRow(0)).toBe(false);
+      assert.equal(editor.lineTextForScreenRow(0), "var quicksort = function () {");
+      assert.equal(editor.isFoldedAtBufferRow(0), false);
     });
   });
 
@@ -454,7 +475,7 @@ describe("Selection", () => {
     describe("without bypassReadOnly", () => {
       for (const { name, op } of modifications) {
         it(`throws an error on ${name}`, () => {
-          expect(op).toThrow();
+          assert.throws(op);
         });
       }
     });
