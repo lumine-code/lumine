@@ -1015,7 +1015,7 @@ class MarkerLayer {
     let { start, end } = Range.fromObject(range);
     start = this.delegate.clipPosition(start);
     end = this.delegate.clipPosition(end);
-    if (!this.index.moveWithinIsolatedRow(id, start, end)) {
+    if (!this.index.moveWithinOrder(id, start, end)) {
       this.index.remove(id);
       this.index.insert(id, start, end);
       this.index.setExclusive(id, this.markersById.get(id)?.isExclusive() ?? false);

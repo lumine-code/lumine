@@ -312,10 +312,29 @@ class MarkerIndex {
     return ids;
   }
 
-  moveWithinIsolatedRow(id, start, end) {
-    if (start.row !== end.row) return false;
-    const node = this.#isolatedRow(start.row);
-    if (!node || node.id !== id) return false;
+  // A range can change in place if its start stays between the same two
+  // neighbours. Ends only contribute to subtree bounds. On a new tie let
+  // the normal insertion path apply the marker ID tie-break.
+  moveWithinOrder(id, start, end) {
+    const node = this.#node(id);
+    const direction = compare(start, node.start);
+    if (direction > 0) {
+      let next = node.right?.minStart;
+      if (!next) {
+        let current = node;
+        while (current.parent?.right === current) current = current.parent;
+        next = current.parent?.start;
+      }
+      if (next && compare(start, next) >= 0) return false;
+    } else if (direction < 0) {
+      let previous = node.left?.maxStart;
+      if (!previous) {
+        let current = node;
+        while (current.parent?.left === current) current = current.parent;
+        previous = current.parent?.start;
+      }
+      if (previous && compare(start, previous) <= 0) return false;
+    }
     validate(start);
     validate(end);
     if (compare(start, end) > 0) throw new RangeError("Marker end precedes start");

@@ -215,7 +215,7 @@ test("isolated row moves retain endpoint affinity, lazy shifts and interval boun
   const order = index.snapshotUniqueStartOrder();
   for (let id = 128; id >= 1; id--) {
     const row = id + 4;
-    assert.equal(index.moveWithinIsolatedRow(id, point(row, 6), point(row, 6)), true);
+    assert.equal(index.moveWithinOrder(id, point(row, 6), point(row, 6)), true);
     assert.deepEqual([...index.findIntersecting(point(row, 6), point(row, 6))], [id]);
     assert.deepEqual([...index.findIntersecting(point(row, 2), point(row, 2))], []);
     index.splice(point(row, 6), point(0), point(0, 3));
@@ -223,11 +223,38 @@ test("isolated row moves retain endpoint affinity, lazy shifts and interval boun
   }
   assert.equal(order.isCurrent(), false);
   index.insert(201, point(10, 1), point(12, 2));
-  assert.equal(index.moveWithinIsolatedRow(7, point(11), point(11)), false);
-  assert.equal(index.moveWithinIsolatedRow(6, point(10), point(10)), false);
-  assert.equal(index.moveWithinIsolatedRow(8, point(12), point(12)), false);
-  assert.equal(index.moveWithinIsolatedRow(9, point(13), point(14)), false);
-  assert.deepEqual(index.getEnd(7), point(11, 9));
+  assert.equal(index.moveWithinOrder(7, point(11), point(11)), true);
+  assert.equal(index.moveWithinOrder(6, point(10), point(10)), false);
+  assert.equal(index.moveWithinOrder(8, point(12), point(12)), true);
+  assert.equal(index.moveWithinOrder(9, point(13), point(14)), true);
+  assert.deepEqual(index.getEnd(7), point(11));
+  assert.deepEqual(index.getStart(6), point(10, 9));
+  assert.deepEqual([...index.findIntersecting(point(11), point(11))], [7, 201]);
+});
+
+test("in-place interval moves respect both neighbours and reject newly tied starts", () => {
+  for (const seed of [1, 23, 100, 440]) {
+    const index = new MarkerIndex(seed);
+    for (let id = 0; id < 64; id++) index.insert(id, point(5, id * 5), point(6, id * 5));
+    index.splice(point(1), point(0), point(3));
+    for (let id = 0; id < 64; id++) {
+      const start = point(8, id * 5 + 1);
+      assert.equal(index.moveWithinOrder(id, start, point(10, id)), true);
+      if (id > 0) {
+        assert.equal(index.moveWithinOrder(id, point(8, (id - 1) * 5 + 1), point(11)), false);
+        assert.equal(index.moveWithinOrder(id, point(8, (id - 1) * 5), point(11)), false);
+      }
+      if (id < 63) {
+        assert.equal(index.moveWithinOrder(id, point(8, (id + 1) * 5), point(11)), false);
+        assert.equal(index.moveWithinOrder(id, point(8, (id + 1) * 5 + 1), point(11)), false);
+      }
+      assert.deepEqual(index.getRange(id), { start, end: point(10, id) });
+    }
+    assert.equal(index.findIntersecting(point(9), point(9)).size, 64);
+    assert.equal(index.moveWithinOrder(0, point(1), point(2)), true);
+    assert.equal(index.moveWithinOrder(63, point(12), point(15)), true);
+    assert.equal(index.findIntersecting(point(9), point(9)).size, 62);
+  }
 });
 
 test("batch point splices match independent edits after lazy shifts and reject partial matches", () => {
