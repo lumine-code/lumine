@@ -1,6 +1,6 @@
 // Loaded inside a standard Chromium Web Worker by fuzzy-search-worker-client.
 // The local require shim contains only the installed JS matcher and its tables.
-const { Matcher } = require("./main");
+const { Matcher } = require("@lumine-code/fuzzy-search");
 let matcher;
 let candidateBatches;
 let nextCandidateOffset;

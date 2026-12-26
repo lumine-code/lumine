@@ -16,9 +16,10 @@ function workerSource() {
     "diacritics-data.json",
   ].map((name) => {
     const contents = fs.readFileSync(path.join(directory, name), "utf8");
+    const id = name === "main.js" ? "@lumine-code/fuzzy-search" : "./" + name.replace(/\.js$/, "");
     return name.endsWith(".json")
-      ? `${JSON.stringify("./" + name)}:${contents}`
-      : `${JSON.stringify("./" + name.slice(0, -3))}:function(require,module,exports){\n${contents}\n}`;
+      ? `${JSON.stringify(id)}:${contents}`
+      : `${JSON.stringify(id)}:function(require,module,exports){\n${contents}\n}`;
   });
   source = `
     const definitions={${definitions.join(",")}}, cache=Object.create(null);

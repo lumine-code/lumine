@@ -64,8 +64,6 @@ function checkArchitecture(files) {
       workers.add(file);
 
     for (const { request, resolve, lazy } of imports(source)) {
-      // The Web Worker uses an in-memory table of matcher sources.
-      if (file === "tools/fuzzy-search-worker.js" && request === "./main") continue;
       if (!request.startsWith(".")) {
         if (request === "lumine")
           fail("import the owning module directly instead of loading the package API");
