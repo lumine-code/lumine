@@ -79,4 +79,44 @@ describe("Window participant registration lifetime", () => {
     registrations.push(lumine.views.addWindowParticipant(root, { didAttachToWindow: attached }));
     assert.notEqual(attached.mock.callCount(), 0);
   });
+
+  it("skips stable bindings and discovers new roots in subtrees inserted later", async (t) => {
+    const ViewRegistry = require("../../src/ui/view-registry");
+    localRegistry = new ViewRegistry(lumine);
+    for (let i = 0; i < 80; i++) {
+      const child = document.createElement("span");
+      root.append(child);
+      registrations.push(localRegistry.addWindowParticipant(child, {}));
+    }
+    await Promise.resolve();
+    const bind = t.mock.method(localRegistry, "bindWindowParticipant");
+    const ordinary = document.createElement("span");
+    root.append(ordinary);
+    await Promise.resolve();
+    ordinary.remove();
+    await Promise.resolve();
+    assert.equal(bind.mock.callCount(), 0);
+
+    const container = document.createElement("div");
+    const late = document.createElement("span");
+    container.append(late);
+    const attached = t.mock.fn();
+    const registration = localRegistry.addWindowParticipant(late, { didAttachToWindow: attached });
+    registrations.push(registration);
+    assert.equal(attached.mock.callCount(), 0);
+    const unrelated = document.createElement("section");
+    unrelated.append(document.createElement("span"));
+    root.append(unrelated);
+    await Promise.resolve();
+    assert.equal(bind.mock.callCount(), 0);
+    root.append(container);
+    await Promise.resolve();
+    assert.equal(attached.mock.callCount(), 1);
+    assert.equal(attached.mock.calls[0].arguments[0].document, document);
+    registration.dispose();
+    bind.mock.resetCalls();
+    root.append(ordinary);
+    await Promise.resolve();
+    assert.equal(bind.mock.callCount(), 0);
+  });
 });

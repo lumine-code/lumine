@@ -6,6 +6,15 @@ const {
 const AnimationFrame = require("./animation-frame");
 
 const AnyConstructor = Symbol("any-constructor");
+
+function* connectedAdditions(records) {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType === 1 && node.isConnected) yield node;
+    }
+  }
+}
+
 const backgroundFrameOwner = {
   requestAnimationFrame: (callback) => scheduleBackgroundUpdate(callback, 16),
   cancelAnimationFrame: cancelBackgroundUpdate,
@@ -37,6 +46,7 @@ const backgroundFrameOwner = {
  */
 module.exports = class ViewRegistry {
   #participantGeneration = null;
+  #boundCounts;
   #pendingPaintWork = new Set();
   #documentFrame = new AnimationFrame();
   #documentPresentation = null;
@@ -58,6 +68,7 @@ module.exports = class ViewRegistry {
     this.windowParticipants = new Map();
     this.#participantGeneration = {};
     this.participantDocuments = new WeakMap();
+    this.#boundCounts = new WeakMap();
     this.participantObservers = new Map();
     this.retiredPresentationWindows = new WeakSet();
     this.providers = [];
@@ -66,13 +77,32 @@ module.exports = class ViewRegistry {
 
   /** @private Rebind presentation-only listeners after initial mounting or DOM adoption. */
   didAttachPaneItem(item, pane, element) {
-    if (this.paneItemDocuments.get(item) === element.ownerDocument) return;
+    const documents = this.paneItemDocuments;
+    const document = element.ownerDocument;
+    const previous = documents.get(item);
+    if (previous === document) return;
     const window = pane.getContainer()?.getWindow();
-    if (!window || window.getDocument() !== element.ownerDocument) return;
-    const result = item.didAttachToWindow?.({ window, document: element.ownerDocument });
-    if (result?.then)
-      throw new TypeError("didAttachToWindow must bind presentation listeners synchronously.");
-    this.paneItemDocuments.set(item, element.ownerDocument);
+    if (!window || window.getDocument() !== document) return;
+    // A hook can activate another tab and return here before the first
+    // attachment completes. Claim this document before invoking the hook.
+    documents.set(item, document);
+    try {
+      const result = item.didAttachToWindow?.({ window, document });
+      if (result?.then)
+        throw new TypeError("didAttachToWindow must bind presentation listeners synchronously.");
+    } catch (error) {
+      if (documents.get(item) === document) {
+        if (previous) documents.set(item, previous);
+        else documents.delete(item);
+      }
+      throw error;
+    }
+    if (
+      documents !== this.paneItemDocuments ||
+      document !== element.ownerDocument ||
+      !this.#mayNeedBindings(document, [element])
+    )
+      return;
     for (const [root, participant] of this.windowParticipants)
       if (root === element || element.contains(root))
         this.bindWindowParticipant(root, participant, window);
@@ -100,7 +130,7 @@ module.exports = class ViewRegistry {
       if (this.#participantGeneration !== generation) return;
       if (this.windowParticipants.get(root) !== participant) return;
       this.windowParticipants.delete(root);
-      this.participantDocuments.delete(root);
+      this.#setParticipantDocument(root, null);
     };
     try {
       this.attachPresentationDocument(root.ownerDocument);
@@ -118,7 +148,10 @@ module.exports = class ViewRegistry {
   /** @private Rebind embedded components created or adopted after their pane first mounted. */
   attachPresentationDocument(document) {
     if (this.participantObservers.has(document)) return new Disposable();
-    const refresh = () => {
+    const refresh = (records) => {
+      // Editing text and scrolling a list also produce child-list mutations.
+      // Already bound components need no work unless their document changes.
+      if (!this.#mayNeedBindings(document, connectedAdditions(records))) return;
       const workspace = this.lumineEnvironment?.workspace;
       if (!workspace || workspace.isAlive?.() === false) return;
       const window = workspace.getWindows().find((window) => window.getDocument() === document);
@@ -137,11 +170,49 @@ module.exports = class ViewRegistry {
     });
   }
 
+  #mayNeedBindings(document, additions) {
+    let remaining = this.windowParticipants.size;
+    if (remaining === (this.#boundCounts.get(document) ?? 0)) return false;
+    // A second window or a detached participant keeps the fast count open.
+    // Inspect small insertions first. For large ones fall back to the normal
+    // registration-order pass instead of walking an entire document.
+    for (const root of additions) {
+      if (root.ownerDocument !== document) continue;
+      const walker = root.firstElementChild
+        ? document.createTreeWalker(root, document.defaultView.NodeFilter.SHOW_ELEMENT)
+        : null;
+      for (let node = root; node; node = walker?.nextNode()) {
+        if (--remaining < 0 || node.shadowRoot) return true;
+        if (this.windowParticipants.has(node) && this.participantDocuments.get(node) !== document)
+          return true;
+      }
+    }
+    return false;
+  }
+
+  #setParticipantDocument(root, document) {
+    const previous = this.participantDocuments.get(root);
+    if (previous) this.#boundCounts.set(previous, this.#boundCounts.get(previous) - 1);
+    if (document) {
+      this.participantDocuments.set(root, document);
+      this.#boundCounts.set(document, (this.#boundCounts.get(document) ?? 0) + 1);
+    } else {
+      this.participantDocuments.delete(root);
+    }
+  }
+
   bindWindowParticipant(root, participant, window) {
-    const documents = this.participantDocuments;
-    if (documents.get(root) === root.ownerDocument) return;
-    participant.didAttachToWindow?.({ window, document: root.ownerDocument });
-    documents.set(root, root.ownerDocument);
+    const document = root.ownerDocument;
+    if (this.participantDocuments.get(root) === document) return;
+    const registrations = this.windowParticipants;
+    participant.didAttachToWindow?.({ window, document });
+    if (
+      registrations === this.windowParticipants &&
+      registrations.get(root) === participant &&
+      root.ownerDocument === document
+    ) {
+      this.#setParticipantDocument(root, document);
+    }
   }
 
   /** @private Capture an item and its registered embedded presentation components together. */

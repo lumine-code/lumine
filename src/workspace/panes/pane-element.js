@@ -2,6 +2,8 @@ const path = require("path");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 
 class PaneElement extends HTMLElement {
+  #activation = 0;
+
   constructor() {
     super();
     this.attached = false;
@@ -156,8 +158,9 @@ class PaneElement extends HTMLElement {
     }
   }
 
-  updateActiveItemPath(item) {
+  updateActiveItemPath(item, activation) {
     const itemPath = typeof item?.getPath === "function" ? item.getPath() : null;
+    if (activation !== this.#activation) return;
     if (!itemPath) {
       delete this.dataset.activeItemName;
       delete this.dataset.activeItemPath;
@@ -172,27 +175,39 @@ class PaneElement extends HTMLElement {
   }
 
   activeItemChanged(item) {
-    // Inactive roots stay mounted. Expose selection independently of display
-    // and focus so themes can relate only the current view to its tab.
-    if (this.visibleItemView?.parentNode === this.itemViews)
-      this.visibleItemView.removeAttribute("data-active-pane-item");
-    this.changePathDisposable?.dispose();
+    // Providers, subscriptions and attachment hooks can synchronously switch
+    // the pane, even back to this same item. Only the newest call may commit.
+    if (this.model.getActiveItem() !== item) return;
+    const activation = ++this.#activation;
+    const previousPath = this.changePathDisposable;
     this.changePathDisposable = null;
+    previousPath?.dispose();
+    if (activation !== this.#activation) return;
     if (item == null) {
-      this.updateActiveItemPath(null);
+      this.updateActiveItemPath(null, activation);
+      if (this.visibleItemView?.parentNode === this.itemViews)
+        this.visibleItemView.removeAttribute("data-active-pane-item");
       return;
     }
     const hasFocus = this.hasFocus();
     const movingView = this.model.movingItem && this.views.getView(this.model.movingItem);
     const retainsMovingFocus = movingView?.contains(this.ownerDocument.activeElement);
     const itemView = this.views.getView(item);
-    this.updateActiveItemPath(item);
+    if (activation !== this.#activation) return;
+    this.updateActiveItemPath(item, activation);
+    if (activation !== this.#activation) return;
     if (typeof item.getPath === "function" && typeof item.onDidChangePath === "function") {
-      this.changePathDisposable = item.onDidChangePath(() => {
-        if (this.model.getActiveItem() === item) this.updateActiveItemPath(item);
+      const subscription = item.onDidChangePath(() => {
+        if (activation === this.#activation) this.updateActiveItemPath(item, activation);
       });
+      if (activation !== this.#activation) {
+        subscription?.dispose();
+        return;
+      }
+      this.changePathDisposable = subscription;
     }
 
+    this.itemViewsByItem.set(item, itemView);
     if (!this.itemViews.contains(itemView)) {
       if (
         itemView.isConnected &&
@@ -202,36 +217,51 @@ class PaneElement extends HTMLElement {
         this.itemViews.moveBefore(itemView, null);
       else this.itemViews.appendChild(itemView);
     }
-    this.itemViewsByItem.set(item, itemView);
-    this.views.didAttachPaneItem(item, this.model, itemView);
-    // Exactly one view is ever shown, so hiding the one that was showing beats
-    // walking every view the pane has accumulated — that walk turns switching
-    // tabs into work proportional to how many items have been opened.
+    try {
+      if (activation === this.#activation) this.views.didAttachPaneItem(item, this.model, itemView);
+    } finally {
+      // The model has selected an item even if a presentation hook throws.
+      // Settle its view before propagating the error to the caller.
+      this.#commitItemView(activation, itemView, movingView);
+    }
     if (
-      this.visibleItemView &&
-      this.visibleItemView !== itemView &&
-      this.visibleItemView !== movingView &&
-      this.visibleItemView.parentNode === this.itemViews
+      activation === this.#activation &&
+      hasFocus &&
+      !retainsMovingFocus &&
+      !itemView.contains(this.ownerDocument.activeElement)
     ) {
-      this.hideItemView(this.visibleItemView);
-    }
-    this.visibleItemView = itemView;
-    itemView.setAttribute("data-active-pane-item", "");
-    if (this.attached) {
-      this.showItemView(itemView);
-    }
-    if (hasFocus && !retainsMovingFocus && !itemView.contains(this.ownerDocument.activeElement)) {
       itemView.focus();
     }
   }
 
-  showItemView(itemView) {
-    const inlineDisplayStyle = this.inlineDisplayStyles.get(itemView);
-    if (inlineDisplayStyle != null) {
-      itemView.style.display = inlineDisplayStyle;
-    } else {
-      itemView.style.display = "";
+  #commitItemView(activation, itemView, movingView) {
+    // Touch only the outgoing and incoming views. A custom element can
+    // activate a third item from its attribute or visibility callbacks.
+    const previous = this.visibleItemView;
+    if (
+      activation === this.#activation &&
+      previous &&
+      previous !== itemView &&
+      previous.parentNode === this.itemViews
+    ) {
+      previous.removeAttribute("data-active-pane-item");
+      if (activation === this.#activation && previous !== movingView) this.hideItemView(previous);
     }
+    if (activation !== this.#activation) {
+      // The nested activation only knew about the previously visible view.
+      // Hide our new root if it stayed here, without touching a moved one.
+      if (itemView !== this.visibleItemView && itemView.parentNode === this.itemViews)
+        this.hideItemView(itemView);
+      return;
+    }
+    this.visibleItemView = itemView;
+    itemView.setAttribute("data-active-pane-item", "");
+    if (activation === this.#activation && this.attached) this.showItemView(itemView);
+  }
+
+  showItemView(itemView) {
+    if (itemView.style.display === "none")
+      itemView.style.display = this.inlineDisplayStyles.get(itemView) ?? "";
   }
 
   hideItemView(itemView) {
@@ -267,6 +297,7 @@ class PaneElement extends HTMLElement {
   }
 
   paneDestroyed() {
+    this.#activation++;
     if (this.visibleItemView?.parentNode === this.itemViews)
       this.visibleItemView.removeAttribute("data-active-pane-item");
     this.itemViewsByItem.clear();
