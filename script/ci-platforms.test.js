@@ -110,3 +110,19 @@ test("drafting a release requires all three systems on the tagged commit", () =>
     "windows-latest",
   ]);
 });
+
+test("ordinary CI launches the packaged editor before provisioning integration fixtures", () => {
+  const { steps } = ci.jobs.test;
+  const build = steps.findIndex((step) => step.run?.startsWith("npm run build"));
+  const launch = steps.findIndex((step) => step.run?.includes("script/smoke-built-app.js"));
+  const fixtures = steps.findIndex((step) => step.run?.includes("script/install-spec-packages.js"));
+  assert.ok(build >= 0 && build < launch && launch < fixtures);
+  const smoke = steps[launch];
+  assert.equal(smoke.shell, "bash");
+  assert.equal(smoke.if, "${{ !startsWith(github.ref, 'refs/tags/') }}");
+  assert.match(smoke.run, /npm run dist -- --target=dir\s+node script\/check-built-app\.js dist/);
+  assert.match(smoke.run, /xvfb-run --auto-servernum node script\/smoke-built-app\.js dist/);
+  assert.match(smoke.run, /else\s+node script\/smoke-built-app\.js dist/);
+  const release = workflow("release").jobs.build.steps;
+  assert.ok(release.some((step) => step.run?.includes("script/smoke-built-app.js")));
+});

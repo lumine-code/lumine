@@ -92,7 +92,9 @@ jobs:
       - name: Check formatting
         run: npm run format:check
       - name: Check core module boundaries
-        run: npm run check:architecture
+        run: |
+          node --test script/check-architecture.test.js
+          npm run check:architecture
       - name: Check API documentation
         run: npm run check:api-docs
       - name: Check generated theme defaults
@@ -251,6 +253,22 @@ jobs:
         run: node script/install-electron.js
       - name: Rebuild native modules for Electron
         run: npm run build -- --types prod,optional
+      # Exercise the baked module paths before any spec packages are installed.
+      # Tagged builds already launch the actual deliverables in release.yml.
+      - name: Smoke test the packaged editor
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        timeout-minutes: 10
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm run dist -- --target=dir
+          node script/check-built-app.js dist
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run --auto-servernum node script/smoke-built-app.js dist "$RUNNER_TEMP"
+          else
+            node script/smoke-built-app.js dist "$RUNNER_TEMP"
+          fi
       - name: Install core integration spec packages
         shell: bash
         run: node script/install-spec-packages.js --package . --home "${{ runner.temp }}/lumine-core-specs" --lock script/spec-packages.lock.json --github-env "$GITHUB_ENV"
