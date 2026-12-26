@@ -7,6 +7,62 @@ beforeEach((t) => {
   config = createConfig(t);
 });
 
+describe("inspecting a selector across sources", () => {
+  it("uses one exact query and keeps each returned setting independent", (t) => {
+    const scopeSelector = ".source.js";
+    for (let i = 0; i < 80; i++) {
+      config.set(
+        "example.color",
+        { value: i },
+        {
+          scopeSelector: i % 20 ? ".other" : scopeSelector,
+          source: "provider-" + i,
+        },
+      );
+    }
+    const store = config.scopedSettingsStore;
+    const exact = t.mock.method(store, "propertiesBySourceForSelector");
+    const legacy = t.mock.method(store, "propertiesForSourceAndSelector");
+    const result = config.inspect("example.color", { scopeSelector });
+    assert.equal(exact.mock.callCount(), 1);
+    assert.equal(legacy.mock.callCount(), 0);
+    assert.deepEqual(result.valuesBySource, {
+      "provider-0": { value: 0 },
+      "provider-20": { value: 20 },
+      "provider-40": { value: 40 },
+      "provider-60": { value: 60 },
+    });
+    assert.equal(result.hasOverride, false);
+    assert.deepEqual(result.effectiveValue, result.editableValue);
+    assert.deepEqual(result.editableValue, result.inheritedValue);
+    result.editableValue.value = 500;
+    result.inheritedValue.value = 501;
+    result.valuesBySource["provider-60"].value = 502;
+    assert.notEqual(result.editableInheritedValue.value, 500);
+    assert.notEqual(result.editableInheritedValue.value, 501);
+    const next = config.inspect("example.color", { scopeSelector });
+    assert.deepEqual(next.editableValue, result.effectiveValue);
+    assert.deepEqual(next.valuesBySource["provider-60"], { value: 60 });
+  });
+
+  it("distinguishes source names that also exist on Object.prototype", () => {
+    const scopeSelector = ".source.js";
+    const source = "__proto__";
+    assert.equal(config.inspect("example", { scopeSelector, source }).hasOverride, false);
+    config.set("example", { enabled: true }, { scopeSelector, source });
+    const inspection = config.inspect("example", { scopeSelector, source });
+    assert.deepEqual(inspection.valuesBySource, { [source]: { enabled: true } });
+    assert.equal(Object.getPrototypeOf(inspection.valuesBySource), Object.prototype);
+    assert.deepEqual(inspection.overrideValue, { enabled: true });
+    assert.equal(
+      config.inspect("example", { scopeSelector, source: "constructor" }).hasOverride,
+      false,
+    );
+    config.unset("example", { scopeSelector, source });
+    assert.equal(config.inspect("example", { scopeSelector, source }).hasOverride, false);
+  });
+});
+
 describe(".get(keyPath, {scope, sources, excludeSources})", () => {
   it("allows a key path's value to be read", () => {
     assert.equal(config.set("foo.bar.baz", 42), true);

@@ -1,6 +1,9 @@
-const _ = require("@lumine-code/underscore-plus");
+const debounce = require("../base/debounce");
+const valuesEqual = require("../base/values-equal");
 const { Emitter } = require("@lumine-code/event-kit");
 const {
+  getOwn,
+  setOwn,
   getValueAtKeyPath,
   setValueAtKeyPath,
   deleteValueAtKeyPath,
@@ -442,10 +445,8 @@ class Config {
   }
 
   static addSchemaEnforcers(filters) {
-    for (let typeName in filters) {
-      const functions = filters[typeName];
-      for (let name in functions) {
-        const enforcerFunction = functions[name];
+    for (const [typeName, functions] of Object.entries(filters)) {
+      for (const enforcerFunction of Object.values(functions)) {
         this.addSchemaEnforcer(typeName, enforcerFunction);
       }
     }
@@ -469,6 +470,7 @@ class Config {
   }
 
   clear() {
+    this.requestSave?.cancel();
     this.emitter = new Emitter();
     this.schema = {
       type: "object",
@@ -489,7 +491,7 @@ class Config {
     this.transactDepth = 0;
     this.pendingOperations = [];
     this.pendingChangeRecords = [];
-    this.requestSave = _.debounce(() => this.save(), 1);
+    this.requestSave = debounce(() => this.save(), 1);
   }
 
   /**
@@ -530,7 +532,12 @@ class Config {
     let callback, keyPath, options, scopeDescriptor;
     if (args.length === 2) {
       [keyPath, callback] = args;
-    } else if (args.length === 3 && _.isString(args[0]) && _.isObject(args[1])) {
+    } else if (
+      args.length === 3 &&
+      typeof args[0] === "string" &&
+      args[1] !== null &&
+      typeof args[1] === "object"
+    ) {
       [keyPath, options, callback] = args;
       if (options.scopeSelector != null) {
         throw new TypeError("Config::observe reads with 'scope', not 'scopeSelector'");
@@ -883,7 +890,7 @@ class Config {
         );
         if (getValueAtKeyPath(settings, keyPath) != null) {
           this.scopedSettingsStore.removePropertiesForSourceAndSelector(source, scopeSelector);
-          setValueAtKeyPath(settings, keyPath, undefined);
+          deleteValueAtKeyPath(settings, keyPath);
           settings = withoutEmptyObjects(settings);
           if (settings != null) {
             this.setRawScopedValue(null, settings, source, scopeSelector);
@@ -901,7 +908,8 @@ class Config {
         return this.emitChangeEvent({ keyPath: null, scopeSelector, source });
       }
     } else {
-      for (scopeSelector in this.getScopedSettingsStore().propertiesForSource(source)) {
+      const scoped = this.getScopedSettingsStore().propertiesForSource(source);
+      for (scopeSelector of Object.keys(scoped)) {
         this.unset(keyPath, { scopeSelector, source });
       }
       if (keyPath != null && source === this.mainSource) {
@@ -919,16 +927,17 @@ class Config {
    * @returns {Array<String>}
    */
   getSources() {
-    return _.uniq(_.pluck(this.getScopedSettingsStore().propertySets, "source")).sort();
+    return [...new Set(this.getScopedSettingsStore().propertySets.map((set) => set.source))].sort();
   }
 
   /** Return every selector currently contributed by user, project, schema or package settings. */
   getScopeSelectors() {
-    return _.uniq(
-      this.getScopedSettingsStore()
-        .propertySets.map((propertySet) => propertySet.selector.toString())
-        .filter((selector) => selector && selector !== "*"),
-    ).sort();
+    const selectors = new Set();
+    for (const { selector } of this.getScopedSettingsStore().propertySets) {
+      const name = selector.toString();
+      if (name && name !== "*") selectors.add(name);
+    }
+    return [...selectors].sort();
   }
 
   validateScopeSelector(selector) {
@@ -953,7 +962,7 @@ class Config {
     let schema = this.schema;
     if (schema.allowLocal === false) return false;
     for (const key of splitKeyPath(keyPath)) {
-      schema = schema?.properties?.[key] ?? schema?.additionalProperties;
+      schema = getOwn(schema?.properties, key) ?? schema?.additionalProperties;
       if (schema?.allowLocal === false) return false;
     }
     if (isPlainObject(value)) {
@@ -1042,9 +1051,10 @@ class Config {
 
   /** @private */
   getScopedSettingsStore(options = {}) {
-    const includeLocal = options.includeLocal !== false;
+    const includeLocal =
+      options.includeLocal !== false && this.localScopedSettingsStore.propertySets.length > 0;
     const omitted = options.withoutOverride;
-    if ((!includeLocal || this.localScopedSettingsStore.propertySets.length === 0) && !omitted)
+    if (!includeLocal && (!omitted || omitted.local || omitted.scopeSelector == null))
       return this.scopedSettingsStore;
     if (includeLocal && !omitted && this.resolvedScopedSettingsStore)
       return this.resolvedScopedSettingsStore;
@@ -1060,13 +1070,14 @@ class Config {
           deleteStoredValue(localProperties[selector], omitted.keyPath);
       }
     }
-    const localSets = new Map(
-      this.localScopedSettingsStore.propertySets.map((propertySet) => [
-        propertySet.selector.toString(),
-        propertySet,
-      ]),
-    );
+    const localSets = new Map();
+    if (includeLocal) {
+      for (const set of this.localScopedSettingsStore.propertySets) {
+        localSets.set(set.selector.toString(), set);
+      }
+    }
     store.propertySets = this.scopedSettingsStore.propertySets.map((propertySet) => {
+      if (!includeLocal && propertySet.source !== omitted.source) return propertySet;
       const selector = propertySet.selector.toString();
       let properties = propertySet.properties;
       let selectorObject = propertySet.selector;
@@ -1081,13 +1092,14 @@ class Config {
       }
       if (
         propertySet.source === this.mainSource &&
-        localProperties[selector] &&
+        Object.hasOwn(localProperties, selector) &&
         Object.keys(localProperties[selector]).length
       ) {
         properties = this.deepDefaults(this.deepClone(localProperties[selector]), properties);
         selectorObject = localSets.get(selector).selector;
         delete localProperties[selector];
       }
+      if (properties === propertySet.properties) return propertySet;
       return new propertySet.constructor(propertySet.source, selectorObject, properties);
     });
     for (const [selector, properties] of Object.entries(localProperties)) {
@@ -1098,7 +1110,9 @@ class Config {
         );
       }
     }
-    store.propertySets.sort((left, right) => left.compare(right));
+    // Removing a value preserves selector priorities. Only local overlays
+    // can introduce a different selector or change the order.
+    if (includeLocal) store.propertySets.sort((left, right) => left.compare(right));
     if (includeLocal && !omitted) this.resolvedScopedSettingsStore = store;
     return store;
   }
@@ -1143,22 +1157,21 @@ class Config {
     const { local = false, source = this.mainSource } = options;
     const scopeSelector = options.scopeSelector === "*" ? undefined : options.scopeSelector;
     const baseValue = this.get(keyPath);
-    const valuesBySource = {};
+    const values = new Map();
+    let hasScopedSource = false;
     if (scopeSelector != null) {
-      for (const entrySource of _.uniq(_.pluck(this.scopedSettingsStore.propertySets, "source"))) {
-        const properties = this.scopedSettingsStore.propertiesForSourceAndSelector(
-          entrySource,
-          scopeSelector,
-        );
+      const declarations = this.scopedSettingsStore.propertiesBySourceForSelector(scopeSelector);
+      hasScopedSource = declarations.has(source);
+      for (const [entrySource, properties] of declarations) {
         const value = getValueAtKeyPath(properties, keyPath);
-        if (value !== undefined) valuesBySource[entrySource] = this.deepClone(value);
+        if (value !== undefined) values.set(entrySource, this.deepClone(value));
       }
     } else {
       const userValue = getValueAtKeyPath(this.settings, keyPath);
-      if (userValue !== undefined) valuesBySource[this.mainSource] = this.deepClone(userValue);
+      if (userValue !== undefined) values.set(this.mainSource, this.deepClone(userValue));
       const projectValue = getValueAtKeyPath(this.projectSettings, keyPath);
       if (this.projectFile != null && projectValue !== undefined)
-        valuesBySource[this.projectFile] = this.deepClone(projectValue);
+        values.set(this.projectFile, this.deepClone(projectValue));
     }
 
     const localProperties =
@@ -1169,29 +1182,37 @@ class Config {
           )
         : this.localSettings;
     const localValue = this.deepClone(getValueAtKeyPath(localProperties, keyPath));
-    const overrideValue = local ? localValue : valuesBySource[source];
+    const overrideValue = local ? localValue : values.get(source);
     const scopes = scopesForSimpleSelector(scopeSelector);
     let inheritedValue;
     let effectiveValue;
     const readOptions = { includeLocal: local, scope: scopes ?? undefined };
-    const withoutOverride = { keyPath, scopeSelector, source, local };
-    const editableOptions = {
-      ...readOptions,
-      excludeSources: this.projectFile != null ? [this.projectFile] : [],
-    };
-    let editableValue = this.get(keyPath, editableOptions);
+    const canOmit =
+      scopeSelector == null || (local ? Object.keys(localProperties).length > 0 : hasScopedSource);
+    const withoutOverride = canOmit ? { keyPath, scopeSelector, source, local } : undefined;
+    const editableOptions =
+      this.projectFile == null
+        ? readOptions
+        : { ...readOptions, excludeSources: [this.projectFile] };
+    let editableValue;
     let editableInheritedValue = this.get(keyPath, { ...editableOptions, withoutOverride });
     if (scopeSelector != null && !scopes) {
       editableInheritedValue = local
-        ? this.deepDefaults(this.deepClone(valuesBySource[this.mainSource]), editableInheritedValue)
+        ? this.deepDefaults(this.deepClone(values.get(this.mainSource)), editableInheritedValue)
         : editableInheritedValue;
       editableValue =
         overrideValue === undefined
           ? editableInheritedValue
           : this.deepDefaults(this.deepClone(overrideValue), editableInheritedValue);
     } else {
-      effectiveValue = this.get(keyPath, scopes ? { scope: scopes } : {});
-      inheritedValue = this.get(keyPath, { ...readOptions, withoutOverride });
+      editableValue = withoutOverride
+        ? this.get(keyPath, editableOptions)
+        : this.deepClone(editableInheritedValue);
+      effectiveValue = scopes ? this.get(keyPath, { scope: scopes }) : this.deepClone(baseValue);
+      inheritedValue =
+        this.projectFile == null
+          ? this.deepClone(editableInheritedValue)
+          : this.get(keyPath, { ...readOptions, withoutOverride });
     }
 
     return {
@@ -1201,7 +1222,7 @@ class Config {
       baseValue,
       overrideValue,
       hasOverride: overrideValue !== undefined,
-      valuesBySource,
+      valuesBySource: Object.fromEntries(values),
       inheritedValue,
       effectiveValue,
       editableValue,
@@ -1210,8 +1231,23 @@ class Config {
       hasLocalOverride: localValue !== undefined,
       allowLocal: this.allowsLocalValue(keyPath),
       variableByMatch: scopeSelector != null && !scopes,
-      projectValue: this.projectFile != null ? valuesBySource[this.projectFile] : undefined,
+      projectValue: this.projectFile != null ? values.get(this.projectFile) : undefined,
     };
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Compare two setting values using the same rules as change observers.
+   * Arrays and records may contain a {@link Color} and its CSS spelling.
+   *
+   * @param {*} left - The first setting value.
+   * @param {*} right - The second setting value.
+   * @returns {Boolean} Whether both represent the same value.
+   */
+  valuesEqual(left, right) {
+    return valuesEqual(left, right);
   }
 
   getScopedValueWithoutExactSource(keyPath, scopes, scopeSelector, source) {
@@ -1238,7 +1274,7 @@ class Config {
     for (let key of keys) {
       let childSchema;
       if (schema.type === "object") {
-        childSchema = schema.properties != null ? schema.properties[key] : undefined;
+        childSchema = getOwn(schema.properties, key);
         if (childSchema == null) {
           if (isPlainObject(schema.additionalProperties)) {
             childSchema = schema.additionalProperties;
@@ -1342,9 +1378,10 @@ class Config {
   removeAtKeyPath(keyPath, value) {
     const left = this.get(keyPath);
     const arrayValue = left == null ? [] : left;
-    const result = _.remove(arrayValue, value);
+    const index = arrayValue.indexOf(value);
+    if (index >= 0) arrayValue.splice(index, 1);
     this.set(keyPath, arrayValue);
-    return result;
+    return arrayValue;
   }
 
   setSchema(keyPath, schema) {
@@ -1352,6 +1389,7 @@ class Config {
       throw new Error(`Error loading schema for ${keyPath}: schemas can only be objects!`);
     }
 
+    schema = this.deepClone(schema);
     if (schema.type == null) {
       throw new Error(
         `Error loading schema for ${keyPath}: schema objects must have a type attribute`,
@@ -1368,14 +1406,12 @@ class Config {
           rootSchema.properties = {};
         }
         const { properties } = rootSchema;
-        if (properties[key] == null) {
-          properties[key] = {};
-        }
+        if (getOwn(properties, key) == null) setOwn(properties, key, {});
         rootSchema = properties[key];
       }
     }
 
-    Object.assign(rootSchema, schema);
+    for (const [key, value] of Object.entries(schema)) setOwn(rootSchema, key, value);
     this.transact(() => {
       this.setDefaults(keyPath, this.extractDefaultsFromSchema(schema));
       this.setScopedDefaultsFromSchema(keyPath, schema);
@@ -1388,7 +1424,7 @@ class Config {
     if (keys.length === 0) throw new Error("Cannot remove the root configuration schema");
     let parent = this.schema;
     for (const key of keys.slice(0, -1)) {
-      parent = parent.properties?.[key];
+      parent = getOwn(parent.properties, key);
       if (!parent) return false;
     }
     const leaf = keys.at(-1);
@@ -1420,12 +1456,10 @@ class Config {
 
   save() {
     if (this.saveCallback) {
-      let allSettings = { "*": this.settings };
-      allSettings = Object.assign(
-        allSettings,
-        this.scopedSettingsStore.propertiesForSource(this.mainSource),
-      );
-      allSettings = sortObject(allSettings);
+      const allSettings = sortObject({
+        "*": this.settings,
+        ...this.scopedSettingsStore.propertiesForSource(this.mainSource),
+      });
       this.saveCallback(allSettings);
     }
   }
@@ -1440,7 +1474,7 @@ class Config {
 
   _resetSettings(newSettings, options = {}) {
     const source = options.source ?? this.mainSource;
-    newSettings = Object.assign({}, newSettings);
+    newSettings = { ...newSettings };
     if (newSettings.global != null) {
       newSettings["*"] = newSettings.global;
       delete newSettings.global;
@@ -1460,11 +1494,12 @@ class Config {
       const settings = {};
       for (const [key, value] of Object.entries(newSettings)) {
         const keyPath = pushKeyPath(null, key);
-        const conformedValue = this.makeValueConformToSchema(keyPath, value, {
+        const conformed = this.makeValueConformToSchema(keyPath, value, {
           suppressException: true,
         });
-        if (!_.isEqual(getValueAtKeyPath(this.defaultSettings, keyPath), conformedValue))
-          settings[key] = conformedValue;
+        if (conformed === undefined) continue;
+        const stored = this.deepClone(conformed);
+        if (!valuesEqual(getOwn(this.defaultSettings, key), stored)) setOwn(settings, key, stored);
       }
       this[settingsToChange] = settings;
       for (const keyPath of changedKeyPaths(oldSettings, settings))
@@ -1482,7 +1517,6 @@ class Config {
 
   resetProjectSettings(newSettings, projectFile) {
     // Sets the scope and source of all project settings to `path`.
-    newSettings = Object.assign({}, newSettings);
     const oldProjectFile = this.projectFile;
     return this.transact(() => {
       if (oldProjectFile != null && oldProjectFile !== projectFile) {
@@ -1588,11 +1622,12 @@ class Config {
     const settingsToChange = source === this.projectFile ? "projectSettings" : "settings";
     const defaultValue = getValueAtKeyPath(this.defaultSettings, keyPath);
 
-    if (_.isEqual(defaultValue, value)) {
+    value = this.deepClone(value);
+    if (value === undefined || valuesEqual(defaultValue, value)) {
       if (keyPath != null) {
         deleteValueAtKeyPath(this[settingsToChange], keyPath);
       } else {
-        this[settingsToChange] = null;
+        this[settingsToChange] = {};
       }
     } else {
       if (keyPath != null) {
@@ -1617,7 +1652,7 @@ class Config {
     let oldValue = this.get(keyPath, options);
     return this.emitter.on("did-change", () => {
       const newValue = this.get(keyPath, options);
-      if (!_.isEqual(oldValue, newValue)) {
+      if (!valuesEqual(oldValue, newValue)) {
         const event = { oldValue, newValue };
         oldValue = newValue;
         return callback(event);
@@ -1626,7 +1661,7 @@ class Config {
   }
 
   setRawDefault(keyPath, value) {
-    setValueAtKeyPath(this.defaultSettings, keyPath, value);
+    setValueAtKeyPath(this.defaultSettings, keyPath, this.deepClone(value));
     return this.emitChangeEvent({
       keyPath,
       scopeSelector: null,
@@ -1636,17 +1671,10 @@ class Config {
 
   setDefaults(keyPath, defaults) {
     if (defaults != null && isPlainObject(defaults)) {
-      const keys = splitKeyPath(keyPath);
       this.transact(() => {
-        const result = [];
-        for (let key in defaults) {
-          const childValue = defaults[key];
-          if (!Object.hasOwn(defaults, key)) {
-            continue;
-          }
-          result.push(this.setDefaults(keys.concat([key]).join("."), childValue));
+        for (const [key, childValue] of Object.entries(defaults)) {
+          this.setDefaults(pushKeyPath(keyPath, key), childValue);
         }
-        return result;
       });
     } else {
       try {
@@ -1663,15 +1691,7 @@ class Config {
   }
 
   deepClone(object) {
-    if (object instanceof Color) {
-      return object.clone();
-    } else if (Array.isArray(object)) {
-      return object.map((value) => this.deepClone(value));
-    } else if (isPlainObject(object)) {
-      return _.mapObject(object, (key, value) => [key, this.deepClone(value)]);
-    } else {
-      return object;
-    }
+    return cloneValue(object);
   }
 
   deepDefaults(target) {
@@ -1680,8 +1700,9 @@ class Config {
     while (++i < arguments.length) {
       const object = arguments[i];
       if (isPlainObject(result) && isPlainObject(object)) {
-        for (let key of Object.keys(object)) {
-          result[key] = this.deepDefaults(result[key], object[key]);
+        for (const key of Object.keys(object)) {
+          const inherited = this.deepDefaults(getOwn(result, key), object[key]);
+          setOwn(result, key, inherited);
         }
       } else {
         if (result == null) {
@@ -1707,25 +1728,18 @@ class Config {
     this.resolvedScopedSettingsStore = null;
     if (schema.scopes != null && isPlainObject(schema.scopes)) {
       const scopedDefaults = {};
-      for (let scope in schema.scopes) {
-        const scopeSchema = schema.scopes[scope];
-        if (!Object.hasOwn(scopeSchema, "default")) {
-          continue;
-        }
-        scopedDefaults[scope] = {};
-        setValueAtKeyPath(scopedDefaults[scope], keyPath, scopeSchema.default);
+      for (const [scope, scopeSchema] of Object.entries(schema.scopes)) {
+        if (!Object.hasOwn(scopeSchema, "default")) continue;
+        const properties = {};
+        setValueAtKeyPath(properties, keyPath, this.deepClone(scopeSchema.default));
+        setOwn(scopedDefaults, scope, properties);
       }
       this.scopedSettingsStore.addProperties("schema-default", scopedDefaults);
     }
 
     if (schema.type === "object" && schema.properties != null && isPlainObject(schema.properties)) {
-      const keys = splitKeyPath(keyPath);
-      for (let key in schema.properties) {
-        const childValue = schema.properties[key];
-        if (!Object.hasOwn(schema.properties, key)) {
-          continue;
-        }
-        this.setScopedDefaultsFromSchema(keys.concat([key]).join("."), childValue);
+      for (const [key, childSchema] of Object.entries(schema.properties)) {
+        this.setScopedDefaultsFromSchema(pushKeyPath(keyPath, key), childSchema);
       }
     }
   }
@@ -1739,11 +1753,9 @@ class Config {
       isPlainObject(schema.properties)
     ) {
       const defaults = {};
-      const properties = schema.properties || {};
-      for (let key in properties) {
-        const value = properties[key];
+      for (const [key, value] of Object.entries(schema.properties)) {
         const childDefault = this.extractDefaultsFromSchema(value);
-        if (childDefault !== undefined) defaults[key] = childDefault;
+        if (childDefault !== undefined) setOwn(defaults, key, childDefault);
       }
       return Object.keys(defaults).length ? defaults : undefined;
     }
@@ -1794,7 +1806,7 @@ class Config {
       }
       const selectorsAndSettings = this.scopedSettingsStore.propertiesForSource(source);
       this.scopedSettingsStore.removePropertiesForSource(source);
-      for (let scopeSelector in selectorsAndSettings) {
+      for (const scopeSelector of Object.keys(selectorsAndSettings)) {
         let settings = selectorsAndSettings[scopeSelector];
         settings = this.makeValueConformToSchema(null, settings, {
           suppressException: true,
@@ -1890,7 +1902,7 @@ class Config {
         nextStore.addProperties(source, { [scopeSelector]: properties }, { priority });
     }
     const next = nextStore.propertiesForSource(source);
-    if (_.isEqual(previous, next)) return;
+    if (valuesEqual(previous, next)) return;
 
     return this.transact(() => {
       // Retain selector insertion indices: rebuilding an unchanged sibling
@@ -1911,7 +1923,7 @@ class Config {
       this.scopedSettingsStore.propertySets.sort((a, b) => a.compare(b));
       this.scopedSettingsStore.bustCache();
       for (const selector of new Set([...Object.keys(previous), ...Object.keys(next)]))
-        for (const keyPath of changedKeyPaths(previous[selector], next[selector]))
+        for (const keyPath of changedKeyPaths(getOwn(previous, selector), getOwn(next, selector)))
           this.emitChangeEvent({ keyPath, scopeSelector: selector, source });
     });
   }
@@ -1925,12 +1937,15 @@ class Config {
     }
 
     this.scopedSettingsStore.removePropertiesForSourceAndSelector(source, selector);
-    const settingsBySelector = {};
-    settingsBySelector[selector] = withoutEmptyObjects(settings);
-    if (settingsBySelector[selector] != null) {
-      this.scopedSettingsStore.addProperties(source, settingsBySelector, {
-        priority: this.priorityForSource(source),
-      });
+    const properties = withoutEmptyObjects(settings);
+    if (properties != null) {
+      this.scopedSettingsStore.addProperties(
+        source,
+        { [selector]: properties },
+        {
+          priority: this.priorityForSource(source),
+        },
+      );
     }
     return this.emitChangeEvent({ keyPath, scopeSelector: selector, source });
   }
@@ -1959,12 +1974,26 @@ class Config {
     let oldValue = this.get(keyPath, scopedOptions);
     return this.emitter.on("did-change", () => {
       const newValue = this.get(keyPath, scopedOptions);
-      if (!_.isEqual(oldValue, newValue)) {
+      if (!valuesEqual(oldValue, newValue)) {
         const event = { oldValue, newValue };
         oldValue = newValue;
         callback(event);
       }
     });
+  }
+}
+
+function cloneValue(object) {
+  if (object instanceof Color) {
+    return object.clone();
+  } else if (Array.isArray(object)) {
+    return object.map(cloneValue);
+  } else if (isPlainObject(object)) {
+    const copy = { ...object };
+    for (const key of Object.keys(copy)) copy[key] = cloneValue(copy[key]);
+    return copy;
+  } else {
+    return object;
   }
 }
 
@@ -1976,7 +2005,7 @@ function deleteStoredValue(settings, keyPath) {
 }
 
 function changedKeyPaths(previous, next, keyPath = null) {
-  if (_.isEqual(previous, next)) return [];
+  if (valuesEqual(previous, next)) return [];
   if (
     (isPlainObject(previous) || previous === undefined) &&
     (isPlainObject(next) || next === undefined)
@@ -1984,7 +2013,7 @@ function changedKeyPaths(previous, next, keyPath = null) {
     const keys = new Set([...Object.keys(previous ?? {}), ...Object.keys(next ?? {})]);
     if (keys.size > 0)
       return [...keys].flatMap((key) =>
-        changedKeyPaths(previous?.[key], next?.[key], pushKeyPath(keyPath, key)),
+        changedKeyPaths(getOwn(previous, key), getOwn(next, key), pushKeyPath(keyPath, key)),
       );
   }
   return [keyPath];
@@ -2004,13 +2033,13 @@ function normalizedSelectorStrings(selector) {
   return new Set(store.propertySets.map((propertySet) => propertySet.selector.toString()));
 }
 
-let sortObject = (value) => {
+const sortObject = (value) => {
   if (!isPlainObject(value)) {
-    return value;
+    return cloneValue(value);
   }
   const result = {};
   for (let key of Object.keys(value).sort()) {
-    result[key] = sortObject(value[key]);
+    setOwn(result, key, sortObject(value[key]));
   }
   return result;
 };
@@ -2018,18 +2047,18 @@ let sortObject = (value) => {
 const withoutEmptyObjects = (object) => {
   let resultObject;
   if (isPlainObject(object)) {
-    for (let key in object) {
+    for (const key of Object.keys(object)) {
       const value = object[key];
       const newValue = withoutEmptyObjects(value);
       if (newValue != null) {
         if (resultObject == null) {
           resultObject = {};
         }
-        resultObject[key] = newValue;
+        setOwn(resultObject, key, newValue);
       }
     }
   } else {
-    resultObject = object;
+    resultObject = cloneValue(object);
   }
   return resultObject;
 };

@@ -1,4 +1,4 @@
-const { isEqual } = require("@lumine-code/underscore-plus");
+const valuesEqual = require("../../base/values-equal");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
@@ -450,7 +450,7 @@ class Marker {
       this.tailed === other.tailed &&
       this.reversed === other.reversed &&
       this.exclusive === other.exclusive &&
-      isEqual(this.properties, other.properties) &&
+      valuesEqual(this.properties, other.properties) &&
       this.getRange().isEqual(other.getRange())
     );
   }
@@ -656,7 +656,7 @@ class Marker {
       case "valid":
         return this.isValid() === value;
       default:
-        return isEqual(this.properties[key], value);
+        return valuesEqual(this.properties[key], value);
     }
   }
 
@@ -717,7 +717,7 @@ class Marker {
       updated = true;
     }
 
-    if (properties != null && !isEqual(properties, this.properties)) {
+    if (properties != null && !valuesEqual(properties, this.properties)) {
       this.properties = Object.freeze(properties);
       propertiesChanged = true;
       updated = true;

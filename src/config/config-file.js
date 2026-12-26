@@ -1,4 +1,5 @@
-const _ = require("@lumine-code/underscore-plus");
+const debounce = require("../base/debounce");
+const valuesEqual = require("../base/values-equal");
 const fs = require("@lumine-code/fs-plus");
 const { Disposable, Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
 const CSON = require("@lumine-code/season");
@@ -53,8 +54,8 @@ module.exports = class ConfigFile {
 
     // Serialize writes and their readbacks even when another batch is queued.
     let pendingWrite = Promise.resolve();
-    this.requestLoad = _.debounce(() => this.reload(), 200);
-    this.requestSave = _.debounce((data) => {
+    this.requestLoad = debounce(() => this.reload(), 200);
+    this.requestSave = debounce((data) => {
       const updates = this.pendingUpdates.splice(0);
       pendingWrite = pendingWrite
         .then(() => writeAndReload(data, updates))
@@ -170,7 +171,7 @@ module.exports = class ConfigFile {
       });
     } else {
       const value = data || {};
-      const changed = !this.loaded || !_.isEqual(this.value, value);
+      const changed = !this.loaded || !valuesEqual(this.value, value);
       this.value = value;
       this.loaded = true;
       try {

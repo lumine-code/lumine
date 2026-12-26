@@ -7,31 +7,37 @@
 // Inlined from the archived atom/key-path-helpers. `hasKeyPath` is left out:
 // nothing here uses it.
 
-const ESCAPED_DOT = /\\\./g;
-const ANY_DOT = /\./g;
-
 function splitKeyPath(keyPath) {
   if (keyPath == null) return [];
+  if (!keyPath.includes("\\.")) return keyPath.split(".");
+  return keyPath.split(/(?<!\\)\./).map((part) => part.replaceAll("\\.", "."));
+}
 
-  let startIndex = 0;
-  const keyPathArray = [];
+function getOwn(object, key) {
+  return object != null && Object.hasOwn(object, key) ? object[key] : undefined;
+}
 
-  for (let i = 0, len = keyPath.length; i < len; i++) {
-    if (keyPath[i] === "." && (i === 0 || keyPath[i - 1] !== "\\")) {
-      keyPathArray.push(keyPath.substring(startIndex, i).replace(ESCAPED_DOT, "."));
-      startIndex = i + 1;
-    }
+// Keep ordinary objects for callers, including when a setting shadows an
+// inherited accessor such as __proto__.
+function setOwn(object, key, value) {
+  if (key in object && !Object.hasOwn(object, key)) {
+    Object.defineProperty(object, key, {
+      value,
+      writable: true,
+      configurable: true,
+      enumerable: true,
+    });
+  } else {
+    object[key] = value;
   }
-  keyPathArray.push(keyPath.substring(startIndex).replace(ESCAPED_DOT, "."));
-
-  return keyPathArray;
 }
 
 function getValueAtKeyPath(object, keyPath) {
   if (!keyPath) return object;
+  if (!keyPath.includes(".")) return getOwn(object, keyPath);
 
   for (const key of splitKeyPath(keyPath)) {
-    object = object[key];
+    object = getOwn(object, key);
     if (object == null) {
       return object;
     }
@@ -41,30 +47,37 @@ function getValueAtKeyPath(object, keyPath) {
 
 function setValueAtKeyPath(object, keyPath, value) {
   const keys = splitKeyPath(keyPath);
-  while (keys.length > 1) {
-    const key = keys.shift();
-    object[key] ??= {};
-    object = object[key];
+  if (!keys.length) return;
+  for (let i = 0; i < keys.length - 1; i++) {
+    const key = keys[i];
+    let child = getOwn(object, key);
+    if (child === null || typeof child !== "object") {
+      child = {};
+      setOwn(object, key, child);
+    }
+    object = child;
   }
-  object[keys.shift()] = value;
+  setOwn(object, keys.at(-1), value);
 }
 
 function deleteValueAtKeyPath(object, keyPath) {
   const keys = splitKeyPath(keyPath);
-  while (keys.length > 1) {
-    const key = keys.shift();
-    if (object[key] == null) return;
-    object = object[key];
+  if (!keys.length) return;
+  for (let i = 0; i < keys.length - 1; i++) {
+    object = getOwn(object, keys[i]);
+    if (object === null || typeof object !== "object") return;
   }
-  delete object[keys.shift()];
+  delete object[keys.at(-1)];
 }
 
 function pushKeyPath(keyPath, key) {
-  key = key.replace(ANY_DOT, "\\.");
+  if (key.includes(".")) key = key.replaceAll(".", "\\.");
   return keyPath && keyPath.length > 0 ? `${keyPath}.${key}` : key;
 }
 
 module.exports = {
+  getOwn,
+  setOwn,
   splitKeyPath,
   getValueAtKeyPath,
   setValueAtKeyPath,

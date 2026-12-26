@@ -1,14 +1,14 @@
-const _ = require("@lumine-code/underscore-plus");
+const valuesEqual = require("../base/values-equal");
 const Color = require("./color");
-const { pushKeyPath } = require("./key-path");
+const { getOwn, setOwn, pushKeyPath } = require("./key-path");
 
 const SCOPE_RESOLUTIONS = new Set(["base", "grammar", "syntax"]);
 
 const isPlainObject = (value) =>
-  _.isObject(value) &&
+  value !== null &&
+  typeof value === "object" &&
   !Array.isArray(value) &&
-  !_.isFunction(value) &&
-  !_.isString(value) &&
+  !(value instanceof String) &&
   !(value instanceof Color);
 
 function validateScopeResolutionMetadata(keyPath, schema) {
@@ -24,7 +24,7 @@ function validateScopeResolutionMetadata(keyPath, schema) {
     );
   }
   for (const [name, childSchema] of Object.entries(schema.properties || {})) {
-    validateScopeResolutionMetadata(keyPath ? `${keyPath}.${name}` : name, childSchema);
+    validateScopeResolutionMetadata(pushKeyPath(keyPath, name), childSchema);
   }
   if (isPlainObject(schema.items)) {
     validateScopeResolutionMetadata(`${keyPath}[]`, schema.items);
@@ -135,7 +135,7 @@ const defaultEnforcers = {
           `Validation failed at ${keyPath}, ${JSON.stringify(value)} must be an object`,
         );
       }
-      if (schema.properties == null) {
+      if (schema.properties == null && schema.additionalProperties == null) {
         return value;
       }
 
@@ -149,25 +149,25 @@ const defaultEnforcers = {
       }
 
       const newValue = {};
-      for (let prop in value) {
+      for (const prop of Object.keys(value)) {
         const propValue = value[prop];
-        const childSchema =
-          schema.properties[prop] != null ? schema.properties[prop] : defaultChildSchema;
+        const childSchema = getOwn(schema.properties, prop) ?? defaultChildSchema;
         if (childSchema != null) {
           try {
-            newValue[prop] = this.executeSchemaEnforcers(
+            const conformed = this.executeSchemaEnforcers(
               pushKeyPath(keyPath, prop),
               propValue,
               childSchema,
             );
+            setOwn(newValue, prop, conformed);
           } catch (error) {
             console.warn(`Error setting item in object: ${error.message}`);
           }
         } else if (allowsAdditionalProperties) {
           // Just pass through un-schema'd values
-          newValue[prop] = propValue;
+          setOwn(newValue, prop, propValue);
         } else {
-          console.warn(`Illegal object key: ${keyPath}.${prop}`);
+          console.warn(`Illegal object key: ${pushKeyPath(keyPath, prop)}`);
         }
       }
 
@@ -269,7 +269,7 @@ const defaultEnforcers = {
 
       for (let possibleValue of possibleValues) {
         // Using `isEqual` for possibility of placing enums on array and object schemas
-        if (_.isEqual(possibleValue, value)) {
+        if (valuesEqual(possibleValue, value)) {
           return value;
         }
       }
@@ -283,15 +283,13 @@ const defaultEnforcers = {
   },
 };
 
-const schemaEnforcers = Object.fromEntries(
+const schemaEnforcers = new Map(
   Object.entries(defaultEnforcers).map(([type, enforcers]) => [type, Object.values(enforcers)]),
 );
 
 function addSchemaEnforcer(typeName, enforcerFunction) {
-  if (schemaEnforcers[typeName] == null) {
-    schemaEnforcers[typeName] = [];
-  }
-  return schemaEnforcers[typeName].push(enforcerFunction);
+  if (!schemaEnforcers.has(typeName)) schemaEnforcers.set(typeName, []);
+  return schemaEnforcers.get(typeName).push(enforcerFunction);
 }
 
 function executeSchemaEnforcers(receiver, keyPath, value, schema) {
@@ -302,7 +300,7 @@ function executeSchemaEnforcers(receiver, keyPath, value, schema) {
   }
   for (let type of types) {
     try {
-      const enforcerFunctions = schemaEnforcers[type].concat(schemaEnforcers["*"]);
+      const enforcerFunctions = schemaEnforcers.get(type).concat(schemaEnforcers.get("*"));
       for (let enforcer of enforcerFunctions) {
         value = enforcer.call(receiver, keyPath, value, schema);
       }

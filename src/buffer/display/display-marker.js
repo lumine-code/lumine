@@ -1,5 +1,5 @@
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
-const { isEqual } = require("@lumine-code/underscore-plus");
+const valuesEqual = require("../../base/values-equal");
 const Range = require("../../text/range");
 const completeCleanup = require("../../base/complete-cleanup");
 const markerEvents = require("../markers/marker-events");
@@ -907,7 +907,7 @@ class DisplayMarker {
     const unchanged =
       isValid === this.wasValid &&
       hasTail === this.hadTail &&
-      (newProperties === this.oldProperties || isEqual(newProperties, this.oldProperties)) &&
+      (newProperties === this.oldProperties || valuesEqual(newProperties, this.oldProperties)) &&
       newHeadBufferPosition.isEqual(this.oldHeadBufferPosition) &&
       newTailBufferPosition.isEqual(this.oldTailBufferPosition) &&
       (deferScreenChange ||

@@ -23,7 +23,7 @@ module.exports = class Color {
       case "string":
         break;
       case "object":
-        if (Array.isArray(value)) {
+        if (value === null || Array.isArray(value)) {
           return null;
         }
         value = Object.values(value);

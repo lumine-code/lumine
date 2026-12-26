@@ -1,4 +1,4 @@
-const _ = require("@lumine-code/underscore-plus");
+const valuesEqual = require("../base/values-equal");
 const { Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const TextEditor = require("./text-editor");
 const ScopeDescriptor = require("../syntax/scope-descriptor");
@@ -150,11 +150,12 @@ module.exports = class TextEditorFactory {
       const oldSettings = this.textEditorParamsForScope(oldLanguageMode.rootScopeDescriptor);
       const updatedSettings = {};
       for (const [, paramName] of EDITOR_PARAMS_BY_SETTING_KEY) {
-        if (!_.isEqual(newSettings[paramName], oldSettings[paramName])) {
+        if (!valuesEqual(newSettings[paramName], oldSettings[paramName])) {
           updatedSettings[paramName] = newSettings[paramName];
         }
       }
-      if (_.size(updatedSettings) > 0) this.updateEditorSettings(editor, updatedSettings);
+      if (Object.keys(updatedSettings).length > 0)
+        this.updateEditorSettings(editor, updatedSettings);
     } else {
       this.updateEditorSettings(
         editor,
