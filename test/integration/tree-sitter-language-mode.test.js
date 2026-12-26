@@ -4519,8 +4519,10 @@ describe("TreeSitterLanguageMode", () => {
       });
 
       it("notifies onDidTokenize listeners the first time all syntax highlighting is done", async () => {
-        const promise = new Promise((resolve) => {
-          editor.onDidTokenize((_event) => {
+        const { promise, resolve, reject } = Promise.withResolvers();
+        const subscription = editor.onDidTokenize(() => {
+          subscription.dispose();
+          try {
             expectTokensToEqual(editor, [
               [
                 { text: "<", scopes: ["html"] },
@@ -4538,7 +4540,9 @@ describe("TreeSitterLanguageMode", () => {
               ],
             ]);
             resolve();
-          });
+          } catch (error) {
+            reject(error);
+          }
         });
 
         lumine.grammars.addGrammar(jsGrammar);
