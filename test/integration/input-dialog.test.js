@@ -342,13 +342,24 @@ describe("InputDialog", () => {
 
     it("shows one message at a time, loading over status over info", async () => {
       view = createInputDialog({});
-      view.getElement();
+      globalThis.attachToDOM(view.getElement());
       await view.update({
         status: { type: "error", message: "boom" },
         infoMessage: "fyi",
         loadingMessage: "wait",
       });
       assert.equal(view.getElement().querySelector(".loading-message").textContent, "wait");
+      const line = view.getElement().querySelector(".message-line.loading");
+      const animation = line
+        .getAnimations()
+        .find((item) => item.animationName === "lumine-loading-delay");
+      animation.pause();
+      animation.currentTime = 100;
+      assert.equal(getComputedStyle(line).opacity, "0");
+      assert.equal(
+        getComputedStyle(line.querySelector(".loading-spinner-tiny")).animationName,
+        "none",
+      );
       assert.equal(view.getElement().querySelector(".status-message"), null);
       assert.equal(view.getElement().querySelector(".info-message"), null);
 
@@ -1079,10 +1090,22 @@ describe("InputDialog", () => {
       assert.equal(view.getAvailableActions()[0].pending, true);
       assert.equal(view.getElement().getAttribute("aria-busy"), "true");
       assert.notEqual(view.getElement().querySelector(".action-pending-spinner"), null);
+      const indicator = view.getElement().querySelector(".item-actions-indicator");
+      assert.ok(indicator.classList.contains("icon-ellipsis"));
+      const spinner = indicator.querySelector(".action-pending-spinner");
+      const reveal = spinner
+        .getAnimations()
+        .find((animation) => animation.animationName === "lumine-loading-delay");
+      reveal.pause();
+      reveal.currentTime = 100;
+      assert.equal(getComputedStyle(spinner).opacity, "0");
+      assert.equal(getComputedStyle(indicator, "::before").opacity, "1");
 
       finish();
       await Promise.all([first, second]);
       await conditionPromise(() => !view.getElement().querySelector(".action-pending-spinner"));
+      assert.ok(indicator.classList.contains("icon-ellipsis"));
+      assert.equal(getComputedStyle(indicator, "::before").opacity, "1");
       assert.equal(view.isActionPending(), false);
       assert.equal(view.getAvailableActions()[0].pending, false);
       assert.equal(view.getElement().hasAttribute("aria-busy"), false);

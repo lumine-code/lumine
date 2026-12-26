@@ -263,7 +263,14 @@
       display: none;
     }
 
+    /* A fast action leaves the ellipsis in place. A filter has already
+       waited before mounting its glyph, so it skips this handoff. */
+    &.is-pending.icon-ellipsis::before {
+      animation: lumine-loading-delay 140ms ease-in 200ms reverse both;
+    }
+
     .action-pending-spinner {
+      position: absolute;
       width: 14px;
       height: 14px;
     }
@@ -317,24 +324,15 @@
       color: var(--text-color-subtle);
     }
 
-    /* A load that finishes in a frame should not flash a spinner on its way
-       past. The glyph is its own animated image, so only its arrival is timed
-       here: invisible until 150ms have passed, then faded in. */
+    /* Reveal the glyph, text and optional badge together on the parent. */
     .loading-spinner-tiny {
       flex: none;
-      opacity: 0;
-      animation: select-list-spinner-appear 120ms linear 150ms forwards;
+      animation: none;
     }
 
     .badge {
       margin-left: auto;
     }
-  }
-}
-
-@keyframes select-list-spinner-appear {
-  to {
-    opacity: 1;
   }
 }
 

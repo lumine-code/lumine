@@ -1339,7 +1339,8 @@ class InputDialog {
   renderQueryRow(element = this.queryEditor.getElement()) {
     const actionPending = this.pendingActionCommands.size > 0;
     const filtering = this.isFiltering();
-    const pending = actionPending || this.shouldShowFilteringProgress();
+    const filterProgress = this.shouldShowFilteringProgress();
+    const pending = actionPending || filterProgress;
     return $.div(
       {
         ref: "queryRow",
@@ -1351,7 +1352,7 @@ class InputDialog {
         : $.button(
             {
               ref: "itemActionsIndicator",
-              className: `item-actions-indicator${pending ? " is-pending" : " icon icon-ellipsis"}`,
+              className: `item-actions-indicator${pending ? " is-pending" : ""}${filterProgress ? "" : " icon icon-ellipsis"}`,
               type: "button",
               tabIndex: -1,
               hidden: !this.itemActionsAvailable && !filtering,
@@ -1381,7 +1382,12 @@ class InputDialog {
                 },
               },
             },
-            pending ? $.span({ className: "action-pending-spinner loading-spinner-tiny" }) : "",
+            pending
+              ? $.span({
+                  className: "action-pending-spinner loading-spinner-tiny",
+                  attributes: filterProgress ? { "data-loading-ready": "" } : {},
+                })
+              : "",
           ),
     );
   }

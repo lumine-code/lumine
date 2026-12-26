@@ -20,6 +20,14 @@ If the initial content needs asynchronous work, show `views.createDockLoadingVie
 
 A dock may reserve its saved layout while restoring. Check `dock.isContentVisible()` and use `dock.onDidChangeContentVisibility(callback)` when work should start only once the dock's content is revealed. Check the pane's active item separately when the work belongs to the selected card.
 
+### Refreshing visible content
+
+Keep the last complete view in place while preparing a replacement. Commit the new content, selection, scroll position and available actions together. A completed empty result and an error are final states too. Only the current request may publish. Cancel superseded work and release pending timers and retained content on disposal.
+
+If the active document or repository changes, deactivate the old controls immediately. Mark retained content inert and guard command handlers, including keyboard actions and programmatic dispatch. Keep focus in the active pane. An inert previous frame is safe only when showing it cannot reveal information from a different access context.
+
+The shared loading styles reserve space immediately, wait 200 ms, then ease in over 140 ms. Keep a single wait across replacements in one continuous operation. If the owner already waited before mounting the status, set `data-loading-ready` on the indicator to skip the second delay. Publish ready data immediately, even during the fade. A loading timer must never postpone a completed result.
+
 ## Tab connection
 
 An active standard tab is open toward its item's content by default. Add `tab-content-separated` to the pane item's view root when the content should have a continuous boundary below the tabs, such as a terminal with its own palette or a table whose header has a different background. The class applies in the center and every dock; compact icon tabs keep their existing presentation. Packages may toggle the class as their view changes, without events or changes to the tab DOM.

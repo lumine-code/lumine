@@ -138,8 +138,8 @@ lumine-dock {
   visibility: hidden;
 }
 
-/* Keep the status in the accessibility tree and reserve its layout, but
-   don't flash indicators for operations that finish within one short wait. */
+/* Reserve layout immediately. A short ramp avoids a full-strength flash
+   when work finishes just after the delay. Never hold a completed result. */
 @keyframes lumine-loading-delay {
   from {
     opacity: 0;
@@ -148,11 +148,17 @@ lumine-dock {
 
 .loading-indicator,
 .dock-loading,
+.input-dialog .message-line.loading,
 .loading-spinner-tiny,
 .loading-spinner-small,
 .loading-spinner-medium,
 .loading-spinner-large {
-  animation: lumine-loading-delay 200ms step-end;
+  animation: lumine-loading-delay 140ms ease-in 200ms backwards;
+
+  /* The owner already waited while retaining the last committed content. */
+  &[data-loading-ready] {
+    animation-delay: 0s;
+  }
 }
 
 .dock-loading {

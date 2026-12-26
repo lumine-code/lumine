@@ -7,7 +7,7 @@ const { waitForFrames } = require("../../spec/helpers/async-spec-helpers");
 const getNextUpdatePromise = () => new Promise((resolve) => lumine.views.readDocument(resolve));
 
 describe("Dock", () => {
-  it("reserves loading space but keeps short-lived indicators invisible for 200 ms", () => {
+  it("reserves loading space and fades in only after 200 ms", () => {
     const status = lumine.views.createDockLoadingView({ message: "Loading…" });
     const spinner = document.createElement("span");
     spinner.className = "loading-spinner-tiny";
@@ -23,9 +23,32 @@ describe("Dock", () => {
       assert.ok(height > 0);
       assert.equal(getComputedStyle(indicator).opacity, "0");
       animation.currentTime = 200;
+      assert.equal(getComputedStyle(indicator).opacity, "0");
+      animation.currentTime = 216;
+      assert.ok(Number(getComputedStyle(indicator).opacity) < 0.1);
+      animation.currentTime = 270;
+      const partial = Number(getComputedStyle(indicator).opacity);
+      assert.ok(partial > 0 && partial < 1);
+      animation.currentTime = 340;
       assert.equal(getComputedStyle(indicator).opacity, "1");
       assert.equal(indicator.getBoundingClientRect().height, height);
     }
+  });
+
+  it("does not repeat the delay when a panel has already waited", () => {
+    const status = lumine.views.createDockLoadingView({ message: "Loading…" });
+    status.dataset.loadingReady = "";
+    attachToDOM(status);
+    const animation = status
+      .getAnimations()
+      .find((a) => a.animationName === "lumine-loading-delay");
+    animation.pause();
+    assert.equal(animation.effect.getTiming().delay, 0);
+    animation.currentTime = 70;
+    const opacity = Number(getComputedStyle(status).opacity);
+    assert.ok(opacity > 0 && opacity < 1);
+    status.hidden = true;
+    assert.equal(status.getBoundingClientRect().height, 0);
   });
 
   describe("showDockItem", () => {

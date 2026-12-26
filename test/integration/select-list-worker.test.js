@@ -510,6 +510,7 @@ describe("SelectList worker search", () => {
     await new Promise((resolve) => setTimeout(resolve, 275));
     await list.updateComponent();
     assert.notEqual(button.querySelector(".loading-spinner-tiny"), null);
+    assert.ok(button.querySelector(".loading-spinner-tiny").hasAttribute("data-loading-ready"));
     const continued = list.setQuery("sample42");
     assert.equal(list.shouldShowFilteringProgress(), true);
     release();
