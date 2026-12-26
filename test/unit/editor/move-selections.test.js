@@ -129,3 +129,82 @@ for (const command of ["moveSelectionLeft", "moveSelectionRight"]) {
     assert.equal(editor.getText(), expected);
   });
 }
+
+for (const command of ["moveSelectionLeft", "moveSelectionRight"]) {
+  test(command + " keeps graphemes intact at distant cursors without reading the full row", (t) => {
+    const left = command === "moveSelectionLeft";
+    const clusters = ["x", " ", "👋🏽", "🇵🇱", "👨‍👩‍👧‍👦", "a\u0328\u0301", "🏳️‍🌈", "क्‍ष", "가", "1️⃣"];
+    const gap = "x".repeat(4096);
+    let original = "",
+      expected = "";
+    const ranges = [];
+    for (const [i, symbol] of clusters.entries()) {
+      const col = original.length + gap.length + (left ? symbol.length : 0);
+      ranges.push([
+        [0, col],
+        [0, col + 1],
+      ]);
+      original += gap + (left ? symbol + i : i + symbol);
+      expected += gap + (left ? i + symbol : symbol + i);
+    }
+    const editor = fixture(t, original, ranges.reverse());
+    const before = selected(editor);
+    const buffer = editor.getBuffer();
+    let maxRead = 0;
+    const read = buffer.getTextInRange.bind(buffer);
+    const spy = t.mock.method(buffer, "getTextInRange", (range) => {
+      const text = read(range);
+      maxRead = Math.max(maxRead, text.length);
+      return text;
+    });
+    editor[command]();
+    spy.mock.restore();
+    assert.ok(maxRead < gap.length);
+    assert.ok(editor.getText() === expected);
+    assert.deepEqual(selected(editor), before);
+    editor.undo();
+    assert.ok(editor.getText() === original);
+    editor.redo();
+    assert.ok(editor.getText() === expected);
+  });
+
+  for (const [name, symbol] of [
+    ["combining marks", "a" + "\u0304".repeat(90)],
+    ["emoji joiners", "👩‍".repeat(37) + "🔬"],
+  ]) {
+    test(command + " extends the sample through " + name, (t) => {
+      const left = command === "moveSelectionLeft";
+      const col = 1 + (left ? symbol.length : 0);
+      const side = (before) => (before ? "p" + symbol + "Xq" : "pX" + symbol + "q");
+      const editor = fixture(t, side(left), [
+        [
+          [0, col],
+          [0, col + 1],
+        ],
+      ]);
+      editor[command]();
+      assert.equal(editor.getText(), side(!left));
+      assert.equal(editor.getSelectedText(), "X");
+    });
+  }
+}
+
+for (const [parity, last] of [
+  ["odd", "🇵"],
+  ["even", "🇵🇱"],
+]) {
+  test("pairs flags from the beginning of a long " + parity + " regional indicator run", (t) => {
+    const preceding = "p" + "🇩🇪".repeat(1100);
+    const text = preceding + last;
+    const col = text.length;
+    const editor = fixture(t, text + "X", [
+      [
+        [0, col],
+        [0, col + 1],
+      ],
+    ]);
+    editor.moveSelectionLeft();
+    assert.equal(editor.getText(), preceding + "X" + last);
+    assert.equal(editor.getSelectedText(), "X");
+  });
+}

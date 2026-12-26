@@ -87,6 +87,64 @@ function moveLineGroup(editor, selection, up) {
   return delta;
 }
 
+let graphemes;
+
+// Outside the local window a flag can change regional-indicator parity, and
+// combining marks or joiners can connect to an earlier base. Keep looking
+// left until the sample includes context that breaks those dependencies.
+const hasBase =
+  /[^\p{Grapheme_Extend}\p{Mark}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d\udc00-\udfff]/u;
+
+// Regional indicators pair from the start of their run. Count parity in
+// bounded chunks rather than passing a potentially huge line to ICU.
+function precedingFlag(buffer, row, column, tail) {
+  let start = column - tail.length;
+  while (start > 0) {
+    const from = Math.max(0, start - 4096);
+    const prefix = buffer.getTextInRange([
+      [row, from],
+      [row, start],
+    ]);
+    let i = prefix.length;
+    while (i >= 2) {
+      const codePoint = prefix.codePointAt(i - 2);
+      if (codePoint < 0x1f1e6 || codePoint > 0x1f1ff) break;
+      i -= 2;
+    }
+    start = from + i;
+    if (i) break;
+  }
+  return tail.slice((column - start) % 4 ? -2 : -4);
+}
+
+function adjacentCharacter(buffer, { row, column }, left) {
+  const available = left ? column : buffer.lineLengthForRow(row) - column;
+  for (let size = 32; ; size *= 2) {
+    const length = Math.min(available, size);
+    const start = left ? column - length : column;
+    const text = buffer.getTextInRange([
+      [row, start],
+      [row, start + length],
+    ]);
+    const index = left ? length - 1 : 0;
+    if (
+      text.charCodeAt(index) < 128 &&
+      (length === 1 || text.charCodeAt(left ? index - 1 : 1) < 128)
+    )
+      return text[index];
+
+    if (left && length === 32 && /^\p{Regional_Indicator}+$/u.test(text))
+      return precedingFlag(buffer, row, column, text);
+
+    graphemes ??= new Intl.Segmenter("und", { granularity: "grapheme" });
+    const part = graphemes.segment(text).containing(index);
+    if (length === available) return part.segment;
+    // Leave room for a surrogate pair at the right edge of a partial sample.
+    if (left ? hasBase.test(text.slice(0, part.index)) : part.segment.length < length - 1)
+      return part.segment;
+  }
+}
+
 // Exchange each selection with the adjacent character in a single undo step.
 function moveHorizontally(editor, direction, options) {
   const left = direction < 0;
@@ -114,21 +172,11 @@ function moveHorizontally(editor, direction, options) {
       if (start.row === shiftedRow) start = start.translate([0, shift]);
       if (end.row === shiftedRow) end = end.translate([0, shift]);
       const anchor = left ? start : end;
-      const boundary = anchor.translate([0, direction]);
-      // Respect the same character boundaries as cursor navigation. A soft
-      // tab remains a sequence of spaces for this command.
-      for (;;) {
-        const adjustment = editor.displayLayer.getClipColumnDelta(
-          boundary,
-          left ? "backward" : "forward",
-          false,
-        );
-        if (!adjustment) break;
-        boundary.column += adjustment;
-      }
+      // Use whole graphemes without treating a soft tab as one character.
+      const text = adjacentCharacter(editor.buffer, anchor, left);
+      const delta = direction * text.length;
+      const boundary = anchor.translate([0, delta]);
       const adjacent = left ? new Range(boundary, start) : new Range(end, boundary);
-      const text = editor.buffer.getTextInRange(adjacent);
-      const delta = boundary.column - anchor.column;
       const newStart = start.translate([0, delta]);
       const newEnd = start.row === end.row ? end.translate([0, delta]) : end;
       const target = left ? newEnd : start;
