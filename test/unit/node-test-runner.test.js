@@ -81,6 +81,32 @@ test("a passing sibling cannot mask an empty file", (t) => {
   assert.match(result.stderr, /No tests registered/);
 });
 
+test("suite teardown fails the run even after every test passed", (t) => {
+  const result = execute(t, [
+    'require("node:test").after(() => { throw Error("suite teardown"); }); test("ok", () => {})',
+  ]);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(JSON.parse(result.stdout).passed, 1);
+  assert.match(result.stderr, /suite teardown/);
+});
+
+for (const stage of ["body", "hook"]) {
+  test(`exceptions in a ${stage} stop the body and propagate the failure`, (t) => {
+    const result = execute(t, [
+      `function stop() { throw Error("expected exception"); }
+       ${stage === "hook" ? 'require("node:test").beforeEach(stop);' : ""}
+       test("stop here", async () => {
+         await Promise.resolve();
+         ${stage === "body" ? "stop();" : ""}
+         console.error("body continued");
+       });`,
+    ]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /expected exception/);
+    assert.doesNotMatch(result.stderr, /body continued/);
+  });
+}
+
 test("nested cleanup errors retain their causes in diagnostics", (t) => {
   const result = execute(t, [
     'test("cleanup", () => { throw new AggregateError([new Error("leaked subscription")], "teardown failed"); })',
