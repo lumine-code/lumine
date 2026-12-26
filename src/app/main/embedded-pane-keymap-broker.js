@@ -1,6 +1,6 @@
 const KeymapManager = require("../../commands/keymaps/keymap-manager");
 const { KeyBinding } = require("../../commands/keymaps/key-binding");
-const { normalizeKeystrokes } = require("../../commands/keymaps/keymap-helpers");
+const { normalizeKeystrokes } = require("../../commands/keymaps/normalization");
 const commands = require("../../commands/pane-item-command-definitions");
 
 const ALLOWED_COMMANDS = new Set(Object.keys(commands));

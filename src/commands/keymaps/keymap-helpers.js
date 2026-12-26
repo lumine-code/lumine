@@ -16,7 +16,14 @@ const {
   isModifierKeyup,
 } = require("./normalization");
 const { calculateSpecificity } = require("../css-selectors");
-const KeyboardLayout = require("@lumine-code/keyboard-layout");
+
+// Constructing the native layout manager can open a display connection.
+// Binding strings and synthetic events without physical key codes work
+// without one. Custom resolvers still receive the active layout on demand.
+let keyboardLayout;
+function nativeLayout() {
+  return (keyboardLayout ??= require("@lumine-code/keyboard-layout"));
+}
 
 const KEY_NAMES_BY_KEYBOARD_EVENT_CODE = {
   Space: "space",
@@ -109,12 +116,12 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
   let characters;
   let { key, code, ctrlKey, altKey, shiftKey, metaKey } = event;
 
-  const currentLayout = KeyboardLayout.getCurrentKeyboardLayout();
+  const currentLayout = code ? nativeLayout().getCurrentKeyboardLayout() : null;
 
-  if (key === "Dead") {
+  if (key === "Dead" && code) {
     if (
       process.platform === "darwin" &&
-      (characters = __guard__(KeyboardLayout.getCurrentKeymap(), (x) => x[event.code]))
+      (characters = __guard__(nativeLayout().getCurrentKeymap(), (x) => x[event.code]))
     ) {
       if (altKey && shiftKey && characters.withAltGraphShift != null) {
         key = characters.withAltGraphShift;
@@ -222,10 +229,10 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
       // That issue was fixed in https://bugs.chromium.org/p/chromium/issues/detail?id=747358
       // Use US equivalent character for non-latin characters in keystrokes with modifiers
       // or when using the dvorak-qwertycmd layout and holding down the command key.
-      // if (key.length is 1 and not isLatinKeymap(KeyboardLayout.getCurrentKeymap())) or
+      // if (key.length is 1 and not isLatinKeymap(nativeLayout().getCurrentKeymap())) or
       (() => {
         if (
-          (!isAltModifiedKey && !isLatinKeymap(KeyboardLayout.getCurrentKeymap())) ||
+          (!isAltModifiedKey && !isLatinKeymap(nativeLayout().getCurrentKeymap())) ||
           (metaKey && currentLayout.indexOf("DVORAK-QWERTYCMD") > -1)
         ) {
           return usCharactersForKeyCode(event.code);
@@ -233,7 +240,7 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
           // for writing system characters (`8` vs `*`) so we need to manually
           // fetch the shifted version to maintain our former keystroke output
         } else if (!isAltModifiedKey) {
-          return __guard__(KeyboardLayout.getCurrentKeymap(), (x1) => x1[event.code]);
+          return __guard__(nativeLayout().getCurrentKeymap(), (x1) => x1[event.code]);
         }
       })();
 
@@ -310,8 +317,8 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
       var customKeystroke = resolver({
         keystroke,
         event,
-        layoutName: KeyboardLayout.getCurrentKeyboardLayout(),
-        keymap: KeyboardLayout.getCurrentKeymap(),
+        layoutName: nativeLayout().getCurrentKeyboardLayout(),
+        keymap: nativeLayout().getCurrentKeymap(),
       });
       if (customKeystroke) {
         keystroke = normalizeKeystroke(customKeystroke);
@@ -326,7 +333,7 @@ var nonAltModifiedKeyForKeyboardEvent = function (event) {
   let characters;
   if (
     event.code &&
-    (characters = __guard__(KeyboardLayout.getCurrentKeymap(), (x) => x[event.code]))
+    (characters = __guard__(nativeLayout().getCurrentKeymap(), (x) => x[event.code]))
   ) {
     if (event.shiftKey) {
       return characters.withShift;

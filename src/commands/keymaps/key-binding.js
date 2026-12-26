@@ -7,7 +7,8 @@
  * Full docs: https://github.com/decaffeinate/decaffeinate/blob/main/docs/suggestions.md
  */
 let KeyBinding;
-const { calculateSpecificity, isKeyup } = require("./keymap-helpers");
+const { calculateSpecificity } = require("../css-selectors");
+const { isKeyup } = require("./normalization");
 
 const MATCH_TYPES = {
   EXACT: "exact",
