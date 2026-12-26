@@ -182,7 +182,7 @@
     "test:unit": "node --test --test-concurrency=4 \"test/unit/**/*.test.js\"",
     "test:integration": "node script/test-renderer.js test/integration && node script/test-renderer.js spec",
     "test:editor": "npm run test:integration",
-    "test:main": "node --test \"test/system/**/*.test.js\" && npm run test:only -- --main-process test/main-process",
+    "test:main": "node --test --test-concurrency=1 \"test/system/**/*.test.js\" && npm run test:only -- --main-process test/main-process",
     "test:launchers": "node --test --test-concurrency=1 script/native-process-fixture.test.js script/posix-launcher.test.js script/windows-launcher.test.js script/windows-nsis-toolset.test.js script/windows-shell-uninstall.test.js script/install-silent.test.js script/check-build-provenance.test.js script/run-large-document-benchmark.test.js",
     "test:only": "npm start -- --test",
     "test:api-extractor": "node --test script/api-extractor.test.js script/api-doc-examples.test.js script/api-doc-contracts.test.js",

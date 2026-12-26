@@ -9,7 +9,7 @@ Use `node:test` with `node:assert/strict`. Keep tests close to the behavior they
 | `test/unit/`         | Node.js                                   | `node --test "test/unit/**/*.test.js"` |
 | `test/integration/`  | Lumine renderer with a real editor window | `lumine --test test/integration`       |
 | `test/main-process/` | Electron main process in core             | `npm run test:main`                    |
-| `test/system/`       | Process restart checks in core            | `npm run test:main`                    |
+| `test/system/`       | Native windows and restarts in core       | `npm run test:main`                    |
 
 Name files `*.test.js`. Include the integration directory and all its fixtures in your package's `files` list. Declare peer packages used by the suite in `specPackages`. The test environment resolves the checkout being tested and provides the editor API.
 
