@@ -39,6 +39,7 @@ const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
 const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
 const validatedRanges = Symbol("validated independent ranges");
 const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
+const MIN_INDEPENDENT_EDITS = 64;
 const BLANK_ROW_READ_UNITS = 4096;
 
 function isHorizontalBlankRowRange(source, start, end) {
@@ -90,13 +91,59 @@ function indexForPatchPoint(buffer, point) {
   return buffer.characterIndexForPosition(clipped) + point.column - clipped.column;
 }
 
-function fileChangesWithWholeLineEndings(text, changes) {
-  const source = text instanceof PieceTree ? text : new PieceTree(text);
-  const insideCRLF = (offset) =>
+function splitsCRLF(source, offset) {
+  return (
     offset > 0 &&
     offset < source.length &&
     source.charCodeAt(offset - 1) === 13 &&
-    source.charCodeAt(offset) === 10;
+    source.charCodeAt(offset) === 10
+  );
+}
+
+function diffWithWholeLineEndings(before, after, changes) {
+  if (
+    !changes.length ||
+    (!before.getLineEndings().has("\r\n") && !after.getLineEndings().has("\r\n"))
+  )
+    return changes;
+
+  // The text immediately outside a diff is shared by both revisions. Include
+  // the same CR or LF on both sides if either range would split an ending.
+  let expanded = false;
+  for (let i = 0; i < changes.length; i++) {
+    const change = changes[i];
+    let oldStart = before.offsetAt(change.oldStart);
+    let newStart = after.offsetAt(change.newStart);
+    let oldEnd = oldStart + change.oldTextSource.length;
+    let newEnd = newStart + change.newTextSource.length;
+    const left = splitsCRLF(before, oldStart) || splitsCRLF(after, newStart);
+    const right = splitsCRLF(before, oldEnd) || splitsCRLF(after, newEnd);
+    if (!left && !right) continue;
+    if (left) {
+      oldStart--;
+      newStart--;
+    }
+    if (right) {
+      oldEnd++;
+      newEnd++;
+    }
+    changes[i] = {
+      oldStart: before.positionAt(oldStart),
+      oldEnd: before.positionAt(oldEnd),
+      newStart: after.positionAt(newStart),
+      newEnd: after.positionAt(newEnd),
+      oldTextSource: before.subtext(oldStart, oldEnd),
+      newTextSource: after.subtext(newStart, newEnd),
+    };
+    expanded = true;
+  }
+  // Expansion can make two changes touch. Keep one edit per start point.
+  return expanded ? patchFromChanges(changes).getChanges() : changes;
+}
+
+function fileChangesWithWholeLineEndings(text, changes) {
+  const source = text instanceof PieceTree ? text : new PieceTree(text);
+  const insideCRLF = (offset) => splitsCRLF(source, offset);
   if (!changes.some(({ start, end }) => insideCRLF(start) || insideCRLF(end))) return changes;
 
   // Buffer positions cannot address the middle of CRLF. Include the whole
@@ -1575,33 +1622,33 @@ class TextBuffer {
    * @status extended
    *
    * Compute diff changes to target text without modifying this buffer,
-   * its history, markers or observers. Ranges use UTF-16 buffer coordinates.
+   * its history, markers or observers. Ranges use UTF-16 buffer coordinates
+   * and include complete CRLF line endings in both revisions.
    *
    * @param {String|PieceTree} text - Target text or immutable snapshot.
    * @returns {Array<Object>} Changes containing oldRange, newRange, source snapshots and lazy oldText/newText string getters.
    */
   getChangesToText(text) {
-    return this.buffer
-      .diff(text)
-      .getChanges()
-      .map((change) =>
-        Object.defineProperties(
-          {
-            oldRange: new Range(change.oldStart, change.oldEnd),
-            newRange: new Range(change.newStart, change.newEnd),
-            get oldText() {
-              return change.oldText;
-            },
-            get newText() {
-              return change.newText;
-            },
+    const target = text instanceof PieceTree ? text : new PieceTree(text);
+    const changes = this.buffer.diff(target).getChanges();
+    return diffWithWholeLineEndings(this.getTextSnapshot(), target, changes).map((change) =>
+      Object.defineProperties(
+        {
+          oldRange: new Range(change.oldStart, change.oldEnd),
+          newRange: new Range(change.newStart, change.newEnd),
+          get oldText() {
+            return change.oldText;
           },
-          {
-            oldTextSource: { value: change.oldTextSource },
-            newTextSource: { value: change.newTextSource },
+          get newText() {
+            return change.newText;
           },
-        ),
-      );
+        },
+        {
+          oldTextSource: { value: change.oldTextSource },
+          newTextSource: { value: change.newTextSource },
+        },
+      ),
+    );
   }
 
   /**
@@ -1614,43 +1661,63 @@ class TextBuffer {
    * @param {String|PieceTree} text - The new buffer contents as a string or immutable snapshot.
    */
   setTextViaDiff(text) {
-    if (this.atomicEditContext || this.finalizingTransactionMarkers) this.assertCanEdit();
+    this.assertCanEdit();
     const patch = this.buffer.diff(text);
     const changes = patch.getChanges();
     if (changes.length === 0) return;
 
     // A bounded diff may replace unchanged interior lines after its deadline.
     // Recompute by lines without that deadline to preserve their markers.
-    if (patch.isCoarse) {
-      if (this.getLength() + text.length <= 2097152) return this.setTextViaLineDiff(text);
-      // The coarse patch exists specifically to avoid flattening large text.
-      // Retain its shared sources instead of retrying an unbounded line diff.
-      return this.transact(() => {
-        for (let i = changes.length - 1; i >= 0; i--) {
-          const change = changes[i];
-          this.emitWillChangeEvent();
-          this.applyChange(
-            this.buffer.prepareEdit(
-              new Range(change.oldStart, change.oldEnd),
-              change.newTextSource ?? change.newText,
-            ),
-            { recordHistory: true },
-          );
-        }
-      });
-    }
+    if (patch.isCoarse && this.getLength() + text.length <= 2097152)
+      return this.setTextViaLineDiff(text);
 
-    const changeOptions = { normalizeLineEndings: false };
+    // Diffs use physical UTF-16 boundaries, including the middle of CRLF.
+    // Apply edits backwards at their original offsets so storage can expand
+    // such boundaries without clipping them or flattening shared snapshots.
     this.transact(() => {
+      if (this.#tryApplyDiffBatch(changes)) return;
       for (let i = changes.length - 1; i >= 0; i--) {
-        const change = changes[i];
-        this.setTextInRange(
-          [change.oldStart, change.oldEnd],
-          change.newTextSource ?? change.newText,
-          changeOptions,
+        const { oldStart, oldEnd, oldTextSource, newTextSource } = changes[i];
+        this.emitWillChangeEvent();
+        this.applyChange(
+          this.buffer.prepareEditFromChange({
+            oldStart,
+            oldEnd,
+            newStart: oldStart,
+            oldTextSource,
+            newTextSource,
+          }),
+          { recordHistory: true },
         );
       }
     });
+  }
+
+  #tryApplyDiffBatch(changes) {
+    if (changes.length < MIN_INDEPENDENT_EDITS) return false;
+    // On separate rows with no row shifts, every splice has the same
+    // points in either order. The physical indices can still differ.
+    let previousEndRow = -1;
+    for (const change of changes) {
+      if (
+        change.oldStart.row <= previousEndRow ||
+        change.oldEnd.row !== change.newEnd.row ||
+        change.oldTextSource.length > MAX_EDIT_COMPARISON_STRING_UNITS ||
+        change.newTextSource.length > MAX_EDIT_COMPARISON_STRING_UNITS
+      )
+        return false;
+      previousEndRow = change.oldEnd.row;
+    }
+
+    return this.tryApplyIndependentEdits(
+      changes.map((change) => ({
+        range: new Range(change.oldStart, change.oldEnd),
+        text: change.newText,
+      })),
+      true,
+      "edit",
+      { reverseDiff: changes },
+    );
   }
 
   setTextViaLineDiff(text) {
@@ -2055,15 +2122,16 @@ class TextBuffer {
     edits,
     recordHistory,
     origin = "edit",
-    { validation, selectionEdit = false } = {},
+    { validation, selectionEdit = false, reverseDiff } = {},
   ) {
     if (this.presentationTransfer) return false;
     const requiresIntermediateText = () =>
+      (reverseDiff && this.transactionPositions?.size) ||
       Object.values(this.markerLayers).some(
         (layer) =>
           layer.getMarkerCount() > 0 && (layer.trackRanges || layer.destroyInvalidatedMarkers),
       );
-    if (edits.length < 64 || requiresIntermediateText()) return false;
+    if (edits.length < MIN_INDEPENDENT_EDITS || requiresIntermediateText()) return false;
 
     // Check the materialization budget below using the same physical
     // offsets that the storage batch will consume.
@@ -2126,6 +2194,9 @@ class TextBuffer {
       const newExtent = textExtent(text);
       const newEnd = newStart.traverse(newExtent);
       affectedRows += Math.max(oldRange.end.row - oldRange.start.row, newExtent.row) + 1;
+      // Diffs publish right to left, before any preceding splice shifts
+      // these offsets. Independent range edits publish left to right.
+      const shift = reverseDiff ? 0 : offset;
       const change = {
         oldStart: newStart,
         oldEnd: oldRange.isEmpty() ? newStart : newStart.traverse(oldRange.getExtent()),
@@ -2133,10 +2204,15 @@ class TextBuffer {
         newEnd,
         oldText,
         newText: text,
-        startIndex: index + offset,
-        oldEndIndex: oldEndIndex + offset,
-        newEndIndex: index + offset + text.length,
+        startIndex: index + shift,
+        oldEndIndex: oldEndIndex + shift,
+        newEndIndex: index + shift + text.length,
       };
+      if (reverseDiff) {
+        const original = reverseDiff[changes.length];
+        change.oldTextSource = original.oldTextSource;
+        change.newTextSource = original.newTextSource;
+      }
       canonicalChanges.push(
         sameRowCoordinates
           ? change
@@ -2175,6 +2251,12 @@ class TextBuffer {
       this.languageMode.canBatchTextChanges?.(changes.length)
         ? this.languageMode
         : null;
+    if (
+      reverseDiff &&
+      !batchLanguageMode &&
+      this.languageMode.bufferDidChange !== NullLanguageMode.prototype.bufferDidChange
+    )
+      return false;
     const range = new Range(canonicalChanges[0].oldStart, canonicalChanges.at(-1).oldEnd);
     // A column of literal insertions has identical buffer and draft
     // coordinates. Share its validated row plan with the text store.
@@ -2243,20 +2325,22 @@ class TextBuffer {
       const syntaxEvents = batchLanguageMode ? [] : null;
       for (const layer of historyLayers) layer.beginHistoryBatch(deferColumns);
       try {
-        for (const change of changes) {
+        for (let i = 0; i < changes.length; i++) {
+          const change = changes[reverseDiff ? changes.length - 1 - i : i];
           this._textRevision++;
-          const oldRange = new Range(change.oldStart, change.oldEnd).freeze();
-          const newRange = new Range(change.newStart, change.newEnd).freeze();
-          const event = Object.freeze({
-            oldRange,
-            newRange,
-            oldText: change.oldText,
-            newText: change.newText,
-            startIndex: change.startIndex,
-            oldEndIndex: change.oldEndIndex,
-            newEndIndex: change.newEndIndex,
-            origin,
-          });
+          const event = reverseDiff
+            ? this.changeEventForPreparedEdit(change, origin)
+            : Object.freeze({
+                oldRange: new Range(change.oldStart, change.oldEnd).freeze(),
+                newRange: new Range(change.newStart, change.newEnd).freeze(),
+                oldText: change.oldText,
+                newText: change.newText,
+                startIndex: change.startIndex,
+                oldEndIndex: change.oldEndIndex,
+                newEndIndex: change.newEndIndex,
+                origin,
+              });
+          const { oldRange, newRange } = event;
           this.changesSinceLastDidChangeTextEvent.push(change);
           this.changesSinceLastStoppedChangingEvent.push(change);
           this.changeOriginsSinceLastDidChangeTextEvent.add(origin);
