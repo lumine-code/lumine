@@ -1,0 +1,448 @@
+const { describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const LineComponent = require("../../src/line-component");
+const NodePool = require("../../src/node-pool");
+
+describe("LineComponent token markup", () => {
+  const components = [];
+  let id = 0;
+  afterEach(() => {
+    for (const component of components.splice(0)) component.destroy();
+  });
+  function build(
+    lineText,
+    tags = [-1, -3, 4, -4, 1, -5, lineText.length - 5, -6, -2],
+    textDecorations,
+  ) {
+    const component = new LineComponent({
+      screenRow: 0,
+      textDecorations,
+      screenLine: { id: ++id, lineText, tags },
+      nodePool: new NodePool(),
+      lineComponentsByScreenLineId: new Map(),
+      horizontalPixelPositionsByScreenLineId: new Map(),
+      displayLayer: {
+        foldCharacter: "\u2026",
+        isOpenTag: (tag) => tag < 0 && tag % 2 === -1,
+        isCloseTag: (tag) => tag < 0 && tag % 2 === 0,
+        classNameForTag: (tag) =>
+          ({
+            [-1]: "syntax--source syntax--js",
+            [-3]: "syntax--keyword",
+            [-5]: 'syntax--string quote" amp& less<',
+          })[tag],
+      },
+    });
+    components.push(component);
+    return component;
+  }
+
+  it("retargets owned token spans without losing scope ancestry or decoration boundaries", () => {
+    const line = build("abcd efgh", undefined, [
+      { column: 2, className: "warning" },
+      { column: 4, className: null },
+    ]);
+    const shell = line.element,
+      root = shell.firstChild;
+    const oldId = line.props.screenLine.id;
+    const nodes = line.textNodes;
+    const fresh = build("abxy zzzz", undefined, [
+      { column: 1, className: "warning" },
+      { column: 7, className: null },
+    ]);
+    assert.equal(
+      line.retarget({
+        ...fresh.props,
+        screenRow: 90,
+        lineComponentsByScreenLineId: line.props.lineComponentsByScreenLineId,
+        horizontalPixelPositionsByScreenLineId: line.props.horizontalPixelPositionsByScreenLineId,
+      }),
+      true,
+    );
+    assert.equal(line.element, shell);
+    assert.equal(shell.firstChild, root);
+    assert.equal(shell.innerHTML, fresh.element.innerHTML);
+    assert.equal(line.textNodes, nodes);
+    assert.equal(nodes.map((node) => node.data).join(""), "abxy zzzz");
+    assert.equal(line.props.lineComponentsByScreenLineId.has(oldId), false);
+    assert.equal(line.props.lineComponentsByScreenLineId.get(fresh.props.screenLine.id), line);
+  });
+
+  it("rejects foreign token DOM and unsupported styles before changing retained content", () => {
+    for (const modify of [
+      (element) => element.firstChild.setAttribute("data-package", "owned"),
+      (element) => element.firstChild.appendChild(document.createElement("button")),
+      (element) => {
+        element.firstChild.firstChild.className = "changed";
+      },
+    ]) {
+      const line = build("abcd efgh");
+      const fresh = build("wxyz 1234");
+      modify(line.element);
+      const before = line.element.innerHTML;
+      assert.equal(line.retarget(fresh.props), false);
+      assert.equal(line.element.innerHTML, before);
+    }
+    const line = build("abcd efgh"),
+      fresh = build("abcd efgh", undefined, [{ column: 0, style: { color: "red" } }]);
+    assert.equal(line.retarget(fresh.props), false);
+  });
+
+  it("retires hovered token nodes instead of moving DOM-bound interactions to unrelated text", (testContext) => {
+    const line = build("abcd efgh"),
+      fresh = build("wxyz 1234");
+    const before = line.element.innerHTML;
+    testContext.mock.method(line.element, "matches", () => true);
+    assert.equal(line.retarget(fresh.props), false);
+    assert.equal(line.element.innerHTML, before);
+  });
+  for (const text of [
+    'const value = "<img src=x onerror=alert(1)> & \\"";',
+    "const value = '\r\t😀אבג e\u0301';",
+    "const value = '\ud800\udfff\ud800X\udfff\u0001\u000b\u000c';",
+    "const value = '\0';",
+    "const value = 'fold'\u2026",
+  ]) {
+    it(`preserves text and scope structure for ${JSON.stringify(text)}`, () => {
+      const fast = build(text),
+        pooled = build(text);
+      pooled.element.replaceChildren();
+      pooled.unpooledContents = false;
+      pooled.appendPooledContents();
+      assert.equal(fast.element.textContent, pooled.element.textContent);
+      assert.equal(
+        fast.textNodes.map((node) => node.data).join(""),
+        pooled.textNodes.map((node) => node.data).join(""),
+      );
+      assert.deepEqual(
+        [...fast.element.querySelectorAll("span")].map((node) => node.className),
+        [...pooled.element.querySelectorAll("span")].map((node) => node.className),
+      );
+      assert.equal(fast.element.querySelector("img,script,[onerror]"), null);
+      assert.equal(fast.unpooledContents, !text.includes("\0"));
+    });
+  }
+  it("keeps the node pool bounded when token markup bypasses it", () => {
+    const component = build("const value = 123;");
+    const pool = component.props.nodePool;
+    component.destroy();
+    components.pop();
+    assert.equal(pool.textNodes.length, 0);
+    assert.equal(pool.elementsByType.SPAN, undefined);
+    assert.equal(pool.elementsByType.DIV[0][0].childNodes.length, 0);
+  });
+
+  it("returns a retired shell to the pool only once", () => {
+    const component = build("const value = 123;");
+    component.destroy();
+    component.destroy();
+    assert.equal(component.props.nodePool.elementsByType.DIV[0].length, 1);
+  });
+
+  it("escapes scope classes and follows changed class mappings when rebuilding markup", () => {
+    const component = build("const value = 123;");
+    const unsafe = 'syntax--keyword" data-injected="yes';
+    component.props.displayLayer.classNameForTag = () => unsafe;
+    component.appendHTMLContents();
+    assert.equal(component.element.querySelector("[data-injected]"), null);
+    assert.equal(component.element.querySelector("span[class]").className, unsafe);
+    component.props.displayLayer.classNameForTag = () => "syntax--changed";
+    component.appendHTMLContents();
+    assert.equal(component.element.querySelector("span[class]").className, "syntax--changed");
+    assert.equal(component.element.textContent, "const value = 123;");
+  });
+
+  it("collects HTML text nodes only when a measurement first requests them", (testContext) => {
+    const walk = testContext.mock.method(document, "createTreeWalker");
+    const component = build("const value = 123;");
+    assert.ok(!(walk.mock.callCount() > 0));
+    const nodes = component.textNodes;
+    assert.equal(nodes.map((node) => node.data).join(""), "const value = 123;");
+    assert.equal(walk.mock.callCount(), 1);
+    assert.equal(component.textNodes, nodes);
+    assert.equal(walk.mock.callCount(), 1);
+  });
+
+  it("keeps an exposed text-node array current through HTML and decorated rebuilds", () => {
+    const component = build("const value = 123;");
+    const nodes = component.textNodes;
+    const originalNodes = [...nodes];
+    component.update({
+      screenRow: 0,
+      textDecorations: [{ column: 0, className: "marked" }, { column: 2 }],
+    });
+    assert.equal(component.textNodes, nodes);
+    assert.equal(
+      nodes.every((node) => component.element.contains(node)),
+      true,
+    );
+    assert.equal(
+      originalNodes.some((node) => nodes.includes(node)),
+      false,
+    );
+    component.update({ screenRow: 0, textDecorations: [] });
+    assert.equal(component.textNodes, nodes);
+    assert.equal(nodes.map((node) => node.data).join(""), "const value = 123;");
+    assert.equal(
+      nodes.every((node) => component.element.contains(node)),
+      true,
+    );
+  });
+
+  it("retains a caller-supplied text-node array when rebuilding HTML", () => {
+    const component = build("const value = 123;");
+    const nodes = [];
+    component.textNodes = nodes;
+    component.appendHTMLContents();
+    assert.equal(component.textNodes, nodes);
+    assert.equal(nodes.map((node) => node.data).join(""), "const value = 123;");
+  });
+  it("preserves deeply nested scopes beyond the HTML parser depth limit", () => {
+    const component = build("x", [...new Array(600).fill(-1), 1, ...new Array(600).fill(-2)]);
+    assert.equal(component.unpooledContents, false);
+    let node = component.textNodes[0],
+      depth = 0;
+    while (node.parentElement !== component.element) {
+      node = node.parentElement;
+      depth++;
+    }
+    assert.equal(depth, 601);
+    assert.equal(component.element.textContent, "x");
+  });
+  it("switches safely between token markup and styled text decorations", () => {
+    const component = build("const value = 123;");
+    const update = (textDecorations) => component.update({ screenRow: 0, textDecorations });
+    update([{ column: 0, className: "marked", style: { color: "red" } }, { column: 2 }]);
+    assert.equal(component.unpooledContents, false);
+    assert.equal(component.element.querySelector(".marked").textContent, "co");
+    assert.equal(component.element.querySelector(".marked").style.color, "red");
+    update([]);
+    assert.equal(component.unpooledContents, true);
+    assert.equal(component.element.querySelector(".marked"), null);
+    assert.equal(component.element.textContent, "const value = 123;");
+  });
+
+  for (const pooled of [false, true]) {
+    it(`applies foreground shaping boundaries on ${pooled ? "pooled" : "HTML"} text`, () => {
+      const text = "left#{id}";
+      const tags = [-1, -3, 5, -4, -5, 4, -6, -2];
+      const component = build(text, tags);
+      if (pooled) {
+        component.element.replaceChildren();
+        component.unpooledContents = false;
+        component.appendPooledContents();
+      }
+      document.body.appendChild(component.element);
+
+      const nodes = component.textNodes;
+      const [left, right] = nodes;
+      left.parentElement.style.color = "green";
+      right.parentElement.style.color = "red";
+      component.props.horizontalPixelPositionsByScreenLineId.set(
+        component.props.screenLine.id,
+        new Map(),
+      );
+      component.applyShapingBoundaries(component.readShapingBoundaries(new Map()));
+
+      const marker = component.element.querySelector('[aria-hidden="true"]');
+      assert.equal(marker.style.verticalAlign, "0px");
+      assert.equal(component.element.textContent, text);
+      assert.equal(component.textNodes, nodes);
+      assert.notEqual(nodes[0], left);
+      assert.notEqual(nodes[1], right);
+      assert.equal(
+        component.props.horizontalPixelPositionsByScreenLineId.has(component.props.screenLine.id),
+        false,
+      );
+
+      if (pooled) {
+        const pool = component.props.nodePool;
+        component.destroy();
+        assert.ok(!pool.elementsByType.SPAN.flat().includes(marker));
+      } else {
+        nodes[1].parentElement.style.color = "green";
+        component.applyShapingBoundaries(component.readShapingBoundaries(new Map()));
+        assert.equal(component.element.querySelector("[aria-hidden]"), null);
+        assert.equal(component.element.textContent, text);
+      }
+    });
+  }
+
+  it("keeps unaffected shaping boundaries when a neighboring color changes", () => {
+    const line = build("#{[", [-1, -3, 1, -4, -5, 1, -6, -3, 1, -4, -2]);
+    document.body.appendChild(line.element);
+    const [left, middle, right] = line.textNodes;
+    left.parentElement.style.color = "green";
+    middle.parentElement.style.color = "red";
+    right.parentElement.style.color = "green";
+    const apply = () => line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+    apply();
+    const [removed, retained] = line.element.querySelectorAll("[aria-hidden]");
+    assert.notEqual(retained, undefined);
+    const [, originalMiddle, originalRight] = line.textNodes;
+
+    line.textNodes[0].parentElement.style.color = "red";
+    apply();
+    assert.equal(removed.isConnected, false);
+    assert.equal(line.element.querySelector("[aria-hidden]"), retained);
+    assert.notEqual(line.textNodes[1], originalMiddle);
+    assert.equal(line.textNodes[2], originalRight);
+
+    const [, newMiddle] = line.textNodes;
+    apply();
+    assert.equal(line.textNodes[1], newMiddle);
+    assert.equal(line.element.textContent, "#{[");
+  });
+
+  it("retargets rows with shaping boundaries as the scope tree changes", () => {
+    const tags = [-1, -3, 5, -4, -5, 4, -6, 1, -3, 1, -4, -5, 3, -6, -2];
+    const line = build("left#{id} #{x}", tags);
+    const next = build("next#{id} #{x}", tags);
+    const changed = build("next#{id} #{x}", [-1, -3, 5, -4, -5, 4, -6, 1, -3, 4, -4, -2]);
+    const fixture = document.createElement("div");
+    const style = document.createElement("style");
+    fixture.className = "shaping-retarget-fixture";
+    style.textContent = `
+      .shaping-retarget-fixture .syntax--keyword { color: green; }
+      .shaping-retarget-fixture .syntax--string { color: red; }
+    `;
+    fixture.append(style, line.element);
+    document.body.appendChild(fixture);
+    try {
+      line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+      const [retained, obsolete] = line.element.querySelectorAll("[aria-hidden]");
+      assert.notEqual(obsolete, undefined);
+      assert.equal(line.retarget({ ...line.props, screenLine: next.props.screenLine }), true);
+      assert.equal(line.element.querySelector("[aria-hidden]"), retained);
+      assert.equal(line.retarget({ ...line.props, screenLine: changed.props.screenLine }), true);
+      line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+      assert.deepEqual([...line.element.querySelectorAll("[aria-hidden]")], [retained]);
+      assert.equal(obsolete.isConnected, false);
+      assert.equal(line.textNodes.map((node) => node.data).join(""), "next#{id} #{x}");
+    } finally {
+      fixture.remove();
+    }
+  });
+
+  describe("class-only decoration markup", () => {
+    const text = "const value = '😀<&\r';";
+    const cases = [
+      {
+        name: "inside one token",
+        decorations: [{ column: 1, className: "marked" }, { column: 3 }],
+      },
+      {
+        name: "across nested scope boundaries",
+        decorations: [{ column: 0, className: "marked outer" }, { column: 7 }],
+      },
+      {
+        name: "at token boundaries",
+        decorations: [
+          { column: 4, className: "marked" },
+          { column: 5 },
+          { column: 6, className: "second" },
+        ],
+      },
+      {
+        name: "escaped classes",
+        decorations: [{ column: 0, className: 'marked" data-injected="yes <&' }, { column: 2 }],
+      },
+      { name: "at end of line", decorations: [{ column: text.length, className: "marked" }] },
+      {
+        name: "empty class transitions",
+        decorations: [{ column: 0 }, { column: 2, className: "" }, { column: 6 }],
+      },
+    ];
+    function compare(fast, pooled) {
+      pooled.element.replaceChildren();
+      pooled.unpooledContents = false;
+      pooled.appendPooledContents();
+      assert.equal(fast.element.innerHTML, pooled.element.innerHTML);
+      assert.equal(
+        fast.textNodes.map((node) => node.data).join(""),
+        pooled.textNodes.map((node) => node.data).join(""),
+      );
+      assert.equal(fast.element.querySelector("[data-injected],script,img"), null);
+    }
+    for (const { name, decorations } of cases) {
+      it("matches pooled scope and decoration ancestry " + name, () => {
+        const fast = build(text, undefined, decorations);
+        compare(fast, build(text, undefined, decorations));
+        assert.equal(fast.unpooledContents, true);
+      });
+    }
+    it("preserves root-level empty-line and fold measurement placeholders", () => {
+      for (const [line, tags] of [
+        ["", [-1, -3, 0, -4, -5, 0, -6, -2]],
+        ["const value…", undefined],
+      ]) {
+        const decorations = [{ column: 0, className: "marked" }];
+        const fast = build(line, tags, decorations);
+        compare(fast, build(line, tags, decorations));
+        assert.equal(fast.unpooledContents, true);
+      }
+    });
+    it("retains empty decorated Text nodes by falling back for duplicate boundaries", () => {
+      const decorations = [
+        { column: 0, className: "first" },
+        { column: 0, className: "second" },
+        { column: 4 },
+      ];
+      const component = build(text, undefined, decorations);
+      assert.equal(component.unpooledContents, false);
+      assert.equal(component.element.querySelector(".first").firstChild.nodeType, Node.TEXT_NODE);
+      assert.equal(component.element.querySelector(".first").firstChild.data, "");
+      compare(component, build(text, undefined, decorations));
+    });
+    it("keeps arbitrary styles and custom properties on the existing pooled path", () => {
+      const decorations = [
+        { column: 0, className: "marked" },
+        { column: 2, style: { "--value": "red", fontWeight: "bold" } },
+        { column: 7 },
+      ];
+      const fast = build(text, undefined, decorations);
+      assert.equal(fast.unpooledContents, false);
+      compare(fast, build(text, undefined, decorations));
+      assert.equal(fast.element.querySelector("[style]").style.getPropertyValue("--value"), "red");
+    });
+    it("preserves NUL in decoration classes on the existing DOM path", () => {
+      const className = "marked\0tail";
+      const decorations = [{ column: 0, className }, { column: 2 }];
+      const component = build(text, undefined, decorations);
+      assert.equal(component.unpooledContents, false);
+      compare(component, build(text, undefined, decorations));
+      const decorated = [...component.element.querySelectorAll("span")].find((node) =>
+        node.className.includes("marked"),
+      );
+      assert.equal(decorated.className, className);
+    });
+    it("switches between class-only HTML and styled DOM without retaining old nodes", () => {
+      const component = build(text, undefined, [{ column: 0, className: "first" }]);
+      const nodes = component.textNodes;
+      component.update({ screenRow: 0, textDecorations: [{ column: 0, style: { color: "red" } }] });
+      assert.equal(component.unpooledContents, false);
+      assert.equal(component.textNodes, nodes);
+      component.update({
+        screenRow: 0,
+        textDecorations: [{ column: 0, className: "second" }, { column: 3 }],
+      });
+      assert.equal(component.unpooledContents, true);
+      assert.equal(component.textNodes, nodes);
+      assert.equal(component.element.querySelector(".first,[style]"), null);
+      assert.equal(
+        nodes.every((node) => component.element.contains(node)),
+        true,
+      );
+      assert.equal(nodes.map((node) => node.data).join(""), text);
+    });
+    it("releases HTML decoration descendants rather than adding them to the node pool", () => {
+      const component = build(text, undefined, [{ column: 0, className: "marked" }]);
+      const pool = component.props.nodePool;
+      component.destroy();
+      components.pop();
+      assert.deepEqual(pool.textNodes, []);
+      assert.equal(pool.elementsByType.SPAN, undefined);
+      assert.equal(pool.elementsByType.DIV[0][0].childNodes.length, 0);
+    });
+  });
+});

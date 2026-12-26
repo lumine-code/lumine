@@ -1,0 +1,817 @@
+const { describe, beforeEach, afterEach, mock, it } = require("node:test");
+afterEach(() => mock.restoreAll());
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { ipcRenderer } = require("electron");
+const Service = require("../../src/syntax-worker-service");
+const WorkerMode = require("../../src/tree-sitter-worker-language-mode");
+const dispatchInput = require("../../src/text-editor-input-queue");
+
+describe("Atomic input indentation", () => {
+  let editor, service;
+  beforeEach(async () => {
+    await lumine.packages.activatePackage("language-python");
+    await lumine.packages.activatePackage("language-javascript");
+    service = new Service(lumine.grammars);
+    editor = await lumine.workspace.open();
+    editor.update({ autoIndent: true, tabLength: 4, softTabs: true });
+  });
+  afterEach(async () => {
+    editor.destroy();
+    await service.dispose();
+  });
+  async function start(text, scope = "source.python") {
+    editor.setText(text);
+    const mode = new WorkerMode({
+      buffer: editor.getBuffer(),
+      grammar: lumine.grammars.grammarForScopeName(scope),
+      service,
+    });
+    editor.getBuffer().setLanguageMode(mode);
+    await editor.whenGrammarSettled();
+    editor.getBuffer().clearUndoStack();
+    return mode;
+  }
+  function hold() {
+    let release, entered;
+    const gate = new Promise((resolve) => (release = resolve));
+    const ready = new Promise((resolve) => (entered = resolve));
+    const request = service.client.request.bind(service.client);
+    mock.method(service.client, "request", async (operation, ...args) => {
+      const result = request(operation, ...args);
+      if (operation === "prepared-indent" || operation === "input-indent") {
+        entered();
+        await gate;
+      }
+      return result;
+    });
+    return { release, ready };
+  }
+
+  it("prepares distant cursors without scanning the private editor's preceding rows", async (testContext) => {
+    const source = "value = 1\n".repeat(12020);
+    await start(source);
+    editor.foldBufferRange([
+      [2000, 0],
+      [5000, 0],
+    ]);
+    const positions = [100, 6000, 12000].map((row) => [row, 9]);
+    editor.setSelectedBufferRanges(positions.map((position) => [position, position]));
+    const DisplayLayer = require("../../src/display-layer");
+    const update = DisplayLayer.prototype.updateSpatialIndex;
+    const privateScans = [];
+    testContext.mock.method(DisplayLayer.prototype, "updateSpatialIndex", function (...args) {
+      if (this.buffer !== editor.getBuffer() && this.softWrapColumn !== Infinity)
+        privateScans.push(args);
+      return update.apply(this, args);
+    });
+    await editor.insertNewline();
+    assert.deepEqual(privateScans, []);
+    const expected = source.split("\n");
+    for (const [row] of positions.slice().reverse()) expected.splice(row + 1, 0, "");
+    assert.equal(editor.getText(), expected.join("\n"));
+    assert.deepEqual(
+      editor.getCursorBufferPositions().map((position) => position.serialize()),
+      [
+        [101, 0],
+        [6002, 0],
+        [12003, 0],
+      ],
+    );
+    editor.undo();
+    assert.equal(editor.getText(), source);
+    assert.deepEqual(
+      editor.getCursorBufferPositions().map((position) => position.serialize()),
+      positions,
+    );
+    editor.redo();
+    assert.equal(editor.getText(), expected.join("\n"));
+  });
+
+  it("moves a complete long buffer line without introducing private safety-wrap boundaries", async () => {
+    const long = "# " + "x".repeat(1200) + "🦉";
+    const source = "head = 1\n" + long + "\ntail = 2";
+    await start(source);
+    editor.setCursorBufferPosition([1, 700]);
+    await editor.moveLineUp();
+    assert.equal(editor.getText(), long + "\nhead = 1\ntail = 2");
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [0, 700]);
+    editor.undo();
+    assert.equal(editor.getText(), source);
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 700]);
+    editor.redo();
+    assert.equal(editor.getText(), long + "\nhead = 1\ntail = 2");
+  });
+
+  it("keeps ordinary Python typing synchronous without indentation requests", async (testContext) => {
+    await start("class Record:\n    field = ");
+    editor.setCursorBufferPosition([1, Infinity]);
+    const request = testContext.mock.method(service.client, "request");
+    for (const character of "hello_world_1234567890") {
+      const result = editor.insertText(character);
+      assert.equal(Boolean(result?.then), false);
+    }
+    assert.equal(editor.getText(), "class Record:\n    field = hello_world_1234567890");
+    assert.equal(
+      request.mock.calls
+        .map((call) => call.arguments)
+        .some(([operation]) => operation === "prepared-indent" || operation === "input-indent"),
+      false,
+    );
+  });
+
+  it("uses a grammar-owned content policy for synchronous injected typing across unsettled edits", async (testContext) => {
+    const path = require("node:path");
+    const file = require.resolve("language-python/grammars/python.json");
+    const definition = require("@lumine-code/season").readFileSync(file);
+    const root = new (require("../../src/tree-sitter-grammar"))(lumine.grammars, file, {
+      ...definition,
+      scopeName: "source.typing-context-test",
+      injectionNames: [],
+      treeSitter: {
+        grammar: definition.treeSitter.grammar,
+        injectionsQuery: path.relative(
+          path.dirname(file),
+          path.join(__dirname, "../../spec", "fixtures/typing-context-injections.scm"),
+        ),
+        contentEditPolicies: {
+          words: require.resolve("../../spec/fixtures/syntax-content-edit-policy"),
+        },
+      },
+    });
+    const registration = lumine.grammars.addGrammar(root);
+    try {
+      const source = "result = fn(\n    value = 'text',\n)\n";
+      const mode = await start(source, root.scopeName);
+      assert.equal(mode.typingIndentationRules, null);
+      assert.notEqual(mode.typingContext, null);
+      editor.setText("result = (\n    value = '\n");
+      await editor.whenGrammarSettled();
+      assert.equal(mode.typingContext, null);
+      editor.setText(source);
+      await editor.whenGrammarSettled();
+      assert.notEqual(mode.typingContext, null);
+      editor.setCursorBufferPosition([1, Infinity]);
+      const request = testContext.mock.method(service.client, "request");
+      for (const letter of "abcdefghijklmnopqrst") {
+        assert.equal(Boolean(editor.insertText(letter)?.then), false);
+        assert.equal(mode.typingContextRevision, editor.getBuffer().getTextRevision());
+        assert.notEqual(mode.typingContext, null);
+      }
+      assert.equal(
+        request.mock.calls
+          .map((call) => call.arguments)
+          .some(([operation]) => operation === "prepared-indent" || operation === "input-indent"),
+        false,
+      );
+      assert.equal(editor.lineTextForBufferRow(1), "    value = 'text',abcdefghijklmnopqrst");
+      await editor.whenGrammarSettled();
+      const boundary = editor.insertText("'");
+      assert.equal(Boolean(boundary?.then), true);
+      await boundary;
+      await editor.whenGrammarSettled();
+      editor.undo();
+      assert.equal(editor.lineTextForBufferRow(1), "    value = 'text',abcdefghijklmnopqrst");
+    } finally {
+      editor.destroy();
+      registration.dispose();
+      root.deactivate();
+    }
+  });
+
+  for (const scenario of [
+    {
+      name: "ordinary text",
+      source: "result = fn(\n    value = 'text',",
+      input: "a",
+      expected: "result = fn(\n    value = 'text',a",
+    },
+    {
+      name: "a closing delimiter",
+      source: "result = fn(\n    ",
+      input: ")",
+      expected: "result = fn(\n)",
+    },
+  ])
+    it(`publishes IPython ${scenario.name} together with its final indentation`, async () => {
+      await lumine.packages.activatePackage("language-ipython");
+      await start(scenario.source, "source.python.ipy");
+      editor.setCursorBufferPosition([1, Infinity]);
+      const changes = [];
+      editor.getBuffer().onDidApplyChanges(() => changes.push(editor.getText()));
+      const pending = hold();
+      const inserted = editor.insertText(scenario.input);
+      await pending.ready;
+      assert.equal(editor.getText(), scenario.source);
+      assert.deepEqual(changes, []);
+      pending.release();
+      await inserted;
+      await editor.whenGrammarSettled();
+      assert.deepEqual(changes, [scenario.expected]);
+      editor.undo();
+      assert.equal(editor.getText(), scenario.source);
+      editor.redo();
+      assert.equal(editor.getText(), scenario.expected);
+    });
+
+  it("lets a live insertion observer cancel prepared input once without creating history", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    let attempts = 0;
+    editor.onWillInsertText((event) => {
+      attempts++;
+      event.cancel();
+    });
+    assert.equal(await editor.insertNewline(), false);
+    assert.equal(attempts, 1);
+    assert.equal(editor.getText(), "class Record:");
+    editor.undo();
+    assert.equal(editor.getText(), "class Record:");
+  });
+
+  it("rejects asynchronous preparation hooks before publication", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    editor.onWillPublishTextInsertion(() => Promise.reject(new Error("async cleanup")));
+    await assert.rejects(
+      editor.insertNewline(),
+      (error) =>
+        error instanceof TypeError &&
+        error.message === "Insertion preparation callbacks must be synchronous",
+    );
+    assert.equal(editor.getText(), "class Record:");
+  });
+
+  it("keeps a replacement queued by an insertion-cancellation observer", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    let replacement;
+    editor.onWillInsertText((event) => {
+      if (event.text !== "\n") return;
+      replacement = editor.insertText(" # replacement");
+      event.cancel();
+    });
+    assert.equal(await editor.insertNewline(), false);
+    await replacement;
+    assert.equal(editor.getText(), "class Record: # replacement");
+  });
+
+  for (const scenario of [
+    {
+      name: "Python else",
+      text: "if ready:\n    work()\n    els",
+      input: "e",
+      expected: "if ready:\n    work()\nelse",
+    },
+    {
+      name: "JavaScript closing brace",
+      text: "if (ready) {\n    ",
+      input: "}",
+      expected: "if (ready) {\n}",
+      scope: "source.js",
+    },
+  ])
+    it(`publishes ${scenario.name} together with its dedent`, async () => {
+      await start(scenario.text, scenario.scope);
+      editor.moveToBottom();
+      editor.moveToEndOfLine();
+      const before = editor.getSelectedBufferRanges();
+      const changes = [];
+      editor.getBuffer().onDidApplyChanges(() => changes.push(editor.getText()));
+      const gate = hold(),
+        result = editor.insertText(scenario.input);
+      try {
+        await gate.ready;
+        for (let i = 0; i < 5; i++) {
+          await new Promise(requestAnimationFrame);
+          assert.equal(editor.getText(), scenario.text);
+          assert.deepEqual(editor.getSelectedBufferRanges(), before);
+        }
+      } finally {
+        gate.release();
+      }
+      await result;
+      assert.deepEqual(changes, [scenario.expected]);
+      editor.undo();
+      assert.equal(editor.getText(), scenario.text);
+      assert.deepEqual(editor.getSelectedBufferRanges(), before);
+      editor.redo();
+      assert.equal(editor.getText(), scenario.expected);
+    });
+
+  for (const command of ["insertNewlineAbove", "insertNewlineBelow"])
+    it(`prepares ${command} without moving the live cursor early`, async () => {
+      const original = "def work():\n    pass\n";
+      await start(original);
+      editor.setCursorBufferPosition([1, 6]);
+      const before = editor.getSelectedBufferRanges(),
+        changes = [];
+      editor.getBuffer().onDidApplyChanges(() => changes.push(editor.getText()));
+      const gate = hold(),
+        pending = editor[command]();
+      try {
+        await gate.ready;
+        await new Promise(requestAnimationFrame);
+        assert.equal(editor.getText(), original);
+        assert.deepEqual(editor.getSelectedBufferRanges(), before);
+      } finally {
+        gate.release();
+      }
+      await pending;
+      assert.equal(changes.length, 1);
+      const after = editor.getText();
+      editor.undo();
+      assert.equal(editor.getText(), original);
+      assert.deepEqual(editor.getSelectedBufferRanges(), before);
+      editor.redo();
+      assert.equal(editor.getText(), after);
+    });
+
+  it("orders Enter, typing, backspace and undo while syntax is pending", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    const gate = hold();
+    const newline = dispatchInput(editor, () => editor.insertNewline());
+    await gate.ready;
+    const type = dispatchInput(editor, () => editor.insertText("value"));
+    const backspace = dispatchInput(editor, () => editor.backspace());
+    const undo = dispatchInput(editor, () => editor.undo());
+    gate.release();
+    await Promise.all([newline, type, backspace, undo]);
+    assert.equal(editor.getText(), "class Record:\n    value");
+    editor.undo();
+    assert.equal(editor.getText(), "class Record:\n    ");
+    editor.undo();
+    assert.equal(editor.getText(), "class Record:");
+  });
+
+  it("renders the first changed frame indented when trusted typing follows Enter", async () => {
+    const original = "class Record:\n    sentinel = 1";
+    await start(original);
+    lumine.config.set("editor.showInvisibles", false);
+    attachToDOM(lumine.workspace.getElement());
+    const element = editor.getElement();
+    const hiddenInput = element.getComponent().getHiddenInput();
+    const bindings = lumine.keymaps.add(
+      "atomic-input-indent-spec",
+      require("@lumine-code/season").readFileSync(
+        path.join(__dirname, "../../spec", "../keymaps/base.json"),
+      ),
+    );
+    editor.setCursorBufferPosition([0, Infinity]);
+    hiddenInput.focus({ preventScroll: true });
+    const paintedRow = () =>
+      element.querySelector('.line[data-screen-row="1"]:not([data-off-screen])')?.textContent;
+    const before = "    sentinel = 1";
+    const indent = "    ";
+    const typed = "    x";
+    const finalText = `class Record:\n${typed}\n${before}`;
+    const frames = [];
+    let frame;
+    const observe = () => {
+      if (!element.isConnected) return;
+      frames.push(paintedRow());
+      frame = requestAnimationFrame(observe);
+    };
+    const changes = [];
+    const publication = editor.getBuffer().onDidApplyChanges(() => changes.push(editor.getText()));
+    const received = Promise.withResolvers();
+    hiddenInput.addEventListener("textInput", (event) => received.resolve(event), { once: true });
+    let gate;
+    try {
+      await waitForFrames(() => paintedRow() === before, { description: "initial editor rows" });
+      frame = requestAnimationFrame(observe);
+      gate = hold();
+      await ipcRenderer.invoke("lumine:window", "sendInputEvent", {
+        type: "keyDown",
+        keyCode: "Enter",
+      });
+      await ipcRenderer.invoke("lumine:window", "sendInputEvent", {
+        type: "keyUp",
+        keyCode: "Enter",
+      });
+      await gate.ready;
+      await ipcRenderer.invoke("lumine:window", "sendInputEvent", { type: "char", keyCode: "x" });
+      const event = await received.promise;
+      assert.equal(event.isTrusted, true);
+      assert.equal(event.data, "x");
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      assert.ok(frames.length > 0);
+      assert.equal(
+        frames.every((text) => text === before),
+        true,
+      );
+      assert.deepEqual(changes, []);
+
+      gate.release();
+      await waitForFrames(() => paintedRow() === typed, { description: "indented typed row" });
+      await editor.whenGrammarSettled();
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      const firstChanged = frames.findIndex((text) => text !== before);
+      assert.ok(firstChanged >= 0);
+      const changedFrames = frames.slice(firstChanged);
+      const firstTyped = changedFrames.indexOf(typed);
+      assert.ok(firstTyped >= 0);
+      assert.equal(
+        changedFrames.slice(0, firstTyped).every((text) => text === indent),
+        true,
+      );
+      assert.equal(
+        changedFrames.slice(firstTyped).every((text) => text === typed),
+        true,
+      );
+      assert.deepEqual(changes, [`class Record:\n${indent}\n${before}`, finalText]);
+      assert.equal(editor.getText(), finalText);
+      assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 5]);
+    } finally {
+      gate?.release();
+      cancelAnimationFrame(frame);
+      publication.dispose();
+      bindings.dispose();
+    }
+  });
+
+  it("does not replay queued typing at an independently moved cursor after cancelling Enter", async () => {
+    const source = "class Record:\nother = 1";
+    await start(source);
+    editor.setCursorBufferPosition([0, Infinity]);
+    const gate = hold();
+    const newline = dispatchInput(editor, () => editor.insertNewline());
+    await gate.ready;
+    const typed = dispatchInput(editor, () => editor.insertText("x"));
+    editor.setCursorBufferPosition([1, 0]);
+    gate.release();
+    const results = await Promise.all([newline, typed]);
+    assert.equal(results[0], false);
+    assert.equal(results[1], false);
+    assert.equal(editor.getText(), source);
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 0]);
+    await dispatchInput(editor, () => editor.insertText("x"));
+    assert.equal(editor.getText(), "class Record:\nxother = 1");
+    editor.undo();
+    assert.equal(editor.getText(), source);
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 0]);
+  });
+
+  it("drops queued typing after an asynchronous preparation failure and accepts fresh input", async (testContext) => {
+    const mode = await start("class Record:");
+    editor.moveToEndOfLine();
+    const prepare = testContext.mock.method(mode, "prepareInputIndentation", async () => {
+      throw new Error("input preparation failed");
+    });
+    const failed = dispatchInput(editor, () => editor.insertNewline());
+    const typed = dispatchInput(editor, () => editor.insertText("x"));
+    await assert.rejects(
+      failed,
+      (error) => error instanceof Error && error.message === "input preparation failed",
+    );
+    assert.equal(await typed, false);
+    assert.equal(editor.getText(), "class Record:");
+    assert.equal(prepare.mock.callCount(), 1);
+    await dispatchInput(editor, () => editor.insertText("x"));
+    assert.equal(editor.getText(), "class Record:x");
+    assert.equal(prepare.mock.callCount(), 1);
+  });
+
+  it("settles the input accepted before a completion intent and rejects later input", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    const gate = hold();
+    const first = dispatchInput(editor, () => editor.insertNewline());
+    await gate.ready;
+    const second = dispatchInput(editor, () => editor.insertText("field"));
+    const ready = editor.whenPendingTextInputSettled();
+    gate.release();
+    await Promise.all([first, second]);
+    assert.equal(await ready, true);
+    assert.equal(editor.getText(), "class Record:\n    field");
+  });
+
+  it("emits the settled input with revisions after prepared indentation is published", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    const events = [];
+    editor.onDidSettleTextInput((input) => events.push({ input, source: editor.getText() }));
+    const buffer = editor.getBuffer();
+    const beforeRevision = buffer.getTextRevision();
+    const gate = hold();
+    const first = editor.dispatchTextInput({ kind: "insert", text: "\n" }, () =>
+      editor.insertNewline(),
+    );
+    await gate.ready;
+    assert.deepEqual(events, []);
+    gate.release();
+    await first;
+    assert.equal(events.length, 1);
+    assert.partialDeepStrictEqual(events[0].input, {
+      kind: "insert",
+      text: "\n",
+      beforeRevision,
+      afterRevision: buffer.getTextRevision(),
+    });
+    assert.equal(events[0].source, "class Record:\n    ");
+    await editor.insertText("field");
+    assert.equal(events.length, 1);
+  });
+
+  it("cancels a waiting completion immediately when newer input is accepted", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    const gate = hold(),
+      first = dispatchInput(editor, () => editor.insertNewline());
+    await gate.ready;
+    const ready = editor.whenPendingTextInputSettled();
+    const second = dispatchInput(editor, () => editor.insertText("field"));
+    try {
+      assert.equal(await ready, false);
+    } finally {
+      gate.release();
+    }
+    await Promise.all([first, second]);
+    assert.equal(editor.getText(), "class Record:\n    field");
+  });
+
+  it("repeats Enter on whitespace-only rows without syntax requests and groups insertion hooks", async (testContext) => {
+    const original = "class Record:\n\t  ";
+    await start(original);
+    editor.setCursorBufferPosition([1, Infinity]);
+    const scan = testContext.mock.method(
+      editor.getBuffer().getLanguageMode(),
+      "prepareInputIndentation",
+    );
+    editor.onWillPublishTextInsertion(({ editor: target, range }) =>
+      target.setIndentationForBufferRow(range.start.row, 0),
+    );
+    const publications = [];
+    editor.getBuffer().onDidApplyChanges(() => publications.push(editor.getText()));
+    for (let i = 0; i < 20; i++) await editor.insertNewline();
+    assert.ok(!(scan.mock.callCount() > 0));
+    assert.equal(publications.length, 20);
+    assert.equal(
+      publications.every((text) => text.endsWith("\n\t  ")),
+      true,
+    );
+    for (let i = 0; i < 20; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
+  it("keeps repeated grouped Enter commands in one undo step", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    editor.undoGroupingInterval = 10000;
+    for (let i = 0; i < 10; i++) await editor.insertNewline({ groupUndo: true });
+    const after = editor.getText();
+    editor.undo();
+    assert.equal(editor.getText(), "class Record:");
+    editor.redo();
+    assert.equal(editor.getText(), after);
+  });
+
+  it("inserts repeated newlines before plain text without speculative syntax requests", async (testContext) => {
+    await lumine.packages.activatePackage("language-text");
+    const original = "first line\n" + "    next line\n".repeat(10000);
+    const mode = await start(original, "text.plain");
+    assert.equal(mode.canIndentNewlineWithoutSyntax(), true);
+    editor.setCursorBufferPosition([0, 0]);
+    const scan = testContext.mock.method(mode, "prepareInputIndentation");
+    for (let i = 0; i < 20; i++) await dispatchInput(editor, () => editor.insertNewline());
+    assert.ok(!(scan.mock.callCount() > 0));
+    assert.equal(editor.getText(), "\n".repeat(20) + original);
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [20, 0]);
+    for (let i = 0; i < 20; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
+  it("inserts leading newlines in Python without awaiting syntax, even while it is pending", async (testContext) => {
+    const original = "# generated header\n" + "class Record:\n    field = 1\n\n".repeat(10000);
+    const mode = await start(original);
+    editor.setCursorBufferPosition([0, 0]);
+    const scan = testContext.mock.method(mode, "prepareInputIndentation", () => {
+      throw new Error("Leading blank rows must not request indentation syntax");
+    });
+    const publications = [];
+    const sub = editor
+      .getBuffer()
+      .onDidApplyChanges(() => publications.push(editor.getCursorBufferPosition()));
+    for (let i = 0; i < 50; i++) await dispatchInput(editor, () => editor.insertNewline());
+    sub.dispose();
+    assert.ok(!(scan.mock.callCount() > 0));
+    assert.equal(publications.length, 50);
+    assert.equal(editor.getText(), "\n".repeat(50) + original);
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [50, 0]);
+    for (let i = 0; i < 50; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
+  it("still resolves indentation when a blank row follows real code", async (testContext) => {
+    const mode = await start("if ready:\n\n    value = 1");
+    editor.setCursorBufferPosition([2, 0]);
+    const scan = testContext.mock.method(mode, "prepareInputIndentation");
+    await editor.insertNewline();
+    assert.ok(scan.mock.callCount() > 0);
+    assert.equal(editor.getText(), "if ready:\n\n\n    value = 1");
+  });
+
+  it("matches syntax-resolved newline indentation for split prefixes, selections and multiple cursors", async () => {
+    await lumine.packages.activatePackage("language-text");
+    const original = "\t  first line\r\n    next line\r\n\tlast line";
+    const scenarios = [
+      [
+        [
+          [0, 0],
+          [0, 0],
+        ],
+      ],
+      [
+        [
+          [0, 1],
+          [0, 1],
+        ],
+      ],
+      [
+        [
+          [0, 3],
+          [0, 3],
+        ],
+      ],
+      [
+        [
+          [0, 8],
+          [0, 8],
+        ],
+      ],
+      [
+        [
+          [0, 8],
+          [1, 2],
+        ],
+      ],
+      [
+        [
+          [0, 1],
+          [0, 1],
+        ],
+        [
+          [0, 8],
+          [0, 8],
+        ],
+        [
+          [2, 1],
+          [2, 1],
+        ],
+      ],
+    ];
+    for (const softTabs of [true, false]) {
+      editor.update({ softTabs });
+      for (const ranges of scenarios) {
+        const results = [];
+        for (const useLocal of [false, true]) {
+          const mode = await start(original, "text.plain");
+          if (!useLocal) mode.canIndentNewlineWithoutSyntax = () => false;
+          editor.setSelectedBufferRanges(ranges);
+          const before = editor.getSelectedBufferRanges();
+          try {
+            await editor.insertNewline();
+          } catch (error) {
+            throw new Error(JSON.stringify({ softTabs, ranges, useLocal }), { cause: error });
+          }
+          results.push({ text: editor.getText(), ranges: editor.getSelectedBufferRanges() });
+          editor.undo();
+          assert.equal(editor.getText(), original);
+          assert.deepEqual(editor.getSelectedBufferRanges(), before);
+          editor.redo();
+          assert.equal(editor.getText(), results.at(-1).text);
+        }
+        assert.deepEqual(results[1], results[0]);
+      }
+    }
+  });
+
+  it("resolves queued typing against the completed newline rather than its old row", async () => {
+    await start("if (ready) {", "source.js");
+    editor.moveToEndOfLine();
+    const gate = hold(),
+      newline = editor.insertNewline();
+    await gate.ready;
+    const closing = editor.insertText("}");
+    gate.release();
+    await Promise.all([newline, closing]);
+    assert.equal(editor.getText(), "if (ready) {\n}");
+  });
+
+  it("inserts above the first line and an indented row independently with multiple cursors", async () => {
+    const original = "class Record:\n    field = 1\n";
+    await start(original);
+    editor.setSelectedBufferRanges([
+      [
+        [0, 3],
+        [0, 3],
+      ],
+      [
+        [1, 6],
+        [1, 6],
+      ],
+    ]);
+    const before = editor.getSelectedBufferRanges();
+    await editor.insertNewlineAbove();
+    assert.equal(editor.getText(), "\nclass Record:\n    \n    field = 1\n");
+    assert.deepEqual(
+      editor.getCursorBufferPositions().map((p) => p.serialize()),
+      [
+        [0, 0],
+        [2, 4],
+      ],
+    );
+    editor.undo();
+    assert.equal(editor.getText(), original);
+    assert.deepEqual(editor.getSelectedBufferRanges(), before);
+  });
+
+  it("publishes a small indentation edit as a local range in a long document", async (testContext) => {
+    const text = "class Record:\n" + "    value = 1\n".repeat(10000);
+    await start(text);
+    editor.setCursorBufferPosition([0, Infinity]);
+    const streaming = testContext.mock.method(
+      require("../../src/text-buffer").prototype,
+      "applyTextEdits",
+    );
+    const changes = [];
+    const published = [];
+    editor.getBuffer().onDidApplyChanges((batch) => {
+      changes.push(...batch.changes);
+      published.push(editor.lineTextForBufferRow(1));
+    });
+    await editor.insertNewline();
+    assert.ok(!(streaming.mock.callCount() > 0));
+    assert.deepEqual(published, ["    "]);
+    assert.equal(
+      changes.every((c) => c.oldRange.end.row <= 1 && c.newRange.end.row <= 1),
+      true,
+    );
+    assert.equal(
+      changes.reduce((n, c) => n + c.newTextSource.length, 0),
+      5,
+    );
+    editor.undo();
+    assert.equal(editor.getText(), text);
+  });
+
+  it("uses the same atomic mechanism for direct selection insertion", async () => {
+    await start("class Record:");
+    editor.moveToEndOfLine();
+    const changes = [];
+    editor.getBuffer().onDidApplyChanges(() => changes.push(editor.getText()));
+    await editor.getLastSelection().insertText("\n", { autoIndentNewline: true });
+    assert.deepEqual(changes, ["class Record:\n    "]);
+  });
+
+  it("keeps newline and indentation transport local for 128 cursors beyond the string limit", async (testContext) => {
+    const { PieceTree } = require("../../src/text-model");
+    let source = new PieceTree("a\n".repeat(1024));
+    while (source.canMaterialize()) source = source.replace(source.length, source.length, source);
+    editor.getBuffer().setTextInRange(editor.getBuffer().getRange(), source);
+    const mode = editor.getBuffer().getLanguageMode();
+    mode.scanPreparedIndentation = () => {
+      throw new Error("Bounded input must not use the bulk indentation stream");
+    };
+    mode.prepareInputIndentation = async ({ changes, ranges }) => {
+      assert.equal(changes.length, 128);
+      assert.equal(
+        changes.every((c) => c.newTextSource.length === 1),
+        true,
+      );
+      const levels = [];
+      for (const [start, end] of ranges) {
+        for (let row = start; row <= end; row++) levels.push([row, 1]);
+      }
+      return { kind: "ready", levels };
+    };
+    editor.setSelectedBufferRanges(
+      Array.from({ length: 128 }, (_, i) => [
+        [i * 10000 + 1, 1],
+        [i * 10000 + 1, 1],
+      ]),
+    );
+    const before = editor.getSelectedBufferRanges();
+    const applied = [];
+    editor.getBuffer().onDidApplyChanges((batch) => applied.push(...batch.changes));
+    const materialize = PieceTree.prototype.toString;
+    testContext.mock.method(PieceTree.prototype, "toString", function () {
+      if (this.length > 65536) throw new Error("Unbounded materialization");
+      return materialize.call(this);
+    });
+    await editor.insertNewline();
+    assert.equal(applied.length, 256);
+    assert.equal(
+      applied.every((c) => c.newTextSource.length <= 4),
+      true,
+    );
+    assert.equal(editor.getBuffer().getLength(), source.length + 128 * 5);
+    const after = editor.getBuffer().getTextSnapshot();
+    editor.undo();
+    assert.equal(editor.getBuffer().getTextSnapshot().equals(source), true);
+    assert.deepEqual(editor.getSelectedBufferRanges(), before);
+    editor.redo();
+    assert.equal(editor.getBuffer().getTextSnapshot().equals(after), true);
+  });
+});

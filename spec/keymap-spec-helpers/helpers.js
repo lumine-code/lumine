@@ -20,7 +20,7 @@ processPlatform = process.platform;
 // Register the per-spec setup/teardown. Called from within a spec's `describe`
 // so the fake clock and sinon sandbox are scoped to that block rather than the
 // whole lumine suite (which auto-loads no helpers of its own).
-function installHooks() {
+function installHooks({ beforeEach, afterEach } = globalThis) {
   beforeEach(function () {
     // Re-install the `process.platform` getter each spec. Other lumine specs
     // (buffered-process, clipboard, grammar-registry, menu-manager, …) redefine

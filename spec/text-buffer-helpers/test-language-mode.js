@@ -1,3 +1,4 @@
+const assert = require("node:assert/strict");
 const MarkerIndex = require("../../src/marker-index");
 const { Emitter } = require("@lumine-code/event-kit");
 const Point = require("../../src/point");
@@ -146,7 +147,7 @@ class TestHighlightIterator {
     const result = [];
     const boundary = this.boundaries[this.boundaryIndex];
     if (boundary) {
-      expect(boundary.position.row).not.toBeGreaterThan(this.endBufferRow);
+      assert.ok(boundary.position.row <= this.endBufferRow);
       boundary.ending.forEach((markerId) => {
         if (!boundary.starting.has(markerId)) {
           result.push(markerId);
@@ -160,7 +161,7 @@ class TestHighlightIterator {
     const result = [];
     const boundary = this.boundaries[this.boundaryIndex];
     if (boundary) {
-      expect(boundary.position.row).not.toBeGreaterThan(this.endBufferRow);
+      assert.ok(boundary.position.row <= this.endBufferRow);
       boundary.starting.forEach((markerId) => {
         if (!boundary.ending.has(markerId)) {
           result.push(markerId);
